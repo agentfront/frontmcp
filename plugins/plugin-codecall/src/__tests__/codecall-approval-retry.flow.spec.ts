@@ -204,6 +204,39 @@ describe('CodeCall: an approval whose answer comes with a retry (2026-07-28)', (
     expect(closed).toEqual([]);
   });
 
+  it('runs an approved call on the instance the retry reaches, each with a memory store of its own', async () => {
+    const options = { runs: { storage: { type: 'memory' as const } }, review: {} };
+    const [first, second] = [await serve(options), await serve(options)];
+    const script = "const id = 'u' + 1;\nreturn await callTool('users.close', { id });";
+
+    const done = await second.send(script, accepting(await first.send(script)));
+
+    expect(done.structuredContent).toMatchObject({ status: 'ok', result: { closed: 'u1' } });
+    expect(closed).toEqual(['u1']);
+  });
+
+  it('runs an approved call with its runs and its approvals on Cloudflare KV', async () => {
+    const kept = new Map<string, string>();
+    const namespace = {
+      get: async (key: string) => kept.get(key) ?? null,
+      put: async (key: string, value: string) => void kept.set(key, value),
+      delete: async (key: string) => void kept.delete(key),
+      list: async () => ({ keys: [...kept.keys()].map((name) => ({ name })), list_complete: true }),
+    };
+    const storage = { type: 'cloudflare-kv' as const, cloudflareKv: { namespace } };
+    const { send } = await serve({ runs: { storage }, review: { storage } });
+    const script =
+      "const { users } = await callTool('users.count', {});\n" +
+      "return await callTool('users.close', { id: 'u' + users });";
+
+    const asked = await send(script);
+    expect(closed).toEqual([]);
+    const done = await send(script, accepting(asked));
+
+    expect(done.structuredContent).toMatchObject({ status: 'ok', result: { closed: 'u3' } });
+    expect(closed).toEqual(['u3']);
+  });
+
   describe('after a tool with effects ran', () => {
     const script =
       "const { noted } = await callTool('users.note', { id: 'u1' });\n" +

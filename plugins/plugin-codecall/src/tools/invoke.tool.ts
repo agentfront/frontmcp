@@ -1,6 +1,13 @@
 // file: libs/plugins/src/codecall/tools/invoke.tool.ts
 import type { CallToolResult } from '@frontmcp/protocol';
-import { getCallSurface, Tool, ToolContext, ToolNotFoundError, type ToolEntry } from '@frontmcp/sdk';
+import {
+  getCallSurface,
+  InputRequiredSignal,
+  Tool,
+  ToolContext,
+  ToolNotFoundError,
+  type ToolEntry,
+} from '@frontmcp/sdk';
 import { randomUUID, sha256Hex } from '@frontmcp/utils';
 
 import { budgetCallerOf, BudgetMeter, type BudgetVerdict } from '../budgets/budget-meter';
@@ -13,6 +20,7 @@ import {
   clientCanElicit,
   MAX_APPROVALS_ASKED,
   NOT_SHOWN_REASON,
+  usedAnswersOf,
   type ApprovalSubject,
 } from '../review/approval-elicitation';
 import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
@@ -100,6 +108,8 @@ function buildReviewResult(result: CodeCallReviewResult): CallToolResult {
 export default class InvokeTool extends ToolContext {
   /** The last review of the call. */
   private reviewed?: RunReview;
+  /** Asks a person for what the budgets and the review of the call wait for. */
+  private questions?: ApprovalQuestions;
 
   async execute(input: InvokeToolInput): Promise<InvokeToolOutput> {
     const { tool: toolName, input: toolInput } = input;
@@ -180,7 +190,9 @@ export default class InvokeTool extends ToolContext {
     // runFlow returns CallToolResult directly - no transformation needed
     const result = await this.scope
       .runFlow('tools:call-tool', { request, ctx })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        // The tool asks the client itself: its retry makes the call again, with the approvals it has
+        if (this.questions && error instanceof InputRequiredSignal) await this.questions.giveBack();
         if (!budgetedCall?.refusal) throw error;
         return undefined;
       })
@@ -301,10 +313,12 @@ export default class InvokeTool extends ToolContext {
     decide: () => Promise<InvocationDecision>,
   ): Promise<CodeCallReviewResult | undefined> {
     const canElicit = clientCanElicit(this.scope, this.tryGetContext());
-    const questions = new ApprovalQuestions(
+    const questions = (this.questions ??= new ApprovalQuestions(
       () => this.tryGetContext(),
       (question) => this.elicit(question, approvalAnswerSchema),
-    );
+      usedAnswersOf(this),
+      this.logger,
+    ));
     let decided = await decide();
     for (let asked = 0; canElicit && asked < MAX_APPROVALS_ASKED; asked++) {
       const { refusal, pending } = decided;
@@ -315,9 +329,8 @@ export default class InvokeTool extends ToolContext {
         if (this.tryGet(ApprovalServiceViewToken)) return refusal;
         return { status: 'denied', reason: `${refusal.reason}; ${NOT_SHOWN_REASON}` };
       }
-      if (!(await questions.isApproved(question, pending, subject))) {
-        return { status: 'denied', reason: `${refusal.reason}; the person did not approve it` };
-      }
+      const unapproved = await questions.refusalOf(question, pending, subject);
+      if (unapproved) return { status: 'denied', reason: `${refusal.reason}; ${unapproved}` };
       approvedByPerson.add(pending.reference.id);
       decided = await decide();
     }

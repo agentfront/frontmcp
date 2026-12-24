@@ -1,12 +1,19 @@
 import type { OnShutdown, Reference } from '@frontmcp/sdk';
 import { sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
+import { UsedAnswers } from './used-answers';
+
 /** What the Approval plugin's grants of review approvals let through, in shared storage: one key per grant. */
 export class CodeCallApprovalLedger implements OnShutdown {
+  /** The answers people gave through elicitation that a request used. */
+  readonly answers: UsedAnswers;
+
   constructor(
     private readonly storage: NamespacedStorage,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.answers = new UsedAnswers(storage);
+  }
 
   /** How many calls the grant named `grantKey` let through; a stored value that is not a count counts as all. */
   async callsOf(grantKey: string): Promise<number> {

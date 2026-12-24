@@ -60,6 +60,12 @@ export interface MrtrExchangeRef {
   /** Whether the client declared support for elicitation in this request. */
   supportsElicitation?(mode?: 'form' | 'url'): boolean;
 
+  /** The keys of the answers this request has, from this round and the ones before. */
+  answerKeys?(): string[];
+
+  /** Forgets an answer, in this round and the next ones: when its question is asked again, the client answers anew. */
+  forgetAnswer?(key: string): void;
+
   resolveElicitation(
     pending: {
       message: string;

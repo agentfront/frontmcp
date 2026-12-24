@@ -32,12 +32,14 @@ import {
   approvalAnswerSchema,
   approvalQuestionOf,
   ApprovalQuestions,
+  CHANGED_REASON,
   clientCanElicit,
   isAnsweredByRetry,
   MAX_APPROVALS_ASKED,
   NOT_ASKED_ON_RESUME_REASON,
   NOT_PAUSED_REASON,
   NOT_SHOWN_REASON,
+  usedAnswersOf,
   type ApprovalSubject,
 } from '../review/approval-elicitation';
 import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
@@ -261,6 +263,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const questions = new ApprovalQuestions(
       () => this.tryGetContext(),
       (question) => this.elicit(question, approvalAnswerSchema),
+      usedAnswersOf(this),
+      this.logger,
     );
     let replayed = source;
     let callsBefore = 0;
@@ -289,12 +293,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const subject = this.approvalSubjectOf(pending, input.script);
       const question = approvalQuestionOf(attempt.result.reason, pending, subject);
       if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
-      if (!(await questions.isApproved(question, pending, subject))) {
-        return {
-          ...attempt,
-          result: { status: 'denied', reason: `${attempt.result.reason}; the person did not approve it` },
-        };
-      }
+      const refusal = await questions.refusalOf(question, pending, subject);
+      if (refusal === CHANGED_REASON) return this.unaskedApproval(attempt, attempt.result.reason, refusal);
+      if (refusal) return { ...attempt, result: { status: 'denied', reason: `${attempt.result.reason}; ${refusal}` } };
       approvedByPerson.add(pending.reference.id);
       if (!next) break;
       replayed = next.source;

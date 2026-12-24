@@ -474,17 +474,17 @@ instructions. The API key goes only into the provider request's `authorization` 
 never in a result. The rules answer first, then `reviewer`, then `provider`; the first answer that isn't `allow` is
 the review's.
 
-| Option                         | Default                | Description                                                                                                                 |
-| ------------------------------ | ---------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `review.rules`                 | all on                 | The built-in rules above; `false` turns them all off.                                                                       |
-| `review.provider`              |                        | `{ provider: 'openai', apiKey, model, baseUrl?, timeoutMs? }`; `baseUrl` is https, or http on a loopback host.              |
-| `review.reviewer`              |                        | `({ code, analysis, policy, tools }) => ReviewDecision`, your own reviewer.                                                 |
-| `review.policy`                |                        | Your rules for scripts, as text, for `provider` and `reviewer`.                                                             |
-| `review.policyVersion`         |                        | Change it to ask again for every approval, for example when `reviewer` changes.                                             |
-| `review.timeoutMs`             | `30000`                | How long one review may take; a review that takes longer fails.                                                             |
-| `review.approvalMaxAgeSeconds` | `3600`                 | How long an approval counts after it was granted.                                                                           |
-| `review.storage`               | `{ type: 'auto' }`     | Where the calls the Approval plugin's grants let through are counted, through `createStorage()`. Share it across instances. |
-| `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts in the storage.                                                                              |
+| Option                         | Default                | Description                                                                                                                                                        |
+| ------------------------------ | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `review.rules`                 | all on                 | The built-in rules above; `false` turns them all off.                                                                                                              |
+| `review.provider`              |                        | `{ provider: 'openai', apiKey, model, baseUrl?, timeoutMs? }`; `baseUrl` is https, or http on a loopback host.                                                     |
+| `review.reviewer`              |                        | `({ code, analysis, policy, tools }) => ReviewDecision`, your own reviewer.                                                                                        |
+| `review.policy`                |                        | Your rules for scripts, as text, for `provider` and `reviewer`.                                                                                                    |
+| `review.policyVersion`         |                        | Change it to ask again for every approval, for example when `reviewer` changes.                                                                                    |
+| `review.timeoutMs`             | `30000`                | How long one review may take; a review that takes longer fails.                                                                                                    |
+| `review.approvalMaxAgeSeconds` | `3600`                 | How long an approval counts after it was granted.                                                                                                                  |
+| `review.storage`               | `{ type: 'auto' }`     | Where the calls the Approval plugin's grants let through are counted, and a person's used answers are noted, through `createStorage()`. Share it across instances. |
+| `review.namespace`             | `'codecall-approvals'` | The key prefix of those counts and notes in the storage.                                                                                                           |
 
 With `review` on, `codecall:execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
@@ -516,10 +516,10 @@ is `needs_approval` with the Approval plugin, and `denied` without it.
 
 On protocol 2026-07-28 a person's answer to an elicitation comes with the client's retry of the request, which runs the
 script from its start. So a person is asked there only while no tool without `readOnlyHint` ran or started in the run,
-and after reads alone only with `runs.resume` on and while their results fit in `runs.maxRecordBytes`; the retry makes
-those reads again. After a tool without `readOnlyHint` the answer is `needs_changes`, as above. With the Approval plugin
-the run pauses instead, where it can, and `codecall:resume` goes on from the paused call without running the calls
-before it again. A run that `codecall:resume` goes on with asks nobody by elicitation on that protocol: it pauses again
+and after reads alone only for a client with a session or a signed-in user, with `runs.resume` on and while their
+results fit in `runs.maxRecordBytes`; the retry makes those reads again. After a tool without `readOnlyHint` the answer
+is `needs_changes`, as above. With the Approval plugin the run pauses instead, where it can, and `codecall:resume` goes
+on from the paused call without running the calls before it again. A run that `codecall:resume` goes on with asks nobody by elicitation on that protocol: it pauses again
 for the Approval plugin, and without the plugin the answer is `needs_changes`, or `denied` after reads alone.
 
 ### Approvals
@@ -558,7 +558,19 @@ A person approves through one of two channels:
   the same request (up to 5 approvals), or runs the same script again when no call reached its tool and it could not
   pause there. On protocol 2026-07-28 the client's retry runs the script from its start, so a person is asked only
   while no tool without `readOnlyHint` ran. The answer counts for the call it was asked about, with its tool and
-  arguments: when a script asks for another call on the retry, the person is asked again. A decline gives `denied`.
+  arguments: when a script asks for another call on the retry, the person is asked again, and when it does so once more
+  (after five questions for calls over a budget, whose window may end meanwhile) the answer is `denied`. So a call whose
+  arguments come from `Date` or `Math.random()` is not approved there: write the value into the script. The answer also counts for one request, for 24 hours after its question: the server notes in
+  `review.storage` (`budgets.storage` without `review`) that it was used, and the same request sent again asks the
+  person again. Instances that share the storage note it together. With the storage in memory each instance notes it for
+  itself, until it restarts, so share the storage where a client's requests reach more than one instance. When the
+  storage fails, or is a memory store at its `maxEntries`, the call is `denied`, and does not run. A memory store without
+  `maxEntries` holds a note for each answer used in the last 24 hours, however many. Cloudflare KV has no conditional
+  writes, so there the server reads whether the answer was used, then writes the note: a repeat can arrive at the same
+  moment, or at another location before KV has spread the note (up to 60 seconds or more), and each such repeat can run
+  the call again. For a call that must happen once, set another `review.storage`, which the Approval plugin's grants need
+  as well (on KV a grant lets no call run), or make its tool idempotent. A request that ends with a further question
+  leaves its answers to the client's next retry. A decline gives `denied`.
   Each approval lets that one call run: a second identical call asks again. Arguments or a script longer than 8192
   characters are not asked about: the answer stays `needs_approval` for the Approval plugin when it is installed, and
   is `denied` otherwise.
@@ -600,15 +612,15 @@ async execute({ ids }: { ids: string[] }) {
 }
 ```
 
-| Option                           | Default              | Description                                                                                                                |
-| -------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `budgets.limits[].name`          |                      | Names the budget in answers and in its keys: letters, digits, `_` and `-`, unique.                                         |
-| `budgets.limits[].counts`        |                      | `'toolCalls'` or `'recordsChanged'`.                                                                                       |
-| `budgets.limits[].limit`         |                      | The most a caller may use in one window.                                                                                   |
-| `budgets.limits[].windowSeconds` |                      | The window's length. Windows are fixed, from the Unix epoch: `3600` is each hour on the hour.                              |
-| `budgets.limits[].onExceeded`    | `'needs_approval'`   | What a call gets once its caller reached the limit: `'needs_approval'` (`'denied'` when nobody can approve) or `'denied'`. |
-| `budgets.storage`                | `{ type: 'auto' }`   | Where counts and spent-grant markers are kept, through `createStorage()`. Share it across instances.                       |
-| `budgets.namespace`              | `'codecall-budgets'` | The key prefix of counts in the storage.                                                                                   |
+| Option                           | Default              | Description                                                                                                                                      |
+| -------------------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `budgets.limits[].name`          |                      | Names the budget in answers and in its keys: letters, digits, `_` and `-`, unique.                                                               |
+| `budgets.limits[].counts`        |                      | `'toolCalls'` or `'recordsChanged'`.                                                                                                             |
+| `budgets.limits[].limit`         |                      | The most a caller may use in one window.                                                                                                         |
+| `budgets.limits[].windowSeconds` |                      | The window's length. Windows are fixed, from the Unix epoch: `3600` is each hour on the hour.                                                    |
+| `budgets.limits[].onExceeded`    | `'needs_approval'`   | What a call gets once its caller reached the limit: `'needs_approval'` (`'denied'` when nobody can approve) or `'denied'`.                       |
+| `budgets.storage`                | `{ type: 'auto' }`   | Where counts, spent-grant markers and, without `review`, a person's used answers are kept, through `createStorage()`. Share it across instances. |
+| `budgets.namespace`              | `'codecall-budgets'` | The key prefix of counts in the storage.                                                                                                         |
 
 - **What counts.** `toolCalls` counts each call whose tool started: the SDK's tool flow tells CodeCall as the tool's
   `execute()` starts, after every hook before it. A call refused before that (by the CodeCall policy, its input, an
@@ -657,7 +669,8 @@ async execute({ ids }: { ids: string[] }) {
   anonymous calls without a session share one count.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
-  memory each instance counts alone. CodeCall's reserved names are never counted.
+  memory each instance counts alone. Cloudflare KV cannot count: under a `toolCalls` budget every call is refused, so set
+  another `budgets.storage`. CodeCall's reserved names are never counted.
 - **A store that fails closes.** When the budgets can't be checked (the counts or an approval can't be read), the call
   is `denied` (`budget-unavailable`), and once a count couldn't be kept, or a refused call couldn't be taken back off
   the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names

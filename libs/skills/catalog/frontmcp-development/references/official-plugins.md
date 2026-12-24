@@ -318,7 +318,7 @@ CodeCallPlugin.init({
     policyVersion: '1', // change it to ask again for every approval
     timeoutMs: 30_000, // one review hook; a slower one fails the review
     approvalMaxAgeSeconds: 3600,
-    storage: { type: 'redis', redis: { url: process.env.REDIS_URL } }, // counts the calls each grant let through
+    storage: { type: 'redis', redis: { url: process.env.REDIS_URL } }, // the calls each grant let through, and used answers
   },
 });
 ```
@@ -349,7 +349,13 @@ calls in all. Each grant's calls are counted in `review.storage` (`{ type: 'auto
 `elicitation: { enabled: true }` and a client that declares it, CodeCall asks the person itself, showing the tool and
 every argument (canonical JSON, keys sorted, hidden characters escaped), once per call, and runs the same script again
 once they approve; arguments longer than 8192 characters are not asked about (`needs_approval` stays for the Approval
-plugin, else `denied`). An approved script runs again from the start, so a call that needs approval after a tool
+plugin, else `denied`). On protocol 2026-07-28 the answer comes with the client's retry and counts for one request, for
+24 hours: the server notes in `review.storage` (`budgets.storage` without `review`) that it was used, so share that
+storage where requests reach more than one instance, and the same request sent again asks the person again. On Cloudflare
+KV, which has no conditional writes, each repeat at the same moment, or at another location before KV has spread the note
+(up to 60 seconds or more), can run the call again: for a call that must happen once use another storage, which the
+Approval plugin's grants need too, or an idempotent tool. `budgets.storage` needs another one too: KV cannot count. A
+call whose arguments come from `Date` or `Math.random()` is another one on each retry: write the value into the script. An approved script runs again from the start, so a call that needs approval after a tool
 without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
 script of its own, or run the earlier calls separately. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
 client calls directly (listed outside `codecall_only`) are not reviewed yet.
