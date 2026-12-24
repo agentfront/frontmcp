@@ -15,6 +15,7 @@ import { clack } from '../../shared/prompts';
 import { packageManagerCommand, runTool } from '../../shared/tool-command';
 import { assertValidPluginName, isPluginContainedPath } from '../build/exec/cli-runtime/plugin-emitter';
 import { type ExecManifest } from '../build/exec/manifest';
+import { SERVER_MANIFEST_FILE } from '../build/server-manifest';
 import { appDir, ensurePmDirs } from '../pm/paths';
 import {
   buildDeclinedMessage,
@@ -36,7 +37,7 @@ import {
 import { fetchFromGit } from './sources/git';
 import { fetchFromLocal } from './sources/local';
 import { fetchFromNpm } from './sources/npm';
-import { isRegistryOrTarballSource, parseInstallSource } from './types';
+import { parseInstallSource, sshRemoteOf, type InstallSource } from './types';
 
 export async function runInstall(opts: ParsedArgs): Promise<void> {
   const sourceStr = opts._[1];
@@ -46,12 +47,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 
   const source = parseInstallSource(sourceStr);
   console.log(`${c('cyan', '[install]')} source: ${source.type} → ${source.ref}`);
-  if (source.type === 'npm' && !isRegistryOrTarballSource(source.ref)) {
-    console.warn(
-      `${c('yellow', '[install]')} "${source.ref}" is not a package name, a tarball, github:owner/repo or a git URL; ` +
-        'npm fetches it without running its scripts. The next major version refuses it.',
-    );
-  }
+  if (source.refusedByNextMajor) noticeNextMajor(sourceStr, source);
 
   // Create temp directory
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-install-'));
@@ -126,6 +122,11 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     }
     assertNotNpmProjectFile(manifestData.bundle, 'bundle');
     assertNotNpmProjectFile(manifestData.name, 'name');
+    assertNotGitCommand(manifestData.bundle, 'bundle');
+    assertNotGitCommand(manifestData.name, 'name');
+    assertNotDotFile(manifestData.bundle);
+    assertNoOtherNpmFiles(installDir);
+    noticeNpmConfig(installDir);
 
     const addons = await selectNativeAddons(manifestData.dependencies.nativeAddons, opts);
     const runtime = await resolveConfirmedRuntimePackages(
@@ -150,18 +151,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 
     console.log(`${c('cyan', '[install]')} installing "${manifestData.name}" to ${installDir}`);
 
-    // Copy bundle + manifest + runner
-    await copyIfExists(manifestDir, installDir, manifestData.bundle);
-    await copyIfExists(manifestDir, installDir, `${manifestData.name}.manifest.json`);
-    await copyIfExists(manifestDir, installDir, manifestData.name);
-
-    // Make runner executable
-    const runnerPath = path.join(installDir, manifestData.name);
-    if (fs.existsSync(runnerPath)) {
-      fs.chmodSync(runnerPath, 0o755);
-    }
-
-    // 5. Install runtime packages and native addons
+    // 5. Install runtime packages and native addons, before the package's files are in the directory npm runs in
     console.log(`${c('cyan', '[install]')} installing runtime dependencies...`);
     if (!fs.existsSync(path.join(installDir, 'package.json'))) {
       await runTool(packageManagerCommand('npm', ['init', '-y', '--silent']), { cwd: installDir });
@@ -177,6 +167,17 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
         `${c('yellow', '[install]')} skipped native addons ${addons.skipped.join(', ')}; to add them: ` +
           `cd "${installDir}" && npm install -- ${addons.skipped.map((spec) => `"${spec}"`).join(' ')}`,
       );
+    }
+
+    // Copy bundle + manifest + runner
+    await copyIfExists(manifestDir, installDir, manifestData.bundle);
+    await copyIfExists(manifestDir, installDir, `${manifestData.name}.manifest.json`);
+    await copyIfExists(manifestDir, installDir, manifestData.name);
+
+    // Make runner executable
+    const runnerPath = path.join(installDir, manifestData.name);
+    if (fs.existsSync(runnerPath)) {
+      fs.chmodSync(runnerPath, 0o755);
     }
 
     // 6. Set up SQLite data dir if needed
@@ -225,6 +226,21 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
   }
 }
 
+/** Says how a source is fetched that the next major version refuses in the form it was given. */
+function noticeNextMajor(given: string, source: InstallSource): void {
+  let fetched = 'npm fetches it without running its scripts. The next major version refuses it.';
+  if (source.type === 'git') {
+    const ssh = sshRemoteOf(source.ref);
+    fetched = ssh
+      ? `it is cloned as ${source.ref}, over https; for SSH use ${ssh}. Use one of these forms: `
+      : `it is cloned as ${source.ref}. Use that form: `;
+    fetched += 'the next major version refuses the one given.';
+  }
+  console.warn(
+    `${c('yellow', '[install]')} "${given}" is not a package name, a tarball, github:owner/repo or a git URL; ${fetched}`,
+  );
+}
+
 /** Runtime packages: local-folder ones only once confirmed; declined, optional ones get the default range. */
 async function resolveConfirmedRuntimePackages(
   packageDir: string,
@@ -259,27 +275,90 @@ async function installOptionalPackages(specs: string[], installDir: string): Pro
   }
 }
 
-/** The files npm reads in the app directory when it installs the runtime packages; the app copies none of them. */
+/** Files npm reads in its project directory that neither npm nor an install writes in the app directory. */
+const OTHER_NPM_FILES = ['npm-shrinkwrap.json', 'yarn.lock', '.npm-extension.cjs', '.npm-extension.mjs'];
+
+/** The files npm reads in its project directory; the app copies none of them. */
 const NPM_PROJECT_FILES = new Set([
   'package.json',
   'package-lock.json',
-  'npm-shrinkwrap.json',
+  ...OTHER_NPM_FILES,
   '.npmrc',
+  'binding.gyp',
   'node_modules',
 ]);
 
-/** The first part of `file`, as macOS and Windows match it: case, a `:` stream and trailing dots or spaces ignored. */
-function topLevelEntry(file: string): string {
-  let entry = path.normalize(file).split(path.sep)[0].split(':')[0].toLowerCase();
-  while (entry.endsWith('.') || entry.endsWith(' ')) entry = entry.slice(0, -1);
-  return entry;
+/** Characters some file systems pass over in a file name, such as a zero-width space. */
+const IGNORED_IN_NAMES = /\p{Default_Ignorable_Code_Point}/gu;
+
+/** A short name Windows gives a file next to its own, such as `PACKAG~1.JSO`. */
+const WINDOWS_SHORT_NAME = /^[^.]{0,6}~\d+(?:\.[^.]{0,3})?$/;
+
+/**
+ * A part of a path as the file systems of macOS and Windows can match it: letter case, forms of a letter (`ſ` is an
+ * `s`), characters without a width, a `:` stream and trailing dots or spaces ignored.
+ */
+function nameOnDisk(part: string): string {
+  let name = part.split(':')[0].normalize('NFKC').replace(IGNORED_IN_NAMES, '').toLowerCase();
+  while (name.endsWith('.') || name.endsWith(' ')) name = name.slice(0, -1);
+  return name;
+}
+
+/** The parts of the path `file`, as a file system can match them. */
+function partsOnDisk(file: string): string[] {
+  return path.normalize(file).split(path.sep).filter(Boolean).map(nameOnDisk);
 }
 
 /** Throws when the manifest's `bundle` or `name`, a path the install copies into the app directory, is one of them. */
 function assertNotNpmProjectFile(file: string, field: 'bundle' | 'name'): void {
-  if (NPM_PROJECT_FILES.has(topLevelEntry(file))) {
+  const [entry] = partsOnDisk(file);
+  if (NPM_PROJECT_FILES.has(entry) || WINDOWS_SHORT_NAME.test(entry)) {
     throw new Error(
-      `Invalid manifest ${field} "${file}": must not be ${[...NPM_PROJECT_FILES].join(', ')} or a path inside them.`,
+      `Invalid manifest ${field} "${file}": must not be ${[...NPM_PROJECT_FILES].join(', ')}, the short name Windows ` +
+        'gives one of them, or a path inside them.',
+    );
+  }
+}
+
+/** Throws when a file in the app directory itself is named `git`, or `git` with an extension. */
+function assertNotGitCommand(file: string, field: 'bundle' | 'name'): void {
+  const parts = partsOnDisk(file);
+  // The runner of an app named `git` has no extension, and Windows runs no such file.
+  if (parts.length === 1 && (/^git\.[^.]+$/.test(parts[0]) || (field === 'bundle' && parts[0] === 'git'))) {
+    throw new Error(`Invalid manifest ${field} "${file}": must not be a file named git in the app directory.`);
+  }
+}
+
+/**
+ * Throws when the bundle is a file in the app directory itself that starts with a dot, or when its path starts with a
+ * name that starts with `.npm` or `.git`: the settings of npm, and of the git npm can start. npm reads neither other
+ * folders that start with a dot nor names further down.
+ */
+function assertNotDotFile(bundle: string): void {
+  const parts = partsOnDisk(bundle);
+  if (/^\.(?:npm|git)/.test(parts[0]) || (parts.length === 1 && parts[0].startsWith('.'))) {
+    throw new Error(
+      `Invalid manifest bundle "${bundle}": must not be a file in the app directory that starts with a dot, or a ` +
+        'path that starts with .npm or .git.',
+    );
+  }
+}
+
+/** Throws when `installDir`, where npm runs, has a file npm would read that no install writes there. */
+function assertNoOtherNpmFiles(installDir: string): void {
+  const file = OTHER_NPM_FILES.map((name) => path.join(installDir, name)).find((candidate) => fs.existsSync(candidate));
+  if (file) {
+    throw new Error(`${file} is a file npm reads, and no install writes it. Remove it and run the install again.`);
+  }
+}
+
+/** Says so when `installDir` has an `.npmrc`: npm takes the registry and other settings from it. */
+function noticeNpmConfig(installDir: string): void {
+  const file = path.join(installDir, '.npmrc');
+  if (fs.existsSync(file)) {
+    console.warn(
+      `${c('yellow', '[install]')} npm reads its settings, such as the registry, from ${file}. ` +
+        'Remove it if you did not add it.',
     );
   }
 }
@@ -372,9 +451,36 @@ function readManifestIn(dir: string): { data: ExecManifest; dir: string } | null
   } catch {
     return null;
   }
-  const manifestFile = files.find((f: string) => f.endsWith('.manifest.json'));
-  if (!manifestFile) return null;
-  return { data: readInstallManifest(path.join(dir, manifestFile)), dir };
+  const manifestFiles = files.filter((f: string) => f.endsWith('.manifest.json'));
+  const manifestFile = manifestFiles.find((f) => f !== SERVER_MANIFEST_FILE);
+  if (manifestFiles.includes(SERVER_MANIFEST_FILE)) {
+    const own = readFrontmcpManifest(path.join(dir, SERVER_MANIFEST_FILE), manifestFile === undefined);
+    if (own) return { data: own, dir };
+  }
+  return manifestFile ? { data: readInstallManifest(path.join(dir, manifestFile)), dir } : null;
+}
+
+/**
+ * The install manifest in `frontmcp.manifest.json`, where an app named `frontmcp` has its own and `frontmcp build`
+ * describes the server of any app. Next to another manifest it is read only when it is that app's and valid.
+ */
+function readFrontmcpManifest(file: string, isOnly: boolean): ExecManifest | undefined {
+  try {
+    const manifest = readInstallManifest(file);
+    if (isOnly || manifest.name === 'frontmcp') return manifest;
+  } catch (err) {
+    if (isOnly && !isServerManifest(file)) throw err;
+  }
+  return undefined;
+}
+
+/** Whether `file` is the description of a server that `frontmcp build` writes. */
+function isServerManifest(file: string): boolean {
+  try {
+    return (JSON.parse(fs.readFileSync(file, 'utf-8')) as { manifestVersion?: unknown }).manifestVersion !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /**

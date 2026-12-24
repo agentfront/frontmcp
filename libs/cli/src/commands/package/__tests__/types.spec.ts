@@ -35,8 +35,7 @@ describe('install types', () => {
       'demo-app@latest',
       '@acme/demo-app@next',
       'demo@npm:@acme/demo-app@1.0.0',
-      'demo-app-1.0.0.tgz',
-      'vendor/demo-app.tar.gz',
+      'demo-app@https://registry.example.com/demo-app-1.0.0.tgz',
       'https://registry.example.com/demo-app/-/demo-app-1.0.0.tgz',
       'https://example.com/demo-app.tar?token=1',
       'https://packages.example.test/download/42',
@@ -44,14 +43,29 @@ describe('install types', () => {
       'https://github.com/acme/demo-app/releases/download/v1/package',
       'https://gitlab.com/acme/demo-app/-/package_files/7/download',
       'https://bitbucket.org/acme/demo-app/get/v1',
-      'file:../demo-app-1.0.0.tgz',
     ])('keeps %s, a registry package or a tarball, with npm', (source) => {
       expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
     });
 
     it.each([
+      ['demo-app-1.0.0.tgz', './demo-app-1.0.0.tgz'],
+      ['vendor/archives/demo-app.tar.gz', './vendor/archives/demo-app.tar.gz'],
+      ['packages/@acme/demo-app.tgz', './packages/@acme/demo-app.tgz'],
+      ['demo-app@demo-app-1.0.0.tgz', './demo-app-1.0.0.tgz'],
+      ['demo-app@/srv/demo-app-1.0.0.tgz', '/srv/demo-app-1.0.0.tgz'],
+      ['demo-app@C:/apps/demo-app-1.0.0.tgz', 'C:/apps/demo-app-1.0.0.tgz'],
+      ['demo-app@C:\\apps\\demo-app-1.0.0.tgz', 'C:\\apps\\demo-app-1.0.0.tgz'],
+      ['demo-app@file:../demo-app-1.0.0.tgz', 'file:../demo-app-1.0.0.tgz'],
+      ['file:../demo-app-1.0.0.tgz', 'file:../demo-app-1.0.0.tgz'],
+      ['~/demo-app.tgz', '~/demo-app.tgz'],
+    ])('gives npm the archive %s as the path %s', (source, ref) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'npm', ref });
+    });
+
+    it.each([
       ['acme/demo-app', 'github:acme/demo-app'],
       ['acme/demo.app', 'github:acme/demo.app'],
+      ['acme/demo-app.tgz', 'github:acme/demo-app.tgz'],
       ['git://example.com/acme/demo-app', 'git://example.com/acme/demo-app'],
       ['ssh://git@example.com/acme/demo-app', 'ssh://git@example.com/acme/demo-app'],
       ['https://github.com/acme/demo-app', 'https://github.com/acme/demo-app'],
@@ -69,15 +83,58 @@ describe('install types', () => {
     });
 
     it.each([
-      'acme/demo-app#main',
-      'gitlab:acme/demo-app',
-      'demo-app@git+https://example.com/acme/demo-app.git#v1',
-      'demo-app@file:../demo-app',
-      'file:../demo-app',
-      '~/demo-app',
-    ])('leaves %s, which npm reads as another git host, a ref or a directory, to npm', (source) => {
-      expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
+      ['acme/demo-app#main', 'github:acme/demo-app#main'],
+      ['acme/demo-app.git', 'github:acme/demo-app.git'],
+      ['acme/demo-app.tgz#main', 'github:acme/demo-app.tgz#main'],
+      ['gitlab:acme/demo-app', 'https://gitlab.com/acme/demo-app.git'],
+      ['gitlab:acme/tools/demo-app#v1', 'https://gitlab.com/acme/tools/demo-app.git#v1'],
+      ['gitlab:acme/demo-app.git', 'https://gitlab.com/acme/demo-app.git'],
+      ['bitbucket:acme/demo-app#v1', 'https://bitbucket.org/acme/demo-app.git#v1'],
+      ['gist:0123abcd', 'https://gist.github.com/0123abcd.git'],
+      ['gist:acme/0123abcd#v1', 'https://gist.github.com/0123abcd.git#v1'],
+      ['sourcehut:~acme/demo-app#v1', 'https://git.sr.ht/~acme/demo-app#v1'],
+      ['demo-app@acme/demo-app', 'github:acme/demo-app'],
+      ['demo-app@acme/demo-app.tgz', 'github:acme/demo-app.tgz'],
+      ['@acme/demo-app@github:acme/demo-app#v1', 'github:acme/demo-app#v1'],
+      ['demo-app@gitlab:acme/demo-app', 'https://gitlab.com/acme/demo-app.git'],
+      ['demo-app@git+https://example.com/acme/demo-app.git', 'git+https://example.com/acme/demo-app.git'],
+      ['demo-app@git+https://example.com/acme/demo-app.git#v1', 'git+https://example.com/acme/demo-app.git#v1'],
+      ['demo-app@git+https://example.com/acme/demo-app.tgz', 'git+https://example.com/acme/demo-app.tgz'],
+      ['demo-app@git://example.com/acme/demo-app', 'git://example.com/acme/demo-app'],
+      ['demo-app@ssh://git@example.com/acme/demo-app', 'ssh://git@example.com/acme/demo-app'],
+      ['demo-app@git@example.com:acme/demo-app', 'git@example.com:acme/demo-app'],
+      ['demo-app@https://example.com/acme/demo-app.git', 'https://example.com/acme/demo-app.git'],
+      ['demo-app@https://github.com/acme/demo-app/tree/v1', 'https://github.com/acme/demo-app.git#v1'],
+    ])('clones %s as a git source, a form the next major version refuses', (source, ref) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'git', ref, refusedByNextMajor: true });
     });
+
+    it('leaves a remote whose host is a name from the SSH configuration as it is', () => {
+      const source = 'git@work:acme/demo-app.git';
+      expect(parseInstallSource(source)).toEqual({ type: 'git', ref: source });
+    });
+
+    it.each([
+      ['demo-app@https://example.com/demo-app', 'demo-app@https://example.com/demo-app'],
+      ['npm:demo-app@1.0.0', 'npm:demo-app@1.0.0'],
+      ['npm:@acme/demo-app', 'npm:@acme/demo-app'],
+      ['demo-app@file:../demo-app', 'file:../demo-app'],
+      ['file:../demo-app', 'file:../demo-app'],
+      ['~/demo-app', '~/demo-app'],
+      ['packages/@acme/demo-app', './packages/@acme/demo-app'],
+    ])('gives npm %s as %s, a form the next major version refuses', (source, ref) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'npm', ref, refusedByNextMajor: true });
+    });
+
+    it.each(['demo@npm:acme/demo-app', 'npm:acme/demo-app', 'npm:demo-app.tgz'])(
+      'refuses %s, naming the forms it takes',
+      (source) => {
+        expect(() => parseInstallSource(source)).toThrow(
+          `Unsupported install source "${source}". Use a package name (name or name@version), a tarball, a local path, ` +
+            'github:owner/repo, or a git URL.',
+        );
+      },
+    );
 
     it.each(['-x.tgz', '--prefix=/tmp/elsewhere'])('refuses %s, which npm would read as an option', (source) => {
       expect(() => parseInstallSource(source)).toThrow(`Unsupported install source "${source}".`);

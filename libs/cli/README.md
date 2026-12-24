@@ -254,8 +254,15 @@ is passed (the default in the next major version).
 The runtime packages installed next to the bundle (`@frontmcp/sdk`, `reflect-metadata`, and the optional SDK peers and
 `better-sqlite3` the app's `package.json` lists) take the range the app declares when it is a registry range or tag.
 Any other range (a URL, a tarball, a git repository, an `npm:` alias or a path) is replaced by the default range, with a
-notice. A `file:` range is kept only when the source is a local path and the target is inside it. The manifest's
-`bundle` and `name` can't be `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or `node_modules`.
+notice. A `file:` range is kept only when the source is a local path and the target is inside it.
+
+The manifest's `bundle` names a file of the package, such as the `<name>.bundle.js` that `frontmcp build` writes.
+`bundle` and `name` can't be a file npm reads in its project folder: `package.json`, `package-lock.json`,
+`npm-shrinkwrap.json`, `yarn.lock`, `binding.gyp`, `node_modules` or a git command such as `git.exe`. A bundle can't
+start with a dot there either, or be in a folder that starts with `.npm` or `.git`; `.output/server/index.mjs` is fine.
+npm installs the runtime packages in `~/.frontmcp/apps/<name>` before the package's files are copied there. The install
+stops when that folder has an `npm-shrinkwrap.json`, a `yarn.lock` or an `.npm-extension` file, which no install writes:
+remove it and install again. When it has an `.npmrc`, whose settings npm reads, the install names the file and goes on.
 
 `frontmcp install` also asks before it runs code that comes with the package. A package with no prebuilt manifest is
 built where it was fetched: `npm install` and `frontmcp build --target node` run in it, which run its install scripts
@@ -266,11 +273,14 @@ when the app needs it at runtime. Without a terminal it goes on with a notice; w
 `--yes` is passed, which becomes the default in the next major version. To install from sources in CI without `--yes`,
 run `frontmcp build --target node` in the app first and install the result.
 
-The source is fetched without running its code. `npm pack --ignore-scripts` fetches registry packages and tarballs; an
-`owner/repo` source, which npm resolves as a GitHub repository, is cloned with git as `github:owner/repo`, as are git
-URLs. A source npm reads as another git host, a git ref, a directory or an alias to one of them (`gitlab:owner/repo`,
-`owner/repo#ref`, `name@git+…`, `file:dir`) is still fetched by npm, without its scripts, with a notice: the next major
-version refuses it, so use `github:owner/repo`, a git URL or a local path.
+The source is fetched without running its code. `npm pack --ignore-scripts` fetches registry packages and tarballs.
+What npm resolves as a git repository is cloned with git: a git URL, and `owner/repo` as `github:owner/repo`. So are
+npm's other git forms, with a notice that names the form to use, since the next major version refuses the one given:
+`owner/repo#ref`, `gitlab:owner/repo`, `bitbucket:owner/repo`, `gist:id`, `sourcehut:~owner/repo` and `name@<git source>`.
+The host forms are cloned over https; use `git@gitlab.com:owner/repo.git` for SSH. After `#` comes a tag, a branch or a
+commit, not npm's `semver:` or `path:`. A directory (`file:dir`, `~/dir`) or a download given as `name@https://…` is
+still packed by npm, without its scripts, with a notice, and so is `npm:name`: the next major version refuses it, so use
+a local path, the plain URL or the name.
 
 ### Create
 
