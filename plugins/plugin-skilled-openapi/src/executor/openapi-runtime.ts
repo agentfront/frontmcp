@@ -26,7 +26,7 @@ import {
   type SecurityContext,
 } from '@frontmcp/adapters/openapi';
 import type { AuthBinding } from '@frontmcp/adapters/skills';
-import { ToolCredentialsRequiredError, type FrontMcpLogger } from '@frontmcp/sdk';
+import { PublicMcpError, toMcpError, ToolCredentialsRequiredError, type FrontMcpLogger } from '@frontmcp/sdk';
 import { classifyIpAddress, isEdgeRuntime, isRedirectResponse, pinnedFetch, type PinnedFetch } from '@frontmcp/utils';
 
 import type { HiddenOpEntry } from '../registry/hidden-op.registry';
@@ -46,6 +46,8 @@ export interface ExecutionResult {
   data: unknown;
   contentType?: string;
   error?: string;
+  /** What production tells the caller where `error` names internal details, such as an address or a resolver's error. */
+  publicError?: string;
   responseBytes: number;
 }
 
@@ -54,6 +56,8 @@ interface ResolvedAuth {
   context: SecurityContext;
   /** The caller's token, when a `passthroughCallerToken` binding forwards it; it must cover the request URL. */
   forwardedCallerToken?: string;
+  /** Set for the credential of a provider that names a private address only by its exact origin. */
+  publicAddressOnly?: boolean;
 }
 
 /**
@@ -72,36 +76,38 @@ async function buildSecurityContext(args: {
   authInfo: CallerAuthInfo;
 }): Promise<ResolvedAuth> {
   const { binding, bundleId, resolver, serviceBaseUrl, authInfo } = args;
-  const resolveOptions = { bundleId, authInfo };
+  let publicAddressOnly: boolean | undefined;
+  const onWildcardOrigin = () => void (publicAddressOnly = true);
+  const resolveOptions = { bundleId, authInfo, serviceBaseUrl, onWildcardOrigin };
   switch (binding.kind) {
     case 'none':
       return { context: {} };
     case 'bearer': {
       if (binding.passthroughCallerToken) {
         const callerToken = callerTokenOf(authInfo);
-        if (!callerToken) throw new Error('passthrough caller token requested but the caller presented none');
+        if (!callerToken) throw new PublicMcpError('passthrough caller token requested but the caller presented none');
         // Refused here when the token does not cover the service at all; `executeOperation` checks the
         // URL the request is built for as well, which a path parameter can move.
         const refusal = callerTokenRefusal(callerToken, serviceBaseUrl);
-        if (refusal) throw new Error(`passthrough caller token refused: ${refusal}`);
+        if (refusal) throw new PublicMcpError(`passthrough caller token refused: ${refusal}`);
         return { context: { jwt: callerToken }, forwardedCallerToken: callerToken };
       }
       const token = await resolver.resolve(binding.vaultRef, resolveOptions);
-      if (!token) throw new Error(`bearer vaultRef "${binding.vaultRef}" did not resolve`);
-      return { context: { jwt: token } };
+      if (!token) throw new PublicMcpError(`bearer vaultRef "${binding.vaultRef}" did not resolve`);
+      return { context: { jwt: token }, publicAddressOnly };
     }
     case 'apiKey': {
       const value = await resolver.resolve(binding.vaultRef, resolveOptions);
-      if (!value) throw new Error(`apiKey vaultRef "${binding.vaultRef}" did not resolve`);
+      if (!value) throw new PublicMcpError(`apiKey vaultRef "${binding.vaultRef}" did not resolve`);
       // Use named apiKeys so the SecurityResolver routes it to the declared
       // header / query slot named in the bundle (the mapper carries the slot).
       // Also set the legacy single-apiKey field for resolvers that look at it.
-      return { context: { apiKeys: { [binding.name]: value }, apiKey: value } };
+      return { context: { apiKeys: { [binding.name]: value }, apiKey: value }, publicAddressOnly };
     }
     case 'oauth2': {
       const token = await resolver.resolve(binding.vaultRef, resolveOptions);
-      if (!token) throw new Error(`oauth2 vaultRef "${binding.vaultRef}" did not resolve`);
-      return { context: { oauth2Token: token } };
+      if (!token) throw new PublicMcpError(`oauth2 vaultRef "${binding.vaultRef}" did not resolve`);
+      return { context: { oauth2Token: token }, publicAddressOnly };
     }
   }
 }
@@ -226,7 +232,10 @@ export async function executeOperation(args: ExecuteOperationArgs): Promise<Exec
     });
   } catch (e) {
     if (e instanceof ToolCredentialsRequiredError) throw e;
-    return failure(0, `auth resolution failed: ${(e as Error).message}`);
+    const { isPublic, message } = toMcpError(e);
+    return isPublic
+      ? failure(0, `auth resolution failed: ${message}`)
+      : internalFailure('auth resolution failed', message);
   }
 
   args.onCredentials?.(auth.context);
@@ -267,14 +276,20 @@ async function sendOperation(
 
   const ssrf = await checkOutboundUrl(req.url, allowedHosts, outbound);
   if (!ssrf.ok) {
-    return failure(0, `ssrf check rejected request: ${ssrf.reason}`);
+    return internalFailure('ssrf check rejected request', String(ssrf.reason));
+  }
+  if (auth.publicAddressOnly && ssrf.addresses?.some(({ address }) => classifyIpAddress(address)?.range !== 'public')) {
+    return internalFailure(
+      'ssrf check rejected request',
+      `"${new URL(req.url).hostname}" is at a private address; name its exact origin in the provider's origins`,
+    );
   }
   if (outbound.egressProxy && outbound.egressProxyConnectTo !== 'hostname' && !ssrf.addresses?.length) {
     const hostname = new URL(req.url).hostname.replace(/^\[|\]$/g, '');
     if (!classifyIpAddress(hostname)) {
-      return failure(
-        0,
-        `ssrf check rejected request: no address of "${hostname}" was approved to ask the egress proxy for; ` +
+      return internalFailure(
+        'ssrf check rejected request',
+        `no address of "${hostname}" was approved to ask the egress proxy for; ` +
           "set outbound.egressProxyConnectTo: 'hostname' to have the proxy resolve it",
       );
     }
@@ -292,7 +307,7 @@ async function sendOperation(
   try {
     fetchImpl = deps.fetchImpl ?? (await outboundFetch(outbound, ssrf));
   } catch (e) {
-    return failure(0, `egress proxy unavailable: ${(e as Error).message}`);
+    return internalFailure('egress proxy unavailable', (e as Error).message);
   }
 
   const timeoutMs = entry.op.timeoutMs ?? outbound.defaultTimeoutMs;
@@ -381,7 +396,7 @@ async function sendOperation(
     } catch (e) {
       if (signal?.aborted) return abortedFailure(signal);
       if (timeoutController.signal.aborted) return failure(0, `timeout after ${timeoutMs}ms`);
-      return failure(0, fetchFailureMessage(e as Error, outbound));
+      return internalFailure('request to the service failed', fetchFailureMessage(e as Error, outbound));
     } finally {
       clearTimeout(timer);
     }
@@ -432,6 +447,11 @@ function concatChunks(chunks: readonly Uint8Array[], byteLength: number): Uint8A
 
 function failure(status: number, error: string): ExecutionResult {
   return { ok: false, status, data: null, error, responseBytes: 0 };
+}
+
+/** A failure whose reason is the server's own business: production tells the caller only `what` failed. */
+function internalFailure(what: string, reason: string): ExecutionResult {
+  return { ...failure(0, `${what}: ${reason}`), publicError: what };
 }
 
 function abortedFailure(signal: AbortSignal): ExecutionResult {

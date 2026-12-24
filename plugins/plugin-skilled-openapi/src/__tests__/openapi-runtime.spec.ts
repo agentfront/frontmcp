@@ -1,6 +1,6 @@
 import * as dns from 'node:dns';
 
-import { ToolCredentialsRequiredError } from '@frontmcp/sdk';
+import { PublicMcpError, ToolCredentialsRequiredError } from '@frontmcp/sdk';
 import { base64urlEncode } from '@frontmcp/utils';
 
 import { MemoryCredentialResolver } from '../executor/credential-resolver';
@@ -87,6 +87,21 @@ const buildDeps = (overrides: Partial<OpenApiRuntimeDeps> = {}): OpenApiRuntimeD
 });
 
 describe('executeOperation', () => {
+  it('sends a credential to a private address its provider names', async () => {
+    jest.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '10.0.0.7', family: 4 }] as never);
+    const fetchImpl = jest.fn(makeFetch({ body: {} }));
+
+    const result = await executeOperation({
+      entry: buildEntry(),
+      bundleId: 'acme',
+      input: { id: '42' },
+      deps: buildDeps({ resolver: { resolve: async () => 'connected-token' }, fetchImpl: fetchImpl as never }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('builds and sends a POST with bearer header + path interpolation + body', async () => {
     const calls: { url: string; method?: string; headers?: Headers; body?: unknown }[] = [];
     const result = await executeOperation({
@@ -152,6 +167,23 @@ describe('executeOperation', () => {
     expect(result.error).toMatch(/auth resolution failed/);
   });
 
+  it.each([
+    ['its reason when it is a public error', new PublicMcpError('connect the billing account first'), undefined],
+    ['only what failed when it is another', new Error('the vault is offline'), 'auth resolution failed'],
+  ])("has for the caller, of a resolver's error, %s", async (_title, thrown, publicError) => {
+    const resolver = { resolve: async () => Promise.reject(thrown) };
+
+    const result = await executeOperation({
+      entry: buildEntry(),
+      bundleId: 'acme',
+      input: { id: '1' },
+      deps: buildDeps({ resolver }),
+    });
+
+    expect(result).toMatchObject({ ok: false, error: `auth resolution failed: ${thrown.message}` });
+    expect(result.publicError).toBe(publicError);
+  });
+
   it('asks the resolver for the binding credential of the bundle and the caller', async () => {
     const resolve = jest.fn(async () => 'sk_for_caller');
     const authInfo = { sessionId: 'session-1', user: { sub: 'u1', iss: 'test', tenant: 'acme' } };
@@ -164,7 +196,12 @@ describe('executeOperation', () => {
       deps: buildDeps({ resolver: { resolve }, fetchImpl: makeFetch({ capture: (c) => calls.push(c) }) as never }),
     });
 
-    expect(resolve).toHaveBeenCalledWith('stripe', { bundleId: 'acme', authInfo });
+    expect(resolve).toHaveBeenCalledWith('stripe', {
+      bundleId: 'acme',
+      authInfo,
+      serviceBaseUrl: buildEntry().service.baseUrl,
+      onWildcardOrigin: expect.any(Function),
+    });
     expect(calls[0].headers?.get('Authorization')).toBe('Bearer sk_for_caller');
   });
 
@@ -341,6 +378,7 @@ describe('executeOperation', () => {
     });
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/ECONNREFUSED/);
+    expect(result.publicError).toBe('request to the service failed');
   });
 
   it('routes oauth2 tokens via the bearer header', async () => {

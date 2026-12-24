@@ -316,8 +316,9 @@ export interface CredentialProviderConfig<T extends Credential = Credential> {
   /**
    * The origins `this.fetch()` may send this provider's credential to: exact origins (`https://api.example.com`), or
    * every subdomain of a host (`https://*.example.com`). A request to any other origin is refused, and so is one to a
-   * loopback, private or link-local address unless an entry names its exact origin. Unset, the credential goes to any
-   * origin a tool asks for; 2.0 requires origins.
+   * loopback, private or link-local address unless an entry names its exact origin. Unset, `this.fetch()` sends the
+   * credential nowhere. The actions of `@frontmcp/plugin-skilled-openapi` that send it (`authProviders`) are held to
+   * the origins listed here too; unset, they send it to the service of the bundle.
    */
   origins?: string[];
 

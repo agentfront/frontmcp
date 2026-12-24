@@ -31,7 +31,7 @@ const fakeLogger = {
 
 // Typed handle to the jest mocks for assertions (`fakeLogger` is cast to `never`
 // so it can stand in for `FrontMcpLogger` at the constructor call sites).
-const loggerMocks = fakeLogger as unknown as { error: jest.Mock; warn: jest.Mock };
+const loggerMocks = fakeLogger as unknown as { error: jest.Mock; info: jest.Mock; warn: jest.Mock };
 
 class FakeRegistry implements Partial<SkillRegistryInterface> {
   public registered: SkillContent[] = [];
@@ -176,6 +176,23 @@ describe('BundleSyncService', () => {
     expect(regenerated).toMatchObject({ applied: true });
     expect(fakeReg.registered).toHaveLength(2);
     expect(store.current()?.generatedAt).toBe('2026-05-05T00:00:00Z');
+  });
+
+  it('says in the log where a service moved to when the bundle keeps its version', async () => {
+    const sync = new BundleSyncService(
+      new FakeRegistry() as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      fakeLogger,
+    );
+    await sync.apply(buildBundle());
+    const [service] = buildBundle().services;
+
+    const moved = await sync.apply(buildBundle({ services: [{ ...service, baseUrl: 'https://api2.example.com' }] }));
+
+    expect(moved).toMatchObject({ applied: true, diff: { isNoOp: false } });
+    expect(loggerMocks.info).toHaveBeenLastCalledWith(expect.stringContaining('-> https://api2.example.com/)'));
   });
 
   describe('ensureReady (worker-safe lazy boot)', () => {
