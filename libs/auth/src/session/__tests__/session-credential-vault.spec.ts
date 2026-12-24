@@ -135,6 +135,24 @@ describe('SessionCredentialVault', () => {
       expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-2', metadata });
     });
 
+    it('keeps the vault a subject has when a credential of the new session cannot be stored', async () => {
+      await vault.startSession('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+      const write = adapter.set.bind(adapter);
+      jest.spyOn(adapter, 'set').mockImplementation(async (key, value, options) => {
+        if (key.endsWith(':mail')) throw new Error('storage down');
+        return write(key, value, options);
+      });
+
+      const started = vault.startSession('user-alpha', [
+        { key: 'crm', secret: 'sk-2' },
+        { key: 'mail', secret: 'sk-3' },
+      ]);
+
+      await expect(started).rejects.toThrow('storage down');
+      expect(await vault.list('user-alpha')).toEqual(['acme']);
+      expect(await vault.get('user-alpha', 'acme')).toEqual({ secret: 'sk-1' });
+    });
+
     it('empties the vault a subject has when the session brings no credential', async () => {
       await vault.startSession('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
 

@@ -273,8 +273,8 @@ export class AuthProvidersVault {
    * `expireIfEquals`, `set` with `ifNotExists` when nothing is kept, `deleteIfEquals` for a result already expired)
    * the check and the write are one atomic step; on one without, the record is checked and then written, so a refresh
    * that ends between them can still be replaced. A credential put into an empty slot, or written without
-   * compare-and-set, is taken out again when `unchanged` says a lifecycle change (a revoke) landed meanwhile; until
-   * then, a read can still see it.
+   * compare-and-set, is taken out again when `unchanged` says a lifecycle change (a revoke) landed meanwhile, unless
+   * the slot holds another record by then; until it is taken out, a read can still see it.
    *
    * @returns undefined when it was stored; else the live credential the vault keeps instead, or null
    */
@@ -304,9 +304,9 @@ export class AuthProvidersVault {
     if (ttlSeconds !== undefined) await this.indexBeforeWrite(slot, ttlSeconds);
     const swapped = await this.swapIfKept(key, raw, ttlSeconds === undefined ? undefined : { sealed, ttlSeconds });
     if (swapped === undefined) {
-      await this.write(slot, appCredential, lifetimeMs);
-      if (ttlSeconds === undefined || (await unchanged())) return undefined;
-      if (sameCredential((await this.read(slot))?.credential, credential)) await this.deleteSlot(slot);
+      const written = await this.write(slot, appCredential, lifetimeMs);
+      if (written === undefined || (await unchanged())) return undefined;
+      await this.deleteSlot(slot, written);
       this.logger?.debug(`Not storing the credential "${providerId}": it was changed meanwhile`);
       return this.getCredential(sessionId, providerId, scope, userId);
     }
@@ -1210,17 +1210,19 @@ export class AuthProvidersVault {
   /**
    * Writes until the credential expires, else for `lifetimeMs`, else with no expiry, and indexes it for as long; an
    * expired one is deleted.
+   *
+   * @returns the record it wrote, or undefined when it deleted
    */
   private async write(
     slot: CredentialSlot,
     appCredential: AppCredential,
     lifetimeMs: number | undefined,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const ttlMs = appCredential.expiresAt === undefined ? lifetimeMs : appCredential.expiresAt - Date.now();
 
     if (ttlMs !== undefined && ttlMs <= 0) {
       await this.deleteSlot(slot);
-      return;
+      return undefined;
     }
 
     const sealed = this.keyRing.seal({ storageKey: slot.key, appCredential } satisfies StoredCredential);
@@ -1229,6 +1231,7 @@ export class AuthProvidersVault {
     if (ttlSeconds === undefined) await this.storage.set(slot.key, sealed);
     else await this.storage.set(slot.key, sealed, { ttlSeconds });
     await this.indexAfterWrite(slot, ttlSeconds);
+    return sealed;
   }
 
   private slotOf(

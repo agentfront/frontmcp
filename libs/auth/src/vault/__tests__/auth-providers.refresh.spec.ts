@@ -531,6 +531,28 @@ describe('AuthProvidersVault.storeRefreshedCredential()', () => {
     expect(await storage.keys('*:github')).toEqual([]);
   });
 
+  it('leaves the record a change stored meanwhile, of the same credential too, on a store without compare-and-set', async () => {
+    const storage = await memoryStore();
+    const vault = new AuthProvidersVault(withoutCompareAndSet(storage), { pepper: 'refresh-spec' });
+
+    const answer = await vault.storeRefreshedCredential(
+      SESSION,
+      'github',
+      oauth('at-a', 'rt-a'),
+      'user',
+      'alice',
+      undefined,
+      () => true,
+      async () => {
+        await vault.storeCredential(SESSION, 'github', oauth('at-a', 'rt-a'), 'user', 'alice', 60_000);
+        return false;
+      },
+    );
+
+    expect(answer).toMatchObject({ accessToken: 'at-a' });
+    expect(await keptIn(vault)).toBe('rt-a');
+  });
+
   it('keeps the TTL of the credential it stores', async () => {
     const storage = await memoryStore();
     const vault = new AuthProvidersVault(storage, { pepper: 'refresh-spec' });
