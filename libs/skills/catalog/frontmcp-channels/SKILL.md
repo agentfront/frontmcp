@@ -148,7 +148,7 @@ Channels are a Claude Code research preview and may change. `references/channel-
 
 - [ ] `twoWay: true` is set on channels that need replies
 - [ ] `channel-reply` tool appears in tool list
-- [ ] `onReply()` is implemented and forwards to external system (if it throws, `channel-reply` answers an error result)
+- [ ] `onReply()` is implemented and forwards to external system (if it throws, `channel-reply` answers an error result; throw a `PublicMcpError` for a reason Claude should read)
 - [ ] Sender authentication is enforced before emitting events
 
 ### Sources

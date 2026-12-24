@@ -5540,6 +5540,34 @@ return Object.keys(reports); // ['read']
 
 **Automatic fix:** no
 
+## BC2-320: `channel-reply` answers an error of `onReply()` as any tool does
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+When `onReply()` of a two-way channel throws, `channel-reply` still answers `isError: true`, and the answer is now that of any tool that throws. A `PublicMcpError` answers its own message and code. In production any other error answers `Internal FrontMCP error. Please contact support with error ID: err_…`, and its message is in the server's log under that ID; in development its message goes out as before. The text no longer starts with `Error: Failed to send reply to channel`, and `_meta` has the `code` and the `errorId`. To change: throw a `PublicMcpError` from `onReply()` for a reason Claude should read, such as a closed chat, and look for `isError` instead of the text.
+
+**Before:**
+
+```typescript
+// 1.x
+async onReply(reply: string) {
+  if (!(await post(reply)).ok) throw new Error('The chat is closed');
+}
+// content: 'Error: Failed to send reply to channel "support": The chat is closed'
+```
+
+**After:**
+
+```typescript
+// 2.0: a reason for Claude to read is a public error
+async onReply(reply: string) {
+  if (!(await post(reply)).ok) throw new PublicMcpError('The chat is closed', 'CHAT_CLOSED', 409);
+}
+// content: 'The chat is closed', _meta.code: 'CHAT_CLOSED'
+```
+
+**Automatic fix:** no
+
 ## BC2-321: In a browser, a channel handles the event of a request after that request
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

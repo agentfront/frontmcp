@@ -2,7 +2,8 @@
  * The `channel-reply` tool: a session replies only to a message it received, named by that message's `reply_token`,
  * and `onReply()` gets that message's `meta`, so a caller cannot write to a destination of its own choosing or through
  * a channel it was never told. A request without a session (MCP 2026-07-28, an in-process call) is refused unless
- * `channels.replyRequiresSubscription` is `false`. A refusal names no other channel.
+ * `channels.replyRequiresSubscription` is `false`. A refusal names no other channel. An error of `onReply()` is
+ * answered as the error of any tool is.
  */
 import 'reflect-metadata';
 
@@ -17,6 +18,7 @@ import {
 } from '../../common';
 import type { DirectClient } from '../../direct';
 import { connect } from '../../direct/connect';
+import { PublicMcpError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 
@@ -278,6 +280,66 @@ describe('channel-reply without a session', () => {
       await refusing.dispose();
       await allowing.dispose();
     }
+  });
+});
+
+describe('channel-reply when onReply() throws', () => {
+  const nodeEnv = process.env['NODE_ENV'];
+  let failure: Error;
+
+  @Channel({ name: 'pager', source: { type: 'manual' }, twoWay: true })
+  class PagerChannel extends ChannelContext {
+    async onEvent(payload: unknown): Promise<ChannelNotification> {
+      return { content: String(payload) };
+    }
+
+    override async onReply(): Promise<void> {
+      throw failure;
+    }
+  }
+
+  @App({ id: 'duty', name: 'Duty', channels: [PagerChannel] })
+  class DutyApp {}
+
+  afterEach(() => {
+    process.env['NODE_ENV'] = nodeEnv;
+  });
+
+  async function answerInProduction(error: Error) {
+    failure = error;
+    const { handler, instance } = await createTestFetchServer({
+      info: { name: 'channel-reply', version: '1.0.0' },
+      apps: [DutyApp],
+      channels: { enabled: true, replyRequiresSubscription: false },
+    });
+    process.env['NODE_ENV'] = 'production';
+    try {
+      const { message } = await rpc20260728(handler, 'tools/call', {
+        name: 'channel-reply',
+        arguments: { channel_name: 'pager', text: 'on it' },
+      });
+      return message.result as { isError?: boolean; _meta: Record<string, unknown> };
+    } finally {
+      await instance.shutdown();
+    }
+  }
+
+  it('answers the message of a PublicMcpError', async () => {
+    const answer = await answerInProduction(new PublicMcpError('The chat is closed', 'CHAT_CLOSED', 409));
+
+    expect(answer.isError).toBe(true);
+    expect(textOf(answer)).toBe('The chat is closed');
+    expect(answer._meta['code']).toBe('CHAT_CLOSED');
+  });
+
+  it('answers any other error with its error id in production', async () => {
+    const answer = await answerInProduction(new Error('no route to the pager service'));
+
+    expect(answer.isError).toBe(true);
+    expect(answer._meta['errorId']).toMatch(/^err_/);
+    expect(textOf(answer)).toBe(
+      `Internal FrontMCP error. Please contact support with error ID: ${answer._meta['errorId']}`,
+    );
   });
 });
 
