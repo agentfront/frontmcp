@@ -76,6 +76,11 @@ interface EncryptedCredentialRecord {
   enc: EncryptedData;
   /** Set for one that the sign-in stored which started the vault. */
   fromSignIn?: true;
+  /**
+   * When `add()` was called for it, in ms since the epoch by the clock of that instance; unset for another one, and one
+   * an earlier version stored.
+   */
+  addedAt?: number;
 }
 
 /** Internal: the pending-authorize accumulator. */
@@ -223,44 +228,50 @@ export class SessionCredentialVault {
   /**
    * Encrypt + store a single credential into the vault identified by
    * `(sub, vaultId)` and add its key to the key set. Used both to commit
-   * authorize-time credentials (`fromSignIn`) and to additively add a credential mid-session.
+   * authorize-time credentials (`fromSignIn`) and to additively add a credential mid-session (`addedAt`).
    */
   async store(
     sub: UserStoreOwner,
     vaultId: string,
     key: string,
     value: StoredCredential,
-    { fromSignIn = false }: { fromSignIn?: boolean } = {},
+    { fromSignIn = false, addedAt }: { fromSignIn?: boolean; addedAt?: number } = {},
   ): Promise<void> {
     const aesKey = await this.deriveKey(sub, vaultId);
     const enc = await this.encryption.encryptObject(this.normalize(value), aesKey);
-    const record: EncryptedCredentialRecord = { enc, ...(fromSignIn && { fromSignIn }) };
+    const record: EncryptedCredentialRecord = { enc, ...(fromSignIn && { fromSignIn }), addedAt };
     await this.storage.set(this.dataKey(sub, vaultId, key), JSON.stringify(record), this.credentialSetOpts);
     await this.addKeyToSet(sub, vaultId, key);
   }
 
   /**
    * Add credentials to the subject's current vault, made when it has none. A sign-in can start a new vault meanwhile:
-   * they are added to that one too, twice at most, but for those that the sign-in brought itself.
+   * they are added to that one too, twice at most, but for those that the sign-in brought itself, or that a later call
+   * added there already. Which of two such calls is the later one is told by the clocks of their instances: its credential
+   * is lost when its clock is behind the other one by more than the time between the two calls. Otherwise the time does
+   * not count, and the last write stays.
    *
    * @throws CredentialStorageError when sign-ins kept starting new vaults, and the current one lacks the credentials
    */
   async add(sub: UserStoreOwner, credentials: ReadonlyArray<{ key: string } & StoredCredential>): Promise<void> {
+    const addedAt = Date.now();
     for (let round = 0; round < 3; round++) {
       const vaultId = await this.ensureVault(sub);
       for (const { key, secret, metadata } of credentials) {
-        if (round > 0 && (await this.isFromSignIn(sub, vaultId, key))) continue;
-        await this.store(sub, vaultId, key, { secret, metadata });
+        if (round > 0 && (await this.keepsNewer(sub, vaultId, key, addedAt))) continue;
+        await this.store(sub, vaultId, key, { secret, metadata }, { addedAt });
       }
       if ((await this.getVaultId(sub)) === vaultId) return;
     }
     throw new CredentialStorageError('the user signed in again each time the credentials were added');
   }
 
-  /** Whether the sign-in that started the vault stored the credential `key`, and nobody replaced it since. */
-  private async isFromSignIn(sub: UserStoreOwner, vaultId: string, key: string): Promise<boolean> {
+  /** Whether the vault keeps a `key` of the sign-in that started it, or one added after `addedAt`. */
+  private async keepsNewer(sub: UserStoreOwner, vaultId: string, key: string, addedAt: number): Promise<boolean> {
     const raw = await this.storage.get(this.dataKey(sub, vaultId, key));
-    return !!raw && (JSON.parse(raw) as EncryptedCredentialRecord).fromSignIn === true;
+    if (!raw) return false;
+    const kept = JSON.parse(raw) as EncryptedCredentialRecord;
+    return kept.fromSignIn === true || (kept.addedAt ?? 0) > addedAt;
   }
 
   /**

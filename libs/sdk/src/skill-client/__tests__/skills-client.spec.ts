@@ -110,6 +110,13 @@ describe('DirectClient skills', () => {
     await expect(client.readSkill(deploy, 'missing.md')).rejects.toMatchObject({ reason: 'unlisted' });
   });
 
+  it('reads the text of a file, whichever case the letters of the scheme have', async () => {
+    const text = await client.readSkillTextUri('skill://deploy-app/references/rollback.md');
+
+    expect(text).toContain('# Rollback');
+    await expect(client.readSkillTextUri('SKILL://deploy-app/references/rollback.md')).resolves.toBe(text);
+  });
+
   it('gets a skill hidden from discovery, and reads it checked', async () => {
     const skill = await client.getSkill('skill://secret-helper/SKILL.md');
 

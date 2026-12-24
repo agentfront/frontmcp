@@ -123,6 +123,13 @@ export interface TaskRecord {
   surface?: CallSurface;
 
   /**
+   * The skills active in the session when the call created the task, as `SkillSessionManager.exportSession` writes them.
+   * A detached CLI worker holds the calls the tool makes to them, whatever the session activates later. None when no
+   * skill was active.
+   */
+  skillSession?: string;
+
+  /**
    * The Workload Identity Provider entry of an owner that is a WAG principal: the token's `wag.entry` and the
    * provider's issuer. A `tasks/update` does not resume the task once the entry is disabled or removed.
    * @experimental

@@ -199,14 +199,19 @@ info or running tool:
 - The look for ended subscriptions takes a turn of its own, after the request that found it due.
 - So does each message a channel's service connection hands to `pushIncoming()`, and the check of an event's payload and
   rules before a `trigger: 'event'` workflow starts.
-- An app event (`channelEventBus.emit()`) that a request emits takes no turn: it is handled in that request, such as that
-  of the tool that emits it, which does not wait for the channel's `onEvent()`. When `onEvent()` is still at work as that
-  request goes on, its call fails with `AsyncContextOverlapError`. Each one emitted while no request or background job
-  runs, by page code or by the `onEvent()` of an earlier one, takes a turn of its own, so emit it from page code.
+- An event of a request that a channel handles (an app event a tool emits with `channelEventBus.emit()`, the end of a job
+  or of an agent) takes a turn of its own, after that request, with the request's caller, session and trace. The call is
+  answered without waiting for the channel, whose `onEvent()` cannot fail it. So never await in a tool what the
+  `onEvent()` of an event it raises does: it starts once the tool's request has ended, or while that request waits for an
+  answer of its client (`this.elicit()`), which gives up the turn for that time. An app event emitted while no
+  request or background job runs takes a turn too. One that page code emits while a request runs counts as an event of
+  that request, so let a tool, a job or an idle page emit it.
 - `onEvent()` has the turn it runs in until it ends, as a request does. It calls tools with `this.callTool()` and
   publishes with `this.events.publish()`. Never await `server.callTool()` or `server.events.publish()` there: the call
   waits for the turn of the `onEvent()` that awaits it, and every later request of the page waits behind them. Nor may it
   wait for what the `onEvent()` of an app event it emits does, since that one runs after it.
+- A tool that `this.callTool()` called and that timed out keeps running in the turn of the request that called it. A tool
+  that goes on after such a timeout fails with `AsyncContextOverlapError`, so let the error of the call end it.
 - Work that every request shares takes no turn, since the request that starts it may wait for it: a computed resource's
   `produce`, a `global` credential provider's `factory`, the discovery of a remote app, a server built by `create()` or
   `connect()`. It leaves the running request only until its first `await`. It must not call a server of the page, which
@@ -264,7 +269,7 @@ Things that trip people up with `@frontmcp/react`:
 - With Vite 7 (Rollup), don't `await create()` at the top level of the entry module — call it from a function or `.then()`. Rollup can put modules the SDK imports lazily in a chunk that imports the entry back, and the top-level `await` then waits on itself.
 - Hook options may be written inline. `useStoreResource` / `useReduxResource` / `useValtioResource` and `useApiClient` register again only when the store name, the server, the set of selector / action names (not their order), or what an API operation declares changes; functions are read from the latest render.
 - `useApiClient` sends the arguments an operation declares `in: 'query'` as the query string and `in: 'header'` as headers. `parseOpenApiSpec` fills `operation.parameters`; a hand-written operation lists them itself (`parameters: [{ name: 'limit', in: 'query' }]`), or its non-path, non-`body` arguments are not sent. Arrays and objects follow the parameter's OpenAPI `style` / `explode` (which `parseOpenApiSpec` keeps): a query array repeats the key and a query object sends each property as its own parameter by default (`spaceDelimited`, `pipeDelimited` and `deepObject` are honored); a header array or object is comma-separated. A `body` is sent as JSON: for an operation that takes a form, `multipart/form-data` or a text, use `OpenapiAdapter` on a server, or a `client` of your own.
-- `useApiClient` checks the arguments that fill an operation's path: one that is missing (`_meta.code` `INVALID_INPUT`), or that is an object, is empty, `.` or `..`, or contains `/` or `\` (`INVALID_PATH_PARAMETER`) answers an `isError: true` result, and no request is sent. For an API whose ids contain a slash (`group/project`), pass `allowPathSlashes: true`: the `/` is sent as `%2F`, and a `\` or an empty, `.` or `..` segment is still refused. Earlier releases sent such values, and a missing one as the literal `{id}`.
+- `useApiClient` checks the arguments that fill an operation's path: one that is missing (`_meta.code` `INVALID_INPUT`), or that is an object, is empty, `.` or `..`, starts with `;`, `.;` or `..;`, or contains `/` or `\` (`INVALID_PATH_PARAMETER`) answers an `isError: true` result, and no request is sent. For an API whose ids contain a slash (`group/project`), pass `allowPathSlashes: true`: the `/` is sent as `%2F`, and a `\` is still refused, as is a segment that is empty, `.` or `..`, or starts with `;`, `.;` or `..;`. Earlier releases sent a missing one as the literal `{id}`.
 - `ToolForm` shows an optional enum without a default as unset (an empty choice), and leaves it out of the arguments until the user picks a value.
 
 - `useCallTool`'s `data` is the whole MCP `CallToolResult` (`content`, `structuredContent`, `isError`), not the tool's return value. Render `data.structuredContent ?? data.content`, never `String(data)`. A tool-side failure resolves with `data.isError === true`; `error` is only set when the call throws (for example when the client is not connected).

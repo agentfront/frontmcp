@@ -19,9 +19,9 @@ export type CodeCallRunRecordStatus = CodeCallRunStatus | 'paused' | 'resuming' 
 export type CodeCallCallOutcome = 'success' | 'failure' | 'unfinished';
 
 /**
- * Where a failed call failed: `access` (policy or not found), `input`, `limit` (rate or quota), `execute` (the tool),
- * `result` (its tool ran, and its result was refused), or `review` (a call-phase decision of the review or a budget,
- * before the call reached the tool handler).
+ * Where a failed call failed: `access` (policy, not found, or a hook's refusal before the tool), `input`, `limit` (rate
+ * or quota), `execute` (the tool, or it may have run), `result` (its tool ran, and its result was refused), or `review`
+ * (a call-phase decision of the review or a budget, before the call reached the tool handler).
  */
 export type CodeCallCallPhase = 'access' | 'input' | 'limit' | 'execute' | 'result' | 'review';
 

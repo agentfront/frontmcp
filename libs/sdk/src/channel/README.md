@@ -91,6 +91,8 @@ sequenceDiagram
 
 Each message of a two-way channel carries a `reply_token` attribute, minted for the session it reaches (the latest 256 per session are kept). A request that runs in a session replies with `channel-reply` only to a message that session received: it passes that message's `reply_token`, and `onReply()` gets that message's `meta` (the `meta` of the tool call is not used). A token another session received, or one of another channel, is refused. A request without a session (MCP 2026-07-28, stateless HTTP, an in-process call) is refused, unless `channels.replyRequiresSubscription: false` is set: it then replies through any two-way channel with its own `meta`, and the server logs a startup warning. A refusal for an unsubscribed or session-less caller answers the same error as a missing channel and lists no channel names.
 
+When `onReply()` throws, `channel-reply` answers `isError: true` like any tool that throws: with the message of a `PublicMcpError`, and in production with an error ID for any other error, whose message is in the server's log.
+
 ## Capability Handshake
 
 A session gets channel notifications when it is **channel capable**. The rule depends on the transport
@@ -347,7 +349,10 @@ sequenceDiagram
 
 When an event arrives:
 
-1. Source triggers `ChannelInstance.handleEvent(payload)`
+1. A source of the server (`app-event`, `agent-completion`, `job-completion`) calls
+   `ChannelInstance.handleRaisedEvent(payload)`. Where requests take turns (a browser build), the event is handled in a
+   turn of its own, so that the call that raised it does not wait for the channel. The other sources call
+   `ChannelInstance.handleEvent(payload)`, a webhook within its own request. Both then handle the event as follows
 2. Instance creates a `ChannelContext` and calls `onEvent(payload)` in a request context of its own: a copy of the
    request the event was raised in, or a new anonymous one. The context keeps it for what `onEvent()` leaves for later
 3. The returned `ChannelNotification` is merged with static metadata

@@ -1925,7 +1925,7 @@ export class Scope extends ScopeEntry {
       import('../skill/session/index.js'),
       import('../skill/hooks/index.js'),
     ]);
-    const store = skillSession.createSkillSessionStore({ type: 'memory' });
+    const store = new skillSession.StoredSkillSessionStore(() => this.transportService, this.logger);
 
     this._skillSession = new skillSession.SkillSessionManager(
       {
@@ -1949,9 +1949,7 @@ export class Scope extends ScopeEntry {
       this.logger.verbose('Skill tool authorization guard hook registered');
     }
 
-    this.logger.verbose('Skill session manager initialized', {
-      storeType: store.type,
-    });
+    this.logger.verbose('Skill session manager initialized');
   }
 
   /** The MCP session the server verified for the request being served, if any. */

@@ -3622,7 +3622,7 @@ await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a,b
 
 **Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
 
-CodeCall decides about the tool a script or `codecall.invoke` names: its policy, budgets and review read that tool. In 1.x a hook of the server on `tools:call-tool` that switches the call to another tool (rewrites `state.input.name` in `Will('findTool')`, or sets `state.tool` after `findTool`) also switched the calls CodeCall makes. In 2.0 such a call is refused before the other tool is built, whatever the hook's stage and priority: `codecall.invoke` answers `Tool "…" not found`, and a script's `callTool()` fails with the code `NOT_FOUND`. Unchanged: a client's own `tools/call` and `this.callTool()`, which the hook still switches, hooks that change the arguments, and a hook that ends the call itself with `respond()`. To change, either keep the hook and name the second tool where the call is made (the script or `codecall.invoke` calls it by its own name), or remove the hook and let the first tool call the second with `this.callTool()`. With the hook in place CodeCall refuses the call to the first tool, so that tool does not run. Verify: a script gets the result you expect, and the server's log has no `refused a call CodeCall judged for another tool`.
+CodeCall decides about the tool a script or `codecall.invoke` names: its policy, budgets and review read that tool. In 1.x a hook of the server on `tools:call-tool` that switches the call to another tool (rewrites `state.input.name` in `Will('findTool')`, or sets `state.tool` after `findTool`) also switched the calls CodeCall makes. In 2.0 such a call is refused before the other tool is built, whatever the hook's stage and priority: `codecall.invoke` answers `Tool "…" is not available`, as for a tool that is not there, and a script's `callTool()` fails with the code `NOT_FOUND`. Unchanged: a client's own `tools/call` and `this.callTool()`, which the hook still switches, hooks that change the arguments, and a hook that ends the call itself with `respond()`. To change, either keep the hook and name the second tool where the call is made (the script or `codecall.invoke` calls it by its own name), or remove the hook and let the first tool call the second with `this.callTool()`. With the hook in place CodeCall refuses the call to the first tool, so that tool does not run. Verify: a script gets the result you expect, and the server's log has no `refused a call CodeCall judged for another tool`.
 
 **Before:**
 
@@ -3811,9 +3811,9 @@ await callTool('createToken', { grant_type: 'refresh', scope: ['a', 'b'] });
 
 ## BC2-237: OpenAPI parameters are sent by their style, and a query is percent-encoded
 
-**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi`, `@frontmcp/react` | **Category:** change | **Severity:** medium
 
-In 2.0 a request follows the OpenAPI document in every place of a parameter. A path, header or cookie parameter takes a list, and a path or header parameter an object, sent by its `style` and `explode`; `style: label` and `style: matrix` add their prefix (`/.7`, `/;id=7`), which 1.x left out, also for a single value. A query writes a space as `%20` where 1.x wrote `+`, keeps `(`, `)`, `!` and `~` as they are where 1.x wrote `%28`, `%29`, `%21` and `%7E`, joins the values of a list or an object with `,` where 1.x wrote `%2C`, and keeps the reserved characters of a value with `allowReserved: true`: an API that decodes its query reads the same values. A `deepObject` value can hold objects and lists, and a list with `style: deepObject` and no `explode` repeats its name, where 1.x joined it with commas. An empty list of a query parameter that is not exploded is left out, and so is an empty object with `spaceDelimited` or `pipeDelimited`, where 1.x sent the name with an empty value. A parameter with `content` is sent in its media type, so `application/x-www-form-urlencoded` takes an object and a text type no list or object; an OpenAPI 3.2 parameter `in: querystring` is the whole query, and in JSON or a text type it leaves no place for a credential in the query: a call that has one fails, where 1.x sent the parameter as a pair beside it (send the credential in a header). A server URL takes the defaults of its variables. A call fails with `INVALID_INPUT` and sends nothing for a `null` inside a list or an object of a parameter (1.x sent an empty value), for an item, a name or a value that holds the separator it is joined with, for one in a header with a `"` that is not closed, for a `;` in a `matrix` parameter, for a property of an exploded object that has the name of another parameter in the same place, for an object of a `deepObject` parameter named as a part of another one when a call gives both (`page[number]` beside `page`), for a `Cookie` header parameter of a bundle written by hand that holds a cookie the operation has a parameter for, and for a text with half of a surrogate pair; it fails with `INVALID_HEADER_VALUE` for a header value that begins or ends with a space, which HTTP drops. With the OpenAPI 3.2 `style: cookie` a cookie is sent as it is given, and refused where it has to be percent-encoded, where 1.x encoded it. A tool whose path in the document doesn't begin with `/`, or has an empty, `.` or `..` segment, fails its calls. Error texts end with the operation (`… cannot be null (operation 'listOrders')`), and the codes are unchanged. The way back, for an API that reads another form: change the `style`, `explode` or `schema` of the parameter in the document, or in an overlay (`loadOptions.overlays`): `style: simple` for a path without a prefix, `type: string` for a value the caller writes itself. There is no option for the escapes of a query. Unchanged: which values a path parameter can hold (`allowPathSlashes`), the redirect rules, and `useApiClient` of `@frontmcp/react`. Verify: your tests that compare a request URL as text, and one call of each operation with a `label`, `matrix` or `content` parameter.
+In 2.0 a request follows the OpenAPI document in every place of a parameter. A path, header or cookie parameter takes a list, and a path or header parameter an object, sent by its `style` and `explode`; `style: label` and `style: matrix` add their prefix (`/.7`, `/;id=7`), which 1.x left out, also for a single value. A query writes a space as `%20` where 1.x wrote `+`, keeps `(`, `)`, `!` and `~` as they are where 1.x wrote `%28`, `%29`, `%21` and `%7E`, joins the values of a list or an object with `,` where 1.x wrote `%2C`, and keeps the reserved characters of a value with `allowReserved: true`: an API that decodes its query reads the same values. A `deepObject` value can hold objects and lists, and a list with `style: deepObject` and no `explode` repeats its name, where 1.x joined it with commas. A path value that starts with `;`, `.;` or `..;` is refused, in `useApiClient` of `@frontmcp/react` too, and with `allowPathSlashes` so is one with such a segment: give the value without that start. The adapter writes the `;id=` of a `style: matrix` parameter itself. A path with a `.` or `..` directly before such a parameter (`/f/.{id}`) isn't supported, since every value gives such a start (`/f/.;id=7`): leave the operation out (`generateOptions.excludeOperations` of the adapter) and call it from a tool of your own. An empty list of a query parameter that is not exploded is left out, and so is an empty object with `spaceDelimited` or `pipeDelimited`, where 1.x sent the name with an empty value. A parameter with `content` is sent in its media type, so `application/x-www-form-urlencoded` takes an object and a text type no list or object; an OpenAPI 3.2 parameter `in: querystring` is the whole query, and in JSON or a text type it leaves no place for a credential in the query: a call that has one fails, where 1.x sent the parameter as a pair beside it (send the credential in a header). A server URL takes the defaults of its variables. A call fails with `INVALID_INPUT` and sends nothing for a `null` inside a list or an object of a parameter (1.x sent an empty value), for an item, a name or a value that holds the separator it is joined with, for one in a header with a `"` that is not closed, for a `;` in a `matrix` parameter, for a property of an exploded object that has the name of another parameter in the same place, for an object of a `deepObject` parameter named as a part of another one when a call gives both (`page[number]` beside `page`), for a `Cookie` header parameter of a bundle written by hand that holds a cookie the operation has a parameter for, and for a text with half of a surrogate pair; it fails with `INVALID_HEADER_VALUE` for a header value that begins or ends with a space, which HTTP drops. With the OpenAPI 3.2 `style: cookie` a cookie is sent as it is given, and refused where it has to be percent-encoded, where 1.x encoded it. A tool whose path in the document doesn't begin with `/`, or has an empty, `.` or `..` segment, fails its calls. Error texts end with the operation (`… cannot be null (operation 'listOrders')`), and the codes are unchanged. The way back, for an API that reads another form: change the `style`, `explode` or `schema` of the parameter in the document, or in an overlay (`loadOptions.overlays`): `style: simple` for a path without a prefix, `type: string` for a value the caller writes itself. There is no option for the escapes of a query. Unchanged: the other rules for a path value (`allowPathSlashes`), the redirect rules, and everything else in `useApiClient` of `@frontmcp/react`. Verify: your tests that compare a request URL as text, and one call of each operation with a `label`, `matrix` or `content` parameter.
 
 **Before:**
 
@@ -4839,7 +4839,7 @@ setAuthInfo(bob); // this.context.sessionId is 's-1:<hash>'
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need one each too when they run jobs there, and a `tasks.keyPrefix` each when they run tasks. Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
+In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need one each too when they register job definitions there at runtime (their runs are apart, BC2-322), and a `tasks.keyPrefix` each when they run tasks. Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
 
 **Before:**
 
@@ -5491,6 +5491,179 @@ In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: st
 ```typescript
 // 2.0, with ui.contentSecurity
 // <div style="position: inherit; top: 0"> becomes <div style=" top: 0">
+```
+
+**Automatic fix:** no
+
+## BC2-318: The active skills of a session are kept in its session store
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+A skill that a client activates with `skills/load` (`activateSession: true`) is active for as long as the session lasts. In 2.0 a server with a session store (`redis`, `sqlite`, `transport.persistence`) keeps the active skills in the record of the session, so that every instance holds the session's `tools/call` to them, also after a restart. In 1.x the instance that answered `skills/load` keeps them in its memory. A task that runs in a worker process (`tasks.runner: 'cli'`) runs under the skills that were active when it was created; what the session activates later applies to its next calls. When the server cannot tell which skills are active, it runs no tool. While the session store cannot be read or written, `tools/call` on a server with skills, and `skills/load` with `activateSession: true`, fail with `SKILL_SESSION_UNKNOWN` (503, retryable), and the session goes on once the store answers. That holds for a session opened in process too when the host names its id (`session: { id }`). A session whose record is gone, or does not tell its active skills, ends: the requests that follow get `404`, and the client initializes a new session, in which no skill is active. A server with skills ends a session that 1.x stored in that way, and a server without skills one that has an active skill. While instances of 1.x and 2.0 share a store, a session that both serve ends too, so update all of them. Each `tools/call` of a stored session reads the record when the server has skills, and the `tool_called` event of a skill session counts its `callNumber` from the last change of the skills. Unchanged: a session without a store, one over stdio, and one opened in process under an id the server makes, which keep their active skills in memory, and a request without an MCP session, which activates none (`session.activated` is `false`). To change: a client initializes again when it gets `404`, and then activates its skill again. A class that implements `SessionStore` of `@frontmcp/auth` also needs `update(sessionId, change, ttlMs)`, which replaces a stored session in one step.
+
+**Before:**
+
+```typescript
+// 1.x: after a restart or an update, initialize again and activate the skill again
+await client.connect(transport);
+await client.request('skills/load', { skillIds: ['review-pr'], activateSession: true, policyMode: 'strict' });
+```
+
+**After:**
+
+```typescript
+// 2.0: do that once after the update. From then on the session keeps its active skills, also after a restart
+await client.callTool({ name: 'merge_pr', arguments: {} }); // refused: not a tool of `review-pr`
+```
+
+**Automatic fix:** no
+
+## BC2-319: CodeCall and a loaded skill name the tools whose feature flag is on for the caller
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-codecall`, `@frontmcp/plugin-feature-flags` | **Category:** change | **Severity:** low
+
+A tool whose `featureFlag` is off for the caller is left out of `tools/list` and refused by `tools/call`. In 2.0 `codecall.search`, `codecall.describe`, a script's `getTool()` and its namespaces leave it out too, with `review` on a call of it is denied as of a tool that is not available, and `skills/load`, `GET /skills/{id}` and `/llm_full.txt` report it as missing, without its schema, and `skills/search` as not available. A namespace whose tools are all left out is gone, and a script that names it is refused as a whole (`Unknown identifier`). In 1.x they name it, and the call is refused. They ask a new flow, `tools:filter`, which tools are on for the caller: it leaves out the tools whose `enabled` is off, `FeatureFlagPlugin` those whose flag is off, and a plugin of your own can hook it. Each search, description and script evaluates the flags of the tools, in one batch. `skills/search` gives `available: false` for each tool that `skills/load` reports as missing, whatever the reason. Unchanged: the call itself, which answers `FEATURE_FLAG_DISABLED`, and the answers of `codecall.search` and `codecall.describe`, which are kept for a minute per caller. To change: a plugin that hides tools from `tools/list` with its own `tools:list-tools` hook hides them from CodeCall and loaded skills with a `Did('filterTools')` hook on `tools:filter`.
+
+**Before:**
+
+```typescript
+// 1.x: reports.forecast has `featureFlag: 'planning'`, which is off
+return Object.keys(reports); // ['read', 'forecast']
+```
+
+**After:**
+
+```typescript
+// 2.0
+return Object.keys(reports); // ['read']
+```
+
+**Automatic fix:** no
+
+## BC2-320: `channel-reply` answers an error of `onReply()` as any tool does
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+When `onReply()` of a two-way channel throws, `channel-reply` still answers `isError: true`, and the answer is now that of any tool that throws. A `PublicMcpError` answers its own message and code. In production any other error answers `Internal FrontMCP error. Please contact support with error ID: err_…`, and its message is in the server's log under that ID; in development its message goes out as before. The text no longer starts with `Error: Failed to send reply to channel`, and `_meta` has the `code` and the `errorId`. To change: throw a `PublicMcpError` from `onReply()` for a reason Claude should read, such as a closed chat, and look for `isError` instead of the text.
+
+**Before:**
+
+```typescript
+// 1.x
+async onReply(reply: string) {
+  if (!(await post(reply)).ok) throw new Error('The chat is closed');
+}
+// content: 'Error: Failed to send reply to channel "support": The chat is closed'
+```
+
+**After:**
+
+```typescript
+// 2.0: a reason for Claude to read is a public error
+async onReply(reply: string) {
+  if (!(await post(reply)).ok) throw new PublicMcpError('The chat is closed', 'CHAT_CLOSED', 409);
+}
+// content: 'The chat is closed', _meta.code: 'CHAT_CLOSED'
+```
+
+**Automatic fix:** no
+
+## BC2-321: In a browser, a channel handles the event of a request after that request
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x, in a runtime without `node:async_hooks` and without `AsyncContext` (a browser), a channel handles an event that a request raises (an app event a tool emits, the end of a job or of an agent) while that request runs. A call whose tool ends before the `onEvent()` it set off is then answered with an error, and only once `onEvent()` has ended. In 2.0 the channel handles the event after the request, in a turn of its own: the call is answered with what its tool returned, and `onEvent()` and the hooks of the notification still find the caller, the session and the trace of the request. Unchanged: Node.js, Bun, Deno and Cloudflare Workers, where `onEvent()` starts at once. To change: a tool, a job or an agent that runs in a browser must not wait for what the `onEvent()` of an event it raises does, since that starts once the request has ended. Return, and let the channel or a later call tell the client. A call that waits for an answer of its client (an elicitation) gives up its turn for that time, so `onEvent()` can run then, before the call is answered.
+
+**Before:**
+
+```typescript
+// 1.x, in a browser: the tool waits for what the channel does with the event
+this.scope.channelEventBus.emit('order.paid', { orderId });
+await this.get(Receipts).written(orderId); // onEvent() writes it
+```
+
+**After:**
+
+```typescript
+// 2.0: the channel writes the receipt once this call is answered
+this.scope.channelEventBus.emit('order.paid', { orderId });
+return { orderId, receipt: 'pending' };
+```
+
+**Automatic fix:** no
+
+## BC2-322: A job run belongs to the server that started it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. Dynamic job definitions are still shared by every server on the store. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write.
+
+**Before:**
+
+```typescript
+// 1.x: a deployment that names each of its instances, on one job store
+@FrontMcp({
+  info: { name: `billing-${process.env.HOSTNAME}`, version: '1.0.0' },
+  redis: { provider: 'redis', host: 'redis.internal' },
+  jobs: { enabled: true },
+})
+```
+
+**After:**
+
+```typescript
+// 2.0: a run is known only to the server that started it, so its instances have one name
+@FrontMcp({
+  info: { name: 'billing', version: '1.0.0' },
+  redis: { provider: 'redis', host: 'redis.internal' },
+  jobs: { enabled: true },
+})
+```
+
+**Automatic fix:** no
+
+## BC2-323: The surface hash of a list is keyed by the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`_meta['frontmcp/surface']` of `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list` is a hash of the list. A client sends it back with a call, so the server knows which list the call was made from. In 2.0 the server keys it, with a key derived from `MCP_SESSION_SECRET`, and a client reads it from the list it was given. Instances with the same `MCP_SESSION_SECRET` give one list the same hash. A server without that secret uses a key of its own process: a call that sends back the hash another process gave, for a tool that is gone, hidden or off, is answered `STALE_TOOL_LIST`, and one for a listed tool runs. Unchanged: the format (16 hexadecimal characters), and calls that send no hash. To change: nothing for a client that sends back the hash it was given; one that kept a hash from before the update lists the tools again when it is told to. A test that expects a certain hash reads it from the list, or calls `surfaceHash()` of `@frontmcp/sdk` in the server's process. Set `MCP_SESSION_SECRET` on every instance behind a load balancer.
+
+**Before:**
+
+```typescript
+// 1.x: a hash of the list
+const { _meta } = await client.listTools();
+```
+
+**After:**
+
+```typescript
+// 2.0: keyed with MCP_SESSION_SECRET. Send back the hash the server gave
+const { _meta } = await client.listTools();
+await client.callTool({ name, arguments: {}, _meta: { 'frontmcp/surface': _meta['frontmcp/surface'] } });
+```
+
+**Automatic fix:** no
+
+## BC2-324: CodeCall names an anonymous caller the tools `publicAccess` lists
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+`publicAccess.tools` lists the tools an anonymous caller may see in `tools/list` and call. In 2.0 `codecall.search`, `codecall.describe`, a script's `getTool()` and its namespaces go by it too: they leave out the other tools, and with `review` on a call of one is denied as of a tool that is not available. A namespace whose tools are all left out is gone, and a script that names it is refused as a whole (`Unknown identifier`). In 1.x they name every tool, and the call of one that is not listed is refused. The flow `tools:filter` applies it, behind the hooks of its `filterTools` stage (BC2-319). Unchanged: a signed-in caller, a server without `publicAccess.tools`, and the call itself, which answers `PUBLIC_ACCESS_DENIED`. To change: list the tools that the scripts of anonymous callers use in `publicAccess.tools`, as their calls need already.
+
+**Before:**
+
+```typescript
+// auth: { mode: 'public', publicAccess: { tools: ['reports.read', 'codecall.execute'] } }
+// 1.x: a script of an anonymous caller
+return Object.keys(reports); // ['read', 'close']
+```
+
+**After:**
+
+```typescript
+// 2.0
+return Object.keys(reports); // ['read']
 ```
 
 **Automatic fix:** no

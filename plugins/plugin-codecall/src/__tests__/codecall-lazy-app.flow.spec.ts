@@ -33,6 +33,16 @@ class PurgeTool extends ToolContext {
 @App({ id: 'vault', name: 'Vault', tools: [PurgeTool] })
 class VaultAppBeforeTheOptOut {}
 
+@Tool({ name: 'seal', description: 'Seal the vault', inputSchema: {} })
+class SealTool extends ToolContext {
+  async execute() {
+    return { sealed: true };
+  }
+}
+
+@App({ id: 'vault', name: 'Vault', tools: [SealTool] })
+class VaultAppWithoutPurge {}
+
 function lazyVaultServer(lazy: () => Promise<unknown>, extra: Partial<FrontMcpConfigInput> = {}): FrontMcpConfigInput {
   return {
     info: { name: 'codecall-lazy-app', version: '1.0.0' },
@@ -61,5 +71,20 @@ describe('CodeCall and a lazy app', () => {
 
     expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'tool_error' }));
     expect(ran).toEqual([]);
+  });
+
+  it('answers codecall.invoke of a tool a stale manifest lists the same while its app loads and once it is loaded', async () => {
+    const manifest = await buildManifest(lazyVaultServer(async () => ({ VaultAppBeforeTheOptOut })));
+    const client = await connect(lazyVaultServer(async () => ({ VaultAppWithoutPurge }), { manifest }));
+
+    const whileItLoads = await client.callTool('codecall.invoke', { tool: 'purge', input: {} });
+    const onceLoaded = await client.callTool('codecall.invoke', { tool: 'purge', input: {} });
+    await client.close();
+
+    expect(whileItLoads).toMatchObject({
+      content: [{ text: expect.stringContaining('Tool "purge" is not available.') }],
+      isError: true,
+    });
+    expect(whileItLoads).toEqual(onceLoaded);
   });
 });

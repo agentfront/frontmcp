@@ -15,7 +15,7 @@ import {
   type ListToolsResult,
   type ReadResourceResult,
 } from '@frontmcp/protocol';
-import { getAsyncContextMode, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
+import { getAsyncContextMode, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
 import {
   FlowControl,
@@ -31,6 +31,7 @@ import { leaveRequest } from '../context/frontmcp-context-storage';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
 import { type Scope } from '../scope/scope.instance';
 import { toolCallRefusal } from '../tool/tool-call-gate';
+import { newInProcessSessionId } from '../transport/in-process-session-id';
 import { toolCallErrorResult } from '../transport/mcp-handlers/call-tool-error.utils';
 import { withMcpSurface } from '../transport/mcp-handlers/mcp-surface';
 import { type ConnectOptions, type DirectClient } from './client.types';
@@ -62,7 +63,7 @@ function buildAuthInfo(
  * so one caller's session-scoped state is never visible to another.
  */
 function callerSessionId(authContext: DirectAuthContext | undefined, defaultSessionId?: string): string {
-  const baseSessionId = defaultSessionId ?? `direct:${randomUUID()}`;
+  const baseSessionId = defaultSessionId ?? newInProcessSessionId('direct');
   const callerKey = inProcessCallerKey(authContext);
   return callerKey === undefined ? baseSessionId : `${baseSessionId}:${sha256Hex(callerKey)}`;
 }
@@ -90,7 +91,7 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     this.servedScope = scope;
     this.disposeOwner = disposeOwner;
     this.defaultWorkerEnv = options?.workerEnv;
-    this.defaultSessionId = `direct:${randomUUID()}`;
+    this.defaultSessionId = newInProcessSessionId('direct');
     this.ready = Promise.resolve(); // Scope is already initialized
   }
 

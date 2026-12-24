@@ -19,6 +19,11 @@ export interface SessionStoreInterface {
   set(sessionId: string, session: StoredSessionData, ttlMs?: number): Promise<void>;
   delete(sessionId: string): Promise<void>;
   exists(sessionId: string): Promise<boolean>;
+  update(
+    sessionId: string,
+    change: (session: StoredSessionData) => StoredSessionData,
+    ttlMs?: number,
+  ): Promise<boolean>;
   allocId(): string;
 }
 
@@ -68,6 +73,16 @@ export class SqliteSessionStore implements SessionStoreInterface {
 
   async exists(sessionId: string): Promise<boolean> {
     return this.kv.has(this.sessionKey(sessionId));
+  }
+
+  /** Replace a stored session with what `change` makes of it, in one transaction; false when it is not stored. */
+  update(
+    sessionId: string,
+    change: (session: StoredSessionData) => StoredSessionData,
+    ttlMs?: number,
+  ): Promise<boolean> {
+    const changeText = (text: string) => JSON.stringify(change(JSON.parse(text) as StoredSessionData));
+    return this.kv.update(this.sessionKey(sessionId), changeText, ttlMs ?? this.defaultTtlMs);
   }
 
   allocId(): string {

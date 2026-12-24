@@ -4,6 +4,8 @@
  * Implementation using Node.js native crypto module.
  */
 
+// Imported, not the global: a Worker with an older compatibility date has node:buffer only
+import { Buffer } from 'node:buffer';
 import crypto from 'node:crypto';
 
 import { isRsaPssAlg, jwtAlgToNodeAlg } from './jwt-alg';

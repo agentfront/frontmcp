@@ -1,6 +1,6 @@
 // file: libs/sdk/src/skill/session/skill-session-store.interface.ts
 
-import type { SkillSessionState } from './skill-session.types';
+import { createEmptySessionState, type SkillSessionState } from './skill-session.types';
 
 /**
  * Interface for skill session storage.
@@ -11,6 +11,12 @@ export interface SkillSessionStore {
    * Save or update a session state.
    */
   save(session: SkillSessionState): Promise<void>;
+
+  /**
+   * Make a change to a session as it is kept now, in one step, so that requests at the same time keep each other's
+   * changes. A session not kept yet starts empty; `apply` may run more than once.
+   */
+  change(sessionId: string, apply: (session: SkillSessionState) => void): Promise<void>;
 
   /**
    * Get a session state by ID.
@@ -80,9 +86,7 @@ export class MemorySkillSessionStore implements SkillSessionStore {
   }
 
   async save(session: SkillSessionState): Promise<void> {
-    if (!(await this.hasRoomFor(session.sessionId))) {
-      throw new Error(`The skill session store keeps its maximum of ${this.maxSessions} sessions`);
-    }
+    if (!(await this.hasRoomFor(session.sessionId))) throw this.fullError();
     // Clone the session to avoid reference issues
     this.sessions.set(session.sessionId, {
       ...session,
@@ -92,6 +96,18 @@ export class MemorySkillSessionStore implements SkillSessionStore {
       approvedTools: new Set(session.approvedTools),
       deniedTools: new Set(session.deniedTools),
     });
+  }
+
+  async change(sessionId: string, apply: (session: SkillSessionState) => void): Promise<void> {
+    const kept = this.sessions.get(sessionId);
+    if (!kept && this.sessions.size >= this.maxSessions) throw this.fullError();
+    const session = kept ?? createEmptySessionState(sessionId);
+    apply(session);
+    this.sessions.set(sessionId, session);
+  }
+
+  private fullError(): Error {
+    return new Error(`The skill session store keeps its maximum of ${this.maxSessions} sessions`);
   }
 
   async get(sessionId: string): Promise<SkillSessionState | null> {

@@ -122,13 +122,7 @@ export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: st
   // A record without a scope was written by an earlier release, which ran every task through one scope.
   const scope = record.scopeId === undefined ? primary : scopes.find((candidate) => candidate.id === record.scopeId);
   const registry = scope?.tasks;
-  if (!scope || !scope.taskStore || !registry) {
-    // Never fall back to another scope: it may hold a different tool under the same name.
-    logger.error('task worker: the scope that created the task is not on this server', {
-      taskId,
-      scopeId: record.scopeId,
-    });
-    const message = 'The server no longer has the app that created this task.';
+  const failTask = async (message: string): Promise<number> => {
     const failed = await store.update(taskId, sessionId, {
       status: 'failed',
       statusMessage: message,
@@ -137,6 +131,25 @@ export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: st
     if (failed) await store.publishTerminal(failed).catch(() => undefined);
     await shutdownScopeResources(scopes);
     return 1;
+  };
+  if (!scope || !scope.taskStore || !registry) {
+    // Never fall back to another scope: it may hold a different tool under the same name.
+    logger.error('task worker: the scope that created the task is not on this server', {
+      taskId,
+      scopeId: record.scopeId,
+    });
+    return failTask('The server no longer has the app that created this task.');
+  }
+  // The calls of the tool are held to the skills that were active when the task was created, or to none
+  if (record.skillSession && !scope.skillSession) {
+    logger.error('task worker: a skill is active in the session, and this server has no skills', { taskId });
+    return failTask('The server no longer has the skills that are active in the session of this task.');
+  }
+  try {
+    await scope.skillSession?.importSession(sessionId, record.skillSession ?? '');
+  } catch (error) {
+    logger.error('task worker: the skills of the task cannot be read', { taskId, error });
+    return failTask('The server cannot tell which skills were active when this task was created.');
   }
   const taskStore = scope.taskStore;
 

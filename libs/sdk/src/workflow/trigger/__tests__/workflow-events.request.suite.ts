@@ -6,7 +6,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 
-import { waitFor } from '../../../__test-utils__/helpers/async.helpers';
+import { createDeferred, waitFor } from '../../../__test-utils__/helpers/async.helpers';
 import {
   App,
   Channel,
@@ -39,8 +39,14 @@ function note(step: string): void {
   });
 }
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+jest.setTimeout(60_000);
 
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** How long a run that takes turns with others may take, on a busy machine too. */
+const SOON = { interval: 5, timeout: 50_000 };
+
+/** What the workflow's rule and the channel wait for before they go on. */
+let goOn = Promise.resolve();
 /** How long the job and the channel work. */
 let workMs = { job: 0, channel: 0 };
 /** The orders the channel raises an event for itself, one while it handles each event. */
@@ -70,8 +76,7 @@ class ShipJob extends JobContext {
       action: 'execute',
       custom: async () => {
         note('rule');
-        // Goes on while the call that raised the event does
-        await wait(10);
+        await goOn;
         return true;
       },
     },
@@ -84,7 +89,7 @@ class ShipOrderWorkflow {}
 class PayTool extends ToolContext {
   async execute() {
     this.scope.channelEventBus?.emit('order.paid', { order: 'o-1' });
-    await wait(5);
+    await wait(0);
     return { paidBy: storage.getStore()?.authInfo.user?.sub, trace: this.context.traceContext.traceId };
   }
 }
@@ -92,6 +97,7 @@ class PayTool extends ToolContext {
 @Channel({ name: 'paid', source: { type: 'app-event', event: 'order.paid' } })
 class PaidChannel extends ChannelContext {
   async onEvent(): Promise<ChannelNotification> {
+    await goOn;
     await wait(workMs.channel);
     note('channel');
     const order = ordersOfChannel.shift();
@@ -123,6 +129,7 @@ export function describeWorkflowEventRequests(runtime: string): void {
         channels: { enabled: true },
       });
       workMs = { job: 0, channel: 0 };
+      goOn = Promise.resolve();
       ordersOfChannel = [];
       seen.length = 0;
     });
@@ -131,17 +138,23 @@ export function describeWorkflowEventRequests(runtime: string): void {
 
     const ofWorkflow = () => seen.filter(({ step }) => step !== 'channel');
     const hasShipped = () => seen.some(({ step }) => step === 'job');
+    const handledAndRun = (times: number) => () =>
+      ['channel', 'job'].every((which) => seen.filter(({ step }) => step === which).length === times);
 
     it('is one of its trigger for an event raised outside a request', async () => {
       server.scope.channelEventBus?.emit('order.paid', { order: 'o-1' });
-      await waitFor(hasShipped, { interval: 5 });
+      await waitFor(hasShipped, SOON);
 
       expect(new Set(ofWorkflow().map(({ caller }) => caller))).toEqual(new Set(['event:order.paid']));
     });
 
-    it('is checked in the trace of the call that raised the event', async () => {
+    it('is checked in the trace of the call that raised the event, which ends before the check and a channel do', async () => {
+      const answered = createDeferred<void>();
+      goOn = answered.promise;
+
       const result = await server.callTool('pay', {}, { authContext: { user: { sub: 'ada' } } });
-      await waitFor(hasShipped, { interval: 5 });
+      answered.resolve();
+      await waitFor(handledAndRun(1), SOON);
 
       const { paidBy, trace } = result.structuredContent as { paidBy: string; trace: string };
       expect(paidBy).toBe('ada');
@@ -159,12 +172,9 @@ export function describeWorkflowEventRequests(runtime: string): void {
         workMs = work;
 
         server.scope.channelEventBus?.emit('order.paid', { order: 'o-1' });
-        await waitFor(() => hasShipped() && seen.some(({ step }) => step === 'channel'), { interval: 5 });
+        await waitFor(() => hasShipped() && seen.some(({ step }) => step === 'channel'), SOON);
       },
     );
-
-    const handledAndRun = (times: number) => () =>
-      ['channel', 'job'].every((which) => seen.filter(({ step }) => step === which).length === times);
 
     it.each([
       ['at once', 0],
@@ -176,7 +186,7 @@ export function describeWorkflowEventRequests(runtime: string): void {
       if (pause) await wait(pause);
       for (const order of ['o-2', 'o-3']) server.scope.channelEventBus?.emit('order.paid', { order });
 
-      await waitFor(handledAndRun(3), { interval: 5 });
+      await waitFor(handledAndRun(3), SOON);
     });
 
     it('is run for each event that a channel raises while it handles the one before', async () => {
@@ -184,7 +194,7 @@ export function describeWorkflowEventRequests(runtime: string): void {
 
       server.scope.channelEventBus?.emit('order.paid', { order: 'o-1' });
 
-      await waitFor(handledAndRun(3), { interval: 5 });
+      await waitFor(handledAndRun(3), SOON);
     });
   });
 }

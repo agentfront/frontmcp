@@ -19,6 +19,7 @@ import type { AuthLogger } from '../common/auth-logger.interface';
 import { SessionIdEmptyError } from '../errors/auth-internal.errors';
 import { resolveSessionSigningSecret, signSession, verifySession } from './session-crypto';
 import { SessionRateLimiter } from './session-rate-limiter';
+import { updateStoredText, type TextToStore } from './stored-session.update';
 import {
   sessionMaxLifetimeAt,
   storedSessionSchema,
@@ -189,6 +190,35 @@ export class UpstashSessionStore implements SessionStore {
       });
     });
 
+    const session = await this.read(sessionId, raw);
+    if (!session) return null;
+
+    // Bound TTL by session.expiresAt to avoid keeping expired sessions
+    if (session.session.expiresAt) {
+      const ttlMs = Math.min(this.defaultTtlMs, session.session.expiresAt - Date.now());
+      if (ttlMs > 0 && ttlMs < this.defaultTtlMs) {
+        const boundedTtlSeconds = Math.ceil(ttlMs / 1000);
+        // Fire-and-forget with logging - we're only optimizing cache eviction timing
+        this.storage.expire(sessionId, boundedTtlSeconds).catch((err) => {
+          this.logger?.warn('[UpstashSessionStore] TTL bound extension failed', {
+            sessionId: sessionId.slice(0, 20),
+            error: (err as Error).message,
+          });
+        });
+      }
+    }
+
+    // Update last accessed timestamp (in the returned object)
+    const updatedSession: StoredSession = {
+      ...session,
+      lastAccessedAt: Date.now(),
+    };
+
+    return updatedSession;
+  }
+
+  /** The session a stored text holds; null, with the record deleted, when it is not valid or its time is over. */
+  private async read(sessionId: string, raw: string): Promise<StoredSession | null> {
     try {
       // With signing enabled, only a record whose signature verifies is read: an unsigned one is refused
       let parsed: StoredSession | null;
@@ -238,28 +268,7 @@ export class UpstashSessionStore implements SessionStore {
         return null;
       }
 
-      // Bound TTL by session.expiresAt to avoid keeping expired sessions
-      if (session.session.expiresAt) {
-        const ttlMs = Math.min(this.defaultTtlMs, session.session.expiresAt - Date.now());
-        if (ttlMs > 0 && ttlMs < this.defaultTtlMs) {
-          const boundedTtlSeconds = Math.ceil(ttlMs / 1000);
-          // Fire-and-forget with logging - we're only optimizing cache eviction timing
-          this.storage.expire(sessionId, boundedTtlSeconds).catch((err) => {
-            this.logger?.warn('[UpstashSessionStore] TTL bound extension failed', {
-              sessionId: sessionId.slice(0, 20),
-              error: (err as Error).message,
-            });
-          });
-        }
-      }
-
-      // Update last accessed timestamp (in the returned object)
-      const updatedSession: StoredSession = {
-        ...session,
-        lastAccessedAt: Date.now(),
-      };
-
-      return updatedSession;
+      return session;
     } catch (error) {
       this.logger?.warn('[UpstashSessionStore] Failed to parse session', {
         sessionId: sessionId.slice(0, 20),
@@ -278,31 +287,29 @@ export class UpstashSessionStore implements SessionStore {
     this.validateSessionId(sessionId);
     await this.ensureConnected();
 
-    // Apply HMAC signing if enabled
-    let value: string;
-    if (this.security.enableSigning) {
-      value = signSession(session, { secret: this.signingSecret });
-    } else {
-      value = JSON.stringify(session);
-    }
+    const { text, ttlSeconds } = this.toStore(session, ttlMs);
+    await this.storage.set(sessionId, text, ...(ttlSeconds ? [{ ttlSeconds }] : []));
+  }
 
-    if (ttlMs && ttlMs > 0) {
-      const ttlSeconds = Math.ceil(ttlMs / 1000);
-      await this.storage.set(sessionId, value, { ttlSeconds });
-    } else if (session.session.expiresAt) {
-      // Use session's expiration if available
-      const ttl = session.session.expiresAt - Date.now();
-      if (ttl > 0) {
-        const ttlSeconds = Math.ceil(ttl / 1000);
-        await this.storage.set(sessionId, value, { ttlSeconds });
-      } else {
-        // Already expired, but store anyway (will be cleaned up on next access)
-        await this.storage.set(sessionId, value);
-      }
-    } else {
-      // No TTL - session persists until explicitly deleted
-      await this.storage.set(sessionId, value);
-    }
+  /** Replace a stored session with what `change` makes of it, in one step. */
+  async update(sessionId: string, change: (session: StoredSession) => StoredSession, ttlMs?: number): Promise<boolean> {
+    this.validateSessionId(sessionId);
+    await this.ensureConnected();
+    return updateStoredText(this.storage, sessionId, async (raw) => {
+      const session = await this.read(sessionId, raw);
+      return session ? this.toStore(change(session), ttlMs) : undefined;
+    });
+  }
+
+  /** The text a session is stored as, signed with `security.enableSigning`, and for how long. */
+  private toStore(session: StoredSession, ttlMs?: number): TextToStore {
+    const text = this.security.enableSigning
+      ? signSession(session, { secret: this.signingSecret })
+      : JSON.stringify(session);
+    // Without a TTL the session's own expiry counts; one that is over already is removed on the next read
+    const { expiresAt } = session.session;
+    const lifetimeMs = ttlMs && ttlMs > 0 ? ttlMs : expiresAt ? expiresAt - Date.now() : 0;
+    return lifetimeMs > 0 ? { text, ttlSeconds: Math.ceil(lifetimeMs / 1000) } : { text };
   }
 
   /**

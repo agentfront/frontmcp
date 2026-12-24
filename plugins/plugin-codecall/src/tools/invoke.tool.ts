@@ -153,23 +153,20 @@ export default class InvokeTool extends ToolContext {
     const access = { directCall: true, surface: getCallSurface() };
     const config = this.get(CodeCallConfig);
     const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, config, toolName, access);
-    const refuse = (reason: string) => {
-      // The real reason is audited server-side even though the response deliberately does not
-      // carry it -- the generic message above is what keeps this from being an existence oracle.
-      audit?.logSecurityAccessDenied(executionId, toolName, reason);
-      return notAvailable(toolName);
-    };
-    if (!decision.allowed) return refuse(decision.reason);
 
     // This call is a run of the one-call script it stands for: a person's answers that come with the client's retry
     // are for this call only, once, and a later round of the request gets what the approved call answered
     const call = new CallInRequest(this, requestKeyOf('codecall.invoke', input), this.logger);
-    const hiding = await hidingFromCaller(this, decision.entry, input.input);
-    if (hiding !== undefined) {
+    const refuse = (reason: string) => {
       call.release();
-      const refusal = refuse(hiding);
-      return call.carried?.ended ? alreadyMade(toolName) : refusal;
-    }
+      // The real reason is audited server-side even though the response deliberately does not
+      // carry it -- the generic message above is what keeps this from being an existence oracle.
+      audit?.logSecurityAccessDenied(executionId, toolName, reason);
+      return call.carried?.ended ? alreadyMade(toolName) : notAvailable(toolName);
+    };
+    if (!decision.allowed) return refuse(decision.reason);
+    const hiding = await hidingFromCaller(this, decision.entry, input.input);
+    if (hiding !== undefined) return refuse(hiding);
     const asksApprovals = this.tryGet(CodeCallApprovalLedgerToken) ?? this.tryGet(CodeCallBudgetStoreToken);
     if (!asksApprovals) call.release();
     const caller = { scope: this.scope, authInfo: this.authInfo, config, access };
@@ -233,6 +230,8 @@ export default class InvokeTool extends ToolContext {
     const { signal } = this;
     const hasEffects = decision.entry.metadata.annotations?.readOnlyHint !== true;
     const budgetedCall = budgets?.meter.startCall({ toolName, args: toolInput, callIndex: 0 });
+    let enteredTool = false;
+    let isGone = false;
     // The caller's surface goes along, so the flow judges the target for that caller as well. Marked as
     // CodeCall's own call, which may reach a tool CodeCall hides from a client's direct tools/call.
     const ctx = asCodeCallDispatch(
@@ -254,6 +253,7 @@ export default class InvokeTool extends ToolContext {
             throw error;
           }
           if (!call.approved) call.release();
+          enteredTool = true;
         },
       },
       {
@@ -268,7 +268,11 @@ export default class InvokeTool extends ToolContext {
       .runFlow('tools:call-tool', { request, ctx })
       .catch(async (error: unknown) => {
         if (budgetedCall?.refusal) return undefined;
-        if (!passesThroughCallTool(failureOf(error))) throw error;
+        const failure = failureOf(error);
+        // The tool the policy judged went away meanwhile; an error of the tool itself is its own answer
+        isGone = !enteredTool && failure instanceof ToolNotFoundError;
+        if (isGone) return undefined;
+        if (!passesThroughCallTool(failure)) throw error;
         // The call did not finish: what admitting it took goes back, and its retry is admitted again
         await budgetedCall?.cancel();
         throw error;
@@ -280,10 +284,15 @@ export default class InvokeTool extends ToolContext {
       return buildReviewResult(stoppedAtDispatch);
     }
 
+    if (isGone) {
+      audit?.logSecurityAccessDenied(executionId, toolName, 'no longer available when the call reached it');
+      return notAvailable(toolName);
+    }
+
     // Flow returns null if tool not found or other pre-execution errors
     if (!result) {
       audit?.logInvoke(executionId, toolName, false, Date.now() - startedAt);
-      return buildErrorResult(`Tool "${toolName}" not found. Use codecall.search to discover available tools.`);
+      return notAvailable(toolName);
     }
 
     // `success` is about the invocation reaching the tool, not about what the tool decided:

@@ -67,7 +67,7 @@ export class CliTaskRunner implements TaskRunner {
     const place = this.deps.takeLimits?.(record, context);
     // Not awaited: the call that created the task is answered at once, also while its run waits for a slot
     if (place) void this.runInPlace(record, place);
-    else await this.recordWorker(record, this.spawnWorker(record));
+    else await this.recordOrWatch(record, this.spawnWorker(record));
   }
 
   /** Runs the task once it has its place in the server's limits, which it keeps until its worker ended. */
@@ -87,16 +87,7 @@ export class CliTaskRunner implements TaskRunner {
         if (child) child.once('exit', giveBack).once('error', giveBack);
         else giveBack();
       }
-      if (!child) return;
-      // The task runs from here on: its worker writes how it ended, also when the store fails now
-      const worker = child;
-      await this.recordWorker(record, worker).catch((error: unknown) => {
-        this.deps.logger?.warn('[CliTaskRunner] failed to record the worker', { taskId: record.taskId, error });
-        // Nobody else finds out that a worker without a record ended. An outcome it wrote stays: the task is terminal
-        const failUnended = () => void this.markFailed(record, new Error('the worker ended without an outcome'));
-        if (worker.exitCode !== null || worker.signalCode !== null) failUnended();
-        else worker.once('exit', failUnended);
-      });
+      if (child) await this.recordOrWatch(record, child);
     } catch (error) {
       await this.markFailed(record, error);
     }
@@ -140,6 +131,21 @@ export class CliTaskRunner implements TaskRunner {
     return child;
   }
 
+  /**
+   * Records the worker of the task, which runs from here on: the worker writes how it ended, also when the store fails
+   * now. One without a record is watched, since nobody else finds out that it ended.
+   */
+  private async recordOrWatch(record: TaskRecord, worker: OwnedProcess['child']): Promise<void> {
+    try {
+      await this.recordWorker(record, worker);
+    } catch (error: unknown) {
+      this.deps.logger?.warn('[CliTaskRunner] failed to record the worker', { taskId: record.taskId, error });
+      const failUnended = () => void this.failUnended(record);
+      if (worker.exitCode !== null || worker.signalCode !== null) failUnended();
+      else worker.once('exit', failUnended);
+    }
+  }
+
   private async recordWorker(record: TaskRecord, child: OwnedProcess['child']): Promise<void> {
     if (typeof child.pid !== 'number') {
       const reason = 'spawn produced no PID';
@@ -159,9 +165,20 @@ export class CliTaskRunner implements TaskRunner {
   }
 
   /**
+   * Fails the run of `record` once its worker ended, unless the worker wrote an outcome or paused the task: one that
+   * waits for the client's input needs no worker, and once it got the input, another worker runs it.
+   */
+  private async failUnended(record: TaskRecord): Promise<void> {
+    const pausesOf = ({ askedInputs = [] }: TaskRecord) => askedInputs.length;
+    const current = await this.deps.store.get(record.taskId, record.sessionId).catch(() => undefined);
+    if (current && (current.status !== 'working' || pausesOf(current) !== pausesOf(record))) return;
+    await this.markFailed(record, new Error('the worker ended without an outcome'));
+  }
+
+  /**
    * Transition a task to `failed` when no worker ran it to its end: a limit refused the run, we couldn't get a worker
-   * off the ground, or one that has no record ended. Its outcome is the answer an inline call gets. Publishes the terminal event so any `tasks/result`
-   * waiter is unblocked, and is best-effort (a failing store write is only logged).
+   * off the ground, or one that has no record ended. Its outcome is the answer an inline call gets. Publishes the
+   * terminal event so any `tasks/result` waiter is unblocked, and is best-effort (a failing store write is only logged).
    */
   private async markFailed(record: TaskRecord, error: unknown): Promise<void> {
     try {

@@ -1,7 +1,7 @@
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { createToolCallError, SelfReferenceError, TOOL_CALL_ERROR_CODES } from '../errors';
-import { markReachedTool } from '../runs/call-stage';
+import { markToolReached } from '../runs/call-stage';
 import { journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
 import { RunReplay } from '../runs/run-replay';
 
@@ -144,13 +144,27 @@ describe('RunJournal', () => {
 
   it('records a failure in the execute phase once the call flow entered its tool, whatever its code', () => {
     const journal = new RunJournal();
-    const refusedByTool = markReachedTool(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'));
+    const refusedByTool = markToolReached(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'), true);
     journal.begin('users.update', {}).fail(refusedByTool);
     journal.begin('users.update', {}).fail(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'));
 
     const [ran, refused] = journal.close();
     expect([ran.phase, refused.phase]).toEqual(['execute', 'input']);
     expect([reachedTool(ran), reachedTool(refused)]).toEqual([true, false]);
+  });
+
+  it.each([
+    [false, 'access'],
+    [true, 'execute'],
+    [undefined, 'execute'],
+  ])('records a failure whose code names no phase by whether its tool was reached: %s', (reached, phase) => {
+    const journal = new RunJournal();
+    const error = createToolCallError(TOOL_CALL_ERROR_CODES.EXECUTION, 'users.update');
+    journal.begin('users.update', {}).fail(reached === undefined ? error : markToolReached(error, reached));
+
+    const [entry] = journal.close();
+    expect(entry.phase).toBe(phase);
+    expect(reachedTool(entry)).toBe(phase === 'execute');
   });
 
   it('drops the results it kept once they pass maxResultBytes, and its run can no longer be replayed', () => {

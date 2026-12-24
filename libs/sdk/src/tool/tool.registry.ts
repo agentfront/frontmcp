@@ -35,6 +35,7 @@ import { keepingListsUnchanged } from '../surface/unchanged-lists';
 import { EntryLineageIndex, ownerKeyOf, qualifiedNameOf } from '../utils/lineage.utils';
 import { normalizeOwnerPath, normalizeProviderId, normalizeSegment } from '../utils/naming.utils';
 import CallToolFlow from './flows/call-tool.flow';
+import FilterToolsFlow from './flows/filter-tools.flow';
 import ToolsListFlow from './flows/tools-list.flow';
 import { assertPluginToolSources } from './plugin-tool-names.check';
 import { loadExternalToolRecords } from './tool-external.loader';
@@ -194,7 +195,7 @@ export default class ToolRegistry extends RegistryAbstract<
 
     await this.registerExternalTools([...this.defs.values()].filter(isExternalToolRecord));
 
-    await scope.registryFlows(ToolsListFlow, CallToolFlow);
+    await scope.registryFlows(ToolsListFlow, FilterToolsFlow, CallToolFlow);
   }
 
   /** Load the tools `.esm()` / `.remote()` records and specifier strings name; register them like local ones. */

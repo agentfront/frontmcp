@@ -103,7 +103,8 @@ export interface SkillSessionState {
   deniedTools: Set<string>;
 
   /**
-   * Count of tool calls made during this skill session.
+   * Count of tool calls made during this skill session. It is not written to a session store on each call, so a
+   * request of a session kept there counts from the last change of the skills.
    */
   toolCallCount: number;
 

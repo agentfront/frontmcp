@@ -20,14 +20,7 @@ import {
   type ReadResourceResult,
   type ServerCapabilities,
 } from '@frontmcp/protocol';
-import {
-  captureRequest,
-  fileExists,
-  getAsyncContextMode,
-  pathResolve,
-  randomUUID,
-  type ProviderToolNames,
-} from '@frontmcp/utils';
+import { captureRequest, fileExists, getAsyncContextMode, pathResolve, type ProviderToolNames } from '@frontmcp/utils';
 
 import { loadProtocolClient } from '#protocol-client';
 
@@ -38,7 +31,9 @@ import { PublicMcpError, ToolCallError } from '../errors';
 import { EventsClient } from '../event-client';
 import type { Scope } from '../scope/scope.instance';
 import { SkillsExtensionClient, type SkillDirectoryResource, type SkillFile } from '../skill-client';
+import { isSkillUri, SKILL_URI_SCHEME } from '../skill/sep-2640/sep-2640.constants';
 import type { SkillsExtensionEntry } from '../skill/sep-2640/sep-2640.skill-entry';
+import { newInProcessSessionId } from '../transport/in-process-session-id';
 import {
   SkillsListResultSchema,
   SkillsLoadResultSchema,
@@ -175,7 +170,7 @@ export class DirectClientImpl implements DirectClient {
     // Dynamic imports for tree-shaking
     const { createInMemoryServer } = await import('../transport/in-memory-server.js');
 
-    const sessionId = options?.session?.id ?? `direct:${randomUUID()}`;
+    const sessionId = options?.session?.id ?? newInProcessSessionId('direct');
     const clientInfo = options?.clientInfo ?? { name: 'mcp-client', version: '1.0.0' };
 
     const authInfo = await connectAuthInfo(scope, options, sessionId);
@@ -541,10 +536,12 @@ export class DirectClientImpl implements DirectClient {
    * skill helper.
    */
   async readSkillTextUri(uri: string): Promise<string> {
-    if (!uri.startsWith('skill://')) {
+    if (!isSkillUri(uri)) {
       throw new PublicMcpError(`readSkillTextUri: expected a skill:// URI, got "${uri}"`, 'INVALID_PARAMS', 400);
     }
-    const read = await this.mcpClient.readResource({ uri });
+    // The server matches the scheme as it lists it, in lower case
+    const listedUri = `${SKILL_URI_SCHEME}${uri.slice(SKILL_URI_SCHEME.length)}`;
+    const read = await this.mcpClient.readResource({ uri: listedUri });
     const text = read.contents?.[0]?.text;
     if (typeof text !== 'string') {
       throw new PublicMcpError(

@@ -5,9 +5,10 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { extractToolNames } from '../../common/metadata/skill.metadata';
 import { DependencyNotFoundError, InvalidInputError, ProviderNotAvailableError, PublicMcpError } from '../../errors';
+import { clientRendersAppPages } from '../../tool/ui/app-only-tools';
 import { SkillsSearchRequestSchema, SkillsSearchResultSchema } from '../../transport/mcp-handlers/skills-mcp.types';
 import { assertSkillCatalogLoaded } from '../skill-catalog-source';
-import { filterDiscoverableSkillResults } from '../skill-filter.helper';
+import { filterDiscoverableSkillResults, skillToolsOfferedTo } from '../skill-filter.helper';
 import { type SkillSearchOptions, type SkillSearchResult } from '../skill-storage.interface';
 
 /**
@@ -192,12 +193,18 @@ export default class SearchSkillsFlow extends FlowBase<typeof name> {
     // then those the `skills:filter` flow drops.
     const registry = this.scope.skills;
     const ctx = this.input.ctx as { authInfo?: Record<string, unknown> } | undefined;
+    const authInfo = ctx?.authInfo ?? {};
     const servableResults = registry
-      ? await filterDiscoverableSkillResults(this.scope, registry, mcpVisibleResults, {
-          authInfo: ctx?.authInfo ?? {},
-          ctx,
-        })
+      ? await filterDiscoverableSkillResults(this.scope, registry, mcpVisibleResults, { authInfo, ctx })
       : mcpVisibleResults;
+
+    // The tools this caller can reach, as `skills/load` reports them, judged once for all the skills found
+    const named = [...new Set(servableResults.flatMap((result) => result.availableTools))];
+    const { availableTools } = await skillToolsOfferedTo(
+      this.scope,
+      { availableTools: named, missingTools: [], isComplete: true },
+      { authInfo, ctx, rendersPages: clientRendersAppPages(this.scope, this.tryGetContext(), authInfo) },
+    );
 
     const skills = servableResults.map((result) => ({
       id: result.metadata.id ?? result.metadata.name,
@@ -207,7 +214,7 @@ export default class SearchSkillsFlow extends FlowBase<typeof name> {
       tags: result.metadata.tags,
       tools: extractToolNames(result.metadata).map((name) => ({
         name,
-        available: result.availableTools.includes(name),
+        available: result.availableTools.includes(name) && availableTools.includes(name),
       })),
       source: result.source,
       ...(result.bundleVersion !== undefined && { bundleVersion: result.bundleVersion }),

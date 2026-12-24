@@ -832,6 +832,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // A detached worker re-runs the call on the surface it arrived on (see `TaskRecord.surface`).
     const callSurface = callSurfaceOf(this.input.ctx);
     if (callSurface !== undefined) record.surface = callSurface;
+    const callSession = this.tryGetContext()?.verifiedSessionId;
+    if (registry.runner?.kind === 'cli' && callSession) {
+      const activeSkills = await this.scope.skillSession?.exportSession(callSession);
+      if (activeSkills) record.skillSession = activeSkills;
+    }
     const workload = workloadEntryOf(authInfo as unknown as Partial<Record<string, unknown>>);
     if (workload) record.workload = workload;
     if (this.state.progressToken !== undefined) {
