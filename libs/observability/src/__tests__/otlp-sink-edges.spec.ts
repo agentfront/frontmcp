@@ -88,6 +88,20 @@ describe('OtlpSink (edges)', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('names the endpoint of a redirect without its query, and gives its connection back', async () => {
+    const cancel = jest.fn();
+    fetchSpy.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 302 }));
+    const sink = new OtlpSink({ endpoint: 'http://localhost:4318/logs?tenant=desk', flushIntervalMs: 0 });
+
+    sink.write(makeEntry());
+    await sink.flush();
+
+    expect(consoleErrSpy).toHaveBeenCalledWith(
+      '[OtlpSink] Export failed: HTTP 302 — http://localhost:4318/logs redirects: set `endpoint` to the URL that takes the logs',
+    );
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it('logs and requeues entries when fetch returns non-ok response', async () => {
     fetchSpy.mockResolvedValue(new Response('rate limited', { status: 429 }));
     const sink = new OtlpSink({ endpoint: 'http://localhost:4318', flushIntervalMs: 0 });

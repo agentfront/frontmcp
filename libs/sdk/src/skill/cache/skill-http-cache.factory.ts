@@ -191,5 +191,6 @@ async function createRedisCache(
     // SCAN rather than KEYS, on every master of a cluster; DEL one key at a time on a cluster
     listKeys: (scanned, pattern) => scanRedisKeys(scanned as unknown as FrontMcpRedisClient, pattern),
     deleteKeys: (deleted, keys) => deleteRedisKeys(deleted as unknown as FrontMcpRedisClient, keys),
+    ...(owned && { close: () => client.quit() }),
   });
 }

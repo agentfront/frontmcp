@@ -142,10 +142,10 @@ export class StructuredLogTransport extends LogTransportInterface {
           const obj: unknown = typeof toJSON === 'function' ? toJSON.call(arg) : arg;
           if (!isRecord(obj)) continue;
           const redacted = this.redactFieldNames.length > 0 ? redactFields(obj, this.redactFieldNames) : obj;
-          Object.assign(attributes, redacted);
+          Object.assign(attributes, { ...redacted });
           hasAttributes = true;
         } catch {
-          // An object whose getter or `toJSON()` throws is left out, and the line is written without it
+          // An object whose getter or `toJSON()` throws is left out whole, and the line is written without it
         }
       }
     }
