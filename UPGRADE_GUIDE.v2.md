@@ -251,7 +251,7 @@ Find the entries of an area:
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284                                                                                                                                                                                                                                                                                                                                     |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                        |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315                                                                                                                                                                                                                                                                                                                                                       |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                   |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                          |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306                                                                                                                               |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                     |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322                                                                                                                                                                                                                                                                                                                                                                |
@@ -2890,13 +2890,14 @@ every field.
 
 #### BC2-237: OpenAPI parameters are sent by their style, and a query is percent-encoded
 
-**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-237-openapi-parameters-are-sent-by-their-style-and-a-query-is-percent-encoded)
+**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi, @frontmcp/react` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-237-openapi-parameters-are-sent-by-their-style-and-a-query-is-percent-encoded)
 
 **Applies when:** the server uses `OpenapiAdapter` or `SkilledOpenApiPlugin`, and a test or a proxy compares the URL as text, an API
-reads its query without decoding it, or its document has parameters with a style or a media type:
+reads its query without decoding it, or its document has parameters with a style or a media type; or a caller, also one of
+`useApiClient`, gives a path value that starts with `;`, `.;` or `..;`:
 
 ```bash
-rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi" -g '!node_modules'
+rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi|useApiClient" -g '!node_modules'
 rg -n "style: ?(label|matrix|cookie|deepObject)|\"style\": ?\"(label|matrix|cookie|deepObject)\"|allowReserved|in: ?querystring" -g '!node_modules'
 ```
 
@@ -2913,6 +2914,7 @@ expects another form than its document says, correct the parameter:
 ```
 
 A caller that wrote a list as one text (`ids: 'a,b'`) for a parameter that takes a list too sends a list: `ids: ['a', 'b']`.
+A path value that starts with `;`, `.;` or `..;` is refused: give it without that start (`7`, not `;id=7`).
 Where a parameter `in: querystring` is JSON or a text, move the credential of the operation from the query to a header.
 
 **Verify:** the tests that look at requests pass, and one call of each operation with a `label`, `matrix`, `deepObject` or `content`

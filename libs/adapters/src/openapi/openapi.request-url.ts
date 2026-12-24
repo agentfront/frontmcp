@@ -56,17 +56,21 @@ export function assertPathIsFilled(tool: McpOpenAPITool, given: string[]): void 
   throw new InvalidInputError(`Failed to resolve all path parameters in ${template} for operation ${tool.name}`);
 }
 
-const DOT_SEGMENTS = new Set(['.', '..']);
+/**
+ * A segment of a built path that is refused: `.` or `..`, or one that starts with `.;`, `..;` or the `;` of a value. A
+ * value's own `;` is encoded (`%3B`); `/;id=7` is matrix style.
+ */
+const REFUSED_SEGMENT = /^(?:\.{1,2}(?:$|;|%3b)|%3b)/i;
 
-/** Refuse a URL whose path parameters add a dot segment or leave the base path plus the template's literal prefix. */
+/** Refuse a URL whose path parameters add a refused segment or leave the base path plus the template's literal prefix. */
 export function assertPathStaysOnOperation(tool: McpOpenAPITool, apiBaseUrl: string, url: string): void {
   const [resolvedPath] = url.slice(apiBaseUrl.length).split('?', 1);
   const templatePath = tool.metadata.path;
   const templateSegments = templatePath.split('/');
-  const addsDotSegment = resolvedPath
+  const addsRefusedSegment = resolvedPath
     .split('/')
-    .some((segment, index) => DOT_SEGMENTS.has(segment) && segment !== templateSegments[index]);
+    .some((segment, index) => REFUSED_SEGMENT.test(segment) && segment !== templateSegments[index]);
   const literalPrefix = templatePath.split('{')[0] ?? '';
   const expectedPathPrefix = new URL(`${apiBaseUrl}${literalPrefix}`).pathname;
-  if (addsDotSegment || !new URL(url).pathname.startsWith(expectedPathPrefix)) throw refusedPaths(tool);
+  if (addsRefusedSegment || !new URL(url).pathname.startsWith(expectedPathPrefix)) throw refusedPaths(tool);
 }

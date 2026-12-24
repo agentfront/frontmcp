@@ -1274,9 +1274,9 @@ JavaScript can't read or whose matching time can grow out of proportion to the v
 
 The adapter automatically builds requests using the parameter mapper:
 
-- **Path parameters** → URL path (`/users/{id}` → `/users/123`). A value that is empty, `.` or `..`, or contains `/`
-  or `\`, fails the call with `INVALID_PATH_PARAMETER`, and nothing is sent. For an API whose ids contain a slash
-  (`group/project`), `allowPathSlashes: true` sends it as `%2F`.
+- **Path parameters** → URL path (`/users/{id}` → `/users/123`). A value that is empty, `.` or `..`, starts with `;`, `.;` or `..;`,
+  or contains `/` or `\`, fails the call with `INVALID_PATH_PARAMETER`, and nothing is sent. For an API whose ids
+  contain a slash (`group/project`), `allowPathSlashes: true` sends it as `%2F`.
 - **Query parameters** → Query string (`?page=1&limit=10`), by each parameter's `style` and `explode`. By default
   (`form`, `explode: true`) an array repeats its key (`?ids=1&ids=2`) and an object sends each property as its own
   parameter. With `explode: false` the items are joined: by commas for `form`, spaces for `spaceDelimited`, pipes for
