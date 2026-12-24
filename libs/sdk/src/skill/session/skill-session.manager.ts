@@ -7,10 +7,10 @@ import type { SkillContent } from '../../common/interfaces';
 import { SkillSessionError } from '../../errors';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import type { SkillLoadResult } from '../skill-storage.interface';
-import type { SkillSessionStore } from './skill-session-store.interface';
+import { MemorySkillSessionStore, type SkillSessionStore } from './skill-session-store.interface';
+import { activeSkillsText, parseActiveSkills } from './skill-session.text';
 import {
   createEmptySessionState,
-  type ActiveSkillInfo,
   type SkillActivationResult,
   type SkillPolicyMode,
   type SkillSecurityPolicy,
@@ -47,7 +47,9 @@ export class SkillSessionManager extends EventEmitter {
   private readonly storage = createRequestStore<SkillSessionState>({ perObject: true });
   private readonly options: Required<SkillSessionOptions>;
   private readonly logger?: FrontMcpLogger;
-  private readonly store?: SkillSessionStore;
+  private store?: SkillSessionStore;
+  /** What a request changed in its session and the store has not confirmed yet, by the state of the request. */
+  private readonly storing = new WeakMap<SkillSessionState, Promise<void>>();
 
   constructor(options?: SkillSessionOptions, logger?: FrontMcpLogger, store?: SkillSessionStore) {
     super();
@@ -65,23 +67,31 @@ export class SkillSessionManager extends EventEmitter {
   /**
    * Run a function within a skill session context.
    * The session state will be available via getActiveSession() within the callback.
+   * Resolves once the store holds what the function changed, and rejects when it cannot.
    */
   async runWithSession<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
-    // Try to restore existing session from store
-    let state: SkillSessionState | undefined;
-    if (this.store) {
-      const stored = await this.store.get(sessionId);
-      if (stored) {
-        state = stored;
-      }
-    }
+    const state = (await this.store?.get(sessionId)) ?? createEmptySessionState(sessionId, this.options);
+    return this.storage.run(state, async () => {
+      const result = await fn();
+      await this.storing.get(state);
+      return result;
+    });
+  }
 
-    // Create new empty session if none exists
-    if (!state) {
-      state = createEmptySessionState(sessionId, this.options);
-    }
+  /** The active skills of a session as text, for another process that runs a call of it; empty when there is none. */
+  async exportSession(sessionId: string): Promise<string> {
+    const state = await this.store?.get(sessionId);
+    return state ? activeSkillsText(state) : '';
+  }
 
-    return this.storage.run(state, fn);
+  /**
+   * Hold the tool calls of a session to the active skills that another process exported, for one call it runs here. They
+   * are kept in this process: what the session has active by now is neither read nor changed.
+   */
+  async importSession(sessionId: string, activeSkills: string): Promise<void> {
+    const state = parseActiveSkills(sessionId, activeSkills);
+    this.store = new MemorySkillSessionStore();
+    await this.store.save({ ...state, sessionId });
   }
 
   /** Whether skills can be activated for `sessionId`: its skill session is kept already, or the store has room. */
@@ -167,49 +177,44 @@ export class SkillSessionManager extends EventEmitter {
       throw new SkillSessionError('activate', 'not running within a session context');
     }
 
-    // Extract tool names from skill content
     const toolNames = skillContent.tools.map((t) => t.name);
     // Extract required tools - tools marked with required: true in skill metadata
     const requiredToolNames = skillContent.tools.filter((t) => t.required === true).map((t) => t.name);
 
     const now = Date.now();
 
-    // Create skill info for this activation
-    const skillInfo: ActiveSkillInfo = {
-      id: skillId,
-      name: skillContent.name,
-      allowedTools: new Set(toolNames),
-      requiredTools: new Set(requiredToolNames),
-      activatedAt: now,
-    };
+    this.change(session, (state) => {
+      // Add to active skills (replaces if same skillId already active)
+      state.activeSkills.set(skillId, {
+        id: skillId,
+        name: skillContent.name,
+        allowedTools: new Set(toolNames),
+        requiredTools: new Set(requiredToolNames),
+        activatedAt: now,
+      });
 
-    // Add to active skills (replaces if same skillId already active)
-    session.activeSkills.set(skillId, skillInfo);
+      // Update "most recent" skill pointers
+      state.activeSkillId = skillId;
+      state.activeSkillName = skillContent.name;
 
-    // Update "most recent" skill pointers
-    session.activeSkillId = skillId;
-    session.activeSkillName = skillContent.name;
+      // Rebuild combined allowedTools and requiredTools from all active skills
+      this.rebuildCombinedToolSets(state);
 
-    // Rebuild combined allowedTools and requiredTools from all active skills
-    this.rebuildCombinedToolSets(session);
+      // Update policy mode (use provided or keep existing if skills already active)
+      if (policy?.policyMode) {
+        state.policyMode = policy.policyMode;
+      } else if (state.activeSkills.size === 1) {
+        // First skill activation - set policy from options
+        state.policyMode = this.options.defaultPolicyMode;
+      }
 
-    // Update policy mode (use provided or keep existing if skills already active)
-    if (policy?.policyMode) {
-      session.policyMode = policy.policyMode;
-    } else if (session.activeSkills.size === 1) {
-      // First skill activation - set policy from options
-      session.policyMode = this.options.defaultPolicyMode;
-    }
+      if (policy?.strictAllowlist) state.strictAllowlist = true;
 
-    if (policy?.strictAllowlist) session.strictAllowlist = true;
-
-    // Set startedAt for first skill activation
-    if (session.startedAt === 0) {
-      session.startedAt = now;
-    }
-
-    // Persist to store if available
-    this.persistSession(session);
+      // Set startedAt for first skill activation
+      if (state.startedAt === 0) {
+        state.startedAt = now;
+      }
+    });
 
     // Emit activation event
     this.emitSessionEvent({
@@ -280,7 +285,7 @@ export class SkillSessionManager extends EventEmitter {
         return; // Skill not active, nothing to do
       }
 
-      session.activeSkills.delete(skillId);
+      this.change(session, (state) => this.removeSkill(state, skillId));
 
       // Emit deactivation event for this skill
       this.emitSessionEvent({
@@ -298,27 +303,6 @@ export class SkillSessionManager extends EventEmitter {
         sessionIdHash: sessionIdHash(session.sessionId),
         remainingSkills: session.activeSkills.size,
       });
-
-      // Rebuild combined tool sets from remaining skills
-      this.rebuildCombinedToolSets(session);
-
-      // Update "most recent" pointers
-      if (session.activeSkills.size > 0) {
-        // Find the most recently activated remaining skill
-        let mostRecent: ActiveSkillInfo | null = null;
-        for (const s of session.activeSkills.values()) {
-          if (!mostRecent || s.activatedAt > mostRecent.activatedAt) {
-            mostRecent = s;
-          }
-        }
-        if (mostRecent) {
-          session.activeSkillId = mostRecent.id;
-          session.activeSkillName = mostRecent.name;
-        }
-      } else {
-        // No skills remaining, clear everything
-        this.clearSessionState(session, duration, now);
-      }
     } else {
       // Deactivate all skills
       const skillIds = Array.from(session.activeSkills.keys());
@@ -345,18 +329,27 @@ export class SkillSessionManager extends EventEmitter {
         toolCallCount: session.toolCallCount,
       });
 
-      // Clear all session state
-      this.clearSessionState(session, duration, now);
+      this.change(session, (state) => this.clearSessionState(state));
     }
+  }
 
-    // Persist to store if available
-    this.persistSession(session);
+  /** Take one skill out of a session: the tools and the most recent skill are those of the skills that remain. */
+  private removeSkill(session: SkillSessionState, skillId: string): void {
+    session.activeSkills.delete(skillId);
+    if (session.activeSkills.size === 0) {
+      this.clearSessionState(session);
+      return;
+    }
+    this.rebuildCombinedToolSets(session);
+    const [mostRecent] = [...session.activeSkills.values()].sort((a, b) => b.activatedAt - a.activatedAt);
+    session.activeSkillId = mostRecent.id;
+    session.activeSkillName = mostRecent.name;
   }
 
   /**
    * Clear all session state (called when no skills remain active).
    */
-  private clearSessionState(session: SkillSessionState, _duration: number, _timestamp: number): void {
+  private clearSessionState(session: SkillSessionState): void {
     session.activeSkillId = null;
     session.activeSkillName = null;
     session.activeSkills.clear();
@@ -527,8 +520,11 @@ export class SkillSessionManager extends EventEmitter {
       throw new SkillSessionError('approve tool', 'no active skill session');
     }
 
-    session.approvedTools.add(toolName);
-    session.deniedTools.delete(toolName);
+    this.change(session, (state) => {
+      if (!state.activeSkillId) return;
+      state.approvedTools.add(toolName);
+      state.deniedTools.delete(toolName);
+    });
 
     this.emitSessionEvent({
       type: 'tool_approved',
@@ -542,8 +538,6 @@ export class SkillSessionManager extends EventEmitter {
       sessionIdHash: sessionIdHash(session.sessionId),
       skillId: session.activeSkillId,
     });
-
-    this.persistSession(session);
   }
 
   /**
@@ -555,8 +549,11 @@ export class SkillSessionManager extends EventEmitter {
       throw new SkillSessionError('deny tool', 'no active skill session');
     }
 
-    session.deniedTools.add(toolName);
-    session.approvedTools.delete(toolName);
+    this.change(session, (state) => {
+      if (!state.activeSkillId) return;
+      state.deniedTools.add(toolName);
+      state.approvedTools.delete(toolName);
+    });
 
     this.emitSessionEvent({
       type: 'tool_denied',
@@ -570,8 +567,6 @@ export class SkillSessionManager extends EventEmitter {
       sessionIdHash: sessionIdHash(session.sessionId),
       skillId: session.activeSkillId,
     });
-
-    this.persistSession(session);
   }
 
   /**
@@ -595,7 +590,9 @@ export class SkillSessionManager extends EventEmitter {
       });
     }
 
-    this.persistSession(session);
+    this.store?.update(session.sessionId, { toolCallCount: session.toolCallCount }).catch((error: unknown) => {
+      this.logStoreFailure(session, error);
+    });
   }
 
   /**
@@ -616,8 +613,10 @@ export class SkillSessionManager extends EventEmitter {
       throw new SkillSessionError('set policy mode', 'no active skill session');
     }
 
-    session.policyMode = mode;
-    this.persistSession(session);
+    this.change(session, (state) => {
+      if (!state.activeSkillId) return;
+      state.policyMode = mode;
+    });
 
     this.logger?.debug(`Skill session policy mode changed to: ${mode}`, {
       sessionIdHash: sessionIdHash(session.sessionId),
@@ -633,19 +632,17 @@ export class SkillSessionManager extends EventEmitter {
     this.emit(event.type, event);
   }
 
-  /**
-   * Persist session state to store if available.
-   */
-  private async persistSession(session: SkillSessionState): Promise<void> {
-    if (this.store) {
-      try {
-        await this.store.save(session);
-      } catch (error) {
-        this.logger?.error('Failed to persist skill session', {
-          error,
-          sessionIdHash: sessionIdHash(session.sessionId),
-        });
-      }
-    }
+  /** Make a change to the state of the running request, and to the session as the store keeps it. */
+  private change(session: SkillSessionState, apply: (state: SkillSessionState) => void): void {
+    apply(session);
+    const { store } = this;
+    if (!store) return;
+    const storing = (this.storing.get(session) ?? Promise.resolve()).then(() => store.change(session.sessionId, apply));
+    storing.catch((error: unknown) => this.logStoreFailure(session, error));
+    this.storing.set(session, storing);
+  }
+
+  private logStoreFailure(session: SkillSessionState, error: unknown): void {
+    this.logger?.error('Failed to persist skill session', { error, sessionIdHash: sessionIdHash(session.sessionId) });
   }
 }

@@ -138,4 +138,35 @@ describe('SqliteSessionStore', () => {
     store2.close();
     cleanup(dbPath2);
   });
+
+  describe('update', () => {
+    it('replaces a session with what the change makes of it, and renews its TTL', async () => {
+      await store.set('session-1', { visits: 1, name: 'kept' }, 1_000);
+
+      await expect(store.update('session-1', (session) => ({ ...session, visits: 2 }), 60_000)).resolves.toBe(true);
+
+      expect(await store.get('session-1')).toEqual({ visits: 2, name: 'kept' });
+      expect(store.getKvStore().ttl('mcp:session:session-1')).toBeGreaterThan(1_000);
+    });
+
+    it('is false for a session that is not stored, and stores none', async () => {
+      const change = jest.fn((session) => session);
+
+      await expect(store.update('session-1', change)).resolves.toBe(false);
+
+      expect(change).not.toHaveBeenCalled();
+      expect(await store.exists('session-1')).toBe(false);
+    });
+
+    it('keeps the changes that two stores on one file make at once', async () => {
+      const other = new SqliteSessionStore({ path: dbPath, ttlCleanupIntervalMs: 0 });
+      await store.set('session-1', { visits: 0 });
+      const visit = (session: Record<string, unknown>) => ({ visits: Number(session['visits']) + 1 });
+
+      await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? store : other).update('session-1', visit)));
+
+      expect(await store.get('session-1')).toEqual({ visits: 20 });
+      other.close();
+    });
+  });
 });

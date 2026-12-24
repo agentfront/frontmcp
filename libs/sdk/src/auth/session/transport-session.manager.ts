@@ -30,6 +30,10 @@ export class InMemorySessionStore implements SessionStore {
   private readonly sessions = new Map<string, StoredSession>();
 
   async get(sessionId: string): Promise<StoredSession | null> {
+    return this.read(sessionId);
+  }
+
+  private read(sessionId: string): StoredSession | null {
     const stored = this.sessions.get(sessionId);
     if (!stored) return null;
 
@@ -55,6 +59,13 @@ export class InMemorySessionStore implements SessionStore {
       session.session.expiresAt = Date.now() + ttlMs;
     }
     this.sessions.set(sessionId, session);
+  }
+
+  async update(sessionId: string, change: (session: StoredSession) => StoredSession, ttlMs?: number): Promise<boolean> {
+    const stored = this.read(sessionId);
+    if (!stored) return false;
+    await this.set(sessionId, change(stored), ttlMs);
+    return true;
   }
 
   async delete(sessionId: string): Promise<void> {
