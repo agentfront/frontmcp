@@ -767,9 +767,11 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
         "const archive = await callTool('reports.archive', { id: 'may' });\n" +
         "const user = await callTool('users.pick', { of: 'crm' });\nreturn { archive, user };";
       const ended = scriptOf("return await callTool('reports.archive', { id: 'may' });");
+      const invoked = { tool: 'codecall.invoke', args: { tool: 'reports.archive', input: { id: 'may' } } };
       for (const [name, args, options] of [
         ['codecall.execute', { script }, {}],
         ['ops.several', { calls: [ended, invokeClose('u1')], together: false }, { review: ASKING_REVIEWER }],
+        ['ops.several', { calls: [invoked, invokeClose('u1')], together: false }, { review: ASKING_REVIEWER }],
       ] as const) {
         archivesRead = [];
         archivesAreOpen = true;
@@ -782,7 +784,7 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
 
         const text = JSON.stringify(answer.structuredContent);
         expect(archivesRead).toEqual(['may']);
-        expect(text.includes('{"archived":"may"}')).toBe(staysOpen);
+        expect(text.replaceAll('\\"', '"').includes('{"archived":"may"}')).toBe(staysOpen);
         expect(text.includes('"reports.archive\\"')).toBe(!staysOpen);
         expect(text.includes('already ran')).toBe(!staysOpen);
       }

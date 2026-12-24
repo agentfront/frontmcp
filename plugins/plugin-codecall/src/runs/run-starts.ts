@@ -31,6 +31,9 @@ const KEEPS = 'keeps ';
 
 const countKeyIn = (held: string): string => (held.startsWith(KEEPS) ? held.slice(KEEPS.length) : held);
 
+/** How often a place is read again that other instances write at the same time: each writes it once or twice. */
+const PLACE_TRIES = 10;
+
 /** One round of a run, as the client's retry carries it: an id of its own, and until when it starts the run (epoch ms). */
 export interface RunRound {
   runId: string;
@@ -105,12 +108,19 @@ export class RunStarts {
     const key = placeKeyOf(request);
     const options = { ttlSeconds: secondsUntil(until) };
     const limits = { ...KEPT_ANSWERS, limit };
-    const held = await this.storage.get(key);
-    if (held !== null) {
-      const counted = await recountForOwner(this.storage, owner, limits, countKeyIn(held));
+    let held = await this.storage.get(key);
+    for (let tries = 1; held !== null; tries++) {
+      const before = countKeyIn(held);
+      const counted = await recountForOwner(this.storage, owner, limits, before);
       const place = keeps || held.startsWith(KEEPS) ? KEEPS + counted : counted;
-      if (await this.storage.setIfEquals(key, held, place, options)) return true;
-      if (counted !== countKeyIn(held)) await uncountForOwner(this.storage, owner, limits, counted);
+      const isStored = await this.storage.setIfEquals(key, held, place, options);
+      // One of the two counts is too many now; where it cannot be taken back, it counts until it expires
+      if (counted !== before) {
+        await uncountForOwner(this.storage, owner, limits, isStored ? before : counted).catch(() => undefined);
+      }
+      if (isStored) return true;
+      if (tries === PLACE_TRIES) throw new Error('the place of a request was written by others each time');
+      held = await this.storage.get(key);
     }
     if (!this.hasRoom()) return false;
     let counted: string;

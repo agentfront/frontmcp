@@ -112,7 +112,8 @@ export async function countForOwner(
 
 /**
  * Counts in the current window what {@link countForOwner} counted under `key` in an earlier one, under the key it
- * returns: for something kept longer than from when it was first counted. It is no new one, so no limit refuses it.
+ * returns: for something kept longer than from when it was first counted. It is no new one, so no limit refuses it. The
+ * count under `key` stays until the caller, once it stored the new key, takes it back with {@link uncountForOwner}.
  */
 export async function recountForOwner(
   counters: NamespacedStorage,
@@ -121,9 +122,7 @@ export async function recountForOwner(
   key: string,
 ): Promise<string> {
   const [current] = countKeysOf(owner, counted);
-  if (key === current) return key;
-  await countIn(counters, current, counted);
-  await uncountForOwner(counters, owner, counted, key);
+  if (key !== current) await countIn(counters, current, counted);
   return current;
 }
 

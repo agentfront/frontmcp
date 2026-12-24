@@ -110,7 +110,11 @@ export class CallInRequest {
   private readonly owner: ResultOwner;
   private readonly starts?: RunStarts;
   private started = false;
+  /** Set once the run ended or stopped: from then on it is settled what is kept of it, if anything. */
+  private over = false;
   private claimed?: RunRound;
+  /** Under way once the round goes back to the retry. */
+  private givingBack?: Promise<void>;
   private keep?: () => Promise<void>;
   /** Keeps how the run ended, should its request turn out to be answered without it. */
   private keepIfLate?: () => Promise<unknown>;
@@ -279,6 +283,11 @@ export class CallInRequest {
     this.next = undefined;
     if (this.late) this.abandonment.abort();
     if (!claimed) return;
+    this.givingBack = this.givesBack(claimed);
+    await this.givingBack;
+  }
+
+  private async givesBack(claimed: RunRound): Promise<void> {
     try {
       await this.starts?.giveBack(claimed);
     } catch (error: unknown) {
@@ -325,14 +334,17 @@ export class CallInRequest {
 
   /** The run answered. One that waits for the client goes on in the next round, and one that ran nothing starts again. */
   private async endOf(answer: unknown): Promise<void> {
+    this.over = true;
     if (this.gaveBack) return;
     if (this.next && !this.next.ended) await this.keepLate({ next: this.next });
     else if (this.runsOnce) await this.endWith(answer);
     else if (!this.used) await this.giveBack();
+    else if (this.hadEffects) this.keepIfLate = () => this.keepAnswer(answer);
   }
 
   /** A run that stopped with `failure`: the next round continues one that waits for the client; another one ended. */
   private async stopFor(failure: unknown): Promise<void> {
+    this.over = true;
     if (this.gaveBack) return;
     const waits = passesThroughCallTool(failure);
     if (!this.next && (isInterimSignal(failure) || (waits && (this.used || !this.claimed)))) {
@@ -341,6 +353,7 @@ export class CallInRequest {
     if (this.next) await this.keepLate(this.next.ended ? {} : { next: this.next });
     else if (this.runsOnce) await this.endWith(undefined);
     else if (!this.used) await this.giveBack();
+    else if (this.hadEffects) await this.keepLate({});
   }
 
   /**
@@ -355,11 +368,14 @@ export class CallInRequest {
     }
     this.next = { runId: this.runId, ended: true };
     if (answer === undefined) return this.keepLate({});
-    this.keep = async () => {
-      if (await this.keeps({ answer, tools: [...this.reached.values()] })) return;
-      await this.keepLate({});
-    };
+    this.keep = () => this.keepAnswer(answer);
     if (this.wentOn) await this.keep();
+  }
+
+  /** Keeps what the run answered; where that cannot be kept, a run that is late keeps that it ended. */
+  private async keepAnswer(answer: unknown): Promise<void> {
+    if (await this.keeps({ answer, tools: [...this.reached.values()] })) return;
+    await this.keepLate({});
   }
 
   /** Keeps how a run ended that was still at work when the request was answered, for the round that asks for it. */
@@ -453,11 +469,14 @@ export class CallInRequest {
   private async settle(late: Promise<void>): Promise<void> {
     const inTime = await Promise.race([this.stopped.then(() => true), late.then(() => false)]);
     this.late = !inTime;
-    this.wentOn = !inTime && this.started && (this.approved || this.hadEffects);
+    const keep = this.keep ?? this.keepIfLate;
+    // It ended before it was known to be late: with nothing to keep, the retry gets what it would have in time
+    const endedInTime = inTime || (this.over && !keep);
+    this.wentOn = !endedInTime && this.started && (this.approved || this.hadEffects);
     if (inTime) await this.keep?.();
-    else if (!this.wentOn) await this.giveBack();
-    // It ended before it was known to be late, so nothing kept how
-    else await (this.keep ?? this.keepIfLate)?.();
+    else if (endedInTime) await this.givingBack;
+    else if (this.wentOn) await keep?.();
+    else await this.giveBack();
     const stillRuns = { runId: this.runId, ended: true as const, ...(this.starts && { running: true as const }) };
     const next = this.wentOn ? stillRuns : this.next;
     if (next && this.exchange)

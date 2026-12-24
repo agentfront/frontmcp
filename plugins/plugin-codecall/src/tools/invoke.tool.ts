@@ -58,6 +58,13 @@ function notAvailable(toolName: string): CallToolResult {
   return buildErrorResult(`Tool "${toolName}" is not available. Use codecall.search to discover available tools.`);
 }
 
+/** The answer for a call that ran in an earlier round of the request, of a tool the caller may no longer call. */
+function alreadyRan(toolName: string): CallToolResult {
+  return buildErrorResult(
+    `Tool "${toolName}" is no longer allowed for this caller. This call already ran, so do not send it again.`,
+  );
+}
+
 /** What a review or the budgets decided for the call: a refusal, and the approval it waits for. */
 interface InvocationDecision {
   refusal?: CodeCallReviewResult;
@@ -152,7 +159,7 @@ export default class InvokeTool extends ToolContext {
         const refused = await toolNoLongerAllowed(caller, tools);
         if (refused === undefined) return undefined;
         audit?.logSecurityAccessDenied(executionId, refused, 'no longer allowed for the caller of a kept answer');
-        return notAvailable(refused);
+        return alreadyRan(refused);
       },
     );
   }

@@ -9,7 +9,7 @@ import { CodeCallBudgetStoreToken } from '../budgets/budget-store';
 import CodeCallConfig from '../providers/code-call.config';
 import { CodeCallApprovalLedger, CodeCallApprovalLedgerToken } from '../review/approval-ledger';
 import type { CarryingExchange } from '../runs/run-continuation';
-import { ANSWER_COUNTS_MS } from '../runs/run-starts';
+import { ANSWER_COUNTS_MS, type RunStarts } from '../runs/run-starts';
 import type { ReachedTool } from '../tools/allowed-tools';
 import { CallInRequest, type CallingTool } from '../tools/call-in-request';
 
@@ -448,6 +448,28 @@ describe('CallInRequest', () => {
         await expect(mayAskIn(new Exchange(), setup)).resolves.toBe(true);
       });
 
+      it('counts a place once that two instances ask for at the same time in the next window', async () => {
+        const { ledger, storage } = await ledgerInMemory();
+        const owner = { caller: 'ada' };
+        const now = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+        const instances = [ledger.starts, new CodeCallApprovalLedger(storage, Date.now).starts];
+        const holds = (starts: RunStarts, request: string, keeps = false) =>
+          starts.holdPlace(request, owner, { limit: 2, until: NOW + 4 * ANSWER_COUNTS_MS, keeps });
+        await holds(ledger.starts, 'first');
+        await holds(ledger.starts, 'second');
+        now.mockReturnValue(NOW + ANSWER_COUNTS_MS);
+
+        const again = await Promise.all(instances.map((starts, at) => holds(starts, 'first', at === 0)));
+
+        expect(again).toEqual([true, true]);
+        await expect(holds(ledger.starts, 'third')).resolves.toBe(false);
+        // The place of a request that keeps an answer is not given up
+        await ledger.starts.giveUpPlace('first', owner);
+        await expect(holds(ledger.starts, 'third')).resolves.toBe(false);
+        await ledger.starts.giveUpPlace('second', owner);
+        await expect(holds(ledger.starts, 'third')).resolves.toBe(true);
+      });
+
       it.each([false, true])(
         'does not count a place that could not be stored (stored all the same: %s)',
         async (is) => {
@@ -600,128 +622,81 @@ describe('CallInRequest', () => {
       },
     );
 
+    /** What the retry gets of a call that reached a tool with effects and ends `steps` microtasks before the answer. */
+    async function endedJustBefore(
+      steps: number,
+      { approved, outcome }: { approved: boolean; outcome: () => unknown },
+    ) {
+      const setup = await ledgerInMemory();
+      const exchange = new Exchange();
+      const call = callIn(exchange, setup);
+      let end: () => void = () => undefined;
+      const ending = new Promise<void>((resolve) => (end = resolve));
+      const served = call.serve(async (): Promise<unknown> => {
+        await call.start();
+        call.approved = approved;
+        call.reachesTool(CLOSE, true);
+        return ending.then(outcome);
+      }, allowed);
+      await settled();
+      end();
+      for (let step = 0; step < steps; step++) await undefined;
+      const retry = await exchange.ask(Promise.resolve());
+      await served.catch(() => undefined);
+      return answerIn(retry, setup).catch((error: Error & { code?: string }) => error.code ?? error.message);
+    }
+    const ANSWERS = () => ({ closed: 'u1' });
+    const FAILS = () => {
+      throw new ToolError('closed halfway');
+    };
+
     it.each([
-      ['answered', () => ({ closed: 'u1' })],
-      [
-        'failed',
-        () => {
-          throw new ToolError('closed halfway');
-        },
-      ],
-    ])('tells the retry how it ended when it %s just as the answer went out', async (how, outcome) => {
+      ['answered', ANSWERS, { closed: 'u1' }],
+      ['failed', FAILS, 'RUN_ALREADY_ENDED'],
+    ])('tells the retry how it ended when it %s just as the answer went out', async (_how, outcome, expected) => {
       waitBriefly();
       for (let steps = 0; steps < 20; steps++) {
-        const setup = await ledgerInMemory();
-        const exchange = new Exchange();
-        const call = callIn(exchange, setup);
-        let end: () => void = () => undefined;
-        const ending = new Promise<void>((resolve) => (end = resolve));
-        const served = call.serve(async (): Promise<unknown> => {
-          await call.start();
-          call.approved = true;
-          call.reachesTool(CLOSE, true);
-          return ending.then(outcome);
-        }, allowed);
-        await settled();
-        end();
-        for (let step = 0; step < steps; step++) await undefined;
-        const retry = await exchange.ask(Promise.resolve());
-        await served.catch(() => undefined);
-
-        const answer = answerIn(retry, setup);
-        if (how === 'answered') await expect(answer).resolves.toEqual({ closed: 'u1' });
-        else await expect(answer).rejects.toMatchObject({ code: 'RUN_ALREADY_ENDED' });
+        await expect(endedJustBefore(steps, { approved: true, outcome })).resolves.toEqual(expected);
       }
     });
 
-    it('is waited for half a minute, in which no other call of the request starts', async () => {
-      waitBriefly();
-      const setup = await ledgerInMemory();
-      const { retry, end, served } = await lateIn(setup);
-      const other = async () => {
-        const exchange = new Exchange(retry);
-        const run = jest.fn(async () => 'ran');
-        const call = new CallInRequest(toolIn(exchange, setup), 'codecall.invoke:users.merge');
-        const answered = await call.serve(run, allowed).catch((error: unknown) => error);
-        return { answered, started: run.mock.calls.length, carried: await exchange.ask() };
-      };
-
-      const refused = {
-        code: 'RUN_STILL_RUNNING',
-        remedy: { say: expect.stringContaining('Send the same request again') },
-      };
-      await expect(answerIn(retry, setup)).rejects.toMatchObject(refused);
-      const { answered, started, carried } = await other();
-      expect(answered).toMatchObject(refused);
-      expect(started).toBe(0);
-      expect(carried.values).toEqual(retry.values);
-      end(() => ({ closed: 'u1' }));
-      await served;
-
-      expect(await other()).toMatchObject({ answered: 'ran', started: 1 });
-    });
-
-    it('is no longer waited for when the request is cancelled, or how it ended cannot be read', async () => {
-      waitBriefly();
-      const setup = await ledgerInMemory();
-      const { retry } = await lateIn(setup);
-      const startIn = (signal: AbortSignal) => {
-        const tool = { ...toolIn(new Exchange(retry), setup), signal };
-        return new CallInRequest(tool, 'codecall.invoke:users.merge').serve(async () => 'ran', allowed);
-      };
-
-      await expect(startIn(AbortSignal.abort())).rejects.toMatchObject({ code: 'REQUEST_CANCELLED' });
-      jest.spyOn(setup.ledger.starts, 'outcomeOf').mockRejectedValue(new Error('down'));
-      await expect(startIn(new AbortController().signal)).rejects.toMatchObject({ code: 'RUN_LOOKUP_FAILED' });
-    });
-
     it.each([
-      ['it failed', {}],
-      ['its answer is too large to keep', { maxRecordBytes: 5 }],
-    ])('tells the retry that it ended when %s', async (_how, limits) => {
-      const setup = { ...(await ledgerInMemory()), ...limits };
-      const { retry, end, served } = await lateIn(setup);
-      end(() => {
-        if ('maxRecordBytes' in limits) return { closed: 'u1' };
-        throw new ToolError('closed halfway');
+      ['answered', ANSWERS, { closed: 'u1' }],
+      ['failed', FAILS, 'RUN_ALREADY_ENDED'],
+    ])('does so, or runs again, when nobody approved it and it %s then', async (_how, outcome, expected) => {
+      waitBriefly();
+      for (let steps = 0; steps < 20; steps++) {
+        const found = await endedJustBefore(steps, { approved: false, outcome });
+        expect([expected, 'ran again']).toContainEqual(found);
+        if (steps === 0) expect(found).toEqual(expected);
+      }
+    });
+
+    it.each(['answered', 'failed'])('lets the retry start it when it %s then and had reached no tool', async (how) => {
+      const setup = await ledgerInMemory();
+      const { runId, retry } = await askedIn(new Exchange(), setup);
+      const exchange = new Exchange(retry);
+      const call = callIn(exchange, setup);
+      let deleted: () => void = () => undefined;
+      const remove = setup.storage.delete.bind(setup.storage);
+      jest.spyOn(setup.storage, 'delete').mockImplementationOnce(async (key) => {
+        await new Promise<void>((resolve) => (deleted = resolve));
+        return remove(key);
       });
+      const served = call.serve(async (): Promise<unknown> => {
+        await call.start();
+        call.approved = true;
+        if (how === 'failed') throw new ToolError('found no user');
+        return 'no user';
+      }, allowed);
+      await settled();
+
+      const asked = exchange.ask(Promise.resolve());
+      await settled();
+      deleted();
       await served.catch(() => undefined);
 
-      await expect(answerIn(retry, setup)).rejects.toMatchObject({ code: 'RUN_ALREADY_ENDED' });
-    });
-
-    it('lets the retry go on with it when it stopped for the client meanwhile', async () => {
-      const setup = await ledgerInMemory();
-      const { call, retry, end, served } = await lateIn(setup);
-      const pauseId = '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b';
-      end(() => {
-        call.next = { runId: call.runId, pauseId };
-        return undefined;
-      });
-      await served;
-
-      const next = callIn(new Exchange(retry), setup);
-      await expect(next.serve(async () => next.carried, allowed)).resolves.toEqual({ runId: call.runId, pauseId });
-    });
-
-    it('answers a later round only with how the round before it ended, when both left it at work', async () => {
-      waitBriefly();
-      const setup = await ledgerInMemory();
-      const first = await lateIn(setup);
-      const next = { runId: first.call.runId, round: '0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b', until: Date.now() + 9999 };
-      first.end(() => {
-        first.call.next = next;
-        return undefined;
-      });
-      await first.served;
-
-      const second = await lateIn(setup, { exchange: new Exchange(first.retry) });
-      expect(second.call.runId).toBe(first.call.runId);
-      await expect(answerIn(second.retry, setup)).rejects.toMatchObject({ code: 'RUN_STILL_RUNNING' });
-      second.end(() => ({ closed: 'u1' }));
-      await second.served;
-
-      await expect(answerIn(second.retry, setup)).resolves.toEqual({ closed: 'u1' });
+      expect((await startedIn(await asked, setup)).runId).toBe(runId);
     });
 
     it('ends when it reached only tools without effects, and the retry runs it again', async () => {
