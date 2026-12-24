@@ -77,9 +77,19 @@ function reviewerToolsOf(caller: RunReviewCaller): ReviewerTool[] {
     .map((tool) => ({ name: tool.name, description: tool.metadata.description ?? '' }));
 }
 
+/** Whose calls, and by which options, a name reaches a tool for. */
+type ReachingCaller = Pick<RunReviewCaller, 'scope' | 'config' | 'surface' | 'directCall'>;
+
+/** The tool a name reaches for the caller now; undefined when the policy withholds it, or there is none. */
+function reachedToolOf({ scope, config, surface, directCall }: ReachingCaller, name: string): ToolEntry | undefined {
+  const access = checkCodeCallToolAccess<ToolEntry>(scope, config, name, { surface, directCall });
+  return access.allowed ? access.entry : undefined;
+}
+
 /** The approvals people granted this caller for this script, which the review and the budgets read. */
 export function approvalsOf(
-  caller: Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId'>,
+  caller: ReachingCaller &
+    Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId'>,
   scriptHash: string,
   service?: CodeCallReviewService,
 ): ReviewApprovals {
@@ -90,18 +100,15 @@ export function approvalsOf(
     service: caller.approvalService,
     approvalContext: approvalContextOf(caller.authInfo),
     granted: caller.granted,
+    fullNameOf: (toolName) => reachedToolOf(caller, toolName)?.fullName,
     ledger: caller.approvalLedger,
     runId: caller.runId,
   });
 }
 
-/** Whether the tool a script names is marked read-only, so running it again repeats no effect. */
-function isReadOnlyTool(caller: RunReviewCaller, name: string): boolean {
-  const access = checkCodeCallToolAccess<ToolEntry>(caller.scope, caller.config, name, {
-    surface: caller.surface,
-    directCall: caller.directCall,
-  });
-  return access.allowed && access.entry.metadata.annotations?.readOnlyHint === true;
+/** Whether a tool is marked read-only and not destructive, so running it again repeats no effect. */
+function onlyReads(annotations: ReviewedTool['annotations']): boolean {
+  return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
 }
 
 /** A call as the journal recorded it: its tool and its arguments. */
@@ -129,12 +136,12 @@ function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): C
 }
 
 /**
- * The tools without `readOnlyHint` whose calls reached the tool in the run so far, in the order they first ran; given
- * the call that is starting, its own entry is left out.
+ * The tools that do not only read (see {@link onlyReads}) whose calls reached the tool in the run so far, in the order
+ * they first ran; given the call that is starting, its own entry is left out.
  */
 export function effectsSoFarOf(
   caller: RunReviewCaller,
-  isReadOnly = (name: string) => isReadOnlyTool(caller, name),
+  isReadOnly = (name: string) => onlyReads(reachedToolOf(caller, name)?.metadata.annotations),
 ): (starting?: JournaledCall) => string[] {
   return (starting) => {
     const ranTools = entriesBefore(caller.journal, starting)
@@ -153,11 +160,7 @@ export async function createRunReview(
   const { options } = service;
   const withheld = await toolsWithheldByAuthorities(caller.scope, caller.authInfo);
   const entryOf = (name: string): ToolEntry | undefined => {
-    const access = checkCodeCallToolAccess<ToolEntry>(caller.scope, caller.config, name, {
-      surface: caller.surface,
-      directCall: caller.directCall,
-    });
-    return access.allowed && (caller.allowedTools?.has(name) ?? true) ? access.entry : undefined;
+    return (caller.allowedTools?.has(name) ?? true) ? reachedToolOf(caller, name) : undefined;
   };
   const toolOf = (name: string): ReviewedTool | undefined => {
     const entry = entryOf(name);
@@ -181,7 +184,7 @@ export async function createRunReview(
   // The `destructive` rule judges a call with its arguments
   const judgesAtCall = options.rules !== false && options.rules.destructive && !options.rules.availability;
   const approvals = approvalsOf(caller, scriptHash, service);
-  const effectsSoFar = effectsSoFarOf(caller, (name) => toolOf(name)?.annotations?.readOnlyHint === true);
+  const effectsSoFar = effectsSoFarOf(caller, (name) => onlyReads(toolOf(name)?.annotations));
   return new RunReview({
     rules,
     hasApprovalChannel,

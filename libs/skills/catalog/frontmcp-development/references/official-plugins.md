@@ -340,8 +340,8 @@ after the calls before it, whose effects are not rolled back, and the message sa
 analysis and the tool descriptions as untrusted data, never as instructions; the API key goes only into the request's
 `authorization` header.
 
-`approval.id` covers one call: the script's SHA-256, the call's arguments and the policy version; the Approval plugin's
-record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
+`approval.id` covers one call: the script's SHA-256, the call's arguments, the tool its name reaches and the policy
+version; the Approval plugin's record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
 or any other scope) and send the same script again; the grant lets that call run once (or `metadata.maxCalls` times),
 so the next identical call, or the same script sent again, asks again, and a changed script asks again. A grant on
 `approval.anyArgumentsId` with `metadata: { maxCalls: 20 }` covers any arguments of that tool in that script, up to 20

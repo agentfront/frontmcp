@@ -508,11 +508,11 @@ script is sent again.
 
 A run that cannot pause (without `runs.resume`, without an owner, on a runtime that cannot replay, or when its record
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
-without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
-finding (`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it
-in a script of their own. No approval is asked for, by elicitation either. When only tools with `readOnlyHint` ran,
-nobody is asked by elicitation either: the answer is `needs_approval` with the Approval plugin, and `denied` without
-it.
+without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the finding
+(`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it in a
+script of their own. A tool with `destructiveHint` too counts as one without `readOnlyHint` here. No approval is asked
+for, by elicitation either. When only tools with `readOnlyHint` ran, nobody is asked by elicitation either: the answer
+is `needs_approval` with the Approval plugin, and `denied` without it.
 
 On protocol 2026-07-28 a person's answer to an elicitation comes with the client's retry of the request, which runs the
 script from its start. So a person is asked there only while no tool without `readOnlyHint` ran or started in the run,
@@ -524,19 +524,19 @@ for the Approval plugin, and without the plugin the answer is `needs_changes`, o
 
 ### Approvals
 
-`approval.id` covers this script (its SHA-256), the call's arguments and the review policy version. The Approval
-plugin's record binds the caller (its session or user) and the expiry, and `review.approvalMaxAgeSeconds` caps the
-expiry. A changed script, other arguments or another policy ask again. An approval covers one call: a grant lets one
-call with those arguments run, or as many as the grant's `metadata.maxCalls`, in this run or a later one, and the
-next identical call asks again. `approval.anyArgumentsId` covers any arguments of that tool in that script, for as
-many calls as the grant's `metadata.maxCalls` allows. Each grant's calls are counted in `review.storage` as they are
-made, with an atomic increment kept while the grant counts, so runs on one instance or on several sharing the store
-never spend one grant twice; a resumed run's calls before it paused were counted when they ran. A resumed run leaves
-the approvals of its script to its live calls, which are each checked as they come. When `provider` or `reviewer`
-asks for approval, `approval.id` covers one run of the whole script: the first run that finds a grant holds it, for
-itself and its resumes, and another run of the same script asks again. Enclave keeps the reviewers' decisions by the
-script's SHA-256 for 5 minutes, so the same script sent again within that time gets the same answer without a new
-model call.
+`approval.id` covers this script (its SHA-256), the call's arguments, the tool its name reaches and the review policy
+version. The Approval plugin's record binds the caller (its session or user) and the expiry, and
+`review.approvalMaxAgeSeconds` caps the expiry. A changed script, other arguments, another policy, or a name that
+reaches another tool by then ask again. An approval covers one call: a grant lets one call with those arguments run, or
+as many as the grant's `metadata.maxCalls`, in this run or a later one, and the next identical call asks again.
+`approval.anyArgumentsId` covers any arguments of that tool in that script, for as many calls as the grant's
+`metadata.maxCalls` allows. Each grant's calls are counted in `review.storage` as they are made, with an atomic
+increment kept while the grant counts, so runs on one instance or on several sharing the store never spend one grant
+twice; a resumed run's calls before it paused were counted when they ran. A resumed run leaves the approvals of its
+script to its live calls, which are each checked as they come. When `provider` or `reviewer` asks for approval,
+`approval.id` covers one run of the whole script: the first run that finds a grant holds it, for itself and its resumes,
+and another run of the same script asks again. Enclave keeps the reviewers' decisions by the script's SHA-256 for 5
+minutes, so the same script sent again within that time gets the same answer without a new model call.
 
 A person approves through one of two channels:
 
