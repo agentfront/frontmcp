@@ -5,7 +5,7 @@
 
 import * as path from 'node:path';
 
-import { InterpreterAdapter, type ToolHandler } from '@enclave-vm/core/worker';
+import { InterpreterAdapter, type ReviewOptions, type ToolHandler } from '@enclave-vm/core/worker';
 
 import { getRuntimeContext, readdir, readFile } from '@frontmcp/utils';
 
@@ -558,6 +558,22 @@ describe('ExecutionGate', () => {
     finish('late');
     await expect(pending).resolves.toBe('late');
     expect(gate.close()).toEqual({ pendingToolCalls: 1 });
+  });
+
+  it('asks the review hook about a script or call while open, and answers it itself once closed', async () => {
+    const gate = new ExecutionGate();
+    const pre = jest.fn().mockResolvedValue({ decision: 'allow' });
+    const hooks = gate.guardReviewHooks({ pre, timeoutMs: 100 });
+    const input = { phase: 'call', toolName: 'a', args: {}, callIndex: 0 } as unknown as Parameters<
+      NonNullable<ReviewOptions['pre']>
+    >[0];
+
+    expect(hooks.timeoutMs).toBe(100);
+    await expect(hooks.pre?.(input)).resolves.toEqual({ decision: 'allow' });
+    gate.close();
+    await expect(hooks.pre?.(input)).resolves.toMatchObject({ decision: 'denied' });
+    expect(pre).toHaveBeenCalledTimes(1);
+    expect(gate.guardReviewHooks({ timeoutMs: 100 })).toEqual({ timeoutMs: 100 });
   });
 
   it('names the refused target and carries a code', () => {

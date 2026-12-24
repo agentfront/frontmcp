@@ -437,7 +437,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     });
     expect(await call(client, 'codecall.cancel', { runId: cancelled.runId })).toMatchObject({ status: 'cancelled' });
     expect(await call(client, 'codecall.resume', { runId: cancelled.runId })).toMatchObject({
-      error: { message: expect.stringContaining('was cancelled with codecall.cancel') },
+      error: { message: expect.stringContaining('was cancelled: it is not resumed') },
     });
 
     const now = Date.now();

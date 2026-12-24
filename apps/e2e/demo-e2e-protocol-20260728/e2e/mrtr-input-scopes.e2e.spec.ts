@@ -25,9 +25,12 @@ test.describe('protocol 2026-07-28 — input scopes', () => {
 
     expect(asked.resultType).toBe('input_required');
     const requests = asked.inputRequests as Record<string, InputRequest>;
-    expect(Object.keys(requests).sort()).toEqual(['first/elicitation-1', 'second/elicitation-1']);
-    expect(requests['first/elicitation-1'].params.message).toContain('deploy');
-    expect(requests['second/elicitation-1'].params.message).toContain('notify');
+    expect(Object.keys(requests).sort()).toEqual([
+      'first/tool:confirm:1/elicitation-1',
+      'second/tool:confirm:1/elicitation-1',
+    ]);
+    expect(requests['first/tool:confirm:1/elicitation-1'].params.message).toContain('deploy');
+    expect(requests['second/tool:confirm:1/elicitation-1'].params.message).toContain('notify');
 
     const answered = await mcpStatelessFetch(server.info.baseUrl, {
       ...CONFIRM_BOTH,
@@ -35,8 +38,8 @@ test.describe('protocol 2026-07-28 — input scopes', () => {
       params: {
         ...CONFIRM_BOTH.params,
         inputResponses: {
-          'second/elicitation-1': { action: 'decline' },
-          'first/elicitation-1': { action: 'accept', content: { confirmed: true } },
+          'second/tool:confirm:1/elicitation-1': { action: 'decline' },
+          'first/tool:confirm:1/elicitation-1': { action: 'accept', content: { confirmed: true } },
         },
         requestState: asked.requestState,
       },

@@ -15,6 +15,9 @@
 // `includeTools` filter hid a tool from search and let `callTool` run it. Both now go through
 // `toCodeCallPolicyTool`, and `includeTools` receives one object from `toToolFilterInfo`.
 
+import { isAppOnlyTool, lookupTool } from '@frontmcp/sdk';
+import { canonicalJson } from '@frontmcp/utils';
+
 import type {
   CodeCallFilterToolAnnotations,
   CodeCallFilterToolMetadata,
@@ -47,6 +50,7 @@ export interface CodeCallPolicyEntry {
     codecall?: CodeCallToolMetadata;
     annotations?: CodeCallFilterToolAnnotations;
     availableWhen?: { surface?: readonly string[] };
+    _meta?: Record<string, unknown>;
   };
 }
 
@@ -82,6 +86,8 @@ export interface CodeCallPolicyTool {
   description?: string;
   tags?: string[];
   hidden?: boolean;
+  /** Its `_meta.ui.visibility` leaves out `'model'`: a tool the MCP Apps page calls, not the model. */
+  pageOnly?: boolean;
   codecall?: CodeCallToolMetadata;
   /** The tool's MCP annotations, for `includeTools` and `directCalls.filter`. */
   annotations?: CodeCallFilterToolAnnotations;
@@ -150,6 +156,7 @@ export function toCodeCallPolicyTool(
     tags: metadata?.tags,
     // `internal` tools refuse every external tools/call, CodeCall's included, so no surface may offer them.
     hidden: metadata?.visibility === 'hidden' || metadata?.visibility === 'internal',
+    pageOnly: isAppOnlyTool(metadata ?? {}),
     codecall: metadata?.codecall,
     annotations: metadata?.annotations,
     metadata: metadata as CodeCallFilterToolMetadata | undefined,
@@ -244,6 +251,11 @@ export function checkCodeCallToolPolicy(
     return deny(`Tool "${name}" is hidden from discovery`);
   }
 
+  // Whatever client carries the call, what CodeCall offers goes to the model.
+  if (tool.pageOnly === true) {
+    return deny(`Tool "${name}" is for its app page only`);
+  }
+
   const enabled = tool.codecall?.enabledInCodeCall;
 
   switch (config.mode) {
@@ -289,55 +301,31 @@ interface ResolvableEntry {
 }
 
 interface ToolResolutionScope {
-  tools: { getTools(includeHidden: boolean): ResolvableEntry[] };
-  providers: {
-    getRegistries(kind: string): Array<{
-      getApps(): Array<{ isRemote?: boolean; tools: { getTools(includeHidden: boolean): ResolvableEntry[] } }>;
-    }>;
-  };
+  tools?: { getTools(includeHidden: boolean): readonly ResolvableEntry[] };
+}
+
+/** The tool a name reaches, found as `tools/call` finds it, so the entry judged here is the one the call flow runs. */
+export function resolveCodeCallTool<T extends ResolvableEntry>(scope: unknown, name: string): T | undefined {
+  if (!(scope as ToolResolutionScope | undefined)?.tools) return undefined;
+  return lookupTool(scope as Parameters<typeof lookupTool>[0], name) as unknown as T | undefined;
 }
 
 /**
- * Resolve a tool name exactly as `call-tool.flow.ts` `findTool` does.
- *
- * MUST mirror that stage. The policy has to evaluate the same entry the flow will execute:
- * resolve more narrowly and legitimate remote-app tools get denied; resolve more loosely and
- * a tool reachable only through the flow's fallback escapes the policy entirely. Like the flow,
- * this matches a tool's declared aliases (`@Tool({ aliases })`) first, then its name or a
- * hyphen <-> underscore spelling of it (issue #408), each in the scope registry and then in
- * remote app registries, for tools whose subscription has not yet propagated.
+ * The name CodeCall calls a tool by, and tells a caller to: its own name, or its full name `owner.name` where its own
+ * name reaches another tool (two apps with a tool of one name).
  */
-export function resolveCodeCallTool<T extends ResolvableEntry>(scope: unknown, name: string): T | undefined {
-  const otherSpelling = /[-_]/.test(name)
-    ? name.includes('_')
-      ? name.replace(/_/g, '-')
-      : name.replace(/-/g, '_')
-    : undefined;
-  const candidates = otherSpelling ? [name, otherSpelling] : [name];
-  const declaresAlias = (entry: ResolvableEntry) => entry.metadata?.aliases?.includes(name) === true;
-  const matches = (entry: ResolvableEntry) => candidates.includes(entry.fullName) || candidates.includes(entry.name);
-
-  return findResolvableTool<T>(scope, declaresAlias) ?? findResolvableTool<T>(scope, matches);
-}
-
-function findResolvableTool<T extends ResolvableEntry>(
-  scope: unknown,
-  matches: (entry: ResolvableEntry) => boolean,
-): T | undefined {
-  const typedScope = scope as ToolResolutionScope;
-  const local = typedScope.tools?.getTools(true)?.find(matches);
-  if (local) return local as T;
-
-  const registries = typedScope.providers?.getRegistries?.('AppRegistry') ?? [];
-  for (const registry of registries) {
-    for (const app of registry.getApps()) {
-      if (!app.isRemote) continue;
-      const remote = app.tools.getTools(true).find(matches);
-      if (remote) return remote as T;
-    }
+export function callNamesOf(scope: unknown): (entry: Pick<ResolvableEntry, 'name' | 'fullName'>) => string {
+  // The full name of the one tool in the scope that answers to a name, or null where several do
+  const answering = new Map<string, string | null>();
+  for (const { name, fullName } of (scope as ToolResolutionScope | undefined)?.tools?.getTools(true) ?? []) {
+    for (const answered of new Set([name, fullName]))
+      answering.set(answered, answering.has(answered) ? null : fullName);
   }
-
-  return undefined;
+  return ({ name, fullName }) => {
+    if (answering.get(name) === fullName) return name;
+    const reached = resolveCodeCallTool(scope, name);
+    return reached === undefined || reached.fullName === fullName ? name : fullName;
+  };
 }
 
 /**
@@ -386,6 +374,14 @@ export function readCodeCallPolicyConfig(config: PolicyConfigReader): CodeCallPo
   };
 }
 
+/** What a decision about one tool depends on besides the tool. */
+export interface CodeCallAccessOptions {
+  /** The call is a `codecall.invoke`: the `directCalls` options apply too. */
+  directCall?: boolean;
+  /** The surface of the call CodeCall is serving (`getCallSurface()`): a tool it could not call is denied here too. */
+  surface?: string;
+}
+
 /**
  * Resolve a tool name and decide whether CodeCall may reach it.
  *
@@ -396,19 +392,42 @@ export function readCodeCallPolicyConfig(config: PolicyConfigReader): CodeCallPo
  *
  * An allow decision carries the resolved entry. Callers describe or run that entry rather than
  * looking the name up again, which could land on a different tool than the one judged.
- *
- * Pass `surface`, the surface of the call CodeCall is serving (`getCallSurface()`), so a
- * tool that caller could not call directly is denied here too.
  */
 export function checkCodeCallToolAccess<T extends CodeCallPolicyEntry = CodeCallPolicyEntry>(
   scope: unknown,
   config: PolicyConfigReader,
   name: string,
-  options: { directCall?: boolean; surface?: string } = {},
+  options: CodeCallAccessOptions = {},
 ): CodeCallToolAccess<T> {
   const entry = resolveCodeCallTool<T>(scope, name);
   if (!entry) return denyUnknownTool(name);
+  return judgeCodeCallTool(scope, config, entry, name, options);
+}
 
+/** The policy's answer for a name a script uses; with a call's place in the run, the answer for that call. */
+export type JudgeTool<T> = (name: string, callIndex?: number) => CodeCallToolAccess<T>;
+
+/**
+ * Judges each call of a run once, with `judge`, by the call's place in the run: its budgets, its review and its run go
+ * by one entry, whatever is registered or removed in between. A name without a call is judged anew each time.
+ */
+export function judgeEachCallOnce<T>(judge: (name: string) => CodeCallToolAccess<T>): JudgeTool<T> {
+  const judged = new Map<number, CodeCallToolAccess<T>>();
+  return (name, callIndex) => {
+    if (callIndex === undefined) return judge(name);
+    const access = judged.get(callIndex) ?? judge(name);
+    judged.set(callIndex, access);
+    return access;
+  };
+}
+
+function judgeCodeCallTool<T extends CodeCallPolicyEntry>(
+  scope: unknown,
+  config: PolicyConfigReader,
+  entry: T,
+  name: string,
+  options: CodeCallAccessOptions,
+): CodeCallToolAccess<T> {
   if (!isOfferedToCaller(entry.metadata?.availableWhen, options.surface)) {
     return deny(`Tool "${name}" is not offered on the caller's surface "${options.surface}"`);
   }
@@ -427,4 +446,26 @@ export function checkCodeCallToolAccess<T extends CodeCallPolicyEntry = CodeCall
   }
 
   return { allowed: true, entry };
+}
+
+/**
+ * Whether a decision made for `judged` holds for `found`, the tool the call flow found for the call: the same entry, or
+ * a new entry of that tool which the policy allows too and whose annotations, which the review reads, are the same. The
+ * entry changes between the two when a lazy app loads, or when a tool is registered or removed while a person is asked
+ * to approve the call.
+ */
+export function isJudgedTool(
+  scope: unknown,
+  config: PolicyConfigReader,
+  judged: CodeCallPolicyEntry,
+  found: CodeCallPolicyEntry,
+  options: CodeCallAccessOptions,
+): boolean {
+  if (found === judged) return true;
+  if (found.fullName !== judged.fullName) return false;
+  const annotationsOf = ({ metadata }: CodeCallPolicyEntry) => canonicalJson(metadata?.annotations ?? {});
+  return (
+    judgeCodeCallTool(scope, config, found, found.name, options).allowed &&
+    annotationsOf(found) === annotationsOf(judged)
+  );
 }

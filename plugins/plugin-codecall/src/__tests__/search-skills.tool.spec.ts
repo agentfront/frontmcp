@@ -9,6 +9,12 @@ import SearchSkillsTool from '../tools/search-skills.tool';
 jest.mock('@frontmcp/sdk', () => ({
   // Every skill is servable here; the real `skills:filter` flow is covered by codecall-skill-filter.flow.spec.ts.
   filterServableSkills: async (_scope: unknown, skills: unknown[]) => skills,
+  // Names are found, and tools for the app page only told apart, as the SDK does it
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
+  isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
+  // CodeCall's error classes extend these
+  PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
+  ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
   Tool: () => (target: unknown) => target,
   ToolContext: class MockToolContext {
     private services = new Map<unknown, unknown>();

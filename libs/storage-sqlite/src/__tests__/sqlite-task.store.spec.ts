@@ -910,6 +910,17 @@ describe('SqliteTaskStore.update(), conditional on the stored status (#1750)', (
     await expect(other.get('t-1', 's-1')).resolves.toMatchObject({ status: 'cancelled' });
   });
 
+  it('changes a task only while it asks one of the input requests ifAsked names', async () => {
+    const answer = (key: string) =>
+      store.update('t-1', 's-1', { status: 'working', inputRequests: undefined }, { ifAsked: [key, 'other'] });
+    await expect(answer('name')).resolves.toBeNull();
+    await store.update('t-1', 's-1', { status: 'input_required', inputRequests: { name: {} } });
+
+    await expect(answer('toString')).resolves.toBeNull();
+    await expect(answer('name')).resolves.toMatchObject({ status: 'working' });
+    await expect(answer('name')).resolves.toBeNull();
+  });
+
   it('never changes a terminal task, and changes one only from the statuses ifStatus names', async () => {
     await expect(
       store.update('t-1', 's-1', { status: 'working' }, { ifStatus: ['input_required'] }),

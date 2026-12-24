@@ -49,7 +49,7 @@ function approvalsWith(
 const CALL = { toolName: 'users.close', args: { id: 'u1' } };
 
 describe('ReviewApprovals', () => {
-  it('names a call by script, tool, arguments and policy, and a script by script and policy', () => {
+  it('names a call by script, tool, arguments and policy, and a script by script, tools and policy', () => {
     const approvals = approvalsWith();
     const reference = approvals.referenceFor(CALL);
 
@@ -61,7 +61,10 @@ describe('ReviewApprovals', () => {
     });
     expect(approvals.referenceFor({ ...CALL, args: { id: 'u2' } }).id).not.toBe(reference.id);
     expect(approvals.referenceFor({ ...CALL, args: { id: 'u2' } }).anyArgumentsId).toBe(reference.anyArgumentsId);
-    expect(approvals.referenceFor()).toEqual({ id: expect.stringMatching(/^codecall:approval:/) });
+    const scriptId = approvals.scriptReferenceFor({ 'users.close': 'crm.users.close' }).id;
+    expect(scriptId).toMatch(/^codecall:approval:[0-9a-f]{64}$/);
+    expect(approvals.scriptReferenceFor({ 'users.close': 'crm.users.close' }).id).toBe(scriptId);
+    expect(approvals.scriptReferenceFor({ 'users.close': 'desk.users.close' }).id).not.toBe(scriptId);
     const otherPolicy = new ReviewApprovals({
       scriptHash: 'a'.repeat(64),
       policyVersion: 'v2',
@@ -95,7 +98,7 @@ describe('ReviewApprovals', () => {
   });
 
   it('keeps an approval of the whole script a person gave during the request for the rest of the request', async () => {
-    const reference = approvalsWith().referenceFor();
+    const reference = approvalsWith().scriptReferenceFor();
     const approvals = approvalsWith(undefined, [reference.id]);
 
     expect(await approvals.stateOf(reference, true)).toBe('approved');
@@ -178,7 +181,7 @@ describe('ReviewApprovals', () => {
   });
 
   it('gives the whole-script grants of two owners made in the same millisecond to a run each', async () => {
-    const reference = approvalsWith().referenceFor();
+    const reference = approvalsWith().scriptReferenceFor();
     const grantedAt = Date.now();
     const sessionGrant = (sessionId: string) => serviceWith({ [reference.id]: [approved({ grantedAt, sessionId })] });
 
@@ -212,7 +215,7 @@ describe('ReviewApprovals', () => {
   });
 
   it('gives a grant of the whole script to the first run that finds it, for every check of that run', async () => {
-    const reference = approvalsWith().referenceFor();
+    const reference = approvalsWith().scriptReferenceFor();
     const service = serviceWith({ [reference.id]: [approved()] });
 
     expect(await approvalsWith(service, [], undefined, 'run-1').stateOf(reference, false)).toBe('approved');
@@ -241,6 +244,6 @@ describe('ReviewApprovals', () => {
   it('has no grant on any arguments for a script-wide reference', async () => {
     const approvals = approvalsWith(serviceWith({}));
 
-    expect(await approvals.stateOf(approvals.referenceFor(), false)).toBe('missing');
+    expect(await approvals.stateOf(approvals.scriptReferenceFor(), false)).toBe('missing');
   });
 });

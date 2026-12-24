@@ -370,6 +370,17 @@ describe('budget counts', () => {
     expect(await decisionOf(ada, { toolName: 'codecall.keep', args: {} })).toEqual({ decision: 'allow' });
   });
 
+  it('begins no count while a memory store holds as many entries as it may, and drops none of them', async () => {
+    const store = new CodeCallBudgetStore(storage, [CALLS_PER_MINUTE], clock, 1);
+    const ada = meterFor(store, 'subject:ada');
+    await useCalls(ada, 0);
+
+    expect(await decisionOf(ada)).toEqual({ decision: 'allow' });
+    const another = meterFor(store, 'subject:bob').startCall(ARCHIVE).dispatch.beforeExecute();
+    await expect(another).rejects.toThrow('The budgets could not be checked');
+    expect(await storage.keys('*')).toHaveLength(1);
+  });
+
   it('treats a stored count that is not a number as reached', async () => {
     const store = new CodeCallBudgetStore(storage, [CALLS_PER_MINUTE], clock);
     const ada = meterFor(store, 'subject:ada');
@@ -697,6 +708,17 @@ describe('budget approvals', () => {
     expect(await storage.ttl(marker)).toBeGreaterThanOrEqual(2999);
   });
 
+  it('spends no grant while a memory store holds as many entries as it may, and drops none of them', async () => {
+    const full = new CodeCallBudgetStore(await sharedStorage(), [RECORDS_PER_HOUR], Date.now, 1);
+    const countsUntil = Date.now() + MAX_AGE_MS;
+    expect(await full.claim('grant-1', countsUntil)).toBeDefined();
+
+    await expect(full.claim('grant-2', countsUntil)).rejects.toThrow('storage.memory.maxEntries');
+
+    expect(await full.isSpent('grant-1')).toBe(true);
+    expect(await full.isSpent('grant-2')).toBe(false);
+  });
+
   it('refuses a claim when the grant stops counting while its marker is being written', async () => {
     let now = grantedAt;
     const countsUntil = grantedAt + 500;
@@ -753,7 +775,8 @@ describe('a call stopped as it starts, with the run journal', () => {
     journal = new RunJournal();
   });
 
-  const effectsSoFar = () => effectsSoFarOf({ journal } as unknown as RunReviewCaller, () => false);
+  const judge = () => ({ allowed: false, reason: 'not a tool of a scope' });
+  const effectsSoFar = () => effectsSoFarOf({ journal, judge } as unknown as RunReviewCaller);
   const meterWithJournal = () =>
     new BudgetMeter(store, 'subject:ada', {
       approvals: approvalsWith({}, Date.now()),

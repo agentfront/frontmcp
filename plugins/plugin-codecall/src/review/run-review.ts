@@ -6,9 +6,11 @@ import type {
   ReviewRecord,
 } from '@enclave-vm/core/worker';
 
+import { isKeptValueCall } from '../kept-values/kept-value-script';
 import { parallelFailuresOf } from '../utils/parallel-failure';
 import type { CodeCallApprovalReference, ReviewApprovals } from './review-approvals';
 import { NO_APPROVAL_CHANNEL, type ApprovalCall, type ReviewRules, type RulesVerdict } from './review-rules';
+import type { ReviewedScript, ScriptTools } from './script-tools';
 
 /** A `pre` hook of Enclave's review: CodeCall's own, or a reviewer the server configured. */
 export type CodeCallPreReviewer = (input: PreReviewInput) => Promise<ReviewDecision>;
@@ -31,6 +33,10 @@ export interface RunReviewOptions {
   rules?: ReviewRules;
   /** The server's reviewers, asked after the rules allow a script; loaded when first asked. */
   reviewers: () => Promise<readonly CodeCallPreReviewer[]>;
+  /** The tools the names in a script reach now, for a script the server's reviewers read. */
+  scriptTools?: (script: ReviewedScript) => ScriptTools;
+  /** The full name of the tool the call at `callIndex` runs; undefined for a call that reaches none. */
+  toolOfCall?: (toolName: string, callIndex: number) => string | undefined;
   approvals: ReviewApprovals;
   /** How long one review hook may take, in ms; Enclave's default when unset. */
   timeoutMs?: number;
@@ -42,7 +48,10 @@ export interface RunReviewOptions {
   canPause?: () => boolean;
   /** Whether the run replays a record: its script's approvals are then left to each live call, as it is made. */
   replaysRecord?: boolean;
-  /** `codecall.invoke`: its one call runs right after the review of its script, which spends the call's approval. */
+  /**
+   * `codecall.invoke`: its one call runs right after the review of its script, which spends the call's approval once
+   * nobody needs to be asked about anything else.
+   */
   spendsAtScriptReview?: boolean;
 }
 
@@ -138,6 +147,8 @@ export function reviewOutcomeOf(
 export interface PendingApproval {
   reference: CodeCallApprovalReference;
   call?: ApprovalCall;
+  /** For a whole script: the names in it that are not the name of the tool they reach, with that name. */
+  otherNames?: ScriptTools['otherNames'];
 }
 
 /** The review of one run: the built-in rules, then the server's reviewers, with the approvals people granted. */
@@ -146,6 +157,8 @@ export class RunReview {
   pendingApproval?: PendingApproval;
   /** The approval each call that needs one waits for, by its place in the run: a `parallel()` may ask for several. */
   private readonly pendingByCallIndex = new Map<number | undefined, PendingApproval>();
+  /** The tools the script's names reached when the server's reviewers read it. */
+  private reviewedTools?: ScriptTools;
 
   constructor(private readonly options: RunReviewOptions) {}
 
@@ -171,35 +184,56 @@ export class RunReview {
   }
 
   readonly pre = async (input: PreReviewInput): Promise<ReviewDecision> => {
+    if (input.phase === 'script') this.reviewedTools = this.options.scriptTools?.(input);
     const verdict = this.rulesVerdictOf(input);
     if (verdict?.refusal) return verdict.refusal;
-    const asksApprovals = input.phase === 'call' || !this.options.replaysRecord;
-    const callIndex = input.phase === 'call' ? input.callIndex : undefined;
-    const spends = input.phase === 'call' || this.options.spendsAtScriptReview === true;
-    for (const call of asksApprovals ? (verdict?.approvalCalls ?? []) : []) {
-      const needsApproval = await this.approvalOfCall(call, spends, callIndex);
-      if (needsApproval) return needsApproval;
+    if (input.phase === 'call' && this.runsAnotherTool(input.toolName, input.callIndex)) {
+      return notTheReviewedTool(input.toolName);
     }
+    const asksApprovals = input.phase === 'call' || !this.options.replaysRecord;
+    const approvalCalls = asksApprovals ? (verdict?.approvalCalls ?? []) : [];
+    const callIndex = input.phase === 'call' ? input.callIndex : undefined;
+    const needsApproval = await this.approvalOfCalls(approvalCalls, input.phase === 'call', callIndex);
+    if (needsApproval) return needsApproval;
     if (input.phase === 'call') return ALLOW;
     for (const reviewer of await this.options.reviewers()) {
       const decision = await reviewer(input);
       if (decision.decision === 'allow') continue;
       if (decision.decision !== 'needs_approval') return decision;
-      const needsApproval = await this.approvalOf(
-        { reference: this.options.approvals.referenceFor() },
-        false,
-        decision,
-      );
+      const { names, otherNames } = this.reviewedTools ?? {};
+      const reference = this.options.approvals.scriptReferenceFor(names);
+      const scriptNeedsApproval = await this.approvalOf({ reference, otherNames }, false, decision);
+      if (scriptNeedsApproval) return scriptNeedsApproval;
+    }
+    if (!this.options.spendsAtScriptReview) return ALLOW;
+    return (await this.approvalOfCalls(approvalCalls, true)) ?? ALLOW;
+  };
+
+  /** The answer for the first of `calls` that still needs a person, or undefined; with `consume`, approvals are spent. */
+  private async approvalOfCalls(
+    calls: readonly ApprovalCall[],
+    consume: boolean,
+    callIndex?: number,
+  ): Promise<ReviewDecision | undefined> {
+    for (const call of calls) {
+      const needsApproval = await this.approvalOfCall(call, consume, callIndex);
       if (needsApproval) return needsApproval;
     }
-    return ALLOW;
-  };
+    return undefined;
+  }
+
+  /** Whether the call runs another tool than the one its name reached when the server's reviewers read the script. */
+  private runsAnotherTool(toolName: string, callIndex: number): boolean {
+    if (!this.reviewedTools || isKeptValueCall(toolName)) return false;
+    const tool = this.options.toolOfCall?.(toolName, callIndex);
+    return tool !== undefined && tool !== this.reviewedTools.reached(toolName);
+  }
 
   private rulesVerdictOf(input: PreReviewInput): RulesVerdict | undefined {
     const { rules } = this.options;
     if (!rules) return undefined;
     if (input.phase === 'script') return rules.reviewScript(input.analysis);
-    return rules.reviewCall(input.toolName, input.args);
+    return rules.reviewCall(input.toolName, input.args, input.callIndex);
   }
 
   private approvalOfCall(
@@ -226,7 +260,7 @@ export class RunReview {
     request: Extract<ReviewDecision, { decision: 'needs_approval' }>,
     callIndex?: number,
   ): Promise<ReviewDecision | undefined> {
-    const state = await this.options.approvals.stateOf(pending.reference, consume);
+    const state = await this.options.approvals.stateOf(pending.reference, consume, callIndex);
     if (state === 'approved') return undefined;
     if (state === 'denied') {
       return { ...request, decision: 'denied', reason: `${request.reason}; a person refused the approval` };
@@ -242,6 +276,14 @@ export class RunReview {
     this.pendingByCallIndex.set(callIndex, pending);
     return request;
   }
+}
+
+/** The answer for a call whose name reaches another tool than when the server's reviewers read the script. */
+function notTheReviewedTool(toolName: string): ReviewDecision {
+  return {
+    decision: 'denied',
+    reason: `The tools changed since this script was reviewed: "${toolName}" is another tool now. Send the script again to have it reviewed with that tool`,
+  };
 }
 
 /**

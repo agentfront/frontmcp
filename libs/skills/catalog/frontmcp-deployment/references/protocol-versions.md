@@ -47,6 +47,14 @@ A request is served as `2026-07-28` when ANY of these is true:
 Everything else — including every `initialize` and every request carrying
 `Mcp-Session-Id` — takes the session pipeline unchanged.
 
+## How a client cancels a request over HTTP
+
+- On `2026-07-28`, by closing the request before its answer: `this.signal` of its tool or resource aborts, on Node
+  and on web runtimes, for a JSON answer and a stream. A request closed after its answer cancels nothing. Work that must
+  finish anyway doesn't use `this.signal`, or runs as a task.
+- In a session (`2024-11-05` … `2025-11-25`), with `notifications/cancelled`. A connection a session loses cancels
+  nothing: the call goes on, and the client can resume the stream.
+
 ## Over stdio
 
 `FrontMcpInstance.runStdio()` and a `--stdio` / `FRONTMCP_STDIO=1` server serve
@@ -231,7 +239,9 @@ client could get them after the call's result.
 
 A tool with `execution: { taskSupport: 'optional' }` then returns
 `{ "resultType": "task", "task": { "taskId", "status", "ttlMs", "pollIntervalMs" } }`.
-Poll `tasks/get`; answer `input_required` with `tasks/update`; `tasks/cancel`
+Poll `tasks/get`; answer `input_required` with `tasks/update`, which takes the
+answers to what the task asks now. An update sent once more, for one whose
+answer was lost, is acknowledged and changes nothing. `tasks/cancel`
 still works, through the same hookable `tasks:cancel` flow a 2025-11-25 cancel
 runs: it aborts an in-process task and sends a CLI-runner worker `SIGTERM`. A
 worker records the host it runs on, and only that host signals it or checks

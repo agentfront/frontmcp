@@ -26,6 +26,8 @@ interface ServerRequestTokenValue {
    * consumes the request body itself (so it must be a fresh, unread Request).
    */
   webRequest: Request | undefined;
+  /** The Web `Request` as the runtime handed it over: its `signal` aborts when the client closes it. Web mode only. */
+  sentWebRequest: Request | undefined;
   /**
    * The Worker `ExecutionContext` (`{ waitUntil }`) for the current fetch, used
    * to keep the isolate alive past `fetch` while an SSE response body streams.
@@ -84,6 +86,7 @@ export const ServerRequestTokens = {
   sessionId: tokenFactory.meta('sessionId'),
   reinitialize: tokenFactory.meta('reinitialize'),
   webRequest: tokenFactory.meta('webRequest'),
+  sentWebRequest: tokenFactory.meta('sentWebRequest'),
   webCtx: tokenFactory.meta('webCtx'),
   webEnv: tokenFactory.meta('webEnv'),
   webTransport: tokenFactory.meta('webTransport'),

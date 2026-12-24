@@ -48,6 +48,7 @@ import { tool as toolDecorator } from '../common/decorators/tool.decorator';
 import { runOnSurface } from '../context/call-surface';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
+import { runCallInInputScope } from '../context/input-scope';
 import { runAsTool, runningToolOf } from '../context/running-tool';
 import {
   AgentConfigKeyNotFoundError,
@@ -938,6 +939,9 @@ export class AgentInstance<
    * scope's call-tool flow, which applies what they declare. The built-in tools that read the agent's
    * resources and prompts always run through its private scope's resource and prompt flows.
    *
+   * What a call through a flow asks the client for on protocol 2026-07-28 is keyed under that call. The model may
+   * choose other arguments when the agent runs again with the answers: that is another call, which asks anew.
+   *
    * @param ctx - Extra context including authInfo
    * @param modelTools - The tools the model can call; one that is closed to the caller answers with its own refusal
    * @param offeredTools - Those of them the model was given in this run, which the error for any other name lists
@@ -964,7 +968,8 @@ export class AgentInstance<
       }
 
       if (offered.kind === 'builtin') {
-        return runAgentBuiltinTool(offered.scope, offered.name, args, { authInfo: ctx.authInfo });
+        const run = () => runAgentBuiltinTool(offered.scope, offered.name, args, { authInfo: ctx.authInfo });
+        return runCallInInputScope(this.requestContext(), offered.name, args, run, true);
       }
 
       const tool = offered.entry;
@@ -1005,8 +1010,8 @@ export class AgentInstance<
     args: Record<string, unknown>,
     ctx: AgentCallExtra,
   ): Promise<unknown> {
-    const result = await scope
-      .runFlowForOutput('tools:call-tool', {
+    const run = () =>
+      scope.runFlowForOutput('tools:call-tool', {
         request: {
           method: 'tools/call',
           params: { name: tool.fullName, arguments: args },
@@ -1018,11 +1023,13 @@ export class AgentInstance<
           _skipUI: true, // Skip UI rendering - agent returns structured data
           ...this.modelCallerCtx(scope),
         },
-      })
-      .catch((error: unknown) => {
+      });
+    const result = await runCallInInputScope(this.requestContext(), tool.fullName, args, run, true).catch(
+      (error: unknown) => {
         // A tool that called `this.fail(error)` fails the flow with that error, which the model reads
         throw failureOf(error);
-      });
+      },
+    );
 
     // Extract the actual result from MCP CallToolResult format
     return this.extractToolResult(result);

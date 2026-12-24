@@ -82,14 +82,14 @@ export class ElicitationNotOwnedError extends PublicMcpError {
 }
 
 /**
- * A call whose question is another one on each of its runs, so no answer is an answer to the next one: it ends instead
- * of asking on.
+ * A call whose question, or prompt for the client's model, is another one on each of its runs, so no answer is an
+ * answer to the next one: it ends instead of asking on.
  */
 export class ElicitationQuestionChangedError extends PublicMcpError {
   constructor(entryName: string) {
     super(
       `"${entryName}" asks another question each time it runs, so no answer completes it. ` +
-        'The message and the schema of a question must stay the same between the runs of a call.',
+        'The message and the schema of a question, or the messages of a prompt, must stay the same between the runs of a call.',
       'ELICITATION_QUESTION_CHANGED',
       500,
     );

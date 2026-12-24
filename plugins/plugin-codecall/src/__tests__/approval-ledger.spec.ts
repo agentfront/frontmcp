@@ -3,11 +3,11 @@ import { createRootStorage, MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { CodeCallApprovalLedger } from '../review/approval-ledger';
 
-async function ledgerAt(now: () => number = Date.now) {
+async function ledgerAt(now: () => number = Date.now, maxEntries = 0) {
   const adapter = new MemoryStorageAdapter();
   await adapter.connect();
   const storage = createRootStorage(adapter).namespace('codecall-approvals');
-  return { storage, ledger: new CodeCallApprovalLedger(storage, now) };
+  return { storage, ledger: new CodeCallApprovalLedger(storage, now, maxEntries) };
 }
 
 const HOUR_FROM_NOW = () => Date.now() + 3_600_000;
@@ -33,6 +33,19 @@ describe('CodeCallApprovalLedger', () => {
     ]);
 
     expect(spent.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('counts no new grant while a memory store holds as many entries as it may, and drops none of them', async () => {
+    const { ledger, storage } = await ledgerAt(Date.now, 2);
+    await ledger.spendCall('grant-a', 2, HOUR_FROM_NOW());
+    await ledger.holdForRun('grant-b', 'run-1', HOUR_FROM_NOW());
+
+    await expect(ledger.spendCall('grant-c', 1, HOUR_FROM_NOW())).rejects.toThrow('storage.memory.maxEntries');
+    await expect(ledger.holdForRun('grant-c', 'run-1', HOUR_FROM_NOW())).rejects.toThrow('storage.memory.maxEntries');
+
+    expect(await ledger.spendCall('grant-a', 2, HOUR_FROM_NOW())).toBe(true);
+    expect(await ledger.holdForRun('grant-b', 'run-1', HOUR_FROM_NOW())).toBe(true);
+    expect(await storage.keys('*')).toHaveLength(2);
   });
 
   it('spends nothing on a grant that no longer counts', async () => {

@@ -33,11 +33,21 @@ function getResultText(result: CallToolResult): string {
   return textContent && 'text' in textContent ? textContent.text : '';
 }
 
+// The owner of a run is not what these specs are about
+jest.mock('@frontmcp/plugin-result-handles', () => ({ resultOwnerOf: () => ({}), ResultHandleStore: class {} }));
+
 // Mock the SDK - the mock class accepts any args to match ToolContext constructor
 jest.mock('@frontmcp/sdk', () => ({
+  // Names are found, and tools for the app page only told apart, as the SDK does it
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
+  isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
+  isInterimSignal: jest.requireActual('@frontmcp/sdk').isInterimSignal,
+  // What a failed call lets through to the client is told apart as the SDK does it
+  failureOf: jest.requireActual('@frontmcp/sdk').failureOf,
+  passesThroughCallTool: jest.requireActual('@frontmcp/sdk').passesThroughCallTool,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
   Tool:
@@ -75,6 +85,9 @@ jest.mock('@frontmcp/sdk', () => ({
     }
     get<T>(token: unknown): T {
       return this.dependencies.get(token) as T;
+    }
+    tryGetContext(): undefined {
+      return undefined;
     }
     tryGet<T>(token: unknown): T | undefined {
       return this.dependencies.get(token) as T | undefined;
@@ -301,6 +314,7 @@ describe('InvokeTool', () => {
         },
         ctx: {
           authInfo: { userId: 'test-user' },
+          beforeExecute: expect.any(Function),
         },
       });
     });
@@ -454,7 +468,7 @@ describe('Input Edge Cases', () => {
           arguments: {},
         },
       },
-      ctx: { authInfo: undefined },
+      ctx: { authInfo: undefined, beforeExecute: expect.any(Function) },
     });
   });
 
@@ -490,7 +504,7 @@ describe('Input Edge Cases', () => {
           arguments: deeplyNestedInput,
         },
       },
-      ctx: { authInfo: undefined },
+      ctx: { authInfo: undefined, beforeExecute: expect.any(Function) },
     });
   });
 

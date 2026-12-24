@@ -148,6 +148,8 @@ export interface InputRequiredLike extends Error {
   readonly code: 'INPUT_REQUIRED';
   readonly inputRequests: InputRequests;
   readonly requestState: string;
+  /** To await before the answer is built from the signal. */
+  settle?(): Promise<void>;
 }
 
 /** A request to upload a call's files first (the files extension, protocol 2026-07-28), answered by the dispatcher. */
@@ -155,6 +157,8 @@ export interface UploadRequiredLike extends Error {
   readonly code: 'UPLOAD_REQUIRED';
   readonly uploads: UploadTarget[];
   readonly requestState: string;
+  /** To await before the answer is built from the signal. */
+  settle?(): Promise<void>;
 }
 
 /** An answer the 2026-07-28 dispatcher turns into an interim result: `input_required` or `upload_required`. */

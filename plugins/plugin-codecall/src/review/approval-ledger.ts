@@ -1,12 +1,22 @@
 import type { OnShutdown, Reference } from '@frontmcp/sdk';
 import { sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
+import { RunStarts } from '../runs/run-starts';
+import { admitsEntry, storeFullError } from '../runs/stored-keys';
+
 /** What the Approval plugin's grants of review approvals let through, in shared storage: one key per grant. */
 export class CodeCallApprovalLedger implements OnShutdown {
+  /** The runs a client's retry started with a person's answers. */
+  readonly starts: RunStarts;
+
+  /** @param maxEntries - The entries a memory storage holds at most, past which no new grant is counted; 0 for no limit. */
   constructor(
     private readonly storage: NamespacedStorage,
     private readonly now: () => number = Date.now,
-  ) {}
+    private readonly maxEntries = 0,
+  ) {
+    this.starts = new RunStarts(storage, maxEntries);
+  }
 
   /** How many calls the grant named `grantKey` let through; a stored value that is not a count counts as all. */
   async callsOf(grantKey: string): Promise<number> {
@@ -20,6 +30,7 @@ export class CodeCallApprovalLedger implements OnShutdown {
     const ttlSeconds = this.secondsUntil(countsUntil);
     if (ttlSeconds <= 0) return false;
     const key = callsKeyOf(grantKey);
+    if (!(await admitsEntry(this.storage, this.maxEntries, key))) throw storeFullError();
     const calls = await this.storage.incrBy(key, 1);
     await this.storage.extendTtl(key, ttlSeconds);
     return calls <= maxCalls && this.now() < countsUntil;
@@ -30,6 +41,7 @@ export class CodeCallApprovalLedger implements OnShutdown {
     const ttlSeconds = this.secondsUntil(countsUntil);
     if (ttlSeconds <= 0) return false;
     const key = runKeyOf(grantKey);
+    if (!(await admitsEntry(this.storage, this.maxEntries, key))) throw storeFullError();
     await this.storage.set(key, runId, { ttlSeconds, ifNotExists: true });
     return (await this.storage.get(key)) === runId && this.now() < countsUntil;
   }

@@ -16,6 +16,7 @@ import type {
   IncludeToolsFilterToolInfo,
 } from '../codecall.types';
 import {
+  callNamesOf,
   checkCodeCallToolPolicy,
   codeCallAppIdOf,
   isOfferedToCaller,
@@ -514,17 +515,21 @@ export class ToolSearchService implements ToolSearch {
     }
 
     const availabilityByTool = new Map<string, ToolAvailability>();
-    const documents = tools.flatMap((tool) => this.toDocuments(tool, availabilityByTool));
+    const callNameOf = callNamesOf(this.scope);
+    const documents = tools.flatMap((tool) => this.toDocuments(tool, callNameOf(tool), availabilityByTool));
     await this.replaceIndex(documents);
     this.availabilityByTool = availabilityByTool;
     this.initialized = true;
   }
 
-  /** The tool's search document, or none when CodeCall may not execute it or it can't be read. */
-  private toDocuments(tool: ToolEntry<any, any>, availabilityByTool: Map<string, ToolAvailability>): ToolDocument[] {
+  /** The tool's search document, found as `toolName`, or none when CodeCall may not execute it or it can't be read. */
+  private toDocuments(
+    tool: ToolEntry<any, any>,
+    toolName: string,
+    availabilityByTool: Map<string, ToolAvailability>,
+  ): ToolDocument[] {
     try {
       if (!this.shouldIndexTool(tool)) return [];
-      const toolName = tool.name;
       const document: ToolDocument = {
         id: toolName,
         text: this.extractSearchableText(tool),

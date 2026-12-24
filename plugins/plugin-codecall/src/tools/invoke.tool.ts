@@ -1,7 +1,7 @@
 // file: libs/plugins/src/codecall/tools/invoke.tool.ts
 import type { CallToolResult } from '@frontmcp/protocol';
-import { getCallSurface, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
-import { randomUUID, sha256Hex } from '@frontmcp/utils';
+import { failureOf, getCallSurface, passesThroughCallTool, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import { sha256Hex } from '@frontmcp/utils';
 
 import { budgetCallerOf, BudgetMeter, type BudgetVerdict } from '../budgets/budget-meter';
 import { CodeCallBudgetStoreToken } from '../budgets/budget-store';
@@ -10,6 +10,7 @@ import {
   approvalAnswerSchema,
   approvalQuestionOf,
   clientCanElicit,
+  inApprovalScope,
   MAX_APPROVALS_ASKED,
   NOT_SHOWN_REASON,
   type ApprovalSubject,
@@ -21,14 +22,26 @@ import { invocationScriptOf, reviewInvocation } from '../review/review-invocatio
 import { reviewResultOf, type CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import type { PendingApproval } from '../review/run-review';
-import { asCodeCallDispatch, checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
+import { requestKeyOf, runScopeOf } from '../runs/run-continuation';
+import {
+  asCodeCallDispatch,
+  callNamesOf,
+  checkCodeCallToolAccess,
+  isBlockedSelfReference,
+  isJudgedTool,
+  type CodeCallToolAccess,
+} from '../security';
 import { AuditLoggerService } from '../services/audit-logger.service';
+import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
+import { reachedToolOf, toolNoLongerAllowed } from './allowed-tools';
+import { CallInRequest } from './call-in-request';
 import {
   invokeToolDescription,
   invokeToolInputSchema,
   type InvokeToolInput,
   type InvokeToolOutput,
 } from './invoke.schema';
+import { keptAnswersLimitError } from './paused-runs';
 
 /**
  * Build an MCP error response in CallToolResult format.
@@ -38,6 +51,19 @@ function buildErrorResult(message: string): CallToolResult {
     content: [{ type: 'text', text: message }],
     isError: true,
   };
+}
+
+/** One message for a tool the caller may not call and for no such tool, so an answer never tells the two apart. */
+function notAvailable(toolName: string): CallToolResult {
+  return buildErrorResult(`Tool "${toolName}" is not available. Use codecall.search to discover available tools.`);
+}
+
+/** The answer for a call an earlier round of the request made, of a tool the caller may no longer call. */
+function alreadyMade(toolName: string): CallToolResult {
+  return buildErrorResult(
+    `Tool "${toolName}" is no longer allowed for this caller. An earlier round of this request made this call, ` +
+      `and it may have run, so do not send it again.`,
+  );
 }
 
 /** What a review or the budgets decided for the call: a refusal, and the approval it waits for. */
@@ -93,11 +119,10 @@ function buildReviewResult(result: CodeCallReviewResult): CallToolResult {
 })
 export default class InvokeTool extends ToolContext {
   async execute(input: InvokeToolInput): Promise<InvokeToolOutput> {
-    const { tool: toolName, input: toolInput } = input;
+    const { tool: toolName } = input;
 
     const audit = this.tryGet(AuditLoggerService);
     const executionId = audit ? audit.generateExecutionId() : '';
-    const startedAt = Date.now();
 
     // Security: Cannot invoke codecall.* tools to prevent recursion attacks
     if (isBlockedSelfReference(toolName)) {
@@ -113,31 +138,62 @@ export default class InvokeTool extends ToolContext {
     // One message for "denied" and for "no such tool": distinguishing them would turn this
     // tool into an existence oracle for the tools the policy hides from codecall.search.
     // CodeCall acts for the client that called this tool: that call's surface applies to the target.
-    const surface = getCallSurface();
-    const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), toolName, {
-      directCall: true,
-      surface,
-    });
+    const access = { directCall: true, surface: getCallSurface() };
+    const config = this.get(CodeCallConfig);
+    const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, config, toolName, access);
     if (!decision.allowed) {
       // The real reason is audited server-side even though the response deliberately does not
       // carry it -- the generic message above is what keeps this from being an existence oracle.
       audit?.logSecurityAccessDenied(executionId, toolName, decision.reason);
-      return buildErrorResult(`Tool "${toolName}" is not available. Use codecall.search to discover available tools.`);
+      return notAvailable(toolName);
     }
 
+    // This call is a run of the one-call script it stands for: a person's answers that come with the client's retry
+    // are for this call only, once, and a later round of the request gets what the approved call answered
+    const call = new CallInRequest(this, requestKeyOf('codecall.invoke', input), this.logger);
+    const asksApprovals = this.tryGet(CodeCallApprovalLedgerToken) ?? this.tryGet(CodeCallBudgetStoreToken);
+    if (!asksApprovals) call.release();
+    const caller = { scope: this.scope, authInfo: this.authInfo, config, access };
+    return call.serve(
+      () => this.invoke(input, decision, access, call, executionId),
+      async (tools) => {
+        const refused = await toolNoLongerAllowed(caller, tools);
+        if (refused === undefined) return undefined;
+        audit?.logSecurityAccessDenied(executionId, refused, 'no longer allowed for the caller of a kept answer');
+        return alreadyMade(refused);
+      },
+    );
+  }
+
+  /** Runs the call the policy allowed: its budgets, its review, then its tool. */
+  private async invoke(
+    { tool: toolName, input: toolInput }: InvokeToolInput,
+    decision: CodeCallToolAccess<ToolEntry> & { allowed: true },
+    access: { directCall: boolean; surface: string | undefined },
+    call: CallInRequest,
+    executionId: string,
+  ): Promise<InvokeToolOutput> {
+    const audit = this.tryGet(AuditLoggerService);
+    const config = this.get(CodeCallConfig);
+    const { surface } = access;
+    const startedAt = Date.now();
+    await call.start();
+    const callName = callNamesOf(this.scope)(decision.entry);
     const reviewService = this.tryGet(CodeCallReviewService);
     const subject: ApprovalSubject = {
       script: invocationScriptOf(toolName, toolInput),
-      tool: { name: decision.entry.name, inputSchema: decision.entry.getInputJsonSchema?.() ?? null },
+      tool: { name: callName, inputSchema: decision.entry.getInputJsonSchema?.() ?? null },
     };
-    const budgets = this.budgetsFor(toolName, toolInput, reviewService);
-    const budgetRefusal = budgets && (await this.budgetRefusal(budgets, toolName, toolInput, subject));
+    const budgets = this.budgetsFor(toolName, toolInput, decision.entry, reviewService, call);
+    const budgetRefusal = budgets && (await this.budgetRefusal(budgets, toolName, toolInput, subject, call));
     if (budgetRefusal) {
       audit?.logSecurityAccessDenied(executionId, toolName, `budget: ${budgetRefusal.status}`);
       return buildReviewResult(budgetRefusal);
     }
 
-    const refusal = reviewService ? await this.review(reviewService, toolName, toolInput, surface, subject) : undefined;
+    const refusal = reviewService
+      ? await this.review(reviewService, toolName, toolInput, decision, surface, subject, call)
+      : undefined;
     if (refusal) {
       audit?.logSecurityAccessDenied(executionId, toolName, `review: ${refusal.status}`);
       return buildReviewResult(refusal);
@@ -145,29 +201,57 @@ export default class InvokeTool extends ToolContext {
 
     // Execute through the flow system - returns standard CallToolResult
     // Flow handles: findTool, validation, quota, middleware, execution, error formatting
+    // The request names the entry the policy judged, not the caller's spelling of it
     const request = {
       method: 'tools/call' as const,
       params: {
-        name: toolName,
+        name: callName,
         arguments: toolInput,
       },
     };
 
+    // Aborted when the client cancels this call: the call of its tool stops with it
+    const { signal } = this;
+    const hasEffects = decision.entry.metadata.annotations?.readOnlyHint !== true;
     const budgetedCall = budgets?.meter.startCall({ toolName, args: toolInput, callIndex: 0 });
     // The caller's surface goes along, so the flow judges the target for that caller as well. Marked as
     // CodeCall's own call, which may reach a tool CodeCall hides from a client's direct tools/call.
-    const ctx = asCodeCallDispatch({
-      authInfo: this.authInfo,
-      surface,
-      ...budgetedCall?.dispatch,
-    });
+    const ctx = asCodeCallDispatch(
+      {
+        authInfo: this.authInfo,
+        surface,
+        ...budgetedCall?.dispatch,
+        ...(signal && { signal }),
+        beforeExecute: async () => {
+          await budgetedCall?.dispatch.beforeExecute();
+          try {
+            if (call.approved) call.checkAnswerIsKept();
+            // Cancelled, or its request was answered while it waited, and the client's retry makes the call
+            const reached = reachedToolOf(toolName, decision.entry, toolInput);
+            if (signal?.aborted || !call.reachesTool(reached, hasEffects)) throw requestCancelledError();
+          } catch (error: unknown) {
+            await budgetedCall?.cancel();
+            throw error;
+          }
+          if (!call.approved) call.release();
+        },
+      },
+      {
+        name: callName,
+        isJudged: (found) => isJudgedTool(this.scope, config, decision.entry, found, access),
+        logger: this.logger,
+      },
+    );
 
-    // runFlow returns CallToolResult directly - no transformation needed
+    // runFlow returns CallToolResult directly - no transformation needed.
     const result = await this.scope
       .runFlow('tools:call-tool', { request, ctx })
-      .catch((error: unknown) => {
-        if (!budgetedCall?.refusal) throw error;
-        return undefined;
+      .catch(async (error: unknown) => {
+        if (budgetedCall?.refusal) return undefined;
+        if (!passesThroughCallTool(failureOf(error))) throw error;
+        // The call did not finish: what admitting it took goes back, and its retry is admitted again
+        await budgetedCall?.cancel();
+        throw error;
       })
       .finally(() => budgetedCall?.end());
     const stoppedAtDispatch = budgetedCall?.refusal && refusalOf(budgetedCall.refusal);
@@ -196,25 +280,28 @@ export default class InvokeTool extends ToolContext {
     reviewService: CodeCallReviewService,
     toolName: string,
     toolInput: Record<string, unknown>,
+    judged: CodeCallToolAccess<ToolEntry>,
     surface: string | undefined,
     subject: ApprovalSubject,
+    call: CallInRequest,
   ): Promise<CodeCallReviewResult | undefined> {
+    const { runId } = call;
     const code = invocationScriptOf(toolName, toolInput);
     const canElicit = clientCanElicit(this.scope, this.tryGetContext());
     const approvedByPerson = new Set<string>();
-    const runId = randomUUID();
-    return this.askingApproval(approvedByPerson, subject, async () => {
+    return this.askingApproval(approvedByPerson, subject, call, async () => {
       const runReview = await createRunReview(
         reviewService,
         {
           scope: this.scope,
           config: this.get(CodeCallConfig),
           authInfo: this.authInfo,
-          surface,
+          judge: () => judged,
           directCall: true,
           approvalService: this.tryGet(ApprovalServiceViewToken),
           canElicit,
           granted: approvedByPerson,
+          onApproved: () => (call.approved = true),
           approvalLedger: this.tryGet(CodeCallApprovalLedgerToken),
           runId,
         },
@@ -229,7 +316,9 @@ export default class InvokeTool extends ToolContext {
   private budgetsFor(
     toolName: string,
     toolInput: Record<string, unknown>,
+    { fullName }: ToolEntry,
     reviewService: CodeCallReviewService | undefined,
+    call: CallInRequest,
   ): InvocationBudgets | undefined {
     const store = this.tryGet(CodeCallBudgetStoreToken);
     if (!store) return undefined;
@@ -243,7 +332,9 @@ export default class InvokeTool extends ToolContext {
         reviewService,
       ),
       grantedByPerson,
+      onApproved: () => (call.approved = true),
       canApprove: approvalService !== undefined || clientCanElicit(this.scope, this.tryGetContext()),
+      toolOf: () => fullName,
     };
     return { meter: new BudgetMeter(store, budgetCallerOf(this), approval, this.logger), grantedByPerson };
   }
@@ -254,8 +345,9 @@ export default class InvokeTool extends ToolContext {
     toolName: string,
     toolInput: Record<string, unknown>,
     subject: ApprovalSubject,
+    call: CallInRequest,
   ): Promise<CodeCallReviewResult | undefined> {
-    return this.askingApproval(grantedByPerson, subject, async () => {
+    return this.askingApproval(grantedByPerson, subject, call, async () => {
       const verdict = await meter.check({ toolName, args: toolInput, callIndex: 0 });
       return { refusal: refusalOf(verdict), pending: verdict.pending };
     });
@@ -265,6 +357,7 @@ export default class InvokeTool extends ToolContext {
   private async askingApproval(
     approvedByPerson: Set<string>,
     subject: ApprovalSubject,
+    call: CallInRequest,
     decide: () => Promise<InvocationDecision>,
   ): Promise<CodeCallReviewResult | undefined> {
     const canElicit = clientCanElicit(this.scope, this.tryGetContext());
@@ -277,7 +370,12 @@ export default class InvokeTool extends ToolContext {
         if (this.tryGet(ApprovalServiceViewToken)) return refusal;
         return { status: 'denied', reason: `${refusal.reason}; ${NOT_SHOWN_REASON}` };
       }
-      const answer = await this.elicit(question, approvalAnswerSchema);
+      if (!(await call.mayAsk())) throw keptAnswersLimitError();
+      const answer = await untilCancelled(this.signal, () =>
+        inApprovalScope(this.tryGetContext(), pending, runScopeOf(call.runId), () =>
+          this.elicit(question, approvalAnswerSchema),
+        ),
+      );
       if (answer.status !== 'accept' || answer.content?.approve !== true) {
         return { status: 'denied', reason: `${refusal.reason}; the person did not approve it` };
       }

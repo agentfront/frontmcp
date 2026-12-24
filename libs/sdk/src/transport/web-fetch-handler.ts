@@ -89,6 +89,9 @@ function isLocalWorker(): boolean {
  */
 const carriedPeerAddresses = new WeakMap<Request, string | undefined>();
 
+/** The request the runtime handed over for one the body limit re-buffered: its signal tells when the client closes it. */
+const sentRequests = new WeakMap<Request, Request>();
+
 /** The platform's peer address, the web-fetch analog of `req.socket.remoteAddress` (GHSA-p3qf-fcwm-35x4). */
 function resolvePeerAddress(request: Request, ctx: FetchHandlerCtx | undefined): string | undefined {
   if (carriedPeerAddresses.has(request)) return carriedPeerAddresses.get(request);
@@ -629,6 +632,7 @@ async function enforceBodyLimit(
   }
   const rebuilt = new Request(request.url, { method: request.method, headers: request.headers, body: buffered });
   carriedPeerAddresses.set(rebuilt, peerAddress);
+  sentRequests.set(rebuilt, request);
   return rebuilt;
 }
 
@@ -810,6 +814,7 @@ async function toServerRequest(
 
   const tokenized = serverRequest as unknown as Record<PropertyKey, unknown>;
   tokenized[ServerRequestTokens.webRequest] = webRequest;
+  tokenized[ServerRequestTokens.sentWebRequest] = sentRequests.get(request) ?? request;
   tokenized[ServerRequestTokens.webCtx] = ctx;
   tokenized[ServerRequestTokens.webEnv] = env;
   if (persistent) tokenized[ServerRequestTokens.webTransport] = persistent;

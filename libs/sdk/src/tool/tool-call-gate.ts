@@ -137,16 +137,23 @@ export async function isToolUnknownTo(scope: Scope, tool: ToolEntry, ctx: unknow
   return notOfferedReason(scope, tool, ctx) !== undefined || isToolRefusedTo(scope, tool, authInfoOf(ctx));
 }
 
-/** Whether the tool's `authorities` refuse the caller whatever the arguments are (see {@link isRefusedForAnyArguments}). */
+/**
+ * Whether the tool's `authorities` refuse the caller: a call with `args`, or, without them, one with any arguments
+ * (see {@link isRefusedForAnyArguments}).
+ */
 export async function isToolRefusedTo(
   scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder' | 'logger'>,
   tool: ToolEntry,
   authInfo: Record<string, unknown>,
+  args?: Record<string, unknown>,
 ): Promise<boolean> {
   const authorities = (tool.metadata as { authorities?: AuthoritiesMetadata }).authorities;
   const { authoritiesEngine: engine, authoritiesContextBuilder: contextBuilder, logger } = scope;
   if (!authorities || !engine || !contextBuilder) return false;
-  return isRefusedForAnyArguments(engine, contextBuilder, authorities, authInfo, tool.fullName || tool.name, logger);
+  const name = tool.fullName || tool.name;
+  if (!args) return isRefusedForAnyArguments(engine, contextBuilder, authorities, authInfo, name, logger);
+  const input = await argumentsAsParsed(() => tool.parseInput({ name, arguments: args } as never), args);
+  return !(await isListedByAuthorities(engine, contextBuilder, authorities, authInfo, name, logger, input));
 }
 
 /** Whether the client cannot call `tool` (see {@link hiddenToolReason}). */
