@@ -20,6 +20,8 @@ export interface CredentialResolveOptions {
 /** The credential a request asks for: what a resolver is told, and the base URL of the service the request goes to. */
 interface RequestedCredential extends CredentialResolveOptions {
   serviceBaseUrl: string;
+  /** Hears that the provider of the credential allows the service through a wildcard entry of its `origins`. */
+  onWildcardOrigin?: () => void;
 }
 
 /**
@@ -90,9 +92,11 @@ export function credentialResolverOf(toolCall: ToolCallLookup): CredentialResolv
     toolCall.tryGet(SkilledOpenApiCredentialResolver) ?? toolCall.get(MemoryCredentialResolver);
   const { authProviders } = toolCall.get(SkilledOpenApiConfig);
   return {
-    resolve: (ref, { serviceBaseUrl, ...opts }) => {
+    resolve: (ref, { serviceBaseUrl, onWildcardOrigin, ...opts }) => {
       const provider = authProviders.get(ref);
-      return provider ? connectedCredentialOf(provider, toolCall, serviceBaseUrl) : resolver.resolve(ref, opts);
+      return provider
+        ? connectedCredentialOf(provider, toolCall, serviceBaseUrl, onWildcardOrigin)
+        : resolver.resolve(ref, opts);
     },
   };
 }

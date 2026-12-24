@@ -87,6 +87,21 @@ const buildDeps = (overrides: Partial<OpenApiRuntimeDeps> = {}): OpenApiRuntimeD
 });
 
 describe('executeOperation', () => {
+  it('sends a credential to a private address its provider names', async () => {
+    jest.spyOn(dns.promises, 'lookup').mockResolvedValue([{ address: '10.0.0.7', family: 4 }] as never);
+    const fetchImpl = jest.fn(makeFetch({ body: {} }));
+
+    const result = await executeOperation({
+      entry: buildEntry(),
+      bundleId: 'acme',
+      input: { id: '42' },
+      deps: buildDeps({ resolver: { resolve: async () => 'connected-token' }, fetchImpl: fetchImpl as never }),
+    });
+
+    expect(result.ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('builds and sends a POST with bearer header + path interpolation + body', async () => {
     const calls: { url: string; method?: string; headers?: Headers; body?: unknown }[] = [];
     const result = await executeOperation({
@@ -185,6 +200,7 @@ describe('executeOperation', () => {
       bundleId: 'acme',
       authInfo,
       serviceBaseUrl: buildEntry().service.baseUrl,
+      onWildcardOrigin: expect.any(Function),
     });
     expect(calls[0].headers?.get('Authorization')).toBe('Bearer sk_for_caller');
   });

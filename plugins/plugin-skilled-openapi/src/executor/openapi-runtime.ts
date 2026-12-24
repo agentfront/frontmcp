@@ -56,6 +56,8 @@ interface ResolvedAuth {
   context: SecurityContext;
   /** The caller's token, when a `passthroughCallerToken` binding forwards it; it must cover the request URL. */
   forwardedCallerToken?: string;
+  /** Set for the credential of a provider that names a private address only by its exact origin. */
+  publicAddressOnly?: boolean;
 }
 
 /**
@@ -74,7 +76,9 @@ async function buildSecurityContext(args: {
   authInfo: CallerAuthInfo;
 }): Promise<ResolvedAuth> {
   const { binding, bundleId, resolver, serviceBaseUrl, authInfo } = args;
-  const resolveOptions = { bundleId, authInfo, serviceBaseUrl };
+  let publicAddressOnly: boolean | undefined;
+  const onWildcardOrigin = () => void (publicAddressOnly = true);
+  const resolveOptions = { bundleId, authInfo, serviceBaseUrl, onWildcardOrigin };
   switch (binding.kind) {
     case 'none':
       return { context: {} };
@@ -90,7 +94,7 @@ async function buildSecurityContext(args: {
       }
       const token = await resolver.resolve(binding.vaultRef, resolveOptions);
       if (!token) throw new PublicMcpError(`bearer vaultRef "${binding.vaultRef}" did not resolve`);
-      return { context: { jwt: token } };
+      return { context: { jwt: token }, publicAddressOnly };
     }
     case 'apiKey': {
       const value = await resolver.resolve(binding.vaultRef, resolveOptions);
@@ -98,12 +102,12 @@ async function buildSecurityContext(args: {
       // Use named apiKeys so the SecurityResolver routes it to the declared
       // header / query slot named in the bundle (the mapper carries the slot).
       // Also set the legacy single-apiKey field for resolvers that look at it.
-      return { context: { apiKeys: { [binding.name]: value }, apiKey: value } };
+      return { context: { apiKeys: { [binding.name]: value }, apiKey: value }, publicAddressOnly };
     }
     case 'oauth2': {
       const token = await resolver.resolve(binding.vaultRef, resolveOptions);
       if (!token) throw new PublicMcpError(`oauth2 vaultRef "${binding.vaultRef}" did not resolve`);
-      return { context: { oauth2Token: token } };
+      return { context: { oauth2Token: token }, publicAddressOnly };
     }
   }
 }
@@ -273,6 +277,12 @@ async function sendOperation(
   const ssrf = await checkOutboundUrl(req.url, allowedHosts, outbound);
   if (!ssrf.ok) {
     return internalFailure('ssrf check rejected request', String(ssrf.reason));
+  }
+  if (auth.publicAddressOnly && ssrf.addresses?.some(({ address }) => classifyIpAddress(address)?.range !== 'public')) {
+    return internalFailure(
+      'ssrf check rejected request',
+      `"${new URL(req.url).hostname}" is at a private address; name its exact origin in the provider's origins`,
+    );
   }
   if (outbound.egressProxy && outbound.egressProxyConnectTo !== 'hostname' && !ssrf.addresses?.length) {
     const hostname = new URL(req.url).hostname.replace(/^\[|\]$/g, '');

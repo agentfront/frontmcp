@@ -73,13 +73,15 @@ describe('connectedCredentialOf', () => {
   });
 
   it.each([
-    ['has no origins', undefined],
-    ["lists the service's origin", ['https://billing.example.com']],
-    ['lists every subdomain of its host', ['https://*.example.com']],
-  ])('sends the credential of a provider that %s', async (_title, origins) => {
+    ['has no origins', undefined, 0],
+    ["lists the service's origin", ['https://*.example.com', 'https://billing.example.com'], 0],
+    ['lists every subdomain of its host', ['https://*.example.com'], 1],
+  ])('sends the credential of a provider that %s', async (_title, origins, times) => {
     const { lookup } = toolCall({ authProviders: { type: 'bearer', token: 'bearer-token' }, origins });
+    const onWildcardOrigin = jest.fn();
 
-    await expect(connectedCredentialOf('billing', lookup, SERVICE_URL)).resolves.toBe('bearer-token');
+    await expect(connectedCredentialOf('billing', lookup, SERVICE_URL, onWildcardOrigin)).resolves.toBe('bearer-token');
+    expect(onWildcardOrigin).toHaveBeenCalledTimes(times);
   });
 
   it('reads the session credential vault when the auth providers vault has none', async () => {

@@ -27,7 +27,8 @@ interface CallerVaultLookup {
  * `signInRequired` when the caller isn't signed in. The client is asked to open the page (URL-mode elicitation), or the
  * model is told to ask the user to (an `isError` result); the code of a page that asks for one goes to the client, which
  * shows it to the user before the model gets the link. The error's `message` never holds the URL, because the message
- * reaches workflow errors and the audit log; only the answer the caller receives carries it.
+ * reaches workflow errors and the audit log; only the answer the caller receives carries it. `onWildcardOrigin` is called
+ * for a service that a wildcard entry of the provider's `origins` allows, which may not be at a private address.
  *
  * @throws CredentialOriginNotAllowedError when the provider lists `origins` and `serviceBaseUrl` is on none of them
  */
@@ -35,6 +36,7 @@ export async function connectedCredentialOf(
   provider: string,
   toolCall: CallerVaultLookup,
   serviceBaseUrl: string,
+  onWildcardOrigin?: () => void,
 ): Promise<string> {
   const authProviders: (AuthProvidersAccessor & Partial<CredentialOriginsSource>) | undefined =
     toolCall.tryGet(AUTH_PROVIDERS_ACCESSOR);
@@ -42,6 +44,7 @@ export async function connectedCredentialOf(
   if (origins && !isCredentialOriginAllowed(serviceBaseUrl, origins)) {
     throw new CredentialOriginNotAllowedError(provider, new URL(serviceBaseUrl).origin);
   }
+  if (origins && !origins.includes(new URL(serviceBaseUrl).origin)) onWildcardOrigin?.();
   const resolved = await authProviders?.get(provider);
   if (resolved) return secretOf(resolved.credential, provider);
 

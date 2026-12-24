@@ -86,7 +86,8 @@ export default class Server {}
   (`CREDENTIAL_ORIGIN_NOT_ALLOWED`), naming `origins` (BC2-010). A provider read only through `get()` or `headers()`
   needs no `origins`, and an empty `origins` list is refused the same way. `fetch.egress` applies on top: a private origin listed here also needs an egress rule.
   Actions of `@frontmcp/plugin-skilled-openapi` that send the provider's credential (its `authProviders` option) are held
-  to the listed `origins` too; there, a provider without `origins` sends it to the service of the bundle (BC2-301).
+  to the listed `origins` too, and a service that only a wildcard entry allows must be at a public address; there, a
+  provider without `origins` sends it to the service of the bundle (BC2-301).
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.
 - A provider name listed twice is refused at startup (`CredentialProviderAlreadyRegisteredError`), and so is a
