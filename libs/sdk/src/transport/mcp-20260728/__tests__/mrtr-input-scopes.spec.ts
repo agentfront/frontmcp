@@ -226,6 +226,20 @@ describe('MrtrExchange call scopes', () => {
     expect(answerOf()).toEqual(first);
   });
 
+  it('gives an answer in a scope that names its question to one of the calls that are made again', () => {
+    const inputResponses = { 'run/approval/a1/elicitation-1': { action: 'accept', content: { ok: true } } };
+    const ex = exchange({ inputResponses });
+    const ask = () => {
+      ex.nameQuestion('run/approval/a1');
+      return runInInputScope('run/approval/a1', () => ex.resolveElicitation(QUESTION));
+    };
+    expect(ask().status).toBe('accept');
+
+    ex.restartCalls('run/');
+
+    expect(Object.keys(signalOf(ask).inputRequests)).toEqual(['run/approval/a1/elicitation-2']);
+  });
+
   it('carries no name or argument of a call to the client', () => {
     const [body = ''] = askedBy('Oslo').requestState().split('.');
 
