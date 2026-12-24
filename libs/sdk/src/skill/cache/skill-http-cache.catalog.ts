@@ -2,6 +2,7 @@ import { sha256Hex } from '@frontmcp/utils';
 
 import type { SkillEntry } from '../../common';
 import type ToolRegistry from '../../tool/tool.registry';
+import { firstToolsByName } from '../skill-filter.helper';
 import { toolSchemasOf } from '../skill-http.utils';
 import type { SkillLoadResult } from '../skill-storage.interface';
 
@@ -22,7 +23,7 @@ export function llmTxtDigest(skills: readonly SkillEntry[]): string {
 
 /** A digest of all that `/llm_full.txt` prints of the skills `loaded` for a caller, their tools' schemas included. */
 export function llmFullTxtDigest(loaded: readonly SkillLoadResult[], tools: ToolRegistry): string {
-  const toolsByName = new Map(tools.getTools(true).map((tool) => [tool.name, tool]));
+  const toolsByName = firstToolsByName(tools.getTools(true));
   return digestOf(
     loaded.map(({ skill, availableTools, missingTools }) => [
       skill,
