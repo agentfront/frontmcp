@@ -332,6 +332,20 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(changed.approval?.id).not.toBe(asked.approval?.id);
     });
 
+    it('asks for approval of a destructive call, which one grant runs once, and runs other calls without one', async () => {
+      const client = await open(setup);
+      const script = "await callTool('users.close', { id: 'u1' });\nreturn 'closed';";
+
+      expect(await execute(client, "return await callTool('users.list', {});")).toMatchObject({ status: 'ok' });
+      const asked = await execute(client, script);
+      expect(asked).toMatchObject({ status: 'needs_approval', approval: { toolName: 'users.close' } });
+      expect(executed).toEqual(['users.list']);
+
+      await grant(client, asked.approval?.id as string);
+      expect(await execute(client, script)).toMatchObject({ status: 'ok', result: 'closed' });
+      expect(executed).toEqual(['users.list', 'users.close:u1']);
+    });
+
     it('lets one grant run the call once: the same script sent again asks again', async () => {
       const client = await open(setup);
       const script = "await callTool('users.close', { id: 'u1' });\nreturn 'closed';";
@@ -839,6 +853,21 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       const approved = (await invoke()) as CallToolResult;
       expect(approved.isError).toBeFalsy();
       expect(executed).toEqual(['users.close:u2']);
+    });
+
+    it('asks for approval of a destructive tool, which one grant runs once, and runs others without one', async () => {
+      const client = await open(setup);
+      const invoke = async (tool: string, input: Record<string, unknown>) =>
+        (await client.callTool('codecall:invoke', { tool, input })) as CallToolResult;
+
+      expect((await invoke('users.list', {})).isError).toBeFalsy();
+      const asked = (await invoke('users.close', { id: 'u2' })).structuredContent as unknown as ExecuteOutcome;
+      expect(asked.status).toBe('needs_approval');
+      expect(executed).toEqual(['users.list']);
+
+      await grant(client, asked.approval?.id as string);
+      expect((await invoke('users.close', { id: 'u2' })).isError).toBeFalsy();
+      expect(executed).toEqual(['users.list', 'users.close:u2']);
     });
 
     it('lets one grant run one invocation: the same invocation asks again', async () => {

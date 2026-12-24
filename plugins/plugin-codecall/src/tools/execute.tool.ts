@@ -6,6 +6,7 @@ import {
   toMcpError,
   Tool,
   ToolContext,
+  ToolNotFoundError,
   type McpError,
   type ToolEntry,
 } from '@frontmcp/sdk';
@@ -548,6 +549,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
               ...budgetedCall?.dispatch,
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
+                if (review?.refusedAtReview(call?.callIndex)) throw new ToolNotFoundError(name);
                 await budgetedCall?.dispatch.beforeExecute();
                 enteredTool = true;
               },
