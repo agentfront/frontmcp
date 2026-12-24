@@ -1,3 +1,5 @@
+import { createRequestStore } from '@frontmcp/utils';
+
 import { AuthStoreDurableObject, DurableObjectStorageClient } from '../auth-store';
 import { createDecoratedWorker } from '../decorated-worker';
 
@@ -48,6 +50,23 @@ describe('createDecoratedWorker', () => {
     expect(handler).toHaveBeenCalledWith(expect.any(Request), ctx, env);
   });
 
+  it('builds the server outside the request a call reaches it from, and serves that call in it', async () => {
+    const request = createRequestStore<string>();
+    const ranIn: Array<string | undefined> = [];
+    createFetchHandler.mockImplementation(async () => {
+      ranIn.push(request.getStore());
+      return async () => {
+        ranIn.push(request.getStore());
+        return new Response('served');
+      };
+    });
+    const worker = createDecoratedWorker();
+
+    await request.run('first', () => worker.fetch(new Request('https://w.example.com/mcp')));
+
+    expect(ranIn).toEqual([undefined, 'first']);
+  });
+
   it('routes requests to the sessions Durable Object binding when sessions are on', async () => {
     createFetchHandler.mockImplementation(async (_config, { sessionRouter }) => {
       return (request: Request, _ctx: unknown, env: unknown) => sessionRouter(request, env);
@@ -77,7 +96,10 @@ describe('createDecoratedWorker', () => {
 
     expect(response.status).toBe(503);
     expect(buildPersistentWebStandardMcp).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledWith(expect.stringContaining('session Durable Object failed to start'), expect.any(Error));
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining('session Durable Object failed to start'),
+      expect.any(Error),
+    );
     error.mockRestore();
   });
 
@@ -133,6 +155,9 @@ describe('createDecoratedWorker', () => {
     expect(createForGraph).toHaveBeenCalledWith(serverConfig);
     expect(emitProvidersReady).toHaveBeenCalledTimes(1);
     expect(bridgeEnv).toHaveBeenCalledWith(env);
-    expect(buildPersistentWebStandardMcp).toHaveBeenCalledWith(scope, expect.objectContaining({ sessionId: 'session-2' }));
+    expect(buildPersistentWebStandardMcp).toHaveBeenCalledWith(
+      scope,
+      expect.objectContaining({ sessionId: 'session-2' }),
+    );
   });
 });

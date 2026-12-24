@@ -13,13 +13,14 @@ import {
 import { eventsConfigSchema, type EventsConfig, type EventsConfigOptions } from '../common/metadata/event.metadata';
 import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { type HealthProbeResult } from '../common/types/options/health';
+import { ownRequest } from '../context/request-owner';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import type ProviderRegistry from '../provider/provider.registry';
 import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
 import { ScopeEventPublisher } from './event-publisher';
-import { reauthorizeSubscriber } from './event-reauthorization';
+import { reauthorizeOwner } from './event-reauthorization';
 import EventRegistry from './event.registry';
 import EventDeliverFlow from './flows/event-deliver.flow';
 import EventEndedFlow from './flows/event-ended.flow';
@@ -187,6 +188,7 @@ async function enableWebhookDelivery(
     rotationGraceMs: webhook.rotationGraceMs,
     logger,
     keysByTenant: keysByTenant(scope),
+    nobody: () => ownRequest(scope, {}),
     // An end its owner did not ask for runs as a request of its own, not in the context of whichever request found it
     ended: (ending) =>
       scope.runFlow(
@@ -199,7 +201,8 @@ async function enableWebhookDelivery(
     secret,
     durable,
     settings: webhook.delivery,
-    attempt: (delivery) => scope.runFlowForOutput('events:deliver', { delivery }),
+    // Whichever request queued, retries or finds a delivery, the attempt names no caller; it keeps the trace
+    attempt: (delivery) => ownRequest(scope, {}).run(() => scope.runFlowForOutput('events:deliver', { delivery })),
     metrics: eventRegistry.metrics ?? createEventMetrics(undefined),
     logger,
   });
@@ -217,8 +220,7 @@ async function enableWebhookDelivery(
     maxEvents: eventsConfig.poll.maxEvents,
     maxBodyBytes: EVENT_DELIVERY_MAX_BYTES,
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
-    reauthorize: (event, record) =>
-      reauthorizeSubscriber({ scope, event, subscriber: record.subscriber, arguments: record.arguments }),
+    reauthorize: (event, record) => reauthorizeOwner({ scope, record, event }),
     storedWithoutTenant: (record) => subscriptions.isStoredWithoutTenant(record),
     terminate: (record) =>
       terminateEventSubscription({

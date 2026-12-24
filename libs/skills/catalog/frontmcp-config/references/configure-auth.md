@@ -603,7 +603,8 @@ The `authProviders` accessor (from `@frontmcp/auth`) exposes:
 - `has(provider)` -- check if a provider's credential is available.
 - `refresh(provider)` -- force refresh the credential (the provider's `refresh`, else its `factory`).
 
-The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`. The server keeps the credential it
+The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`; a `global` provider's factory and
+`refresh` get them too, but run outside the request that needs the credential. The server keeps the credential it
 returns, per scope: a `global` one for every caller, a `user` one for that user in any session, a `session`
 one for that verified session; a signed-in caller without a verified session gets one `session` credential for all
 its requests, kept by its `sub` together with its token's issuer when that is not the server's own (transparent mode

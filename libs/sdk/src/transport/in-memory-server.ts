@@ -16,6 +16,7 @@ import {
 } from '@frontmcp/protocol';
 import { randomUUID, runRequestExclusive } from '@frontmcp/utils';
 
+import { leaveRequest } from '../context/frontmcp-context-storage';
 import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
 import { ElicitationTimeoutError } from '../errors';
@@ -192,8 +193,9 @@ export async function createInMemoryServer(
         ownRequest: true,
       };
       // One request at a time in a browser build without AsyncContext, so overlapping requests
-      // never read each other's request context (a no-op on Node).
-      return runRequestExclusive(() => originalHandler(request, enrichedCtx));
+      // never read each other's request context (a no-op on Node). What the handler does without a flow of its
+      // own request (the instructions and channels of `initialize`) leaves the request the client calls in too.
+      return runRequestExclusive(() => leaveRequest(() => originalHandler(request, enrichedCtx)));
     };
 
     registerMcpHandler(mcpServer, handler.requestSchema, wrappedHandler);

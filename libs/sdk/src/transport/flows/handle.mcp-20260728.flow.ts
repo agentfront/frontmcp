@@ -22,7 +22,7 @@ import {
   type LoggingLevel,
   type SubscriptionFilter,
 } from '@frontmcp/protocol';
-import { runRequestExclusive } from '@frontmcp/utils';
+import { captureRequest, runEach } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
@@ -39,7 +39,6 @@ import {
   type StdioRequestOrigin,
 } from '../../common';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
-import { FrontMcpContextStorage } from '../../context';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
@@ -316,27 +315,21 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
   }
 
   /**
-   * Re-enter this request's `FrontMcpContext` for work deferred past the flow.
+   * Re-enter this request for work deferred past the flow.
    *
    * A streamed response is drained by the renderer after the flow has unwound,
    * so anything that runs there has lost the AsyncLocalStorage scope. Capturing
-   * the context here and re-entering it keeps every context-dependent API
+   * the request here and re-entering it keeps every context-dependent API
    * (`notify`, `progress`, `elicit`, provider resolution) behaving identically
    * whether the response was buffered or streamed.
    */
   private buildContextRunner(): (fn: () => Promise<void>) => Promise<void> {
-    // Both the context and the storage are resolved NOW, while the stage is
-    // still inside the AsyncLocalStorage scope. Reading them lazily from inside
-    // the generator would find no active context and silently drop it.
-    const context = this.tryGetContext();
-    if (!context) return (fn) => fn();
-
-    const storage = this.scope.providers.get(FrontMcpContextStorage);
+    // Captured NOW, while the stage is still inside the request: inside the
+    // generator it would be the request of whoever drains the response.
+    const request = captureRequest();
     // The deferred work runs after this request's turn ended, so in a browser build without
     // AsyncContext it takes a turn of its own (a no-op on Node and Workers).
-    return async (fn) => {
-      await runRequestExclusive(() => storage.runWithContext(context, fn));
-    };
+    return (fn) => request.start(fn);
   }
 
   /**
@@ -417,6 +410,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     const listenerAuthInfo = auth ? authInfoFromAuthorization(auth) : {};
     const listenerExpiresAt = sessionCallerOf(listenerAuthInfo).expiresAt;
     const mayRead = this.resourceReadCheck(listenerAuthInfo);
+    const inThisRequest = captureRequest();
     const requested: SubscriptionFilter = {
       ...parsedParams.data.notifications,
       resourceSubscriptions: await this.readableUris(parsedParams.data.notifications.resourceSubscriptions, mayRead),
@@ -442,7 +436,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       mayReceiveUpdate: (uri, watchedUri) =>
         listenerMayReceive(
           () => hasExpiredCaller({ caller: sessionCallerOf(listenerAuthInfo) }),
-          () => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri),
+          () => inThisRequest.start(() => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri)),
         ),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
@@ -546,21 +540,16 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
 
   /**
    * Whether the caller of this request may subscribe to `uri`: the `resources:subscribe` flow's checks (availability,
-   * `enabled`, authorities), run in this request's context whenever it is called, as `resources/read` would run them.
+   * `enabled`, authorities), as `resources/read` would run them. Call it in this request.
    */
   private resourceReadCheck(authInfo: object): (uri: string) => Promise<boolean> {
-    const runInRequest = this.buildContextRunner();
     const ctx = { authInfo, surface: mcpRequestSurface(this.scope) };
-    return async (uri) => {
-      let allowed = false;
-      await runInRequest(async () => {
-        const request = { method: 'resources/subscribe' as const, params: { uri } };
-        allowed = await this.scope.runFlow('resources:subscribe', { request, ctx }).then(
-          () => true,
-          () => false,
-        );
-      });
-      return allowed;
+    return (uri) => {
+      const request = { method: 'resources/subscribe' as const, params: { uri } };
+      return this.scope.runFlow('resources:subscribe', { request, ctx }).then(
+        () => true,
+        () => false,
+      );
     };
   }
 
@@ -570,9 +559,12 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     mayRead: (uri: string) => Promise<boolean>,
   ): Promise<string[] | undefined> {
     if (!uris) return undefined;
-    const unique = [...new Set(uris)];
-    const allowed = await Promise.all(unique.map(mayRead));
-    return unique.filter((_uri, index) => allowed[index]);
+    const unique = new Set(uris);
+    const readable = new Set<string>();
+    await runEach(unique, async (uri) => {
+      if (await mayRead(uri)) readable.add(uri);
+    });
+    return [...unique].filter((uri) => readable.has(uri));
   }
 
   /**

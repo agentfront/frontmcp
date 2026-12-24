@@ -340,9 +340,19 @@ export {
   AsyncContextOverlapError,
   AsyncLocalStorage,
   awaitOutsideRequest,
+  captureRequest,
+  createRequestStore,
   getAsyncContextMode,
+  heldTurn,
+  runEach,
+  runOutsideRequest,
   runRequestExclusive,
+  runSharedWork,
+  startOutsideRequest,
+  startSharedWork,
   type AsyncContextMode,
+  type ObjectRequestStore,
+  type RequestEntry,
 } from './async-context';
 
 // Event emitter (cross-platform)

@@ -15,9 +15,15 @@ import {
   type ListToolsResult,
   type ReadResourceResult,
 } from '@frontmcp/protocol';
-import { randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
+import { getAsyncContextMode, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
-import { FlowControl, type EventPublisher, type ScopeEntry } from '../common';
+import {
+  FlowControl,
+  type EventPublisher,
+  type EventPublishOptions,
+  type EventReference,
+  type ScopeEntry,
+} from '../common';
 import { type CallSurface } from '../common/availability';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
@@ -96,6 +102,7 @@ export class DirectMcpServerImpl implements DirectMcpServer {
   private errorHandler?: ErrorHandler;
   private readonly disposeOwner?: () => Promise<void>;
   private readonly defaultWorkerEnv?: DirectWorkerEnv;
+  private publisherInTurn?: EventPublisher;
 
   /**
    * @param scope - The endpoint this server serves
@@ -115,9 +122,18 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     return this.servedScope;
   }
 
-  /** The publisher of this server's events; on a server without events, one that rejects. */
+  /**
+   * The publisher of this server's events, the same object each time; on a server without events, one that rejects.
+   * Where requests take turns, a publish takes one.
+   */
   get events(): EventPublisher {
-    return this.servedScope.events?.publisher ?? { publish: () => Promise.reject(new EventsNotEnabledError()) };
+    const publisher = this.servedScope.events?.publisher;
+    if (!publisher) return { publish: () => Promise.reject(new EventsNotEnabledError()) };
+    if (getAsyncContextMode() === 'native') return publisher;
+    return (this.publisherInTurn ??= {
+      publish: (event: string | EventReference<unknown>, data: unknown, options?: EventPublishOptions) =>
+        runRequestExclusive(() => publisher.publish(event as string, data as Record<string, unknown>, options)),
+    });
   }
 
   /**

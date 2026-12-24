@@ -4,7 +4,10 @@
  * Shared utilities for credential handling.
  */
 
+import { startSharedWork } from '@frontmcp/utils';
+
 import type { Credential } from '../session';
+import type { CredentialScope } from './auth-providers.types';
 
 /**
  * Extract expiry time from a credential.
@@ -22,4 +25,9 @@ export function extractCredentialExpiry(credential: Credential): number | undefi
     default:
       return undefined;
   }
+}
+
+/** Asks a provider or the credential source: outside every request for a `global` credential, the server's own. */
+export function askForCredential<T>(scope: CredentialScope, ask: () => Promise<T>): Promise<T> {
+  return scope === 'global' ? startSharedWork(ask) : ask();
 }

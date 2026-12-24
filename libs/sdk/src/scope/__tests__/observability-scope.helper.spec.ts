@@ -1,5 +1,8 @@
 import 'reflect-metadata';
 
+import { startSharedWork } from '@frontmcp/utils';
+
+import { FrontMcpContextStorage } from '../../context';
 import { InternalMcpError } from '../../errors';
 import LoggerRegistry from '../../logger/logger.registry';
 import { observabilityPlugins } from '../observability-scope.helper';
@@ -15,6 +18,11 @@ const createSinks = jest.fn((configs: unknown[]) => configs);
 
 class StructuredLogTransport {
   onEntry?: (entry: unknown) => void;
+  constructor(
+    _sinks: unknown,
+    _options: unknown,
+    readonly requestOf?: () => { scopeId: string } | undefined,
+  ) {}
 }
 
 jest.mock('../optional-dependency.util', () => ({
@@ -61,6 +69,29 @@ describe('observabilityPlugins', () => {
     expect(plugins).toEqual([]);
     expect(logger.warn).toHaveBeenCalledWith('observability: plugin initialization failed', {
       error: 'broken install',
+    });
+  });
+
+  it('gives a log line the request it is written in, and shared work none, also with platform bindings', async () => {
+    const storage = new FrontMcpContextStorage();
+    const loggerRegistry = { addTransport: jest.fn() };
+    const providers = new Map<unknown, unknown>([
+      [LoggerRegistry, loggerRegistry],
+      [FrontMcpContextStorage, storage],
+    ]);
+    observabilityPlugins({
+      config: { tracing: false, logging: true },
+      logger: logger as never,
+      globalProviders: providers as never,
+    });
+    const { requestOf } = loggerRegistry.addTransport.mock.calls[0][0] as StructuredLogTransport;
+
+    await storage.run({ sessionId: 'session', scopeId: 'desk', platformEnv: { REGION: 'eu' } }, async () => {
+      expect(requestOf?.()).toMatchObject({ scopeId: 'desk' });
+      expect(await startSharedWork(async () => [storage.getStore()?.platformEnv, requestOf?.()])).toEqual([
+        { REGION: 'eu' },
+        undefined,
+      ]);
     });
   });
 

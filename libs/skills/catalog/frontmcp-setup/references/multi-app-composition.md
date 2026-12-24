@@ -176,13 +176,13 @@ While a remote's circuit breaker is open (5 failed tries within a minute), its t
 
 Remote tools keep their `title` and `outputSchema` in `tools/list`, and remote resources, resource templates and prompts their `title`.
 
-Each remote tool, resource, resource template and prompt is listed once; when `cacheTTL` expires the gateway re-reads the remote's lists and replaces what it proxied before (dropped entries disappear, nothing is duplicated).
+Each remote tool, resource, resource template and prompt is listed once; when `cacheTTL` expires the gateway re-reads the remote's lists and replaces what it proxied before (dropped entries disappear, nothing is duplicated). Every caller shares these lists and the gateway's connection, so the gateway reads them, refreshes them, and opens a lost connection again, outside the request that made it do so. A call is sent in its caller's request, with what `remoteAuth` says.
 
 `RemoteAuthConfig` modes:
 
 - `{ mode: 'static', credentials: { type: 'bearer' | 'basic' | 'apiKey', value: string } }` -- static credentials for trusted internal services, sent on every request (discovery included)
-- `{ mode: 'forward', tokenClaim?: string, headerName?: string }` -- forward the calling user's token (or one claim of it with `tokenClaim`) as `Bearer <token>` in `headerName` (default `Authorization`) on that user's calls; discovery runs outside any request and carries only `transportOptions.headers`
-- `{ mode: 'mapped', mapper: (authInfo) => credentials }` -- credentials (as in `static`) computed from each caller's auth info, on that caller's calls; a mapper that throws fails the call with `RemoteAuthError`
+- `{ mode: 'forward', tokenClaim?: string, headerName?: string }` -- forward the calling user's token (or one claim of it with `tokenClaim`) as `Bearer <token>` in `headerName` (default `Authorization`) on that user's calls; discovery runs outside any request and carries only `transportOptions.headers`. A request the server makes itself, such as a later check of a webhook subscription's owner, has no token: the remote is not called and the call fails with `RemoteAuthError`
+- `{ mode: 'mapped', mapper: (authInfo) => credentials }` -- credentials (as in `static`) computed from each caller's auth info, on that caller's calls; a mapper that throws fails the call with `RemoteAuthError`, and so does one that gives no `value` in a request the server makes itself (its `authInfo` has no `token`)
 - `{ mode: 'oauth', clientId, clientSecret, scope?, tokenUrl?, issuer? }` -- OAuth 2.0 client credentials: the gateway gets an access token from the remote's authorization server and sends it as `Authorization: Bearer <token>` with every request, connecting and discovery included. It gets a new one before the token expires, and when the remote answers `401` (the request is then sent once more). The token endpoint is `tokenUrl`, else the one `issuer` (the authorization server your client credentials are for) publishes (RFC 8414), else the one the remote's authorization server publishes, found through the remote's protected resource metadata (RFC 9728) or at the remote's origin; without `tokenUrl` or `issuer`, that authorization server and its token endpoint must be on the remote's own origin, else no token is asked for and the gateway fails with `RemoteAuthError` saying to set `issuer` or `tokenUrl` (up to 1.12.0 the client secret went wherever the remote's metadata pointed). Authorization server metadata is used only when its `issuer` is `issuer`, or the server the remote's metadata names, or the remote's origin when it names none (RFC 8414), and metadata requests follow a redirect only within their origin (up to 1.13 they followed every redirect, and took any `issuer`). The token request names the remote as its `resource` (RFC 8707): the `resource` of the remote's protected resource metadata, which must be the remote's `url` or its origin (up to 1.13 any URL on its origin), else no token is asked for. It authenticates with HTTP Basic (or in the body when the server supports only `client_secret_post`), and follows no redirect. A refused token request fails with `RemoteAuthError`, so the server doesn't start. Without `clientId` and `clientSecret`, nothing is sent and the server logs a warning. Up to 1.11.2, `oauth` took no options and sent nothing.
 
 A call the remote refuses with HTTP `401` fails with `RemoteAuthError` (`REMOTE_AUTH_ERROR`, JSON-RPC `-32001`), whatever the mode.
@@ -232,7 +232,11 @@ How it behaves:
   and initializes the app before the request's flow collects its hooks, so even the first request runs the app's own
   entry with its plugins' hooks, its aliases, `enabled`, the output schema and the answer budget. Concurrent first
   calls import it once. The checks startup runs on every app run then too (metadata only a plugin enforces, the hook
-  order, the guard a tool's `rateLimit` / `concurrency` needs), and its providers get `onReady()`.
+  order, the guard a tool's `rateLimit` / `concurrency` needs), and its providers get `onReady()`. The import, the
+  providers' constructors and hooks, and what they start (a timer, a queue consumer) run outside every request, as at
+  startup: they see no caller. The platform bindings of the call that loads the app (a Worker's `env`) stay readable in
+  the request context (`platformEnv` of the `FrontMcpContextStorage` store); an app loaded at startup finds none there.
+  The call that loaded the app goes on in its own request.
 - **A stale manifest** (the app's entries differ from what it lists): the loaded entries replace the manifest's, the
   server logs `App "billing" does not match frontmcp.manifest.json (tools): its entries are listed from its code from
 now on.` with the remedy to run `frontmcp build` again, and clients get `list_changed` for each list that changed. When they match, loading sends no `list_changed`.

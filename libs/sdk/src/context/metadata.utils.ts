@@ -185,6 +185,16 @@ export interface InProcessRequestMetadata {
 }
 
 /**
+ * Whether a handler context starts its own request, in a new request context: one marked `ownRequest`, or a direct call
+ * with its own headers (`metadata`, #709) or platform bindings (`platformEnv`, #706). Nothing of a request around it,
+ * such as its skills-only mode, applies to it.
+ */
+export function startsOwnRequest(handlerCtx: unknown): boolean {
+  const ctx = handlerCtx as { ownRequest?: unknown; metadata?: unknown; platformEnv?: unknown } | undefined;
+  return ctx?.ownRequest === true || Boolean(ctx?.metadata) || ctx?.platformEnv !== undefined;
+}
+
+/**
  * The request metadata and trace context for an in-process call (#709), read the way HTTP
  * headers are: only `x-frontmcp-*` custom headers and those `http.forwardHeaders` names are kept,
  * the client IP must be an IP address, and an `x-frontmcp-trace-id` header continues that trace.

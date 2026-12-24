@@ -540,6 +540,8 @@ export interface LLMConnectOptions {
  *
  * The client provides MCP operations with responses formatted for the detected LLM platform.
  * Tools are automatically formatted for OpenAI, Claude, LangChain, or Vercel AI SDK.
+ * A callback that a tool gives the client (`onProgress`, `onElicitation`, `onNotification`, `onResourceUpdated`)
+ * runs in that tool's request, where the runtime has an async context (Node, Workers).
  *
  * @example
  * ```typescript

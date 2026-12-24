@@ -1,6 +1,6 @@
 import { getMetadata, isClass, type Type } from '@frontmcp/di';
 import type { GetPromptResult, ReadResourceResult } from '@frontmcp/protocol';
-import { isProduction } from '@frontmcp/utils';
+import { isProduction, runSharedWork } from '@frontmcp/utils';
 
 import type AdapterRegistry from '../../adapter/adapter.registry';
 import {
@@ -146,13 +146,16 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   }
 
   /**
-   * Import and initialize the app, once, however many callers wait. A failure the app's code must fix is answered
-   * until the server restarts; any other is retried by the next call.
+   * Import and initialize the app, once, however many callers wait. When a call loads it, that happens outside the
+   * request of the caller who came first, as at startup. A failure the app's code must fix is answered until the server
+   * restarts; any other is retried by the next call.
    */
   load(): Promise<void> {
     if (this.loaded) return Promise.resolve();
     if (this.failure) return Promise.reject(this.failure);
-    this.loading ??= this.importApp().finally(() => {
+    // Only a call holds the turn `runSharedWork()` needs in a browser build: a server starts beside other requests
+    const byCall = this.listed !== undefined;
+    this.loading ??= (byCall ? runSharedWork(() => this.importApp()) : this.importApp()).finally(() => {
       this.loading = undefined;
     });
     return this.loading;

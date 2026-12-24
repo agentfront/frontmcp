@@ -205,19 +205,34 @@ A subscription is checked when it is created and again while it lives, not only 
 publish reaches a subscription whose last check is older than `subscriptions.reauthorizeEveryMs` (5 minutes), the
 server checks its stored owner (the `subscriber` of the last `events/subscribe`) with its stored arguments:
 
-1. The event's `authorities`, with the arguments as the rule's input.
+1. The event's `authorities`, with the arguments as the rule's input, and the owner's principal, roles and claims as the
+   rule's `user`.
 2. Then the event's `authorize(args, subscriber)`, on a context created for that owner: `this.authInfo` holds the
    owner's claims, `sub`, `iss` and scopes, and no token.
+
+The check runs in a request of that owner, whichever request publishes: a tool that `authorize()` calls with
+`this.callTool()` runs for the owner, with no token and no headers.
 
 The first that does not allow the owner decides:
 
 - **A refusal** ends the subscription: the rule denies, or `authorize()` throws a public error (an
   `EventForbiddenError`, or any `PublicMcpError`). The subscription is removed, the event's `onUnsubscribe` runs with
   the reason `'terminated'`, and a SEP-3415 subscription's callback gets a `terminated` envelope with the reason
-  `Access revoked`.
+  `Access revoked`. A tool that `authorize()` calls runs as the subscriber and counts against the subscriber's
+  limits: when the subscriber may not call that tool, or reaches a limit (its `rateLimit`, say), the subscription ends.
 - **A check that could not be made** keeps the subscription: the rule's evaluation throws, or `authorize()` throws any
   other error (an upstream that is down, a timeout). The event is not delivered to it this time, the server logs
-  `reauthorize: the access of subscription <id> could not be checked`, and the next publish checks it again.
+  `reauthorize: the access of subscription <id> could not be checked`, and the next publish checks it again. The same
+  holds for a subscription stored by an earlier version that does not say exactly who its owner is, until the client
+  refreshes it: one stored by 1.15.7 or earlier where a provider may name the user (local mode with `providers`, remote
+  mode with `additionalIssuers` or `verifyIssuer: false`), for example.
+- **An `authorize()` that needs the owner's token** cannot be answered later: a tool of a remote app with `remoteAuth`
+  mode `forward`, or `mapped` with a mapper that has no credentials without the token, fails with `REMOTE_AUTH_ERROR`
+  and the remote is not called, for example. An error that asks for credentials (`REMOTE_AUTH_ERROR`,
+  `AUTHORIZATION_REQUIRED`, `TOOL_CREDENTIALS_REQUIRED`, also from a tool `authorize()` calls) is a check that could not
+  be made. Each `events/subscribe` of the client asks with its token, and is good for `subscriptions.reauthorizeEveryMs`.
+  After that the subscription gets nothing until the client refreshes it, so decide by the owner's claims, or ask the
+  upstream with the server's own credentials.
 
 The loop that reads an event with `check()` for its webhook subscriptions checks each owner the same way, before it
 calls `check()` for that subscription (see [Events with `check()` over webhook](#events-with-check-over-webhook)).
@@ -225,7 +240,8 @@ calls `check()` for that subscription (see [Events with `check()` over webhook](
 An open `events/stream` is checked the same way, with the reader as it was when the stream opened and the request's
 arguments, at the first heartbeat after `subscriptions.reauthorizeEveryMs`:
 
-- A refusal ends it with `notifications/events/terminated` and the reason `Access revoked`.
+- A refusal ends it with `notifications/events/terminated` and the reason `Access revoked`. The reader's request has
+  their token, so an error that asks for credentials is a refusal here.
 - A check that could not be made keeps it open: the server logs `The access of stream <id> could not be checked`, the
   stream sends heartbeats but no events, and checks again at the next heartbeat. Once a check allows the reader,
   events flow again, after an `active` with `truncated: true` when published events were held back meanwhile. A
@@ -386,6 +402,12 @@ when no such subscription exists, so a client can repeat it. An anonymous caller
 - `onUnsubscribe(args, subscription, reason)` runs once when it ends, with `'unsubscribed'`, `'expired'` or
   `'terminated'` (the server ended it, see [Over a subscription's life](#over-a-subscriptions-life)). When it throws,
   the error is logged.
+- `onSubscribe`, and `onUnsubscribe` with `'unsubscribed'`, run in the request of the owner who asked. `onUnsubscribe`
+  with `'expired'` or `'terminated'` runs in a request with no caller, whichever request found the end of the webhook
+  subscription: read whose it was from `subscription.subscriber`, and call the upstream with the server's own
+  credentials (a remote app with `remoteAuth` mode `forward` is not called there: its tool fails with
+  `REMOTE_AUTH_ERROR`). A poll subscription ends in a request of its caller instead (see
+  [The poll subscription](#the-poll-subscription)).
 - `subscription` is `{ id, name, mode, subscriber }`. `check()` gets the same one (see
   [Whose events `check()` reads](#whose-events-check-reads)).
 
@@ -459,15 +481,19 @@ Every end of a webhook subscription runs `events:ended` (`EventEndedHook`): the 
 (`'unsubscribed'`), its lifetime running out, found by the sweep or by a refresh (`'expired'`), and the server ending
 it, because its owner was refused when checked again or it stayed suspended too long (`'terminated'`). It runs right
 after the event's `onUnsubscribe`, with the stages `parseInput`, `notifyEnded`, `buildResult` and `finalize`, and its
-state has `record` (the subscription as it was stored, without its signing secrets, as `removed` above),
-`subscription` (what `onUnsubscribe` got), `reason`, and for `'terminated'` `termination`, the error its callback is
-told (`{ code, message, data: { reason } }`).
+state has `record` (the subscription as it was stored, without its signing secrets, as `removed` above, and with
+`owner`, see below), `subscription` (what `onUnsubscribe` got), `reason`, and for `'terminated'` `termination`, the
+error its callback is told (`{ code, message, data: { reason } }`).
 
 - An end the owner asked for (`'unsubscribed'`) runs in the owner's request. An `'expired'` or `'terminated'` end runs
   as a request of its own, with no caller, whatever request found it (another caller's subscribe or tool call, or the
   sweep): `this.context` and the context's `authInfo` in a hook never name another caller. Up to 1.13 it ran in the
   context of the request that found it.
 
+- `record.owner` is what names the owner in the server's later requests: the token's subject, and the issuer, tenant and
+  principal that go with it. Where a `claimsResolver` decides the claims of `subscriber`, it also has the token's own
+  `claims`, so it can hold some the resolver leaves out: don't write it to a log as a whole. A subscription stored by an
+  earlier version has none.
 - It runs once per subscription across every process: only the process whose store removed the subscription runs
   it, as with `onUnsubscribe`. Like `onUnsubscribe` it is not retried: a process that stops between the two loses it.
 - What a hook throws is logged. The subscription stays ended, and `events/unsubscribe` answers `{}` as before.
@@ -523,7 +549,8 @@ class PlaceOrderTool extends ToolContext {
 - The result is `{ eventId, matched }`: `matched` is how many subscriptions a delivery was queued for. In a
   long-lived process deliveries happen after `publish()` returned. On a serverless, edge or browser runtime the first
   attempt of each delivery is made before `publish()` resolves (all of them at once, within `delivery.concurrency`),
-  so `publish()` can take as long as the slowest callback, up to `webhook.delivery.timeoutMs`.
+  so `publish()` can take as long as the slowest callback, up to `webhook.delivery.timeoutMs`. A browser build without
+  `AsyncContext` makes them one after another, so there it can take as long as all of them together.
 - Outside a context, use `scope.events.publisher`. A provider, a duty or a worker takes the publisher in its
   constructor: see [Publishing from Background Code](#publishing-from-background-code).
 - `matched` counts the webhook deliveries queued by this publish. Readers that poll or hold a stream are not counted:
@@ -573,6 +600,11 @@ Mistakes of the server author are thrown, not delivered:
 6. A delivery whose JSON body is over 262144 bytes is dropped for that subscription and logged. It is never truncated.
 
 A `match()` or a `transform()` that throws for one subscription is logged, and that subscription alone is left out.
+
+`match()` and `transform()` run for the subscription's owner: `this.authInfo` names that owner, and so does a tool they
+call with `this.callTool()`. They get one event object per subscription and publish. The owner's token is not stored, so
+such a tool has no token and no headers to pass on. A subscription stored by an earlier version that does not say
+exactly who its owner is gets no event from an event with these methods, which is logged, until the client refreshes it.
 
 ```typescript
 export const orderCreated = event({
@@ -869,9 +901,9 @@ The event's own rules decide, as they do for a poll:
 - **`subscriptionId`**: an occurrence published for one subscription is told to no session, since no session is that
   subscription.
 - **`authorities`, then `authorize(args, subscriber)`**: both run for each session on every publish, with empty
-  arguments. `this.authInfo` holds the session's caller: its claims, `sub` and scopes, and no token. A session they
-  refuse is not told. When the check could not be made, that session is not told this time, and the server logs
-  `notifyChannelSessions: event "<name>" was not sent to session <id>...`.
+  arguments, in a request of the session's caller. `this.authInfo` holds that caller: its claims, `sub` and scopes, and
+  no token. A session they refuse is not told. When the check could not be made, that session is not told this time, and
+  the server logs `notifyChannelSessions: event "<name>" was not sent to session <id>...`.
 - **`match()` and `transform()` do not run**: a session has no subscription arguments. Shape what a session reads with
   `content` and `meta`.
 
@@ -1150,7 +1182,8 @@ A pending delivery is a record in the same store as the subscriptions, removed w
 ### Hooks, metrics and health
 
 - One attempt runs the hookable `events:deliver` flow (`EventDeliverHook`): `loadSubscription`, `buildHeaders`,
-  `send`, `classify`, `buildResult`.
+  `send`, `classify`, `buildResult`. It runs in a request with no caller, in the trace of the publish: read the owner
+  from `ctx.state.subscription`.
 - With `@frontmcp/observability`, publishing and each attempt are traced as `events/publish` and `events/deliver`
   spans.
 - With `metrics: { enabled: true }`, `/metrics` has these counters, labelled `event`:
@@ -1312,7 +1345,8 @@ and arguments (anonymous callers share one):
 - `onSubscribe(args, subscription)` runs at the first poll, with `subscription.mode` `'poll'`. When it throws, the
   poll fails and no lease starts.
 - Each poll renews the lease. It lasts five poll intervals, and at least five minutes.
-- `onUnsubscribe(args, subscription, 'expired')` runs when no poll renewed it in time.
+- `onUnsubscribe(args, subscription, 'expired')` runs when no poll renewed it in time, in a request of the caller whose
+  poll started the lease. A poll that comes later starts it again, with `onSubscribe` after `onUnsubscribe`.
 - A caller may hold `subscriptions.maxPerPrincipal` leases; one more is answered `ResourceExhausted` with
   `data.limit: 'pollLeases'` (`'subscriptions'` up to 1.12.0) and a message that says to stop polling one: a lease
   ends when its subscription is not polled for its lease time, and `events/unsubscribe` frees nothing here. Each
@@ -1376,7 +1410,8 @@ request. When the server closes the stream, the request is answered with an empt
   one `active` with `truncated: true`.
 
 `onSubscribe(args, subscription)` runs when the stream opens, with `subscription.mode` `'push'`; when it throws, the
-request fails. `onUnsubscribe(args, subscription, 'closed')` runs when the stream ends. A caller may hold
+request fails. `onUnsubscribe(args, subscription, 'closed')` runs when the stream ends, in a request of its reader
+whatever ends it. A caller may hold
 `subscriptions.maxPerPrincipal` streams open, counted before `onSubscribe` runs, and each anonymous session of a public
 server counts as one caller (since 1.14; anonymous callers without a session count as one together); one more is answered `ResourceExhausted` with `data.limit: 'streams'` (`'subscriptions'`
 up to 1.12.0): close a stream, then retry. Occurrences reach a stream in the order they
@@ -1478,6 +1513,9 @@ Options of the client: `connect(config, { events: { webhook, cursorStore, pollFl
 
 A `create()` server declares its events with `eventDefinitions: [...]` (its `events` key holds the server's events
 options, as in `@FrontMcp`), and `server.events` is its publisher: `await server.events.publish(orderPlaced, data)`.
+It is for code outside the server's requests. Code that runs in one (a class tool, a hook, a method of an event)
+publishes with `this.events` or an injected `EventPublisher`: in a browser build without `AsyncContext`, a request that
+awaits `server.events.publish()` waits for its own turn, and the page's later requests wait behind it.
 A `connect()` client of an in-page server subscribes by push in the browser build too; `@frontmcp/react` wraps this
 in `useEventSubscription`, `usePublishEvent` and `useDomEventSource` (see `build-for-browser`).
 
@@ -1688,6 +1726,26 @@ with `authorities`, `tenantId` is the claim `claimsMapping.tenantId` names, else
 
 In a class they are methods with `this.get()` and `this.fetch()`. In `event()`, write them as methods (not arrow
 functions) to get the same `this`.
+
+On an open stream, `match()`, `transform()` and `check()` run in a request of the stream's reader, whoever publishes:
+the one that opens the stream, for the events it replays and the first `check()`, then a new one for each event and each
+`check()`. `this.authInfo` names the reader, and a tool they call with `this.callTool()` runs for the reader, with its
+session, its headers and the request-scoped providers any request of the reader has (see `create-provider`). What a hook
+stored on the context of the request that opened the stream is not on the later ones: store it in a hook of
+`tools:call-tool` instead. An event object has no `this.context`. A tool it calls late, from a timer or from a listener
+that a request sets off, runs for the event's caller too: in the running request when that is one of the same caller,
+with the token and grants of that request, else in a new one without headers and session. That one has the token of the
+event's `this.authInfo`, and a remote app with `remoteAuth` mode `forward` is sent none when the client had none. What
+is kept per session, such as a session-scoped memory or approval, is then not found: read it before, or await the call
+in the event's method. An anonymous caller is the same one only within a session. The event of an in-process client that
+names no user (a `connect()` client without `session.user`) keeps that client's session there. Do not elicit from these
+methods, or from a tool they call: over HTTP no client waits for the later requests. In a browser build without
+`AsyncContext`, the readers of one published event are served one after another.
+
+For a webhook subscription, `authorize()`, `match()` and `transform()` run in a request of its owner in the same way (see
+[Publishing](#publishing)), without the owner's session, token and headers. A call they leave for later has no token
+either, so a remote app with `remoteAuth` mode `forward` is not called. The webhook subscriptions of one published
+event are served one after another in a browser build without `AsyncContext`, their first deliveries too.
 
 ## Common Patterns
 

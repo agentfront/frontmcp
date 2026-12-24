@@ -36,6 +36,11 @@ export default class Server {}
 
 - The factory gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`, and returns a credential
   (`bearer`, `oauth`, `api_key`, `basic`, `custom`, …) or `null`.
+- A `global` provider holds one credential for the server, such as an API key, so its `factory` and `refresh` run
+  outside every request: code they call finds no caller in the request context. The caller's fields they get name the
+  caller whose call asked first, while every caller gets the credential: read the secret from the environment or a
+  secret manager, and do not choose it by them. The `factory` and `refresh` of a `user` or `session` provider run in
+  the request of the caller they load for.
 - The factory runs on first access whatever `loading` says: `loading: 'eager'` and a provider's own `required` are
   accepted but not applied yet, and startup names a provider that sets them. A tool's
   `authProviders: [{ name, required }]` is what refuses a call without the credential. Likewise
@@ -321,7 +326,9 @@ const nangoSource: CredentialSource = {
 ```
 
 - `get()` is asked when the vault has no credential, before the provider's factory; what it returns is kept as a
-  factory's credential is. An expired credential counts as none.
+  factory's credential is. An expired credential counts as none. For a `global` provider it runs outside every request,
+  as the factory does. `user` and `sessionId` still name the caller whose call asked first, while every caller gets the
+  credential, so do not choose a `global` credential by them.
 - `set()` (optional) gets the caller's `set()` and `rotate()` after the vault keeps the credential. When it fails, the
   credential stays in the vault and in use, and the call throws `CredentialStorageError`: set it again to store it in
   the source too. Without `set()` only the vault changes.

@@ -40,6 +40,16 @@ describe('DirectMcpServer.scope', () => {
     expect(server.scope.events?.findByName('report.ready')?.name).toBe('report.ready');
   });
 
+  it('has one publisher of its events, which a test can spy on', async () => {
+    const publish = jest.spyOn(server.events, 'publish');
+
+    await server.events.publish('report.ready', { reportId: 'r-1' });
+
+    expect(publish.mock.calls).toEqual([['report.ready', { reportId: 'r-1' }]]);
+    expect(server.events).toBe(server.scope.events?.publisher);
+    publish.mockRestore();
+  });
+
   it('shows what the server holds for a subscription a client made, without a cast', async () => {
     const subscription = await client.events.subscribe('report.ready', { team: 'ops' });
 

@@ -93,7 +93,8 @@ export interface ResolvedCredential<T extends Credential = Credential> {
 // ============================================
 
 /**
- * Context passed to credential factories
+ * Context passed to credential factories and refresh functions. For a `global` provider, whose credential every caller
+ * shares, both run outside every request, and the caller's fields name the caller whose call asks for it.
  */
 export interface CredentialFactoryContext {
   /** Current session ID */
@@ -362,7 +363,10 @@ export interface CredentialSourceRequest {
  * caller's `set()`, `rotate()`, `revoke()` and `revokeAll()`, and the vault's `deleteUser()`, before the vault does.
  */
 export interface CredentialSource {
-  /** The caller's credential for the provider, or null when the source has none. */
+  /**
+   * The caller's credential for the provider, or null when the source has none. For a `global` provider, whose credential
+   * every caller shares, it runs outside every request, and the request it gets names the caller whose call asks for it.
+   */
   get(request: CredentialSourceRequest): Promise<Credential | null>;
   /** Keep a credential the caller set or rotated. */
   set?(request: CredentialSourceRequest, credential: Credential): Promise<void>;

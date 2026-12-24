@@ -13,6 +13,7 @@
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
+import { createRequestStore } from '@frontmcp/utils';
 
 import {
   Adapter,
@@ -290,5 +291,24 @@ describe('createDeferredServerBuild', () => {
 
     expect(await both).toEqual(['built', 'built']);
     expect(builds).toBe(1);
+  });
+
+  it('builds outside the request that came first, and tells onFailure there', async () => {
+    const request = createRequestStore<string>();
+    const ranIn: Array<string | undefined> = [];
+    const note = () => void ranIn.push(request.getStore());
+    const server = createDeferredServerBuild(
+      async () => {
+        note();
+        await Promise.resolve();
+        note();
+        throw new Error('down');
+      },
+      { onFailure: note },
+    );
+
+    await expect(request.run('first', () => server.get())).rejects.toThrow('down');
+
+    expect(ranIn).toEqual([undefined, undefined, undefined]);
   });
 });

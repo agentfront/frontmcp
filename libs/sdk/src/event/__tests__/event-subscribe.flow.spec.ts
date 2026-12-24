@@ -173,6 +173,25 @@ describe('events:subscribe', () => {
       });
     });
 
+    it('keeps what names its owner in later requests, and a refresh replaces it', async () => {
+      const principal = { kind: 'machine', sub: 'ada' };
+      const caller = (tenant: string) => ({
+        authInfo: { ...ada, extra: { principalIssuer: 'https://partner.example.com', principal, tenant } },
+        surface: 'mcp',
+      });
+      const { id } = await subscribe(scope, { ctx: caller('acme') });
+      const { store } = subscriptionsOf(scope);
+      const stored = await store.get(id);
+      if (!stored) throw new Error('the subscription is not stored');
+      await store.upsert({ ...stored, owner: undefined });
+
+      await subscribe(scope, { ctx: caller('acme') });
+
+      const owner = { sub: 'ada', principalIssuer: 'https://partner.example.com', tenant: 'acme', principal };
+      expect(stored.owner).toEqual(owner);
+      expect((await store.get(id))?.owner).toEqual(owner);
+    });
+
     it('verifies the callback with the subscription it is about to store', async () => {
       const result = await subscribe(scope, { arguments: { status: 'verified-case' } });
 

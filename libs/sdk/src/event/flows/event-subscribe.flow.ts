@@ -17,6 +17,7 @@ import {
 } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import { assertEventAuthorities } from '../event-gates';
+import { ownerIdentityOf } from '../event-owner';
 import { eventSubscriberOf, type EventSubscriberIdentity } from '../event-subscriber';
 import type EventRegistry from '../event.registry';
 import { accessRevokedError, terminateEventSubscription } from '../subscription/event-subscription-termination';
@@ -296,7 +297,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
   @Stage('upsertSubscription')
   async upsertSubscription() {
     const { url, secret } = this.input.request.params.delivery;
-    const { owner, event, dialect, subscriptionId, argumentsKey, verifiedAt } = this.state.required;
+    const { authInfo, owner, event, dialect, subscriptionId, argumentsKey, verifiedAt } = this.state.required;
     // A grant without expiry is null, which the required view would refuse
     const expiresAt = this.state.get('expiresAt') ?? null;
     const existing = this.state.existing;
@@ -306,6 +307,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
       id: subscriptionId,
       principalKey: owner.principalKey,
       subscriber: owner.subscriber,
+      owner: ownerIdentityOf(authInfo, owner.subscriber),
       eventName: event.name,
       arguments: this.state.required.arguments,
       argumentsKey,

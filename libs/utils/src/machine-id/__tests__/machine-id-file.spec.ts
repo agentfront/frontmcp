@@ -50,8 +50,16 @@ describe('machine-id file in dev mode', () => {
     return getMachineId();
   }
 
-  /** Let the background save run. */
-  const saved = () => new Promise((resolve) => setTimeout(resolve, 50));
+  /** Wait until the background save, which `getMachineId()` does not await, has written `id`. */
+  async function saved(id: string): Promise<void> {
+    for (let attempt = 0; attempt < 400; attempt++) {
+      if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === id) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
+  /** Leave time for a background save, where none may come. */
+  const timeToSave = () => new Promise((resolve) => setTimeout(resolve, 50));
 
   const warnings = () => warn.mock.calls.map(([message]) => String(message));
 
@@ -63,7 +71,7 @@ describe('machine-id file in dev mode', () => {
 
   it('creates a missing file with mode 0600 and reads the same id back', async () => {
     const first = await machineId();
-    await saved();
+    await saved(first);
 
     expect(first).toMatch(UUID);
     expect(fs.readFileSync(file, 'utf8')).toBe(first);
@@ -76,7 +84,7 @@ describe('machine-id file in dev mode', () => {
     fs.writeFileSync(file, 'not an id', { mode: 0o600 });
 
     const id = await machineId();
-    await saved();
+    await saved(id);
 
     expect(id).toMatch(UUID);
     expect(fs.readFileSync(file, 'utf8')).toBe(id);
@@ -88,7 +96,7 @@ describe('machine-id file in dev mode', () => {
     fs.symlinkSync(target, file);
 
     const id = await machineId();
-    await saved();
+    await timeToSave();
 
     expect(id).not.toBe(PLANTED);
     expect(fs.readFileSync(target, 'utf8')).toBe(PLANTED);
@@ -101,7 +109,7 @@ describe('machine-id file in dev mode', () => {
     fs.symlinkSync(target, file);
 
     await machineId();
-    await saved();
+    await timeToSave();
 
     expect(fs.readFileSync(target, 'utf8')).toBe('precious content');
     expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
@@ -112,7 +120,7 @@ describe('machine-id file in dev mode', () => {
     fs.symlinkSync(target, file);
 
     await machineId();
-    await saved();
+    await timeToSave();
 
     expect(fs.existsSync(target)).toBe(false);
   });
@@ -122,7 +130,7 @@ describe('machine-id file in dev mode', () => {
     fs.chmodSync(file, 0o666);
 
     const id = await machineId();
-    await saved();
+    await timeToSave();
 
     expect(id).not.toBe(PLANTED);
     expect(fs.readFileSync(file, 'utf8')).toBe(PLANTED);

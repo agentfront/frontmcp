@@ -115,6 +115,18 @@ export class EventSubscriptionStoreError extends InternalMcpError {
   }
 }
 
+/** The owner of a stored subscription cannot be named from its record, so nothing runs as them. Logged, never answered. */
+export class EventOwnerUnknownError extends InternalMcpError {
+  /** Names the subscription, and what stores its owner anew. */
+  constructor(subscriptionId: string) {
+    super(
+      `The owner of subscription ${subscriptionId} cannot be told from its stored record; its next events/subscribe ` +
+        'stores them anew',
+      'EVENT_OWNER_UNKNOWN',
+    );
+  }
+}
+
 /** The HTTP publish endpoint cannot be served as configured; thrown at startup. */
 export class EventPublishEndpointError extends InternalMcpError {
   /** Says what about the endpoint's configuration is wrong. */

@@ -92,7 +92,9 @@ function takeTurn(slot: RequestSlot): Promise<void> {
       console.warn(
         '[frontmcp] A request has waited more than 10s for another one to finish. This runtime has no ' +
           'AsyncContext, so FrontMCP runs requests one at a time to keep their contexts apart. A tool that ' +
-          'calls its own server through a client (instead of this.scope flows) waits for itself.',
+          'calls its own server through a client (instead of this.scope flows), publishes on it with server.events ' +
+          '(instead of this.events), or awaits this.callTool() of an object that a request of another caller made, ' +
+          'waits for itself.',
       );
     }, SLOW_TURN_WARNING_MS);
     (timer as { unref?: () => void }).unref?.();
@@ -134,6 +136,15 @@ export async function runRequestExclusive<R>(fn: () => R | Promise<R>): Promise<
     await slot.idle();
     passTurn(slot);
   }
+}
+
+/**
+ * The turn a request holds now, to compare with an earlier one: the same object until that request, and everything it
+ * left running, has ended, also after it stepped aside. Undefined between requests, and with native `AsyncContext`.
+ * @internal
+ */
+export function heldTurn(): object | undefined {
+  return owner;
 }
 
 /**

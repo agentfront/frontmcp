@@ -27,6 +27,11 @@ description: What ToolContext provides at runtime — this.get, this.fetch, this
 | `this.elicit(message, schema)`                                   | Request interactive input from the user mid-execution. See [`elicitation.md`](./elicitation.md)                                                                                                                                                                                                                                                                                                                                          |
 | `this.isPlatform(os)` / `this.isRuntime(rt)` / `this.isEnv(env)` | Imperative platform checks (declarative form is `availableWhen` — see [`availability.md`](./availability.md))                                                                                                                                                                                                                                                                                                                            |
 
+`this.callTool()` runs the called tool in the request of the tool that calls it, with that request's caller, token,
+session and headers, also from code that runs late: a timer, or a listener that another request sets off. They stay as
+they were in that request, also after the token expired or the session ended, so stop a timer or a listener that is no
+longer wanted.
+
 ## Properties
 
 | Property        | Type                  | Description                                                                                                                                                                |

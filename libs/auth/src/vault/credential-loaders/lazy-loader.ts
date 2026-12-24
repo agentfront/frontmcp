@@ -2,14 +2,15 @@
  * LazyCredentialLoader - Loads credentials on first access
  *
  * Used for providers configured with `loading: 'lazy'` (default).
- * Prevents concurrent loads of one provider for one caller (deduplication).
+ * Prevents concurrent loads of one provider for one caller (deduplication). A `global` provider's factory and refresh
+ * run outside the caller's request: its credential is the server's.
  */
 
 import type { AuthLogger } from '../../common/auth-logger.interface';
 import type { Credential } from '../../session';
 import type { NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
-import { extractCredentialExpiry } from '../credential-helpers';
+import { askForCredential, extractCredentialExpiry } from '../credential-helpers';
 
 /** What tells one load apart: the provider, and the session and user the factory loads it for. */
 function inFlightKey(providerName: string, context: CredentialFactoryContext): string {
@@ -65,10 +66,8 @@ export class LazyCredentialLoader {
     this.logger?.debug(`Loading lazy credential: ${config.name}`);
 
     try {
-      const credential = await config.factory({
-        ...context,
-        metadata: config.metadata,
-      });
+      const factoryContext = { ...context, metadata: config.metadata };
+      const credential = await askForCredential(config.scope, () => config.factory(factoryContext));
 
       if (!credential) {
         this.logger?.debug(`Lazy credential "${config.name}" returned null`);
@@ -110,15 +109,9 @@ export class LazyCredentialLoader {
     this.logger?.debug(`Refreshing credential: ${config.name}`);
 
     try {
-      let credential: T | null;
-
-      if (config.refresh) {
-        // Use dedicated refresh function
-        credential = await config.refresh(context);
-      } else {
-        // Fall back to factory
-        credential = await config.factory(context);
-      }
+      const credential = await askForCredential(config.scope, () =>
+        config.refresh ? config.refresh(context) : config.factory(context),
+      );
 
       if (!credential) {
         this.logger?.debug(`Credential refresh "${config.name}" returned null`);

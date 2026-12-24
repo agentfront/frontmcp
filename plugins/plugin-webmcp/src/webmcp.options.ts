@@ -23,7 +23,10 @@ export const webMcpPluginOptionsSchema = z.object({
   include: z.custom<(tool: WebMcpListedTool) => boolean>((value) => typeof value === 'function').optional(),
   /** Other origins (e.g. an iframe's parent) the tools are offered to, through WebMCP's `exposedTo`. */
   exposedTo: z.array(z.string().min(1)).optional(),
-  /** Auth context the tools are listed and called with. Defaults to an anonymous `webmcp` caller. */
+  /**
+   * Auth context the tools are listed and called with. Defaults to an anonymous `webmcp` caller. A function is called
+   * outside every request.
+   */
   authContext: z
     .custom<WebMcpAuthContext>((value) => typeof value === 'function' || (typeof value === 'object' && value !== null))
     .optional(),

@@ -44,6 +44,7 @@ export type {
   EventWebhookDelivery,
   StorageEventSubscriptionStoreOptions,
 } from './subscription/event-subscription.store';
+export type { EventOwnerIdentity } from './event-owner';
 export {
   EventSubscriptions,
   SUBSCRIPTION_SWEEP_INTERVAL_MS,

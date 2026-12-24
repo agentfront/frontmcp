@@ -12,7 +12,7 @@
  * routing, Host validation — which are not flow stages, and it supplies the
  * platform's peer address, which the flows' `checkIpFilter` stage decides on.
  */
-import { runRequestExclusive } from '@frontmcp/utils';
+import { getAsyncContextMode, runRequestExclusive, startSharedWork } from '@frontmcp/utils';
 
 import { type HttpMethod, type ServerRequest } from '../common/interfaces/server.interface';
 import { type HttpOutput } from '../common/schemas/http-output.schema';
@@ -20,6 +20,7 @@ import { ServerRequestTokens } from '../common/tokens/server.tokens';
 import { type CorsOptions } from '../common/types/options/http/interfaces';
 import { type MetricsOptionsInterface } from '../common/types/options/metrics';
 import { normalizeEntryPrefix, normalizeScopeBase, resolveEntryPath } from '../common/utils/path.utils';
+import { leaveRequest } from '../context/frontmcp-context-storage';
 import { PayloadTooLargeError } from '../errors';
 import { findStartupMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
 import { machineIdHeader } from '../ha/ha-headers';
@@ -207,7 +208,8 @@ function metricsResponse(result: MetricsHttpResult): Response {
 }
 
 /**
- * Build a Web-standard fetch handler for a Scope.
+ * Build a Web-standard fetch handler for a Scope. A request handed to it inside another request, by a tool for
+ * example, is a request of its own, with what it was sent with; the other one goes on unchanged.
  *
  * @example
  * ```ts
@@ -499,8 +501,11 @@ function buildWebFetchHandler(
     return withCors(rendered ?? Response.json({ error: 'Not Found' }, { status: 404 }), request);
   };
 
-  return async function handle(request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> {
-    return withSecurityHeaders(await handleRequest(request, ctx, env));
+  return function handle(request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> {
+    const answer = async () => withSecurityHeaders(await handleRequest(request, ctx, env));
+    // What runs before the request's flow (the readiness probes, the session router) leaves the sender's request too.
+    // Without native async context, that would touch the request holding the turn, which this one still waits for.
+    return getAsyncContextMode() === 'native' ? leaveRequest(answer) : answer();
   };
 }
 
@@ -636,12 +641,15 @@ export async function runHttpRequestFlowWeb(
   const serverRequest = await toServerRequest(request, url, opts.ctx, opts.persistent, opts.env);
   let output: HttpOutput | undefined;
   try {
-    // One request at a time in a browser build without AsyncContext (a no-op on Node and Workers).
+    // A request of its own, also when a tool or another request sends it; one at a time in a browser build without
+    // AsyncContext.
     output = (await runRequestExclusive(() =>
-      scope.runFlow('http:request', {
-        request: serverRequest,
-        response: {},
-      } as never),
+      leaveRequest(() =>
+        scope.runFlow('http:request', {
+          request: serverRequest,
+          response: {},
+        } as never),
+      ),
     )) as HttpOutput | undefined;
   } catch (error) {
     output = flowErrorToHttpOutput(error);
@@ -674,10 +682,12 @@ export async function runMatchingHttpFlowWeb(
   let output: HttpOutput | undefined;
   try {
     output = (await runRequestExclusive(() =>
-      scope.runFlow(flowName, {
-        request: serverRequest,
-        response: {},
-      } as never),
+      leaveRequest(() =>
+        scope.runFlow(flowName, {
+          request: serverRequest,
+          response: {},
+        } as never),
+      ),
     )) as HttpOutput | undefined;
   } catch (error) {
     output = flowErrorToHttpOutput(error);
@@ -822,7 +832,7 @@ const STARTUP_RETRY_MAX_MS = 60_000;
 
 /**
  * A server built on its first request (an edge isolate, a Durable Object), shared by every request
- * that arrives while it builds.
+ * that arrives while it builds, and built outside all of them.
  *
  * A failed build is not retried by every request: the failure is kept, and requests are refused
  * with it, until a retry delay has passed (1 s after the first failure, doubling up to 60 s). The
@@ -858,20 +868,22 @@ export function createDeferredServerBuild<T, A = void>(
       if (inFlight) return inFlight;
       if (failure && now() < failure.retryAt) return Promise.reject(failure.error);
       const failures = failure?.count ?? 0;
-      inFlight = build(arg).then(
-        (value) => {
-          built = { value };
-          failure = undefined;
-          inFlight = undefined;
-          return value;
-        },
-        (error: unknown) => {
-          const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
-          failure = { error, retryAt: now() + delay, count: failures + 1 };
-          inFlight = undefined;
-          options.onFailure?.(error);
-          throw error;
-        },
+      inFlight = startSharedWork(() =>
+        build(arg).then(
+          (value) => {
+            built = { value };
+            failure = undefined;
+            inFlight = undefined;
+            return value;
+          },
+          (error: unknown) => {
+            const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
+            failure = { error, retryAt: now() + delay, count: failures + 1 };
+            inFlight = undefined;
+            options.onFailure?.(error);
+            throw error;
+          },
+        ),
       );
       return inFlight;
     },

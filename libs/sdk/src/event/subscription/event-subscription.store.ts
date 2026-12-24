@@ -5,6 +5,7 @@ import { type EventSubscriber } from '../../common';
 import { deserializeAndDecrypt, encryptAndSerialize } from '../../elicitation/store/elicitation-encryption';
 import { EventSubscriptionStoreError } from '../../errors';
 import { type EventDialect } from '../event-dialect';
+import { type EventOwnerIdentity } from '../event-owner';
 
 /** Where a webhook subscription is delivered, and the secrets its deliveries are signed with. */
 export interface EventWebhookDelivery {
@@ -52,6 +53,8 @@ export interface EventSubscriptionRecord {
   principalKey: string;
   /** The owner as the server knew them at the last `events/subscribe`. */
   subscriber: EventSubscriber;
+  /** What names the owner in the requests the server makes for them later; absent on one stored before this field. */
+  owner?: EventOwnerIdentity;
   eventName: string;
   arguments: Record<string, unknown>;
   /** The canonical JSON of `arguments`. */

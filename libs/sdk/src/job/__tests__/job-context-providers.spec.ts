@@ -43,4 +43,22 @@ describe('detachedRunContext', () => {
     expect(detachedRunContext(unverified).unverifiedRequest).toBe(request);
     expect(detachedRunContext(inProcess).unverifiedRequest).toBeUndefined();
   });
+
+  it('has credentials of the caller only when the request that started it has', () => {
+    const parts = { sessionId: 'session-1', scopeId: 'scope' };
+    const ofTheServer = new FrontMcpContext({ ...parts, withoutCredentials: true });
+
+    expect(detachedRunContext(ofTheServer).withoutCredentials).toBe(true);
+    expect(detachedRunContext(new FrontMcpContext(parts)).withoutCredentials).toBe(false);
+  });
+
+  it('stands for the request that started it, also when it starts another run', () => {
+    const request = new FrontMcpContext({ sessionId: 'session-1', scopeId: 'scope' });
+
+    const run = detachedRunContext(request);
+
+    expect(run.requestId).not.toBe(request.requestId);
+    expect(run.originId).toBe(request.requestId);
+    expect(detachedRunContext(run).originId).toBe(request.requestId);
+  });
 });

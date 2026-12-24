@@ -349,7 +349,7 @@ When an event arrives:
 
 1. Source triggers `ChannelInstance.handleEvent(payload)`
 2. Instance creates a `ChannelContext` and calls `onEvent(payload)` in a request context of its own: a copy of the
-   request the event was raised in, or a new anonymous one
+   request the event was raised in, or a new anonymous one. The context keeps it for what `onEvent()` leaves for later
 3. The returned `ChannelNotification` is merged with static metadata
 4. `ChannelNotificationService.sendToSubscribedSessions()` is called
 5. `NotificationService.getSubscribersForChannel(channelName)` returns only subscribed sessions

@@ -7,7 +7,7 @@
 import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
 import { RemoteAuthError } from '../../errors';
 import { McpClientService } from '../mcp-client.service';
-import type { McpConnectRequest } from '../mcp-client.types';
+import type { McpConnectRequest, McpRemoteAuthConfig } from '../mcp-client.types';
 
 interface RecordedRequest {
   method: string;
@@ -188,6 +188,38 @@ describe('McpClientService — remoteAuth and retries', () => {
     );
 
     await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow(RemoteAuthError);
+  });
+
+  describe('a call made without credentials of a caller to pass on', () => {
+    const withoutCredentials = { authInfo: { clientId: 'desk' }, withoutCredentials: true };
+
+    it.each<[string, McpRemoteAuthConfig, string | null]>([
+      ['static', { mode: 'static', credentials: { type: 'bearer', value: 'static-token' } }, 'Bearer static-token'],
+      [
+        'mapped',
+        { mode: 'mapped', mapper: (caller) => ({ type: 'bearer', value: `key-for-${caller?.clientId}` }) },
+        'Bearer key-for-desk',
+      ],
+    ])('is sent with the credentials that mode %s has without a token', async (_mode, auth, authorization) => {
+      const { requests } = fakeMcpServer();
+      await service.connect(connectRequest({ auth }));
+
+      await service.callTool('upstream', 'echo', {}, withoutCredentials);
+
+      expect(requests.find(({ method }) => method === 'tools/call')?.authorization).toBe(authorization);
+    });
+  });
+
+  it.each([
+    ['an anonymous caller', { token: '' }],
+    ['a caller of an in-process server', { clientId: 'desk', user: { iss: 'direct', sub: 'desk' } }],
+  ])('sends the call of %s without a header in mode forward', async (_caller, authInfo) => {
+    const { requests } = fakeMcpServer();
+    await service.connect(connectRequest({ auth: { mode: 'forward' } }));
+
+    await service.callTool('upstream', 'echo', {}, { authInfo });
+
+    expect(requests.find(({ method }) => method === 'tools/call')?.authorization).toBeNull();
   });
 
   it('fails a call the remote refused with HTTP 401 with RemoteAuthError, without retrying it', async () => {

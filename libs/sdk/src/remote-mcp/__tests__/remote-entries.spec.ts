@@ -1,7 +1,18 @@
 /** Per-entry `.remote()` entries connect at startup; the network is mocked at the `McpClientService` boundary. */
 import 'reflect-metadata';
 
-import { App, LogLevel, Prompt, Resource, Tool, type PromptType, type ResourceType, type ToolType } from '../../common';
+import {
+  App,
+  LogLevel,
+  Prompt,
+  Resource,
+  Tool,
+  type FlowName,
+  type PromptType,
+  type ResourceType,
+  type ToolType,
+} from '../../common';
+import { ownRequest } from '../../context/request-owner';
 import type { DirectMcpServer } from '../../direct/direct.types';
 import { ExternalEntryLoadError, ExternalEntryNotFoundError, RemoteConnectionError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
@@ -144,6 +155,29 @@ describe('per-entry .remote() loading', () => {
     expect(tool).toEqual(expect.objectContaining({ name: 'remote_echo', description: 'Echo, remotely' }));
     await srv.callTool('remote_echo', {});
     expect(callTool).toHaveBeenCalledWith(expect.any(String), 'echo', {}, expect.anything());
+  });
+
+  it.each<['callTool' | 'readResource' | 'getPrompt', FlowName, { method: string; params: Record<string, unknown> }]>([
+    ['callTool', 'tools:call-tool', { method: 'tools/call', params: { name: 'echo', arguments: {} } }],
+    ['readResource', 'resources:read-resource', { method: 'resources/read', params: { uri: 'test://status' } }],
+    ['getPrompt', 'prompts:get-prompt', { method: 'prompts/get', params: { name: 'greeting', arguments: {} } }],
+  ])('tells %s whether the request it runs in has credentials of a caller', async (operation, flow, request) => {
+    const { scope } = await start({
+      tools: [Tool.remote(URL, 'echo')],
+      resources: [Resource.remote(URL, 'status')],
+      prompts: [Prompt.remote(URL, 'greeting')],
+    });
+    const remote = jest.mocked(McpClientService.prototype[operation]);
+    const authInfo = { clientId: 'ada', user: { iss: 'https://idp.example', sub: 'ada' } };
+    const run = (ctx: Record<string, unknown>) => scope.runFlow(flow, { request, ctx } as never);
+
+    await run({ authInfo, ownRequest: true });
+    await ownRequest(scope, { authInfo }).run(() => run({ authInfo }));
+
+    expect(remote.mock.calls.map((args) => args.at(-1))).toEqual([
+      { authInfo: expect.objectContaining(authInfo) },
+      { authInfo: expect.objectContaining(authInfo), withoutCredentials: true },
+    ]);
   });
 
   it('fails startup when the server is unreachable', async () => {
