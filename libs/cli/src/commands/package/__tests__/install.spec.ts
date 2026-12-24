@@ -890,8 +890,16 @@ describe('runInstall', () => {
       'package.json.',
       'package-lock.json',
       'npm-shrinkwrap.json',
+      'yarn.lock',
+      'Yarn.LOCK',
       '.npmrc',
+      '.npm-extension.cjs',
+      '.npm-extension.mjs',
+      'binding.gyp',
       'node_modules/demo/index.js',
+      'git',
+      'git.js',
+      'Git.exe',
     ])('refuses the manifest bundle %p before anything is installed', async (bundle) => {
       writePackage({ name: 'demo-app', bundle }, { 'bundle.js': '1;' });
 
@@ -901,17 +909,165 @@ describe('runInstall', () => {
       expect(registerApp).not.toHaveBeenCalled();
     });
 
-    it.each(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'node_modules'])(
-      'refuses the manifest name %p before anything is installed',
-      async (name) => {
-        writePackage({ name, bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+    it.each([
+      'package.json',
+      'package-lock.json',
+      'npm-shrinkwrap.json',
+      'yarn.lock',
+      'binding.gyp',
+      'node_modules',
+      'git.exe',
+    ])('refuses the manifest name %p before anything is installed', async (name) => {
+      writePackage({ name, bundle: 'bundle.js' }, { 'bundle.js': '1;' });
 
-        await expect(install()).rejects.toThrow(/Invalid manifest name/);
+      await expect(install()).rejects.toThrow(/Invalid manifest name/);
+      expect(runCmd).not.toHaveBeenCalled();
+      expect(fs.existsSync(appsDir)).toBe(false);
+      expect(registerApp).not.toHaveBeenCalled();
+    });
+
+    it.each(['npm-shrinkwrap.json', 'yarn.lock', '.npm-extension.cjs', '.npm-extension.mjs'])(
+      'stops before npm runs when the app directory has a %s, and leaves it there',
+      async (file) => {
+        writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+        const existing = path.join(appsDir, 'demo-app', file);
+        fs.mkdirSync(path.dirname(existing), { recursive: true });
+        fs.writeFileSync(existing, 'kept', 'utf-8');
+
+        await expect(install()).rejects.toThrow(`${existing} is a file npm reads`);
         expect(runCmd).not.toHaveBeenCalled();
-        expect(fs.existsSync(appsDir)).toBe(false);
+        expect(fs.readFileSync(existing, 'utf-8')).toBe('kept');
         expect(registerApp).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('an .npmrc in the app directory', () => {
+    const noticed = (warn: jest.SpyInstance) => warn.mock.calls.filter(([line]) => String(line).includes('.npmrc'));
+
+    it('is named in one line before npm runs, and the install goes on', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+      const settings = path.join(appsDir, 'demo-app', '.npmrc');
+      fs.mkdirSync(path.dirname(settings), { recursive: true });
+      fs.writeFileSync(settings, 'registry=https://registry.example.com/\n', 'utf-8');
+      const noticedAtStart: number[] = [];
+      (runCmd as jest.Mock).mockImplementation(async () => void noticedAtStart.push(noticed(warn).length));
+
+      await install();
+
+      expect(noticed(warn)).toEqual([
+        [
+          expect.stringContaining(
+            `npm reads its settings, such as the registry, from ${settings}. Remove it if you did not add it.`,
+          ),
+        ],
+      ]);
+      expect(noticedAtStart[0]).toBe(1);
+      expect(fs.readFileSync(settings, 'utf-8')).toBe('registry=https://registry.example.com/\n');
+      expect(registerApp).toHaveBeenCalledWith('demo-app', expect.anything());
+    });
+
+    it('is not mentioned when there is none', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;', '.npmrc': 'color=false\n' });
+
+      await install();
+
+      expect(noticed(warn)).toEqual([]);
+    });
+  });
+
+  describe('the bundle of the manifest', () => {
+    it.each(['demo-app', 'My.App_1-x', 'git'])(
+      'is installed as frontmcp build names it for the app %p',
+      async (name) => {
+        const bundle = `${name}.bundle.js`;
+        const config = normalizeConfig({ name, entry: 'src/main.ts' });
+        writePackage(generateManifest(config, bundle), { [bundle]: 'built();' });
+
+        await install();
+
+        expect(fs.readFileSync(path.join(appsDir, name, bundle), 'utf-8')).toBe('built();');
+      },
+    );
+
+    it.each([
+      'server.js',
+      './dist/app.mjs',
+      'dist/node/_app.v2.cjs',
+      'server',
+      'app.ts',
+      'my app.js',
+      'café.js',
+      'App.JS',
+      'dist/package.json',
+      'dist/git.js',
+      'app~v1.js',
+      '.output/server/index.mjs',
+      '.build/.app.js',
+      'dist/.app.js',
+      'dist/.npm/app.js',
+    ])('can be the file %p of a hand-written manifest', async (bundle) => {
+      writePackage({ name: 'demo-app', bundle }, { [bundle]: '1;' });
+
+      await install();
+
+      expect(fs.existsSync(path.join(appsDir, 'demo-app', bundle))).toBe(true);
+    });
+
+    it.each([
+      '.app.js',
+      'dist/../.app.js',
+      '.gitignore',
+      '.npm/app.js',
+      '.npm-packages/dist/app.js',
+      '.NPM/app.js',
+      '.git/app.js',
+      '.github/app.js',
+    ])('is refused before anything is installed when it is %p', async (bundle) => {
+      writePackage({ name: 'demo-app', bundle }, { [path.normalize(bundle)]: '1;' });
+
+      await expect(install()).rejects.toThrow(
+        /Invalid manifest bundle .*: must not be a file in the app directory that starts with a dot, or a path that/,
+      );
+      expect(runCmd).not.toHaveBeenCalled();
+      expect(fs.existsSync(appsDir)).toBe(false);
+      expect(registerApp).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the order of npm and the files of the package', () => {
+    const files = { 'bundle.js': 'new();', 'demo-app': '#!/bin/sh\n' };
+
+    it('runs npm in the app directory before the files are copied into it', async () => {
+      writePackage(
+        { name: 'demo-app', bundle: 'bundle.js' },
+        { ...files, 'package.json': JSON.stringify({ optionalDependencies: { ioredis: '^5.0.0' } }) },
+      );
+      const seen: string[][] = [];
+      (runCmd as jest.Mock).mockImplementation(async (_command: string, _args: string[], options: { cwd: string }) => {
+        seen.push(fs.readdirSync(options.cwd));
+      });
+
+      await install();
+
+      // npm init, npm install, and npm install --save-optional
+      expect(seen).toEqual([[], [], []]);
+      expect(fs.readdirSync(path.join(appsDir, 'demo-app'))).toEqual(expect.arrayContaining(Object.keys(files)));
+    });
+
+    it('keeps the files of the installed app when npm fails during an update', async () => {
+      const installed = path.join(appsDir, 'demo-app', 'bundle.js');
+      fs.mkdirSync(path.dirname(installed), { recursive: true });
+      fs.writeFileSync(installed, 'old();', 'utf-8');
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, files);
+      (runCmd as jest.Mock).mockRejectedValue(new Error('npm exited with code 1'));
+
+      await expect(install()).rejects.toThrow('npm exited with code 1');
+
+      expect(fs.readFileSync(installed, 'utf-8')).toBe('old();');
+    });
   });
 
   describe('registry entry', () => {
