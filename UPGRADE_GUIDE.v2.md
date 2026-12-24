@@ -3162,7 +3162,7 @@ scope.workflows.registerDynamic({
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-254-the-apps-a-token-names-in-authorized_apps-cover-every-kind-of-entry-not-only-tools-and-routes)
 
 **Applies when:** `auth.incrementalAuth` is set, and a client signs in for some of the server's apps and uses the resources, prompts,
-jobs, skills or events of another:
+jobs, skills, events or channels of another:
 
 ```bash
 rg -n "incrementalAuth|authorized_apps|authorizedAppIds" -g '!node_modules'

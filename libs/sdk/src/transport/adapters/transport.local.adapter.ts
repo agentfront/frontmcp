@@ -407,11 +407,10 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     req.auth = authInfo;
     // Pushes to the session are checked against this caller: the verified scopes and claims, never the token
     if (!this.servesOneRequest) {
-      const verifiedCaller = sessionCallerOf({
-        ...authInfo,
-        scopes: [...authInfo.scopes],
-        claims: authorization.claims,
-      });
+      const verifiedCaller = sessionCallerOf(
+        { ...authInfo, scopes: [...authInfo.scopes], claims: authorization.claims },
+        this.scope.auth?.options,
+      );
       this.scope.notifications.setCaller(this.key.sessionId, verifiedCaller);
     }
     return req.auth;

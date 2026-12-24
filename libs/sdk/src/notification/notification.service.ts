@@ -1,6 +1,6 @@
 // file: libs/sdk/src/notification/notification.service.ts
 
-import { principalIssuerOf, tenantOf } from '@frontmcp/auth';
+import { principalIssuerOf, tenantOf, type AuthOptions } from '@frontmcp/auth';
 import {
   ListRootsResultSchema,
   type AuthInfo,
@@ -13,6 +13,7 @@ import {
 } from '@frontmcp/protocol';
 import { awaitOutsideRequest } from '@frontmcp/utils';
 
+import { appGrantOf } from '../auth/authorized-apps.utils';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
@@ -331,19 +332,26 @@ export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user
     principalIssuer?: string;
     /** The issuer of the scope's own sign-in, on a server with several (see `Authorization.signInIssuer`). */
     signInIssuer?: string;
+    /** The apps the caller's token may use (`authorized_apps`), when it is limited to some. */
+    authorization?: { authorizedAppIds: string[] };
   };
 };
 
-/** The caller a request's auth info names, as a session keeps it: its identity, tenant and expiry, without its token. */
-export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
+/**
+ * The caller a request's auth info names, as a session keeps it: its identity, tenant, expiry and the apps its token
+ * may use on a server with these `auth` options, without the token.
+ */
+export function sessionCallerOf(authInfo: Partial<AuthInfo>, authOptions?: AuthOptions): SessionCaller {
   const { clientId, scopes, user, claims } = authInfo;
   const tenant = tenantOf(authInfo);
   const principalIssuer = principalIssuerOf(authInfo);
   const signInIssuer = authInfo.extra?.['signInIssuer'];
+  const appGrant = appGrantOf(authOptions, authInfo);
   const extra = {
     ...(tenant !== undefined && { tenant }),
     ...(principalIssuer !== undefined && { principalIssuer }),
     ...(typeof signInIssuer === 'string' && { signInIssuer }),
+    ...(appGrant && { authorization: { authorizedAppIds: [...appGrant] } }),
   };
   return {
     clientId,

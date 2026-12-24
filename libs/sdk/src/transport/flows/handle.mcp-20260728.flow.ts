@@ -415,7 +415,8 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     }
     const auth = request[ServerRequestTokens.auth] as Authorization | undefined;
     const listenerAuthInfo = auth ? authInfoFromAuthorization(auth) : {};
-    const listenerExpiresAt = sessionCallerOf(listenerAuthInfo).expiresAt;
+    const listeningCaller = sessionCallerOf(listenerAuthInfo, this.scope.auth?.options);
+    const listenerExpiresAt = listeningCaller.expiresAt;
     const mayRead = this.resourceReadCheck(listenerAuthInfo);
     const requested: SubscriptionFilter = {
       ...parsedParams.data.notifications,
@@ -448,12 +449,12 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       subscriptionId: subscriptionId.data,
       requested,
       channels,
-      caller: sessionCallerOf(listenerAuthInfo),
+      caller: listeningCaller,
       signal: controller.signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
       mayReceiveUpdate: (uri, watchedUri) =>
         listenerMayReceive(
-          () => hasExpiredCaller({ caller: sessionCallerOf(listenerAuthInfo) }),
+          () => hasExpiredCaller({ caller: listeningCaller }),
           () => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri),
         ),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),

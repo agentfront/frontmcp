@@ -206,7 +206,7 @@ export async function createInMemoryServer(
   // Register server with notification service, and the caller its requests run as
 
   scope.notifications.registerServer(sessionId, mcpServer as any);
-  scope.notifications.setCaller(sessionId, sessionCallerOf(currentAuthInfo));
+  scope.notifications.setCaller(sessionId, sessionCallerOf(currentAuthInfo, scope.auth?.options));
 
   // Connect server to transport
   await mcpServer.connect(serverTransport);
@@ -215,7 +215,7 @@ export async function createInMemoryServer(
     clientTransport,
     setAuthInfo: (authInfo: Partial<AuthInfo>) => {
       currentAuthInfo = authInfo;
-      scope.notifications.setCaller(sessionId, sessionCallerOf(authInfo));
+      scope.notifications.setCaller(sessionId, sessionCallerOf(authInfo, scope.auth?.options));
     },
     close: async () => {
       scope.notifications.unregisterServer(sessionId);
