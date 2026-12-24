@@ -459,9 +459,11 @@ describe('FileSystemStorageAdapter', () => {
       await accented.disconnect();
     });
 
-    it('finds the value of a long key that an earlier version stored', async () => {
+    it.each([
+      ['with capitals', 'Report'.repeat(30)],
+      ['without capitals', 'r'.repeat(240)],
+    ])('finds the value of a long key %s that an earlier version stored', async (_name, key) => {
       await adapter.disconnect();
-      const key = 'Report'.repeat(30);
       await writeFile(path.join(testDir, `${key}.json`), JSON.stringify({ value: 'kept' }));
       await adapter.connect();
 

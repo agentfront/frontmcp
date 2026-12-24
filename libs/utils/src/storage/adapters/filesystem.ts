@@ -404,9 +404,13 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
    */
   private keyToPath(key: string): string {
     const safeKey = this.encodeKey(key);
-    const tooLong = safeKey.length + this.extensionBytes + TEMP_SUFFIX_LENGTH > MAX_FILE_NAME_LENGTH;
-    const name = tooLong ? `${HASHED_NAME_PREFIX}${sha256Hex(key)}` : safeKey;
+    const name = this.isTooLong(safeKey) ? `${HASHED_NAME_PREFIX}${sha256Hex(key)}` : safeKey;
     return `${this.baseDir}/${name}${this.extension}`;
+  }
+
+  /** Whether a file name without its extension is longer than a disk takes, also while the file is written. */
+  private isTooLong(name: string): boolean {
+    return name.length + this.extensionBytes + TEMP_SUFFIX_LENGTH > MAX_FILE_NAME_LENGTH;
   }
 
   /** Whether a file is named by the hash of its key, which its entry then holds. */
@@ -434,7 +438,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   }
 
   /**
-   * Give the files of earlier versions, whose names kept upper-case letters, the names their keys have now.
+   * Give the files of earlier versions, whose names kept upper-case letters or are longer, the names their keys have now.
    *
    * @throws StorageConnectionError when the directory can't be listed, or a file can't be read or renamed: its value
    *   would not be found
@@ -445,7 +449,8 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     });
     for (const file of files) {
       const name = file.slice(0, file.length - this.extension.length);
-      if (!file.endsWith(this.extension) || !/[A-Z]/.test(name.replace(/%[0-9A-F]{2}/g, ''))) continue;
+      if (!file.endsWith(this.extension)) continue;
+      if (!/[A-Z]/.test(name.replace(/%[0-9A-F]{2}/g, '')) && !this.isTooLong(name)) continue;
       const earlierPath = `${this.baseDir}/${file}`;
       const entry = await this.readEarlierEntry(file);
       if (typeof entry?.value !== 'string') continue;
