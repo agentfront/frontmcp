@@ -5,7 +5,7 @@
 import * as os from 'os';
 import * as path from 'path';
 
-import { mkdtemp, rm, writeFile } from '../../../fs';
+import { mkdir, mkdtemp, rm, writeFile } from '../../../fs';
 import { FileSystemStorageAdapter } from '../../../storage/adapters/filesystem';
 import { MemoryStorageAdapter } from '../../../storage/adapters/memory';
 import { createKeyPersistence, createKeyPersistenceWithStorage } from '../factory';
@@ -644,8 +644,9 @@ describe('Factory Functions', () => {
     it('does not start a new store beside keys whose files it cannot rename', async () => {
       const testDir = await mkdtemp(path.join(os.tmpdir(), 'keypersist-test-'));
       try {
-        const file = `${'K'.repeat(90)}.json`;
+        const file = 'Signing.json';
         await writeFile(path.join(testDir, file), JSON.stringify({ value: '{}' }));
+        await mkdir(path.join(testDir, '%53igning.json'));
 
         await expect(createKeyPersistence({ baseDir: testDir })).rejects.toThrow(file);
       } finally {
