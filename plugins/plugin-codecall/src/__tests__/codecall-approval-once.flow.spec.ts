@@ -10,6 +10,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { MCP_20260728_META, PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 import { App, createWebFetchHandler, FrontMcpInstance, LogLevel, Tool, tool, ToolContext } from '@frontmcp/sdk';
 
+import { CodeCallBudgetStore } from '../budgets/budget-store';
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput } from '../codecall.types';
 import CodeCallReviewService from '../review/review.service';
@@ -382,6 +383,31 @@ const callBudget = (limit: number): CodeCallPluginOptionsInput['budgets'] => ({
 });
 
 describe('CodeCall: what one call asks a person for (2026-07-28)', () => {
+  it.each(['first', 'second'])('asks for each of two equal calls made at once, the %s judged first', async (judged) => {
+    const exceededOf = CodeCallBudgetStore.prototype.exceededOf;
+    let calls = 0;
+    const judging = jest.spyOn(CodeCallBudgetStore.prototype, 'exceededOf');
+    judging.mockImplementation(async function (this: CodeCallBudgetStore, ...of) {
+      calls += 1;
+      // Once an approval came, the script runs twice in the request: this is its first call the second time
+      if (judged === 'second' && calls === 3) await new Promise((resolve) => setTimeout(resolve, 40));
+      return exceededOf.apply(this, of);
+    });
+    const { call } = await startServer({ review: {}, budgets: callBudget(1000) });
+    const args = { script: "return await parallel(['u1', 'u1'], (id) => callTool('users.close', { id }));" };
+    let answer = await call('codecall.execute', args);
+    let approvals = 0;
+
+    while (answer.inputRequests && approvals < 5) {
+      approvals += Object.keys(answer.inputRequests).length;
+      calls = 0;
+      answer = await call('codecall.execute', args, accepting(answer));
+    }
+    judging.mockRestore();
+
+    expect(approvals).toBe(2);
+  });
+
   it('asks for the approval of an invoked call and of its script once each', async () => {
     const { call } = await startServer({ review: { ...ASKING_REVIEWER, rules: {} } });
     const args = { tool: 'users.close', input: { id: 'u1' } };
