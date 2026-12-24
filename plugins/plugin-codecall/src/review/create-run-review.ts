@@ -1,7 +1,7 @@
 import type { ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
 import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
-import type { ToolEntry } from '@frontmcp/sdk';
+import { getCallSurface, type ToolEntry } from '@frontmcp/sdk';
 
 import { DEFAULT_APPROVAL_MAX_AGE_SECONDS } from '../codecall.types';
 import type CodeCallConfig from '../providers/code-call.config';
@@ -10,6 +10,7 @@ import type { CodeCallJournalEntry } from '../runs/run-record.types';
 import {
   callNamesOf,
   checkCodeCallToolPolicy,
+  isOfferedToCaller,
   readCodeCallPolicyConfig,
   toCodeCallPolicyTool,
   type JudgeTool,
@@ -80,8 +81,10 @@ function callableByScripts({ scope, config }: RunReviewCaller): (tool: ToolEntry
 /** The tools a script of this caller may call: the ones any script may, without those no call of the caller reaches. */
 async function callableByCaller(caller: RunReviewCaller): Promise<(tool: ToolEntry) => boolean> {
   const { scope, authInfo } = caller;
+  const surface = getCallSurface();
   const callable = new Set<ToolEntry>();
   for (const tool of scope.tools.getTools(true).filter(callableByScripts(caller))) {
+    if (!isOfferedToCaller(tool.metadata.availableWhen, surface)) continue;
     if (!(await isOutOfReach(scope, authInfo, tool))) callable.add(tool);
   }
   return (tool) => callable.has(tool);

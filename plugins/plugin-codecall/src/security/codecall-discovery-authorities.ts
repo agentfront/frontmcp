@@ -73,10 +73,11 @@ export async function isOutOfReach(
   scope: unknown,
   authInfo: unknown,
   tool: ToolEntry,
-  args?: Record<string, unknown>,
+  args?: object,
 ): Promise<boolean> {
   if (await isSwitchedOff(scope, tool)) return true;
-  return isToolRefusedTo((scope ?? {}) as Parameters<typeof isToolRefusedTo>[0], tool, { ...(authInfo ?? {}) }, args);
+  const judging = (scope ?? {}) as Parameters<typeof isToolRefusedTo>[0];
+  return isToolRefusedTo(judging, tool, { ...(authInfo ?? {}) }, args as Record<string, unknown> | undefined);
 }
 
 /** The names CodeCall calls the tools by whose `enabled` is off for this request, and their full names. */

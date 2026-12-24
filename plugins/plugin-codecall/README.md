@@ -554,8 +554,8 @@ annotation counts: an unannotated tool is not destructive or open-world here, wh
 
 `provider` and `reviewer` are Enclave's `providerReviewer` and `functionReviewer`. They review the script, with its
 static analysis, against `policy` (required with `provider`), and get the names and descriptions of the tools the
-caller's scripts can call: without the ones that are switched off, or that the caller's authorities refuse whatever the
-arguments. They are made once for each such list. The script, its comments and strings, and the tool descriptions reach them as untrusted data, never as
+caller's scripts can call: without the ones that are switched off, that `availableWhen` keeps from the caller, or that the
+caller's authorities refuse whatever the arguments. They are made once for each such list. The script, its comments and strings, and the tool descriptions reach them as untrusted data, never as
 instructions. The API key goes only into the provider request's `authorization` header; it is never logged and is
 never in a result. The rules answer first, then `reviewer`, then `provider`; the first answer that isn't `allow` is
 the review's.

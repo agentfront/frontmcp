@@ -123,6 +123,19 @@ class ReopenTicketTool extends ToolContext {
 }
 
 @Tool({
+  name: 'tickets.assign',
+  description: 'Assigns a ticket',
+  inputSchema: { id: z.number() },
+  authorities: { roles: { any: ['lead'] } },
+})
+class AssignTicketTool extends ToolContext {
+  async execute({ id }: { id: number }) {
+    executed.push(`tickets.assign:${id}`);
+    return { assigned: id };
+  }
+}
+
+@Tool({
   name: 'approvals.grant',
   description: 'Grants a CodeCall approval for this session, as a person would through the server',
   inputSchema: { id: z.string() },
@@ -171,6 +184,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, { approvalPlugin = tr
       SlowPurgeTool,
       MergeTicketsTool,
       ReopenTicketTool,
+      AssignTicketTool,
       GrantApprovalTool,
       ReadRunTool,
     ],
@@ -185,7 +199,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, { approvalPlugin = tr
     info: { name: 'codecall-budgets', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
-    authorities: { claimsMapping: { roles: 'roles' } },
+    authorities: { claimsMapping: { roles: 'roles' }, scopeMapping: { roles: { lead: ['desk:lead'] } } },
     ...(elicitation && { elicitation: { enabled: true } }),
   };
 }
@@ -387,6 +401,7 @@ describe('CodeCall budgets', () => {
   it.each([
     ['whose `enabled` is off', 'tickets.merge'],
     ['whose authorities refuse its arguments', 'tickets.reopen'],
+    ['whose authorities need a scope the caller can still ask for', 'tickets.assign'],
   ])('refuses a call over a budget to a tool %s, and asks nobody about it', async (_name, tool) => {
     const onElicitation = jest.fn(accept);
     const budgets = threeCallsPerHour();

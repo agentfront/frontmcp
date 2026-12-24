@@ -401,6 +401,28 @@ describe('budget counts', () => {
     });
   });
 
+  it('asks whether a call would run only when a budget would stop it', async () => {
+    const store = new CodeCallBudgetStore(storage, [{ ...CALLS_PER_HOUR, limit: 1 }], clock);
+    const runsFor = jest.fn(async () => false);
+    const approval = {
+      approvals: approvalsWith({}, Date.now()),
+      grantedByPerson: new Set<string>(),
+      canApprove: true,
+      runsFor,
+    };
+    const ada = new BudgetMeter(store, 'subject:ada', approval);
+
+    expect((await ada.check(ARCHIVE)).decision.decision).toBe('allow');
+    expect(runsFor).not.toHaveBeenCalled();
+    await ada.startCall(ARCHIVE).dispatch.beforeExecute();
+
+    // Its own refusal answers it, also when the budgets cannot be read
+    expect((await ada.check(ARCHIVE)).decision.decision).toBe('allow');
+    jest.spyOn(store, 'exceededOf').mockRejectedValueOnce(new Error('connection refused'));
+    expect((await ada.check(ARCHIVE)).decision.decision).toBe('allow');
+    expect(runsFor).toHaveBeenCalledTimes(2);
+  });
+
   it('stops a call when the run lost a count while the call was being admitted, giving back what it took', async () => {
     const store = new CodeCallBudgetStore(storage, [RECORDS_PER_HOUR, CALLS_PER_HOUR], clock);
     const ada = meterFor(store, 'subject:ada');

@@ -3,7 +3,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { failureOf, getCallSurface, passesThroughCallTool, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
-import { budgetCallerOf, BudgetMeter, type BudgetVerdict } from '../budgets/budget-meter';
+import { budgetCallerOf, BudgetMeter, type BudgetCall, type BudgetVerdict } from '../budgets/budget-meter';
 import { CodeCallBudgetStoreToken } from '../budgets/budget-store';
 import CodeCallConfig from '../providers/code-call.config';
 import {
@@ -31,7 +31,7 @@ import {
   isJudgedTool,
   type CodeCallToolAccess,
 } from '../security';
-import { hidingFromCaller, isSwitchedOff } from '../security/codecall-discovery-authorities';
+import { hidingFromCaller, isOutOfReach } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
 import { reachedToolOf, toolNoLongerAllowed } from './allowed-tools';
@@ -339,7 +339,7 @@ export default class InvokeTool extends ToolContext {
       onApproved: () => (call.approved = true),
       canApprove: approvalService !== undefined || clientCanElicit(this.scope, this.tryGetContext()),
       toolOf: () => entry.fullName,
-      runsFor: async () => !(await isSwitchedOff(this.scope, entry)),
+      runsFor: async ({ args }: BudgetCall) => !(await isOutOfReach(this.scope, this.authInfo, entry, args ?? {})),
     };
     return { meter: new BudgetMeter(store, budgetCallerOf(this), approval, this.logger), grantedByPerson };
   }
