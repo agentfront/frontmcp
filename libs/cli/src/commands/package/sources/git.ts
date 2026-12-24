@@ -6,8 +6,8 @@ import * as path from 'path';
 
 import { runCmd } from '@frontmcp/utils';
 
-/** A tag, branch or commit: no leading dash and no `:`, so npm's `semver:` and `path:` forms are refused. */
-const COMMITTISH = /^\w[\w./-]*$/;
+/** A tag, branch or commit: no leading dash, no `..` range and no `:`, so npm's `semver:` and `path:` are refused. */
+const COMMITTISH = /^(?!.*\.\.)[\w@][\w.@+/-]*$/;
 
 interface GitSource {
   repository: string;
