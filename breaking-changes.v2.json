@@ -2507,5 +2507,16 @@
     "old": "// 1.x, `runs: { resume: false }`: the person is asked, and the answer is `needs_approval` once they approve\nawait callTool('orders.get', { id: 'o1' });\nreturn await callTool('orders.close', { id: 'o' + 1 });",
     "new": "// 2.0: that script is `denied`, and `orders.get` ran; the person is asked about the rest, sent on its own\nreturn await callTool('orders.close', { id: 'o' + 1 });",
     "migration": "CodeCall asks a person about a call of a script only when that call can run once they approve. This is about a run that cannot pause: with `runs` or `runs.resume` off, with results over `runs.maxRecordBytes`, or of a caller without an owner (a client that is not signed in, on protocol 2026-07-28). When such a script calls read-only tools first, and then a call that needs an approval as it is made, nobody is asked: the answer is `denied`, and its `reason` names the calls that ran, so the agent sends the rest in a script of its own, whose call the person is asked about. In 1.x a client on protocol 2026-07-28 gets the question first, and `needs_approval` after the person approved. When the arguments of a call come from `Date` or `Math.random()`, the person is asked once, and the answer is `denied` and says to write the arguments out in the script; in 1.x they are asked again for each new value. Unchanged: a run that can pause, a call whose arguments the script writes out, which is asked about before the script runs, and an answer that waits for the Approval plugin. To change: an agent that follows the `reason` needs nothing. For scripts that read first and then make an approved call, leave `runs.resume` on and have clients sign in."
+  },
+  {
+    "id": "BC2-333",
+    "title": "Every budget of CodeCall needs a storage that can count",
+    "package": "@frontmcp/plugin-codecall",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x\nCodeCallPlugin.init({\n  budgets: {\n    limits: [{ name: 'records-per-hour', counts: 'recordsChanged', limit: 200, windowSeconds: 3600 }],\n    storage: { type: 'cloudflare-kv', cloudflareKv: { namespace: env.BUDGETS } },\n  },\n});",
+    "new": "// 2.0: a storage that counts, here the D1 database of the Worker's binding\nCodeCallPlugin.init({\n  budgets: {\n    limits: [{ name: 'records-per-hour', counts: 'recordsChanged', limit: 200, windowSeconds: 3600 }],\n    storage: { type: 'cloudflare-d1' },\n  },\n});",
+    "migration": "CodeCall counts what each caller uses of a budget in `budgets.storage`, which needs an atomic increment. Memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects have one; Cloudflare KV does not. In 1.x `budgets` with `recordsChanged` limits alone can be set up with Cloudflare KV. In 2.0 every kind of budget needs a storage that counts: with `budgets.storage: { type: 'cloudflare-kv' }` no call of a script or of `codecall.invoke` runs, the answer is `denied` (rule `budget-unavailable`), and the server warns when it starts. Unchanged: budgets on the other storages. To change: give `budgets` another storage; on Cloudflare a D1 database or a Durable Object. Verify: the server starts without the warning `budgets.storage is Cloudflare KV`."
   }
 ]

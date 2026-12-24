@@ -5735,3 +5735,35 @@ return await callTool('orders.close', { id: 'o' + 1 });
 ```
 
 **Automatic fix:** no
+
+## BC2-333: Every budget of CodeCall needs a storage that can count
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+CodeCall counts what each caller uses of a budget in `budgets.storage`, which needs an atomic increment. Memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects have one; Cloudflare KV does not. In 1.x `budgets` with `recordsChanged` limits alone can be set up with Cloudflare KV. In 2.0 every kind of budget needs a storage that counts: with `budgets.storage: { type: 'cloudflare-kv' }` no call of a script or of `codecall.invoke` runs, the answer is `denied` (rule `budget-unavailable`), and the server warns when it starts. Unchanged: budgets on the other storages. To change: give `budgets` another storage; on Cloudflare a D1 database or a Durable Object. Verify: the server starts without the warning `budgets.storage is Cloudflare KV`.
+
+**Before:**
+
+```typescript
+// 1.x
+CodeCallPlugin.init({
+  budgets: {
+    limits: [{ name: 'records-per-hour', counts: 'recordsChanged', limit: 200, windowSeconds: 3600 }],
+    storage: { type: 'cloudflare-kv', cloudflareKv: { namespace: env.BUDGETS } },
+  },
+});
+```
+
+**After:**
+
+```typescript
+// 2.0: a storage that counts, here the D1 database of the Worker's binding
+CodeCallPlugin.init({
+  budgets: {
+    limits: [{ name: 'records-per-hour', counts: 'recordsChanged', limit: 200, windowSeconds: 3600 }],
+    storage: { type: 'cloudflare-d1' },
+  },
+});
+```
+
+**Automatic fix:** no

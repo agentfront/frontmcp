@@ -132,8 +132,9 @@ async function openApprovalStorage(
     logger.warn(
       `codecall: ${option}.storage is Cloudflare KV, which has no conditional writes: a call that asks a client on ` +
         "protocol 2026-07-28 for a person's approval, or for input, is refused when the answer comes, unless its run is " +
-        'kept paused (APPROVAL_STORAGE_UNSUPPORTED), a grant of the Approval plugin lets no call run, and budgets refuse ' +
-        "every call. Set another storage, such as { type: 'cloudflare-d1' }.",
+        'kept paused (APPROVAL_STORAGE_UNSUPPORTED), and a grant of the Approval plugin lets no call run. ' +
+        (option === 'budgets' ? 'Nor can it count, so budgets refuse every call. ' : '') +
+        "Set another storage, such as { type: 'cloudflare-d1' }.",
     );
   }
   const { maxEntries = 0, ...memory } = storage.memory ?? {};
@@ -200,7 +201,7 @@ function budgetStoreProvider(budgets: CodeCallBudgetsOptions, keepsAnswers: bool
     inject: () => [FrontMcpLogger] as const,
     useFactory: async (logger: FrontMcpLogger) => {
       const { records, maxEntries } = await openApprovalStorage(storage, namespace, 'budgets', logger, keepsAnswers);
-      return new CodeCallBudgetStore(records, limits, Date.now, maxEntries);
+      return new CodeCallBudgetStore(records, limits, Date.now, maxEntries, storage.type !== 'cloudflare-kv');
     },
   });
 }

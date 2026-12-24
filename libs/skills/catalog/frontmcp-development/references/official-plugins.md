@@ -403,6 +403,7 @@ once they approve. On protocol 2026-07-28 the answer counts with its `requestSta
 both, for 24 hours after the question (longer when the `requestState` lives longer); the same request sent once more
 asks again. `review.storage` (`budgets.storage` without `review`) keeps that, so it needs conditional writes: with
 Cloudflare KV a request that brings answers is refused (`APPROVAL_STORAGE_UNSUPPORTED`), unless its run was kept paused.
+`budgets.storage` has to count: with Cloudflare KV every call is refused, whatever the budgets count (since 2.0, BC2-333).
 A server's tool that makes several `codecall.invoke` or `codecall.execute` calls in one request has each question asked
 once, together for calls made at once and one round each for calls made in turn; an approved call that finished in an
 earlier round answers what it answered then, while the caller may still call the tools it came from. That is kept in the

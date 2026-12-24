@@ -839,7 +839,8 @@ async execute({ ids }: { ids: string[] }) {
   FrontMCP 1.x are not read by 2.0, so each signed-in caller starts its windows again.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
-  memory each instance counts alone. CodeCall's reserved names are never counted.
+  memory each instance counts alone. CodeCall's reserved names are never counted. Cloudflare KV cannot count: with it as
+  `budgets.storage` every call is refused, whatever the budgets count, and the server warns when it starts.
 - **A store that fails closes.** When the budgets can't be checked (the counts or an approval can't be read), the call
   is `denied` (`budget-unavailable`), and once a count couldn't be kept, or a refused call couldn't be taken back off
   the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names

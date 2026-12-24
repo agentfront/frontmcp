@@ -144,9 +144,11 @@ describe('CodeCallPlugin', () => {
         });
 
         expect(await warningsOf(optionsIn('memory'))).toEqual([]);
-        expect(await warningsOf(optionsIn('cloudflare-kv'))).toEqual([
-          expect.stringContaining('review.storage is Cloudflare KV'),
-          expect.stringContaining('budgets.storage is Cloudflare KV'),
+        const [review, ...budgets] = await warningsOf(optionsIn('cloudflare-kv'));
+        expect(review).toContain('review.storage is Cloudflare KV');
+        expect(review).not.toContain('budgets');
+        expect(budgets).toEqual([
+          expect.stringMatching(/budgets\.storage is Cloudflare KV.* budgets refuse every call/),
         ]);
       });
 

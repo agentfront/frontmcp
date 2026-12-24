@@ -233,6 +233,14 @@ describe('budget counts', () => {
     expect(await decisionOf(meterFor(store, 'subject:bob'))).toEqual({ decision: 'allow' });
   });
 
+  it('fails the checks of a store without an atomic increment, and keeps nothing', async () => {
+    const store = new CodeCallBudgetStore(storage, [CALLS_PER_HOUR], clock, 0, false);
+
+    await expect(store.exceededOf('subject:ada')).rejects.toThrow('budgets.storage');
+    await expect(store.reserveCall('subject:ada')).rejects.toThrow('budgets.storage');
+    expect(await storage.keys('*')).toEqual([]);
+  });
+
   it('holds the counts across two instances sharing one storage adapter', async () => {
     const first = meterFor(new CodeCallBudgetStore(storage, [CALLS_PER_MINUTE], clock), 'subject:ada');
     const second = meterFor(new CodeCallBudgetStore(storage, [CALLS_PER_MINUTE], clock), 'subject:ada');
