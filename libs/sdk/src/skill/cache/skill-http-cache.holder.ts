@@ -9,20 +9,14 @@
  * @module skill/cache/skill-http-cache.holder
  */
 
+import { startSharedWork } from '@frontmcp/utils';
+
 import type { FrontMcpLogger, ScopeEntry } from '../../common/index.js';
 import { createSkillHttpCache } from './skill-http-cache.factory.js';
 import { MemorySkillHttpCache, type SkillHttpCache } from './skill-http-cache.js';
 
-/**
- * Cache holder keyed by scope ID.
- * Allows each scope to have its own cache instance.
- */
-const cacheByScope = new Map<string, SkillHttpCache>();
-
-/**
- * Pending cache creation promises to avoid race conditions.
- */
-const pendingCreation = new Map<string, Promise<SkillHttpCache>>();
+/** Each scope's cache, by the scope itself: the scopes of two servers in one process can have the same id. */
+const caches = new Map<ScopeEntry, Promise<SkillHttpCache>>();
 
 /**
  * Get or create a skill HTTP cache for a scope.
@@ -39,31 +33,17 @@ export async function getSkillHttpCache(scope: ScopeEntry): Promise<SkillHttpCac
     return null;
   }
 
-  const scopeId = scope.metadata.id;
-
-  // Check if cache already exists
-  const existing = cacheByScope.get(scopeId);
-  if (existing) {
-    return existing;
+  let cache = caches.get(scope);
+  if (!cache) {
+    cache = startSharedWork(() => createCacheForScope(scope.metadata.id, cacheConfig, scope.logger));
+    caches.set(scope, cache);
+    scope.onDispose(async () => {
+      const kept = await caches.get(scope);
+      caches.delete(scope);
+      await kept?.dispose();
+    });
   }
-
-  // Check if creation is in progress
-  const pending = pendingCreation.get(scopeId);
-  if (pending) {
-    return pending;
-  }
-
-  // Create cache
-  const creationPromise = createCacheForScope(scopeId, cacheConfig, scope.logger);
-  pendingCreation.set(scopeId, creationPromise);
-
-  try {
-    const cache = await creationPromise;
-    cacheByScope.set(scopeId, cache);
-    return cache;
-  } finally {
-    pendingCreation.delete(scopeId);
-  }
+  return cache;
 }
 
 /**
@@ -111,16 +91,17 @@ async function createCacheForScope(
   }
 }
 
+function cachesOf(scopeId: string): Promise<SkillHttpCache[]> {
+  return Promise.all([...caches].filter(([scope]) => scope.metadata.id === scopeId).map(([, cache]) => cache));
+}
+
 /**
  * Invalidate cache for a scope.
  *
  * @param scopeId - Scope identifier
  */
 export async function invalidateScopeCache(scopeId: string): Promise<void> {
-  const cache = cacheByScope.get(scopeId);
-  if (cache) {
-    await cache.invalidateAll();
-  }
+  for (const cache of await cachesOf(scopeId)) await cache.invalidateAll();
 }
 
 /**
@@ -130,19 +111,13 @@ export async function invalidateScopeCache(scopeId: string): Promise<void> {
  * @param skillId - Skill identifier
  */
 export async function invalidateSkillInCache(scopeId: string, skillId: string): Promise<void> {
-  const cache = cacheByScope.get(scopeId);
-  if (cache) {
-    await cache.invalidateSkill(skillId);
-  }
+  for (const cache of await cachesOf(scopeId)) await cache.invalidateSkill(skillId);
 }
 
 /**
  * Dispose all caches (for testing/cleanup).
  */
 export async function disposeAllCaches(): Promise<void> {
-  for (const cache of cacheByScope.values()) {
-    await cache.dispose();
-  }
-  cacheByScope.clear();
-  pendingCreation.clear();
+  for (const cache of await Promise.all(caches.values())) await cache.dispose();
+  caches.clear();
 }

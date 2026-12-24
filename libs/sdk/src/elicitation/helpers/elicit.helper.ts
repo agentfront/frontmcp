@@ -10,6 +10,7 @@
 import { type ZodType } from '@frontmcp/lazy-zod';
 import { randomUUID } from '@frontmcp/utils';
 
+import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type FrontMcpContext } from '../../context';
 import {
   ElicitationDisabledError,
@@ -22,6 +23,8 @@ import type { EntrySchema, InferEntrySchema } from '../../schema/entry-schema.ty
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult } from '../elicitation.types';
 import { type PersistentQuestions } from '../questions/question-scope.helper';
 import { checkedElicitAnswer } from './checked-elicit-answer';
+import { checkQuestionChanges } from './question-changes';
+import { questionDigest } from './question-digest';
 
 /**
  * Transport interface for elicitation.
@@ -67,6 +70,9 @@ export interface ElicitHelperDeps {
   /** Aborts when the call stops; a persistent question then stops waiting. */
   signal?: AbortSignal;
 
+  /** Where a question that changes between the runs of a call is warned of. */
+  logger?: FrontMcpLogger;
+
   /**
    * The key a 2026-07-28 client answers this question under, for a question asked on some runs of the call only.
    * Default: its place among the call's questions.
@@ -90,6 +96,7 @@ export interface ElicitHelperDeps {
  * @throws {ElicitationNotSupportedError} If no session is available
  * @throws {ElicitationNotSupportedError} If transport is not available
  * @throws {ElicitationFallbackRequired} If client doesn't support elicitation (caught by flow)
+ * @throws {ElicitationQuestionChangedError} If the question changed on too many runs of the call
  */
 /**
  * A schema an elicitation form takes (#1841): a Zod schema or raw shape, any Standard Schema (Valibot, ArkType, ...), a
@@ -163,6 +170,7 @@ export async function performElicit<S extends ElicitFormSchema>(
         ...(elicitOptions?.elicitationId ? { elicitationId: elicitOptions.elicitationId } : {}),
       },
       deps.inputKey,
+      (changes) => checkQuestionChanges(changes, entryName, deps.logger),
     );
     return (await checkedElicitAnswer(answer, zodSchema, elicitOptions)) as Result;
   }
@@ -172,19 +180,18 @@ export async function performElicit<S extends ElicitFormSchema>(
     throw new ElicitationNotSupportedError('No session available for elicitation');
   }
 
-  // 3. Check for pre-resolved result (fallback re-invocation case)
-  const preResolved = ctx?.getPreResolvedElicitResult?.();
-  if (preResolved) {
-    // Clear the pre-resolved result to prevent reuse
-    ctx?.clearPreResolvedElicitResult?.();
-    return (await checkedElicitAnswer(preResolved, zodSchema, elicitOptions)) as Result;
-  }
+  // 3. The answer `sendElicitationResult` ran the call again with, when the person was asked this question
+  const answered = ctx?.takeElicitAnswer?.(() => questionDigest(message, elicitRequestedSchemaOf(zodSchema)));
+  if (answered) return (await checkedElicitAnswer(answered, zodSchema, elicitOptions)) as Result;
 
   // 4. Check client capabilities
   const capabilities = getClientCapabilities(sessionId);
   const mode = options?.mode ?? 'form';
 
   if (!supportsElicitation(capabilities, mode)) {
+    const progress = ctx?.elicitProgress?.();
+    if (progress?.isAnother) checkQuestionChanges(progress.questionChanges, entryName, deps.logger);
+
     // 5. Fallback: throw error with context for re-invocation
     // This triggers the fallback flow handled by CallToolFlow/CallAgentFlow
     const elicitId = elicitOptions?.elicitationId || generateElicitationId();

@@ -85,6 +85,10 @@ What `handle()` returns becomes the response:
 | A thrown `PublicMcpError`                            | Its status, `{ "error": "<its message>" }`    |
 | Any other throw                                      | `500 Internal Server Error`, message not sent |
 
+A `fetch` route reads the path of `request.url`, which is the path the route was matched on. A request whose path is another
+one in a URL, because it has a `.` or `..` segment (also as `%2e`) or a `\`, is answered `400` on the Node hosts before
+the route runs. Browsers and `fetch()` send no such path, and `createFetchHandler()` gets the URL without one.
+
 `httpRespond.redirect(location)` answers `302` with that `Location`: an absolute URL, or a reference relative to the
 request such as `/board`. Characters a URL does not carry are sent percent-encoded as UTF-8, as Express encodes
 them: those outside ASCII, `"`, `<`, `>`, `` ` ``, `{`, `}`, and a `%` that starts no `%XX` escape. So `/board/東京` is
@@ -196,6 +200,18 @@ each view the whole current state. `undefined` sends nothing. A `: keep-alive` c
 without a view. The stream ends, and stops listening to the store, when the client disconnects or the server shuts
 down, and on a people route when the person's session expires or ends (checked before each view and heartbeat). See
 `create-resource` (`materialized-resource`) for the store.
+
+Each view, the first one too, is made in a request of its reader, whoever wrote: `this.auth`, `this.person`,
+`this.params` and `this.context` are those of the request that opened the stream, and a tool the view calls with
+`this.callTool()` runs for that caller, with its session, headers and trace, a request id of its own, and new
+request-scoped providers for each view. The route itself is one object for the whole stream, and so is what it gets with
+`this.get()`: a request-scoped provider it holds keeps its state from view to view. The tool does not see what a hook or the route stored on the context of the
+request that opened the stream (`this.context.set()`): pass it as an argument, or store it in a hook of
+`tools:call-tool`. No client waits for the request of a view, so the tool cannot elicit and its progress goes nowhere.
+On a `'public'` route the server verifies the reader's token once, when a view first calls what only an admitted caller
+may (listing tools or skills, for example), and again only after the token expired.
+`sse.store.subscribe()` is called outside every request: a store of your own does not see the reader there, only the
+platform bindings (a Worker's `env`), as `new FrontMcpContextStorage().getStore()?.platformEnv`.
 
 ## `@HttpRoute` Options
 

@@ -119,6 +119,9 @@ function checkConditionValue(op: AbacOperator, condition: Record<string, unknown
   if (op === 'exists') {
     return typeof value === 'boolean' ? [] : [`${path} must be true or false for "exists"`];
   }
+  if (op === 'matches' && isValueReference(value) && 'fromInput' in value) {
+    return [`${path} cannot come from the input for "matches": write the pattern, or read it from a claim`];
+  }
   if (isValueReference(value)) return checkValueReference(value, path);
   const expected = OPERATOR_VALUES[op];
   if (expected && !expected.accepts(value)) return [`${path} must be ${expected.needs} for "${op}"`];

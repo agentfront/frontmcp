@@ -4,7 +4,7 @@ import { Tool, ToolContext } from '../../common';
 import type { ToolInputType, ToolOutputType } from '../../common/metadata/tool.metadata';
 import { JobKind } from '../../common/records/job.record';
 import { DynamicJobRegistrationDisabledError, JobAlreadyExistsError, JobsDisabledError } from '../../errors';
-import { registrantOf } from '../job-run-access';
+import { ANONYMOUS_REGISTRANT, makeRoomToRegister, registrantOf } from '../job-run-access';
 
 @Tool({
   name: 'register_job',
@@ -55,6 +55,7 @@ export default class RegisterJobTool extends ToolContext {
     const jobId = input.name;
 
     const owner = registrantOf(this.authInfo, this.scope.authoritiesContextBuilder);
+    makeRoomToRegister(jobRegistry.getJobs(true), jobRegistry, owner, 'job');
     jobRegistry.registerDynamic({
       kind: JobKind.DYNAMIC,
       provide: jobId,
@@ -67,7 +68,7 @@ export default class RegisterJobTool extends ToolContext {
         tags: input.tags,
       },
       script: input.script,
-      registeredBy: owner.ownerSub ?? 'anonymous',
+      registeredBy: owner.ownerSub ?? ANONYMOUS_REGISTRANT,
       registeredAt: Date.now(),
       ...owner,
     });

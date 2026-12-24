@@ -3,9 +3,18 @@
 import { AuthorityDeniedError, type AuthoritiesMetadata } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
 import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
-import { type CallToolRequest, type CallToolResult, type TextContent, type Tool } from '@frontmcp/protocol';
+import {
+  type AuthInfo,
+  type CallToolRequest,
+  type CallToolResult,
+  type TextContent,
+  type Tool,
+} from '@frontmcp/protocol';
 import { namespacedName } from '@frontmcp/utils';
 
+import { publicAccessFor, publicAccessMatcher } from '../auth/public-access.utils';
+import { argumentsOf, settledParse } from '../builtin/authorities/authorities-input';
+import { AUTHORITIES_NOT_CONFIGURED } from '../builtin/authorities/authorities-not-configured';
 import { ConfigService } from '../builtin/config';
 import {
   AgentContext,
@@ -39,6 +48,7 @@ import { tool as toolDecorator } from '../common/decorators/tool.decorator';
 import { runOnSurface } from '../context/call-surface';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
+import { runCallInInputScope } from '../context/input-scope';
 import { runAsTool, runningToolOf } from '../context/running-tool';
 import {
   AgentConfigKeyNotFoundError,
@@ -60,7 +70,8 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
 import { isResourceTemplate, normalizeResource, normalizeResourceTemplate } from '../resource/resource.utils';
 import { isZodRawShape, resolveEntrySchema } from '../schema/entry-schema';
-import { assertEntryEnabled, switchesOf } from '../surface/entry-enabled';
+import { assertEntryEnabled, isEntryEnabled, switchesOf } from '../surface/entry-enabled';
+import { isToolRefusedTo } from '../tool/tool-call-gate';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
 import { ToolInstance } from '../tool/tool.instance';
 import {
@@ -665,6 +676,8 @@ export class AgentInstance<
           ...(requestId !== undefined ? { requestId } : {}),
           ...(toolCtx.signal ? { signal: toolCtx.signal } : {}),
         },
+        // Not found again by its name, which an agent of another app may share
+        agent: this,
         gatedBy: 'tools:call-tool',
       });
     };
@@ -796,8 +809,9 @@ export class AgentInstance<
     llmAdapter: AgentLlmAdapter,
   ): AgentCtorArgs<In> {
     const scope = this.providerRegistry.getActiveScope();
-    // The tools the model is offered for this run, and how each is called
+    // The tools the model can call in this run, and how each is called
     const modelTools = this.getModelTools();
+    const offeredTools = modelTools.filter((tool) => tool.kind === 'builtin' || !ctx.closedTools?.has(tool.entry));
 
     return {
       metadata: this.metadata,
@@ -808,10 +822,10 @@ export class AgentInstance<
       logger: scope.logger,
       authInfo: ctx.authInfo,
       llmAdapter,
-      toolDefinitions: modelTools.map((tool) =>
+      toolDefinitions: offeredTools.map((tool) =>
         tool.kind === 'builtin' ? AGENT_BUILTIN_TOOL_DEFINITIONS[tool.name] : buildAgentToolDefinition(tool.entry),
       ),
-      toolExecutor: this.createToolExecutor(ctx, modelTools),
+      toolExecutor: this.createToolExecutor(ctx, modelTools, offeredTools),
       agentInvoker: this.createAgentInvoker(ctx),
       ...(this.agentScope && { privateScope: this.agentScope }),
       progressToken: ctx.progressToken,
@@ -820,7 +834,7 @@ export class AgentInstance<
   }
 
   /**
-   * The tools this agent's model is offered, each under the name the model calls it by:
+   * The tools this agent's model can call, each under the name the model calls it by:
    * 1. when the agent declares resources, `list_resources` and `read_resource`, and when it declares
    *    prompts, `list_prompts` and `get_prompt`: they run through its private scope's resource and prompt
    *    flows (see {@link runAgentBuiltinTool});
@@ -860,6 +874,24 @@ export class AgentInstance<
     return tools;
   }
 
+  override async toolsClosedTo(authInfo: AuthInfo | undefined): Promise<ReadonlySet<ToolEntry>> {
+    const context = this.requestContext();
+    // `publicAccess` counts for the server's tools, not for those of an agent, as in a call of one
+    const publicAccess = !this.isAgentPrivateScope(this.scope) && publicAccessFor(this.scope.auth?.options, authInfo);
+    const isPublic = publicAccess && (await publicAccessMatcher(this.scope, publicAccess, 'tools'));
+    const closed = new Set<ToolEntry>();
+    for (const tool of this.getModelTools()) {
+      if (tool.kind === 'builtin') continue;
+      const scope = tool.via === 'parent-scope' ? this.scope : (this.agentScope ?? this.scope);
+      const isOpen =
+        (!isPublic || tool.via !== 'parent-scope' || isPublic(tool.entry)) &&
+        (await isEntryEnabled(switchesOf(scope, 'tools', tool.entry), context, scope.logger)) &&
+        !(await isToolRefusedTo(scope, tool.entry, { ...authInfo }));
+      if (!isOpen) closed.add(tool.entry);
+    }
+    return closed;
+  }
+
   /** The `invoke_<agent>` tools of this agent's nested agents (`agents`), which its private scope holds. */
   private getNestedAgentTools(): Set<ToolEntry> {
     const tools = new Set<ToolEntry>();
@@ -873,7 +905,7 @@ export class AgentInstance<
   /** The agents of the scope this agent is registered in that it may call (`swarm`). */
   private getSwarmAgents(): AgentInstance[] {
     if (!this.canSeeSwarm()) return [];
-    return this.scope.agents?.getVisibleAgentsFor(this.id) ?? [];
+    return this.scope.agents?.getVisibleAgentsFor(this) ?? [];
   }
 
   /** With `execution.inheritParentTools`, the tools of the scope this agent is registered in, other than agents. */
@@ -907,11 +939,19 @@ export class AgentInstance<
    * scope's call-tool flow, which applies what they declare. The built-in tools that read the agent's
    * resources and prompts always run through its private scope's resource and prompt flows.
    *
+   * What a call through a flow asks the client for on protocol 2026-07-28 is keyed under that call. The model may
+   * choose other arguments when the agent runs again with the answers: that is another call, which asks anew.
+   *
    * @param ctx - Extra context including authInfo
-   * @param modelTools - The tools the model is offered for this run
+   * @param modelTools - The tools the model can call; one that is closed to the caller answers with its own refusal
+   * @param offeredTools - Those of them the model was given in this run, which the error for any other name lists
    * @returns A function that executes tools by name
    */
-  private createToolExecutor(ctx: AgentCallExtra, modelTools: readonly AgentModelTool[]): ToolExecutor {
+  private createToolExecutor(
+    ctx: AgentCallExtra,
+    modelTools: readonly AgentModelTool[],
+    offeredTools: readonly AgentModelTool[],
+  ): ToolExecutor {
     const useToolFlow = this.record.metadata.execution?.useToolFlow !== false;
 
     return async (toolName: string, args: Record<string, unknown>): Promise<unknown> => {
@@ -923,12 +963,13 @@ export class AgentInstance<
         throw new AgentToolNotFoundError(
           this.name,
           toolName,
-          modelTools.map((t) => t.name),
+          offeredTools.map((t) => t.name),
         );
       }
 
       if (offered.kind === 'builtin') {
-        return runAgentBuiltinTool(offered.scope, offered.name, args, { authInfo: ctx.authInfo });
+        const run = () => runAgentBuiltinTool(offered.scope, offered.name, args, { authInfo: ctx.authInfo });
+        return runCallInInputScope(this.requestContext(), offered.name, args, run, true);
       }
 
       const tool = offered.entry;
@@ -941,17 +982,17 @@ export class AgentInstance<
         return this.callToolThrough(this.agentScope, tool, args, ctx);
       }
 
-      // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled` or `authorities`
+      // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled`, `inputSchema` or `authorities`
       await this.assertToolEnabled(tool);
-      await this.assertToolAuthorized(tool, ctx.authInfo, args);
+      const input = await this.authorizedToolInput(tool, ctx.authInfo, args);
       const runningTool = runningToolOf(tool);
       // The tool's code sees the agent's surface as `getCallSurface()`, as it would through the flow.
       return runOnSurface(AGENT_SURFACE, async () => {
         // The agent's context providers are the agent's, not the tool's: the tool builds its own.
         const { contextProviders: _agentProviders, ...toolCtx } = ctx;
-        const toolContext = runAsTool(runningTool, () => tool.create(args, toolCtx as ToolCallExtra));
+        const toolContext = runAsTool(runningTool, () => tool.create(input, toolCtx as ToolCallExtra));
         try {
-          return await runAsTool(runningTool, () => Promise.resolve(toolContext.execute(args)));
+          return await runAsTool(runningTool, () => Promise.resolve(toolContext.execute(input)));
         } catch (error) {
           throw failureOf(error);
         }
@@ -969,8 +1010,8 @@ export class AgentInstance<
     args: Record<string, unknown>,
     ctx: AgentCallExtra,
   ): Promise<unknown> {
-    const result = await scope
-      .runFlowForOutput('tools:call-tool', {
+    const run = () =>
+      scope.runFlowForOutput('tools:call-tool', {
         request: {
           method: 'tools/call',
           params: { name: tool.fullName, arguments: args },
@@ -982,11 +1023,13 @@ export class AgentInstance<
           _skipUI: true, // Skip UI rendering - agent returns structured data
           ...this.modelCallerCtx(scope),
         },
-      })
-      .catch((error: unknown) => {
+      });
+    const result = await runCallInInputScope(this.requestContext(), tool.fullName, args, run, true).catch(
+      (error: unknown) => {
         // A tool that called `this.fail(error)` fails the flow with that error, which the model reads
         throw failureOf(error);
-      });
+      },
+    );
 
     // Extract the actual result from MCP CallToolResult format
     return this.extractToolResult(result);
@@ -1050,6 +1093,24 @@ export class AgentInstance<
   }
 
   /**
+   * The arguments a tool this agent runs directly (`execution.useToolFlow: false`) gets, as `checkEntryAuthorities` and
+   * `validateInput` of tools:call-tool settle them: parsed once with its `inputSchema`, its `authorities` decided on that
+   * parse. Arguments that do not parse are refused with `InvalidInputError`, once the authorities allow the caller.
+   */
+  private async authorizedToolInput(
+    tool: ToolEntry,
+    authInfo: AgentCallExtra['authInfo'] | undefined,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const call = { name: tool.metadata.name, arguments: args };
+    const parsed = await settledParse(() => tool.parseInput(call));
+    await this.assertToolAuthorized(tool, authInfo, argumentsOf(call, parsed));
+    if ('value' in parsed) return (parsed.value ?? {}) as Record<string, unknown>;
+    const { error } = parsed;
+    throw error instanceof z.ZodError ? new InvalidInputError('Invalid tool input', error.issues) : error;
+  }
+
+  /**
    * The `checkEntryAuthorities` stage of tools:call-tool, for a tool this agent runs directly
    * (`execution.useToolFlow: false`): the caller the agent runs for must satisfy the tool's `authorities`.
    */
@@ -1067,7 +1128,7 @@ export class AgentInstance<
     const ctxBuilder = this.scope.authoritiesContextBuilder;
     // Unreachable once the server has started (it refuses to start this way); fail closed regardless.
     if (!engine || !ctxBuilder) {
-      throw new AuthorityDeniedError({ entryType: 'Tool', entryName, deniedBy: 'authorities are not configured' });
+      throw new AuthorityDeniedError({ entryType: 'Tool', entryName, deniedBy: AUTHORITIES_NOT_CONFIGURED });
     }
 
     const result = await engine.evaluate(

@@ -131,7 +131,8 @@ export function sendFallbackNotification(deps: FallbackHandlerDeps, error: Elici
  * For streamable-http with notification support:
  * 1. Send notification with fallback instructions BEFORE waiting
  * 2. Subscribe to pub/sub channel for the result
- * 3. Wait for result with timeout
+ * 3. Wait for result with timeout; a question answered in time is waited on for as long again, while the tool runs or
+ *    asks its next question
  * 4. Return the actual tool result (not fallback instructions)
  *
  * @param deps - Dependencies including scope, sessionId, and logger
@@ -169,25 +170,31 @@ export async function handleWaitingFallback(
     };
 
     // Set up timeout
-    const timeoutHandle = setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        safeUnsubscribe();
-        logger.warn('handleWaitingFallback: timeout waiting for result', {
-          elicitId: error.elicitId,
-          ttl,
-        });
-        // Return an error result instead of throwing
-        resolve(
-          createErrorResult(
-            `Elicitation request timed out after ${Math.round(ttl / 1000)} seconds. The user did not respond in time.`,
-          ),
-        );
+    const store = scope.elicitationStore;
+    const onTimeout = async (): Promise<void> => {
+      // The answer is kept until the run it started has ended
+      const answer = await store?.getResolvedResult(error.elicitId, sessionId).catch(() => null);
+      if (resolved) return;
+      if (answer) {
+        timeoutHandle = setTimeout(onTimeout, ttl);
+        return;
       }
-    }, ttl);
+      resolved = true;
+      safeUnsubscribe();
+      logger.warn('handleWaitingFallback: timeout waiting for result', {
+        elicitId: error.elicitId,
+        ttl,
+      });
+      // Return an error result instead of throwing
+      resolve(
+        createErrorResult(
+          `Elicitation request timed out after ${Math.round(ttl / 1000)} seconds. The user did not respond in time.`,
+        ),
+      );
+    };
+    let timeoutHandle = setTimeout(onTimeout, ttl);
 
     // Subscribe to fallback results
-    const store = scope.elicitationStore;
     if (!store) {
       resolved = true;
       clearTimeout(timeoutHandle);
@@ -208,12 +215,8 @@ export async function handleWaitingFallback(
               success: result.success,
             });
 
-            if (result.success && result.result !== undefined) {
-              resolve(result.result);
-            } else {
-              // Return error result
-              resolve(createErrorResult(result.error || 'Elicitation fallback execution failed'));
-            }
+            // A tool that failed has its error result
+            resolve(result.result ?? createErrorResult(result.error || 'Elicitation fallback execution failed'));
           }
         },
         sessionId,

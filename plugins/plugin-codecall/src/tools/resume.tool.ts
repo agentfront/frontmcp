@@ -28,17 +28,16 @@ import {
   outputSchema: resumeToolOutputSchema,
 })
 export default class ResumeTool extends CodeCallScriptTool {
-  private resumeRequest = '';
-
-  protected requestKey(): string {
-    return this.resumeRequest;
+  async execute(input: ResumeToolInput): Promise<CodeCallExecuteResult> {
+    const { runId, arguments: sentArguments } = input;
+    const requestKey = requestKeyOf('codecall.resume', { runId, arguments: sentArguments });
+    return this.servedAs(requestKey, () => this.resume(input));
   }
 
-  async execute({ runId, arguments: sentArguments }: ResumeToolInput): Promise<CodeCallExecuteResult> {
-    this.resumeRequest = requestKeyOf('codecall.resume', { runId, arguments: sentArguments });
+  private async resume({ runId, arguments: sentArguments }: ResumeToolInput): Promise<CodeCallExecuteResult> {
     const runs = this.tryGet(CodeCallRunStoreToken);
     if (!runs?.keepsResultsOf(this)) throw runNotFoundError(runId);
-    const carried = this.carriedContinuation();
+    const { carried } = this.call;
     const run = await readPausedRun(runs, runId, this);
     if (carried && (carried.runId !== runId || carried.pauseId !== run.pause.id)) throw runAlreadyContinuedError(runId);
     // A client's retry repeats the request that stopped the run: its arguments were applied then, to the call they named,

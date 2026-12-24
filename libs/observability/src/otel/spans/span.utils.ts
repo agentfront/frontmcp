@@ -12,6 +12,8 @@ import {
   type Tracer,
 } from '@opentelemetry/api';
 
+import { redactSecrets } from '@frontmcp/utils';
+
 /**
  * Options for starting a span.
  */
@@ -60,15 +62,17 @@ export function endSpanOk(span: Span): void {
 }
 
 /**
- * End a span with error status.
+ * End a span with error status. Texts listed in `redacted` are left out of the message and the stack.
  */
-export function endSpanError(span: Span, error: Error | string): void {
-  const message = typeof error === 'string' ? error : error.message;
+export function endSpanError(span: Span, error: Error | string, redacted: readonly string[] = []): void {
+  const message = redactSecrets(typeof error === 'string' ? error : error.message, redacted) as string;
 
   span.setStatus({ code: SpanStatusCode.ERROR, message });
 
   if (error instanceof Error) {
-    span.recordException(error);
+    const { name, code } = error as NodeJS.ErrnoException;
+    const stack = redactSecrets(error.stack, redacted) as string | undefined;
+    span.recordException({ name, code, message, stack });
   }
 
   span.end();

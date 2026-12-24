@@ -1,7 +1,7 @@
 import type { ServerRequest, ServerResponse } from '../../../common';
 import { ServerRequestTokens } from '../../../common/tokens/server.tokens';
 import { SessionEndUnconfirmedError, SessionOwnerUnreachableError } from '../../../errors/transport.errors';
-import { verifyChannelMessage } from '../../channel-signature';
+import { SignedChannelReader } from '../../channel-signature';
 import type { SessionRelay } from '../../relay/session-relay';
 import type { TransportBus, TransportKey } from '../../transport.types';
 import { RedisTransportBus, type BusRedisClient } from '../redis-transport-bus';
@@ -266,7 +266,8 @@ describe('RedisTransportBus', () => {
 
       await bus.destroyRemote(createKey());
 
-      expect(verifyChannelMessage(signingKey, redis.publish.mock.calls[0][1] as string)).toEqual(
+      const [channel, published] = redis.publish.mock.calls[0];
+      expect(new SignedChannelReader(channel).accept(signingKey, published as string)).toEqual(
         expect.objectContaining({ kind: 'destroy-session', sessionId: 'session-001', sourceNodeId: 'node-1' }),
       );
     });

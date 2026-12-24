@@ -383,7 +383,7 @@ const server = new McpServer({
         host: 'localhost',
         port: 6379,
         password: 'optional',
-        keyPrefix: 'mcp:session:', // Default prefix
+        keyPrefix: 'billing-mcp:', // Default: `mcp:` and a hash of the server's `info.name`
       },
       defaultTtlMs: 3600000, // 1 hour default TTL
     },

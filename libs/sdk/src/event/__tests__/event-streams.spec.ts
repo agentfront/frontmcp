@@ -1,4 +1,4 @@
-import { createMemoryStorage, type NamespacedStorage } from '@frontmcp/utils';
+import { createMemoryStorage, createRequestStore, type NamespacedStorage } from '@frontmcp/utils';
 
 import { EventBuffer } from '../poll/event-buffer';
 import { type EventStream } from '../stream/event-stream';
@@ -138,6 +138,27 @@ describe('EventStreams', () => {
         subscriptionId: 'sub_1',
       });
       expect(listening.buffer.read('order.created', cursor).events).toHaveLength(1);
+      await publishing.streams.stop();
+      await listening.streams.stop();
+    });
+
+    it('delivers what another process published outside every request', async () => {
+      const request = createRequestStore<string>();
+      const offeredIn: Array<string | undefined> = [];
+      const storage = await sharedStorage();
+      const publishing = hub(storage);
+      const listening = hub(storage);
+      await publishing.streams.start();
+      await listening.streams.start();
+      const stream = fakeStream('order.created');
+      stream.offer.mockImplementation(async () => void offeredIn.push(request.getStore()));
+      listening.streams.add(stream);
+
+      const buffered = publishing.buffer.append(occurrence('order.created', 'evt_1'));
+      await request.run('publish', () => publishing.streams.publish(buffered));
+      await relayed();
+
+      expect(offeredIn).toEqual([undefined]);
       await publishing.streams.stop();
       await listening.streams.stop();
     });

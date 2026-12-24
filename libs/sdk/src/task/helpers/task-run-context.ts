@@ -10,3 +10,16 @@ export function markTaskRunContext(ctx: object): void {
 export function isTaskRunContext(ctx: unknown): boolean {
   return typeof ctx === 'object' && ctx !== null && taskRunContexts.has(ctx);
 }
+
+/** The task-run contexts whose call the server that started this worker counted against its limits. */
+const admittedTaskRuns = new WeakSet<object>();
+
+/** Record `ctx` as the context of a run that already has its place in the server's limits. */
+export function markAdmittedTaskRun(ctx: object): void {
+  admittedTaskRuns.add(ctx);
+}
+
+/** Whether the run with `ctx` already has its place in the server's limits. */
+export function isAdmittedTaskRun(ctx: unknown): boolean {
+  return typeof ctx === 'object' && ctx !== null && admittedTaskRuns.has(ctx);
+}

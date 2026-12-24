@@ -25,7 +25,7 @@ import {
 import type { DirectMcpServer } from '../../direct/direct.types';
 import { ExternalEntryLoadError, ExternalEntryNotFoundError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { mergePackageLoaders, registryAuthOf } from '../esm-entries';
+import { createPackageModuleLoader, mergePackageLoaders, registryAuthOf } from '../esm-entries';
 import { type FrontMcpPackageManifest } from '../esm-manifest';
 import { EsmModuleLoader, type EsmLoadResult } from '../esm-module-loader';
 import { type ParsedPackageSpecifier } from '../package-specifier';
@@ -138,6 +138,33 @@ describe('per-entry .esm() loading', () => {
     expect(read.contents[0]).toEqual(expect.objectContaining({ text: 'ok' }));
     const prompt = await srv.getPrompt('greet', { name: 'Ada' });
     expect(prompt.messages[0]?.content).toEqual({ type: 'text', text: 'Hello, Ada' });
+  });
+
+  it('loads the named entry of a package whose other exports have metadata the decorators refuse', async () => {
+    const unread = { name: 'unread', visibility: 'sometimes', annotations: 4, arguments: 4 };
+    load.mockResolvedValue({
+      manifest: {
+        ...acmeTools,
+        tools: [{ ...unread, execute: jest.fn() }, ...(acmeTools.tools ?? [])],
+        resources: [{ ...unread, uri: 'acme://unread', read: jest.fn() }, ...(acmeTools.resources ?? [])],
+        prompts: [{ ...unread, execute: jest.fn() }, ...(acmeTools.prompts ?? [])],
+      },
+      resolvedVersion: '1.0.0',
+      source: 'cache',
+      loadedAt: 0,
+      rawModule: {},
+    });
+    const srv = await start({
+      tools: [Tool.esm(PACKAGE, 'reverse')],
+      resources: [Resource.esm(PACKAGE, 'status')],
+      prompts: [Prompt.esm(PACKAGE, 'greet')],
+    });
+
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['reverse']);
+    expect((await srv.listResources()).resources.map((resource) => resource.uri)).toEqual(['acme://status']);
+    expect((await srv.listPrompts()).prompts.map((prompt) => prompt.name)).toEqual(['greet']);
+    await srv.dispose();
+    await expect(start({ tools: [Tool.esm(PACKAGE, 'unread')] })).rejects.toThrow('visibility');
   });
 
   it('registers every tool of the package for a package specifier string', async () => {
@@ -358,5 +385,32 @@ describe('mergePackageLoaders()', () => {
     expect(mergePackageLoaders(server, undefined)).toBe(server);
     expect(mergePackageLoaders(undefined, server)).toBe(server);
     expect(mergePackageLoaders(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('the addresses of a package loader', () => {
+  const environment = process.env['NODE_ENV'];
+  afterEach(() => {
+    process.env['NODE_ENV'] = environment;
+  });
+
+  it('are https in production, or http on a loopback address', () => {
+    process.env['NODE_ENV'] = 'production';
+
+    expect(() => createPackageModuleLoader({ loader: { url: 'http://npm.corp.example/npm' } })).toThrow(
+      'loader.url is http://npm.corp.example: a package is loaded over https in production',
+    );
+    expect(() =>
+      createPackageModuleLoader({ loader: { url: 'https://esm.corp.example', registryUrl: 'http://10.0.0.7:4873' } }),
+    ).toThrow('loader.registryUrl is http://10.0.0.7:4873');
+    for (const url of [undefined, 'https://npm.corp.example', 'http://localhost:4873', 'http://[::1]:4873']) {
+      expect(() => createPackageModuleLoader({ loader: { url } })).not.toThrow();
+    }
+  });
+
+  it('may be http outside production', () => {
+    process.env['NODE_ENV'] = 'development';
+
+    expect(() => createPackageModuleLoader({ loader: { url: 'http://npm.corp.example' } })).not.toThrow();
   });
 });

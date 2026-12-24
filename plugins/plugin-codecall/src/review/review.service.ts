@@ -34,7 +34,10 @@ function policyVersionOf(options: CodeCallReviewOptions): string {
   );
 }
 
-/** The server's `review` options, and the reviewers they configure, made again when the tools change. */
+/** For how many lists of tools the reviewers are kept: callers are offered different ones. */
+const MAX_KEPT_REVIEWERS = 32;
+
+/** The server's `review` options, and the reviewers they configure, made once for each list of tools. */
 @Provider({
   name: 'codecall:review',
   description: "Reviews CodeCall scripts and calls with the server's rules and reviewers",
@@ -42,7 +45,7 @@ function policyVersionOf(options: CodeCallReviewOptions): string {
 })
 export default class CodeCallReviewService {
   readonly policyVersion: string;
-  private cached?: { signature: string; reviewers: Promise<readonly CodeCallPreReviewer[]> };
+  private readonly kept = new Map<string, Promise<readonly CodeCallPreReviewer[]>>();
 
   constructor(
     readonly options: CodeCallReviewOptions,
@@ -59,10 +62,12 @@ export default class CodeCallReviewService {
   /** The provider and function reviewers for the tools a script may call, which they read as untrusted data. */
   reviewersFor(tools: readonly ReviewerTool[]): Promise<readonly CodeCallPreReviewer[]> {
     const signature = sha256Hex(canonicalJson(tools));
-    if (this.cached?.signature !== signature) {
-      this.cached = { signature, reviewers: this.createReviewers(tools) };
-    }
-    return this.cached.reviewers;
+    const reviewers = this.kept.get(signature) ?? this.createReviewers(tools);
+    // Last used, last dropped
+    this.kept.delete(signature);
+    this.kept.set(signature, reviewers);
+    if (this.kept.size > MAX_KEPT_REVIEWERS) this.kept.delete(this.kept.keys().next().value as string);
+    return reviewers;
   }
 
   private async createReviewers(tools: readonly ReviewerTool[]): Promise<readonly CodeCallPreReviewer[]> {

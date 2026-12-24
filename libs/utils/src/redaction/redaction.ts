@@ -4,23 +4,16 @@
  * Replaces the values of sensitive fields with '[REDACTED]'.
  */
 
-const REDACTED = '[REDACTED]';
-/** What stands in for an object or list below the depth limit, whose fields were not checked. */
-const TRUNCATED = '[TRUNCATED]';
+import { jsonFormOf, REDACTED, redactParts, type PartsRedaction } from './redact-parts';
 
 /** The fields a redaction hides: field names, matched case-insensitively, or a test on each key. */
 export type RedactedFields = readonly string[] | ((key: string) => boolean);
 
-interface WalkOptions {
-  isSensitive: (key: string) => boolean;
-  maxDepth: number;
-  jsonText: boolean;
-}
-
 /**
- * Redact sensitive fields from an object.
+ * Redact sensitive fields from an object, also those of the class instances in it.
  *
- * Performs a shallow clone with redacted values — does not mutate the input.
+ * Returns a copy and does not mutate the input. A class instance with a sensitive field becomes a plain object, as in
+ * JSON, and an Error keeps its name and message in it; another one is kept as it is.
  *
  * @param obj - Object to redact fields from
  * @param fields - Field names to redact (case-insensitive), or a test on each key
@@ -33,7 +26,20 @@ export function redactFields(
   maxDepth = 5,
 ): Record<string, unknown> {
   if (typeof fields !== 'function' && fields.length === 0) return obj;
-  return redactRecord(obj, 0, { isSensitive: sensitiveKeyTest(fields), maxDepth, jsonText: false });
+  const hides = sensitiveKeyTest(fields);
+  // An object whose `toJSON()` gives no object is redacted by its members, so the result is a record
+  const formOf = (value: object) => {
+    const form = loggedFormOf(value);
+    return value === obj && (typeof form !== 'object' || form === null) ? value : form;
+  };
+  return redactParts(obj, { hides, maxDepth, copies: true, formOf }) as Record<string, unknown>;
+}
+
+/** The JSON form of an object, with the name and message of an Error, which JSON leaves out. */
+function loggedFormOf(value: object): unknown {
+  const form = jsonFormOf(value);
+  if (form !== value || !(value instanceof Error) || Object.keys(value).length === 0) return form;
+  return Object.assign({ name: value.name, message: value.message }, value);
 }
 
 /**
@@ -42,32 +48,18 @@ export function redactFields(
  * sensitive name (`?access_token=…`, `apiKey: "…"`, `TOKEN=…`).
  */
 export function redactJson(value: unknown, fields: RedactedFields): unknown {
-  return redactValue(value, 0, { isSensitive: sensitiveKeyTest(fields), maxDepth: Infinity, jsonText: true });
+  const hides = sensitiveKeyTest(fields);
+  const redaction: PartsRedaction = {
+    leaf: (part) => (typeof part === 'string' ? redactJsonText(part, hides, redaction) : part),
+    hides,
+  };
+  return redactParts(value, redaction);
 }
 
 function sensitiveKeyTest(fields: RedactedFields): (key: string) => boolean {
   if (typeof fields === 'function') return fields;
   const names = new Set(fields.map((field) => field.toLowerCase()));
   return (key) => names.has(key.toLowerCase());
-}
-
-function redactValue(value: unknown, depth: number, options: WalkOptions): unknown {
-  if (typeof value === 'string') return options.jsonText ? redactJsonText(value, depth, options) : value;
-  const isList = Array.isArray(value);
-  if ((isList || isPlainObject(value)) && depth >= options.maxDepth) return TRUNCATED;
-  if (isList) return value.map((item) => redactValue(item, depth + 1, options));
-  if (isPlainObject(value)) return redactRecord(value, depth, options);
-  return value;
-}
-
-function redactRecord(obj: Record<string, unknown>, depth: number, options: WalkOptions): Record<string, unknown> {
-  const result: Record<string, unknown> = {};
-
-  for (const [key, value] of Object.entries(obj)) {
-    result[key] = options.isSensitive(key) ? REDACTED : redactValue(value, depth + 1, options);
-  }
-
-  return result;
 }
 
 /** A credential after `Bearer` or `Basic`: 8 or more token characters with a digit or a symbol, or 20 or more letters. */
@@ -104,21 +96,15 @@ function redactCredentialText(text: string, isSensitive: (key: string) => boolea
   return redactNamedValues(withoutCredentials, isSensitive);
 }
 
-function redactJsonText(text: string, depth: number, options: WalkOptions): string {
+function redactJsonText(text: string, isSensitive: (key: string) => boolean, redaction: PartsRedaction): string {
   const start = text.trimStart()[0];
-  if (start !== '{' && start !== '[') return redactCredentialText(text, options.isSensitive);
+  if (start !== '{' && start !== '[') return redactCredentialText(text, isSensitive);
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return redactCredentialText(text, options.isSensitive);
+    return redactCredentialText(text, isSensitive);
   }
-  const redacted = JSON.stringify(redactValue(parsed, depth, options));
-  return redacted === JSON.stringify(parsed) ? text : redacted;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  const redacted = redactParts(parsed, redaction);
+  return redacted === parsed ? text : JSON.stringify(redacted);
 }

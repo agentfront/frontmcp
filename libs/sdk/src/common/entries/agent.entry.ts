@@ -19,7 +19,7 @@ import type { AgentMetadata, ToolInputType, ToolOutputType } from '../metadata';
 import type { AgentRecord } from '../records';
 import { BaseEntry, type EntryOwnerRef } from './base.entry';
 // Import SafeTransformResult from tool.entry to avoid duplication
-import { type SafeTransformResult } from './tool.entry';
+import { type SafeTransformResult, type ToolEntry } from './tool.entry';
 
 /** JSON Schema type from Zod v4 */
 type JsonSchema = JSONSchema.JSONSchema;
@@ -47,6 +47,11 @@ export type AgentCallExtra = RequestHandlerExtra<Request, Notification> & {
    * @internal
    */
   contextProviders?: ProviderRegistryInterface;
+  /**
+   * The tools the agent's model does without in this run, as {@link AgentEntry.toolsClosedTo} tells them.
+   * @internal
+   */
+  closedTools?: ReadonlySet<ToolEntry>;
 };
 
 /**
@@ -98,6 +103,14 @@ export abstract class AgentEntry<
    * Used by flows to build context-aware providers for CONTEXT-scoped dependencies.
    */
   abstract get providers(): ProviderRegistry;
+
+  /**
+   * The tools of the agent's model that a run for `authInfo` cannot use: they are switched off, their `authorities`
+   * refuse the caller whatever the arguments are, or `publicAccess` does not list them for an anonymous caller.
+   */
+  async toolsClosedTo(_authInfo: AuthInfo | undefined): Promise<ReadonlySet<ToolEntry>> {
+    return new Set();
+  }
 
   /**
    * Input schema for the agent (Zod shape or object).

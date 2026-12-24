@@ -16,6 +16,7 @@ import {
   type SkillContent,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
+import { createRequestStore } from '@frontmcp/utils';
 
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';
 import { BundleSyncService } from '../sync/bundle-sync.service';
@@ -31,7 +32,7 @@ const fakeLogger = {
 
 // Typed handle to the jest mocks for assertions (`fakeLogger` is cast to `never`
 // so it can stand in for `FrontMcpLogger` at the constructor call sites).
-const loggerMocks = fakeLogger as unknown as { error: jest.Mock; warn: jest.Mock };
+const loggerMocks = fakeLogger as unknown as { error: jest.Mock; info: jest.Mock; warn: jest.Mock };
 
 class FakeRegistry implements Partial<SkillRegistryInterface> {
   public registered: SkillContent[] = [];
@@ -178,6 +179,43 @@ describe('BundleSyncService', () => {
     expect(store.current()?.generatedAt).toBe('2026-05-05T00:00:00Z');
   });
 
+  it('replaces a bundle of more than 32 MiB', async () => {
+    const registry = new FakeRegistry();
+    const sync = new BundleSyncService(
+      registry as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      fakeLogger,
+    );
+    const instructions = 'i'.repeat(256 * 1024);
+    const [skill] = buildBundle().skills;
+    const skills = Array.from({ length: 130 }, (_, index) => ({ ...skill, id: `invoices-${index}`, instructions }));
+
+    await sync.apply(buildBundle({ skills }));
+    const outcome = await sync.apply(buildBundle({ skills: skills.slice(1), version: '2' }));
+
+    expect(outcome).toMatchObject({ applied: true, bundleVersion: '2' });
+    expect(registry.unregistered).toContain('invoices-0');
+  });
+
+  it('says in the log where a service moved to when the bundle keeps its version', async () => {
+    const sync = new BundleSyncService(
+      new FakeRegistry() as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      fakeLogger,
+    );
+    await sync.apply(buildBundle());
+    const [service] = buildBundle().services;
+
+    const moved = await sync.apply(buildBundle({ services: [{ ...service, baseUrl: 'https://api2.example.com' }] }));
+
+    expect(moved).toMatchObject({ applied: true, diff: { isNoOp: false } });
+    expect(loggerMocks.info).toHaveBeenLastCalledWith(expect.stringContaining('-> https://api2.example.com/)'));
+  });
+
   describe('ensureReady (worker-safe lazy boot)', () => {
     // Guards the stateless-worker fix: the catalog must load when a meta-tool
     // awaits ensureReady() — driving the source start + first apply inline,
@@ -248,6 +286,82 @@ describe('BundleSyncService', () => {
 
       await sync.ensureReady();
       expect(reg.registered).toHaveLength(1);
+    });
+
+    it('starts the source, and applies what it gives then and later, outside the request that needs it first', async () => {
+      const request = createRequestStore<string>();
+      const ranIn: Array<[string, string | undefined]> = [];
+      const note = (step: string) => void ranIn.push([step, request.getStore()]);
+      const reg = new FakeRegistry();
+      const register = reg.registerSkillContent.bind(reg);
+      jest.spyOn(reg, 'registerSkillContent').mockImplementation((content, opts) => {
+        note('register');
+        return register(content, opts);
+      });
+      const { source } = makeSource(buildBundle());
+      const start = source.start;
+      const polled = new Promise<void>((resolve) => {
+        source.start = async () => {
+          note('start');
+          await start();
+          setTimeout(() => resolve(note('poll')), 1);
+        };
+      });
+      reg.failNext = true;
+      const sync = makeSync(reg);
+      sync.attachSource(source);
+
+      // The first apply fails, so the next caller has it applied again
+      await request.run('ada', () => sync.ensureReady());
+      await request.run('bob', () => sync.ensureReady());
+      await polled;
+
+      expect(sync.loadState().status).toBe('loaded');
+      expect(ranIn).toHaveLength(4);
+      expect(new Map(ranIn)).toEqual(
+        new Map([
+          ['start', undefined],
+          ['register', undefined],
+          ['poll', undefined],
+        ]),
+      );
+      expect(ranIn.every(([, name]) => name === undefined)).toBe(true);
+    });
+
+    it('refreshes the source, and applies its bundle and a pushed one, outside the request that asks for it', async () => {
+      const request = createRequestStore<string>();
+      const ranIn: Array<[string, string | undefined]> = [];
+      const reg = new FakeRegistry();
+      const register = reg.registerSkillContent.bind(reg);
+      jest.spyOn(reg, 'registerSkillContent').mockImplementation((content, opts) => {
+        ranIn.push([`register ${content.bundleVersion}`, request.getStore()]);
+        return register(content, opts);
+      });
+      const { source } = makeSource(buildBundle({ version: '1' }));
+      const later = makeSource(buildBundle({ version: '2' })).source;
+      const sync = makeSync(reg);
+      sync.attachSource({
+        ...source,
+        onChange: (listener) => {
+          later.onChange(listener);
+          return source.onChange(listener);
+        },
+        refresh: () => {
+          ranIn.push(['refresh', request.getStore()]);
+          return later.start();
+        },
+      });
+      await sync.ensureReady();
+      ranIn.length = 0;
+
+      await request.run('scheduler', () => sync.refresh());
+      await request.run('pusher', () => sync.applyPushed(buildBundle({ version: '3' })));
+
+      expect(ranIn).toEqual([
+        ['refresh', undefined],
+        ['register 2', undefined],
+        ['register 3', undefined],
+      ]);
     });
 
     it('is a no-op when no source is attached', async () => {

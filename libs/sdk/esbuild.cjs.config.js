@@ -60,7 +60,6 @@ const COLD_CHUNKS = {
     'transport/adapters/sse-transport.ts',
     'transport/adapters/base-sse-transport.ts',
     'transport/ipc-server.transport.ts',
-    'transport/persistent-session-owner.ts',
     'workflow/trigger/',
     'auth/stdio-identity.ts',
   ),

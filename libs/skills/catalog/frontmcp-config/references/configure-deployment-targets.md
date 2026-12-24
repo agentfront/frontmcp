@@ -204,12 +204,12 @@ A self-contained bundle (an SEA binary, or the `mcpb` server) has nothing beside
 
 ### HA Configuration (distributed target only)
 
-| Field                   | Type   | Default   | Description                  |
-| ----------------------- | ------ | --------- | ---------------------------- |
-| `heartbeatIntervalMs`   | number | 10000     | Heartbeat write interval     |
-| `heartbeatTtlMs`        | number | 30000     | Heartbeat TTL                |
-| `takeoverGracePeriodMs` | number | 5000      | Grace period before takeover |
-| `redisKeyPrefix`        | string | `mcp:ha:` | Redis key prefix             |
+| Field                   | Type   | Default     | Description                                                                   |
+| ----------------------- | ------ | ----------- | ----------------------------------------------------------------------------- |
+| `heartbeatIntervalMs`   | number | 10000       | Heartbeat write interval                                                      |
+| `heartbeatTtlMs`        | number | 30000       | Heartbeat TTL                                                                 |
+| `takeoverGracePeriodMs` | number | 5000        | Grace period before takeover                                                  |
+| `redisKeyPrefix`        | string | `<keys>ha:` | Redis key prefix; `<keys>` as for the server's sessions, see `distributed-ha` |
 
 The build writes these to `FRONTMCP_HA_HEARTBEAT_INTERVAL_MS`, `FRONTMCP_HA_HEARTBEAT_TTL_MS`, `FRONTMCP_HA_TAKEOVER_GRACE_MS` and `FRONTMCP_HA_KEY_PREFIX` in the generated setup file (only where the platform has not set them), which every pod reads at startup.
 

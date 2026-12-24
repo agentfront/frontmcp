@@ -2,7 +2,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Tool, ToolContext } from '../../common';
 import { type JobEntry } from '../../common/entries/job.entry';
-import { JobPermissionGuard } from '../job-permission.guard';
+import { mayUseEntry } from '../job-run-access';
 
 @Tool({
   name: 'list_jobs',
@@ -60,11 +60,12 @@ export default class ListJobsTool extends ToolContext {
   }
 
   /**
-   * A job is listable when the caller passes its `list` rules and may submit
-   * a run of it (`create` and `execute`). Checking those too keeps the listing
-   * honest: showing a job the caller can never run is the disclosure this closes.
+   * A job is listable when the caller may use it: it passes the job's `list` rules and may submit a run of it, and a job
+   * registered at runtime is its own (see `mayUseEntry`). A job the caller could never run is not shown to it.
    */
   private maySee(job: JobEntry): Promise<boolean> {
-    return JobPermissionGuard.maySee(job.metadata.permissions, this.authInfo, this.scope.authoritiesContextBuilder);
+    const { authInfo } = this;
+    const { authoritiesContextBuilder } = this.scope;
+    return mayUseEntry(this.scope, job, ['list', 'create', 'execute'], { authInfo, authoritiesContextBuilder });
   }
 }

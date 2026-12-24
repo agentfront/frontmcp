@@ -12,7 +12,7 @@
  * routing, Host validation — which are not flow stages, and it supplies the
  * platform's peer address, which the flows' `checkIpFilter` stage decides on.
  */
-import { runRequestExclusive, setWorkerBindings } from '@frontmcp/utils';
+import { getAsyncContextMode, runRequestExclusive, setWorkerBindings, startSharedWork } from '@frontmcp/utils';
 
 import { type HttpMethod, type ServerRequest } from '../common/interfaces/server.interface';
 import { type HttpOutput } from '../common/schemas/http-output.schema';
@@ -20,6 +20,7 @@ import { ServerRequestTokens } from '../common/tokens/server.tokens';
 import { type CorsOptions } from '../common/types/options/http/interfaces';
 import { type MetricsOptionsInterface } from '../common/types/options/metrics';
 import { normalizeEntryPrefix, normalizeScopeBase, resolveEntryPath } from '../common/utils/path.utils';
+import { leaveRequest } from '../context/frontmcp-context-storage';
 import { PayloadTooLargeError } from '../errors';
 import { findStartupMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
 import { machineIdHeader } from '../ha/ha-headers';
@@ -73,20 +74,32 @@ function isCloudflareWorkersRuntime(request: Request): boolean {
 }
 
 /**
+ * Whether `wrangler dev` runs this Worker. Nothing in a request tells it from a deployed one; the bundle does, into
+ * which wrangler writes the NODE_ENV of its shell, else `development` to run it locally and `production` to deploy it.
+ * `[vars]` hold for both, so this reads the literal a bundler replaces and not `getNodeEnv()`, which prefers `[vars]`.
+ */
+function isLocalWorker(): boolean {
+  return process.env['NODE_ENV'] === 'development';
+}
+
+/**
  * Peer addresses of requests that were re-buffered by the body limit. A rebuilt `Request` has no
  * connection context (Bun's `requestIP` looks the peer up from the original), so the address is
  * resolved before the swap and carried here.
  */
 const carriedPeerAddresses = new WeakMap<Request, string | undefined>();
 
+/** The request the runtime handed over for one the body limit re-buffered: its signal tells when the client closes it. */
+const sentRequests = new WeakMap<Request, Request>();
+
 /** The platform's peer address, the web-fetch analog of `req.socket.remoteAddress` (GHSA-p3qf-fcwm-35x4). */
 function resolvePeerAddress(request: Request, ctx: FetchHandlerCtx | undefined): string | undefined {
   if (carriedPeerAddresses.has(request)) return carriedPeerAddresses.get(request);
   if (typeof ctx?.requestIP === 'function') return ctx.requestIP(request)?.address;
   if (typeof ctx?.remoteAddr?.hostname === 'string') return ctx.remoteAddr.hostname;
-  // Cloudflare's edge overwrites this header on every request into a Worker; elsewhere a caller wrote it.
-  if (isCloudflareWorkersRuntime(request)) return request.headers.get('cf-connecting-ip') ?? undefined;
-  return undefined;
+  if (!isCloudflareWorkersRuntime(request)) return undefined;
+  // Cloudflare's edge overwrites this header on every request into a deployed Worker; elsewhere a caller wrote it.
+  return isLocalWorker() ? '127.0.0.1' : (request.headers.get('cf-connecting-ip') ?? undefined);
 }
 
 /** The URL of a `Host` header's name and port, or undefined when it names none. */
@@ -104,14 +117,16 @@ export type WebFetchHandler = (request: Request, ctx?: FetchHandlerCtx, env?: un
 /**
  * Routes an MCP request to a stateful session host (a Cloudflare Durable Object)
  * instead of handling it statelessly. Receives the per-request `env` (for the DO
- * binding). Returns a `Response` when it routed the request, or `undefined` to
- * fall through to stateless handling (e.g. the binding isn't present).
+ * binding). Returns a `Response` when it routed the request, a transport for
+ * the `http:request` flow to hand the request to once it admitted the caller
+ * (see `openHostedSession`), or `undefined` to fall through to stateless
+ * handling (e.g. the binding isn't present).
  */
 export type WebFetchSessionRouter = (
   request: Request,
   env: unknown,
   ctx?: FetchHandlerCtx,
-) => Promise<Response | undefined>;
+) => Promise<Response | WebStandardMcpPair | undefined>;
 
 /**
  * CORS for the web-fetch adapter — the transport-level analog of the Express
@@ -203,7 +218,8 @@ function metricsResponse(result: MetricsHttpResult): Response {
 }
 
 /**
- * Build a Web-standard fetch handler for a Scope.
+ * Build a Web-standard fetch handler for a Scope. A request handed to it inside another request, by a tool for
+ * example, is a request of its own, with what it was sent with; the other one goes on unchanged.
  *
  * @example
  * ```ts
@@ -262,9 +278,9 @@ function buildWebFetchHandler(
   //
   // A worker is reached under hostnames this process cannot enumerate, so a
   // configured `allowedHosts` / `allowedOrigins` is what applies there. A request
-  // whose peer the platform reports as loopback (Deno, Bun, `wrangler dev`) is a
-  // local server, which answers its loopback names only, as the Express host does
-  // for a loopback bind.
+  // whose peer the platform reports as loopback (Deno, Bun), and any request into
+  // a Worker that `wrangler dev` runs, is a local server's, which answers its
+  // loopback names only, as the Express host does for a loopback bind.
   const rebinding = httpConfig?.security?.dnsRebindingProtection;
   const rebindingOff = rebinding?.enabled === false;
   const configuredHostValidation =
@@ -480,25 +496,27 @@ function buildWebFetchHandler(
     // output. We render whatever normalized output the flow emits (a 401 from
     // the auth stage, the MCP response, etc.) to a Web `Response`.
     // Stateful sessions: offer the request to the Durable Object session router
-    // first. If it routed (returned a Response), use it; otherwise fall through
-    // to stateless handling. A browser opening the MCP URL needs no session of its own.
+    // first. If it routed (returned a Response), use it; otherwise run the flow
+    // here, on the router's transport or statelessly. A browser opening the MCP
+    // URL needs no session of its own.
     const opensLandingPage = isLandingPageRequest(scope, {
       method: request.method,
       path: url.pathname,
       accept: request.headers.get('accept'),
     });
-    if (options.sessionRouter && !opensLandingPage) {
-      const routed = await options.sessionRouter(request, env, ctx);
-      if (routed) return withCors(routed, request);
-    }
+    const routed = opensLandingPage ? undefined : await options.sessionRouter?.(request, env, ctx);
+    if (routed && !('transport' in routed)) return withCors(routed, request);
 
-    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env });
+    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env, persistent: routed });
     // `next`/`handled`/no-output means no MCP handler claimed the request.
     return withCors(rendered ?? Response.json({ error: 'Not Found' }, { status: 404 }), request);
   };
 
-  return async function handle(request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> {
-    return withSecurityHeaders(await handleRequest(request, ctx, env));
+  return function handle(request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> {
+    const answer = async () => withSecurityHeaders(await handleRequest(request, ctx, env));
+    // What runs before the request's flow (the readiness probes, the session router) leaves the sender's request too.
+    // Without native async context, that would touch the request holding the turn, which this one still waits for.
+    return getAsyncContextMode() === 'native' ? leaveRequest(answer) : answer();
   };
 }
 
@@ -614,6 +632,7 @@ async function enforceBodyLimit(
   }
   const rebuilt = new Request(request.url, { method: request.method, headers: request.headers, body: buffered });
   carriedPeerAddresses.set(rebuilt, peerAddress);
+  sentRequests.set(rebuilt, request);
   return rebuilt;
 }
 
@@ -623,23 +642,28 @@ async function enforceBodyLimit(
  * and the Durable Object session host (which passes its `persistent` transport
  * so the GET notification stream + server push work). Returns `undefined` when
  * the flow produced no response (`next`/`handled`) — the caller decides the
- * fallback (typically 404).
+ * fallback (typically 404). `isAdmitted` says that the host which handed the
+ * request on ran this flow for it: it is counted, and its DPoP proof claimed.
  */
 export async function runHttpRequestFlowWeb(
   scope: Scope,
   request: Request,
-  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair } = {},
+  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair; isAdmitted?: boolean } = {},
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
   const serverRequest = await toServerRequest(request, url, opts.ctx, opts.persistent, opts.env);
+  if (opts.isAdmitted) serverRequest[ServerRequestTokens.admitted] = true;
   let output: HttpOutput | undefined;
   try {
-    // One request at a time in a browser build without AsyncContext (a no-op on Node and Workers).
+    // A request of its own, also when a tool or another request sends it; one at a time in a browser build without
+    // AsyncContext.
     output = (await runRequestExclusive(() =>
-      scope.runFlow('http:request', {
-        request: serverRequest,
-        response: {},
-      } as never),
+      leaveRequest(() =>
+        scope.runFlow('http:request', {
+          request: serverRequest,
+          response: {},
+        } as never),
+      ),
     )) as HttpOutput | undefined;
   } catch (error) {
     output = mcpFlowErrorOutput(error, { body: serverRequest.body, logger: scope.logger });
@@ -672,10 +696,12 @@ export async function runMatchingHttpFlowWeb(
   let output: HttpOutput | undefined;
   try {
     output = (await runRequestExclusive(() =>
-      scope.runFlow(flowName, {
-        request: serverRequest,
-        response: {},
-      } as never),
+      leaveRequest(() =>
+        scope.runFlow(flowName, {
+          request: serverRequest,
+          response: {},
+        } as never),
+      ),
     )) as HttpOutput | undefined;
   } catch (error) {
     output = flowErrorToHttpOutput(error);
@@ -788,6 +814,7 @@ async function toServerRequest(
 
   const tokenized = serverRequest as unknown as Record<PropertyKey, unknown>;
   tokenized[ServerRequestTokens.webRequest] = webRequest;
+  tokenized[ServerRequestTokens.sentWebRequest] = sentRequests.get(request) ?? request;
   tokenized[ServerRequestTokens.webCtx] = ctx;
   tokenized[ServerRequestTokens.webEnv] = env;
   if (persistent) tokenized[ServerRequestTokens.webTransport] = persistent;
@@ -820,7 +847,7 @@ const STARTUP_RETRY_MAX_MS = 60_000;
 
 /**
  * A server built on its first request (an edge isolate, a Durable Object), shared by every request
- * that arrives while it builds.
+ * that arrives while it builds, and built outside all of them.
  *
  * A failed build is not retried by every request: the failure is kept, and requests are refused
  * with it, until a retry delay has passed (1 s after the first failure, doubling up to 60 s). The
@@ -856,20 +883,22 @@ export function createDeferredServerBuild<T, A = void>(
       if (inFlight) return inFlight;
       if (failure && now() < failure.retryAt) return Promise.reject(failure.error);
       const failures = failure?.count ?? 0;
-      inFlight = build(arg).then(
-        (value) => {
-          built = { value };
-          failure = undefined;
-          inFlight = undefined;
-          return value;
-        },
-        (error: unknown) => {
-          const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
-          failure = { error, retryAt: now() + delay, count: failures + 1 };
-          inFlight = undefined;
-          options.onFailure?.(error);
-          throw error;
-        },
+      inFlight = startSharedWork(() =>
+        build(arg).then(
+          (value) => {
+            built = { value };
+            failure = undefined;
+            inFlight = undefined;
+            return value;
+          },
+          (error: unknown) => {
+            const delay = Math.min(STARTUP_RETRY_MAX_MS, STARTUP_RETRY_MIN_MS * 2 ** failures);
+            failure = { error, retryAt: now() + delay, count: failures + 1 };
+            inFlight = undefined;
+            options.onFailure?.(error);
+            throw error;
+          },
+        ),
       );
       return inFlight;
     },

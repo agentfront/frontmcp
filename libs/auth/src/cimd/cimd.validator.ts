@@ -108,22 +108,15 @@ export function validateClientIdUrl(clientId: string, securityConfig?: Partial<C
   }
 
   // Security checks
-  const config = {
-    allowedDomains: securityConfig?.allowedDomains,
-    blockedDomains: securityConfig?.blockedDomains,
-  };
+  const { allowedDomains, blockedDomains = [] } = securityConfig ?? {};
 
   // Check domain allow/block lists
-  if (config.allowedDomains?.length) {
-    if (!isDomainInList(url.hostname, config.allowedDomains)) {
-      throw new CimdSecurityError(clientId, `Domain "${url.hostname}" is not in the allowed domains list`);
-    }
+  if (allowedDomains && !isDomainInList(url.hostname, allowedDomains)) {
+    throw new CimdSecurityError(clientId, `Domain "${url.hostname}" is not in the allowed domains list`);
   }
 
-  if (config.blockedDomains?.length) {
-    if (isDomainInList(url.hostname, config.blockedDomains)) {
-      throw new CimdSecurityError(clientId, `Domain "${url.hostname}" is blocked`);
-    }
+  if (isDomainInList(url.hostname, blockedDomains)) {
+    throw new CimdSecurityError(clientId, `Domain "${url.hostname}" is blocked`);
   }
 
   // SSRF protection: block private/internal IPs (but allow localhost when testing)
@@ -384,35 +377,26 @@ function checkIpAddress(ip: string): SsrfCheckResult {
 }
 
 /**
- * Check if a hostname matches a domain in the list.
- * Supports both exact matches and wildcard subdomains.
+ * Whether the host of a URL is a domain of the list or under one, with or without a leading `*.`, however either is
+ * written: with a trailing dot, in capitals or in Unicode.
  */
-function isDomainInList(hostname: string, domainList: string[]): boolean {
-  const lowerHostname = hostname.toLowerCase();
+function isDomainInList(hostname: string, domainList: readonly string[]): boolean {
+  const host = canonicalDomain(hostname);
+  return domainList.some((entry) => {
+    const domain = canonicalDomain(entry.replace(/^\*\./, ''));
+    return host === domain || host.endsWith(`.${domain}`);
+  });
+}
 
-  for (const domain of domainList) {
-    const lowerDomain = domain.toLowerCase();
-
-    // Exact match
-    if (lowerHostname === lowerDomain) {
-      return true;
-    }
-
-    // Subdomain match (e.g., "example.com" matches "sub.example.com")
-    if (lowerHostname.endsWith('.' + lowerDomain)) {
-      return true;
-    }
-
-    // Wildcard match (e.g., "*.example.com" matches "sub.example.com")
-    if (lowerDomain.startsWith('*.')) {
-      const baseDomain = lowerDomain.slice(2);
-      if (lowerHostname === baseDomain || lowerHostname.endsWith('.' + baseDomain)) {
-        return true;
-      }
-    }
+/** A domain as the URL parser writes it, without a trailing dot; any other text in lower case. */
+function canonicalDomain(domain: string): string {
+  const name = domain.toLowerCase().replace(/\.$/, '');
+  if (/[/:@?#\\\s]/.test(name)) return name;
+  try {
+    return new URL(`https://${name}`).hostname;
+  } catch {
+    return name;
   }
-
-  return false;
 }
 
 /**

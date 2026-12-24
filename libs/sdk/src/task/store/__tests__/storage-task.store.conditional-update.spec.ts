@@ -81,6 +81,17 @@ describe('StorageTaskStore.update(), conditional on the stored status', () => {
     expect(resumes.filter((resumed) => resumed !== null)).toHaveLength(1);
   });
 
+  it('changes a task only while it asks one of the input requests ifAsked names', async () => {
+    const answer = (key: string) =>
+      store.update('task-1', 'session-A', { status: 'working', inputRequests: undefined }, { ifAsked: [key, 'other'] });
+    await expect(answer('name')).resolves.toBeNull();
+    await store.update('task-1', 'session-A', PAUSE);
+
+    await expect(answer('toString')).resolves.toBeNull();
+    await expect(answer('name')).resolves.toMatchObject({ status: 'working' });
+    await expect(answer('name')).resolves.toBeNull();
+  });
+
   it('applies a change made between its read and its write before it writes, keeping both', async () => {
     const setIfEquals = storage.root.setIfEquals?.bind(storage.root) as NonNullable<typeof storage.root.setIfEquals>;
     let interleaved = false;

@@ -1,5 +1,5 @@
 import { SESSION_ID_VALID_PATTERN } from '../../../context/frontmcp-context';
-import { issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer, subjectIssuerOf } from '../issuer-subject.utils';
+import { inProcessCallerKey, issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer } from '../issuer-subject.utils';
 
 describe('resolveIssuer', () => {
   it('reads the issuer of the claims at the top level or under extra.user', () => {
@@ -29,30 +29,24 @@ describe('resolveIssuer', () => {
   });
 });
 
-describe('subjectIssuerOf', () => {
-  it("is the token's issuer without another issuer", () => {
-    expect(subjectIssuerOf('https://mcp.example', undefined)).toBe('https://mcp.example');
-    expect(subjectIssuerOf('https://mcp.example', '')).toBe('https://mcp.example');
+describe('inProcessCallerKey', () => {
+  const user = { iss: 'https://a.example', sub: 'u' };
+
+  it('names the issuer, the tenant and the subject of a caller', () => {
+    expect(inProcessCallerKey({ user, extra: { tenant: 'acme' } })).toBe('["https://a.example","acme","u"]');
+    expect(inProcessCallerKey({ user })).toBe('["https://a.example",null,"u"]');
+    expect(inProcessCallerKey({ extra: { user }, clientId: 'other' })).toBe('["https://a.example",null,"u"]');
   });
 
-  it('is principalIssuer when it names another issuer', () => {
-    expect(subjectIssuerOf('https://mcp.example', 'https://partner.example')).toBe('https://partner.example');
+  it("names a caller without an issuer as the server's own, whatever token it sends", () => {
+    expect(inProcessCallerKey({ user: { sub: 'u' }, token: 't-1' })).toBe('["direct",null,"u"]');
+    expect(inProcessCallerKey({ clientId: 'u', token: 't-2' })).toBe('["direct",null,"u"]');
   });
 
-  it("keeps the token's issuer when principalIssuer is that issuer with or without a trailing slash", () => {
-    expect(subjectIssuerOf('https://a.example', 'https://a.example/')).toBe('https://a.example');
-    expect(subjectIssuerOf('https://a.example/', 'https://a.example')).toBe('https://a.example/');
-  });
-
-  it.each(['', 'direct'])("names an own user whose claims have iss '%s' with the scope's sign-in", (iss) => {
-    expect(subjectIssuerOf(iss, undefined, 'https://desk.example')).toBe('https://desk.example');
-    expect(subjectIssuerOf(iss, undefined)).toBe(iss);
-    expect(subjectIssuerOf(iss, 'https://partner.example', 'https://desk.example')).toBe('https://partner.example');
-  });
-
-  it('keeps the issuer the claims name, and the empty name of an issuer that gave none', () => {
-    expect(subjectIssuerOf('https://a.example', undefined, 'https://desk.example')).toBe('https://a.example');
-    expect(subjectIssuerOf('', '', 'https://desk.example')).toBe('');
+  it('is the token of a caller without a subject, and undefined for nobody', () => {
+    expect(inProcessCallerKey({ token: 't-1', user: { sub: '' } })).toBe('t-1');
+    expect(inProcessCallerKey({ token: '' })).toBeUndefined();
+    expect(inProcessCallerKey(undefined)).toBeUndefined();
   });
 });
 

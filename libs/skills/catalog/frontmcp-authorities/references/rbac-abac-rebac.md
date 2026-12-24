@@ -113,7 +113,7 @@ The evaluation context has four top-level namespaces:
 | ---------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | `user.*`   | Resolved user info (`sub`, `subject`, `principalIssuer`, `roles`, `permissions`, `claims`, `tenantId`, `principal`) | `user.sub`, `user.roles`, `user.principal` |
 | `claims.*` | Raw JWT claims                                                                                                      | `claims.org_id`, `claims.email`            |
-| `input.*`  | Tool, agent and event subscription arguments, as the input schema parses them                                       | `input.tenantId`, `input.projectId`        |
+| `input.*`  | Tool, agent and event subscription arguments, as the input schema parses them, and a resource template's parameters | `input.tenantId`, `input.projectId`        |
 | `env.*`    | Runtime environment variables                                                                                       | `env.NODE_ENV`, `env.REGION`               |
 
 ### Users of Another Issuer
@@ -205,9 +205,9 @@ interface AbacCondition {
 
 An anonymous caller (public mode, `allowAnonymous`, or an `anon:` session) has no `user.sub`, even when `claimsMapping.userId` points at another claim, and a subject that is not a string counts as anonymous too, so `{ path: 'user.sub', op: 'exists', value: true }` admits signed-in callers only. A caller whose identity carries no `sub` at all gets the string `claimsMapping.userId` resolves to as its `user.sub`, when there is one, and so passes `exists`. When `claimsMapping.userId` resolves to something other than a string, a signed-in caller keeps its own `sub`. An expected value that resolves to nothing (for example a missing or `null` `fromInput` field or `fromClaims` claim) never satisfies `match` or any operator, `neq` and `notIn` included, even when the actual value is missing too, and it doesn't grant under `not` either: `not` around such a check denies, and an `allOf`/`anyOf` that depends on it denies. A denied `tools/call` returns an error result with `_meta.code: 'AUTHORITY_DENIED'`. On a production server (`NODE_ENV=production`) the refusal names the entry only (`Access denied to Tool "<name>"`) and carries no policy, expected or actual values: `_meta` / `data` hold the code and, when `scopeMapping` names scopes that grant the entry, `requiredScopes`. Outside production it carries the whole denial (`deniedBy`, `denial`); the server log always says why.
 
-Every condition needs a `value` the operator can use: `exists` takes `true` or `false`, `in`/`notIn` a non-empty list, `gt`/`gte`/`lt`/`lte` a number, and `startsWith`/`endsWith`/`matches` a string; a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists`. A condition without one (for example `{ path: 'user.sub', op: 'exists' }`, which would admit every caller without a `sub`) fails startup with `Invalid authorities rule`, and the engine denies it.
+Every condition needs a `value` the operator can use: `exists` takes `true` or `false`, `in`/`notIn` a non-empty list, `gt`/`gte`/`lt`/`lte` a number, and `startsWith`/`endsWith`/`matches` a string; a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists`, and `matches` takes `{ fromClaims }` only: its pattern never comes from the caller's arguments, and a rule that reads it from there fails startup. A condition without one (for example `{ path: 'user.sub', op: 'exists' }`, which would admit every caller without a `sub`) fails startup with `Invalid authorities rule`, and the engine denies it.
 
-A `matches` pattern runs only when it is at most 256 characters, a valid regular expression, and free of nested or overlapping repetition (such as `(a+)+`). A literal pattern that breaks one of these rules fails startup with `Invalid authorities rule`; one taken from `fromInput` or `fromClaims` makes the check deny as unresolved, under `not` too. A value longer than 10,000 characters is not matched either: that check also denies as unresolved.
+A `matches` pattern runs only when it is at most 256 characters, a valid regular expression, and free of nested or overlapping repetition (such as `(a+)+`). A literal pattern that breaks one of these rules fails startup with `Invalid authorities rule`; one taken from `fromClaims` makes the check deny as unresolved, under `not` too. A value longer than 10,000 characters is not matched either: that check also denies as unresolved.
 
 ### Dynamic Value References
 
@@ -221,18 +221,22 @@ Instead of hardcoding values, reference runtime data from tool input or JWT clai
 { path: 'claims.department', op: 'eq', value: { fromClaims: 'manager.department' } }
 ```
 
-`input.*` paths and `{ fromInput }` values read the arguments as the entry's input schema parses them, with its defaults, coercions and transforms applied (since 1.14; before, the arguments as sent): a rule `input.tier neq 'restricted'` refuses a call that leaves `tier` out when the schema defaults it to `'restricted'`, and `input.project notIn ['payroll']` refuses `' Payroll '` when the schema trims and lowercases it. Arguments the schema refuses are checked as sent, and the call then fails its input validation. A `null` taken from the input or the claims counts as missing, as an absent value does.
+`input.*` paths and `{ fromInput }` values read the arguments as the entry's input schema parses them, with its defaults, coercions and transforms applied (since 1.14; before, the arguments as sent): a rule `input.tier neq 'restricted'` refuses a call that leaves `tier` out when the schema defaults it to `'restricted'`, and `input.project notIn ['payroll']` refuses `' Payroll '` when the schema trims and lowercases it. Arguments the schema refuses are checked as sent, and the call then fails its input validation. A `null` taken from the input or the claims counts as missing, as an absent value does, and so does an empty string for `startsWith`, `endsWith`, `contains` and `matches`, which every string would pass.
 
-> **`fromInput` is for tools, agents and events only.** **Tools**, **agents**
-> and **events** (the arguments of `events/subscribe`, `events/poll` and
-> `events/stream`) pass request input into the authorities evaluation.
-> `@Resource` and `@Prompt` do not receive tool-style input, so a `fromInput`
-> reference (in an ABAC condition or a ReBAC `resourceId`) has nothing to
-> resolve against on those entries — gate resources and prompts with role /
-> permission / `fromClaims` policies instead. (Separately, list-time discovery
-> filtering, `tools/list` and `events/list` alike, runs without any input at
-> all, so entries with `fromInput` policies are also left out of list results
-> for everyone — reserve them for call-time and subscribe-time enforcement.)
+> **`fromInput` is for tools, agents, prompts, events and resource templates.** **Tools**,
+> **agents**, **prompts** (the arguments of `prompts/get`) and **events** (the
+> arguments of `events/subscribe`, `events/poll` and `events/stream`) pass
+> request input into the authorities evaluation, and a **`@ResourceTemplate`**
+> passes its URI's parameters on `resources/read` and `resources/subscribe`: the
+> value its `paramsSchema` gives, so a parameter the schema makes a number is
+> compared with a number (`value: 7`, not `'7'`), and the strings of the URI
+> without one. A `@Resource` with a fixed `uri` has no such input, so a
+> `fromInput` reference (in an ABAC condition or a ReBAC `resourceId`) has nothing
+> to resolve against there — gate it with role / permission / `fromClaims`
+> policies instead. (Separately, list-time discovery filtering, `tools/list`,
+> `prompts/list` and `events/list` alike, runs without any input at all, so
+> entries with `fromInput` policies are also left out of list results for
+> everyone — reserve them for call-time and subscribe-time enforcement.)
 
 ### ABAC Examples
 

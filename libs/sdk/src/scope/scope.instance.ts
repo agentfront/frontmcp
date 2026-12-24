@@ -54,6 +54,8 @@ import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
+import { sessionKeysPrefix } from '../common/utils/server-keys.utils';
+import { lookupTool } from '../common/utils/tool-lookup.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
@@ -102,8 +104,10 @@ import {
   serveSkillMethods,
 } from '../skill/skill-scope.helper';
 import SkillRegistry from '../skill/skill.registry';
+import { isEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
+import { takeRunLimits } from '../task/helpers/run-limits';
 import { resolvesToUpstashTaskBackend } from '../task/store/task-backend.utils';
 import type { IdempotencyLedger } from '../tool/idempotency/idempotency-ledger';
 import { describeUnlistedOutputSchemas } from '../tool/tool-output-policy';
@@ -334,6 +338,8 @@ export class Scope extends ScopeEntry {
 
   /** CLI mode flag — skips non-essential initialization for faster startup */
   private readonly cliMode: boolean;
+  /** Whether calls are held to rate and concurrency limits: not in the CLI, but in the task worker of a server. */
+  private readonly holdsLimits: boolean;
 
   /** Served in process only (`createDirect()`, `connect()`): no HTTP transport, routes, health checks or OAuth flows */
   private readonly directOnly: boolean;
@@ -358,6 +364,7 @@ export class Scope extends ScopeEntry {
 
     // Check if CLI mode was requested (set by FrontMcpInstance.createForCli)
     this.cliMode = !!(rec.metadata as unknown as Record<string, unknown>)['__cliMode'];
+    this.holdsLimits = !this.cliMode || !!(rec.metadata as unknown as Record<string, unknown>)['__taskWorkerLimits'];
     this.directOnly = isDirectOnly(rec.metadata);
 
     // Pass distributed config to ProviderRegistry for serverless/multi-instance support
@@ -433,7 +440,7 @@ export class Scope extends ScopeEntry {
           pubsubPublisher: haRedis as never,
           pubsubSubscriber: haSubscriber as never,
           nodeId: getMachineId(),
-          config: ha.resolveHaConfigFromEnv(),
+          config: { redisKeyPrefix: `${this.haKeysPrefix()}ha:`, ...ha.resolveHaConfigFromEnv() },
           logger: this.logger,
         });
         await this.haManager.start();
@@ -451,6 +458,7 @@ export class Scope extends ScopeEntry {
       const bus = await import('../transport/bus/index.js');
       const haConfig = this.haManager.getConfig();
       transportBus = new bus.RedisTransportBus(this.haRedisClient as never, getMachineId(), {
+        keyPrefix: `${this.haKeysPrefix()}bus:`,
         haKeyPrefix: haConfig.redisKeyPrefix,
         retryAfterSeconds: Math.ceil(haConfig.heartbeatTtlMs / 1000),
         logger: this.logger,
@@ -745,6 +753,7 @@ export class Scope extends ScopeEntry {
                 store: this._taskStore,
                 command: tasksConfig?.cliRunnerCommand,
                 logger: this.logger,
+                takeLimits: (record, { tool }) => takeRunLimits(this, record, tool),
               })
             : new tasks.InProcessTaskRunner({
                 scope: this as unknown as ConstructorParameters<typeof InProcessTaskRunner>[0]['scope'],
@@ -761,7 +770,7 @@ export class Scope extends ScopeEntry {
     // Guard manager (rate limiting, concurrency, IP filter) — conditional, skipped in CLI mode
     const throttleConfig = this.metadata.throttle;
     const rateLimitPromise =
-      throttleConfig?.enabled && !this.cliMode
+      throttleConfig?.enabled && this.holdsLimits
         ? createGuardManager({
             config: { ...throttleConfig, storage: guardStorageInBrowser(throttleConfig.storage, this.logger) },
             logger: this.logger,
@@ -1493,6 +1502,10 @@ export class Scope extends ScopeEntry {
     await registerWidgetRoutes({
       widgets,
       registry: this.toolUIRegistry,
+      isToolOn: async (toolName) => {
+        const tool = lookupTool(this, toolName);
+        return !tool || isEntryEnabled(switchesOf(this, 'tools', tool), undefined, this.logger);
+      },
       server: this.httpRouteRegistrar,
       checkClientIp: (request, response) =>
         this.runFlow('http:ip-filter', {
@@ -2278,7 +2291,7 @@ export class Scope extends ScopeEntry {
    */
   private async initGuardForDeclaredLimits(lateTools: readonly ToolEntry[] = []): Promise<void> {
     const throttleConfig = this.metadata.throttle;
-    if (this._rateLimitManager || this.cliMode) return;
+    if (this._rateLimitManager || !this.holdsLimits) return;
     if (throttleConfig?.enabled === false) {
       await this.initPublicAccessGuard(throttleConfig.storage);
       return;
@@ -2352,6 +2365,7 @@ export class Scope extends ScopeEntry {
     assertEntryAuthorities(this._authoritiesEngine, this._authoritiesContextBuilder, entriesWithAuthorities(app));
     const problems = findUnenforcedMetadata({ hooks: this.scopeHooks, tools, resources, prompts, agents, skills });
     if (problems.length > 0) throw new UnenforcedMetadataError(problems);
+    this.scopeSkills.assertNoCollision();
     checkHookOrder(hookRunsOf(this.scopeHooks), (message) => this.logger.warn(message));
     // One at a time: lazy apps loading at once must not each set up a guard manager, the last one replacing the others
     const setup = this.lateGuardSetup.then(() => this.initGuardForDeclaredLimits(tools.getTools(true)));
@@ -2441,6 +2455,14 @@ export class Scope extends ScopeEntry {
       return result;
     }
     throw new FlowExitedWithoutOutputError();
+  }
+
+  /** What the keys of the HA manager and the transport bus start with: the same as the keys of the stored sessions. */
+  private haKeysPrefix(): string {
+    const { info, redis, transport } = this.metadata;
+    const persistence = transport?.persistence;
+    const store = (persistence && persistence.redis) || redis;
+    return sessionKeysPrefix(store?.keyPrefix, info.name);
   }
 
   /**

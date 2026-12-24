@@ -51,7 +51,7 @@ export interface OtlpSinkOptions {
  * OtlpSink — batches structured log entries and exports via OTLP HTTP.
  */
 export class OtlpSink implements LogSink {
-  private batch: StructuredLogEntry[] = [];
+  private batch: OtlpLogRecord[] = [];
   private readonly endpoint: string;
   private readonly headers: Record<string, string>;
   private readonly batchSize: number;
@@ -89,7 +89,8 @@ export class OtlpSink implements LogSink {
   }
 
   write(entry: StructuredLogEntry): void {
-    this.batch.push(entry);
+    // Written out now: an object in it can be another one by the time the batch is sent
+    this.batch.push(this.entryToLogRecord(entry));
     this.enforceCapacity();
     if (this.batch.length >= this.batchSize) {
       void this.flush();
@@ -99,8 +100,8 @@ export class OtlpSink implements LogSink {
   async flush(): Promise<void> {
     if (this.batch.length === 0) return;
 
-    const entries = this.batch.splice(0);
-    const payload = this.buildOtlpPayload(entries);
+    const records = this.batch.splice(0);
+    const payload = this.buildOtlpPayload(records);
 
     try {
       const controller = new AbortController();
@@ -111,29 +112,42 @@ export class OtlpSink implements LogSink {
           headers: this.headers,
           body: JSON.stringify(payload),
           signal: controller.signal,
+          redirect: 'manual',
         });
         clearTimeout(timeout);
         if (!response.ok) {
-          const body = await response.text().catch(() => '');
+          // A browser gives a redirect the status 0
+          const isRedirect = response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+          // Read or cancelled, so the connection can be used again
+          if (isRedirect) await response.body?.cancel().catch(() => undefined);
+          const reason = isRedirect
+            ? `${this.shownEndpoint} redirects: set \`endpoint\` to the URL that takes the logs`
+            : (await response.text().catch(() => '')).slice(0, 200);
 
-          console.error(`[OtlpSink] Export failed: HTTP ${response.status} — ${body.slice(0, 200)}`);
-          this.requeue(entries);
+          console.error(`[OtlpSink] Export failed: HTTP ${response.status} — ${reason}`);
+          this.requeue(records);
         }
       } catch (err) {
         clearTimeout(timeout);
 
         console.debug(
-          `[OtlpSink] Export error (${entries.length} entries): ${err instanceof Error ? err.message : err}`,
+          `[OtlpSink] Export error (${records.length} entries): ${err instanceof Error ? err.message : err}`,
         );
-        this.requeue(entries);
+        this.requeue(records);
       }
     } catch {
       // Log export failures must not break the application
     }
   }
 
-  private requeue(entries: StructuredLogEntry[]): void {
-    this.batch.unshift(...entries);
+  /** The endpoint without its query, fragment and user info. */
+  private get shownEndpoint(): string {
+    const { origin, pathname } = new URL(this.endpoint);
+    return `${origin}${pathname}`;
+  }
+
+  private requeue(records: OtlpLogRecord[]): void {
+    this.batch.unshift(...records);
     this.enforceCapacity();
   }
 
@@ -157,7 +171,7 @@ export class OtlpSink implements LogSink {
    * @see https://opentelemetry.io/docs/specs/otlp/#otlphttp-request
    * @see https://opentelemetry.io/docs/specs/otel/logs/data-model/
    */
-  private buildOtlpPayload(entries: StructuredLogEntry[]): OtlpLogsPayload {
+  private buildOtlpPayload(logRecords: OtlpLogRecord[]): OtlpLogsPayload {
     return {
       resourceLogs: [
         {
@@ -167,7 +181,7 @@ export class OtlpSink implements LogSink {
           scopeLogs: [
             {
               scope: { name: '@frontmcp/observability' },
-              logRecords: entries.map((entry) => this.entryToLogRecord(entry)),
+              logRecords,
             },
           ],
         },

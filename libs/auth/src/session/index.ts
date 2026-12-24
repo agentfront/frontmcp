@@ -380,6 +380,7 @@ export type { StorageFederatedAuthSessionStoreOptions } from './storage-federate
 // Remembered Consent Store (per-(user, client) tool selection)
 export {
   InMemoryConsentStore,
+  consentDestinationOf,
   consentRecordKey,
   consentRecordOwner,
   consentRecordUser,

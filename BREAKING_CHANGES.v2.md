@@ -116,7 +116,7 @@ In 1.x Express (`qs`) parses a form body (`application/x-www-form-urlencoded`), 
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`, which answer the same on the built-in host, the Express host, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route. In 1.x a `handler` route makes Express serve the server, with a one-time notice in 1.15. In 2.0 `fetch` is the default style (#1582): the JSDoc, the skills catalog and the examples write `fetch` routes. A `handler: (req, res, next)` route still runs on the built-in host with FrontMCP's `ServerRequest` and `ServerResponse` (`status()`, `json()`, `send()`, `redirect()`, and Node's `setHeader()`, `write()` and `end()`), and no longer makes Express serve the server; an Express member on it throws `HttpHostFeatureError` (BC2-001), and Express's own `req` and `res` come with the Express host. To prepare: write new routes with `fetch`, and port `handler` routes to it; keep a `handler` route that needs Express members on `hostFactory: expressHost()`.
+1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`, which answer the same on the built-in host, the Express host, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route. In 1.x a `handler` route makes Express serve the server, with a one-time notice in 1.15. In 2.0 `fetch` is the default style (#1582): the JSDoc, the skills catalog and the examples write `fetch` routes. A `handler: (req, res, next)` route still runs on the built-in host with FrontMCP's `ServerRequest` and `ServerResponse` (`status()`, `json()`, `send()`, `redirect()`, and Node's `setHeader()`, `write()` and `end()`), and no longer makes Express serve the server; an Express member on it throws `HttpHostFeatureError` (BC2-001), and Express's own `req` and `res` come with the Express host. On the Node hosts a `fetch` route answers `400` to a request whose path has a `.` or `..` segment or a `\`, which a URL would hold as another path. To prepare: write new routes with `fetch`, and port `handler` routes to it; keep a `handler` route that needs Express members on `hostFactory: expressHost()`.
 
 **Before:**
 
@@ -1830,7 +1830,7 @@ const keysOverHttp = await createKeyPersistence({ type: 'indexeddb', encryptionK
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a verified access token was served whatever its claims, so a token an identity provider had bound to a client's key (`cnf.jkt`, RFC 9449) was accepted with `Authorization: Bearer`, by anyone holding it. In 2.0 such a token is sender-constrained (#1614): it is accepted only with the `DPoP` scheme and a `DPoP` proof signed by the bound key for that request, and only by a server with `auth.dpop` (transparent, local and remote mode). Sent as a bearer token it is refused with 401 `invalid_token`, also on a server without `auth.dpop`, which can't check the proof; a token sent with the `DPoP` scheme that is not bound is refused the same way. Tokens without `cnf.jkt` are unchanged, and so is a server whose identity provider issues none. To change: if your identity provider issues DPoP-bound tokens, set `auth: { ..., dpop: {} }` and have your clients send proofs (`dpopFetch()` from `@frontmcp/auth`); otherwise configure the provider to issue bearer tokens for this server.
+In 1.x a verified access token was served whatever its claims, so a token an identity provider had bound to a client's key (`cnf.jkt`, RFC 9449) was accepted with `Authorization: Bearer`, by anyone holding it. In 2.0 such a token is sender-constrained (#1614): it is accepted only with the `DPoP` scheme and a `DPoP` proof signed by the bound key for that request, and only by a server with `auth.dpop` (transparent, local and remote mode). Sent as a bearer token it is refused with 401 `invalid_token`, also on a server without `auth.dpop`, which can't check the proof; a token sent with the `DPoP` scheme that is not bound is refused the same way. Tokens without `cnf` are unchanged, and so is a server whose identity provider issues none; a token bound in another way is refused (BC2-266). To change: if your identity provider issues DPoP-bound tokens, set `auth: { ..., dpop: {} }` and have your clients send proofs (`dpopFetch()` from `@frontmcp/auth`); otherwise configure the provider to issue bearer tokens for this server.
 
 **Before:**
 
@@ -1900,7 +1900,7 @@ In 1.x `codecall:resume` or `codecall:cancel` of a run `codecall:cancel` had end
 ```typescript
 // 2.0: codecall.resume, codecall.cancel, or a retry that carries the run's continuation
 { "isError": true,
-  "content": [{ "type": "text", "text": "Run \"6f1c...\" was cancelled with codecall.cancel: it is not resumed, and nothing runs again" }],
+  "content": [{ "type": "text", "text": "Run \"6f1c...\" was cancelled: it is not resumed, and nothing runs again" }],
   "_meta": { "code": "RUN_CANCELLED" } }
 // 2.0, protocol 2025-11-25: the same codecall.execute after the cancel is a new run
 ```
@@ -1988,7 +1988,7 @@ const args = await prompt.parseArguments({ city: 'Paris', days: '3' }); // { cit
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a resource template's parameters are the strings `matchUri()` takes from the URI, passed to `execute()` as they are, and `ResourceContext`'s `Params` must be `Record<string, string>` (#1841). In 2.0 `@ResourceTemplate` also takes `paramsSchema`: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object whose keys are the template's variables. `resources/read` validates the parameters with it before the context is created, and `execute()` gets the value it gives, so `z.coerce.number()` gives a number; invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`. A schema whose JSON Schema is not an object, or names a property the URI template has no variable for, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`). `@ResourceTemplate` checks `execute()`'s `params` against the schema, `resourceTemplate({ paramsSchema })` types its handler, and `Params` may be any `Record<string, any>` (`ResourceContext<{ id: number }>`). `ResourceEntry` gains the abstract `parseParams(params)`, which returns a Promise of the parameters `execute()` gets. What stays the same: a template without `paramsSchema` gets the strings as in 1.x. To change: a class that extends `ResourceEntry` itself implements `parseParams()` (return the parameters to keep 1.x behaviour). 1.x gives no notice.
+In 1.x a resource template's parameters are the strings `matchUri()` takes from the URI, passed to `execute()` as they are, and `ResourceContext`'s `Params` must be `Record<string, string>` (#1841). In 2.0 `@ResourceTemplate` also takes `paramsSchema`: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object whose keys are the template's variables. `resources/read` validates the parameters with it before the context is created, and `execute()` gets the value it gives, so `z.coerce.number()` gives a number; invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`. The template's `authorities` see that value as their input, and `resources/subscribe` refuses the parameters `resources/read` refuses. A schema whose JSON Schema is not an object, or names a property the URI template has no variable for, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`). `@ResourceTemplate` checks `execute()`'s `params` against the schema, `resourceTemplate({ paramsSchema })` types its handler, and `Params` may be any `Record<string, any>` (`ResourceContext<{ id: number }>`). `ResourceEntry` gains the abstract `parseParams(params)`, which returns a Promise of the parameters `execute()` gets. What stays the same: a template without `paramsSchema` gets the strings as in 1.x. To change: a class that extends `ResourceEntry` itself implements `parseParams()` (return the parameters to keep 1.x behaviour). 1.x gives no notice.
 
 **Before:**
 
@@ -3127,7 +3127,7 @@ frontmcp install ./my-app --yes
 
 **Package:** `@frontmcp/sdk, @frontmcp/plugin-codecall, @frontmcp/plugin-result-handles` | **Category:** change | **Severity:** low
 
-In 1.x FrontMCP names a signed-in user by `sub` alone where it keeps state for them, so two users with one `sub` from two issuers (a provider with `additionalIssuers` or `verifyIssuer: false`, or several providers in local mode) are one user. In 2.0 the access token FrontMCP issues names the issuer of a user another issuer named (`sub_id`, RFC 9493), and state kept for a signed-in user is named by its issuer, tenant and subject (#2026). What was kept before the upgrade is not found afterwards: CodeCall paused runs and run records, CodeCall budget counts (each signed-in caller starts its windows again) and Result Handles answers of every signed-in caller, and the remembered consent and client approvals of a user another issuer named (a user of the server's own login or of the provider's own issuer keeps them). Unchanged: what an anonymous caller or a session keeps, and the secrets the stores use. To prepare: nothing changes in code. Before the upgrade, let paused CodeCall runs finish or cancel them and let pending tool approval requests be decided or expire, then upgrade every replica together, at the start of a budget window where budgets apply (a retry that 2.0 receives for a run paused under 1.x starts a new run, so its completed calls run again); after it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect a user another issuer named to consent and approve the client again. Until access tokens issued before the upgrade expire, a user another issuer named counts CodeCall budgets under the bare subject with such a token and under issuer and subject with a new one. Code that grants tool approvals through the ApprovalPlugin store passes `userId: approvalUserId(sub, { principalIssuer, tenant })`, not the bare `sub`: in 2.0 the store reads `userId` as that id.
+In 1.x FrontMCP names a signed-in user by `sub` alone where it keeps state for them, so two users with one `sub` from two issuers (a provider with `additionalIssuers` or `verifyIssuer: false`, or several providers in local mode) are one user. In 2.0 the access token FrontMCP issues names the issuer of a user another issuer named (`sub_id`, RFC 9493), and state kept for a signed-in user is named by its issuer, tenant and subject (#2026). What was kept before the upgrade is not found afterwards: CodeCall paused runs and run records, CodeCall budget counts (each signed-in caller starts its windows again) and Result Handles answers of every signed-in caller, and the remembered consent and client approvals of a user another issuer named (a user of the server's own login or of the provider's own issuer keeps them). An approval of a CodeCall call or script given under 1.x is asked for once more, since its id now covers the tools too. Unchanged: what an anonymous caller or a session keeps, and the secrets the stores use. To prepare: nothing changes in code. Before the upgrade, let paused CodeCall runs finish or cancel them and let pending tool approval requests be decided or expire, then upgrade every replica together, at the start of a budget window where budgets apply (a retry that 2.0 receives for a run paused under 1.x starts a new run, so its completed calls run again); after it, start a paused run again with `codecall.execute`, request an answer again for a new handle, and expect a user another issuer named to consent and approve the client again. Until access tokens issued before the upgrade expire, a user another issuer named counts CodeCall budgets under the bare subject with such a token and under issuer and subject with a new one. Code that grants tool approvals through the ApprovalPlugin store passes `userId: approvalUserId(sub, { principalIssuer, tenant })`, not the bare `sub`: in 2.0 the store reads `userId` as that id.
 
 **Before:**
 
@@ -3568,6 +3568,33 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com' }, authProvider
 
 **Automatic fix:** no
 
+## BC2-225: CodeCall leaves out tools for the app page only
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+A tool whose `_meta.ui.visibility` leaves out `'model'` (`visibility: ['app']`) is one the MCP Apps page calls and the model does not see. In 1.x the default mode `codecall_only` and `metadata_driven` offer it like any other tool: `codecall:search` finds it, `codecall:describe` returns its schema, and `codecall:invoke` and scripts call it. In 2.0 CodeCall, whose tools are the model's, leaves it out in every mode and for every client, also with `codecall: { enabledInCodeCall: true }`: search does not find it, describe lists it under `notFound`, `getTool` has no entry for it, `codecall.searchSkills` leaves it out of a skill's `tools`, and a call answers as for any tool CodeCall may not use. Unchanged: a visibility that names `'model'`, a tool without one, a call from the server (`this.callTool()`), and the page's own `tools/call`, which in `codecall_only` needs `codecall: { visibleInListTools: true }` on the tool, as in 1.x. To change: a tool that scripts or the model use names both, `_meta: { ui: { visibility: ['model', 'app'] } }`; a tool for the page alone keeps `['app']` and, in `codecall_only`, sets `visibleInListTools: true`. Verify: `codecall.search` finds the tools for the model, and the page still calls its own.
+
+**Before:**
+
+```typescript
+// 1.x: scripts and codecall:invoke call it too
+@Tool({ name: 'canvas_answer', inputSchema: { answer: z.string() }, _meta: { ui: { visibility: ['app'] } } })
+```
+
+**After:**
+
+```typescript
+// 2.0: the page calls it, CodeCall does not; ['model', 'app'] offers it to both
+@Tool({
+  name: 'canvas_answer',
+  inputSchema: { answer: z.string() },
+  _meta: { ui: { visibility: ['app'] } },
+  codecall: { visibleInListTools: true }, // for the page's own call in codecall_only
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-226: An OpenAPI call is checked against its whole schema and sends each query value under its own name
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
@@ -3585,8 +3612,33 @@ await callTool('listInvoices', { ids: ['a,b'] }); // GET /invoices?ids=a%2Cb
 
 ```typescript
 // 2.0: Query parameter 'ids' joins its values with ',', so none of them can contain it (INVALID_INPUT)
-await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a%2Cb
+await callTool('listInvoices', { ids: ['a', 'b'] }); // GET /invoices?ids=a,b
 // For items that hold commas, `explode: true` in the spec: GET /invoices?ids=a%2Cb&ids=c
+```
+
+**Automatic fix:** no
+
+## BC2-227: A hook does not switch the tool of a CodeCall call
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+CodeCall decides about the tool a script or `codecall.invoke` names: its policy, budgets and review read that tool. In 1.x a hook of the server on `tools:call-tool` that switches the call to another tool (rewrites `state.input.name` in `Will('findTool')`, or sets `state.tool` after `findTool`) also switched the calls CodeCall makes. In 2.0 such a call is refused before the other tool is built, whatever the hook's stage and priority: `codecall.invoke` answers `Tool "…" not found`, and a script's `callTool()` fails with the code `NOT_FOUND`. Unchanged: a client's own `tools/call` and `this.callTool()`, which the hook still switches, hooks that change the arguments, and a hook that ends the call itself with `respond()`. To change, either keep the hook and name the second tool where the call is made (the script or `codecall.invoke` calls it by its own name), or remove the hook and let the first tool call the second with `this.callTool()`. With the hook in place CodeCall refuses the call to the first tool, so that tool does not run. Verify: a script gets the result you expect, and the server's log has no `refused a call CodeCall judged for another tool`.
+
+**Before:**
+
+```typescript
+// 1.x: a script's callTool('report_v1', …) runs report_v2 too
+@ToolHook.Will('findTool')
+useSecondVersion({ state }: FlowCtxOf<'tools:call-tool'>) {
+  if (state.input?.name === 'report_v1') state.set('input', { ...state.input, name: 'report_v2' });
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the hook switches a client's own calls; a script or codecall.invoke names report_v2 itself
+return await callTool('report_v2', { id: 'q3' });
 ```
 
 **Automatic fix:** no
@@ -3643,6 +3695,30 @@ POST /oauth/token  grant_type=refresh_token   // April 11: 400 invalid_grant, an
 
 **Automatic fix:** no
 
+## BC2-230: Closing a 2026-07-28 request over HTTP cancels it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Protocol 2026-07-28 has no session: over HTTP a client cancels a request by closing it before the answer. In 1.x the server does not notice, and the tool or resource runs on. In 2.0 `this.signal` of the tool or resource aborts then, on a Node host and on a web runtime, for a JSON answer and for a stream, and with it what uses the signal: `this.fetch()`, and a script `codecall.execute` runs. This holds for every server, and a client also closes a request when its own time limit passes or its connection breaks. Unchanged: a request closed after its answer, a session of an earlier protocol (its client sends `notifications/cancelled`, and a lost connection cancels nothing), stdio, prompts, which have no signal, and code that does not use `this.signal`. To prepare: find the tools and resources whose work must finish although nobody waits for the answer. Let that work not use `this.signal` (nor `this.fetch()`, which follows it), or run the tool as a task (`execution: { taskSupport: 'optional' }` with `tasks` enabled, for clients that support tasks): a task goes on after the request that created it, until `tasks/cancel`. Verify: close a 2026-07-28 request while its tool runs, and see that the work stops, or finishes where it must.
+
+**Before:**
+
+```typescript
+// 1.x: a client that closes its 2026-07-28 request does not stop the tool: the import runs to its end
+async execute({ rows }: { rows: Row[] }) {
+  for (const row of rows) await this.store.add(row, { signal: this.signal });
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: this.signal aborts, and the import stops; as a task it goes on when the client closes the request
+@Tool({ name: 'import_rows', inputSchema: { rows: z.array(rowSchema) }, execution: { taskSupport: 'optional' } })
+```
+
+**Automatic fix:** no
+
 ## BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 
 **Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low
@@ -3665,11 +3741,55 @@ parseCookies('my%2dcart=1; theme=dark; theme=light'); // { 'my%2dcart': '1', the
 
 **Automatic fix:** no
 
+## BC2-232: An approval on 2026-07-28 needs a storage with conditional writes
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+With `elicitation` enabled CodeCall asks a person to approve a call that `review` holds back. On protocol 2026-07-28 the answer comes with the request sent again, and 2.0 records it in `review.storage`, which needs conditional writes (setting a key only where none is). Memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects have them; Cloudflare KV does not. With `review.storage: { type: 'cloudflare-kv' }` the server warns when it starts, and refuses a request sent again with an answer, without running the call (`APPROVAL_STORAGE_UNSUPPORTED`). The same holds for a call whose tool asks the client for input itself. Nothing to do for the other storages, for clients of an earlier protocol, whose answer comes in the same request, or for a script whose run is kept paused in `runs.storage`. To change: give `review` another storage; on Cloudflare a D1 database or a Durable Object. Verify: the server starts without the warning `review.storage is Cloudflare KV`, and a call that a person approves on protocol 2026-07-28 runs.
+
+**Before:**
+
+```typescript
+// 1.x: review keeps its entries in Cloudflare KV, which has no conditional writes
+CodeCallPlugin.init({ review: { storage: { type: 'cloudflare-kv' } } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a storage with conditional writes, here the D1 database of the Worker's binding
+CodeCallPlugin.init({ review: { storage: { type: 'cloudflare-d1' } } });
+```
+
+**Automatic fix:** no
+
+## BC2-235: The rules of a workflow that an event starts run in a request of the event's role
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the `permissions` (a `custom` function too) and the `inputSchema` of a workflow with `trigger: 'event'` are checked in the request that emitted the event, so code of theirs that reads the request context (`FrontMcpContextStorage`) finds the caller who emitted. In 2.0 they are checked in a request of the role `event:<event>`, in the emitter's trace, whoever emitted the event. Unchanged: the role `event:<event>` that `roles` and the argument of `custom` name (`authInfo.extra.workflowTrigger`), and whom the run and its jobs run as. To change: put what the workflow needs of the emitter into the event's payload, which is the run's input. Verify: the workflow still starts for its event.
+
+**Before:**
+
+```typescript
+// 1.x: the request context of the rule is that of the tool that emitted order.paid
+custom: () => new FrontMcpContextStorage().getStore()?.authInfo.user?.sub === 'billing',
+```
+
+**After:**
+
+```typescript
+// 2.0: it is one of event:order.paid, so the emitter says in the payload who they are
+this.scope.channelEventBus?.emit('order.paid', { orderId, paidBy: this.auth.user.sub });
+```
+
+**Automatic fix:** no
+
 ## BC2-236: An OpenAPI body is sent in the media type of its operation
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** high
 
-In 1.x an OpenAPI adapter tool and a Skilled OpenAPI operation send every body as `application/json`. In 2.0 the body is sent in the media type its operation declares, which is its `content-type` too: JSON for `application/json` and the `+json` types (with the declared type, such as `application/merge-patch+json`), a form for `application/x-www-form-urlencoded` (a list repeats its field, an object is JSON), one part for each field for `multipart/form-data` (a list or an object is JSON), and for any other type the text a body that is one string has, or the JSON of an object. The Encoding Object of a field is followed, and a line break in a part of a multipart body is sent as CRLF. A range (`*/*`, `application/*`, `application/*+json`) is no `content-type`: a body declared as one is sent as `application/json` as in 1.x, but a text as `text/plain` where the range takes it, and a binary body in the type of the `Blob` or `File` that `bodyMapper` returns, or as `application/octet-stream`. A body that is a list, a text or another single value is sent as it is, where 1.x sent `{"body": …}`; a required body is sent as `{}` when the call gives none of its fields, where 1.x sent none (`GET` and `HEAD` still send none); and a field or a body whose value is `null` is sent as `null` in JSON, where 1.x left it out or sent its default (a form leaves it out). A form can't carry every value, so a call fails with `INVALID_INPUT` when a form body is no object, when a field of an `application/x-www-form-urlencoded` body is a file or a list that holds an object, when a field can't be written in the type its Encoding Object names (`contentType: text/plain` takes no object), when an item of a field with `explode: false` holds the separator it is joined with, when a property of a field that is an exploded object has the name of another field, or when a body that is one form has a field its schema doesn't declare and some APIs read as one it does (`Name` or `name[]` beside `name`). A bundle written by hand whose `mapper` has a `wholeBody` entry beside another `body` entry fails the calls of that operation, where 1.x sent both in one object: map the whole body, or each of its properties. `bodyMapper` still gets the body as an object, list or text, now also `{}` for a required body without fields, and its result is sent in the media type of the operation. For a file in a multipart body it returns a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer`, and for several files in one field a list of them, which is one part for each; the body of a type that is no form and no JSON can be such bytes as a whole; a `URLSearchParams` or a `FormData` it returns is the whole form. A `null` it returns is sent as `null` in JSON, where 1.x sent no body: return `undefined` for none. `maxRequestSize` counts the bytes that are sent, with the boundaries and files of a multipart body, where 1.x counted the characters of the JSON. A `content-type` that `additionalHeaders` or `headersMapper` sets is kept for a body of another type than a form. The way back, for an API that takes JSON although its document says otherwise: declare `application/json` for that operation in the document you give the adapter, or in an overlay (`loadOptions.overlays`). Verify: call each operation with a body once against your API, and compare its `content-type` with the document's.
+In 1.x an OpenAPI adapter tool and a Skilled OpenAPI operation send every body as `application/json`. In 2.0 the body is sent in the media type its operation declares, which is its `content-type` too: JSON for `application/json` and the `+json` types (with the declared type, such as `application/merge-patch+json`), a form for `application/x-www-form-urlencoded` (a list repeats its field, an object is JSON), one part for each field, and for each item of a list, for `multipart/form-data` (an object is JSON), and for any other type the text a body that is one string has, or the JSON of an object. A body whose media type names no schema is the input `body` (up to 1.15.9 the tool has no input for it). The Encoding Object of a field is followed, and a line break in a part of a multipart body is sent as CRLF. A range (`*/*`, `application/*`, `application/*+json`) is no `content-type`: a body declared as one is sent as `application/json` as in 1.x, but a text as `text/plain` where the range takes it, and a binary body in the type of the `Blob` or `File` that `bodyMapper` returns, or as `application/octet-stream`. A body that is a list, a text or another single value is sent as it is, where 1.x sent `{"body": …}`; a required body is sent as `{}` when the call gives none of its fields, where 1.x sent none (`GET` and `HEAD` still send none); and a field or a body whose value is `null` is sent as `null` in JSON, where 1.x left it out or sent its default (a form leaves it out). A form can't carry every value, so a call fails with `INVALID_INPUT` when a form body is no object, when a field of an `application/x-www-form-urlencoded` body is a file or a list that holds an object, when a field can't be written in the type its Encoding Object names (`contentType: text/plain` takes no object), when an item of a field with `explode: false` holds the separator it is joined with, when a property of a field that is an exploded object has the name of another field, or when a body that is one form has a field its schema doesn't declare and some APIs read as one it does (`Name` or `name[]` beside `name`). A bundle written by hand whose `mapper` has a `wholeBody` entry beside another `body` entry fails the calls of that operation, where 1.x sent both in one object: map the whole body, or each of its properties. `bodyMapper` still gets the body as an object, list or text, now also `{}` for a required body without fields, and its result is sent in the media type of the operation. For a file in a multipart body it returns a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer`, and for several files in one field a list of them, which is one part for each; the body of a type that is no form and no JSON can be such bytes as a whole; a `URLSearchParams` or a `FormData` it returns is the whole form. A `null` it returns is sent as `null` in JSON, where 1.x sent no body: return `undefined` for none. `maxRequestSize` counts the bytes that are sent, with the boundaries and files of a multipart body, where 1.x counted the characters of the JSON. A `content-type` that `additionalHeaders` or `headersMapper` sets is kept for a body of another type than a form. The way back, for an API that takes JSON although its document says otherwise: declare `application/json` for that operation in the document you give the adapter, or in an overlay (`loadOptions.overlays`). Verify: call each operation with a body once against your API, and compare its `content-type` with the document's.
 
 **Before:**
 
@@ -3693,7 +3813,7 @@ await callTool('createToken', { grant_type: 'refresh', scope: ['a', 'b'] });
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** medium
 
-In 2.0 a request follows the OpenAPI document in every place of a parameter. A path, header or cookie parameter takes a list, and a path or header parameter an object, sent by its `style` and `explode`; `style: label` and `style: matrix` add their prefix (`/.7`, `/;id=7`), which 1.x left out, also for a single value. A query writes a space as `%20` where 1.x wrote `+`, keeps `(`, `)`, `!`, `~` and the brackets of a name as they are where 1.x wrote `%28`, `%29`, `%21`, `%7E`, `%5B` and `%5D`, and keeps the reserved characters of a value with `allowReserved: true`: an API that decodes its query reads the same values. A `deepObject` value can hold objects and lists, and a list with `style: deepObject` and no `explode` repeats its name, where 1.x joined it with commas. An empty list of a query parameter that is not exploded is left out, and so is an empty object with `spaceDelimited` or `pipeDelimited`, where 1.x sent the name with an empty value. A parameter with `content` is sent in its media type, so `application/x-www-form-urlencoded` takes an object and a text type no list or object; an OpenAPI 3.2 parameter `in: querystring` is the whole query, and in JSON or a text type it leaves no place for a credential in the query: a call that has one fails, where 1.x sent the parameter as a pair beside it (send the credential in a header). A server URL takes the defaults of its variables. A call fails with `INVALID_INPUT` and sends nothing for a `null` inside a list or an object of a parameter (1.x sent an empty value), for an item, a name or a value that holds the separator it is joined with, for one in a header with a `"` that is not closed, for a `;` in a `matrix` parameter, for a property of an exploded object that has the name of another parameter in the same place, for an object of a `deepObject` parameter named as a part of another one when a call gives both (`page[number]` beside `page`), for a `Cookie` header parameter of a bundle written by hand that holds a cookie the operation has a parameter for, and for a text with half of a surrogate pair; it fails with `INVALID_HEADER_VALUE` for a header value that begins or ends with a space, which HTTP drops. With the OpenAPI 3.2 `style: cookie` a cookie is sent as it is given, and refused where it has to be percent-encoded, where 1.x encoded it. A tool whose path in the document doesn't begin with `/`, or has an empty, `.` or `..` segment, fails its calls. Error texts end with the operation (`… cannot be null (operation 'listOrders')`), and the codes are unchanged. The way back, for an API that reads another form: change the `style`, `explode` or `schema` of the parameter in the document, or in an overlay (`loadOptions.overlays`): `style: simple` for a path without a prefix, `type: string` for a value the caller writes itself. There is no option for the escapes of a query. Unchanged: which values a path parameter can hold (`allowPathSlashes`), the redirect rules, and `useApiClient` of `@frontmcp/react`. Verify: your tests that compare a request URL as text, and one call of each operation with a `label`, `matrix` or `content` parameter.
+In 2.0 a request follows the OpenAPI document in every place of a parameter. A path, header or cookie parameter takes a list, and a path or header parameter an object, sent by its `style` and `explode`; `style: label` and `style: matrix` add their prefix (`/.7`, `/;id=7`), which 1.x left out, also for a single value. A query writes a space as `%20` where 1.x wrote `+`, keeps `(`, `)`, `!` and `~` as they are where 1.x wrote `%28`, `%29`, `%21` and `%7E`, joins the values of a list or an object with `,` where 1.x wrote `%2C`, and keeps the reserved characters of a value with `allowReserved: true`: an API that decodes its query reads the same values. A `deepObject` value can hold objects and lists, and a list with `style: deepObject` and no `explode` repeats its name, where 1.x joined it with commas. An empty list of a query parameter that is not exploded is left out, and so is an empty object with `spaceDelimited` or `pipeDelimited`, where 1.x sent the name with an empty value. A parameter with `content` is sent in its media type, so `application/x-www-form-urlencoded` takes an object and a text type no list or object; an OpenAPI 3.2 parameter `in: querystring` is the whole query, and in JSON or a text type it leaves no place for a credential in the query: a call that has one fails, where 1.x sent the parameter as a pair beside it (send the credential in a header). A server URL takes the defaults of its variables. A call fails with `INVALID_INPUT` and sends nothing for a `null` inside a list or an object of a parameter (1.x sent an empty value), for an item, a name or a value that holds the separator it is joined with, for one in a header with a `"` that is not closed, for a `;` in a `matrix` parameter, for a property of an exploded object that has the name of another parameter in the same place, for an object of a `deepObject` parameter named as a part of another one when a call gives both (`page[number]` beside `page`), for a `Cookie` header parameter of a bundle written by hand that holds a cookie the operation has a parameter for, and for a text with half of a surrogate pair; it fails with `INVALID_HEADER_VALUE` for a header value that begins or ends with a space, which HTTP drops. With the OpenAPI 3.2 `style: cookie` a cookie is sent as it is given, and refused where it has to be percent-encoded, where 1.x encoded it. A tool whose path in the document doesn't begin with `/`, or has an empty, `.` or `..` segment, fails its calls. Error texts end with the operation (`… cannot be null (operation 'listOrders')`), and the codes are unchanged. The way back, for an API that reads another form: change the `style`, `explode` or `schema` of the parameter in the document, or in an overlay (`loadOptions.overlays`): `style: simple` for a path without a prefix, `type: string` for a value the caller writes itself. There is no option for the escapes of a query. Unchanged: which values a path parameter can hold (`allowPathSlashes`), the redirect rules, and `useApiClient` of `@frontmcp/react`. Verify: your tests that compare a request URL as text, and one call of each operation with a `label`, `matrix` or `content` parameter.
 
 **Before:**
 
@@ -3708,7 +3828,7 @@ await callTool('listOrders', { filter: { state: 'open now' } }); // GET /orders?
 ```typescript
 // 2.0
 await callTool('getOrders', { ids: ['7', '8'] }); // GET /orders/7,8
-await callTool('listOrders', { filter: { state: 'open now' } }); // GET /orders?filter[state]=open%20now
+await callTool('listOrders', { filter: { state: 'open now' } }); // GET /orders?filter%5Bstate%5D=open%20now
 ```
 
 **Automatic fix:** no
@@ -3862,6 +3982,1515 @@ In 1.x a caller of the scope's own issuer is kept under the subject alone, also 
 // 2.0: under the issuer of each app's sign-in and 'user-1'
 approvalUserId('user-1', { principalIssuer: CRM_IDP }); // the user of crm
 approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
+```
+
+**Automatic fix:** no
+
+## BC2-244: ContentView shows the source of a React component as text
+
+**Package:** `@frontmcp/ui` | **Category:** change | **Severity:** low
+
+In 1.x `registerAllRenderers()` of `@frontmcp/ui/renderer` registers the JSX renderer with the others, and `ContentView` and `renderContent()` render a text they detect as the source of a React component as that component. In 2.0 a component is rendered by a call of the JSX renderer itself, `reactJsxRenderer.render(source)`: `registerAllRenderers()` leaves the renderer out, its `canHandle()` answers `false`, and `ContentView` and `renderContent()` show the source as text, or give it to another renderer that takes it, such as the Markdown one for a source with an `import`, also after `registerRenderer(reactJsxRenderer)`. `getRenderer('jsx')` finds a renderer only when the app registers one. `detectContentType()` still names the kind `jsx`, and a renderer of your own whose `canHandle()` takes the source is chosen as before. In a chart's JSON, a row sets the `fill` of its shape and no other attribute, and in a flow's JSON, `domAttributes` of a node or an edge has no effect. To change: where your app shows a component you wrote from its source, call `reactJsxRenderer.render(source)` in place of `<ContentView content={source} />`. Verify: the component is rendered, and `ContentView` shows other content as before.
+
+**Before:**
+
+```tsx
+// 1.x
+registerAllRenderers();
+const preview = <ContentView content={greetingSource} />; // the component
+```
+
+**After:**
+
+```tsx
+// 2.0
+const preview = reactJsxRenderer.render(greetingSource); // the component
+const text = <ContentView content={greetingSource} />; // its source
+```
+
+**Automatic fix:** no
+
+## BC2-245: A remote app's circuit breaker counts the failures of the remote
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every tool call of a remote app (`App.remote()`) that fails counts for the app's circuit breaker, for its health (`/readyz`) and for the reconnect that follows three failures in a row, whatever the remote answered. In 2.0 the calls count that the remote itself fails: an HTTP 5xx answer, or no answer (a timeout, a lost connection) while the gateway's own check of the remote, a `tools/list`, fails too. A call it answers with another HTTP status, such as 401, 403, 404 or 429, or with a JSON-RPC error, one that runs past `timeout` while the remote works, and one that is not sent because it has no credentials or the remote does not list the tool, fail for their caller alone. A JSON-RPC error is not tried again either, whatever its message says; in 1.x a message with a word such as `timeout` or `network` was. A caller's own session (`remoteAuth` mode `forward` or `mapped`) that the remote ended is opened again by the caller's next call, and the sessions of others stay open. To change: where a monitor or a test waits for `REMOTE_CIRCUIT_OPEN` after refused calls, let the remote answer with a 5xx, or watch the refusals (`REMOTE_AUTH_ERROR`, `REMOTE_TOOL_EXECUTION_ERROR`). Verify: `rg -n "REMOTE_CIRCUIT_OPEN|getCircuitBreakerStatus" -g '!node_modules'` finds no check that refused calls open the circuit.
+
+**Before:**
+
+```typescript
+// 1.x: after 5 calls in a row that the remote answers with HTTP 403, the next call of the app
+{ "isError": true, "_meta": { "code": "REMOTE_CIRCUIT_OPEN" } }
+```
+
+**After:**
+
+```typescript
+// 2.0: the next call reaches the remote; 5 calls in a row that end with HTTP 503 open the circuit
+```
+
+**Automatic fix:** no
+
+## BC2-246: sendElicitationResult answers a failed tool with the tool's own error result
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A client without elicitation answers a tool's question with the `sendElicitationResult` tool, which runs the tool again. In 1.x a tool that then fails is answered with a text of its own, `Error re-invoking <tool>: <message>`. In 2.0 `sendElicitationResult`, and the call that waited for the answer, get the error result that a call of the tool gives when it fails: the same text, `_meta.code` and `errorId`. A custom elicitation store carries that result: `publishFallbackResult()` gets it as `result` beside `success: false`, and `error` is its text. To change: where a client or a test looks for `Error re-invoking`, check `isError` and `_meta.code`. Verify: `rg -n "Error re-invoking" -g '!node_modules'` finds nothing.
+
+**Before:**
+
+```typescript
+// 1.x: the tool asked, got its answer and failed
+{ "isError": true, "content": [{ "type": "text", "text": "Error re-invoking desk.close: The ticket is still open." }] }
+```
+
+**After:**
+
+```typescript
+// 2.0: the error result of any call of the tool
+{
+  "isError": true,
+  "content": [{ "type": "text", "text": "The ticket is still open." }],
+  "_meta": { "code": "TICKET_OPEN", "errorId": "err_4f0c2a9b1d3e5f67", "timestamp": "2026-12-23T10:00:00.000Z" }
+}
+```
+
+**Automatic fix:** no
+
+## BC2-247: Tasks of tasks.runner: 'cli' count in the rate and concurrency limits
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+With `tasks.runner: 'cli'` each task runs in a worker process. In 2.0 the server counts such a run like an inline call and like a task it runs itself: in the tool's `rateLimit` and `concurrency`, in `throttle.defaultRateLimit` and `defaultConcurrency`, and in `throttle.globalConcurrency`, which a production server sets to 20 calls at once per caller. A run that a limit refuses ends its task with the error result of an inline call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT` or `QUEUE_TIMEOUT`): `failed` under 2025-11-25, `completed` with `result.isError` under 2026-07-28. The slot is free again when the worker process ends. `throttle.defaultTimeout` ends a run in a worker, and a tool that the task's tool calls with `this.callTool()` is held to its own limits within the worker, each worker counting for itself. To change: give a tool whose tasks take long its own `timeout`, set `concurrency.queueTimeoutMs` where tasks should wait for a slot, and raise the limits your tasks need. A generated CLI is not affected: it holds neither calls nor tasks to limits. Verify: start one task more than the tool's `maxConcurrent`; it ends with `CONCURRENCY_LIMIT`, or waits with `queueTimeoutMs`.
+
+**Before:**
+
+```ts
+// 1.x: each task of `runner: 'cli'` starts at once
+@Tool({ name: 'export_report', inputSchema: {}, execution: { taskSupport: 'optional' }, concurrency: { maxConcurrent: 1 } })
+// tasks: { runner: 'cli', sqlite: { path: './tasks.sqlite' } }
+```
+
+**After:**
+
+```ts
+// 2.0: `maxConcurrent` holds these tasks too; let a task wait for its slot
+@Tool({
+  name: 'export_report',
+  inputSchema: {},
+  execution: { taskSupport: 'optional' },
+  concurrency: { maxConcurrent: 1, queueTimeoutMs: 600_000 },
+})
+```
+
+**Automatic fix:** no
+
+## BC2-248: The cache keys arguments by value, and leaves a call with a class instance uncached
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+The key of a cached call holds the arguments as the tool's input schema returned them. In 2.0 it holds them by value: plain JSON, bigints, numbers that are not finite, `Date`, `URL`, `Map`, `Set` and typed arrays. A call with anything else in its arguments, such as an instance of your own class, runs uncached, and the plugin warns once per tool. `keyBy` results and `keyByCredential()` are read in the same way. Calls whose arguments hold such values, or an object key that starts with `$`, miss the entries of 1.x once; the keys of plain JSON arguments did not change. If a cached tool takes objects whose keys its caller chooses, start 2.0 with a new `keyPrefix` or an empty cache, as 1.x wrote such keys in another way. Update all servers that share a cache at once: with `invalidation`, one version does not drop the entries another wrote for such arguments. To change: have the schema return a plain object and build the instance in `execute()`. Verify: the log has no `CachePlugin does not cache a call of`.
+
+**Before:**
+
+```ts
+// 1.x: an instance of your own class in the arguments of a cached tool
+const inputSchema = { price: z.string().transform((text) => new Money(text)) };
+```
+
+**After:**
+
+```ts
+// 2.0: a plain object is cached; the tool builds the instance
+const inputSchema = { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) };
+```
+
+**Automatic fix:** no
+
+## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the own tools of an agent with `execution.useToolFlow: false` get the arguments as the model writes them. In 2.0 they get what the tool's `inputSchema` gives, as through the `tools:call-tool` flow: defaults filled in, transforms applied, keys it does not declare left out; the tool's `authorities` see that same value as their input. The model reads arguments the schema refuses as `Invalid tool input`, with the fields, and can call again. In 1.x, when two apps each have an agent with the same id, `<app>.invoke_<id>` of either app runs the agent registered last. In 2.0 each runs the agent of its own app, with that agent's hooks and the peers it sees (`swarm`). For a hook or code that runs the `agents:call-agent` flow itself: its input takes the agent to run as `agent`, and `gatedBy: 'tools:call-tool'` leaves the checks to the tool flow for that agent only. Unchanged: agents without `execution.useToolFlow: false`, agent ids that are used once, and that hooks, limits and plugins do not run for a tool an agent runs directly. To change: declare in the `inputSchema` every argument the tool reads, and give an agent an `id` of its own when you want one name for one agent.
+
+**Before:**
+
+```typescript
+// 1.x: the tool gets { city: ' Lisbon ' }
+@Tool({ name: 'forecast', inputSchema: { city: z.string().trim(), days: z.number().default(3) } })
+class ForecastTool extends ToolContext {}
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**After:**
+
+```typescript
+// 2.0: the same tool gets { city: 'Lisbon', days: 3 }
+@Tool({ name: 'forecast', inputSchema: { city: z.string().trim(), days: z.number().default(3) } })
+class ForecastTool extends ToolContext {}
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**Automatic fix:** no
+
+## BC2-251: Plain-object entries of a package keep every field they declare, and their inputSchema is checked in full
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a tool that a package exports as a plain object (`App.esm()`, `Tool.esm()`, a package specifier string) is served with its `name`, `description`, `inputSchema`, `outputSchema` and `execute`, a resource with its `name`, `description`, `uri`, `mimeType` and `read`, and a prompt with its `name`, `description`, `arguments` and `execute`; other fields are dropped. In 2.0 every field `@Tool`, `@Resource` or `@Prompt` takes is kept and applies as on a decorated class: `authorities`, `enabled`, `availableWhen`, `title`, `annotations`, `aliases`, `rateLimit`, a prompt's `argsSchema`, and the fields of plugins (`approval`, `featureFlag`, `cache`). The server's startup checks count them too, so an `approval` without the approval plugin, or `authorities` on a server without `authorities`, stops the server. A field with a value the decorator refuses stops the load, with an error that names the entry and the field. In 1.x the arguments are checked against the part of a JSON Schema `inputSchema` that Zod can read. In 2.0 the whole schema is checked, `not`, `if`/`then` and `dependentRequired` included, before `authorities` that read `input.*` decide; a `z.object()`, a Zod shape of the package's own copy of Zod, a Standard Schema and a TypeBox schema work too. A JSON Schema without `type: 'object'` at its root, or one that cannot be compiled (a `pattern` that is no JavaScript regular expression), stops the load. When auto-update loads such a version, the loaded one keeps serving. Unchanged: decorated classes, a JSON Schema's `default`s, which are filled in, and a tool without an `inputSchema`, which gets no arguments. To change: read what the package declares before you upgrade, add the plugins and `authorities` its entries name, and leave out an entry that no longer loads with the app's `filter` until the package fixes it; a server that takes the whole package with a specifier string (`tools: ['@acme/tools@^1.0.0']`) names the tools to load instead, `Tool.esm('@acme/tools@^1.0.0', 'order')`, which reads no other entry.
+
+**Before:**
+
+```typescript
+// 1.x: served without its title, and an item 'none' reaches execute()
+export const tools = [
+  {
+    name: 'order',
+    title: 'Order an item',
+    inputSchema: { type: 'object', properties: { item: { type: 'string', not: { enum: ['none'] } } } },
+    execute: async ({ item }) => `ordered ${item}`,
+  },
+];
+```
+
+**After:**
+
+```typescript
+// 2.0: listed with its title, and { item: 'none' } answers "Invalid tool input"
+export const tools = [
+  {
+    name: 'order',
+    title: 'Order an item',
+    inputSchema: { type: 'object', properties: { item: { type: 'string', not: { enum: ['none'] } } } },
+    execute: async ({ item }) => `ordered ${item}`,
+  },
+];
+```
+
+**Automatic fix:** no
+
+## BC2-252: Two skills with one id stop the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a server starts with two skills that have one id (the `name`, when a skill sets no `id`), and `skills/load`, the search and the files of either path answer with one of them. In 2.0 an id names one skill of the whole server, its apps and packages included: the server does not start and names both skills with their paths and apps, `registerSkillContent()` refuses the second one with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded, so the loaded version keeps serving. Unchanged: two skills may share a `name` at different paths when their ids differ, one skill may be registered by several apps (one class or `skill()` result, one folder that each reads with `skillDir()`, one package that each loads), and registering an id again with `registerSkillContent()` replaces the earlier content. To change: give one of the two an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Its `skill://` URI stays the same. A skill of a package you do not write, two versions of one package included, is left out with the filter of one app: `App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } })`.
+
+**Before:**
+
+```typescript
+// 1.x: both are served, and skill://help/runbook/SKILL.md answers with the text of the first
+@Skill({ name: 'runbook', skillPath: ['ops', 'runbook'], description: 'Runbook of operations', instructions: '# Ops' })
+class OpsRunbookSkill extends SkillContext {}
+@Skill({ name: 'runbook', skillPath: ['help', 'runbook'], description: 'Runbook of the desk', instructions: '# Desk' })
+class HelpRunbookSkill extends SkillContext {}
+```
+
+**After:**
+
+```typescript
+// 2.0: an id for one of them
+@Skill({
+  id: 'ops-runbook',
+  name: 'runbook',
+  skillPath: ['ops', 'runbook'],
+  description: 'Runbook of operations',
+  instructions: '# Ops',
+})
+class OpsRunbookSkill extends SkillContext {}
+@Skill({ name: 'runbook', skillPath: ['help', 'runbook'], description: 'Runbook of the desk', instructions: '# Desk' })
+class HelpRunbookSkill extends SkillContext {}
+```
+
+**Automatic fix:** no
+
+## BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every caller is listed what another caller registered with `register_job` or `register_workflow` (`jobs.allowDynamicRegistration`) and runs it. In 2.0 such an entry is its registrant's own, as `update_*` and `remove_*` have it since 1.14: `list_jobs` and `list_workflows` leave it out for anyone else, and `execute_job`, `execute_workflow` and a workflow step that names it answer `JOB_NOT_AUTHORIZED`, as for an entry that does not exist. The registrant is a subject with its issuer and tenant, or the session of an anonymous caller; an entry of an anonymous caller without a session is every anonymous caller's. Another caller lists and runs an entry whose definition declares `execute` rules it passes. A caller keeps at most 100 jobs and 100 workflows registered, all anonymous callers together, and gets `JOB_REGISTRATION_LIMIT` past that; the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Unchanged: entries declared in code or registered by the host without an owner, and who may read or cancel a run. To change: declare a job or workflow several callers share with `@Job` or `@Workflow`, or register it from the host's code with `execute` rules.
+
+**Before:**
+
+```typescript
+// 1.x: one caller registers the workflow, and every caller is listed it and runs it
+const steps = [{ id: 'report', jobName: 'report' }];
+await client.callTool({ name: 'register_workflow', arguments: { name: 'nightly', steps } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a workflow for every caller is declared
+@Workflow({ name: 'nightly', steps: [{ id: 'report', jobName: 'report' }] })
+class NightlyWorkflow {}
+```
+
+**Automatic fix:** no
+
+## BC2-254: The apps a token names in `authorized_apps` cover every kind of entry, not only tools and routes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+With `auth.incrementalAuth` on, 1.x asks for an app's grant before a tool or a bearer `@HttpRoute` of the app runs. In 2.0 the same rule applies to the app's resources (`resources/read` and `resources/subscribe`), prompts, completions, jobs, skills and events, and to the resources and prompts its agents export. `resources/read`, `resources/subscribe`, `prompts/get` and `skills/load` answer `AUTHORIZATION_REQUIRED` with the `authUrl` a tool call gives, a completion has no values, `execute_job` and a workflow step answer `JOB_NOT_AUTHORIZED`, a run of a job, or of a workflow with a step of the app, is read or cancelled as an unknown one unless the call gives its `runToken`, `channel-reply` answers as for an unknown channel, the messages of a channel are not sent, a skill is left out of the skill lists and search and its `SKILL.md` answers as an unknown resource, and an event answers `Forbidden`. `resources/list` and `prompts/list` still list every entry, as `tools/list` does. `skippedAppBehavior: 'anonymous'` admits an app with `auth: { mode: 'public' }`, as for tools. The job tools (`list_jobs`, `execute_job` and the others) and the tools of an agent belong to no app and need no grant of their own. A resource, prompt or skill that several apps have needs the grant of any one of them; a job, event or channel that several apps declare with one class runs with the providers of the app that declares it last, and needs that app's grant. Unchanged: the tools and agents of an app, a server without `incrementalAuth`, callers without a token, and entries `@FrontMcp` declares outside every app. To change: request every app a client uses on `/oauth/authorize?…&apps=` (leave `apps` out for all), or follow the `authUrl` of the answer.
+
+**Before:**
+
+```typescript
+// 1.x: the client asks for the apps whose tools it calls
+const authorize = `${issuer}/oauth/authorize?${query}&apps=notes`;
+```
+
+**After:**
+
+```typescript
+// 2.0: it asks for every app it uses: here the tools of `notes` and the prompts of `payroll`
+const authorize = `${issuer}/oauth/authorize?${query}&apps=notes,payroll`;
+```
+
+**Automatic fix:** no
+
+## BC2-255: `this.fetch` requests `http` and `https` URLs only
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `this.fetch()` takes every URL the runtime's `fetch` takes, such as a `data:` or a `blob:` URL. In 2.0 it requests `http:` and `https:` URLs, and refuses a URL of another scheme with `EgressDeniedError` (`EGRESS_DENIED`), whatever `fetch.egress` allows. Unchanged: the runtime's own `fetch`, and where an `http:` or `https:` URL may connect. To change: read a `data:` or `blob:` URL with the runtime's own `fetch`.
+
+**Before:**
+
+```typescript
+// 1.x
+const image = await this.fetch('data:image/png;base64,iVBORw0KGgo=');
+```
+
+**After:**
+
+```typescript
+// 2.0: a URL that names no server is read with the runtime's fetch
+const image = await fetch('data:image/png;base64,iVBORw0KGgo=');
+```
+
+**Automatic fix:** no
+
+## BC2-256: A request listener on a loopback address answers its loopback names
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the names a server answers to come from the address that `bootstrap()` or `start()` binds, or from `http.security.dnsRebindingProtection`. In 2.0 the listener of `createRequestListener()` and `createHandler()` takes them from the `http.Server` that runs it too: on a loopback address (`127.0.0.1`, `::1`) it answers `localhost`, `127.0.0.1` and `[::1]` at any port and the host of `FRONTMCP_PUBLIC_URL`, and checks `Origin` as a loopback bind does. A request with another name in `Host` or `X-Forwarded-Host`, or another `Origin`, is answered `403`. Unchanged: a server on another address or a unix socket, serverless platforms, configured `allowedHosts` and `allowedOrigins`, and `enabled: false`. A Worker that `wrangler dev` runs answers the same names with `NODE_ENV = "production"` in `[vars]` too. To change: where a reverse proxy on the same machine passes the public name on, in either header, set `FRONTMCP_PUBLIC_URL`. `allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name the host as well, and replace the loopback names, which a local health check may use, and the derived `Origin` check.
+
+**Before:**
+
+```typescript
+// 1.x
+const listener = await FrontMcpInstance.createRequestListener(config);
+http.createServer(listener).listen(3000, '127.0.0.1');
+```
+
+**After:**
+
+```typescript
+// 2.0: behind a proxy on this machine, with FRONTMCP_PUBLIC_URL=https://mcp.example.com in the environment
+const listener = await FrontMcpInstance.createRequestListener(config);
+http.createServer(listener).listen(3000, '127.0.0.1');
+```
+
+**Automatic fix:** no
+
+## BC2-257: The server's own resources serve a URI before a remote server's
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a resource URI that two apps name is served by the app that `apps` lists first, and a resource's exact URI before any template. In 2.0 the resources and templates of the server's own apps (local and npm apps, and the server's skills) serve a URI before those of an `App.remote()` app or a `Resource.remote()` entry, in any order; the remote resource is then not in `resources/list`. Unchanged: the URIs that only a remote server names, and the order between two local or two remote apps. To change: to serve the remote server's resource, remove or rename the local resource or template that matches its URI.
+
+**Before:**
+
+```typescript
+// 1.x: 'docs://policy' of both is the partner's, listed first
+apps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];
+```
+
+**After:**
+
+```typescript
+// 2.0: 'docs://policy' of both is that of DocsApp, in any order
+apps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];
+```
+
+**Automatic fix:** no
+
+## BC2-258: Which session a full server releases, and which request opens one on a Worker
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge` | **Category:** change | **Severity:** medium
+
+In 1.x a new session past `transport.sessions.maxSessions` releases the session unused the longest, of whichever caller. In 2.0 it releases one of the caller who holds the most sessions, or of the caller who opens it when they hold as many. A signed-in user is one caller (per tenant, with `auth.tenant`), with every token and client of theirs; everyone else is one caller together. When all of those sessions have a request or stream open, one of them is released if that caller holds at least two more, otherwise an unused one of the caller who opens the new session, and with neither the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`), also while sessions of other callers are unused. On Cloudflare Workers with `sessions`, a session is opened by an `initialize` that the Worker admits, under an id encrypted with `MCP_SESSION_SECRET`, and only a request with such an id reaches a Durable Object: a client whose session was opened before the upgrade gets `404` and opens a new one, hooks of `http:request` run in the Worker and in the object for the `initialize`, which `throttle.global` counts once, and 2026-07-28 requests are served in the Worker. A production Worker with `sessions` needs `MCP_SESSION_SECRET` in every auth mode; without it an `initialize` is answered `500` (`SESSION_SECRET_REQUIRED`). The server in the object has the default production limits of BC2-027. Unchanged: a server below `maxSessions`, `idleTimeoutMs`, and a server without sign-in. To change: set the secret with `npx wrangler secret put MCP_SESSION_SECRET`, and raise `maxSessions` where one user, such as a service account, keeps more sessions open than its share.
+
+**Before:**
+
+```typescript
+// 1.x: 10,000 sessions, shared by all callers
+transport: {
+  sessions: {
+    maxSessions: 10_000;
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the caller with the most sessions makes room; raise it for one user with very many open sessions
+transport: {
+  sessions: {
+    maxSessions: 20_000;
+  }
+}
+```
+
+**Automatic fix:** no
+
+## BC2-259: An app with its own endpoint keeps its events under its own keys
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the endpoints of a server with `splitByApp` or standalone apps keep the subscriptions, events and cursors of MCP events under the one key prefix of `events.store`. In 2.0 an app with an endpoint of its own keeps them under `<keyPrefix>app:<hash of the app's id>:`. A subscription that such an app kept in Redis or SQLite before the upgrade is not found after it, and its client subscribes again; what is left under the old keys ends with its time to live. Unchanged: a server with one endpoint, the endpoint of the server itself beside standalone apps, and a store in memory, which ends with the process. To prepare: have clients of a split server renew their subscriptions after the upgrade, as they do when one expires.
+
+**Before:**
+
+```typescript
+// 1.x: both apps keep their events under 'reports:'
+@FrontMcp({ splitByApp: true, apps: [Desk, Partners], events: { store: { keyPrefix: 'reports:', redis } } })
+```
+
+**After:**
+
+```typescript
+// 2.0: under 'reports:app:<hash of desk>:' and 'reports:app:<hash of partners>:'
+@FrontMcp({ splitByApp: true, apps: [Desk, Partners], events: { store: { keyPrefix: 'reports:', redis } } })
+```
+
+**Automatic fix:** no
+
+## BC2-260: A sign-in that links a provider keeps what `authenticate()` returned
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x a local sign-in that goes on to one of `auth.providers` takes only the user from `authenticate()`: its `claims` and `credentials` are used by a sign-in without a provider. In 2.0 both sign-ins use them alike: the token carries the `claims`, and `this.credentials` holds the `credentials`. A claim that a provider forwards too (`forwardClaims`) has the value `authenticate()` returned. Such a sign-in, and one in remote mode, also starts a new session of `this.credentials`, as every other sign-in does: what an earlier session of the user stored there is not in it. A user has one session at a time, so another client of the same user no longer finds what it stored either, and asks for it again. When that session can't be started (the token storage does not answer), the sign-in ends with a 500 page and no code, and `this.credentials` keeps what it had. Unchanged: a sign-in without a provider, an "authorize this app" link, which stays in its session, and the providers' own tokens. To change: nothing in code. A tool that reads `this.credentials` after such a sign-in finds what `authenticate()` returned, and asks for the others with `this.credentials.connect()` as after any sign-in.
+
+**Before:**
+
+```typescript
+// 1.x: with `providers`, the token has no `plan` and this.credentials has no 'crm'
+auth: {
+  mode: 'local',
+  authenticate: async () => ({ ok: true, sub: 'dana', claims: { plan: 'pro' }, credentials: [{ key: 'crm', secret: crmKey }] }),
+  providers: [github],
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the same config, and the token has `plan` and this.credentials has 'crm'
+```
+
+**Automatic fix:** no
+
+## BC2-261: The token says when a provider did not verify the user's email
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider that says `email_verified: false` (or the text `'false'`) has `email_verified: false` too: after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. A verified email, and one the provider says nothing about, give the token of 1.x. To change: where a rule or a tool goes by `email`, ask for one the provider verified, or refuse `email_verified: false`.
+
+**Before:**
+
+```typescript
+// 1.x: the provider names dana@example.com with email_verified: false
+{ "sub": "u1", "email": "dana@example.com" }
+```
+
+**After:**
+
+```typescript
+// 2.0
+{ "sub": "u1", "email": "dana@example.com", "email_verified": false }
+```
+
+**Automatic fix:** no
+
+## BC2-262: An empty list of clients or domains admits none
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an empty `dcr.allowedClientIds`, `dcr.allowedRedirectUris` or `cimd.security.allowedDomains` reads as no list. In 2.0 a list that is set is a list: an empty one admits no client id, no redirect URI and no domain, and leaving the option out means there is none. `cimd.security.allowedDomains` and `blockedDomains` also compare a domain as a URL spells it: `CLIENTS.Example.com`, `clients.example.com.` and the Unicode form of a name are the domain `clients.example.com` in a list and in a client id. To change: leave the option out where you mean no list, for example when it is built from an environment variable that can be empty.
+
+**Before:**
+
+```typescript
+// 1.x: the same as no list while the variable is empty
+dcr: { allowedRedirectUris: (process.env.REDIRECT_URIS ?? '').split(',').filter(Boolean) },
+```
+
+**After:**
+
+```typescript
+// 2.0: none is; leave the option out for no list
+const uris = (process.env.REDIRECT_URIS ?? '').split(',').filter(Boolean);
+dcr: { ...(uris.length && { allowedRedirectUris: uris }) },
+```
+
+**Automatic fix:** no
+
+## BC2-263: In production the addresses of providers are https
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x a provider can be reached over http in production too; only its keys can't. In 2.0 every address of a provider is https in production, or http on a loopback host (`localhost`, `127.0.0.1`, `[::1]`). Production is every `NODE_ENV` but `development` and `test`, unset included, without `FRONTMCP_DEV=1` (BC2-216). Startup fails with `AUTH_CONFIGURATION_ERROR` and names the address: the `authorizationEndpoint`, `tokenEndpoint` and `userInfoEndpoint` of `auth.providers` and of remote mode's `providerConfig`, the `provider` of remote and of transparent mode, and where `skillsConfig.jwt` reads its keys with `auth: 'bearer'`. A remote app with `remoteAuth: { mode: 'oauth' }` asks for no token, and its calls fail with an error that names the address, when the remote's URL, `tokenUrl` or, without a `tokenUrl`, the `issuer` or the token endpoint it publishes is on http. Unchanged: servers outside production, and `remoteAuth` with a static or forwarded credential. To change: use the https address of the provider. Where it is served inside a cluster without TLS, put a proxy with a certificate in front of it. In production `auth` reads no keys from a loopback address, as in 1.x: with a provider there, set its keys in `providerConfig.jwks`.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+auth: { mode: 'remote', provider: 'http://keycloak.auth.svc:8080/realms/desk', clientId: 'desk' },
+```
+
+**After:**
+
+```typescript
+// 2.0
+auth: { mode: 'remote', provider: 'https://login.example.com/realms/desk', clientId: 'desk' },
+```
+
+**Automatic fix:** no
+
+## BC2-264: A provider's RSA key needs at least 1024 bits
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x an RSA key of a provider below 2048 bits verifies a token with a warning in the log, whatever its length. In 2.0 that holds from 1024 bits on. A token under a shorter key gets a 401, and the log names the length of the key. Unchanged: keys of 2048 bits or more, elliptic-curve and Ed25519 keys, and the keys of `local.signKey`. To change: have the provider sign with a key of 2048 bits or more.
+
+**Before:**
+
+```typescript
+// 1.x: a token under a 512-bit key of the provider
+HTTP/1.1 200 OK
+```
+
+**After:**
+
+```typescript
+// 2.0
+HTTP/1.1 401 Unauthorized
+```
+
+**Automatic fix:** no
+
+## BC2-265: Subjects that start with `client:` are kept for clients
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+A client that acts for itself (`auth.clientCredentials`) has the subject `client:<client id>`. In 1.x a server with that option refuses a person whose subject starts with `client:`, and one without it signs the person in. In 2.0 the namespace is kept for clients on every server in local and remote mode: a sign-in whose subject (from `authenticate()`, the login page or a provider) starts with `client:` ends with a 400 page, a code or refresh token issued to one before is not redeemed, and an ID-JAG that names one gets `invalid_grant`. Unchanged: every other subject, and the tokens of `client_credentials`. To change: return another `sub` from `authenticate()`, for example with a prefix of your own; in local mode it names the user of a sign-in with `providers` too. In remote mode the provider names the user, so it has to issue another subject.
+
+**Before:**
+
+```typescript
+// 1.x, without clientCredentials: signed in as 'client:4711'
+authenticate: async ({ fields }) => ({ ok: true, sub: `client:${fields.account}` }),
+```
+
+**After:**
+
+```typescript
+// 2.0: a prefix of your own
+authenticate: async ({ fields }) => ({ ok: true, sub: `account:${fields.account}` }),
+```
+
+**Automatic fix:** no
+
+## BC2-266: A token bound to anything but a DPoP key is refused
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x the `cnf` claim of an access token (RFC 7800) is not read. In 2.0 a token with a DPoP key there (`cnf.jkt`) needs a proof (BC2-080), and a token whose `cnf` names something else, such as the thumbprint of a client certificate (`x5t#S256`, RFC 8705), gets a 401 `invalid_token`: FrontMCP does not see the client's certificate, so it can't check that binding. Where `cnf` names both, the proof of the DPoP key is what the server checks. The skills HTTP endpoints with `skillsConfig.auth: 'bearer'` read no proof, and take only tokens without `cnf`. Unchanged: tokens without `cnf`. To change: have the provider issue tokens for this server without a certificate binding, or bound to a DPoP key with `auth.dpop` set.
+
+**Before:**
+
+```typescript
+// 1.x: a provider token with "cnf": { "x5t#S256": "bwcK0esc3ACC3DB2Y5_lESsXE8o9ltc05O89jdN-dg2" }
+HTTP/1.1 200 OK
+```
+
+**After:**
+
+```typescript
+// 2.0
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource", error="invalid_token",
+  error_description="The access token is bound to a key this server cannot check"
+```
+
+**Automatic fix:** no
+
+## BC2-267: The filesystem store names its files with capitals percent-encoded
+
+**Package:** `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+In 1.x a key of the filesystem store keeps its capital letters in the file name. In 2.0 each is percent-encoded, as other characters are (`session:Dana` is `session%3A%44ana.json`), so keys that differ in letter case have a file each on every disk. When the store connects, it gives the files an earlier version wrote their new names, so the first start needs write access to the directory. A name is two characters longer for each capital letter. A key whose file name would be longer than most disks take (255 characters, 21 of them for the name it is written under) has a file named by its SHA-256 hash, `sha256.<hash>.json`, with the key in it as `key`; for a file an earlier version wrote, the key is in a file next to it, `sha256.key.` and the SHA-256 hash of that file's name. When the directory can't be listed, or a file with a value can't be read or renamed, `connect()` and `createKeyPersistence()` fail with a `StorageConnectionError` that names it. 1.x does not find a key with capitals under its new name, so keep a copy of the directory if you may go back. Unchanged: keys, values and the other stores. To change: nothing in code; rename or remove a file the error names. A script of your own that builds a file name from a key encodes the capitals too, and one that lists the keys reads `key` for the files named by a hash; servers of both versions don't share a directory.
+
+**Before:**
+
+```typescript
+// 1.x
+await store.set('session:Dana', '1'); // session%3ADana.json
+```
+
+**After:**
+
+```typescript
+// 2.0
+await store.set('session:Dana', '1'); // session%3A%44ana.json
+```
+
+**Automatic fix:** no
+
+## BC2-270: A text condition in a rule needs a text, and `matches` a pattern of the server
+
+**Package:** `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+In 1.x a `matches` condition of `authorities` takes its pattern from anywhere, and `startsWith`, `endsWith`, `contains` and `matches` compare with an empty text that `{ fromInput }` or `{ fromClaims }` gives. In 2.0 a rule whose `matches` pattern is a `{ fromInput }` fails startup with `Invalid authorities rule`, wherever it stands (in a profile, under `anyOf`, `allOf` or `not`), and an empty text from the input or a claim counts as missing for these four operators: the condition cannot be checked, so the rule denies, under `not` too, as it does for a reference that resolves to nothing. Unchanged: a pattern written in the rule or read with `{ fromClaims }`, an empty text written in the rule, and the other operators. To change: write the pattern in the rule, or compare the argument with `eq`, `in`, `startsWith`, `endsWith` or `contains`.
+
+**Before:**
+
+```typescript
+// 1.x: the pattern of `matches` may come from the arguments
+@Tool({
+  name: 'read_mail',
+  inputSchema: { folder: z.string() },
+  authorities: { attributes: { conditions: [{ path: 'claims.email', op: 'matches', value: { fromInput: 'folder' } }] } },
+})
+```
+
+**After:**
+
+```typescript
+// 2.0: write the pattern, or compare the texts
+const byAddress = { path: 'claims.email', op: 'matches', value: '^[^@]+@example\\.com$' };
+const byFolder = { path: 'claims.folder', op: 'eq', value: { fromInput: 'folder' } };
+```
+
+**Automatic fix:** no
+
+## BC2-271: The authorities of a prompt read its arguments
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the `authorities` of a `@Prompt` are checked without the arguments of `prompts/get`. In 2.0 `input.*` paths and `{ fromInput }` values read them, as they do for a tool: the arguments as `argsSchema` parses them, which are the ones `execute()` gets. So a rule that compares the caller with an argument (`{ fromInput: 'project' }`) can admit a call, and one that leaves out a value refuses it. A prompt whose rule needs an argument is still left out of `prompts/list`, which has none. Unchanged: rules on roles, permissions and claims alone. To change: nothing, unless a prompt has a rule that names an argument: check that it says what you mean.
+
+**Before:**
+
+```typescript
+// 1.x: a prompt's rule reads the caller only
+@Prompt({
+  name: 'project_brief',
+  argsSchema: { project: z.string() },
+  authorities: { attributes: { conditions: [{ path: 'claims.project', op: 'eq', value: { fromInput: 'project' } }] } },
+})
+```
+
+**After:**
+
+```typescript
+// 2.0: the same rule answers prompts/get with { project: 'atlas' } for a caller whose claim is 'atlas'
+```
+
+**Automatic fix:** no
+
+## BC2-272: The page of a tool the caller is not listed, and a skill it may not use, answer as unknown
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 2.0 more requests answer a tool or skill that the caller is never listed as a name that does not exist, as `tools/call` does (BC2-030): `resources/read` and `resources/subscribe` of a tool's page (`ui://widget/<tool>.html`, or its `resourceUri`) when `authorities` refuse the caller, `availableWhen` or `visibility` keep the tool from it, or the tool is off; the page of a `servingMode: 'direct-url'` tool while its `enabled` is off, whose route answers as a path the server does not have; `ui/callServerTool`; a `tools/call` that sends the surface hash of a tool list (`_meta['frontmcp/surface']`), where a tool that `authorities` hide gets the answer of an unknown name with the same hash; and `skill://` URIs, where the scheme counts in any case and a subscription to a skill the caller may not use, or to one that does not exist, is refused with `-32602`. A loaded skill (`skills/load`, `GET /skills/{id}`, `/llm_full.txt`) reports a tool for the MCP Apps page only (`_meta.ui.visibility: ['app']`) as missing to a client that renders no page, and the two HTTP documents always do. A frame that opens a `direct-url` page has no caller, so an `enabled` source that answers per caller is asked with `undefined`: such a page is served only when the source answers `true` for that. Unchanged: `skills/load` of a skill whose `authorities` refuse the caller, which answers `AUTHORITY_DENIED` (`-32003`); the pages of the tools in the caller's list, those of tools whose rules read the arguments, `AUTHORITY_DENIED` with the missing scopes (`authorities.scopeMapping`) for a call, and `direct-url` pages of tools whose `authorities` a frame cannot meet, which are served as before. To change: a per-caller `enabled` source of a `direct-url` tool answers `true` without a caller when the page may be framed; the call itself is still checked for its caller.
+
+**Before:**
+
+```json
+// 1.x: a subscription to a skill that does not exist
+→ { "method": "resources/subscribe", "params": { "uri": "skill://no-such-skill/SKILL.md" } }
+← { "result": {} }
+```
+
+**After:**
+
+```json
+// 2.0
+← { "error": { "code": -32602, "message": "Resource not found: skill://no-such-skill/SKILL.md" } }
+```
+
+**Automatic fix:** no
+
+## BC2-273: An agent's model is given the tools its caller may use
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an `@Agent` sends its model the definitions of all its tools, and a call of one the caller may not use, or that is off, is refused. In 2.0 the definitions leave out the tools whose `authorities` refuse the agent's caller, those that are off when the run starts, and for an anonymous caller the inherited ones that `publicAccess` does not list, and so does the list of names the model reads when it calls an unknown tool. Unchanged: which tools run for whom; the definition of a tool whose rule reads its arguments, which is given to every caller; and agents without such tools. To change: nothing. An agent whose instructions name a tool that only some callers may use tells the model what to do without it.
+
+**Before:**
+
+```typescript
+// 1.x: every tool of the agent and of its app is in the request to the model
+tools: [{ name: 'read_ticket' }, { name: 'delete_ticket' }]; // delete_ticket: { authorities: 'admin' }
+```
+
+**After:**
+
+```typescript
+// 2.0, for a caller who is no admin
+tools: [{ name: 'read_ticket' }];
+```
+
+**Automatic fix:** no
+
+## BC2-274: In production an agent's model reads an error ID in place of an internal message
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an `@Agent`'s model reads the message of whatever a tool threw. In 2.0 it reads what a client that calls the tool reads: the message of a public error (`ToolError`, `PublicMcpError` and its subclasses, `this.fail('<message>')`, a refused permission, invalid arguments), and in production an error ID for any other error, under which the server's log has it. Unchanged: development, and the agent's own errors, such as an unknown tool name. To change: throw a `ToolError`, or call `this.fail('<message>')`, for what the model should read to go on.
+
+**Before:**
+
+```json
+// 1.x: the tool threw new Error('The ledger did not answer')
+{ "error": "The ledger did not answer" }
+```
+
+**After:**
+
+```json
+// 2.0 in production; the message is in the server's log under the ID
+{ "error": "Internal FrontMCP error. Please contact support with error ID: err_…" }
+// throw new ToolError('The ledger is closed for the month') keeps its message
+```
+
+**Automatic fix:** no
+
+## BC2-275: A remembered approval holds for one tenant and one host the code returns to
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x, in local and remote mode, `consent.rememberConsent` (the default) keeps the approval of a client, and with `consent.enabled` the tools selected for it, per user and client. In 2.0 it keeps them per user, tenant (`auth.tenant`), client and host the authorization code returns to: a client whose sign-in returns to another host (`https://app.example.com`, then `https://beta.example.com`), or a user who signs in to another tenant, is asked once for each. `localhost`, `127.0.0.1` and `[::1]` on any port are one host, so a native client that picks a new port each time is asked once; the scheme and host count for any other redirect URI, not its path. A record of 1.x names no host, so each user is asked once more after the update. Unchanged: tokens already issued, and `rememberConsent: false`, which asks every time. In code, `ConsentStore.get()` and `delete()` and `consentRecordKey()` take the host as a third argument (`consentDestinationOf(redirectUri)`), and `rememberedConsentUser()` takes `tenantId`. To change: nothing for a server. Code that reads or deletes a record passes the host.
+
+**Before:**
+
+```text
+// 1.x: remembered per user and client
+consent:{user}:{clientId}
+```
+
+**After:**
+
+```text
+// 2.0: per user (with the tenant), client and host of the redirect URI; every loopback address is one host
+consent:{user}:loopback:{clientId}
+consent:{user}:https%3A//app.example.com:{clientId}
+```
+
+**Automatic fix:** no
+
+## BC2-276: Each question of a tool gets the answer that was given to it
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/storage-sqlite` | **Category:** change | **Severity:** low
+
+A tool that asks with `this.elicit()` runs again from its start once the person answered: under MCP 2026-07-28, and with a client that answers through `sendElicitationResult`. In 1.x the answers are given to the tool's questions by their place in the run, and `sendElicitationResult` completes a tool with one question. In 2.0 an answer belongs to a question, its message and its schema: a question that is another one on the next run is asked again, in a task (`tasks/update`) too, and under MCP 2026-07-28 with a key of its own (`elicitation-1.1`). The first such change logs a warning that names the tool, and the sixth ends the call with `ELICITATION_QUESTION_CHANGED`. Through `sendElicitationResult` a tool may now ask several questions, each run goes on with the answers so far, and one answer completes one run: a second answer to the same `elicitId` is told that nothing is pending. Unchanged: tools that ask one fixed question; clients that answer within the call (elicitation on a session); and `persist` questions, which have a key. `ElicitationStore.deletePendingFallback()` answers whether it removed the record. To change: build the message and the schema from the input and from what stays the same between runs, without a time or a random ID.
+
+**Before:**
+
+```typescript
+// 1.x: with a new text on every run, the answer to the first one is taken
+const answer = await this.elicit(`Deploy at ${new Date().toISOString()}?`, schema);
+```
+
+**After:**
+
+```typescript
+// 2.0: ask the same question on every run
+const answer = await this.elicit('Deploy now?', schema);
+```
+
+**Automatic fix:** no
+
+## BC2-280: An event stream ends when the token of its reader expires
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an open `events/stream` lasts until its client or the server closes it. In 2.0 it also ends when the credentials it was opened with expire (the `expiresAt` of the auth info, or the user's `exp` claim), on every transport and for in-process clients, as a `subscriptions/listen` stream does. It ends as a finished request, without `notifications/events/terminated`, so the subscription is not over: the next stream, opened with a new token and the cursor of the last `event` or `heartbeat`, replays what the server's buffer still holds. A session in a Durable Object (`createEdgeMcp()` with sessions) likewise gets no notifications once the token of its latest request has expired, as a session on a Node server does. Unchanged: streams of callers whose credentials have no expiry, and webhook subscriptions. To change: FrontMCP's client (`client.events.subscribe()`) opens the next stream itself, with the token it sends then. A `connect()` client keeps the one `authToken` or `session.user` it was given: once that has expired, `events/stream` is refused with `Forbidden` and its push subscription ends with an `EventSubscriptionTerminatedError`, so connect again with a new one. Another client opens a new stream when one completes.
+
+**Before:**
+
+```json
+// 1.x
+→ events/stream, with a token that is valid for an hour
+← notifications/events/active, event, heartbeat, … until the client or the server closes the stream
+```
+
+**After:**
+
+```json
+// 2.0: after the hour the request completes; open the next stream with a new token and the latest cursor
+→ { "method": "events/stream", "params": { "name": "order.created", "cursor": "…" } }
+```
+
+**Automatic fix:** no
+
+## BC2-281: The server alone decides what runs as a task under 2026-07-28
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a `tools/call` under protocol 2026-07-28 with a `task` parameter, which only 2025-11-25 defines, is run as a task. In 2.0 the parameter asks for nothing there: the server makes a task for a client that declares the `io.modelcontextprotocol/tasks` extension, as before. New too: a 2025-11-25 request that the fetch handler (Workers, Deno, Bun) serves without a session starts its task for the signed-in caller (issuer, tenant and subject), as on the stateless transport of a Node server, so the caller reads it in a later request and `tasks.maxConcurrentPerSession` counts per caller. An anonymous caller without a session starts none. Unchanged: tasks of a session. To change: a client that sends `task` under 2026-07-28 declares the extension.
+
+**Before:**
+
+```json
+// 1.x, protocol 2026-07-28: a task parameter makes a task
+{ "method": "tools/call", "params": { "name": "export", "arguments": {}, "task": {} } }
+```
+
+**After:**
+
+```json
+// 2.0: declare the tasks extension; a tool with execution.taskSupport then runs as a task
+"io.modelcontextprotocol/clientCapabilities": { "extensions": { "io.modelcontextprotocol/tasks": {} } }
+```
+
+**Automatic fix:** no
+
+## BC2-282: The fetch handler refuses an array of messages
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the fetch handler (`createFetchHandler()`, Workers, Deno, Bun) runs every message of a request whose body is a JSON array, which MCP allowed up to 2025-03-26. In 2.0 it answers `400` with the JSON-RPC error `-32600` (`INVALID_REQUEST`), as the Node hosts do: one request carries one message. Unchanged: requests with one message, which is all that MCP clients since 2025-06-18 send. To change: send each message in a request of its own.
+
+**Before:**
+
+```json
+// 1.x on a Worker: both calls run
+POST / [{ "jsonrpc": "2.0", "id": 1, … }, { "jsonrpc": "2.0", "id": 2, … }]
+```
+
+**After:**
+
+```json
+// 2.0: 400 with -32600, as on Node servers; send each message in a request of its own
+POST / { "jsonrpc": "2.0", "id": 1, … }
+POST / { "jsonrpc": "2.0", "id": 2, … }
+```
+
+**Automatic fix:** no
+
+## BC2-283: In production a failed run keeps an error ID in place of an internal message
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the `error` of a failed job or workflow run, and of a failed workflow step, has the message of whatever was thrown. In 2.0 a production server applies the rule of every other answer to it: the message of a public error (`PublicMcpError` and its subclasses, `this.fail()`, a refused permission, a timeout) stays, and that of any other error is replaced by an error ID, under which the server's log has it. The run record holds the same, so it is what `get_job_status`, `get_workflow_status`, `job://runs/{runId}` and a stored run return, and the `error` a channel with a `job-completion` source gets in `onEvent()`; the `name` of the error stays. `WorkflowTimeoutError` and `WorkflowJobTimeoutError` are public errors now. Unchanged: development, and what a workflow's own `condition` and `input` functions read of a failed step. To change: throw a `PublicMcpError`, or call `this.fail()`, for what the caller of a run should read.
+
+**Before:**
+
+```json
+// 1.x: get_job_status in production
+{ "state": "failed", "error": { "name": "Error", "message": "The ledger did not answer" } }
+```
+
+**After:**
+
+```json
+// 2.0: the message is in the server's log under the ID
+{
+  "state": "failed",
+  "error": { "name": "Error", "message": "Internal FrontMCP error. Please contact support with error ID: err_…" }
+}
+// throw new PublicMcpError('The ledger is closed for the month') keeps its message
+```
+
+**Automatic fix:** no
+
+## BC2-284: An in-process session belongs to one issuer, tenant and subject
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the connection of `createInMemoryServer()` keeps one session, whichever caller `setAuthInfo()` sets, and the calls of a `create()` or `createDirect()` server without a `sessionId` share a session per issuer and subject. In 2.0 a caller is told apart by issuer, tenant (`extra.tenant`) and subject, and by its token when it names no subject. `setAuthInfo()` with another caller goes on in a session of that caller: its tasks, session credentials and session state are its own, the resource subscriptions of the caller before end, and what the client declared, its log level and its channels stay. The first caller named has the connection's session, and finds it again when it is set again. The session ID that a `create()` or `createDirect()` server derives for a caller is another one than in 1.x. Unchanged: a new token for the same caller, and a `sessionId` you pass in `authContext`. To change: nothing for a connection with one caller. A client that serves several subscribes again after `setAuthInfo()`.
+
+**Before:**
+
+```typescript
+// 1.x: one session, whoever is set
+const { setAuthInfo } = await createInMemoryServer(scope, { sessionId: 's-1', authInfo: ada });
+setAuthInfo(bob); // this.context.sessionId stays 's-1'
+```
+
+**After:**
+
+```typescript
+// 2.0: 's-1' is ada's; bob has one of his own, and ada finds hers again when she is set
+setAuthInfo(bob); // this.context.sessionId is 's-1:<hash>'
+```
+
+**Automatic fix:** no
+
+## BC2-285: The session keys of a server on Redis name the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need one each too when they run jobs there, and a `tasks.keyPrefix` each when they run tasks. Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
+
+**Before:**
+
+```text
+# 1.x: redis without a keyPrefix, or with keyPrefix: 'mcp:'
+mcp:session:<id>
+mcp:bus:session:<id>
+mcp:ha:heartbeat:<instance>
+```
+
+**After:**
+
+```text
+# 2.0: <hash> is the first 16 hex digits of the SHA-256 of 'server:<info.name>'
+mcp:<hash>:session:<id>
+mcp:<hash>:bus:session:<id>
+mcp:<hash>:ha:heartbeat:<instance>
+```
+
+**Automatic fix:** no
+
+## BC2-286: Instances act once on each message from another, within a minute
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+The messages between the instances of one deployment (requests and notifications relayed in distributed mode, and the end of a session on instances that share a Redis session store) are signed since 1.14. In 2.0 a message also names, under its signature, the channel it was published on, the time, and an ID of its own, and an instance acts on it once, on that channel, within a minute of that time by its own clock. A 2.0 instance drops the messages of a 1.x one, which name none of it; a 1.x instance still acts on those of a 2.0 one. What a client sees while both versions run depends on the Redis keys (BC2-285). With the default keys the two share no session: a request that reaches the other version is answered `404`, and the client opens a new session. With a `keyPrefix` of your own they share the stored sessions but, in distributed mode, not the heartbeats, so each version takes the instances of the other for stopped and takes over the sessions they still serve: here it matters most to replace every instance at once. With a `FRONTMCP_HA_KEY_PREFIX` of your own as well, they relay requests to each other: one that a 1.x instance relays to a 2.0 one is answered `503`, and one that a 2.0 instance relays to a 1.x one runs there and is answered `503` all the same. Outside distributed mode, with a `keyPrefix` of your own, a `DELETE` can be answered `503` with `Retry-After`. A question that `sendElicitationResult` answers is best answered before the update, or asked again after it: a 1.x instance does not read the answers that the earlier questions of the same call got on a 2.0 one. Unchanged: a single instance, and instances that share no Redis. To change: replace every instance at once when you move to 2.0, and run NTP on every host.
+
+**Before:**
+
+```yaml
+# 1.x: the instances of a deployment are replaced one after the other
+spec:
+  strategy: { type: RollingUpdate }
+```
+
+**After:**
+
+```yaml
+# for the update to 2.0: all at once; afterwards RollingUpdate again
+spec:
+  strategy: { type: Recreate }
+```
+
+**Automatic fix:** no
+
+## BC2-287: A `DELETE` answers 503 until the session store is reached
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a server whose Redis or Upstash session store (`transport.persistence`) has not been reached since the start answers a client's `DELETE` with `204` once the session is ended in memory. In 2.0 it answers `503` with `Retry-After` and `SESSION_END_UNCONFIRMED`, as it does when another instance does not confirm the end, and the session is ended in memory. A `DELETE` sent again once the store is reached answers `204`. Unchanged: a server without a session store, one with a SQLite store, and a store that fails later, where the `DELETE` fails as in 1.x. To change: nothing for a client that repeats a request answered `503` after `Retry-After`.
+
+**Before:**
+
+```text
+// 1.x: Redis not reached since the start
+DELETE / → 204
+```
+
+**After:**
+
+```text
+// 2.0
+DELETE / → 503, Retry-After: …, error.data.code: "SESSION_END_UNCONFIRMED"
+```
+
+**Automatic fix:** no
+
+## BC2-288: Rate limits count a user per tenant wherever they count users
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/guard` | **Category:** change | **Severity:** low
+
+In 1.x a limit with `partitionBy: 'userId'` counts the same user in two tenants (`auth.tenant`) apart, while `'session'` for a request without a session, `'ip'` where the host knows no client address, and the number of detached runs one caller may have count that user once. In 2.0 each of them counts by tenant and user. The partition that a `partitionBy` function reads as `sessionId` for a request without a session is `~user:["<tenant>","<user>"]` for such a caller. Unchanged: servers without `auth.tenant`, requests of a session, and limits by address. To change: nothing, unless a function of yours reads `ctx.sessionId` of requests without a session; use `ctx.userId` and `ctx.tenant` there.
+
+**Before:**
+
+```typescript
+// 1.x: with auth.tenant, a request without a session is counted per user
+throttle: { global: { maxRequests: 100, windowMs: 60_000, partitionBy: 'session' } }
+```
+
+**After:**
+
+```typescript
+// 2.0: per tenant and user
+throttle: { global: { maxRequests: 100, windowMs: 60_000, partitionBy: 'session' } }
+```
+
+**Automatic fix:** no
+
+## BC2-290: In production `/healthz` names the runtime when `health.includeDetails` is on
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the answer of `/healthz` always has `runtime` (platform, runtime, deployment and environment). In 2.0 it has it when `health.includeDetails` is on, which is the default outside production, as the probes of `/readyz` already are. `status`, `server` and `uptime` are always there. The probes of `/readyz` also run once for all requests that come while they run: each gets the answer of that run. To change: set `health: { includeDetails: true }` where a monitor reads `runtime` in production; `/readyz` then lists its probes too.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+{ "status": "ok", "server": { "name": "desk", "version": "1.0.0" }, "runtime": { "platform": "linux", "runtime": "node" }, "uptime": 42.5 }
+```
+
+**After:**
+
+```typescript
+// 2.0, in production
+{ "status": "ok", "server": { "name": "desk", "version": "1.0.0" }, "uptime": 42.5 }
+```
+
+**Automatic fix:** no
+
+## BC2-291: A number in an `Mcp-Param-*` header is spelled in decimal
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+On protocol 2026-07-28 an `Mcp-Param-*` header repeats an argument of the call, and the two must agree. In 1.x a number in the header is read as JavaScript's `Number()` reads it, so `0x2a` and `0b101010` agree with `42`. In 2.0 it is spelled in decimal, as JSON writes it (`42`, `42.0`, `4.2e1`, `-7`), and another spelling gets the answer of a header that does not agree. Unchanged: text and boolean arguments, and clients built with the MCP SDK or FrontMCP, which write the number in decimal. To change: write the number in the header as it stands in the JSON body.
+
+**Before:**
+
+```typescript
+// 1.x: accepted
+Mcp-Param-Count: 0x2a
+{ "arguments": { "count": 42 } }
+```
+
+**After:**
+
+```typescript
+// 2.0
+Mcp-Param-Count: 42
+{ "arguments": { "count": 42 } }
+```
+
+**Automatic fix:** no
+
+## BC2-292: A caller holds up to 500 `subscriptions/listen` streams open
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+On protocol 2026-07-28 a client keeps a `subscriptions/listen` stream open to receive notifications. In 1.x a caller can open any number of them. In 2.0 one caller holds up to 500 open on a server instance: a signed-in user, or without one, a client IP. One more is answered with HTTP 429 and the code `QUOTA_EXCEEDED` until one of them ends. Clients that reach the server through one proxy without `FRONTMCP_TRUST_PROXY=1` have one IP, so they share the 500 when they are not signed in. To change: keep one stream per client with all its subscriptions, and set `FRONTMCP_TRUST_PROXY=1` behind a proxy.
+
+**Before:**
+
+```typescript
+// 1.x
+the 501st open stream of one caller: 200
+```
+
+**After:**
+
+```typescript
+// 2.0
+the 501st open stream of one caller: 429, QUOTA_EXCEEDED
+```
+
+**Automatic fix:** no
+
+## BC2-293: `partitionBy: 'userId'` counts a session without a user under its client IP
+
+**Package:** `@frontmcp/guard`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a limit with `partitionBy: 'userId'` counts a caller without a user under the session id, so each session has a counter of its own. In 2.0 a session without a user is counted under its client IP: the sessions of one IP share the counter, and a new session keeps it. Unchanged: signed-in users, callers without a session, who share one counter, and `partitionBy: 'session'`. Behind a proxy, `FRONTMCP_TRUST_PROXY=1` gives each client its own IP. To change: raise the limit where many anonymous users share an address, or count per session with `partitionBy: 'session'`.
+
+**Before:**
+
+```typescript
+// 1.x: each anonymous session may call 10 times a minute
+rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'userId' }
+```
+
+**After:**
+
+```typescript
+// 2.0: the anonymous sessions of one IP may, together; per session as before:
+rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'session' }
+```
+
+**Automatic fix:** no
+
+## BC2-294: Failed sign-ins are limited per client IP
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+
+In 1.x `authenticate()` judges every sign-in, and `/oauth/token` every `client_secret`. In 2.0, after 50 failed attempts from one client IP within five minutes, the next sign-in gets a 429 page and the next request for a client whose secret was wrong a 429 (`too_many_requests`), both with `Retry-After`. Wrong secrets are counted per client and IP. An attempt counts from its start and is taken back when it succeeds, so one IP has at most 50 open at a time. Each instance counts its own, in memory. Unchanged: sign-ins at a provider, whose own limits apply. To change: set `FRONTMCP_TRUST_PROXY=1` behind a proxy; without it all users share the proxy's address, and so its count.
+
+**Before:**
+
+```typescript
+// 1.x
+the 51st wrong password from one IP in five minutes: the login page with the error
+```
+
+**After:**
+
+```typescript
+// 2.0
+the 51st wrong password from one IP in five minutes: 429, Retry-After
+```
+
+**Automatic fix:** no
+
+## BC2-295: The page of a `'direct-url'` widget has an origin of its own
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/uipack`, `@frontmcp/ui` | **Category:** change | **Severity:** medium
+
+In 1.x the page that `ui.servingMode: 'direct-url'` serves runs on the server's origin. In 2.0 its `Content-Security-Policy` has a `sandbox`, and the page has an origin of its own (`null`): its requests carry `Origin: null` and none of the server's cookies, and the widget's state lasts as long as the page. Reading `localStorage`, `sessionStorage` or `document.cookie` throws a `SecurityError`, also in `typeof localStorage`, and so does opening IndexedDB. A `fetch()`, a module script and a font from the server need an `Access-Control-Allow-Origin` header. Classic scripts, images, forms, dialogs, new windows and downloads work as before, and so does the bridge to the host (`callTool()`, `useToolOutput()`). Unchanged: every other serving mode. To change: reach the server through the bridge instead of `fetch()`; give an API that the widget calls a CORS policy that takes any origin; put code that reads storage in a `try`; use `servingMode: 'custom-url'`, with the page on a host of yours, where it needs storage or cookies.
+
+**Before:**
+
+```typescript
+// 1.x, in the widget: the server's origin
+const rows = await fetch('/api/rows').then((r) => r.json());
+```
+
+**After:**
+
+```typescript
+// 2.0: through the bridge
+const rows = await callTool('list_rows', {});
+```
+
+**Automatic fix:** no
+
+## BC2-296: Startup refuses an entry of `throttle.ipFilter` that is no address
+
+**Package:** `@frontmcp/guard`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x `throttle.ipFilter.allowList` and `denyList` take any text, and an entry that is neither an IP address nor a CIDR range matches no caller. In 2.0 startup refuses such an entry and names it: a netmask (`10.0.0.0/255.0.0.0`), a wildcard (`10.20.*`), a span (`10.0.0.1-10.0.0.9`), a host name or an empty text. Unchanged: addresses and CIDR ranges of both IP versions, with or without spaces around them. To change: write a range with a prefix length, and drop empty entries of a list that comes from an environment variable.
+
+**Before:**
+
+```typescript
+// 1.x
+@FrontMcp({ throttle: { ipFilter: { denyList: ['10.20.*', ...(process.env.DENY ?? '').split(',')] } } })
+```
+
+**After:**
+
+```typescript
+// 2.0
+@FrontMcp({ throttle: { ipFilter: { denyList: ['10.20.0.0/16', ...(process.env.DENY ?? '').split(',').filter(Boolean)] } } })
+```
+
+**Automatic fix:** no
+
+## BC2-297: In production packages are loaded over https
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x the `loader.url` and `loader.registryUrl` of `App.esm()` and of the `.esm()` entries take http addresses everywhere. In 2.0 they are https in production (`NODE_ENV=production`), or http on a loopback address (`localhost`, `127.0.0.1`, `[::1]`). Startup fails with `PACKAGE_LOADER_NOT_HTTPS` and names the option and the address. A redirect to any other http address is not followed, and the package is not loaded. Unchanged: servers outside production, and packages loaded without `loader`. To change: use the https address of the registry. Where it is served inside a cluster without TLS, put a proxy with a certificate in front of it, or a sidecar that listens on the loopback address.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+App.esm('@acme/crm@^1.0.0', { loader: { url: 'http://packages.acme.svc:4873' } });
+```
+
+**After:**
+
+```typescript
+// 2.0
+App.esm('@acme/crm@^1.0.0', { loader: { url: 'https://packages.acme.example' } });
+```
+
+**Automatic fix:** no
+
+## BC2-298: The client reads that a call to a remote app failed, the log why
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the error of a failed call to an `App.remote()` app ends with the remote's text or the network error. In 2.0 the client reads `Remote tool "<tool>" on "<app>" failed` (for a resource `read failed`, for a prompt `get failed`), and the server's log has the rest as `cause`. The text of a JSON-RPC `-32602` (invalid params) error is still passed on, since it says how to correct the call. When a `mapped` mapper throws, a `PublicMcpError` has its message passed on, and another error is in the log only. Where a tool result with `isError`, or a text that is passed on, repeats a credential the gateway sent, it holds `[REDACTED]`. Unchanged: the codes and classes of these errors, `originalError` in code of the server, and tool results. To change: have the remote return an `isError` result for what the user should read, and read the log for the cause of a failure.
+
+**Before:**
+
+```typescript
+// 1.x
+Remote tool "search" on "crm" failed: connect ECONNREFUSED 10.0.4.7:8443
+```
+
+**After:**
+
+```typescript
+// 2.0
+Remote tool "search" on "crm" failed
+```
+
+**Automatic fix:** no
+
+## BC2-299: The gateway reads up to 16 MiB of one answer of a remote app
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x an answer of an `App.remote()` app is read up to 16 MiB on protocol 2026-07-28, and to its end on the earlier revisions. In 2.0 the 16 MiB hold on every revision, for one answer or one event of an event stream, and for the metadata and token answers that the `remoteAuth` modes `'oauth'` and `'wag'` read. A longer one ends the connection, and the call fails. To change: return a large result in pages, or as a resource link the client reads itself.
+
+**Before:**
+
+```typescript
+// 1.x, protocol 2025-11-25
+a tool result of 20 MiB: passed on
+```
+
+**After:**
+
+```typescript
+// 2.0
+a tool result of 20 MiB: Remote tool "export" on "crm" failed
+```
+
+**Automatic fix:** no
+
+## BC2-300: In production, a Skilled OpenAPI call that could not be made names what failed and an error ID
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+In 1.x the `error` of an action whose request got no answer (`execute_action`, `run_workflow` and the operation tools) held the reason in every environment. In 2.0 production answers `auth resolution failed`, `ssrf check rejected request`, `egress proxy unavailable` or `request to the service failed`, each with an error ID, and the server logs the reason under that ID as a warning; the audit record has the reason too. Development answers with the reason, as before, and a connection's error there begins with `request to the service failed: `. A `SkilledOpenApiCredentialResolver` that throws a `PublicMcpError` has its message passed on in both. Unchanged: an API's error answer, a refused input, a timeout, an abort, and the reasons `vaultRef "..." did not resolve` and `passthrough caller token refused: ...`. To change: code or a script that looks for a text such as `ECONNREFUSED` in `error` reads the part before `(error ID:`, and a resolver with a message for the caller throws `PublicMcpError`.
+
+**Before:**
+
+```typescript
+// 1.x, in production
+const balance = await callTool('getBalance', {}, { throwOnError: false });
+// { ok: false, status: 0, error: 'fetch failed: connect ECONNREFUSED' }
+```
+
+**After:**
+
+```typescript
+// 2.0, in production
+const balance = await callTool('getBalance', {}, { throwOnError: false });
+// { ok: false, status: 0, error: 'request to the service failed (error ID: err_3f9c...)' }
+// The server's log: action "getBalance" failed (error ID: err_3f9c...): request to the service failed: fetch failed: connect ECONNREFUSED
+```
+
+**Automatic fix:** no
+
+## BC2-301: A Skilled OpenAPI action sends a connected credential only to the origins its provider lists
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+The `authProviders` option of `SkilledOpenApiPlugin` maps the `vaultRef` of an auth binding to an auth provider, whose credential the action is sent with. In 1.x `origins` of that provider applied to `this.fetch()` only. In 2.0 it applies to these actions too: one whose service (`baseUrl` in the bundle) is on none of the listed origins fails with `auth resolution failed`, before the credential is read, and nothing is sent; the server's log names the provider and the origin. A service that only a wildcard entry (`https://*.example.com`) allows is sent the credential at a public address only: list the exact origin of one at a private address, and of one whose name only the egress proxy resolves (`outbound.egressProxyConnectTo: 'hostname'`). With `outbound.allowPrivateNetworks`, a runtime that resolves no names itself, such as a Cloudflare Worker, does not check this. A provider that lists no `origins` works as before. To change: add the origin of each service whose actions send the credential to `origins`. Verify: an action of each such service answers as before, and the server's log has no `is not sent to`.
+
+**Before:**
+
+```typescript
+// 1.x: `origins` applies to this.fetch() only
+authProvidersVault: { providers: [{ name: 'billing', origins: ['https://billing.example.com'], ... }] }
+SkilledOpenApiPlugin.init({ authProviders: { 'billing-token': 'billing' }, ... })
+// the bundle's service is https://api.example.com
+```
+
+**After:**
+
+```typescript
+// 2.0: list the origin of each service the actions go to
+authProvidersVault: {
+  providers: [{ name: 'billing', origins: ['https://billing.example.com', 'https://api.example.com'], ... }],
+}
+```
+
+**Automatic fix:** no
+
+## BC2-302: The comparison of two skill bundles covers their services and auth bindings
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+`diffBundles()` of `@frontmcp/adapters/skills` compared skills and operations by some of their fields. In 2.0 it compares all of them, in any key order, and its `BundleDiff` has two more fields: `changedServices` (`{ id, from?, to? }`, each address as origin and path) and `changedAuthBindingRefs`. `isNoOp` is true only when nothing but `generatedAt`, `sourceDigest` and `integrity` differs. `formatDiffSummary()`, and with it the log line `[bundle-sync] applied <bundle>@<version> (...)`, names each service that moved and each auth binding that changed; for the first bundle, all of them. `details.lastSync.status` of the plugin's `skilled-openapi:bundle-sync` readiness check reads `applied` where it read `unchanged` for such a bundle. To change: code that builds a `BundleDiff` itself adds the two fields, and a log filter that matches the whole summary allows for more text after `ops`.
+
+**Before:**
+
+```typescript
+// 1.x: the same version, with a service at another base URL
+diffBundles(served, pulled).isNoOp; // true
+formatDiffSummary(diffBundles(served, pulled)); // 'no-op'
+// The sync's outcome: { status: 'unchanged', ... }
+```
+
+**After:**
+
+```typescript
+// 2.0
+diffBundles(served, pulled).isNoOp; // false
+formatDiffSummary(diffBundles(served, pulled));
+// '+0/-0/~0 skills, +0/-0/~0 ops, service billing: https://api.example.com/ -> https://api2.example.com/'
+// The sync's outcome: { status: 'applied', ... }
+```
+
+**Automatic fix:** no
+
+## BC2-303: The CodeCall review denies a call of a tool that is switched off
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+With `review`, CodeCall checks each call of a script, and of `codecall.invoke`, against the tool's annotations and input schema before it runs. In 1.x that included a tool whose `enabled` is off for the caller, or that the server's or the app's `enabled` turns off; the call was refused once it ran. In 2.0 the review's `availability` rule denies it, as it denies a tool the caller's authorities withhold and a name that reaches no tool. To change: a client that reads `status` handles `denied` for such a call where it handled `needs_changes` or `needs_approval`.
+
+**Before:**
+
+```typescript
+// 1.x, with review: {} and a tool whose `enabled` is off for the caller
+await callTool('payouts.wire', {});
+// { status: 'needs_changes', findings: [{ rule: 'input-schema', ... }] }
+```
+
+**After:**
+
+```typescript
+// 2.0: as for a tool that does not exist
+await callTool('payouts.wire', {});
+// { status: 'denied', reason: 'Tool "payouts.wire" is not available to this script' }
+```
+
+**Automatic fix:** no
+
+## BC2-304: A CodeCall script's namespaces hold only the tools its caller is offered, and a hidden tool answers as an unknown one
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+A tool named `<namespace>.<method>` is a method of that namespace in a script. In 1.x that was every tool the CodeCall policy allows. In 2.0 a tool that the caller's `authorities`, its `enabled` or its `availableWhen` keeps from the caller is left out, as `codecall.search`, `codecall.describe` and `getTool()` leave it out, and a namespace with no other tool does not exist. `codecall.invoke` and a script's `callTool()` answer for a tool the caller's authorities hide as for a name that reaches no tool (`ACCESS_DENIED` in a script), as BC2-030 does for `tools/call`; its call flow and hooks don't run. The reviewers of `review` read the names and descriptions of the tools the caller's scripts can call, no others. Where `authorities.scopeMapping` names the scopes that would grant the tool, the answer stays the refusal. To change: a script calls a tool whose rule reads its arguments by its name, `callTool('reports.publish', { id })`, not as a method (with `review`, the `availability` rule denies such a tool), and a client that looks for `Access denied` handles both answers.
+
+**Before:**
+
+```typescript
+// 1.x: reports.publish has `enabled: false`
+return Object.keys(reports); // ['read', 'publish']
+// codecall.invoke of a tool the caller's authorities refuse
+// Access denied to Tool "ledger"
+```
+
+**After:**
+
+```typescript
+// 2.0
+return Object.keys(reports); // ['read']
+// codecall.invoke of a tool the caller's authorities refuse, and of an unknown one
+// Tool "ledger" is not available. Use codecall.search to discover available tools.
+```
+
+**Automatic fix:** no
+
+## BC2-305: CodeCall refuses a script in which `<!--` can be read in two ways
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+JavaScript reads `<!--` as the start of a comment in a script, and as the operators `<`, `!` and `--` in a module, which is what a script with a top-level `await` and no top-level `return` is read as. In 2.0 `codecall.execute` refuses a script whose tokens differ between the two readings before it runs, with the status `illegal_access`. A script with `<!--` in a string, a template or a comment runs, and so does one that has it as a comment and a top-level `return`. To change: write a comment with `//`, and put spaces between the operators.
+
+**Before:**
+
+<!-- prettier-ignore -->
+```typescript
+// 1.x: runs
+const list = await callTool('users.list', {});
+const less = one <!--two;
+```
+
+**After:**
+
+```typescript
+// 2.0: { status: 'illegal_access' }, AMBIGUOUS_SYNTAX: The script can be read in two ways: ...
+// write the operators with spaces between them, and a comment with //
+const less = one < !--two;
+```
+
+**Automatic fix:** no
+
+## BC2-306: A CodeCall script writes at most 1 MB with `mcpLog` and `mcpNotify`
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+In 2.0 one run of a script writes at most 1 MB (1,048,576 characters) with `mcpLog` and `mcpNotify` together, as it does with `console`, counting the level, message, event and data as JSON. The line that goes past it and every later one are dropped, from the server's log and from the result's `logs`, one `warn` line says so, and the script goes on. To change: log counts and ids rather than whole records, or return the data as the script's result.
+
+**Before:**
+
+```typescript
+// 1.x
+for (const user of users) mcpLog('info', 'user', user);
+```
+
+**After:**
+
+```typescript
+// 2.0: after 1,048,576 characters the rest is dropped, with one line at `warn`:
+// Dropping the rest of what this script logs: more than 1048576 characters
+```
+
+**Automatic fix:** no
+
+## BC2-310: The structured log writes an object as JSON does
+
+**Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+In 1.x the structured log copies the own members of an object you log, also when the object has a `toJSON()`, and `redactFields` passes over a class instance inside a logged object or list. In 2.0 both read an object as `JSON.stringify()` writes it: what its `toJSON()` returns, and the members of a class instance. A class instance with a member named in `redactFields` is a plain object in the log entry, with that member as `[REDACTED]`. The same holds for `redactFields()` of `@frontmcp/utils` and `@frontmcp/observability`, and for the calls `CallRecorderPlugin` records. In a log entry and with `redactFields()`, an `Error` with such a member keeps its name and message as members, and a class instance with members below the depth limit of five levels is `[TRUNCATED]`, as a plain object is. Unchanged: plain objects and lists, a class instance with nothing to redact, and `Date`, `Map`, `Set`, `RegExp` and `Error` values without such a member. To change: nothing for most servers. A callback sink or a caller of `redactFields()` that needs the class of a nested value (`entry.attributes.account instanceof Account`) reads its members instead.
+
+**Before:**
+
+```typescript
+observability: { logging: { redactFields: ['password'], sinks: [{ type: 'stdout' }] } }
+// 1.x
+this.logger.info('order', order); // the own members of `order`, whatever its toJSON() returns
+redactFields({ account: new Account('ada') }, ['password']).account; // the same instance, as it is
+```
+
+**After:**
+
+```typescript
+// 2.0
+this.logger.info('order', order); // what order.toJSON() returns
+redactFields({ account: new Account('ada') }, ['password']).account; // { owner: 'ada', password: '[REDACTED]' }
+```
+
+**Automatic fix:** no
+
+## BC2-311: The span of a request a tool sends names no query values
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+In 1.x the client span of a `this.fetch()` holds the URL of the request as it was given. In 2.0 its `url.full` names the scheme, host, path and query names, with `REDACTED` in place of each query value and of a user name and password, as the OpenTelemetry conventions describe, and it has no fragment. When the request fails, the fetch span and the spans of the call leave those values out of their status and `exception` event too. Unchanged: the request itself, a URL without a query, and every other attribute. To change: nothing in code. A dashboard or a sampling rule that reads a query value from `url.full` reads the path or a query name, or an attribute you set yourself with `this.telemetry.setAttributes()`.
+
+**Before:**
+
+```typescript
+// 1.x: the attributes of the client span of this.fetch('https://api.example.com/items?cursor=c2&limit=50')
+'url.full': 'https://api.example.com/items?cursor=c2&limit=50'
+```
+
+**After:**
+
+```typescript
+// 2.0
+'url.full': 'https://api.example.com/items?cursor=REDACTED&limit=REDACTED'
+```
+
+**Automatic fix:** no
+
+## BC2-312: The OTLP log sink does not follow redirects
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize`. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one.
+
+**Before:**
+
+```typescript
+// 1.x: http://collector.example.com answers 308 to https://, and the logs arrive there
+observability: {
+  logging: {
+    sinks: [{ type: 'otlp', endpoint: 'http://collector.example.com' }];
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: name the endpoint that takes the logs
+observability: {
+  logging: {
+    sinks: [{ type: 'otlp', endpoint: 'https://collector.example.com' }];
+  }
+}
+```
+
+**Automatic fix:** no
+
+## BC2-313: Only its own user reads a server's log and process files
+
+**Package:** `@frontmcp/sdk`, `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x `~/.frontmcp/logs` and `~/.frontmcp/pids` (or those under `FRONTMCP_HOME`) and the log of the dev bridge (`.frontmcp/dev.log`) get the default access of the user's umask. In 2.0 only the user the server runs as can read them: the folders have mode 0700 and the bridge log 0600, also those 1.x created, once a server, `frontmcp start` or the `daemon start` of a built CLI uses them. Unchanged: `~/.frontmcp` itself, the folder `FRONTMCP_LOG_DIR` (or `--log-dir`) names, a `logs` or `pids` folder that is a symbolic link or belongs to another user, and Windows. To change: nothing when the same user reads the logs. A log collector that runs as another user reads a folder of `FRONTMCP_LOG_DIR`, which keeps the access you give it, or `~/.frontmcp/logs` as a symbolic link to such a folder.
+
+**Before:**
+
+```bash
+# 1.x: the folders have the default access of the user's umask
+ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwxr-xr-x
+```
+
+**After:**
+
+```bash
+# 2.0
+ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwx------
+# a log collector that runs as another user reads a folder you name
+FRONTMCP_LOG_DIR=/var/log/my-server my-server --stdio
+```
+
+**Automatic fix:** no
+
+## BC2-314: The HTTP skill documents give the tools of the caller's `tools/list`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `/llm_full.txt` and `GET /skills/{id}` give the schemas of each tool a skill names that is on, the same for every caller. In 2.0 they judge the tools as `skills/load` does: one that the caller's `tools/list` leaves out, by its `authorities` or by `publicAccess`, is among the missing tools, without its schema. With `skillsConfig.auth` `'api-key'`, `'bearer'` or `'public'`, which surface no claims, that is every tool with `authorities`. `GET /skills/{id}` also answers 404 for a stored skill with `authorities` on a server without an `authorities` config, as `skills/load` refuses it. Unchanged: tools without `authorities`, and `/llm.txt` and `GET /skills`, which give names only. To change: for a client that plans with such tools use `skillsConfig.auth: 'inherit'`, and call with a token that satisfies them. In a custom route pass `authInfo` in the last argument of `formatSkillsForLlmFull()`: without it the caller is anonymous. Set `authorities` on `@FrontMcp` when a stored skill declares them.
+
+**Before:**
+
+```typescript
+// 1.x: one answer for every caller
+const skill = await (await fetch(`${url}/skills/reports`)).json();
+// { availableTools: ['list_reports', 'export_report'], missingTools: [], isComplete: true, … }
+```
+
+**After:**
+
+```typescript
+// 2.0: for a caller whose tools/list has no `export_report`
+const skill = await (await fetch(`${url}/skills/reports`)).json();
+// { availableTools: ['list_reports'], missingTools: ['export_report'], isComplete: false, … }
+```
+
+**Automatic fix:** no
+
+## BC2-315: The HTTP skill documents are not cached by clients or proxies
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `/llm.txt`, `/llm_full.txt`, `/skills` and `/skills/{id}` answer without a `Cache-Control` header. In 2.0 they answer `Cache-Control: no-store` and `Pragma: no-cache`, since the skills and tools they give depend on the caller. Unchanged: `skillsConfig.cache`, which keeps the documents on the server. To change: nothing for a client that reads them. A CDN in front of a server with `skillsConfig.auth: 'public'` that keeps these paths needs a rule that sets its own time.
+
+**Before:**
+
+```typescript
+// 1.x
+(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // null
+```
+
+**After:**
+
+```typescript
+// 2.0
+(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // 'no-store'
+```
+
+**Automatic fix:** no
+
+## BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
+
+**Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
+
+In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: sticky` and a `position` set with `var()` from its `style` attributes. In 2.0 `static`, `relative` and `absolute` are the values that stay: `inherit`, `initial`, `unset`, `revert` and `attr()` are removed too, and so is a `position` with a comment before its colon. `sanitizeHtml()` of `@frontmcp/uipack` does the same. Unchanged: the other declarations of the attribute, `<style>` elements, and widgets without `ui.contentSecurity`. To change: write one of the three values in the attribute, or position the element with a rule in a `<style>` element.
+
+**Before:**
+
+```typescript
+// 1.x, with ui.contentSecurity
+// <div style="position: inherit; top: 0"> is kept as it is
+```
+
+**After:**
+
+```typescript
+// 2.0, with ui.contentSecurity
+// <div style="position: inherit; top: 0"> becomes <div style=" top: 0">
 ```
 
 **Automatic fix:** no

@@ -2089,8 +2089,14 @@ daemonCmd
     var pidDir = pathMod.join(FRONTMCP_HOME, 'pids');
     var logDir = pathMod.join(FRONTMCP_HOME, 'logs');
     var socketDir = pathMod.join(FRONTMCP_HOME, 'sockets');
-    fs.mkdirSync(pidDir, { recursive: true });
-    fs.mkdirSync(logDir, { recursive: true });
+    fs.mkdirSync(FRONTMCP_HOME, { recursive: true });
+    // What the daemon logs and how it runs are for the user it runs as
+    [pidDir, logDir].forEach(function(dir) {
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      var info = fs.lstatSync(dir);
+      if (process.platform === 'win32' || !info.isDirectory() || info.uid !== process.getuid()) return;
+      if (info.mode & 0o077) fs.chmodSync(dir, info.mode & 0o700);
+    });
     // The server refuses a socket others could replace, through its directory or any above it
     fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 });
     var homeMode = fs.statSync(FRONTMCP_HOME).mode & 0o7777;

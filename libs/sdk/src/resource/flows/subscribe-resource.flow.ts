@@ -2,9 +2,11 @@
 
 import { AuthorityDeniedError, resolveRequiredScopes, type AuthoritiesMetadata } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { EmptyResultSchema, SubscribeRequestSchema } from '@frontmcp/protocol';
+import { EmptyResultSchema, SubscribeRequestSchema, type AuthInfo } from '@frontmcp/protocol';
 
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { appIdOfEntry, assertAppGranted, grantedRegistration } from '../../auth/app-grant';
+import { argumentsOf, settledParse } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   buildPartitionContext,
@@ -18,12 +20,15 @@ import {
 import { availabilityForCall, callSurfaceOf, entryUnavailableError } from '../../common/availability';
 import { isResourceKeyFamily } from '../../common/metadata/materialized.metadata';
 import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '../../errors';
+import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
-import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
+import { isWidgetServed } from '../../tool/ui/widget-access';
 import { mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 import { assertResourceKeyParams } from '../materialized/resource-store';
+import { resolveResourceForUri } from '../resource-precedence';
 import { enforceResourcePublicAccess } from '../resource-public-access';
+import { isServedSkillUri, resourceNotFound } from '../served-skill-uri';
 
 /** A UTF-16 surrogate without its pair: text no URI can encode. */
 const LONE_SURROGATE = /\p{Cs}/u;
@@ -48,7 +53,7 @@ const stateSchema = z.object({
 });
 
 const plan = {
-  pre: ['parseInput', 'validateResource', 'checkPublicAccess', 'checkEntryAuthorities'],
+  pre: ['parseInput', 'validateResource', 'checkPublicAccess', 'checkAppGrant', 'checkEntryAuthorities'],
   execute: ['subscribe'],
   finalize: ['finalize'],
 } as const satisfies FlowPlan<string>;
@@ -107,6 +112,10 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     this.logger.verbose('parseInput:done');
   }
 
+  private get callerAuthInfo(): Record<string, unknown> {
+    return (this.input.ctx as { authInfo?: Record<string, unknown> } | undefined)?.authInfo ?? {};
+  }
+
   /** Refuse what resources/read refuses, with the same error, so a subscription can't reveal a resource it can't read. */
   @Stage('validateResource')
   async validateResource() {
@@ -116,35 +125,37 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     const toolUI = this.scope.toolUI;
     // As resources/read answers: a tool's widget has no `availableWhen` of its own, and nothing else is in its namespace
     if (isUIResourceUri(uri) && toolUI?.holdsWidgetUri(uri)) {
-      const enabled = await isWidgetToolEnabled(this.scope, toolUI, uri, this.tryGetContext(), this.logger);
-      if (toolUI.hasWidget(uri) && enabled) return;
+      const served = await isWidgetServed(this.scope as Scope, toolUI, uri, this.input.ctx, this.tryGetContext());
+      if (toolUI.hasWidget(uri) && served) return;
       throw new ResourceNotFoundError(uri);
     }
 
-    let match = this.scope.resources.findResourceForUri(uri);
-    if (!match) {
-      // Remote apps list their resources lazily, as resources/read accounts for
-      await loadRemoteAppCapabilities(this.scope);
-      match = this.scope.resources.findResourceForUri(uri);
-    }
-    if (!match) throw new ResourceNotFoundError(uri);
+    // Remote apps list their resources lazily, as resources/read accounts for
+    const match = await resolveResourceForUri(this.scope.resources, uri, () => loadRemoteAppCapabilities(this.scope));
+    if (!match) throw resourceNotFound(this.scope, uri);
+    const { params } = match;
+    const resource = grantedRegistration(this.scope, this.scope.resources, match.instance, this.authInfo);
 
-    const { availableWhen } = match.instance.metadata;
+    const { availableWhen } = resource.metadata;
     const surface = callSurfaceOf(this.input.ctx);
     const availability = availabilityForCall(availableWhen, surface);
-    if (availability === 'not-offered') throw new ResourceNotFoundError(uri);
-    const entryType = match.instance.isTemplate ? 'ResourceTemplate' : 'Resource';
+    if (availability === 'not-offered') throw resourceNotFound(this.scope, uri);
+    const entryType = resource.isTemplate ? 'ResourceTemplate' : 'Resource';
     if (availability === 'unavailable') throw entryUnavailableError(entryType, uri, availableWhen, surface);
     await assertEntryEnabled(
       entryType,
       uri,
-      switchesOf(this.scope, 'resources', match.instance),
+      switchesOf(this.scope, 'resources', resource),
       this.tryGetContext(),
       this.logger,
     );
-    const from: unknown = match.instance.isTemplate ? (match.instance.metadata as { from?: unknown }).from : undefined;
-    if (isResourceKeyFamily(from)) assertResourceKeyParams(match.params);
-    this.state.set({ resource: match.instance, params: match.params });
+    const from: unknown = resource.isTemplate ? (resource.metadata as { from?: unknown }).from : undefined;
+    if (isResourceKeyFamily(from)) assertResourceKeyParams(params);
+    if (resource.isTemplate && isServedSkillUri(this.scope, uri)) {
+      const { assertTemplateServesSkill } = await import('../../skill/sep-2640/resources/index.js');
+      await assertTemplateServesSkill(this.scope, { instance: resource, params }, uri, this.callerAuthInfo);
+    }
+    this.state.set({ resource, params });
 
     this.logger.verbose('validateResource:done');
   }
@@ -165,17 +176,43 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
     });
   }
 
-  /** The resource's `authorities`, checked as `resources/read` checks them, so a refused reader is never told of a change. */
-  @Stage('checkEntryAuthorities')
-  async checkEntryAuthorities() {
-    const engine = this.scope.authoritiesEngine;
-    const ctxBuilder = this.scope.authoritiesContextBuilder;
+  /** Refuse a caller whose token was not granted the resource's app, as `resources/read` does. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
     const { resource } = this.state;
     if (!resource) return;
+    const appId = appIdOfEntry(this.scope, resource, this.scope.resources.lineageOf(resource));
+    assertAppGranted(this.scope, appId, resource.name, this.authInfo);
+  }
 
+  private get authInfo(): AuthInfo | undefined {
+    return (this.input.ctx as { authInfo?: AuthInfo } | undefined)?.authInfo;
+  }
+
+  /**
+   * The resource's `authorities`, checked as `resources/read` checks them, so a refused reader is never told of a change.
+   * Template parameters its `paramsSchema` refuses are refused here too, once the authorities allow the caller.
+   */
+  @Stage('checkEntryAuthorities')
+  async checkEntryAuthorities() {
+    const { resource } = this.state;
+    if (!resource) return;
+    const params = this.state.params ?? {};
+    const parsed = await settledParse(() => resource.parseParams(params));
+    await this.enforceAuthorities(resource, argumentsOf({ arguments: params }, parsed));
+    if ('error' in parsed) throw parsed.error;
+  }
+
+  /** Refuse a caller the resource's `authorities` deny, with a template's parsed parameters as the input they see. */
+  private async enforceAuthorities(resource: ResourceEntry, input: Record<string, unknown>): Promise<void> {
     const authorities = (resource.metadata as unknown as Record<string, unknown>)['authorities'] as
       AuthoritiesMetadata | undefined;
     if (!authorities) return;
+    const engine = this.scope.authoritiesEngine;
+    const ctxBuilder = this.scope.authoritiesContextBuilder;
+    const uri = this.state.input?.uri;
+    // A skill the caller may not use is answered as an unknown one, as resources/read answers it
+    if ((!engine || !ctxBuilder) && isServedSkillUri(this.scope, uri)) throw resourceNotFound(this.scope, uri);
     if (!engine || !ctxBuilder) {
       throw new AuthorityDeniedError({
         entryType: 'Resource',
@@ -184,10 +221,9 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       });
     }
 
-    const authInfo = (this.input.ctx as { authInfo?: Record<string, unknown> } | undefined)?.authInfo ?? {};
-    // A template's URI parameters are the input its authorities see, as a read checks them
-    const result = await engine.evaluate(authorities, ctxBuilder.build(authInfo, this.state.params ?? {}));
+    const result = await engine.evaluate(authorities, ctxBuilder.build(this.callerAuthInfo, input));
     if (result.granted) return;
+    if (isServedSkillUri(this.scope, uri)) throw resourceNotFound(this.scope, uri);
 
     const scopeMapping = this.scope.authoritiesScopeMapping;
     throw new AuthorityDeniedError({

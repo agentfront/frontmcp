@@ -1,3 +1,5 @@
+import { type RequestId } from '@frontmcp/protocol';
+
 import { type ServerRequest, type ServerResponse } from '../common';
 import { type AuthenticatedServerRequest } from '../server/server.types';
 
@@ -5,6 +7,14 @@ export type TransportType = 'sse' | 'streamable-http' | 'http' | 'stateless-http
 
 /** Session id the stateless HTTP transport gives every request; it identifies no client. */
 export const STATELESS_SESSION_ID = '__stateless__';
+
+/** Session id the fetch handler gives a request it serves outside a session. */
+const WEB_REQUEST_SESSION_ID = /^web:[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+
+/** Whether a session id is only a stand-in for a request without a session, which identifies no client. */
+export function isRequestSessionId(sessionId: string): boolean {
+  return sessionId === STATELESS_SESSION_ID || WEB_REQUEST_SESSION_ID.test(sessionId);
+}
 
 export interface TransportKey {
   type: TransportType;
@@ -72,6 +82,9 @@ export interface Transporter {
   initialize(req: AuthenticatedServerRequest, res: ServerResponse): Promise<void>;
 
   handleRequest(req: AuthenticatedServerRequest, res: ServerResponse): Promise<void>;
+
+  /** Run a widget's `ui/callServerTool` call with the signal of its session; absent where another node has the session. */
+  runWidgetCall?<T>(requestId: RequestId, call: (signal?: AbortSignal) => Promise<T>): Promise<T>;
 
   destroy(reason?: string): Promise<void>;
 

@@ -53,9 +53,15 @@ function completedSession(overrides: Partial<FederatedAuthSession>): FederatedAu
   };
 }
 
-async function complete(session: FederatedAuthSession, authOptions: Record<string, unknown>) {
+async function complete(
+  session: FederatedAuthSession,
+  authOptions: Record<string, unknown>,
+  { credentialVault, mint }: { credentialVault?: object; mint?: () => Promise<string> } = {},
+) {
   const scope = createMockScopeEntry({ auth: authOptions as never, apps: APPS });
-  const createAuthorizationCode = jest.fn(async (_params: { authorizedAppIds?: string[] }) => 'minted-code');
+  const createAuthorizationCode = jest.fn(async (_params: { authorizedAppIds?: string[] }) =>
+    mint ? mint() : 'minted-code',
+  );
   const federatedSessionStore = new InMemoryFederatedAuthSessionStore();
   await federatedSessionStore.store(session);
   const localAuth = Object.create(LocalPrimaryAuth.prototype) as object;
@@ -67,6 +73,9 @@ async function complete(session: FederatedAuthSession, authOptions: Record<strin
     userStoreIssuer: { value: 'http://localhost:3001', configurable: true },
     issuerFor: { value: () => 'http://localhost:3001', configurable: true },
     createAuthorizationCode: { value: createAuthorizationCode, configurable: true },
+    credentialVault: { value: credentialVault, configurable: true },
+    authorizationStore: { value: { deletePendingAuthorization: async () => undefined }, configurable: true },
+    discardPendingProviderTokens: { value: async () => undefined, configurable: true },
   });
   (scope as unknown as { auth: unknown }).auth = localAuth;
 
@@ -100,6 +109,36 @@ describe('OauthProviderCallbackFlow — authorized_apps of a federated sign-in',
     const { minted } = await complete(completedSession({}), INCREMENTAL);
 
     expect(new Set(minted?.authorizedAppIds)).toEqual(new Set(['notes', 'tasks']));
+  });
+
+  it('starts the vault of the new sign-in once there is a code, and leaves the old one when there is none', async () => {
+    const startSession = jest.fn(async () => undefined);
+    const options = { credentialVault: { startSession } };
+
+    const failing = complete(
+      completedSession({}),
+      { mode: 'local' },
+      { ...options, mint: () => Promise.reject(new Error('store down')) },
+    );
+    await expect(failing).rejects.toThrow('store down');
+    expect(startSession).not.toHaveBeenCalled();
+
+    const { output } = await complete(completedSession({}), { mode: 'local' }, options);
+    expect(output?.kind).toBe('redirect');
+    expect(startSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives auth.tenant the providers of the sign-in wherever it is asked', async () => {
+    const tenant = jest.fn(
+      (claims: Record<string, unknown>) =>
+        (claims['federated'] as { selectedProviders: string[] }).selectedProviders[0],
+    );
+
+    const { output, minted } = await complete(completedSession({}), { mode: 'local', tenant });
+
+    expect(output?.kind).toBe('redirect');
+    expect(minted).toBeDefined();
+    expect(new Set(tenant.mock.results.map(({ value }) => value))).toEqual(new Set(['github']));
   });
 
   it('mints no grant when incremental auth is off', async () => {

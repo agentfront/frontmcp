@@ -1,5 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { StreamEventsRequestSchema, type AuthInfo } from '@frontmcp/protocol';
+import { getAsyncContextMode, runOutsideRequest } from '@frontmcp/utils';
 
 import {
   EventEntry,
@@ -12,7 +13,9 @@ import {
   type FlowRunOptions,
 } from '../../common';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
-import { EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
+import { followUpRequest } from '../../context/request-owner';
+import { EventForbiddenError, EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
+import { sessionCallerOf } from '../../notification/notification.service';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import {
   assertEventAuthorities,
@@ -125,10 +128,18 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     this.state.set('event', offeredEventOf(this.events, eventName, 'push', this.input.ctx, this.codes));
   }
 
-  /** Name the reader: a signed-in caller, or an anonymous caller of a public server. */
+  /**
+   * Name the reader: a signed-in caller, or an anonymous caller of a public server. A caller whose credentials had
+   * expired before the request, as those a `connect()` client holds for its life can, is told that no stream opens.
+   */
   @Stage('resolveReader')
   async resolveReader() {
     const { authInfo, event } = this.state.required;
+    const { expiresAt } = sessionCallerOf(authInfo);
+    const startedAt = this.tryGetContext()?.timestamp ?? Date.now();
+    if (expiresAt !== undefined && expiresAt * 1000 <= startedAt) {
+      throw new EventForbiddenError(this.codes, event.name, "the caller's credentials have expired");
+    }
     this.state.set('reader', eventReaderOf(this.scope, authInfo, event.name, this.codes));
   }
 
@@ -160,7 +171,10 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     this.state.set('context', context);
   }
 
-  /** Open the stream within the caller's limit: `onSubscribe` first, `onUnsubscribe(..., 'closed')` when it ends. */
+  /**
+   * Open the stream within the caller's limit: `onSubscribe` first, `onUnsubscribe(..., 'closed')` when it ends. What
+   * the stream does after this request, it does in follow-up requests of its reader, whoever publishes or ends it.
+   */
   @Stage('openStream')
   async openStream() {
     const streams = this.events.streams as EventStreams;
@@ -168,6 +182,9 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     const { config } = this.events;
     const subscriptionArguments = this.state.required.arguments;
     const { dialect } = this.state.required;
+    const inRequest = followUpRequest(this.scope);
+    const checkOwner = () => reauthorizeWorkloadOwner(this.scope, reader.subscriber);
+    const { expiresAt } = sessionCallerOf(authInfo);
     const stream = new EventStream({
       requestId: this.input.requestId,
       event,
@@ -191,10 +208,13 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
           authInfo,
         }),
       ...(isWorkloadOwned(reader.subscriber) && {
-        checkOwner: () => reauthorizeWorkloadOwner(this.scope, reader.subscriber),
+        // Whoever takes the next notification asks too, in a browser after it passed its turn on: no request to leave
+        checkOwner: () => (getAsyncContextMode() === 'native' ? runOutsideRequest(checkOwner) : checkOwner()),
       }),
+      ...(expiresAt !== undefined && { expiresAt: expiresAt * 1000 }),
       refusalError: (reason) => refusedAccessError(dialect, reason),
       signal: this.input.signal,
+      inRequest,
       logger: this.logger,
     });
 
@@ -211,11 +231,8 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     stream.onClose(() => {
       const warn = (error: unknown) =>
         this.logger.warn(`onUnsubscribe of event "${event.name}" failed for stream ${subscription.id}`, error);
-      try {
-        Promise.resolve(context.onUnsubscribe?.(subscriptionArguments, subscription, 'closed')).catch(warn);
-      } catch (error) {
-        warn(error);
-      }
+      const unsubscribed = async () => context.onUnsubscribe?.(subscriptionArguments, subscription, 'closed');
+      inRequest.start(() => unsubscribed().catch(warn)).catch(warn);
     });
     streams.add(stream);
     try {

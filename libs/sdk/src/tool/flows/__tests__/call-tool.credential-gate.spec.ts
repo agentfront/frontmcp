@@ -73,7 +73,7 @@ function makeFlow(opts: {
     const { clientCapabilities, elicit } = opts.elicitation;
     Object.assign(scope.metadata, { elicitation: { enabled: true } });
     Object.assign(scope, { notifications: { getClientCapabilities: () => clientCapabilities } });
-    const context = { sessionId: 'session-1', transport: { elicit }, getPreResolvedElicitResult: () => undefined };
+    const context = { sessionId: 'session-1', transport: { elicit } };
     jest.spyOn(flow as unknown as { tryGetContext: () => unknown }, 'tryGetContext').mockReturnValue(context);
   }
   return flow;

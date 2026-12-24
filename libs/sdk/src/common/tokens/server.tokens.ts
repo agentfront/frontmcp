@@ -26,6 +26,8 @@ interface ServerRequestTokenValue {
    * consumes the request body itself (so it must be a fresh, unread Request).
    */
   webRequest: Request | undefined;
+  /** The Web `Request` as the runtime handed it over: its `signal` aborts when the client closes it. Web mode only. */
+  sentWebRequest: Request | undefined;
   /**
    * The Worker `ExecutionContext` (`{ waitUntil }`) for the current fetch, used
    * to keep the isolate alive past `fetch` while an SSE response body streams.
@@ -55,6 +57,12 @@ interface ServerRequestTokenValue {
       }
     | undefined;
   /**
+   * Set on a request that the host it arrived at admitted and handed on, as a Worker does to the Durable Object of the
+   * session it opens. `throttle.global` counted it there, and its DPoP proof is claimed there, so the claim made here
+   * records the proof and refuses nothing.
+   */
+  admitted: boolean | undefined;
+  /**
    * Machine ID of the instance that relayed this request to the instance owning its MCP
    * session (distributed deployments). Set only on a relayed request; such a request is
    * served where it arrived and never relayed again.
@@ -78,9 +86,11 @@ export const ServerRequestTokens = {
   sessionId: tokenFactory.meta('sessionId'),
   reinitialize: tokenFactory.meta('reinitialize'),
   webRequest: tokenFactory.meta('webRequest'),
+  sentWebRequest: tokenFactory.meta('sentWebRequest'),
   webCtx: tokenFactory.meta('webCtx'),
   webEnv: tokenFactory.meta('webEnv'),
   webTransport: tokenFactory.meta('webTransport'),
+  admitted: tokenFactory.meta('admitted'),
   relayedFrom: tokenFactory.meta('relayedFrom'),
   stdio: tokenFactory.meta('stdio'),
   requestMode: tokenFactory.meta('requestMode'),

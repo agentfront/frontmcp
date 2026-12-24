@@ -15,6 +15,7 @@
  * @see https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
  */
 import { isAnonymousSubject } from '@frontmcp/auth';
+import { resolvePartitionKey } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_META,
@@ -22,10 +23,11 @@ import {
   type LoggingLevel,
   type SubscriptionFilter,
 } from '@frontmcp/protocol';
-import { captureRequest } from '@frontmcp/utils';
+import { captureRequest, runEach } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
+  buildPartitionContext,
   Flow,
   FlowBase,
   FlowHooksOf,
@@ -39,12 +41,14 @@ import {
   type StdioRequestOrigin,
 } from '../../common';
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
-import { HttpMethodNotAllowedError } from '../../errors';
+import { workloadPushCheck } from '../../common/utils/workload-owner.utils';
+import { HttpMethodNotAllowedError, QuotaExceededError } from '../../errors';
 import { resolvePlatformType, supportsChannels, type ClientCapabilities, type ClientInfo } from '../../notification';
 import { hasExpiredCaller, MAX_RESOURCE_SUBSCRIPTIONS, sessionCallerOf } from '../../notification/notification.service';
 import { type Scope } from '../../scope';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
 import {
+  countListenStream,
   createSubscriptionStream,
   declaresProtocol20260728,
   dispatch20260728,
@@ -56,6 +60,7 @@ import {
   RequestNotificationSink,
   toJsonRpcError,
   validate20260728Request,
+  watchRequestCancellation,
   type JsonRpcErrorPayload,
 } from '../mcp-20260728';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
@@ -412,8 +417,10 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     }
     const auth = request[ServerRequestTokens.auth] as Authorization | undefined;
     const listenerAuthInfo = auth ? authInfoFromAuthorization(auth) : {};
-    const listenerExpiresAt = sessionCallerOf(listenerAuthInfo).expiresAt;
+    const listeningCaller = sessionCallerOf(listenerAuthInfo, this.scope.auth?.options);
+    const listenerExpiresAt = listeningCaller.expiresAt;
     const mayRead = this.resourceReadCheck(listenerAuthInfo);
+    const inThisRequest = captureRequest();
     const requested: SubscriptionFilter = {
       ...parsedParams.data.notifications,
       resourceSubscriptions: await this.readableUris(parsedParams.data.notifications.resourceSubscriptions, mayRead),
@@ -429,21 +436,34 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     if (stdioSignal?.aborted) abort();
     else stdioSignal?.addEventListener('abort', abort, { once: true });
 
+    const channels = await this.listenedChannels(
+      (body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta,
+    );
+    const listener = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
+    const stopCounting = countListenStream(this.scope, listener);
+    if (!stopCounting) {
+      const failure = new QuotaExceededError('subscriptions/listen stream');
+      this.respond(mcpRefusal(failure, { id: subscriptionId.data, logger: this.log }));
+      return;
+    }
+
     const { acknowledged, stream } = createSubscriptionStream({
       scope: this.scope as unknown as Scope,
       subscriptionId: subscriptionId.data,
       requested,
-      channels: await this.listenedChannels((body['params'] as { _meta?: Record<string, unknown> } | undefined)?._meta),
-      caller: sessionCallerOf(listenerAuthInfo),
+      channels,
+      caller: listeningCaller,
       signal: controller.signal,
       // Not once its credentials expired; an update of a URI no resource names is checked as the URI it sits under
       mayReceiveUpdate: (uri, watchedUri) =>
         listenerMayReceive(
-          () => hasExpiredCaller({ caller: sessionCallerOf(listenerAuthInfo) }),
-          () => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri),
+          () => hasExpiredCaller({ caller: listeningCaller }),
+          () => inThisRequest.start(() => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri)),
         ),
+      mayGoOn: workloadPushCheck(this.scope.auth, { ...listenerAuthInfo }),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
+      onEnd: stopCounting,
     });
 
     this.log.info('handleSubscriptions: stream opened', {
@@ -544,21 +564,16 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
 
   /**
    * Whether the caller of this request may subscribe to `uri`: the `resources:subscribe` flow's checks (availability,
-   * `enabled`, authorities), run in this request's context whenever it is called, as `resources/read` would run them.
+   * `enabled`, authorities), as `resources/read` would run them. Call it in this request.
    */
   private resourceReadCheck(authInfo: object): (uri: string) => Promise<boolean> {
-    const runInRequest = this.buildContextRunner();
     const ctx = { authInfo, surface: mcpRequestSurface(this.scope) };
-    return async (uri) => {
-      let allowed = false;
-      await runInRequest(async () => {
-        const request = { method: 'resources/subscribe' as const, params: { uri } };
-        allowed = await this.scope.runFlow('resources:subscribe', { request, ctx }).then(
-          () => true,
-          () => false,
-        );
-      });
-      return allowed;
+    return (uri) => {
+      const request = { method: 'resources/subscribe' as const, params: { uri } };
+      return this.scope.runFlow('resources:subscribe', { request, ctx }).then(
+        () => true,
+        () => false,
+      );
     };
   }
 
@@ -568,9 +583,12 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     mayRead: (uri: string) => Promise<boolean>,
   ): Promise<string[] | undefined> {
     if (!uris) return undefined;
-    const unique = [...new Set(uris)];
-    const allowed = await Promise.all(unique.map(mayRead));
-    return unique.filter((_uri, index) => allowed[index]);
+    const unique = new Set(uris);
+    const readable = new Set<string>();
+    await runEach(unique, async (uri) => {
+      if (await mayRead(uri)) readable.add(uri);
+    });
+    return [...unique].filter((uri) => readable.has(uri));
   }
 
   /**
@@ -589,7 +607,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     filter: ({ state }) => state.required.requestType === 'message',
   })
   async handleMessage() {
-    const { request } = this.rawInput;
+    const { request, response } = this.rawInput;
     const body = (request.body ?? {}) as Record<string, unknown>;
     const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
     const meta = (params['_meta'] as Record<string, unknown> | undefined) ?? {};
@@ -622,6 +640,9 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     );
     this.tryGetContext()?.setClientInfo(clientInfo, platformType);
 
+    const sentWebRequest = request[ServerRequestTokens.sentWebRequest] as Request | undefined;
+    const cancellation = watchRequestCancellation(response, stdio ?? sentWebRequest);
+
     const dispatchOptions = {
       scope: this.scope as unknown as Scope,
       body,
@@ -643,7 +664,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       isAnonymous: this.state.required.isAnonymous,
       transportPrincipal: stdio?.principal,
       viaStdio: stdio !== undefined,
-      signal: stdio?.signal,
+      signal: cancellation.signal,
       clientDeclaredRevision: this.state.clientDeclaredRevision !== false,
       // The instructions `initialize` sends: the server's, the channel hint and the skill catalog, for this caller
       composeInstructions: (caller?: { authInfo?: unknown }, clientName?: string) =>
@@ -663,13 +684,14 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     // supported by the client.
     const streams = stdio !== undefined || acceptsEventStream(request.headers as Record<string, unknown> | undefined);
     if (sink.active && streams) {
+      const runInContext = this.buildContextRunner();
+      const frames = streamMessageResponse(dispatchOptions, sink, body['id'], (dispatch) =>
+        runInContext(dispatch).finally(cancellation.answered),
+      );
       this.respond({
         kind: 'sse',
         status: 200,
-        stream: withKeepAlive(
-          streamMessageResponse(dispatchOptions, sink, body['id'], this.buildContextRunner()),
-          stdio ? 0 : streamHeartbeatMs(this.scope.metadata.transport),
-        ),
+        stream: cancellation.watch(withKeepAlive(frames, stdio ? 0 : streamHeartbeatMs(this.scope.metadata.transport))),
         contentType: 'text/event-stream',
         disposition: 'inline',
         headers: {
@@ -681,7 +703,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
-    const outcome = await dispatch20260728(dispatchOptions);
+    const outcome = await dispatch20260728(dispatchOptions).finally(cancellation.answered);
     sink.close();
 
     if (outcome.kind === 'error') {

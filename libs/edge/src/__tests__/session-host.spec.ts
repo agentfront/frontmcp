@@ -7,9 +7,10 @@ import { createEdgeSessionDurableObject, createEdgeSessionRouter } from '../sess
  * SDK's own suites; here we mock the SDK seams (`buildPersistentWebStandardMcp`,
  * `runHttpRequestFlowWeb`) and `randomUUID` so we can verify the edge-specific
  * WIRING in isolation, without spinning up a server:
- *   - the router forwards to the per-session DO addressed by `Mcp-Session-Id`,
- *     mints an id for a fresh session, stamps the bridge header, and falls back
- *     to stateless (undefined) when the binding is absent or for CORS preflight;
+ *   - the router forwards to the per-session DO addressed by an `Mcp-Session-Id` it
+ *     issued, leaves every other request to the Worker's flow with a transport that
+ *     opens a session, stamps the bridge header, and falls back to stateless
+ *     (undefined) when the binding is absent or for CORS preflight;
  *   - the DO bridges `env`, builds its scope + persistent pair once (memoized),
  *     resets the memo + rethrows on a build failure, and returns a 404 when the
  *     flow declines the request.
@@ -21,6 +22,8 @@ jest.mock('@frontmcp/utils', () => ({
   randomUUID: jest.fn(() => `uuid-${++uuidCounter}`),
 }));
 
+/** The tests' stand-in for a sealed session id: `openHostedSession` issues `issued-<n>`. */
+const isIssued = (id: string) => id.startsWith('issued-');
 const buildPersistentWebStandardMcp = jest.fn();
 const runHttpRequestFlowWeb = jest.fn();
 
@@ -34,6 +37,10 @@ jest.mock('@frontmcp/sdk', () => {
     createDeferredServerBuild,
     describeConfigIssues,
     startupFailureResponse,
+    isHostedSessionId: (id: string) => isIssued(id),
+    openHostedSession: (open: (request: Request, sessionId: string) => Promise<Response>) => ({
+      transport: { handleRequest: (request: Request) => open(request, 'issued-1') },
+    }),
   };
 });
 
@@ -83,18 +90,19 @@ function fakeNamespace(): {
 }
 
 describe('createEdgeSessionRouter', () => {
-  it('forwards to the DO, minting an id for a fresh session and stamping the bridge header', async () => {
+  it('starts no DO for a request without a session id, until its transport opens a session', async () => {
     const router = createEdgeSessionRouter('FRONTMCP_SESSIONS');
     const ns = fakeNamespace();
     const request = new Request('https://w.example.com/mcp', { method: 'POST' });
 
-    const res = await router(request, { FRONTMCP_SESSIONS: ns.binding });
+    const pair = (await router(request, { FRONTMCP_SESSIONS: ns.binding })) as {
+      transport: { handleRequest(request: Request): Promise<Response> };
+    };
+    expect(ns.binding.get).not.toHaveBeenCalled();
 
-    expect(res).toBeInstanceOf(Response);
-    expect(res?.status).toBe(200);
-    // No incoming Mcp-Session-Id → mint one via randomUUID.
-    expect(ns.idFromNameCalls).toEqual(['uuid-1']);
-    expect(ns.lastRequest?.headers.get(SESSION_ID_HEADER)).toBe('uuid-1');
+    expect((await pair.transport.handleRequest(request)).status).toBe(200);
+    expect(ns.idFromNameCalls).toEqual(['issued-1']);
+    expect(ns.lastRequest?.headers.get(SESSION_ID_HEADER)).toBe('issued-1');
   });
 
   it('reuses an existing Mcp-Session-Id to address the same DO', async () => {
@@ -102,13 +110,13 @@ describe('createEdgeSessionRouter', () => {
     const ns = fakeNamespace();
     const request = new Request('https://w.example.com/mcp', {
       method: 'POST',
-      headers: { 'mcp-session-id': 'sess-abc' },
+      headers: { 'mcp-session-id': 'issued-7' },
     });
 
     await router(request, { FRONTMCP_SESSIONS: ns.binding });
 
-    expect(ns.idFromNameCalls).toEqual(['sess-abc']);
-    expect(ns.lastRequest?.headers.get(SESSION_ID_HEADER)).toBe('sess-abc');
+    expect(ns.idFromNameCalls).toEqual(['issued-7']);
+    expect(ns.lastRequest?.headers.get(SESSION_ID_HEADER)).toBe('issued-7');
   });
 
   it('falls back to stateless (undefined) when the binding is absent', async () => {
@@ -167,7 +175,11 @@ describe('createEdgeSessionDurableObject', () => {
     expect(buildPersistentWebStandardMcp).toHaveBeenCalledWith(scope, { sessionId: 'sess-1' });
     // #536 — the DO forwards its own bindings so tools can reach KV/D1/R2 through
     // the request context, the same way the stateless worker path does.
-    expect(runHttpRequestFlowWeb).toHaveBeenCalledWith(scope, req1, { env, persistent: { __pair: true } });
+    expect(runHttpRequestFlowWeb).toHaveBeenCalledWith(scope, req1, {
+      env,
+      persistent: { __pair: true },
+      isAdmitted: false,
+    });
 
     // Second request reuses the memoized scope + pair (built once).
     const req2 = new Request('https://w/mcp', { headers: { [SESSION_ID_HEADER]: 'sess-1' } });

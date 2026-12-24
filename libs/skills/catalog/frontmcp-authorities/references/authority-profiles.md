@@ -256,7 +256,7 @@ The authorities system does not only enforce on execution. The built-in `filterB
 - `tools/list` only returns tools the current user is authorized to call
 - `resources/list` only returns resources the current user can read
 - `prompts/list` only returns prompts the current user can get
-- Skills are filtered on every discovery surface: `skills/search` / `skills/list`, the SEP-2640 skill-path autocomplete, and `GET /skills`. Loading a gated skill the caller can't access via `skills/load` or a `skill://…` read is denied with `AuthorityDeniedError` (`-32003`); over HTTP, `GET /skills/{id}` answers 404, as for an unknown skill.
+- Skills are filtered on every discovery surface: `skills/search` / `skills/list`, the SEP-2640 skill-path autocomplete, and `GET /skills`. Loading a gated skill the caller can't access via `skills/load` is denied with `AuthorityDeniedError` (`-32003`); a `skill://…` read or subscription answers `-32602` and `GET /skills/{id}` 404, as for an unknown skill.
 
 This filtering happens automatically. No additional configuration is needed. Entries without an `authorities` field are always visible.
 
@@ -272,8 +272,8 @@ discoverable, gate them with role/permission/claims-based authorities such as
 `GET /skills`, `/llm.txt` and `/llm_full.txt` run the server's own auth, and gated skills
 are evaluated against the caller it verified. `'api-key'`, `'bearer'` and `'public'`
 surface no claims, so there authority-gated skills are left out of every listing and
-`GET /skills/{id}` answers 404 for them; skills without `authorities` are served over
-HTTP unchanged.
+`GET /skills/{id}` answers 404 for them; skills without `authorities` are served, and a
+tool with `authorities` that one names is listed as missing, without its schema.
 
 **A profile must check something.** A profile whose rule checks nothing (`{}`,
 `{ roles: { all: [] } }`, a misspelled field, a profile name inside `anyOf`, an ABAC

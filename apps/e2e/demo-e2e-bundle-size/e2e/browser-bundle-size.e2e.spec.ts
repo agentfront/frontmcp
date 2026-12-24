@@ -242,8 +242,19 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,422 and +1,426: a call shows the confirmation code of a refusal its tool threw, with 1,024 bytes to spare
   // Then +3,225 and +3,225: the MCP SDK 2.6.0 (+3,217), which caps the validation issues of a list and hides extensions
   // only 2026-07-28 has from older sessions, and lazy-zod defers clone() (+8)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_521_773 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_528_973 },
+  // Then +954 and +958: which skill or remote template serves a `skill://` URI, with 1,024 bytes to spare
+  // Then +2,923 and +2,921: the log writes an object as JSON does, and the skill documents list the tools of a caller
+  // Then +505 and +505: a sign-in keeps the claims of authenticate(), and the key a token is bound to
+  // Then +4,372 and +4,368: one rule for the apps a token names, and the registrant of a job
+  // Then +679 and +669: the limits a task in a worker process takes its place in
+  // Then +826 and +829: limits per caller, checked address lists and the bound of an answer of a remote app
+  // Then +3,806 and +3,829: one answer for what a caller is not listed, and answers kept with their questions
+  // Then +4,008 and +4,028: each caller's work in a request of its own (live views, event streams, webhook checks and
+  // deliveries, nested requests, late calls), and shared work outside every request, with 1,024 bytes to spare
+  // Then +1,345 and +1,332: sessions, keys and streams that name their caller and their server, with 1,024 bytes to spare
+  // Then +1,678 and +1,677: a tool call that asks the client under keys of its own, with 1,024 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_542_869 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_550_089 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

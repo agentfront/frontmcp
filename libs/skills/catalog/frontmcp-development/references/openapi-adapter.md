@@ -74,8 +74,8 @@ parameter with a spec `default` that the model leaves out is sent with that defa
 A header the HTTP client, a credential or a proxy sets (`Accept`, `Content-Type`, `Authorization`, `Host`,
 `X-Forwarded-*`, ...) is not an input (send it with `additionalHeaders`, `headersMapper` or a security scheme), nor is
 a `readOnly` property. Each property of an object body is an input of its own, but a body that takes properties it
-doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`), or whose properties are all
-`readOnly`, is one `body` input, sent as the request body. A parameter defined with `content` (a media type instead of
+doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`), whose properties are all
+`readOnly`, or whose media type names no schema, is one `body` input, sent as the request body. A parameter defined with `content` (a media type instead of
 a `schema`) takes the media type's schema, and its value is sent in that media type (see "Requests"). An operation
 whose security can't be satisfied (every requirement names a scheme that isn't defined or can't be sent) makes no tool.
 Up to 1.12.2 those headers and `readOnly` properties were inputs, an open object body was split into the properties it
@@ -166,7 +166,8 @@ The operations of `@frontmcp/plugin-skilled-openapi` name their credential by th
 not by security scheme. For a binding that sends each caller's own credential, its `authProviders` option maps the
 `vaultRef` to the auth provider the caller connected (`authProviders: { 'billing-token': 'billing' }`), read from
 `this.authProviders`, else `this.credentials`; a caller who hasn't connected it gets `-32001` with the connect URL in
-the error's data (its message names the provider, not the URL).
+the error's data (its message names the provider, not the URL). A provider that lists `origins` sends its credential
+only to a service on one of them, whatever URL the bundle names; without `origins` it goes to the bundle's service.
 A `vaultRef` listed in both `credentials` and `authProviders` is refused at startup (`VaultRefListedTwiceError`).
 A `SkilledOpenApiCredentialResolver` is told the caller as `opts.authInfo`, to pick a per-tenant credential. The
 nearest one, in `init({ providers })`, the `@App` that installs the plugin or `@FrontMcp({ providers })`, answers
@@ -598,8 +599,8 @@ by its `style` and `explode`, and the body in the media type of the operation.
 | `cookie` | `form` (default)   |                   | `ids=a,b`      | refused                       |
 | `cookie` | `cookie` (OAS 3.2) | `true` (default)  | `ids=a; ids=b` | `role=admin; size=1`          |
 
-The query values are shown before percent-encoding: a comma is sent as `%2C`, a space as `%20` and a pipe as `%7C`; the
-brackets of `deepObject` stay as they are, and so do `/`, `?`, `:` and `@` in a value with `allowReserved: true`. A
+The query values are shown before percent-encoding: a space is sent as `%20`, a pipe as `%7C` and the brackets of
+`deepObject` as `%5B` and `%5D`. The commas that join values stay as they are, and so do `/`, `?`, `:` and `@` in a value with `allowReserved: true`. A
 `deepObject` value can hold objects and lists (`ids[page][size]=5`); any other item or property that is itself a list or
 an object is refused. An empty list of a query parameter that is not exploded is left out, and so is an empty object with
 `spaceDelimited` or `pipeDelimited`. A cookie value is percent-encoded, except with `style: cookie`, where a value that
@@ -611,12 +612,12 @@ a form, and any other as the text it is, so its value can't be a list or an obje
 
 The body is sent in the media type the operation declares, which is its `content-type` too:
 
-| Media type                          | Sent as                                                          |
-| ----------------------------------- | ---------------------------------------------------------------- |
-| `application/json`, `+json` types   | JSON                                                             |
-| `application/x-www-form-urlencoded` | A form: a list repeats its field, an object is JSON              |
-| `multipart/form-data`               | One part for each field: a list or an object is JSON             |
-| any other                           | The text a body that is one string has, or the JSON of an object |
+| Media type                          | Sent as                                                            |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `application/json`, `+json` types   | JSON                                                               |
+| `application/x-www-form-urlencoded` | A form: a list repeats its field, an object is JSON                |
+| `multipart/form-data`               | One part for each field and each item of a list: an object is JSON |
+| any other                           | The text a body that is one string has, or the JSON of an object   |
 
 A range (`*/*`, `application/*`, `application/*+json`) names no type to send: the body is sent as `application/json`, a
 text as `text/plain` where the range takes it, and a binary body in the type of its `Blob` or `File`, else as

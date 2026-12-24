@@ -201,10 +201,10 @@ A partition key decides which calls share a rate-limit count or a set of concurr
 | `'global'`  | All of them (the default)                                                                            |
 | `'ip'`      | Calls from the same client IP. Without an IP, calls by the same `userId`; without either, one bucket |
 | `'session'` | Calls in the same session                                                                            |
-| `'userId'`  | Calls by the same authenticated user, or in the same session when there's no user                    |
+| `'userId'`  | Calls by the same authenticated user; in sessions without a user, calls from the same client IP      |
 | `'tenant'`  | Calls by callers of the same tenant (`auth.tenant`); callers without a tenant share one bucket       |
 
-With `auth.tenant` set on the server, `'userId'` counts the same user in two tenants apart. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, as `issuer-principal:<issuer>:<sub>`, so the same `sub` at two issuers is two users. So is every user of a server whose apps sign users in in more than one way.
+With `auth.tenant` set on the server, the same user in two tenants is counted apart wherever a `userId` is. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, as `issuer-principal:<issuer>:<sub>`, so the same `sub` at two issuers is two users. So is every user of a server whose apps sign users in in more than one way.
 
 You can also pass a function of the `PartitionKeyContext`, which has `sessionId` (always set) and optional `clientIp`, `userId` and `tenant`:
 

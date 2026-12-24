@@ -15,14 +15,14 @@ import {
   type Tool,
   type Transport,
 } from '@frontmcp/protocol';
-import { sha256Hex } from '@frontmcp/utils';
+import { sha256Hex, startSharedWork } from '@frontmcp/utils';
 
 import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client';
 
 import { type FrontMcpLogger } from '../common';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { questionSubjectOf } from '../elicitation/questions/question-subject';
-import { InternalMcpError } from '../errors/mcp.error';
+import { InternalMcpError, PublicMcpError } from '../errors/mcp.error';
 import {
   RemoteAuthError,
   RemoteCapabilityDiscoveryError,
@@ -41,6 +41,9 @@ import {
   TransportNotConnectedError,
   UnsupportedTransportTypeError,
 } from '../errors/transport.errors';
+import { isCredentialName } from '../scope/flows/request-log.redaction';
+import { remoteUrlForLog } from '../utils/remote-url';
+import { withAnswerLimit } from './answer-limit';
 import type {
   McpCapabilityChangeCallback,
   McpCapabilityChangeEvent,
@@ -72,6 +75,7 @@ import {
   CircuitOpenError,
   HealthCheckManager,
   isConnectionError,
+  isRemoteFailure,
   isTransientError,
   remoteHttpFailureOf,
   withRetry,
@@ -137,6 +141,12 @@ interface RemoteTokenSourceEntry {
 const DEFAULT_CALLER_SESSIONS = 100;
 /** The longest a caller session's end request may hold a close, before the client closes anyway. */
 const CALLER_SESSION_END_MAX_MS = 5_000;
+
+/** Whether `error` is an answer remotes give to a session they no longer have: HTTP 404, and 400 of many. */
+function isSessionRefusal(error: unknown): boolean {
+  const status = remoteHttpFailureOf(error)?.status;
+  return status === 404 || status === 400;
+}
 
 /** One caller's upstream session at a remote, and the credentials it was opened with. */
 interface CallerSession {
@@ -223,12 +233,17 @@ export class McpClientService {
   // ═══════════════════════════════════════════════════════════════════
 
   /**
-   * Connect to a remote MCP server
+   * Connect to a remote MCP server. Every caller shares the connection, its refreshes and its health checks, so it is
+   * opened outside the request that asks for it.
    */
-  async connect(request: McpConnectRequest): Promise<McpClientConnection> {
+  connect(request: McpConnectRequest): Promise<McpClientConnection> {
+    return startSharedWork(() => this.openConnection(request));
+  }
+
+  private async openConnection(request: McpConnectRequest): Promise<McpClientConnection> {
     const { appId, url } = request;
 
-    this.logger.info(`Connecting to remote MCP server: ${appId} at ${url}`);
+    this.logger.info(`Connecting to remote MCP server: ${appId} at ${remoteUrlForLog(url)}`);
 
     // Check if already connected
     const existing = this.connections.get(appId);
@@ -550,9 +565,11 @@ export class McpClientService {
     const callerHeaders = await this.callerHeaders(appId, authContext);
 
     const operation = async (): Promise<CallToolResult> => {
-      this.getConnection(appId);
+      const startedOn = this.getConnection(appId);
       const startTime = Date.now();
       let connection: McpClientConnection | undefined;
+      // That of the connection the call starts on: `reconnect()` gives the next one its own
+      const breaker = this.options.enableCircuitBreaker ? this.circuitBreakerManager.getBreaker(appId) : undefined;
 
       try {
         // Verify tool exists
@@ -584,27 +601,20 @@ export class McpClientService {
         this.logger.debug(`Tool ${toolName} on ${appId} completed in ${durationMs}ms`);
 
         // Record success for circuit breaker and health check
-        if (this.options.enableCircuitBreaker) {
-          this.circuitBreakerManager.getBreaker(appId).recordSuccess();
-        }
-        this.healthCheckManager.getChecker(appId)?.markHealthy();
+        breaker?.recordSuccess();
+        if (this.isSharedConnection(appId, startedOn)) this.healthCheckManager.getChecker(appId)?.markHealthy();
 
         // The result can be either CallToolResult with content, or a CompatibilityCallToolResult with toolResult
         // We normalize it to CallToolResult format
         return result as unknown as CallToolResult;
       } catch (error) {
-        // One caller's refused WAG identity says nothing of the remote, so it trips no breaker
-        if (!this.isCallerAuthFailure(appId, error)) {
-          if (this.options.enableCircuitBreaker) {
-            this.circuitBreakerManager.getBreaker(appId).recordFailure(error as Error);
-          }
-          this.healthCheckManager.getChecker(appId)?.markUnhealthy(error as Error);
-        }
+        if (isRemoteFailure(error)) void this.countFailure(appId, error as Error, startedOn, breaker);
 
-        // Check if this is a connection error that needs auto-reconnect
-        if (isConnectionError(error as Error)) this.dropCallerSession(appId, connection);
-        if (isConnectionError(error as Error) && this.options.enableAutoReconnect) {
-          this.scheduleAutoReconnect(appId);
+        this.dropLostCallerSession(appId, connection, error);
+        if (this.isSharedConnection(appId, connection)) {
+          // The gateway's own check tells a session the remote ended from a call it refused
+          if (isSessionRefusal(error)) void this.healthCheckManager.getChecker(appId)?.check();
+          if (isConnectionError(error as Error) && this.options.enableAutoReconnect) this.scheduleAutoReconnect(appId);
         }
 
         if (error instanceof RemoteToolNotFoundError) {
@@ -613,7 +623,9 @@ export class McpClientService {
         if (error instanceof RemoteTimeoutError) {
           throw error;
         }
-        throw this.authFailureOf(appId, error) ?? new RemoteToolExecutionError(appId, toolName, error as Error);
+        throw (
+          this.authFailureOf(appId, error) ?? this.logged(new RemoteToolExecutionError(appId, toolName, error as Error))
+        );
       }
     };
 
@@ -625,7 +637,7 @@ export class McpClientService {
           // Don't retry non-transient errors
           if (error instanceof RemoteToolNotFoundError) return false;
           if (error instanceof CircuitOpenError) return false;
-          return isTransientError(error);
+          return isTransientError(error instanceof RemoteToolExecutionError ? (error.originalError ?? error) : error);
         },
         onRetry: (attempt, error, delayMs) => {
           this.logger.warn(`Retry ${attempt} for tool ${toolName} on ${appId} after ${delayMs}ms: ${error.message}`);
@@ -671,14 +683,14 @@ export class McpClientService {
 
       return result;
     } catch (error) {
-      if (isConnectionError(error as Error)) this.dropCallerSession(appId, connection);
+      this.dropLostCallerSession(appId, connection, error);
       if (error instanceof RemoteTimeoutError) throw error;
       // Check if it's a not found error
       const errorMessage = (error as Error).message?.toLowerCase() || '';
       if (errorMessage.includes('not found') || errorMessage.includes('404')) {
         throw new RemoteResourceNotFoundError(appId, uri);
       }
-      throw this.authFailureOf(appId, error) ?? new RemoteResourceReadError(appId, uri, error as Error);
+      throw this.authFailureOf(appId, error) ?? this.logged(new RemoteResourceReadError(appId, uri, error as Error));
     }
   }
 
@@ -729,11 +741,13 @@ export class McpClientService {
 
       return result;
     } catch (error) {
-      if (isConnectionError(error as Error)) this.dropCallerSession(appId, connection);
+      this.dropLostCallerSession(appId, connection, error);
       if (error instanceof RemotePromptNotFoundError || error instanceof RemoteTimeoutError) {
         throw error;
       }
-      throw this.authFailureOf(appId, error) ?? new RemotePromptGetError(appId, promptName, error as Error);
+      throw (
+        this.authFailureOf(appId, error) ?? this.logged(new RemotePromptGetError(appId, promptName, error as Error))
+      );
     }
   }
 
@@ -797,7 +811,9 @@ export class McpClientService {
         try {
           credentials = await authConfig.mapper(gatewayAuthInfo);
         } catch (error) {
-          throw new RemoteAuthError(appId, `Auth mapping failed: ${(error as Error).message}`);
+          this.logger.warn(`The remoteAuth mapper of ${appId} failed: ${(error as Error).message}`);
+          const reason = error instanceof PublicMcpError ? `: ${error.getPublicMessage()}` : '';
+          throw new RemoteAuthError(appId, `the remoteAuth mapper failed${reason}`);
         }
         if (!credentials?.value) {
           throw new RemoteAuthError(appId, 'the remoteAuth mapper gave no credentials for the caller');
@@ -871,11 +887,10 @@ export class McpClientService {
       : undefined;
   }
 
-  /** Whether `error` refused the credentials of one caller's own `remoteAuth.identity` in WAG mode. */
-  private isCallerAuthFailure(appId: string, error: unknown): boolean {
-    const auth = this.configs.get(appId)?.auth;
-    if (auth?.mode !== 'wag' || auth.identity === undefined) return false;
-    return this.authFailureOf(appId, error) !== undefined;
+  /** `failure`, after writing its cause to the log: the client reads only that the call failed. */
+  private logged<T extends Error & { originalError?: Error }>(failure: T): T {
+    this.logger.warn(failure.message, { cause: failure.originalError?.message });
+    return failure;
   }
 
   /** Per-caller WAG identities need the stateless revision, set explicitly: `auto` asks for a grant before it knows. */
@@ -1085,9 +1100,15 @@ export class McpClientService {
     await Promise.all([...sessions.map((session) => this.closeCallerSession(appId, session)), ...pending]);
   }
 
-  /** Marks a caller session that lost its connection, so the caller's next call opens a new one. */
-  private dropCallerSession(appId: string, connection: McpClientConnection | undefined): void {
-    if (connection && connection !== this.connections.get(appId)) connection.status = 'error';
+  /** Whether a call ran on the remote's own connection, or on none, and not on its caller's session. */
+  private isSharedConnection(appId: string, connection: McpClientConnection | undefined): boolean {
+    return connection === undefined || connection === this.connections.get(appId);
+  }
+
+  /** Marks a caller session that `error` says is lost, so the caller's next call opens a new one. */
+  private dropLostCallerSession(appId: string, connection: McpClientConnection | undefined, error: unknown): void {
+    if (!connection || this.isSharedConnection(appId, connection)) return;
+    if (isConnectionError(error as Error) || isSessionRefusal(error)) connection.status = 'error';
   }
 
   /** The retry policy for calls to `appId`: its `retryAttempts` and `retryDelayMs`, else the service's. */
@@ -1128,7 +1149,17 @@ export class McpClientService {
     headers: Record<string, string> | undefined,
     requestScopes: RemoteRequestScopes,
   ): typeof fetch {
-    return createRemoteRequestFetch(requestScopes, headers !== undefined, this.tokenSources.get(request.appId)?.source);
+    const { appId, auth } = request;
+    const fromRemoteAuth = auth?.mode === 'static' ? this.buildAuthHeaders(auth.credentials) : {};
+    const credentials = Object.entries(headers ?? {})
+      .filter(([name]) => name in fromRemoteAuth || isCredentialName(name))
+      .map(([, value]) => value);
+    return createRemoteRequestFetch(
+      requestScopes,
+      headers !== undefined,
+      this.tokenSources.get(appId)?.source,
+      credentials,
+    );
   }
 
   /** Milliseconds one request to `appId` may take: its `transportOptions.timeout`, else 30 seconds. */
@@ -1279,7 +1310,7 @@ export class McpClientService {
     const { transportType, url } = request;
     const options = {
       requestInit: headers ? { headers } : undefined,
-      fetch: this.remoteFetchOf(request, headers, requestScopes),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
     };
 
     switch (transportType) {
@@ -1312,7 +1343,7 @@ export class McpClientService {
   ): Transport {
     return new SSEClientTransport(new URL(request.url), {
       requestInit: headers ? { headers } : undefined,
-      fetch: this.remoteFetchOf(request, headers, requestScopes),
+      fetch: withAnswerLimit(this.remoteFetchOf(request, headers, requestScopes)),
     });
   }
 
@@ -1505,7 +1536,7 @@ export class McpClientService {
     const delay = this.options.autoReconnectDelayMs * Math.pow(2, attempts);
     this.logger.info(`Scheduling auto-reconnect for ${appId} in ${delay}ms (attempt ${attempts + 1})`);
 
-    const timer = setTimeout(async () => {
+    const reconnect = async () => {
       this.reconnectTimers.delete(appId);
       this.reconnectAttempts.set(appId, attempts + 1);
 
@@ -1523,7 +1554,9 @@ export class McpClientService {
         // Schedule next attempt
         this.scheduleAutoReconnect(appId);
       }
-    }, delay);
+    };
+    // Set by the call that found the connection broken, for everybody
+    const timer = setTimeout(() => startSharedWork(reconnect), delay);
 
     this.reconnectTimers.set(appId, timer);
   }
@@ -1561,6 +1594,24 @@ export class McpClientService {
         this.circuitBreakerManager.getBreaker(appId).reset();
       }
     }
+  }
+
+  /**
+   * Counts a failed call for the circuit breaker and the health of its remote. A call can end without an answer for its
+   * arguments alone, such as one that runs past `timeout`: it counts when the gateway's own check of the remote fails too.
+   * It counts for the connection it `startedOn`, whose `breaker` is given; one made since then has its own.
+   */
+  private async countFailure(
+    appId: string,
+    error: Error,
+    startedOn: McpClientConnection,
+    breaker: CircuitBreaker | undefined,
+  ): Promise<void> {
+    if (!this.isSharedConnection(appId, startedOn)) return;
+    const checker = this.healthCheckManager.getChecker(appId);
+    if (remoteHttpFailureOf(error)) checker?.markUnhealthy(error);
+    else if (checker && (await checker.check()).consecutiveFailures === 0) return;
+    breaker?.recordFailure(error);
   }
 
   /**

@@ -101,6 +101,40 @@ class SlowPurgeTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'tickets.merge', description: 'Merges tickets', inputSchema: { id: z.number() }, enabled: false })
+class MergeTicketsTool extends ToolContext {
+  async execute({ id }: { id: number }) {
+    executed.push(`tickets.merge:${id}`);
+    return { merged: id };
+  }
+}
+
+@Tool({
+  name: 'tickets.reopen',
+  description: 'Reopens a ticket',
+  inputSchema: { id: z.number() },
+  authorities: { attributes: { match: { 'input.id': 1 } } },
+})
+class ReopenTicketTool extends ToolContext {
+  async execute({ id }: { id: number }) {
+    executed.push(`tickets.reopen:${id}`);
+    return { reopened: id };
+  }
+}
+
+@Tool({
+  name: 'tickets.assign',
+  description: 'Assigns a ticket',
+  inputSchema: { id: z.number() },
+  authorities: { roles: { any: ['lead'] } },
+})
+class AssignTicketTool extends ToolContext {
+  async execute({ id }: { id: number }) {
+    executed.push(`tickets.assign:${id}`);
+    return { assigned: id };
+  }
+}
+
 @Tool({
   name: 'approvals.grant',
   description: 'Grants a CodeCall approval for this session, as a person would through the server',
@@ -148,6 +182,9 @@ function serverConfig(options: CodeCallPluginOptionsInput, { approvalPlugin = tr
       DeleteTicketTool,
       RejectTicketTool,
       SlowPurgeTool,
+      MergeTicketsTool,
+      ReopenTicketTool,
+      AssignTicketTool,
       GrantApprovalTool,
       ReadRunTool,
     ],
@@ -162,6 +199,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, { approvalPlugin = tr
     info: { name: 'codecall-budgets', version: '1.0.0' },
     apps: [DeskApp],
     logging: { level: LogLevel.Off },
+    authorities: { claimsMapping: { roles: 'roles' }, scopeMapping: { roles: { lead: ['desk:lead'] } } },
     ...(elicitation && { elicitation: { enabled: true } }),
   };
 }
@@ -336,6 +374,50 @@ describe('CodeCall budgets', () => {
       status: 'needs_approval',
       findings: [expect.objectContaining({ rule: BUDGET_EXCEEDED_RULE })],
     });
+    expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
+  });
+
+  it("refuses a call over a budget that the script's allowedTools leave out, and asks nobody about it", async () => {
+    const onElicitation = jest.fn(accept);
+    const config = serverConfig({ budgets: threeCallsPerHour() }, { approvalPlugin: false, elicitation: true });
+    const ada = await open(config, 'ada', { onElicitation });
+    await execute(ada, THREE_GETS);
+
+    const outcome = structuredOf<ExecuteOutcome>(
+      (await ada.callTool('codecall.execute', {
+        script: "return await callTool('tickets.get', { id: 4 }, { throwOnError: false });",
+        allowedTools: ['tickets.archive'],
+      })) as CallToolResult,
+    );
+
+    expect(outcome).toMatchObject({
+      status: 'ok',
+      result: { success: false, error: { code: TOOL_CALL_ERROR_CODES.ACCESS_DENIED } },
+    });
+    expect(onElicitation).not.toHaveBeenCalled();
+    expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
+  });
+
+  it.each([
+    ['whose `enabled` is off', 'tickets.merge'],
+    ['whose authorities refuse its arguments', 'tickets.reopen'],
+    ['whose authorities need a scope the caller can still ask for', 'tickets.assign'],
+  ])('refuses a call over a budget to a tool %s, and asks nobody about it', async (_name, tool) => {
+    const onElicitation = jest.fn(accept);
+    const budgets = threeCallsPerHour();
+    const config = serverConfig(
+      { directCalls: { enabled: true }, budgets },
+      { approvalPlugin: false, elicitation: true },
+    );
+    const ada = await open(config, 'ada', { onElicitation });
+    await execute(ada, THREE_GETS);
+
+    const byScript = await execute(ada, `return await callTool('${tool}', { id: 4 }, { throwOnError: false });`);
+    const byInvoke = (await ada.callTool('codecall.invoke', { tool, input: { id: 4 } })) as CallToolResult;
+
+    expect(byScript).toMatchObject({ status: 'ok', result: { success: false } });
+    expect(byInvoke.isError).toBe(true);
+    expect(onElicitation).not.toHaveBeenCalled();
     expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3']);
   });
 
@@ -609,6 +691,30 @@ describe('approving a call over a budget', () => {
     })) as CallToolResult;
     expect(invoked.isError).toBeFalsy();
     expect(executed).toEqual(['tickets.get:1', 'tickets.get:2', 'tickets.get:3', 'tickets.get:4', 'tickets.get:5']);
+  });
+
+  it('asks a person once for the call and once for the budget, when both need an approval', async () => {
+    const limits = [{ name: 'calls-per-hour', counts: 'toolCalls' as const, limit: 1, windowSeconds: 3600 }];
+    const config = serverConfig(
+      { review: {}, budgets: { limits, storage: { type: 'memory' } } },
+      { approvalPlugin: false, elicitation: true },
+    );
+    const questions: string[] = [];
+    const ada = await open(config, 'ada', {
+      onElicitation: async (request) => {
+        questions.push(request.message);
+        return { action: 'accept', content: { approve: true } };
+      },
+    });
+    await execute(ada, "await callTool('tickets.get', { id: 1 });");
+
+    expect(await execute(ada, "return await callTool('tickets.delete', { id: 7 });")).toMatchObject({ status: 'ok' });
+
+    expect(questions).toEqual([
+      expect.stringContaining('is destructive'),
+      expect.stringContaining('Budget "calls-per-hour"'),
+    ]);
+    expect(executed).toEqual(['tickets.get:1', 'tickets.delete:7']);
   });
 
   it('denies the call when the person declines', async () => {

@@ -1,6 +1,6 @@
-import { IN_PROCESS_ISSUER, normalizeIssuer } from '@frontmcp/auth';
+import { IN_PROCESS_ISSUER, subjectIssuerOf, tenantOf } from '@frontmcp/auth';
 
-export { issuerSubjectKey, issuerTenantSubjectKey } from '@frontmcp/auth';
+export { issuerSubjectKey, issuerTenantSubjectKey, subjectIssuerOf } from '@frontmcp/auth';
 
 /** The issuer that named the caller's subject (see {@link subjectIssuerOf}), or '' when the token names none. */
 export function resolveIssuer(authInfo: Partial<Record<string, unknown>> | undefined): string {
@@ -11,19 +11,16 @@ export function resolveIssuer(authInfo: Partial<Record<string, unknown>> | undef
 }
 
 /**
- * The issuer that named a caller's subject, from the `iss` of their token and two fields of `authInfo.extra`:
- *
- * - `principalIssuer`, when it is another issuer than that `iss` (trailing slash aside);
- * - `signInIssuer`, for one of the scope's own users whose claims name no issuer, as an in-process client's do;
- * - else that `iss`.
+ * What tells the callers a host names in-process apart: their issuer, tenant and subject, else their token; undefined
+ * for nobody. A session id holds its hash, never the key.
  */
-export function subjectIssuerOf(tokenIssuer: string, principalIssuer: unknown, signInIssuer?: unknown): string {
-  if (typeof principalIssuer === 'string') {
-    const isAnother = principalIssuer !== '' && normalizeIssuer(principalIssuer) !== normalizeIssuer(tokenIssuer);
-    return isAnother ? principalIssuer : tokenIssuer;
+export function inProcessCallerKey(caller: object | undefined): string | undefined {
+  const { user, extra, clientId, token } = asRecord(caller) ?? {};
+  const subject = (asRecord(user) ?? asRecord(asRecord(extra)?.['user']))?.['sub'] || clientId;
+  if (typeof subject === 'string' && subject !== '') {
+    return JSON.stringify([resolveIssuer(asRecord(caller)) || IN_PROCESS_ISSUER, tenantOf(caller) ?? null, subject]);
   }
-  const isNamed = tokenIssuer !== '' && tokenIssuer !== IN_PROCESS_ISSUER;
-  return !isNamed && typeof signInIssuer === 'string' && signInIssuer !== '' ? signInIssuer : tokenIssuer;
+  return typeof token === 'string' && token !== '' ? token : undefined;
 }
 
 /** The value as a plain record, or undefined when it is not an object. */

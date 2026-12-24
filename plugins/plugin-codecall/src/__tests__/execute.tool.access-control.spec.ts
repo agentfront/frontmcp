@@ -16,10 +16,20 @@ import { checkCodeCallToolAccess } from '../security/codecall-tool-policy';
 import EnclaveService from '../services/enclave.service';
 import ExecuteTool from '../tools/execute.tool';
 
+// The owner of a run is not what these specs are about
+jest.mock('@frontmcp/plugin-result-handles', () => ({ resultOwnerOf: () => ({}), ResultHandleStore: class {} }));
+
 jest.mock('@frontmcp/sdk', () => ({
+  authoritiesHiding: jest.requireActual('@frontmcp/sdk').authoritiesHiding,
+  // Names are found, and tools for the app page only told apart, as the SDK does it
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
+  isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
+  isInterimSignal: jest.requireActual('@frontmcp/sdk').isInterimSignal,
+  passesThroughCallTool: jest.requireActual('@frontmcp/sdk').passesThroughCallTool,
+  failureOf: jest.requireActual('@frontmcp/sdk').failureOf,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   // Each script call asks the client for input under keys of its own; these specs make no request
   runInInputScope: (_scope: string, run: () => unknown) => run(),
@@ -239,7 +249,7 @@ describe('ExecuteTool — execution-time tool access control (GHSA-6w3j-82v5-6qr
     // itself: the denial has to be the blocked namespace, not the unknown-tool fallback that
     // a broken alias resolution would produce.
     const decision = checkCodeCallToolAccess(
-      { tools: { getTools: () => [{ name: 'wipeConfig', fullName: 'system:wipeConfig' }] } },
+      { tools: { getTools: () => [{ name: 'wipeConfig', fullName: 'system:wipeConfig', metadata: {} }] } },
       { get: (key: string) => (key === 'mode' ? 'codecall_only' : undefined) },
       'wipeConfig',
     );

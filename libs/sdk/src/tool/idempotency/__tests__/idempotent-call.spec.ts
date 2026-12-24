@@ -81,8 +81,12 @@ describe('a replayed refusal', () => {
 
     expect(answer.outcome === 'protocol' && answer.jsonRpc.code).toBe(URL_ELICITATION_REQUIRED);
     expect(stable(answer)).toEqual(stable(toMcpAnswer(error, context)));
-    expect(
-      (idempotentRefusalError(idempotentRefusalOf(error)) as ToolCredentialsRequiredError).getTelemetryMessage(),
-    ).toBe(error.getTelemetryMessage());
+    const replayedError = idempotentRefusalError(idempotentRefusalOf(error)) as ToolCredentialsRequiredError;
+    expect(replayedError.getPublicMessage()).toBe(error.getPublicMessage());
+    expect([replayedError.getTelemetryMessage(), replayedError.message]).toEqual([
+      error.getTelemetryMessage(),
+      error.getTelemetryMessage(),
+    ]);
+    expect(replayedError.stack).not.toContain('https://server.example/connect/crm');
   });
 });

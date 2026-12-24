@@ -227,8 +227,35 @@ export function ensureOwnerOnlyFileSync(p: string): void {
     fs.closeSync(fs.openSync(p, 'a', 0o600));
     return;
   }
-  if (process.platform === 'win32' || !file.isFile() || file.uid !== process.getuid?.()) return;
-  if (file.mode & GROUP_AND_OTHER_BITS) fs.chmodSync(p, file.mode & 0o700);
+  if (file.isFile()) closeToOthers(p, file);
+}
+
+/**
+ * Make `p` a directory only its owner can list or enter (synchronous): created with mode 0700 when it is missing (and
+ * the directories above it with the default mode), and an existing directory this process owns loses the access its
+ * group and others have. A symbolic link, or a directory another user owns, is left as it is. On Windows the directory
+ * is only created.
+ *
+ * **Node.js only** - throws an error if called in browser.
+ *
+ * @param p - Path to the directory
+ *
+ * @example
+ * ensureOwnerOnlyDirSync('/home/ann/.frontmcp/logs');
+ */
+export function ensureOwnerOnlyDirSync(p: string): void {
+  const fs = getFs();
+  const { dirname } = require('path') as typeof import('path');
+  ensureDirSync(dirname(p));
+  ensureDirSync(p, { mode: 0o700 });
+  const directory = fs.lstatSync(p);
+  if (directory.isDirectory()) closeToOthers(p, directory);
+}
+
+/** Takes the access of the group and others from a file or directory of this user. */
+function closeToOthers(p: string, { mode, uid }: import('fs').Stats): void {
+  if (process.platform === 'win32' || uid !== process.getuid?.()) return;
+  if (mode & GROUP_AND_OTHER_BITS) getFs().chmodSync(p, mode & 0o700);
 }
 
 /** A directory whose entries another user could replace: `ownerUid` when another user owns it. */

@@ -10,9 +10,10 @@ export async function isListedByAuthorities(
   authInfo: Record<string, unknown>,
   entryName: string,
   logger?: Pick<FrontMcpLogger, 'warn'>,
+  input: Record<string, unknown> = {},
 ): Promise<boolean> {
   try {
-    const result = await engine.evaluate(authorities, contextBuilder.build(authInfo));
+    const result = await engine.evaluate(authorities, contextBuilder.build(authInfo, input));
     return result.granted;
   } catch (error) {
     logger?.warn(
@@ -20,4 +21,44 @@ export async function isListedByAuthorities(
     );
     return false;
   }
+}
+
+/**
+ * Whether an entry's `authorities` refuse this caller whatever a call's arguments are: they do when they refuse it
+ * without reading any. An entry whose rule reads them is left out of the lists too, and may still be called.
+ */
+export async function isRefusedForAnyArguments(
+  engine: AuthoritiesEngine,
+  contextBuilder: AuthoritiesContextBuilder,
+  authorities: AuthoritiesMetadata,
+  authInfo: Record<string, unknown>,
+  entryName: string,
+  logger?: Pick<FrontMcpLogger, 'warn'>,
+): Promise<boolean> {
+  let readsArguments = false;
+  const noteRead = <T>(answer: T) => {
+    return () => {
+      readsArguments = true;
+      return answer;
+    };
+  };
+  const unknownArguments = new Proxy<Record<string, unknown>>(
+    {},
+    {
+      get: noteRead(undefined),
+      has: noteRead(false),
+      ownKeys: noteRead([]),
+      getOwnPropertyDescriptor: noteRead(undefined),
+    },
+  );
+  const isListed = await isListedByAuthorities(
+    engine,
+    contextBuilder,
+    authorities,
+    authInfo,
+    entryName,
+    logger,
+    unknownArguments,
+  );
+  return !isListed && !readsArguments;
 }

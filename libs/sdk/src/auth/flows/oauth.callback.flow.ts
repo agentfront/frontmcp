@@ -15,6 +15,7 @@ import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
   checkIncrementalSignIn,
+  consentDestinationOf,
   consentRecordUser,
   createFederatedAuthSession,
   escapeHtml,
@@ -27,6 +28,7 @@ import {
   sealPendingLogin,
   startNextProvider,
   subjectFromProvider,
+  subjectOfValue,
   type AuthenticateContext,
   type AuthenticateResult,
   type ConsentConfig,
@@ -38,14 +40,7 @@ import {
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import {
-  base64urlEncode,
-  generateCodeVerifier,
-  randomBytes,
-  randomUUID,
-  sha256Base64url,
-  sha256Hex,
-} from '@frontmcp/utils';
+import { base64urlEncode, generateCodeVerifier, randomBytes, randomUUID, sha256Base64url } from '@frontmcp/utils';
 
 import {
   computeResource,
@@ -80,7 +75,7 @@ import {
   getConfiguredProviders,
   renderFederatedStep,
 } from '../federated-steps';
-import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+import { type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -91,6 +86,7 @@ import {
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
   signedInOwnerOf,
+  signedInTenantOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -196,12 +192,6 @@ declare global {
 
 const name = 'oauth:callback' as const;
 const Stage = StageHookOf(name);
-
-/** A subject made from a value alone: its hash, in the form of a UUID. */
-function subjectOfValue(value: string): string {
-  const hash = sha256Hex(value);
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
-}
 
 @Flow({
   name,
@@ -543,7 +533,21 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     // stash custom claims for the minted token. On
     // failure, re-render the login page with the error instead of proceeding.
     if (authenticateFn && !skipsSignIn && !verifiedLogin) {
+      const retryAfter = localAuth.countAttempt?.('sign-in');
+      if (retryAfter !== undefined) {
+        this.logger.warn(
+          'Too many failed sign-ins from one address: the sign-in is refused. ' +
+            'Behind a proxy, users share its address unless FRONTMCP_TRUST_PROXY=1 is set.',
+        );
+        const page = this.htmlPage(
+          this.renderErrorPage('access_denied', 'Too many failed sign-ins. Try again in a few minutes.'),
+          429,
+        );
+        this.respond({ ...page, headers: { ...page.headers, 'Retry-After': String(retryAfter) } });
+        return;
+      }
       const result = await this.runAuthenticate(authenticateFn, loginFields ?? {}, pendingAuth);
+      if (result.ok) localAuth.attemptSucceeded?.('sign-in');
       if (!result.ok && answersSteps) {
         const clientName = await resolveClientDisplayName(this.scope, pendingAuth);
         this.respond(renderFederatedStep(this.scope, pendingAuth, { clientName, error: result.message }));
@@ -737,7 +741,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       );
       return;
     }
-    const consentUser = userSub ? this.rememberedUserOf(localAuth, userSub, subjectIssuer) : undefined;
+    const consentUser =
+      userSub && consentGateApplies
+        ? this.rememberedUserOf(localAuth, { sub: userSub, subjectIssuer, subjectOrigin, email, name }, pendingAuth)
+        : undefined;
+    const consentDestination = consentDestinationOf(pendingAuth.redirectUri);
 
     let finalSelectedTools = availableToolIds;
     // True when a remembered selection lets us skip the consent screen entirely
@@ -746,9 +754,9 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     let rememberSkip = false;
 
     // Step 0 (rememberConsent): on a first visit (no submission yet), consult the
-    // remembered record for this (user, client).
+    // remembered record for this user, client and destination.
     if (consentGateApplies && rememberConsent && consentUser && !consentSubmitted && selectedTools === undefined) {
-      const remembered = await localAuth.consentStore.get(consentUser, pendingAuth.clientId);
+      const remembered = await localAuth.consentStore.get(consentUser, pendingAuth.clientId, consentDestination);
       if (remembered) {
         const seen = new Set(remembered.seenToolIds);
         const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -838,7 +846,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         return;
       }
 
-      // Persist the selection so a later login for the same (user, client) can
+      // Persist the selection so a later login for the same user, client and destination can
       // reuse it (rememberConsent). `seenToolIds` records the full offered set so
       // a newly-added tool re-prompts instead of being silently granted. No PII
       // is stored — only the opaque subject, client id, and tool ids.
@@ -847,6 +855,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
           await localAuth.consentStore.set({
             ...consentRecordUser(consentUser),
             clientId: pendingAuth.clientId,
+            destination: consentDestination,
             selectedToolIds: submitted,
             seenToolIds: availableToolIds,
             updatedAt: Date.now(),
@@ -1071,6 +1080,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
             ...(subjectOrigin !== undefined && { subjectOrigin }),
             ...(this.state.customClaims?.['email_verified'] === false && { emailVerified: false }),
           },
+      // What the verifier returned holds for the user it verified
+      ...(!providerNamesUser && { customClaims: this.state.customClaims, credentials: this.state.credentials }),
       frontmcpPkce: {
         challenge: codeChallenge,
         method: 'S256',
@@ -1255,17 +1266,14 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
 
     // Checkpoint 3b — persist authenticate() credentials into the per-session
     // credential vault, keyed by the SAME userSub baked into the minted token.
-    // rotateVault() mints a fresh vaultId first so a reconnect starts EMPTY
+    // startSession() mints a fresh vaultId first so a reconnect starts EMPTY
     // (prior ciphertext becomes undecryptable). Best-effort: a vault failure
     // must not break the login (the code is already minted).
     if (credentials && credentials.length > 0) {
       const vault = localAuth.credentialVault;
       if (vault) {
         try {
-          const vaultId = await vault.rotateVault(vaultOwner);
-          for (const cred of credentials) {
-            await vault.store(vaultOwner, vaultId, cred.key, { secret: cred.secret, metadata: cred.metadata });
-          }
+          await vault.startSession(vaultOwner, credentials);
           this.logger.info(`Persisted ${credentials.length} credential(s) to the session vault`);
         } catch (err) {
           this.logger.error(
@@ -1279,12 +1287,23 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Who remembered consent belongs to: the subject, with the issuer that named it unless that is the server's own. An
-   * own user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   * Who remembered consent belongs to: the subject, with its tenant (`auth.tenant`), and with the issuer that named it
+   * unless that is the server's own. An own user has the issuer of the scope's sign-in on a server with several, whose
+   * apps may share the token storage.
    */
-  private rememberedUserOf(localAuth: LocalPrimaryAuth, userSub: string, subjectIssuer?: string): UserStoreOwner {
-    const issuer = localAuth.otherSubjectIssuer(subjectIssuer) ?? this.scope.signInIssuer;
-    return rememberedConsentUser({ sub: userSub, subjectIssuer: issuer });
+  private rememberedUserOf(
+    localAuth: LocalPrimaryAuth,
+    user: UserInfo,
+    pendingAuth: PendingAuthorizationRecord,
+  ): UserStoreOwner {
+    return rememberedConsentUser({
+      sub: user.sub,
+      subjectIssuer: localAuth.otherSubjectIssuer(user.subjectIssuer) ?? this.scope.signInIssuer,
+      tenantId: signedInTenantOf(localAuth, this.rawInput.request, user, pendingAuth.scopes, {
+        audience: pendingAuth.resource,
+        consentMetadata: { customClaims: this.state.customClaims },
+      }),
+    });
   }
 
   /**
@@ -1292,12 +1311,8 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * False when the rotation failed, so the old vault could still serve the new session.
    */
   private async rotateExistingVault(localAuth: LocalPrimaryAuth, userSub: UserStoreOwner): Promise<boolean> {
-    const vault = localAuth.credentialVault;
-    if (!vault) return true;
     try {
-      if (await vault.getVaultId(userSub)) {
-        await vault.rotateVault(userSub);
-      }
+      await localAuth.credentialVault?.startSession(userSub);
       return true;
     } catch (err) {
       this.logger.error(`Failed to rotate the session vault: ${err instanceof Error ? err.message : String(err)}`);
@@ -1542,7 +1557,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     const subject = login?.subject;
     if (subject?.strategy === 'per-account' && subject.fromField) {
       const seed = fields[subject.fromField];
-      if (seed) return subjectOfValue(subject.ignoreCase === true ? seed.toLowerCase() : seed);
+      if (seed) return subjectOfValue(seed, { ignoreCase: subject.ignoreCase === true });
     }
     return undefined;
   }
@@ -1835,7 +1850,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
    * In production, this would be the user's ID from the database
    */
   private generateUserSub(email: string): string {
-    return subjectOfValue(email.toLowerCase());
+    return subjectOfValue(email, { ignoreCase: true });
   }
 
   /**

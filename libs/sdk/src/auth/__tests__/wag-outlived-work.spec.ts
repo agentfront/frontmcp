@@ -230,7 +230,7 @@ async function workloadToken(server: TestFetchServer): Promise<string> {
   return body['access_token'];
 }
 
-const plainJob = { name: 'report', metadata: {} } as unknown as JobEntry;
+const plainJob = { name: 'report', metadata: {}, isDynamic: () => false } as unknown as JobEntry;
 
 function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
@@ -242,6 +242,7 @@ function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
     ttlMs: 60_000,
     expiresAt: Date.now() + 60_000,
     request: { method: 'tools/call', params: { name: 'noop' } },
+    inputRequests: { confirm: { method: 'elicitation/create', params: {} } },
     ...overrides,
   };
 }
@@ -659,11 +660,20 @@ describe('work a WAG principal owns', () => {
       scope.workflows?.removeDynamic('agent_reports');
     });
 
+    /** `execute` rules every caller passes: the entry is not its registrant's alone. */
+    const OPEN_TO_ALL = [{ action: 'execute' as const }];
+
     function registerAgentJob(owner: Record<string, unknown> = registrant) {
       scope.jobs?.registerDynamic({
         kind: JobKind.DYNAMIC,
         provide: 'agent_script',
-        metadata: { id: 'agent_script', name: 'agent_script', inputSchema: {}, outputSchema: {} },
+        metadata: {
+          id: 'agent_script',
+          name: 'agent_script',
+          inputSchema: {},
+          outputSchema: {},
+          permissions: OPEN_TO_ALL,
+        },
         script: 'return {};',
         registeredAt: Date.now(),
         ...owner,
@@ -678,7 +688,7 @@ describe('work a WAG principal owns', () => {
       expect(registrantOf(personAuthInfo, undefined)).toEqual({ ownerSub: 'ada', ownerIss: ISSUER });
     });
 
-    it("are run by others while the registrant's entry is live, and refused once it is disabled", async () => {
+    it("are run by others their rules admit while the registrant's entry is live, and refused once it is disabled", async () => {
       const job = registerAgentJob();
       const manager = new JobExecutionManager(new MemoryJobStateStore(), scope.logger, undefined, scope);
       const runAsAda = () => manager.executeJob(job, {}, { authInfo: personAuthInfo, background: true });
@@ -706,6 +716,7 @@ describe('work a WAG principal owns', () => {
           id: 'agent_reports',
           name: 'agent_reports',
           trigger: 'manual',
+          permissions: OPEN_TO_ALL,
           steps: [
             { id: 'first', jobName: 'report_step', input: { tag: 'first' } },
             { id: 'second', jobName: 'report_step', input: { tag: 'second' }, dependsOn: ['first'] },

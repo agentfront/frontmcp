@@ -36,6 +36,12 @@ export function isReservedJwtClaim(key: string): boolean {
   return reservedJwtClaims.has(key);
 }
 
+/** Whether a provider's claims say that nobody checked the user's email; one that does not say leaves it open. */
+export function isUnverifiedEmail(claims: Readonly<Record<string, unknown>> | undefined): boolean {
+  const verified = claims?.['email_verified'];
+  return verified === false || verified === 'false';
+}
+
 /**
  * The claims for the times of a grant, set over a sign-in's custom claims: when it started, and `auth_time`, the time of
  * the sign-in, or the one the sign-in named when that is a number and not later. Without either, `auth_time` is undefined.

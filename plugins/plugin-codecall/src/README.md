@@ -881,17 +881,55 @@ on both runtimes. The code lives in `src/review/`:
   `DOUBLE_VM_EXECUTION_ERROR`, and only its error name (`ReviewError`) tells it apart.
 - `review.service.ts`: the options, the policy version approvals are bound to, and the reviewers, loaded from
   `@enclave-vm/core/worker` on either runtime (both entries recognize each other's `ReviewerError`).
-- `review-approvals.ts`: approval ids (`codecall:approval:<sha256 of { scriptHash, toolName, argumentsHash,
-policyVersion }>`), read from the Approval plugin's `this.approval` (`Symbol.for('plugin:approval:service')`)
+- `script-tools.ts`: the tools the names in a script reach when `reviewer` or `provider` reads it. An approval of the
+  whole script covers them, and `run-review.ts` lets each call run only with the tool its name reached then. Besides
+  the calls the analysis lists it has the tools of the namespaces the script mentions, and every tool where the script
+  computes a name.
+- `review-approvals.ts`: approval ids (`codecall:approval:<sha256 of { scriptHash, toolName, fullName, argumentsHash,
+policyVersion }>`, and `{ scriptHash, policyVersion, tools }` for a whole script), read from the Approval plugin's `this.approval` (`Symbol.for('plugin:approval:service')`)
   without depending on the plugin. A grant lets one call run (`metadata.maxCalls` calls; a grant on `anyArgumentsId`
   needs it), counted in `approval-ledger.ts` with an atomic increment per grant; a grant of a whole script is held by
   the first run that finds it. An approval through elicitation is spent by the call it lets run.
 - `approval-elicitation.ts`: asking the person when the server enables elicitation and the client declares it. The
   question shows the tool and the canonical JSON of the arguments (or the script) with hidden characters escaped, and
-  is not asked when that is longer than 8192 characters.
+  is not asked when that is longer than 8192 characters. Its input scope (`inApprovalScope`) names the run and ends with
+  the approval's id, so an answer that comes with a retry counts for that approval of that run only, also when the
+  question's words are others by then (`MrtrExchange.nameQuestion()`), such as the time a budget resets in.
   `codecall.execute` resumes the run from the approved call after each approval (or runs the same script again when
   it could not pause there), up to 5 times.
 - `review-invocation.ts`: `codecall.invoke` reviewed as `return await callTool(name, <canonical JSON>)`.
+
+An approval asked for on protocol 2026-07-28 counts once: `tools/call-in-request.ts` starts the run a retry's
+`requestState` carries (`{ runId, round, until }`), for `codecall.execute` and `codecall.invoke`, after
+`runs/run-starts.ts` claimed that round in the storage of the approval ledger (of the budget store without `review`).
+Every state that goes out names a round of its own. A request that comes second, or after `until`, gets a new run id,
+under which no answer it brings counts. A call that reached no tool and asked nothing gives its round back. A run that
+paused is claimed by its pause instead (`runs/run-record.store.ts`).
+
+What a request carries of a call is settled right before the answer that asks the client goes out
+(`MrtrExchange.beforeAsking()`), for every call of the request at once: the next round of one that asked, `{ runId,
+ended: true }` for one that ran on an approval or with effects, the round it came with for one that did not start. How
+such a call ended is then kept next to the claims (`RunStarts.keepOutcome()`): its answer with the tools it came from,
+which the next round gives after `tools/allowed-tools.ts` judged those tools for the caller. A request that asks for
+nothing keeps nothing. Each round of a call names its outcome with an id of its own, which its entry in the
+`requestState` carries: a round that ends late never answers for a later one.
+
+A request holds one place among those of its caller (`RunStarts.holdPlace()`, up to `runs.maxRecordsPerOwner`), taken
+before anyone is asked (`CallInRequest.mayAsk()`) and given up at the request's end (`MrtrExchange.beforeEnd()`) unless
+an answer was kept under it. A call that an answer lets go on checks that a memory store has room before it runs
+(`CallInRequest.checkAnswerIsKept()`).
+
+A call still at work after `SETTLE_LIMIT_MS` is carried as `{ runId, ended: true, running: true }` when a person
+approved it or it reached a tool with effects, and its outcome is kept once it ends; any other one is aborted
+(`CallInRequest.abandoned`), reaches no further tool, and the retry runs it again. `codecall.runs` lists the names of
+the runs left at work: each call of the next round waits for them before it starts, so a round that ends in
+`RUN_STILL_RUNNING` ran nothing.
+
+What a call's tool asks the client is keyed under an input scope of that call: `codecall/<runId>/<position>` for a call
+of a script, the scope `this.callTool()` gives the call for `codecall.invoke`. `MrtrExchange.callScope()` finds the
+position a script's call asked at by its tool and arguments, so a script that runs again from its start and makes its
+calls in another order asks each question once; with other arguments it is another call. `MrtrExchange.nameOf()` finds
+the name a run was carried under when the tool that made the call has other arguments on each run.
 
 The hooks get `{ session, subject, surface }` as `context`. Enclave's reviewers do not pass it on to `reviewer`
 (`ReviewerRequest` is `{ code, analysis, policy, tools }`), and keep decisions by the script's digest alone.
@@ -942,7 +980,7 @@ async function main() {
 return main();
 ```
 
-These are **thin wrappers** over core logging/notification APIs and must not bypass sandbox constraints.
+These are **thin wrappers** over core logging/notification APIs and must not bypass sandbox constraints. One run of a script writes at most 1 MB with both, data included; the rest is dropped, with one `warn` line that says so, and the script goes on.
 
 #### Error separation: script vs tool
 

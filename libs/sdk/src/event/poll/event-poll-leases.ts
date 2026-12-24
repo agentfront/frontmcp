@@ -1,4 +1,4 @@
-import { getRuntimeContext } from '@frontmcp/utils';
+import { getRuntimeContext, runOutsideRequest, startOutsideRequest, type RequestEntry } from '@frontmcp/utils';
 
 import {
   type EventContext,
@@ -31,6 +31,8 @@ export interface PollLeaseRequest {
   leaseMs: number;
   /** The event's context, whose `onSubscribe` and `onUnsubscribe` the lease calls. */
   context: EventContext;
+  /** Enters a request of the caller, for the `onUnsubscribe` of a lease this poll starts. @default outside every request */
+  inRequest?: RequestEntry;
 }
 
 export interface EventPollLeasesOptions {
@@ -60,7 +62,7 @@ export function pollLeaseMs(nextPollMs: number): number {
 export class EventPollLeases {
   private readonly leases = new Map<string, PollLease>();
   /** The leases whose `onSubscribe` is running, so concurrent first polls wait for it instead of calling it again. */
-  private readonly starting = new Map<string, Promise<void>>();
+  private readonly starting = new Map<string, Pick<PollLease, 'quotaKey'> & { started: Promise<void> }>();
   private readonly logger: FrontMcpLogger;
   private sweepTimer?: ReturnType<typeof setInterval>;
   private lastSweepAt = 0;
@@ -75,19 +77,23 @@ export class EventPollLeases {
     return this.leases.size;
   }
 
-  /** Whether a new lease would exceed what one reader (an owner, or an anonymous session), or the process, may hold. */
+  /**
+   * Whether a new lease would exceed what one reader (an owner, or an anonymous session), or the process, may hold. A
+   * lapsed lease takes no place, also before a sweep ends it.
+   */
   isFull(quotaKey: string | undefined): boolean {
-    if (this.leases.size >= MAX_POLL_LEASES) return true;
-    let held = 0;
-    for (const lease of this.leases.values()) {
-      if (lease.quotaKey === quotaKey) held += 1;
-    }
-    return held >= this.options.maxPerPrincipal;
+    const now = Date.now();
+    const live = [...this.leases.values()].filter((lease) => lease.expiresAt > now);
+    const starting = [...this.starting].filter(([id]) => !this.leases.has(id)).map(([, start]) => start);
+    const taken = [...live, ...starting];
+    if (taken.length >= MAX_POLL_LEASES) return true;
+    return taken.filter((lease) => lease.quotaKey === quotaKey).length >= this.options.maxPerPrincipal;
   }
 
-  /** Whether the subscription already has a lease, or is getting one. */
+  /** Whether the subscription already has a lease that did not lapse, or is getting one. */
   has(subscriptionId: string): boolean {
-    return this.leases.has(subscriptionId) || this.starting.has(subscriptionId);
+    const lease = this.leases.get(subscriptionId);
+    return (lease !== undefined && lease.expiresAt > Date.now()) || this.starting.has(subscriptionId);
   }
 
   /** The leases this process holds, of every event or of one, with when each lapses unless a poll renews it. */
@@ -101,26 +107,32 @@ export class EventPollLeases {
     return listed;
   }
 
-  /** Renew the lease of a poll, or start it: a new lease calls the event's `onSubscribe` first. */
+  /**
+   * Renew the lease of a poll, or start it: a new lease calls the event's `onSubscribe` first. A lease that lapsed ends
+   * as `'expired'` before that, also when no sweep has found it yet.
+   */
   async renew(request: PollLeaseRequest): Promise<void> {
     const { subscription, leaseMs } = request;
     const now = Date.now();
-    this.sweepIfDue(now);
-    const lease = this.leases.get(subscription.id);
-    if (lease) {
-      lease.expiresAt = now + leaseMs;
-      return;
-    }
     const pending = this.starting.get(subscription.id);
-    if (pending) return pending;
-    const start = this.subscribe(request, now).finally(() => this.starting.delete(subscription.id));
-    this.starting.set(subscription.id, start);
-    return start;
+    const lease = this.leases.get(subscription.id);
+    if (pending || (lease && lease.expiresAt > now)) {
+      if (lease) lease.expiresAt = now + leaseMs;
+      this.sweepIfDue(now);
+      return pending?.started;
+    }
+    // Taken from the sweep, which no poll waits for
+    this.leases.delete(subscription.id);
+    this.sweepIfDue(now);
+    const started = this.subscribe(request, now, lease).finally(() => this.starting.delete(subscription.id));
+    this.starting.set(subscription.id, { quotaKey: request.quotaKey ?? request.principalKey, started });
+    return started;
   }
 
-  /** Call the event's `onSubscribe`, then keep the lease. */
-  private async subscribe(request: PollLeaseRequest, now: number): Promise<void> {
-    const { subscription, context, leaseMs } = request;
+  /** End the lease that lapsed, if any, and call the event's `onSubscribe`; then keep the new lease. */
+  private async subscribe(request: PollLeaseRequest, now: number, lapsed?: PollLease): Promise<void> {
+    const { subscription, context, leaseMs, inRequest } = request;
+    if (lapsed) await this.end(lapsed, 'expired');
     await context.onSubscribe?.(request.arguments, subscription);
     this.leases.set(subscription.id, {
       subscription,
@@ -129,7 +141,8 @@ export class EventPollLeases {
       quotaKey: request.quotaKey ?? request.principalKey,
       expiresAt: now + leaseMs,
       end: async (reason) => {
-        await context.onUnsubscribe?.(request.arguments, subscription, reason);
+        const tell = async () => context.onUnsubscribe?.(request.arguments, subscription, reason);
+        await (inRequest ? inRequest.run(tell) : runOutsideRequest(tell));
       },
     });
   }
@@ -165,9 +178,13 @@ export class EventPollLeases {
     this.sweepInBackground(now);
   }
 
-  /** Run a sweep nobody waits for; its failure is logged. */
+  /** Run a sweep nobody waits for, outside the request that found it due; its failure is logged. */
   private sweepInBackground(now: number): void {
-    this.sweep(now).catch((error: unknown) => this.logger.warn('The poll lease sweep failed', error));
+    // Before the sweep has its turn, so nothing starts another meanwhile
+    this.lastSweepAt = now;
+    startOutsideRequest(() => this.sweep(now)).catch((error: unknown) =>
+      this.logger.warn('The poll lease sweep failed', error),
+    );
   }
 
   /** Tell the event a lease ended; a failure there is logged, never thrown. */

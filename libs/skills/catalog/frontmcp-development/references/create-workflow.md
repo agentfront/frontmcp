@@ -309,7 +309,7 @@ When a `condition` returns `false`, the step is marked as `skipped`. Downstream 
 
 ## Error Handling with continueOnError
 
-By default, a failed step skips every step that depends on it, directly or not, and the run ends `failed`; steps that don't depend on it still run. Set `continueOnError: true` on a step to let the steps that depend on it run even if it fails: they see its `state` as `'failed'`. A failed step's result has `error: { name, message }`, the error its last attempt ended with.
+By default, a failed step skips every step that depends on it, directly or not, and the run ends `failed`; steps that don't depend on it still run. Set `continueOnError: true` on a step to let the steps that depend on it run even if it fails: they see its `state` as `'failed'`. A failed step's result has `error: { name, message }`, the error its last attempt ended with. In production the run record, which `get_workflow_status` returns, keeps the message of a public error (`PublicMcpError`, `this.fail()`, a timeout) and an error ID in place of any other, with the message in the server's log (BC2-283); a `condition` or `input` function still reads what the step threw.
 
 ```typescript
 @Workflow({
@@ -551,7 +551,7 @@ class SignUpTool extends ToolContext {
 
 - **The bus** exists when a workflow has `trigger: 'event'` or `channels.enabled` is set; else `channelEventBus` is `undefined`. It is in-process: an event emitted in one server process starts the workflows of that process, and a detached job runner listens to none.
 - **The payload** is the run's input, checked against the workflow's `inputSchema`. No payload starts the run with `{}`. A payload that isn't an object, or doesn't match the schema, starts no run.
-- **Who the run runs as**: the role `event:<event>`, and nothing else, as a webhook's run runs as `webhook:<workflow>` (see [Who the Run Runs As](#who-the-run-runs-as)). A workflow with `create` or `execute` rules must allow it, and so must each step job with `execute` rules.
+- **Who the run runs as**: the role `event:<event>`, and nothing else, as a webhook's run runs as `webhook:<workflow>` (see [Who the Run Runs As](#who-the-run-runs-as)). A workflow with `create` or `execute` rules must allow it, and so must each step job with `execute` rules. The rules (a `custom` function too) and the `inputSchema` are checked in a request of that role, in the trace of the request that emitted the event: code that reads the request context there finds the trigger, not the caller who emitted.
 - **`emit()` doesn't wait** for the run, and nothing it does throws at the emitter: a run that can't start (a denial, bad input) is logged as a warning that names the event, the workflow and the reason.
 - A job of the run that emits the event that started it starts another run.
 - **Published events** (see `create-event`) arrive on the same bus: a server that declares the event `order.created` emits each occurrence it publishes under that name, with `{ eventId, name, timestamp, data }` as the payload. A workflow with `event: 'order.created'` therefore starts for every publish, from a tool, a worker or the HTTP publish endpoint, with the occurrence as its input: declare those four fields in its `inputSchema`. `events.bridge: false` turns this off.

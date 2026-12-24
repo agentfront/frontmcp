@@ -142,6 +142,18 @@ body as `data` (a body over 2 KB as its cut text). A failure with no answer (aut
 abort, an unknown action) has `status: 0` and an `error` string. AgentScript has no `try`/`catch`. The call is checked
 and audited the same way: a failure is still audited as one.
 
+A request that could not be made fails with its reason in development. In production the error names only what failed
+and an error ID, and the server's log has the reason under that ID, as a warning: `auth resolution failed` (the
+credential could not be read), `ssrf check rejected request` (the service's address is not allowed, or its name does
+not resolve), `egress proxy unavailable`, or `request to the service failed` (no connection, or one that broke off):
+
+```text
+request to the service failed (error ID: err_5b0f6c1d2e3a4b59)
+```
+
+The audit record of the call has the reason too. A [credential resolver](#credentials) that has something to tell the
+caller throws a `PublicMcpError`: its message is passed on, as `auth resolution failed: <message>`.
+
 ```js
 const invoice = await callTool('getInvoice', { id: 'INV-1' }, { throwOnError: false });
 if (invoice.status === 404) return { invoice: null };
@@ -369,6 +381,10 @@ names only the `vaultRef`, and the server decides where its credential comes fro
   fix it. From `this.callTool()`, the operation tool throws it, so your tool's call fails with it unless you catch it.
   `execute_action` raises it as it comes from the operation tool, whose name is its `tool` (`execute_action` with
   `exposeOperationsAsInternalTools: false`).
+- A provider that lists `origins` in `authProvidersVault` sends its credential only to a service on one of them. The
+  bundle says where a service is, so list them unless you write the bundle yourself. The call to another service fails
+  with `auth resolution failed`, before the credential is read, and nothing is sent. A provider without `origins` sends
+  its credential to every service whose binding is mapped to it.
 - The credential is read on each request and kept only for that request. An auth provider with `global` scope is
   shared by every caller: map a provider with `user` or `session` scope.
 - An auth providers credential of type `oauth`, `oauth_pkce` or `bearer` sends its token, and `api_key` its key; other
@@ -438,6 +454,13 @@ skills and operations it has:
 Up to 1.11.0 a new bundle sent one notification per skill, operation tool and resource it registered or removed (about
 25 for a modest bundle), a rolled-back bundle sent them too, and every poll registered the bundle being served again,
 which sent them again.
+
+The log has one line for each new bundle, at info level. It counts the skills and operations added, removed and changed,
+and names each service with another address, by origin and path, and each auth binding that changed:
+
+```text
+[bundle-sync] applied acme:billing@1.5.0 (+0/-0/~2 skills, +1/-0/~0 ops, service billing: https://api.example.com/ -> https://api2.example.com/)
+```
 
 A bundle from the `saas` source, pulled or pushed, is applied only when it isn't older than the bundle being served, so
 a validly signed old bundle, replayed or served by mistake, can't roll the server back:
@@ -662,7 +685,7 @@ An operation it compiles checks a JSON answer against the schema of the operatio
 a 204, a 205 and a `HEAD` operation stay bodyless. Several status codes give an `anyOf`, so an answer that fits more
 than one passes. Its inputs leave out `readOnly` properties and the headers the HTTP client, a credential or a proxy
 sets (`Accept`, `Authorization`, ...), and a body that takes properties it doesn't name (`additionalProperties` other
-than `false`) is one `body` input, sent as the request body. Up to 1.12.2 those properties and headers were inputs,
+than `false`), or whose media type names no schema, is one `body` input, sent as the request body. Up to 1.12.2 those properties and headers were inputs,
 and such a body was split into the properties it names. Each parameter's `style`, `explode` and media type are kept in
 the operation's `mapper`, and its requests follow them: by default an array in a query repeats its key (`ids=1&ids=2`),
 and `explode: false` joins it with commas. A body is sent in the media type its operation declares: JSON,

@@ -141,13 +141,19 @@ export abstract class EventContext<In = Record<string, unknown>, Payload = Recor
     this.metadata = metadata;
   }
 
-  /** Throw to refuse a subscription the event's `authorities` allow. */
+  /**
+   * Throw to refuse a subscription the event's `authorities` allow. When the server asks again later, it runs in a
+   * request of the subscription's owner, which has no token.
+   */
   authorize?(args: In, subscriber: EventSubscriber): MaybePromise<void>;
 
-  /** Whether a subscription receives a published event. Without it, every subscription of the event does. */
+  /**
+   * Whether a subscription receives a published event. Without it, every subscription of the event does. It runs for
+   * the subscription's owner, whoever publishes: `this.authInfo` and a tool it calls name that owner.
+   */
   match?(event: EventOccurrenceOf<Payload>, args: In, subscriber: EventSubscriber): MaybePromise<boolean>;
 
-  /** The event as one subscription receives it. */
+  /** The event as one subscription receives it. It runs for the subscription's owner, as `match` does. */
   transform?(
     event: EventOccurrenceOf<Payload>,
     args: In,
@@ -166,8 +172,14 @@ export abstract class EventContext<In = Record<string, unknown>, Payload = Recor
     subscription?: EventSubscriptionRef,
   ): MaybePromise<EventCheckResult<Payload>>;
 
+  /** Set up what a new subscription needs, in the request that creates it. */
   onSubscribe?(args: In, subscription: EventSubscriptionRef): MaybePromise<void>;
 
+  /**
+   * Tear down what `onSubscribe` set up. An `'unsubscribed'` runs in the request that asks for it, the end of a poll
+   * subscription or a stream in one of its caller, and any other end of a webhook subscription in one with no caller:
+   * `subscription.subscriber` says whose it was.
+   */
   onUnsubscribe?(args: In, subscription: EventSubscriptionRef, reason: EventUnsubscribeReason): MaybePromise<void>;
 }
 

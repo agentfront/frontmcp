@@ -36,13 +36,14 @@ export default class Server {}
 
 ### `/healthz` (Liveness)
 
-Lightweight, no I/O. Returns server info, runtime context, and uptime.
+Lightweight, no I/O. Returns server info and uptime, and `runtime` when `health.includeDetails` is on (the default
+outside production).
 
 ```json
 {
   "status": "ok",
   "server": { "name": "my-server", "version": "1.0.0" },
-  "runtime": { "platform": "linux", "runtime": "node", "deployment": "standalone", "env": "production" },
+  "runtime": { "platform": "linux", "runtime": "node", "deployment": "standalone", "env": "development" },
   "uptime": 3600.5
 }
 ```
@@ -52,7 +53,8 @@ Lightweight, no I/O. Returns server info, runtime context, and uptime.
 
 ### `/readyz` (Readiness)
 
-Deep check: probes all registered dependencies, returns catalog hash and registry counts.
+Deep check: probes all registered dependencies, returns catalog hash and registry counts. Requests that come while the
+probes run get the answer of that run.
 
 ```json
 {
@@ -81,7 +83,7 @@ Deep check: probes all registered dependencies, returns catalog hash and registr
 The health service automatically registers probes for:
 
 - **Session store** (Redis/Upstash) via `TransportService.pingSessionStore()`
-- **Remote MCP apps** via the existing `HealthCheckManager` background checks. Until the first check completes the probe is `degraded` (`state: unknown`), so `/readyz` stays 200; a remote that fails its checks is `unhealthy` and gives 503.
+- **Remote MCP apps** via the existing `HealthCheckManager` background checks. Until the first check completes the probe is `degraded` (`state: unknown`), so `/readyz` stays 200; a remote that fails 3 checks in a row is `unhealthy` and gives 503. A tool call that the remote answers with an HTTP `5xx` counts as a failed check, and one without an answer (a timeout, a lost connection) starts a check at once; a call the remote refuses does not count.
 - **Checks plugins register** with `scope.registerHealthProbe({ name, check })`, while the server starts (from a provider factory) or at any time after it (see `create-plugin-hooks`). Each `/readyz` runs the checks registered by the time it starts; the function `registerHealthProbe` returns removes its check. Up to 1.11.0 the health service only ran the checks registered by the time the scope was ready. `@frontmcp/plugin-skilled-openapi` registers `skilled-openapi`: `healthy` with `details: { state: 'loaded', bundleId, bundleVersion }` once its bundle is loaded, and `unhealthy` (503) with `error: 'no skill bundle is loaded: <reason>'` and `details: { state: 'failed', lastSync }` while loading failed and no bundle is loaded. While a loaded bundle serves and the last sync was refused (a pulled or pushed bundle failed its signature or checks, or is older) or a pull failed, it is `degraded` (still 200) with `details: { state: 'stale', bundleId, bundleVersion, lastSync: { status: 'refused' | 'failed', reason, at, ... } }`; up to 1.11.0 it stayed `healthy`. `lastSync.cacheFallback: true` says a start serves the cached bundle in place of the one it pulled: the pull failed, or the pulled bundle was refused or older than the cached one. A pull that failed on its token has `lastSync.tokenFailure`, the check that refused it (`expired`, `wrong_issuer`, `wrong_audience`, `unknown_key`, `bad_signature`, ...) or `jwks_unavailable`; `error` and the tools' answers don't name it. The check waits for the first load.
 - **Workers**: each `@Worker` provider the server started adds `worker:<name>` (see `create-worker`). It is `healthy` while `run()` is running (`details.state: 'running'`) or another process holds the worker's lease (`'standby'`), `degraded` while the server waits to run it again after it returned or threw (`'restarting'`), and `unhealthy` (503) once a `restart: false` worker ended on an error (`'stopped'`). `details` also hold `restarts` and `lastError`, and `error` repeats `lastError` when the status is not `healthy`.
 - **Duties**: each `@Duty` provider the server started adds `duty:<name>` (see `create-duty`). It is `healthy` with `details: { holdsLease }` (whether this process holds the duty's lease), and `unhealthy` (503) with `error: 'the lease store cannot be opened: <cause>'` while its lease store cannot be opened; each lease check tries again, and the duty runs once it opens.

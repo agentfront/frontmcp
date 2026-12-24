@@ -13,6 +13,7 @@
 
 import type { CallToolResult } from '@frontmcp/protocol';
 
+import { appIdOfEntry, isAppGranted } from '../../auth/app-grant';
 import { Tool, ToolContext } from '../../common';
 import type { ChannelsConfigOptions } from '../../common/metadata/channel.metadata';
 import type { ChannelInstance } from '../channel.instance';
@@ -50,7 +51,8 @@ export class ChannelReplyTool extends ToolContext {
 
     // A refused caller gets the same answer as for a missing name
     const channel = channelRegistry.findByName(channel_name);
-    const reply = channel && this.replyOf(channel, input);
+    const isGranted = channel && isAppGranted(this.scope, appIdOfEntry(this.scope, channel), this.authInfo);
+    const reply = isGranted && this.replyOf(channel, input);
     if (!channel || !reply) {
       this.logger.warn(`channel-reply: channel "${channel_name}" not found among the session's channels`);
       return {

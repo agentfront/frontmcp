@@ -5,19 +5,9 @@ import React, { useEffect, useState } from 'react';
 import { transpileJsx } from '../../runtime/babel-runtime';
 import { runtimeImport } from '../common/lazy-import';
 import type { ContentRenderer, RenderOptions } from '../types';
+import { isReactJsx } from './is-react-jsx';
 
-// ============================================
-// Detection
-// ============================================
-
-/**
- * Detect whether content looks like a React/JSX component source.
- */
-export function isReactJsx(content: string): boolean {
-  // Markdown headings indicate MDX content, not raw JSX source
-  if (/^#{1,6}\s+\S/m.test(content)) return false;
-  return /(?:function|const|class)\s+\w+/.test(content) && /(?:return|=>)[\s(]*</.test(content);
-}
+export { isReactJsx };
 
 // ============================================
 // Import / Export Parsing
@@ -245,12 +235,16 @@ function ReactJsxView({ source, className }: ReactJsxViewProps): React.ReactElem
 // Renderer
 // ============================================
 
+/**
+ * Runs the source of a React component and renders the component. `ContentView` and `renderContent()` never choose it,
+ * whatever a text looks like: call `render()` with the source of a component you wrote.
+ */
 export class ReactJsxRenderer implements ContentRenderer {
   readonly type = 'jsx';
   readonly priority = 10;
 
-  canHandle(content: string): boolean {
-    return isReactJsx(content);
+  canHandle(_content: string): boolean {
+    return false;
   }
 
   render(content: string, options?: RenderOptions): React.ReactElement {

@@ -22,7 +22,7 @@
  */
 import { StorageNotSupportedError, StorageOperationError } from '../errors';
 import type { CloudflareKvAdapterOptions, CloudflareKvNamespace, SetOptions } from '../types';
-import { matchesPattern } from '../utils/pattern';
+import { literalPrefixOf, matchesPattern } from '../utils/pattern';
 import { validateTTL } from '../utils/ttl';
 import { BaseStorageAdapter } from './base';
 import { DEFAULT_KV_BINDING, requireWorkerBinding } from './cloudflare-bindings';
@@ -39,14 +39,6 @@ const CF_KV_MIN_TTL_SECONDS = 60;
 
 /** One page of a KV `list()` call (derived from the binding contract). */
 type KvListResult = Awaited<ReturnType<CloudflareKvNamespace['list']>>;
-
-/** The literal portion of a glob pattern up to the first `*`/`?` metacharacter. */
-function literalPrefix(pattern: string): string {
-  const star = pattern.indexOf('*');
-  const q = pattern.indexOf('?');
-  const idx = star === -1 ? q : q === -1 ? star : Math.min(star, q);
-  return idx === -1 ? pattern : pattern.slice(0, idx);
-}
 
 export class CloudflareKvStorageAdapter extends BaseStorageAdapter {
   protected readonly backendName = 'cloudflare-kv';
@@ -153,7 +145,7 @@ export class CloudflareKvStorageAdapter extends BaseStorageAdapter {
     const prefixedPattern = this.prefixKey(pattern);
     // KV list() is prefix-scoped + paginated; narrow with the pattern's literal
     // prefix, then glob-filter client-side.
-    const listPrefix = literalPrefix(prefixedPattern);
+    const listPrefix = literalPrefixOf(prefixedPattern);
     const out: string[] = [];
     let cursor: string | undefined;
     do {

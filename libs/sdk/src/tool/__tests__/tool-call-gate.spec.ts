@@ -6,19 +6,21 @@
  */
 import 'reflect-metadata';
 
+import { z } from '@frontmcp/lazy-zod';
+
 import {
   createTestFetchServer,
   rpc20260728,
   type TestFetchServer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, FlowHooksOf, LogLevel, Plugin, Tool, ToolContext } from '../../common';
+import { App, FlowHooksOf, LogLevel, Plugin, Tool, ToolContext, type ToolEntry } from '../../common';
 import { type EnabledSource } from '../../common/metadata/enabled.metadata';
 import { registerRuntimeTool } from '../../direct/runtime-tools';
 import { ToolNotFoundError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type { Scope } from '../../scope/scope.instance';
 import { SURFACE_META_KEY } from '../../surface';
-import { toolCallRefusal } from '../tool-call-gate';
+import { isToolRefusedTo, toolCallRefusal } from '../tool-call-gate';
 
 /** An `enabled` source a test turns on and off. */
 class Switch implements EnabledSource {
@@ -385,5 +387,50 @@ describe('the tools/call gate on protocol 2026-07-28', () => {
 
     expect(status).toBe(200);
     expect(message.error).toMatchObject({ code: -32602, data: { code: 'TOOL_NOT_FOUND' } });
+  });
+});
+
+describe('isToolRefusedTo', () => {
+  let scope: Scope;
+  const caller = { user: { sub: 'ada' } };
+
+  @Tool({
+    name: 'read_archive',
+    inputSchema: { month: z.string().trim() },
+    authorities: { attributes: { match: { 'input.month': 'may' } } },
+  })
+  class ReadArchiveTool extends ToolContext {
+    async execute(_input: { month: string }) {
+      return 'archive';
+    }
+  }
+
+  @App({ id: 'archives', name: 'Archives', tools: [ReadArchiveTool, EchoTool] })
+  class ArchivesApp {}
+
+  beforeAll(async () => {
+    const { instance } = await createTestFetchServer({
+      info: { name: 'refused-tools', version: '1.0.0' },
+      apps: [ArchivesApp],
+      authorities: {},
+    });
+    scope = instance.getScopes()[0] as Scope;
+  });
+
+  afterAll(() => scope.dispose());
+
+  const toolNamed = (name: string) => scope.tools.getTools(true).find((tool) => tool.name === name) as ToolEntry;
+
+  it.each([
+    ['any arguments', undefined, false],
+    ['arguments its rule admits, as its schema gives them', { month: ' may ' }, false],
+    ['arguments its rule refuses', { month: 'june' }, true],
+    ['arguments its schema refuses', { month: 5 }, true],
+  ])('judges a call with %s', async (_, args, refused) => {
+    await expect(isToolRefusedTo(scope, toolNamed('read_archive'), caller, args)).resolves.toBe(refused);
+  });
+
+  it('is false for a tool without authorities', async () => {
+    await expect(isToolRefusedTo(scope, toolNamed('echo'), caller, {})).resolves.toBe(false);
   });
 });

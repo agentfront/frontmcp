@@ -225,6 +225,13 @@ describe('sanitizeHtml', () => {
       );
     });
 
+    it('keeps a position in the flow of the widget, and other properties that name one', () => {
+      const input =
+        '<p style="position: Relative !important; background: url(a(b) 0 0; background-position: center">x</p><p style="top:0;p\\6fsition:absolute">y</p>';
+
+      expect(sanitizeHtml(input)).toBe(input);
+    });
+
     it('keeps self-closing SVG elements self-closed', () => {
       expect(sanitizeHtml('<svg><path d="M0 0"/><rect/></svg>')).toBe('<svg><path d="M0 0" /><rect /></svg>');
     });

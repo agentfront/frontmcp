@@ -1,6 +1,6 @@
 /**
  * Query parameters are serialized by their OpenAPI 3 `style` and `explode`: with the default `form` style and
- * `explode: true` a list is `ids=1&ids=2`. A space is `%20`, and the brackets of `deepObject` are sent as they are.
+ * `explode: true` a list is `ids=1&ids=2`. A space is `%20`, and the brackets of `deepObject` are `%5B` and `%5D`.
  */
 import type { McpOpenAPITool, ParameterMapper } from 'mcp-from-openapi';
 
@@ -28,8 +28,8 @@ describe('buildRequest query serialization', () => {
       ['no style or explode (form, exploded)', {}, '?ids=1&ids=2'],
       ['form, explode: true', { style: 'form', explode: true }, '?ids=1&ids=2'],
       ['explode: true without a style', { explode: true }, '?ids=1&ids=2'],
-      ['form, explode: false', { style: 'form', explode: false }, '?ids=1%2C2'],
-      ['explode: false without a style', { explode: false }, '?ids=1%2C2'],
+      ['form, explode: false', { style: 'form', explode: false }, '?ids=1,2'],
+      ['explode: false without a style', { explode: false }, '?ids=1,2'],
       ['spaceDelimited (unexploded by default)', { style: 'spaceDelimited' }, '?ids=1%202'],
       ['spaceDelimited, explode: false', { style: 'spaceDelimited', explode: false }, '?ids=1%202'],
       ['pipeDelimited (unexploded by default)', { style: 'pipeDelimited' }, '?ids=1%7C2'],
@@ -59,10 +59,10 @@ describe('buildRequest query serialization', () => {
 
     it.each([
       ['no style or explode (form, exploded)', {}, '?status=open&currency=USD'],
-      ['form, explode: false', { style: 'form', explode: false }, '?ids=status%2Copen%2Ccurrency%2CUSD'],
+      ['form, explode: false', { style: 'form', explode: false }, '?ids=status,open,currency,USD'],
       ['spaceDelimited', { style: 'spaceDelimited' }, '?ids=status%20open%20currency%20USD'],
       ['pipeDelimited', { style: 'pipeDelimited' }, '?ids=status%7Copen%7Ccurrency%7CUSD'],
-      ['deepObject', { style: 'deepObject', explode: true }, '?ids[status]=open&ids[currency]=USD'],
+      ['deepObject', { style: 'deepObject', explode: true }, '?ids%5Bstatus%5D=open&ids%5Bcurrency%5D=USD'],
     ])('with %s', (_case, mapper, expected) => {
       expect(queryOf(mapper, filter)).toBe(expected);
     });
@@ -84,7 +84,7 @@ describe('buildRequest query serialization', () => {
       const filter = { amount: { gte: 1 } };
 
       expect(() => queryOf({}, filter)).toThrow("query parameter 'ids' cannot be an object");
-      expect(queryOf({ style: 'deepObject' }, filter)).toBe('?ids[amount][gte]=1');
+      expect(queryOf({ style: 'deepObject' }, filter)).toBe('?ids%5Bamount%5D%5Bgte%5D=1');
     });
   });
 
@@ -110,8 +110,8 @@ describe('buildRequest query serialization', () => {
 
   it.each<[string, JsonSchema, unknown, string]>([
     ['a text', { oneOf: [{ type: 'string' }, { type: 'array' }], default: 'id,name' }, 'id,name', '?ids=id%2Cname'],
-    ['a list', { type: 'array', default: ['id,name', 'tag'] }, ['id,name', 'tag'], '?ids=id%2Cname%2Ctag'],
-    ['an object', { type: 'object', default: { sort: 'id,name' } }, { sort: 'id,name' }, '?ids=sort%2Cid%2Cname'],
+    ['a list', { type: 'array', default: ['id,name', 'tag'] }, ['id,name', 'tag'], '?ids=id%2Cname,tag'],
+    ['an object', { type: 'object', default: { sort: 'id,name' } }, { sort: 'id,name' }, '?ids=sort,id%2Cname'],
     [
       'a text a combined schema gives',
       { allOf: [{ type: ['string', 'array'], default: 'id,name' }] },
@@ -177,7 +177,7 @@ describe('buildRequest query serialization', () => {
 
     it('sends a deepObject property named like another parameter, which stays inside its own name', () => {
       expect(searchOf([page, filter({ style: 'deepObject' })], { filter: { page: 3 }, page: 2 })).toBe(
-        '?page=2&filter[page]=3',
+        '?page=2&filter%5Bpage%5D=3',
       );
     });
 
@@ -189,7 +189,7 @@ describe('buildRequest query serialization', () => {
 
     it('sends an unexploded object whose property is named like another parameter as one value', () => {
       expect(searchOf([page, filter({ explode: false })], { filter: { page: 3 }, page: 2 })).toBe(
-        '?page=2&filter=page%2C3',
+        '?page=2&filter=page,3',
       );
     });
 
@@ -197,7 +197,7 @@ describe('buildRequest query serialization', () => {
       const pageNumber: ParameterMapper = { ...page, key: 'page[number]' };
       const input = { page: 1, filter: { 'page[size]': 10 } };
 
-      expect(searchOf([pageNumber, filter({})], input)).toBe('?page[number]=1&page[size]=10');
+      expect(searchOf([pageNumber, filter({})], input)).toBe('?page%5Bnumber%5D=1&page%5Bsize%5D=10');
     });
 
     it.each<[string, string[]]>([
@@ -236,7 +236,7 @@ describe('buildRequest query serialization', () => {
       const declared = { type: 'object' as const, properties: { 'created[gte]': {} } };
       const input = { filter: { 'created[gte]': '1', 'created[lte]': '2' } };
 
-      expect(searchOf([filter({})], input, declared)).toBe('?created[gte]=1&created[lte]=2');
+      expect(searchOf([filter({})], input, declared)).toBe('?created%5Bgte%5D=1&created%5Blte%5D=2');
     });
 
     it('sends an undeclared deepObject property whose name is a number beside a declared one', () => {
@@ -244,7 +244,7 @@ describe('buildRequest query serialization', () => {
       const search = (properties: Record<string, unknown>) =>
         searchOf([filter({ style: 'deepObject' })], { filter: properties }, declared);
 
-      expect(search({ size: 1, 2024: 'x' })).toBe('?filter[2024]=x&filter[size]=1');
+      expect(search({ size: 1, 2024: 'x' })).toBe('?filter%5B2024%5D=x&filter%5Bsize%5D=1');
       expect(() => search({ '07': 'x' })).toThrow(
         "cannot have a property '07', which some APIs read as its property '7'",
       );
@@ -257,7 +257,7 @@ describe('buildRequest query serialization', () => {
     });
 
     it('sends the items of a list an object names one by one', () => {
-      expect(searchOf([filter({})], { filter: { 'ids[0]': 'a', 'ids[1]': 'b' } })).toBe('?ids[0]=a&ids[1]=b');
+      expect(searchOf([filter({})], { filter: { 'ids[0]': 'a', 'ids[1]': 'b' } })).toBe('?ids%5B0%5D=a&ids%5B1%5D=b');
     });
   });
 });

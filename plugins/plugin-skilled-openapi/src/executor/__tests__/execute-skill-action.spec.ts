@@ -188,6 +188,47 @@ describe('executeSkillAction', () => {
     expect(writer.writeHttpCallSuccess).not.toHaveBeenCalled();
   });
 
+  describe('when the call failed for a reason of the server', () => {
+    const { NODE_ENV } = process.env;
+    const reason = 'request to the service failed: no route to the billing service';
+
+    afterEach(() => {
+      process.env['NODE_ENV'] = NODE_ENV;
+    });
+
+    async function failedCall(nodeEnv: string) {
+      process.env['NODE_ENV'] = nodeEnv;
+      mockExecuteOperation.mockResolvedValue({
+        ok: false,
+        status: 0,
+        data: null,
+        error: reason,
+        publicError: 'request to the service failed',
+      });
+      const writeHttpCallFailure = jest.fn(async (_record: unknown, _failure: unknown) => undefined);
+      const writer = { writeAuthorityPass: jest.fn(async () => undefined), writeHttpCallFailure };
+      const deps = makeDeps({ audit: { writer: writer as never, subject: 'u' } });
+      const result = await executeSkillAction({ listings: [makeEntry()], input: { id: 1 }, authInfo: {}, deps });
+      return { result, warned: (deps.logger.warn as jest.Mock).mock.calls, audited: writeHttpCallFailure.mock.calls };
+    }
+
+    it('names what failed and an error ID in production, and gives the reason to the log and the audit', async () => {
+      const { result, warned, audited } = await failedCall('production');
+
+      const [, errorId] =
+        /^request to the service failed \(error ID: (err_[0-9a-f]+)\)$/.exec(result.error ?? '') ?? [];
+      expect(result).toEqual({ ok: false, status: 0, error: expect.stringContaining('(error ID: err_') });
+      expect(warned).toEqual([[expect.stringContaining(`"getThing" failed (error ID: ${errorId}): ${reason}`)]]);
+      expect(audited[0][1]).toEqual({ status: 0, error: reason });
+    });
+
+    it('answers with the reason in development', async () => {
+      const { result } = await failedCall('test');
+
+      expect(result).toEqual({ ok: false, status: 0, error: reason });
+    });
+  });
+
   it('rethrows when the outbound call throws, after a detached http-call-failure audit', async () => {
     const boom = new Error('network down');
     mockExecuteOperation.mockRejectedValue(boom);

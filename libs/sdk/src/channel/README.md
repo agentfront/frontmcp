@@ -349,7 +349,7 @@ When an event arrives:
 
 1. Source triggers `ChannelInstance.handleEvent(payload)`
 2. Instance creates a `ChannelContext` and calls `onEvent(payload)` in a request context of its own: a copy of the
-   request the event was raised in, or a new anonymous one
+   request the event was raised in, or a new anonymous one. The context keeps it for what `onEvent()` leaves for later
 3. The returned `ChannelNotification` is merged with static metadata
 4. `ChannelNotificationService.sendToSubscribedSessions()` is called
 5. `NotificationService.getSubscribersForChannel(channelName)` returns only subscribed sessions
@@ -382,6 +382,9 @@ replay), and each channel without an audience of its own is named at startup. A 
 (`targetSessionId`: agent and job completions) needs no audience. An audience object that names nobody (`{}`) is
 refused when the channel is declared; use `'everyone'`.
 
+**Apps:** With `auth.incrementalAuth`, a message of a channel or an event an app declares goes only to sessions and streams whose
+token names the app in `authorized_apps`, as of their latest request.
+
 ## Events as Channel Notifications
 
 An `@Event` with the `channel` option is sent to channel capable sessions as `notifications/claude/channel` each time
@@ -395,7 +398,8 @@ it is published. It does not go through this module's registry or its `channels:
   `availableWhen.surface`, the `audience` of the publish, the event's `authorities` and `authorize()`. An occurrence
   published for a `subscriptionId` goes to no session.
 - `LocalTransportAdapter.ensureAuthInfo()` keeps that caller on every request of an HTTP session, and
-  `createInMemoryServer()` when it is created and on `setAuthInfo()`: the verified user, scopes and claims, and
+  `createInMemoryServer()` when it is created and on `setAuthInfo()`, which gives another caller a session of its
+  own: the verified user, scopes and claims, and
   when the credentials expire (`sessionCallerOf()`), never the token. The expiry is the auth info's `expiresAt`, or
   the user's `exp` claim; nothing is read from the token itself, so an in-memory session expires only when its auth
   info gives one of the two. The stdio session keeps no caller and is anonymous. A session whose caller's

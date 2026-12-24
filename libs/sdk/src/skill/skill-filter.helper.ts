@@ -15,10 +15,12 @@ import { publicAccessFor, publicAccessMatcher } from '../auth/public-access.util
 import type { ScopeEntry, SkillEntry } from '../common';
 import { availabilityForCall, callSurfaceOf, isOfferedOnSurface, type CallSurface } from '../common/availability';
 import type { SkillMetadata } from '../common/metadata';
+import { resolveToolVisibility, type ToolVisibility } from '../common/metadata/tool.metadata';
 import { getCallSurface } from '../context/call-surface';
 import type { FrontMcpContext } from '../context/frontmcp-context';
 import { isListedByAuthorities } from '../surface/entry-authorized';
 import { isEntryEnabled, switchesOf, type SwitchedEntry, type SwitchesScope } from '../surface/entry-enabled';
+import { isAppOnlyTool } from '../tool/ui/app-only-tools';
 import { filterSkillsByAuthorities, normalizeAuthInfoForAuthorities } from './skill-authorities.helper';
 import { createSkillEntryResolver, skillResultId, type SkillEntryLookup } from './skill-entry.resolver';
 
@@ -30,6 +32,9 @@ import { createSkillEntryResolver, skillResultId, type SkillEntryLookup } from '
  * there either.
  */
 export const SKILLS_HTTP_SURFACE: CallSurface = 'mcp';
+
+/** The surfaces of the server's own callers, which reach a tool for the MCP Apps page as `this.callTool()` does. */
+const IN_PROCESS_SURFACES: readonly CallSurface[] = ['agent', 'job', 'http-trigger'];
 
 /**
  * The surface a skill surface serves: the one its MCP handler context carries, else the surface of
@@ -44,7 +49,14 @@ type SkillFilterScope = Pick<ScopeEntry, 'runFlowForOutput'>;
 type SkillDiscoveryScope = SkillFilterScope &
   Pick<
     ScopeEntry,
-    'authoritiesEngine' | 'authoritiesContextBuilder' | 'authoritiesScopeMapping' | 'providers' | 'skills'
+    | 'authoritiesEngine'
+    | 'authoritiesContextBuilder'
+    | 'authoritiesScopeMapping'
+    | 'apps'
+    | 'auth'
+    | 'fullPath'
+    | 'providers'
+    | 'skills'
   >;
 
 /**
@@ -129,9 +141,12 @@ export async function filterDiscoverableSkillResults<T extends { metadata: { id?
   return results.filter((_, index) => servable.has(entries[index]));
 }
 
-/** The part of a tool registry a skill load needs to judge its tools' `availableWhen.surface`. */
+/** The part of a tool registry a skill load needs to judge whether its tools are listed. */
 export interface SkillToolLookup {
-  getTools(includeHidden?: boolean): ReadonlyArray<{ name: string; metadata?: { availableWhen?: EntryAvailability } }>;
+  getTools(includeHidden?: boolean): ReadonlyArray<{
+    name: string;
+    metadata?: { availableWhen?: EntryAvailability; visibility?: ToolVisibility; _meta?: Record<string, unknown> };
+  }>;
 }
 
 /** The tool fields of a skill load result. */
@@ -143,8 +158,8 @@ interface LoadedSkillTools {
   skill?: { name?: string };
 }
 
-/** Each name's first tool, the one a call by that name reaches. */
-function firstToolsByName<T extends { name: string }>(tools: readonly T[]): Map<string, T> {
+/** Each name's first tool, the one a call by that name reaches: a skill's tool is judged, and described, as that one. */
+export function firstToolsByName<T extends { name: string }>(tools: readonly T[]): Map<string, T> {
   const byName = new Map<string, T>();
   for (const tool of tools) if (!byName.has(tool.name)) byName.set(tool.name, tool);
   return byName;
@@ -152,22 +167,32 @@ function firstToolsByName<T extends { name: string }>(tools: readonly T[]): Map<
 
 /**
  * A loaded skill's tools as the current caller sees them (the caller's surface is resolved as in
- * {@link filterServableSkills}). A tool `availableWhen.surface` doesn't offer the caller is one
- * `tools/list` leaves out and `tools/call` answers as unknown, so it is reported as missing, as a
- * tool that doesn't exist is, and neither its availability nor its schema reaches that caller.
+ * {@link filterServableSkills}). A tool `tools/list` leaves out is reported as missing, as a tool that
+ * doesn't exist is, and neither its availability nor its schema reaches that caller: one that
+ * `availableWhen.surface` doesn't offer the caller, one that isn't public, and, for a client that doesn't
+ * render pages (`rendersPages`), one for the MCP Apps page only.
  */
 export function skillToolsForCaller<T extends LoadedSkillTools>(
   loaded: T,
   tools: SkillToolLookup | null | undefined,
   ctx?: unknown,
   surface?: CallSurface,
+  rendersPages = false,
 ): T {
   const caller = callerSurface(ctx, surface);
   if (!tools || caller === undefined || loaded.availableTools.length === 0) return loaded;
   const toolsByName = firstToolsByName(tools.getTools(true));
+  const reachesPageTools = rendersPages || IN_PROCESS_SURFACES.includes(caller);
   return withToolsMissing(
     loaded,
-    loaded.availableTools.filter((name) => !isOfferedOnSurface(toolsByName.get(name)?.metadata?.availableWhen, caller)),
+    loaded.availableTools.filter((name) => {
+      const metadata = toolsByName.get(name)?.metadata ?? {};
+      return (
+        !isOfferedOnSurface(metadata.availableWhen, caller) ||
+        resolveToolVisibility(metadata) !== 'public' ||
+        (!reachesPageTools && isAppOnlyTool(metadata))
+      );
+    }),
   );
 }
 
@@ -228,21 +253,28 @@ export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
   );
 }
 
-/** The names of the tools whose `enabled` is off by a static switch, sorted: what a cached document must still match. */
-export function toolsSwitchedOff(scope: SkillToolSwitchesScope): string[] {
-  const off = [...firstToolsByName(scope.tools?.getTools(true) ?? []).values()].filter((tool) => {
-    const switches = switchesOf(scope, 'tools', tool);
-    return (Array.isArray(switches) ? switches : [switches]).some((one) => one === false);
-  });
-  return off.map((tool) => tool.name).sort();
-}
+/** The scope a loaded skill's tools are judged in. */
+export type SkillToolsScope = SkillToolSwitchesScope & Parameters<typeof skillToolsListedFor>[0];
 
-/** Whether a tool's `enabled` has a source, whose answer can change per request or over time. */
-export function hasToolSwitchSources(scope: SkillToolSwitchesScope): boolean {
-  return (scope.tools?.getTools(true) ?? []).some((tool) => {
-    const switches = switchesOf(scope, 'tools', tool);
-    return (Array.isArray(switches) ? switches : [switches]).some((one) => typeof one === 'object' && one !== null);
-  });
+/**
+ * A loaded skill's tools as this caller's `tools/list` has them. Every other one is reported as missing, without its
+ * schema: a tool of another surface or for the page only, one its `authorities` or `publicAccess` leave out, and one
+ * that is off.
+ */
+export async function skillToolsOfferedTo<T extends LoadedSkillTools>(
+  scope: SkillToolsScope,
+  loaded: T,
+  caller: {
+    authInfo: Record<string, unknown>;
+    context: FrontMcpContext | undefined;
+    ctx?: unknown;
+    surface?: CallSurface;
+    /** Whether the caller's client renders MCP Apps pages, which may call the tools for the page only. */
+    rendersPages?: boolean;
+  },
+): Promise<T> {
+  const onSurface = skillToolsForCaller(loaded, scope.tools, caller.ctx, caller.surface, caller.rendersPages);
+  return skillToolsEnabledFor(scope, await skillToolsListedFor(scope, onSurface, caller.authInfo), caller.context);
 }
 
 /** `loaded` with `names` moved from its available tools to its missing ones, and named in its warning. */

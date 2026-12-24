@@ -37,8 +37,10 @@ export default class Server {}
 - The factory of a `user` or `session` provider gets the caller's `userSub`, `userEmail`, `userName` and `sessionId`,
   and returns a credential (`bearer`, `oauth`, `api_key`, `basic`, `custom`, …) or `null`.
 - A `global` provider holds one credential for the server, such as an API key, so its `factory` and `refresh` get no
-  caller: only `vault`, `metadata` and, on refresh, `existingCredential` (since 2.0, BC2-071). Read the secret from
-  the environment or a secret manager, never from who calls.
+  caller: only `vault`, `metadata` and, on refresh, `existingCredential` (since 2.0, BC2-071). They also run outside
+  every request, so code they call finds no caller in the request context either. Read the secret from the environment
+  or a secret manager, never from who calls. The `factory` and `refresh` of a `user` or `session` provider run in the
+  request of the caller they load for.
 - The factory runs on first access whatever `loading` says: `loading: 'eager'` and a provider's own `required` are
   accepted but not applied yet, and startup names a provider that sets them. A tool's
   `authProviders: [{ name, required }]` is what refuses a call without the credential. Likewise
@@ -85,6 +87,9 @@ export default class Server {}
   nowhere through `this.fetch`: the first such request is refused with `CredentialOriginNotAllowedError`
   (`CREDENTIAL_ORIGIN_NOT_ALLOWED`), naming `origins` (BC2-010). A provider read only through `get()` or `headers()`
   needs no `origins`, and an empty `origins` list is refused the same way. `fetch.egress` applies on top: a private origin listed here also needs an egress rule.
+  Actions of `@frontmcp/plugin-skilled-openapi` that send the provider's credential (its `authProviders` option) are held
+  to the listed `origins` too, and a service that only a wildcard entry allows must be at a public address; there, a
+  provider without `origins` sends it to the service of the bundle (BC2-301).
 - A `session` credential of an anonymous caller without a verified session isn't kept, since no later request can
   belong to that session.
 - A provider name listed twice is refused at startup (`CredentialProviderAlreadyRegisteredError`), and so is a
@@ -588,7 +593,9 @@ const nangoSource: CredentialSource = {
 ```
 
 - `get()` is asked when the vault has no credential, before the provider's factory; what it returns is kept as a
-  factory's credential is. An expired credential counts as none.
+  factory's credential is. An expired credential counts as none. For a `global` provider it runs outside every request,
+  as the factory does. `user` and `sessionId` still name the caller whose call asked first, while every caller gets the
+  credential, so do not choose a `global` credential by them.
 - `set()` (optional) gets the caller's `set()` and `rotate()` after the vault keeps the credential. When it fails, the
   credential stays in the vault and in use, and the call throws `CredentialStorageError`: set it again to store it in
   the source too. Without `set()` only the vault changes.

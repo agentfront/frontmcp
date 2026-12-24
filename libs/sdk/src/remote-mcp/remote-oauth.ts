@@ -1,6 +1,10 @@
-import { base64Encode } from '@frontmcp/utils';
+import { providerAddressProblem } from '@frontmcp/auth';
+import { type AuthInfo } from '@frontmcp/protocol';
+import { base64Encode, readTextWithLimit, startSharedWork } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
+import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp-stateless.client';
+import { remoteUrlForLog } from '../utils/remote-url';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
@@ -33,7 +37,8 @@ interface TokenEndpoint {
  * names (RFC 9728), or of the remote's origin, when that server and its token endpoint are on the remote's origin.
  * The metadata of an issuer is used only when its `issuer` is that issuer (RFC 8414). Each token request names the
  * remote as its `resource` (RFC 8707): the remote's URL, or its origin when the remote's metadata names that.
- * Metadata requests follow redirects only within the origin they were sent to.
+ * Metadata requests follow redirects only within the origin they were sent to. In production the remote, the issuer and
+ * the token endpoint must be https, or http on a loopback address.
  */
 export class RemoteOAuthTokenSource implements RemoteTokenSource {
   private endpoint?: Promise<TokenEndpoint>;
@@ -68,9 +73,11 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     input: string | URL | Request,
     init: RequestInit | undefined,
     extra: Record<string, string>,
+    _authInfo?: Partial<AuthInfo>,
+    sent?: Set<string>,
   ): Promise<Response> {
     const sendOnce = async () =>
-      fetch(input, withHeaders(init, { authorization: await this.authorization(), ...extra }));
+      fetch(input, withHeaders(init, { authorization: await this.authorization(), ...extra }, sent));
     let response = await sendOnce();
     if (response.status === 401) {
       await response.body?.cancel().catch(() => undefined);
@@ -80,7 +87,11 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     return response;
   }
 
-  private async requestToken(): Promise<CachedToken> {
+  private requestToken(): Promise<CachedToken> {
+    return startSharedWork(() => this.askForToken());
+  }
+
+  private async askForToken(): Promise<CachedToken> {
     this.endpoint ??= this.findTokenEndpoint().catch((error: unknown) => {
       this.endpoint = undefined;
       throw error;
@@ -102,7 +113,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     }
 
     const response = await fetch(endpoint.url, { method: 'POST', headers, body: body.toString(), redirect: 'error' });
-    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const answer = ((await readJson(response)) ?? {}) as Record<string, unknown>;
     if (!response.ok || typeof answer['access_token'] !== 'string') {
       const reason = typeof answer['error'] === 'string' ? `: ${answer['error']}` : '';
       throw new RemoteAuthError(this.appId, `the token endpoint answered HTTP ${response.status}${reason}`);
@@ -114,22 +125,30 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     };
   }
 
+  private assertAddress(what: string, url: string): void {
+    const problem = providerAddressProblem(url);
+    if (problem) throw new RemoteAuthError(this.appId, `${what} ${url} ${problem}`);
+  }
+
   private async findTokenEndpoint(): Promise<TokenEndpoint> {
+    const { tokenUrl: configuredTokenUrl, issuer: configuredIssuer } = this.credentials;
+    this.assertAddress('the remote URL', this.remoteUrl);
+    if (configuredTokenUrl) this.assertAddress('remoteAuth.tokenUrl', configuredTokenUrl);
+    else if (configuredIssuer) this.assertAddress('remoteAuth.issuer', configuredIssuer);
     const remote = new URL(this.remoteUrl);
     const resourceMetadata = await firstJson(wellKnownUrls(remote, 'oauth-protected-resource'));
     const resource = typeof resourceMetadata?.['resource'] === 'string' ? resourceMetadata['resource'] : this.remoteUrl;
     if (!isResourceOf(resource, remote)) {
       throw new RemoteAuthError(
         this.appId,
-        `the remote's protected resource metadata names the resource ${resource}, which is not ${this.remoteUrl} or ${remote.origin}, so no token is asked for it`,
+        `the remote's protected resource metadata names the resource ${resource}, which is not ${remoteUrlForLog(this.remoteUrl)} or ${remote.origin}, so no token is asked for it`,
       );
     }
-    if (this.credentials.tokenUrl) return { url: this.credentials.tokenUrl, resource, postsSecret: false };
+    if (configuredTokenUrl) return { url: configuredTokenUrl, resource, postsSecret: false };
 
     const servers = resourceMetadata?.['authorization_servers'];
     const namedByRemote = Array.isArray(servers) && typeof servers[0] === 'string' ? servers[0] : undefined;
     const named = namedByRemote ?? remote.origin;
-    const configuredIssuer = this.credentials.issuer;
     if (!configuredIssuer && !isOnOrigin(named, remote.origin)) {
       throw new RemoteAuthError(
         this.appId,
@@ -159,6 +178,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
         `the authorization server of ${remote.origin} publishes the token endpoint ${tokenUrl}, which is not on that origin, so the client secret is not sent there; set remoteAuth.issuer (or remoteAuth.tokenUrl) to the server your client credentials are for`,
       );
     }
+    this.assertAddress('the published token endpoint', tokenUrl);
     const methods = serverMetadata?.['token_endpoint_auth_methods_supported'];
     const postsSecret =
       Array.isArray(methods) && !methods.includes('client_secret_basic') && methods.includes('client_secret_post');
@@ -205,6 +225,15 @@ export function wellKnownUrls(url: URL, name: string): URL[] {
   return path ? [new URL(`/.well-known/${name}${path}`, url.origin), root] : [root];
 }
 
+/** The JSON value of an answer; undefined when it is not JSON, or larger than 16 MiB. */
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await readTextWithLimit(response, DEFAULT_MAX_RESPONSE_BYTES));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The JSON object of the first of `urls` that answers with one that `accept` takes. */
 export async function firstJson(
   urls: URL[],
@@ -217,7 +246,7 @@ export async function firstJson(
       await response.body?.cancel().catch(() => undefined);
       continue;
     }
-    const json: unknown = await response.json().catch(() => undefined);
+    const json = await readJson(response);
     if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
       return json as Record<string, unknown>;
     }

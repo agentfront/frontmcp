@@ -493,9 +493,10 @@ export type RemoteAuthConfig =
  */
 export interface PackageLoader {
   /** Base URL for the loader server (registry API + bundle fetching).
-   *  Defaults: registry → https://registry.npmjs.org, bundles → https://esm.sh */
+   *  Defaults: registry → https://registry.npmjs.org, bundles → https://esm.sh. In production `https:`, or `http:` on
+   *  a loopback address, and so is each address they redirect to. */
   url?: string;
-  /** Separate registry URL for version resolution (if different from bundle URL) */
+  /** Separate registry URL for version resolution (if different from bundle URL), under the rule of `url` */
   registryUrl?: string;
   /** Bearer token for authentication */
   token?: string;

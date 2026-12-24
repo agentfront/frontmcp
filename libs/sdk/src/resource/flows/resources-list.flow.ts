@@ -27,6 +27,7 @@ import { buildSkillUri } from '../../skill/skill-uri';
 import { enabledItems, SURFACE_META_KEY, surfaceHash, switchesOf } from '../../surface';
 import { isListedByAuthorities } from '../../surface/entry-authorized';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { resolveResourceForUri } from '../resource-precedence';
 import { publicResourceFilter } from '../resource-public-access';
 
 const inputSchema = z.object({
@@ -194,7 +195,10 @@ export default class ResourcesListFlow extends FlowBase<typeof name> {
 
       for (const resource of scopeResources) {
         // A resource whose URI another app registered first is never read, so it is not listed either
-        if (resource.uri && this.scope.resources.findByUri(resource.uri) !== resource) continue;
+        if (resource.uri) {
+          const served = await resolveResourceForUri(this.scope.resources, resource.uri);
+          if (served?.instance !== resource) continue;
+        }
         // Deduplicate resources by owner + URI/name combination
         // This prevents the same resource from being registered twice while allowing
         // different owners to have resources with the same name (for conflict resolution)

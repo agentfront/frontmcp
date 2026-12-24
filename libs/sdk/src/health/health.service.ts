@@ -3,7 +3,7 @@
  * @description Core health and readiness orchestrator.
  */
 
-import { getRuntimeContext, isProduction, sha256Hex } from '@frontmcp/utils';
+import { getRuntimeContext, isProduction, sha256Hex, startSharedWork } from '@frontmcp/utils';
 
 import type { HealthOptionsInterface, HealthProbeDefinition, ServerInfoOptions } from '../common';
 import { createRemoteAppProbe, createTransportSessionProbe, type HealthResultProvider } from './health.probes';
@@ -55,6 +55,8 @@ export class HealthService {
   private readonly config: HealthOptionsInterface;
   private readonly serverInfo: ServerInfoOptions;
   private scopeView?: HealthScopeView;
+  /** The readiness check that runs now, which every request that comes meanwhile is answered with. */
+  private runningCheck?: Promise<ReadyzResponse>;
 
   constructor(config: HealthOptionsInterface, serverInfo: ServerInfoOptions) {
     this.config = config;
@@ -137,22 +139,19 @@ export class HealthService {
   // ============================================
 
   /**
-   * Get liveness response. Synchronous, no I/O.
+   * Get liveness response. Synchronous, no I/O. `runtime` goes with the details (`health.includeDetails`).
    */
   getHealthz(): HealthzResponse {
-    const ctx = getRuntimeContext();
+    const ctx = this.resolveIncludeDetails() ? getRuntimeContext() : undefined;
     return {
       status: 'ok',
       server: {
         name: this.serverInfo.name ?? 'unknown',
         version: this.serverInfo.version ?? 'unknown',
       },
-      runtime: {
-        platform: ctx.os,
-        runtime: ctx.runtime,
-        deployment: ctx.deployment,
-        env: ctx.env,
-      },
+      ...(ctx && {
+        runtime: { platform: ctx.os, runtime: ctx.runtime, deployment: ctx.deployment, env: ctx.env },
+      }),
       uptime: (Date.now() - processStartTime) / 1000,
     };
   }
@@ -162,9 +161,17 @@ export class HealthService {
   // ============================================
 
   /**
-   * Get readiness response. Runs all probes in parallel with per-probe timeout.
+   * Get readiness response. Runs all probes in parallel with per-probe timeout; requests that come while they run
+   * share the answer.
    */
-  async getReadyz(): Promise<ReadyzResponse> {
+  getReadyz(): Promise<ReadyzResponse> {
+    this.runningCheck ??= startSharedWork(() => this.checkReadiness()).finally(() => {
+      this.runningCheck = undefined;
+    });
+    return this.runningCheck;
+  }
+
+  private async checkReadiness(): Promise<ReadyzResponse> {
     const start = Date.now();
     const timeoutMs = this.config.readyz?.timeoutMs ?? 5000;
     const includeDetails = this.resolveIncludeDetails();

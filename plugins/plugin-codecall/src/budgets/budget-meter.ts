@@ -118,14 +118,18 @@ export interface BudgetApprovals {
   approvals: ReviewApprovals;
   /** Approval ids a person approved during this request; a budget's is spent by the one call it lets through. */
   grantedByPerson: Set<string>;
+  /** Called when approvals let a call over a budget run. */
+  onApproved?: () => void;
   /** Whether a person can approve: the Approval plugin is installed, or the client can answer an elicitation. */
   canApprove: boolean;
   /** The tools with effects that already ran in this run, which approving a later call would run again. */
   effectsSoFar?: (starting?: JournaledCall) => readonly string[];
   /** Whether the run can pause at the call at `callIndex`, so `codecall.resume` runs it without the calls before it. */
   canPause?: (callIndex?: number) => boolean;
-  /** Whether the name is a tool this caller may call; a name that is not gets its own refusal, never a budget's. */
-  reachesTool?: (toolName: string) => boolean;
+  /** The full name of the tool a call reaches; a call that reaches none gets its own refusal, never a budget's. */
+  toolOf?: (call: BudgetCall) => string | undefined;
+  /** Whether the tool a call names would run for the caller; a call it would not run gets its own refusal too. */
+  runsFor?: (call: BudgetCall) => Promise<boolean>;
 }
 
 /** Gives a spent grant back. */
@@ -175,15 +179,27 @@ export class BudgetMeter {
 
   /** Early, to stop fast: allow, or a budget's answer when the call has no unspent grant over it. Spends nothing. */
   async check(call: BudgetCall): Promise<BudgetVerdict> {
-    if (isBlockedSelfReference(call.toolName) || this.approval.reachesTool?.(call.toolName) === false) {
-      return { decision: ALLOW };
-    }
-    if (this.countLost) return this.unavailable(call, false);
+    const { toolOf, runsFor } = this.approval;
+    if (isBlockedSelfReference(call.toolName) || (toolOf && toolOf(call) === undefined)) return { decision: ALLOW };
+    const exceeded = await this.exceededNow();
+    // It asks the tool's own rules, so only about a call the budgets would stop
+    if (exceeded?.length !== 0 && runsFor && !(await runsFor(call))) return { decision: ALLOW };
     try {
-      return await this.verdictFor(call, await this.store.exceededOf(this.caller));
+      return exceeded ? await this.verdictFor(call, exceeded) : this.unavailable(call, false);
     } catch (error: unknown) {
       this.warn('codecall: could not check the budgets', error);
       return this.unavailable(call, false);
+    }
+  }
+
+  /** The budgets the caller is over, or undefined when that cannot be told. */
+  private async exceededNow(): Promise<ExceededBudget[] | undefined> {
+    if (this.countLost) return undefined;
+    try {
+      return await this.store.exceededOf(this.caller);
+    } catch (error: unknown) {
+      this.warn('codecall: could not check the budgets', error);
+      return undefined;
     }
   }
 
@@ -254,9 +270,10 @@ export class BudgetMeter {
     if (!this.approval.canApprove) {
       return { decision: exceededDecision(exceeded[0], call.toolName, NO_APPROVAL_CHANNEL, pausable) };
     }
+    const fullName = this.approval.toolOf?.(call);
     const grants: Array<{ over: ExceededBudget; reference: CodeCallApprovalReference; claim: GrantClaim }> = [];
     for (const over of exceeded) {
-      const reference = this.approval.approvals.budgetReferenceFor(call, over.budget.name);
+      const reference = this.approval.approvals.budgetReferenceFor({ ...call, fullName }, over.budget.name);
       const claim = await this.unspentGrantOf(reference);
       if (claim === 'denied') return { decision: exceededDecision(over, call.toolName, REFUSED_BY_PERSON, pausable) };
       if (!claim) return this.waitForApproval(over, reference, call, claimed !== undefined, pausable);
@@ -268,6 +285,7 @@ export class BudgetMeter {
       if (!release) return this.waitForApproval(over, reference, call, true, pausable);
       claimed.push(release);
     }
+    this.approval.onApproved?.();
     return { decision: ALLOW };
   }
 
@@ -284,7 +302,10 @@ export class BudgetMeter {
   ): BudgetVerdict {
     const repeated = pausable ? [] : (this.approval.effectsSoFar?.(atDispatch ? call : undefined) ?? []);
     if (repeated.length > 0) return { decision: needsOwnScript(call.toolName, repeated) };
-    const pending = { reference, call: { toolName: call.toolName, args: call.args } };
+    const pending = {
+      reference,
+      call: { toolName: call.toolName, args: call.args, fullName: this.approval.toolOf?.(call) },
+    };
     this.pendingByCallIndex.set(call.callIndex, pending);
     return { decision: exceededDecision(over, call.toolName, undefined, pausable), pending };
   }

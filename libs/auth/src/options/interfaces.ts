@@ -398,7 +398,7 @@ export interface ConsentConfig {
   customMessage?: string;
 
   /**
-   * Remember consent for future sessions
+   * Remember consent for future sessions of the same user (and tenant), client and host its code returns to
    * @default true
    */
   rememberConsent?: boolean;
@@ -539,13 +539,13 @@ export interface LocalDcrConfig {
   /**
    * Redirect-URI allowlist (exact match or simple `*` glob). When set, both DCR
    * registrations and `/oauth/authorize` reject a `redirect_uri` not on the
-   * list. When unset, no redirect_uri allowlist is enforced.
+   * list, and an empty list permits none. When unset, no redirect_uri allowlist is enforced.
    */
   allowedRedirectUris?: string[];
   /**
    * Client-id allowlist. When set, only these ids may register or be used at
-   * `/oauth/authorize` (CIMD URL client ids are exempt). When unset, any id is
-   * accepted subject to the other checks.
+   * `/oauth/authorize` (CIMD URL client ids are exempt); an empty list permits none.
+   * When unset, any id is accepted subject to the other checks.
    */
   allowedClientIds?: string[];
   /**
@@ -1389,8 +1389,8 @@ export interface LocalAuthOptionsInterface {
   /**
    * Accept the `client_credentials` grant (RFC 6749 §4.4) at `/oauth/token`, for an agent acting for itself with no
    * user. Only a `dcr.clients` entry that lists `client_credentials` in its `grantTypes` and authenticates (a client
-   * secret, or `private_key_jwt`) may use it. The token's subject is `client:<client id>`, so it never shares a
-   * person's per-user state; it is a `machine` principal, carries the client's `scope` at most, and comes without a refresh token.
+   * secret, or `private_key_jwt`) may use it. The token's subject is `client:<client id>`, which no
+   * person signs in under, so it never shares a person's per-user state; it is a `machine` principal, carries the client's `scope` at most, and comes without a refresh token.
    * @default false
    */
   clientCredentials?: boolean;

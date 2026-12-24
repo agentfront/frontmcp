@@ -4,7 +4,7 @@ import { getCallSurface, InvalidInputError, Tool, ToolContext, type ToolEntry } 
 import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import CodeCallConfig from '../providers/code-call.config';
-import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
+import { callNamesOf, checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
 import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { generateSmartExample } from '../utils';
@@ -60,6 +60,7 @@ export default class DescribeTool extends ToolContext {
     // Describe what the caller of this tool could reach, for that call's surface and its authorities.
     const surface = getCallSurface();
     const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
+    const callNameOf = callNamesOf(this.scope);
 
     for (const toolName of toolNames) {
       // Security: Don't allow describing CodeCall tools themselves
@@ -89,6 +90,8 @@ export default class DescribeTool extends ToolContext {
         );
       }
 
+      const name = callNameOf(tool);
+
       // Extract app ID from tool owner or metadata
       const appId = this.extractAppId(tool);
 
@@ -103,12 +106,12 @@ export default class DescribeTool extends ToolContext {
       const outputSchema = this.getOutputSchema(tool);
 
       // Generate usage examples: user-provided > smart generation > basic fallback
-      const usageExamples = this.generateExamples(tool, inputSchema ?? undefined);
+      const usageExamples = this.generateExamples(name, tool, inputSchema ?? undefined);
 
       tools.push({
-        name: tool.name,
+        name,
         appId,
-        description: tool.metadata?.description || `Tool: ${tool.name}`,
+        description: tool.metadata?.description || `Tool: ${name}`,
         inputSchema: (inputSchema as Record<string, unknown>) || null,
         outputSchema: (outputSchema as Record<string, unknown>) || null,
         annotations: tool.metadata?.annotations,
@@ -271,6 +274,7 @@ export default class DescribeTool extends ToolContext {
    * 3. Returns at least 1 example
    */
   private generateExamples(
+    name: string,
     tool: ToolEntry<any, any>,
     inputSchema?: JsonSchema,
   ): Array<{ description: string; code: string }> {
@@ -282,7 +286,7 @@ export default class DescribeTool extends ToolContext {
       for (const ex of examples.slice(0, 5)) {
         result.push({
           description: ex.description || 'Example usage',
-          code: `const result = await callTool('${tool.name}', ${JSON.stringify(ex.input, null, 2)});
+          code: `const result = await callTool('${name}', ${JSON.stringify(ex.input, null, 2)});
 return result;`,
         });
       }
@@ -290,7 +294,7 @@ return result;`,
 
     // Priority 2: Without user examples, add a smart-generated example
     if (result.length === 0) {
-      result.push(generateSmartExample(tool.name, inputSchema, tool.metadata?.description));
+      result.push(generateSmartExample(name, inputSchema, tool.metadata?.description));
     }
 
     return result.slice(0, 5);

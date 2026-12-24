@@ -55,3 +55,36 @@ describe('findScriptPolicyIssues and Reflect, Proxy and globalThis', () => {
     ]);
   });
 });
+
+describe('findScriptPolicyIssues and <!-- and -->', () => {
+  const HEAD = "let one = 1;\nlet two = 2;\nconst user = await callTool('users.get', {});\n";
+
+  it('asks for another way to write <!-- after an expression, in a script with a top-level await', async () => {
+    expect(await messagesFor(`${HEAD}const less = one <!--two;`, EMPTY_LISTS)).toEqual([
+      expect.stringMatching(/^AMBIGUOUS_SYNTAX: .*write a comment with \/\//),
+    ]);
+  });
+
+  it('asks for it also in a script with a line that only the parser of the sandbox takes', async () => {
+    const script = `const pick = () => {} ? 1 : 2;\n${HEAD}const less = one <!--two;`;
+
+    expect(await messagesFor(script, EMPTY_LISTS)).toEqual([expect.stringMatching(/^AMBIGUOUS_SYNTAX: /)]);
+  });
+
+  it('asks for it also where the rest of the line closes what stands before it', async () => {
+    expect(await messagesFor(`${HEAD}const list = [one <!--two, 3];`, EMPTY_LISTS)).toEqual([
+      expect.stringMatching(/^AMBIGUOUS_SYNTAX: /),
+    ]);
+  });
+
+  it.each([
+    ['in a string', `${HEAD}const page = '<!-- draft -->';`],
+    ['in a comment', `${HEAD}// <!-- draft -->\none;`],
+    ['as a comment, in a script that returns', `${HEAD}<!-- draft\nreturn one;`],
+    ['at the start of a line that ends a comment', `${HEAD}/* totals\n*/ --> totals\none;`],
+    ['as operators with spaces', `${HEAD}const less = one < !--two;`],
+    ['beside an awaited value in parentheses', "await (callTool('users.get', {}));\n'<!-- draft -->';"],
+  ])('accepts them %s', async (_name, script) => {
+    expect(await messagesFor(script, EMPTY_LISTS)).toEqual([]);
+  });
+});

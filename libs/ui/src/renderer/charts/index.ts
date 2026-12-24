@@ -87,6 +87,32 @@ const ChartRoot = styled(Box, {
 }));
 
 // ============================================
+// Rows
+// ============================================
+
+/** A row as recharts gets it: recharts copies a row's own properties to the elements it draws. */
+interface ChartRow {
+  row: Record<string, unknown> | null;
+  fill?: string;
+}
+
+function toChartRow(row: ChartRow['row']): ChartRow {
+  return typeof row?.['fill'] === 'string' ? { row, fill: row['fill'] } : { row };
+}
+
+/** The `dataKey` that reads the field `key` of a row, or the one at a path such as `sales.total` or `sales[0].total`. */
+function field(key: string): (entry: ChartRow) => unknown {
+  const path = String(key)
+    .split(/[.[\]]+/)
+    .filter(Boolean);
+  return ({ row }) => {
+    const own = row?.[key];
+    if (own !== undefined) return own;
+    return path.reduce<unknown>((value, name) => (value as ChartRow['row'] | undefined)?.[name], row);
+  };
+}
+
+// ============================================
 // Component
 // ============================================
 
@@ -113,7 +139,7 @@ function ChartView({ config, className }: ChartViewProps): React.ReactElement {
   const chartContent = renderChartType(
     recharts,
     config.type,
-    config.data,
+    Array.isArray(config.data) ? config.data.map(toChartRow) : [],
     xKey,
     yKeys,
     colors,
@@ -137,7 +163,7 @@ function ChartView({ config, className }: ChartViewProps): React.ReactElement {
 function renderChartType(
   rc: RechartsModule,
   type: ChartData['type'],
-  data: Record<string, unknown>[],
+  data: ChartRow[],
   xKey: string,
   yKeys: string[],
   colors: string[],
@@ -145,7 +171,7 @@ function renderChartType(
 ): React.ReactElement {
   const commonProps: any = { data };
   const grid = React.createElement(rc.CartesianGrid, { strokeDasharray: '3 3', opacity: 0.3 });
-  const xAxis = React.createElement(rc.XAxis, { dataKey: xKey });
+  const xAxis = React.createElement(rc.XAxis, { dataKey: field(xKey), name: xKey });
   const yAxis = React.createElement(rc.YAxis);
   const tooltip = React.createElement(rc.Tooltip, { contentStyle: { borderRadius } });
   const legend = React.createElement(rc.Legend);
@@ -163,7 +189,8 @@ function renderChartType(
         ...yKeys.map((key, i) =>
           React.createElement(rc.Bar, {
             key,
-            dataKey: key,
+            dataKey: field(key),
+            name: key,
             fill: colors[i % colors.length],
             radius: [borderRadius, borderRadius, 0, 0],
           }),
@@ -183,7 +210,8 @@ function renderChartType(
           React.createElement(rc.Line, {
             key,
             type: 'monotone',
-            dataKey: key,
+            dataKey: field(key),
+            name: key,
             stroke: colors[i % colors.length],
             strokeWidth: 2,
           }),
@@ -203,7 +231,8 @@ function renderChartType(
           React.createElement(rc.Area, {
             key,
             type: 'monotone',
-            dataKey: key,
+            dataKey: field(key),
+            name: key,
             stroke: colors[i % colors.length],
             fill: colors[i % colors.length],
             fillOpacity: 0.3,
@@ -219,7 +248,15 @@ function renderChartType(
         legend,
         React.createElement(
           rc.Pie,
-          { data, dataKey: yKeys[0] ?? 'value', nameKey: xKey, cx: '50%', cy: '50%', outerRadius: '80%', label: true },
+          {
+            data,
+            dataKey: field(yKeys[0] ?? 'value'),
+            nameKey: field(xKey),
+            cx: '50%',
+            cy: '50%',
+            outerRadius: '80%',
+            label: true,
+          },
           ...data.map((_, i) => React.createElement(rc.Cell, { key: i, fill: colors[i % colors.length] })),
         ),
       );
@@ -234,7 +271,13 @@ function renderChartType(
         tooltip,
         legend,
         ...yKeys.map((key, i) =>
-          React.createElement(rc.Scatter, { key, name: key, dataKey: key, data, fill: colors[i % colors.length] }),
+          React.createElement(rc.Scatter, {
+            key,
+            name: key,
+            dataKey: field(key),
+            data,
+            fill: colors[i % colors.length],
+          }),
         ),
       );
 
@@ -243,7 +286,7 @@ function renderChartType(
         rc.RadarChart,
         { cx: '50%', cy: '50%', outerRadius: '80%', data },
         React.createElement(rc.PolarGrid),
-        React.createElement(rc.PolarAngleAxis, { dataKey: xKey }),
+        React.createElement(rc.PolarAngleAxis, { dataKey: field(xKey) }),
         React.createElement(rc.PolarRadiusAxis),
         tooltip,
         legend,
@@ -251,7 +294,7 @@ function renderChartType(
           React.createElement(rc.Radar, {
             key,
             name: key,
-            dataKey: key,
+            dataKey: field(key),
             stroke: colors[i % colors.length],
             fill: colors[i % colors.length],
             fillOpacity: 0.3,
@@ -273,7 +316,8 @@ function renderChartType(
           if (i % 2 === 0) {
             return React.createElement(rc.Bar, {
               key,
-              dataKey: key,
+              dataKey: field(key),
+              name: key,
               fill: colors[i % colors.length],
               radius: [borderRadius, borderRadius, 0, 0],
             });
@@ -281,7 +325,8 @@ function renderChartType(
           return React.createElement(rc.Line, {
             key,
             type: 'monotone',
-            dataKey: key,
+            dataKey: field(key),
+            name: key,
             stroke: colors[i % colors.length],
             strokeWidth: 2,
           });

@@ -38,6 +38,7 @@ describe('the client side of the files extension', () => {
     const storage = new MemoryFileStorage({ form: true });
     const target = await storage.createUploadTarget({
       key: 'k',
+      caller: 'ada',
       size: BYTES.byteLength,
       mimeType: 'text/plain',
       expiresAt: new Date(Date.now() + 60_000),

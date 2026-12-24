@@ -34,8 +34,6 @@ import {
   buildInvalidTokenHeader,
   buildUnauthorizedHeader,
   deriveTypedUser,
-  DpopProofError,
-  extractBearerToken,
   isAnonymousSubject,
   isJwt,
   isOwnServerToken,
@@ -43,7 +41,6 @@ import {
   tokenTenantOf,
   UNLISTED_TENANT_MESSAGE,
   validateAudience,
-  verifyDpopProof,
   type AuthPrincipal,
   type PrincipalResolver,
   type ProviderVerifyRef,
@@ -55,23 +52,16 @@ import {
   detectPrincipalForMode,
   encryptJson,
   isAuthPrincipal,
-  normalizeIssuer,
   resolvePrincipal,
   scopesFromClaims,
 } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import {
-  getMachineId,
-  parseAuthorizationCredentials,
-  randomUUID,
-  sha256,
-  sha256Hex,
-  timingSafeEqual,
-} from '@frontmcp/utils';
+import { getMachineId, randomUUID, sha256, sha256Hex, timingSafeEqual } from '@frontmcp/utils';
 
 import { detectPlatformFromUserAgent } from '../../notification/notification.service';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
-import { dpopAlgorithmsOf, dpopClaimOnce, dpopOptionsOf, dpopRequestUrl } from '../dpop-binding';
+import { transparentPrincipalIssuer } from '../caller-identity';
+import { dpopAlgorithmsOf, dpopOptionsOf, presentedTokenOf, tokenBindingRefusal } from '../dpop-binding';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { withSignInIssuer } from '../session-scope-identity';
 import { decryptPublicSession, parseSessionHeader } from '../session/utils/session-id.utils';
@@ -90,9 +80,8 @@ const stateSchema = z.object({
   baseUrl: z.string().min(1),
   authorizationHeader: z.string().optional(),
   token: z.string().optional(),
-  // The scheme the token came with: `DPoP` for a sender-constrained token (RFC 9449 §7.1), else `Bearer`
+  // How the token came (see PresentedToken)
   tokenScheme: z.enum(['bearer', 'dpop']).optional(),
-  // The request's `DPoP` header, as sent (several are joined with commas)
   dpopHeader: z.string().optional(),
   sessionIdHeader: z.string().optional(), // 'mcp-session-id'
   sessionProtocol: z.string().optional(), // 'sse/http/streamable-http'
@@ -420,10 +409,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
           ? 'sse'
           : undefined;
 
-    const dpopToken = parseAuthorizationCredentials(authorizationHeader, 'DPoP');
-    const token = extractBearerToken(authorizationHeader) ?? dpopToken;
-    const rawDpopHeader = request.headers?.['dpop'] as string | string[] | undefined;
-    const dpopHeader = Array.isArray(rawDpopHeader) ? rawDpopHeader.join(',') : rawDpopHeader;
+    const presented = presentedTokenOf(request);
     const userAgent = (request.headers?.['user-agent'] as string | undefined) ?? undefined;
 
     const prmMetadataPath = `/.well-known/oauth-protected-resource${entryPath}${routeBase}`;
@@ -437,7 +423,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
     this.logger.verbose('parseInput', {
       hasAuthHeader: !!authorizationHeader,
-      hasToken: !!token,
+      hasToken: !!presented.token,
       sessionProtocol,
       hasSessionId: !!sessionIdHeader,
     });
@@ -445,9 +431,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     this.state.set({
       baseUrl,
       authorizationHeader,
-      token,
-      tokenScheme: dpopToken ? 'dpop' : token ? 'bearer' : undefined,
-      dpopHeader,
+      ...presented,
       sessionIdHeader,
       sessionProtocol,
       userAgent,
@@ -743,10 +727,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
     if (result.ok) {
       this.state.set({ jwtPayload: result.payload });
-      const tokenIssuer = normalizeIssuer(result.issuer);
-      if (isTransparentMode(authOptions) && tokenIssuer !== normalizeIssuer(auth.issuer)) {
-        this.state.set('principalIssuer', tokenIssuer);
-      }
+      const principalIssuer = transparentPrincipalIssuer(auth, result.issuer);
+      if (principalIssuer !== undefined) this.state.set('principalIssuer', principalIssuer);
       // Only a token this server signed names its user's issuer in `sub_id`; a provider's token never does here.
       const signedHere = isOrchestratedMode(authOptions) ? (auth as Partial<LocalPrimaryAuth>) : undefined;
       const subjectIssuer = signedHere?.principalIssuerOf?.(result.payload ?? {});
@@ -820,7 +802,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
       // like a bearer that is not a JWT, and the request gets exactly what one without a token gets, with
       // `foreignTokens: 'anonymous'`, or by default ('auto') when the server admits anonymous callers. Otherwise it
       // is a 401 with WWW-Authenticate (BC2-023). A token of its own that fails a check (another resource, expired)
-      // is invalid, not foreign: it gets that 401 under every setting (ATK-AUDIENCE-20).
+      // is invalid, not foreign: it gets that 401 under every setting.
       const foreignTokens = authOptions.foreignTokens ?? 'auto';
       if (foreignTokens === 'anonymous' || (foreignTokens === 'auto' && admitsAnonymousCallers(authOptions))) {
         this.logger.verbose('verifyIfJwt: serving a JWT this server does not verify as an anonymous caller');
@@ -838,60 +820,29 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     });
   }
 
-  /**
-   * A token bound to a key (`cnf.jkt`, RFC 9449 §6) is sender-constrained: it is accepted only with the `DPoP` scheme
-   * and a proof by that key for this request (RFC 9449 §4.3, §7), never as a bearer token (§7.2), and only where
-   * `auth.dpop` is set. A token presented with the `DPoP` scheme must be bound, and `auth.dpop.required` refuses every
-   * token that is not.
-   */
+  /** The proof of possession of a sender-constrained token (see {@link tokenBindingRefusal}). */
   @Stage('verifyProofOfPossession')
   async verifyProofOfPossession() {
-    const { jwtPayload, tokenScheme, token, dpopHeader } = this.state;
-    const dpop = dpopOptionsOf(this.scope.auth?.options);
-    const cnf = jwtPayload?.['cnf'] as { jkt?: unknown } | undefined;
-    const boundJkt = typeof cnf?.jkt === 'string' ? cnf.jkt : undefined;
-    const refuseToken = (description: string) => {
-      this.logger.warn(`verifyProofOfPossession: ${description}`);
-      this.respond({
-        kind: 'unauthorized',
-        prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, description),
-      });
-    };
+    const { jwtPayload, token, tokenScheme, dpopHeader } = this.state;
+    const presented = { token, tokenScheme, dpopHeader };
+    const refusal = await tokenBindingRefusal(this.scope, this.rawInput.request, presented, jwtPayload);
+    if (!refusal) return;
 
-    if (boundJkt === undefined) {
-      if (tokenScheme === 'dpop') refuseToken('The access token is not bound to a DPoP key');
-      else if (dpop?.required) refuseToken('This server requires a DPoP-bound access token');
-      return;
-    }
-    if (tokenScheme !== 'dpop') return refuseToken('A DPoP-bound access token must be sent with the DPoP scheme');
-    if (!dpop) return refuseToken('This server does not accept DPoP-bound access tokens');
-
-    const { request } = this.rawInput;
-    try {
-      if (!dpopHeader || dpopHeader.includes(',')) throw new DpopProofError('malformed');
-      await verifyDpopProof({
-        proof: dpopHeader,
-        method: request.method,
-        url: dpopRequestUrl(request),
-        accessToken: token,
-        expectedJkt: boundJkt,
-        algorithms: dpop.algorithms,
-        maxAgeSeconds: dpop.proofMaxAgeSeconds,
-        claimOnce: dpopClaimOnce(this.scope),
-      });
-    } catch (err) {
-      if (!(err instanceof DpopProofError)) throw err;
-      this.logger.warn(`verifyProofOfPossession: DPoP proof refused (${err.reason})`);
-      this.respond({
-        kind: 'unauthorized',
-        prmMetadataHeader: buildDpopChallenge({
-          algorithms: dpopAlgorithmsOf(dpop),
-          resourceMetadataUrl: this.state.required.prmUrl,
-          error: 'invalid_dpop_proof',
-          errorDescription: err.message,
-        }),
-      });
-    }
+    const { error, description } = refusal;
+    const { prmUrl } = this.state.required;
+    this.logger.warn(`verifyProofOfPossession: ${description}`);
+    this.respond({
+      kind: 'unauthorized',
+      prmMetadataHeader:
+        error === 'invalid_dpop_proof'
+          ? buildDpopChallenge({
+              algorithms: refusal.algorithms,
+              resourceMetadataUrl: prmUrl,
+              error,
+              errorDescription: description,
+            })
+          : buildInvalidTokenHeader(prmUrl, description),
+    });
   }
 
   /**

@@ -3,7 +3,6 @@ import { resolvePartitionKey } from '../index';
 describe('resolvePartitionKey with a tenant (#1630)', () => {
   it('keeps the userId partition of a caller without a tenant as before', () => {
     expect(resolvePartitionKey('userId', { sessionId: 's', userId: 'alice' })).toBe('alice');
-    expect(resolvePartitionKey('userId', { sessionId: 's' })).toBe('s');
   });
 
   it('gives the same user in two tenants two userId partitions', () => {
@@ -12,6 +11,14 @@ describe('resolvePartitionKey with a tenant (#1630)', () => {
 
     expect(acme).not.toBe(globex);
     expect(acme).not.toBe('alice');
+  });
+
+  it("names a user in a tenant alike for 'caller' and, where no address is known, for 'ip'", () => {
+    const alice = { sessionId: 's', userId: 'alice', tenant: 'acme' };
+
+    expect(resolvePartitionKey('ip', alice)).toBe('~user:["acme","alice"]');
+    expect(resolvePartitionKey('caller', alice)).toBe('~user:["acme","alice"]');
+    expect(resolvePartitionKey('ip', { ...alice, clientIp: '10.0.0.1' })).toBe('10.0.0.1');
   });
 
   it("partitions by the caller's tenant, and puts callers without one in one shared partition", () => {

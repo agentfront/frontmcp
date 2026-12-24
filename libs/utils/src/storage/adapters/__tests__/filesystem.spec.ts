@@ -5,8 +5,9 @@
 import * as os from 'os';
 import * as path from 'path';
 
-import { mkdtemp, rm } from '../../../fs';
-import { StorageNotConnectedError } from '../../errors';
+import { sha256Hex } from '../../../crypto';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from '../../../fs';
+import { StorageConnectionError, StorageNotConnectedError } from '../../errors';
 import { FileSystemStorageAdapter } from '../filesystem';
 
 describe('FileSystemStorageAdapter', () => {
@@ -350,6 +351,228 @@ describe('FileSystemStorageAdapter', () => {
       expect(result).toBe('value');
 
       await customAdapter.disconnect();
+    });
+  });
+
+  describe('File names', () => {
+    it('names the file of a key without upper-case letters, and lists the key as it was written', async () => {
+      const keys = ['report:Draft', 'report:draft', 'report:DRAFT.1', '100%Aa'];
+      for (const key of keys) await adapter.set(key, `value of ${key}`);
+
+      const names = await readdir(testDir);
+      expect(names.join().replace(/%[0-9A-F]{2}/g, '')).not.toMatch(/[A-Z]/);
+      expect((await adapter.keys()).sort()).toEqual([...keys].sort());
+      expect(await adapter.mget(keys)).toEqual(keys.map((key) => `value of ${key}`));
+    });
+
+    it('finds the values an earlier version stored, whose file names kept upper-case letters', async () => {
+      await adapter.disconnect();
+      await writeFile(path.join(testDir, 'audit%3AKey%2E1.json'), JSON.stringify({ value: 'kept' }));
+      await adapter.connect();
+
+      expect(await adapter.get('audit:Key.1')).toBe('kept');
+      expect(await adapter.keys()).toEqual(['audit:Key.1']);
+    });
+
+    it('finds them in a store without a file extension', async () => {
+      await writeFile(path.join(testDir, 'audit%3AKey'), JSON.stringify({ value: 'kept' }));
+      const plain = new FileSystemStorageAdapter({ baseDir: testDir, extension: '' });
+      await plain.connect();
+
+      expect(await plain.get('audit:Key')).toBe('kept');
+      expect(await plain.keys()).toEqual(['audit:Key']);
+    });
+
+    it('does not connect while a value has a file it cannot rename, and names the file', async () => {
+      await adapter.disconnect();
+      const file = 'audit%3AKey.json';
+      const taken = 'audit%3A%4Bey.json';
+      await writeFile(path.join(testDir, file), JSON.stringify({ value: 'kept' }));
+      await mkdir(path.join(testDir, taken));
+
+      await expect(adapter.connect()).rejects.toThrow(StorageConnectionError);
+      await expect(adapter.connect()).rejects.toThrow(`"${file}"`);
+      expect((await readdir(testDir)).sort()).toEqual([taken, file].sort());
+
+      await writeFile(path.join(testDir, file), JSON.stringify({ value: 'old', expiresAt: 1 }));
+      await adapter.connect();
+      expect(await adapter.keys()).toEqual([]);
+    });
+
+    // A process of the root user reads every file
+    const itAsUser = process.getuid?.() === 0 || process.platform === 'win32' ? it.skip : it;
+
+    itAsUser('does not connect while the file of a value cannot be read, and names the file', async () => {
+      await adapter.disconnect();
+      const file = path.join(testDir, 'audit%3AKey.json');
+      await writeFile(file, JSON.stringify({ value: 'kept' }));
+      await chmod(file, 0o000);
+
+      const connecting = adapter.connect();
+      await expect(connecting).rejects.toThrow(StorageConnectionError);
+      await expect(connecting).rejects.toThrow('"audit%3AKey.json"');
+
+      await chmod(file, 0o600);
+      await adapter.connect();
+      expect(await adapter.get('audit:Key')).toBe('kept');
+    });
+
+    itAsUser('does not connect while the files of the directory cannot be listed', async () => {
+      await adapter.disconnect();
+      await chmod(testDir, 0o300);
+
+      await expect(adapter.connect()).rejects.toThrow(StorageConnectionError);
+
+      await chmod(testDir, 0o700);
+    });
+
+    it.each([
+      ['with capitals', 'Report'.repeat(30), 'Memo'.repeat(40)],
+      ['of any other text', 'é'.repeat(100), 'è'.repeat(100)],
+    ])(
+      'stores a long key %s in a file named by its hash, and lists it as it was written',
+      async (_name, key, other) => {
+        await adapter.set(key, '1', { ttlSeconds: 600 });
+        await adapter.incrBy(key, 2);
+        await adapter.expire(key, 1200);
+        await adapter.set(other, 'other');
+
+        expect(await adapter.get(key)).toBe('3');
+        expect(await adapter.ttl(key)).toBeGreaterThan(600);
+        expect((await adapter.keys()).sort()).toEqual([key, other].sort());
+        expect(await adapter.keys(`${key.slice(0, 2)}*`)).toEqual([key]);
+        expect((await readdir(testDir)).every((file) => file.length <= 230)).toBe(true);
+        expect(await readdir(testDir)).toContainEqual(expect.stringMatching(/^sha256\.[0-9a-f]{64}\.json$/));
+        expect(await adapter.delete(key)).toBe(true);
+        expect(await adapter.keys()).toEqual([other]);
+      },
+    );
+
+    it('counts the bytes of the extension of its files, not the letters', async () => {
+      const accented = new FileSystemStorageAdapter({ baseDir: testDir, extension: '.éé' });
+      await accented.connect();
+      const key = 'A'.repeat(77);
+
+      await accented.set(key, 'kept');
+
+      expect(await accented.get(key)).toBe('kept');
+      expect(await accented.keys()).toEqual([key]);
+      await accented.disconnect();
+    });
+
+    it.each([
+      ['with capitals', 'Report'.repeat(30)],
+      ['without capitals', 'r'.repeat(240)],
+    ])('finds the value of a long key %s that an earlier version stored', async (_name, key) => {
+      await adapter.disconnect();
+      await writeFile(path.join(testDir, `${key}.json`), JSON.stringify({ value: 'kept' }));
+      await adapter.connect();
+
+      expect(await adapter.get(key)).toBe('kept');
+      expect(await adapter.keys()).toEqual([key]);
+      expect((await readdir(testDir)).filter((file) => !file.startsWith('sha256.'))).toEqual([]);
+
+      await adapter.set(key, 'new');
+      expect(await adapter.keys()).toEqual([key]);
+      await adapter.delete(key);
+      expect(await readdir(testDir)).toEqual([]);
+    });
+
+    it.each([
+      ['write', 'new'],
+      ['delete', null],
+    ])('leaves a long key alone that a store connected at the same time %ss at once', async (change, expected) => {
+      const key = 'Report'.repeat(30);
+      for (let round = 0; round < 25; round++) {
+        const baseDir = path.join(testDir, String(round));
+        await mkdir(baseDir);
+        await writeFile(path.join(baseDir, `${key}.json`), JSON.stringify({ value: 'old' }));
+        const [first, second] = [0, 1].map(() => new FileSystemStorageAdapter({ baseDir }));
+        await Promise.all([
+          first.connect(),
+          second.connect().then(async () => {
+            if (change === 'write') await second.set(key, 'new');
+            else await second.delete(key);
+          }),
+        ]);
+
+        expect(await first.get(key)).toBe(expected);
+        expect(await first.keys()).toEqual(expected === null ? [] : [key]);
+      }
+    });
+
+    it('finds a long key that an earlier version stored in files with a long extension', async () => {
+      const long = new FileSystemStorageAdapter({ baseDir: testDir, extension: `.${'x'.repeat(159)}` });
+      const key = 'A'.repeat(60);
+      await writeFile(path.join(testDir, `${key}.${'x'.repeat(159)}`), JSON.stringify({ value: 'kept' }));
+      await long.connect();
+
+      expect(await long.get(key)).toBe('kept');
+      expect(await long.keys()).toEqual([key]);
+      await long.delete(key);
+      expect(await readdir(testDir)).toEqual([]);
+    });
+
+    it('leaves a file named by a hash as it is when its name is as long as one of an earlier version', async () => {
+      const extension = `.${'é'.repeat(82)}`;
+      const key = 'a'.repeat(100);
+      const file = `sha256.${sha256Hex(key)}${extension}`;
+      await writeFile(path.join(testDir, file), JSON.stringify({ value: 'kept', key }));
+      const accented = new FileSystemStorageAdapter({ baseDir: testDir, extension });
+      await accented.connect();
+
+      expect(await accented.get(key)).toBe('kept');
+      expect(await accented.keys()).toEqual([key]);
+    });
+
+    it('finds and lists a long key when the store that renamed its file ended there', async () => {
+      await adapter.disconnect();
+      const key = 'Report'.repeat(30);
+      await writeFile(path.join(testDir, `${key}.json`), JSON.stringify({ value: 'kept' }));
+      const ended = new FileSystemStorageAdapter({ baseDir: testDir });
+      jest.spyOn(ended as never, 'writeEntry').mockRejectedValue(new Error('ended') as never);
+      await ended.connect();
+      await adapter.connect();
+
+      expect(await adapter.get(key)).toBe('kept');
+      expect(await adapter.keys()).toEqual([key]);
+    });
+
+    it.each([
+      ['wrote', 'new'],
+      ['deleted', null],
+    ])('leaves a long key alone that another store %s while it connected', async (change, expected) => {
+      await adapter.disconnect();
+      const key = 'Report'.repeat(30);
+      await writeFile(path.join(testDir, `${key}.json`), JSON.stringify({ value: 'old' }));
+      const late = new FileSystemStorageAdapter({ baseDir: testDir });
+      const read = late['readEarlierEntry'].bind(late);
+      jest.spyOn(late as never, 'readEarlierEntry').mockImplementation((async (file: string) => {
+        const entry = await read(file);
+        await adapter.connect();
+        if (change === 'wrote') await adapter.set(key, 'new');
+        else await adapter.delete(key);
+        return entry;
+      }) as never);
+
+      await late.connect();
+
+      expect(await late.get(key)).toBe(expected);
+      expect(await late.keys()).toEqual(expected === null ? [] : [key]);
+    });
+
+    it('leaves files alone that hold no stored value', async () => {
+      await adapter.disconnect();
+      const files = ['README.json', 'Notes.txt', '100%.json', 'Bad%.json', 'Old.json', 'sha256.notes.json'];
+      await writeFile(path.join(testDir, 'README.json'), '{"name":"notes"}');
+      await writeFile(path.join(testDir, 'Notes.txt'), 'notes');
+      await writeFile(path.join(testDir, '100%.json'), '{}');
+      await writeFile(path.join(testDir, 'Bad%.json'), '{"value":"text"}');
+      await mkdir(path.join(testDir, 'Old.json'));
+      await writeFile(path.join(testDir, 'sha256.notes.json'), '{"value":"text"}');
+      await adapter.connect();
+
+      expect((await readdir(testDir)).sort()).toEqual([...files].sort());
     });
   });
 });

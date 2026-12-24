@@ -2,7 +2,7 @@ import { SpanKind, SpanStatusCode, type Tracer } from '@opentelemetry/api';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 
 import { FrontMcpAttributes, HttpAttributes, RpcAttributes } from '../otel/otel.types';
-import { setFetchResponseStatus, startFetchSpan } from '../otel/spans/fetch.span';
+import { redactedPartsOf, setFetchResponseStatus, spanUrlOf, startFetchSpan } from '../otel/spans/fetch.span';
 import { recordHookEvent, startHookSpan } from '../otel/spans/hook.span';
 import { setHttpResponseStatus, startHttpServerSpan } from '../otel/spans/http-server.span';
 import { startPromptSpan } from '../otel/spans/prompt.span';
@@ -320,6 +320,32 @@ describe('Span Utilities', () => {
       expect(exported.attributes[HttpAttributes.METHOD]).toBe('GET');
       expect(exported.attributes[HttpAttributes.URL_FULL]).toBe('https://api.example.com/data');
       expect(exported.attributes[HttpAttributes.STATUS_CODE]).toBe(200);
+    });
+
+    it.each([
+      ['a URL without a query', 'https://api.example.com', 'https://api.example.com'],
+      [
+        'the names of a query',
+        'https://api.example.com/items?page=2&sort=a%26b&&all#top',
+        'https://api.example.com/items?page=REDACTED&sort=REDACTED&&REDACTED',
+      ],
+      [
+        'a URL with a user name and password',
+        'https://ann:letmein@api.example.com/items',
+        'https://REDACTED:REDACTED@api.example.com/items',
+      ],
+      ['a URL with a user name', 'https://ann@api.example.com/', 'https://REDACTED@api.example.com/'],
+      ['a path', '/items?page=2', '/items'],
+      ['a text that is no URL', 'https://ann:let/me?in@api.example.com:port/items#top', 'api.example.com:port/items'],
+    ])('records %s', (_, url, recorded) => {
+      expect(spanUrlOf(url)).toBe(recorded);
+    });
+
+    it('lists what the recorded URL leaves out, short words apart', () => {
+      expect(redactedPartsOf('https://api.example.com/items')).toEqual([]);
+      expect(redactedPartsOf('/items?page=2')).toEqual(['/items?page=2']);
+      const url = 'https://ann:pass@api.example.com/items?sort=asc&cursor=next%2Fpage-2&whole-entry';
+      expect(redactedPartsOf(url)).toEqual([url, url, 'pass', 'next/page-2', 'whole-entry']);
     });
   });
 });

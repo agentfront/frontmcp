@@ -10,6 +10,7 @@ import { runRequestExclusive } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type ServerRequest } from '../common/interfaces/server.interface';
+import { leaveRequest } from '../context/frontmcp-context-storage';
 import { matchRoutePath } from '../flows/flow.http-path';
 import { type RegisteredHttpRoute } from '../server/custom-routes.helper';
 import { flowErrorToHttpOutput } from './flow-error-output';
@@ -94,15 +95,15 @@ export function serveHttpRouteWeb(
   return new Promise<Response | undefined>((resolve) => {
     void rendered.then(resolve);
     const passOn = () => resolve(undefined);
-    runRequestExclusive(async () => match.route.handler(request, response.asServerResponse(), passOn)).catch(
-      (error: unknown) => {
-        if (!response.headersSent) {
-          resolve(failureResponse(error));
-          return;
-        }
-        logger.error(`HTTP route ${match.route.method} ${match.route.path} failed after its response started`, error);
-        failBody(error);
-      },
-    );
+    runRequestExclusive(() =>
+      leaveRequest(async () => match.route.handler(request, response.asServerResponse(), passOn)),
+    ).catch((error: unknown) => {
+      if (!response.headersSent) {
+        resolve(failureResponse(error));
+        return;
+      }
+      logger.error(`HTTP route ${match.route.method} ${match.route.path} failed after its response started`, error);
+      failBody(error);
+    });
   });
 }

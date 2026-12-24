@@ -259,6 +259,7 @@ export {
   // Remembered Consent Store
   InMemoryConsentStore,
   StorageConsentStore,
+  consentDestinationOf,
   consentRecordKey,
   consentRecordOwner,
   consentRecordUser,
@@ -668,9 +669,12 @@ export {
   scopesFromClaims,
   // Redirect URIs
   isLoopbackRedirectUri,
+  // Provider addresses
+  providerAddressProblem,
   // Caller keys
   issuerSubjectKey,
   issuerTenantSubjectKey,
+  subjectIssuerOf,
   // Subject identifiers (RFC 9493)
   issuerSubjectIdentifier,
   serverSubjectIdentifier,
@@ -691,8 +695,10 @@ export {
   grantTimeClaims,
   grantTimesOfToken,
   isReservedJwtClaim,
+  isUnverifiedEmail,
   signInClaimsOf,
   subjectFromProvider,
+  subjectOfValue,
   type SubjectFromOptions,
   unforwardedTenantClaim,
   unverifiedLocalSignIn,
@@ -787,7 +793,6 @@ export {
   REDACTED_CREDENTIAL_VALUE,
   MIN_REDACTED_SECRET_LENGTH,
   redactedCredential,
-  credentialSecretForms,
   credentialSecretsOf,
   withRedactedSerialization,
   redactCredentialText,

@@ -397,6 +397,7 @@ export abstract class ToolContext<
         elicitationEnabled: this.scope.metadata.elicitation?.enabled === true,
         questions: this.scope.persistentQuestions,
         signal: this.signal,
+        logger: this.logger,
       },
       message,
       requestedSchema,
@@ -426,7 +427,8 @@ export abstract class ToolContext<
    * ```
    */
   protected async sample(options: SampleOptions): Promise<SampleResult> {
-    return performSample(this.tryGetContext(), options);
+    const entryName = this._toolNameInternal ?? this.toolName;
+    return performSample(this.tryGetContext(), options, { entryName, logger: this.logger });
   }
 
   /**

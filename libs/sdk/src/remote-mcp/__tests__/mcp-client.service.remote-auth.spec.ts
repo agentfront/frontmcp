@@ -556,7 +556,7 @@ describe('McpClientService — remoteAuth and retries', () => {
     const { requests } = fakeMcpServer({ failCallsBeforeSuccess: 1, failWithStatus: 400 });
     await service.connect(connectRequest({ transportOptions: { retryAttempts: 2, retryDelayMs: 1 } }));
 
-    await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow('boom');
+    await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow('Remote tool "echo" on "upstream" failed');
     expect(requests.filter((request) => request.method === 'tools/call')).toHaveLength(1);
   });
 

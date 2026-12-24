@@ -6,7 +6,7 @@
  * answers 401 with `WWW-Authenticate`. `'reject'` and `'anonymous'` keep their fixed answers.
  *
  * A JWT of the server's own (signed with its key, or naming it as the issuer) that fails a check, such as one issued
- * for another resource, is invalid, not foreign: 401 with `WWW-Authenticate` under every setting (ATK-AUDIENCE-20).
+ * for another resource, is invalid, not foreign: 401 with `WWW-Authenticate` under every setting.
  */
 import 'reflect-metadata';
 

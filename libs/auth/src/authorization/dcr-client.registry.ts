@@ -585,9 +585,9 @@ export class DcrClientRegistry {
     );
   }
 
-  /** Whether a redirect_uri allowlist is configured. */
+  /** Whether a redirect_uri allowlist is configured; an empty one permits no redirect_uri. */
   hasRedirectAllowlist(): boolean {
-    return !!this.redirectGlobs && this.redirectGlobs.length > 0;
+    return this.redirectGlobs !== undefined;
   }
 
   /**
@@ -595,15 +595,12 @@ export class DcrClientRegistry {
    * `true` when no allowlist is configured (preserves default behavior).
    */
   isRedirectUriAllowed(redirectUri: string): boolean {
-    if (!this.redirectGlobs || this.redirectGlobs.length === 0) {
-      return true;
-    }
-    return this.redirectGlobs.some((glob) => globMatchRedirectUri(glob, redirectUri));
+    return this.redirectGlobs?.some((glob) => globMatchRedirectUri(glob, redirectUri)) ?? true;
   }
 
-  /** Whether a client-id allowlist is configured. */
+  /** Whether a client-id allowlist is configured; an empty one permits no client id. */
   hasClientIdAllowlist(): boolean {
-    return !!this.config.allowedClientIds && this.config.allowedClientIds.length > 0;
+    return this.config.allowedClientIds !== undefined;
   }
 
   /**
@@ -611,11 +608,7 @@ export class DcrClientRegistry {
    * Always `true` when no allowlist is configured (preserves default behavior).
    */
   isClientIdAllowed(clientId: string): boolean {
-    const allow = this.config.allowedClientIds;
-    if (!allow || allow.length === 0) {
-      return true;
-    }
-    return allow.includes(clientId);
+    return this.config.allowedClientIds?.includes(clientId) ?? true;
   }
 
   /** Whether an initial access token is required for DCR registration. */

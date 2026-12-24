@@ -1,6 +1,7 @@
 // common/types/options/outbound-fetch/schema.ts
 // Zod schema for outbound `this.fetch()` configuration
 
+import { isIpRule } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import type { RawZodShape } from '../../common.types';
@@ -12,7 +13,30 @@ const httpOriginSchema = z
   .refine((value) => /^https?:$/.test(new URL(value).protocol), { message: 'Origin must be an http(s) URL' })
   .transform((value) => new URL(value).origin);
 
-const egressEntriesSchema = z.array(z.string().trim().min(1)).optional().default([]);
+/** Whether a text is a host name as the hostname of a URL spells it: no scheme, port, path or address. */
+function isHostName(name: string): boolean {
+  if (!/[a-z]/i.test(name) || /^\.|\*/.test(name)) return false;
+  return URL.canParse(`http://${name}/`) && new URL(`http://${name}/`).hostname === name.toLowerCase();
+}
+
+/** An entry `EgressPolicy` can match: an address or CIDR range, a host name, or `*.` and a host name. */
+function isEgressEntry(entry: string): boolean {
+  return isIpRule(entry.replace(/^\[|\]$/g, '')) || isHostName(entry.replace(/^\*\./, ''));
+}
+
+const egressEntriesSchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .refine(isEgressEntry, {
+        error: ({ input }) =>
+          `"${String(input)}" is not a host name, "*.<domain>", an IP address or a CIDR range. Write a host without scheme ` +
+          'and port, and a range with a prefix length, such as "10.20.0.0/16".',
+      }),
+  )
+  .optional()
+  .default([]);
 
 export const fetchEgressOptionsSchema = z.object({
   allowPrivate: z.boolean().optional().default(false),

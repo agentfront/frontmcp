@@ -128,6 +128,12 @@ class ExpensiveQueryTool extends ToolContext {
 
 A tool's own `rateLimit` and `concurrency` are enforced without a `throttle` option, as are those of an agent, of the tools declared inside an `@Agent` and of its nested agents. `throttle.enabled: false` turns every guard off, including these, but not the auth option `publicAccess.rateLimit`, which still counts anonymous calls on `throttle.storage`.
 
+## Background Tasks
+
+A call that runs as a task counts in the same limits as an inline call, whichever `tasks.runner` runs it: the tool's `rateLimit` and `concurrency`, the `throttle` defaults and `globalConcurrency`. A run that a limit refuses ends its task with the error result of an inline call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT`, `QUEUE_TIMEOUT`): `failed` under 2025-11-25, `completed` with `result.isError` under 2026-07-28.
+
+With `tasks.runner: 'cli'` the server takes the run's place in the limits before it starts the worker process, and frees the concurrency slot when that process ends. A worker goes on when its server stops: a server started again counts it only on a shared `throttle.storage`, for up to 5 minutes. `throttle.defaultTimeout` applies in the worker. A tool that the task's tool calls with `this.callTool()` is held to its own limits within that worker, counted in the worker's memory and not in `throttle.storage`. A generated CLI holds neither calls nor tasks to limits.
+
 ## `ipFilter` is enforced on every HTTP route
 
 `allowList`, `denyList` and `defaultAction` are checked by the `checkIpFilter` stage that starts
@@ -160,6 +166,7 @@ alongside it for the filter to run.
 | Cloudflare Workers (incl. Durable Objects) | `CF-Connecting-IP` -- trusted only when running on Workers         |
 | Deno                                       | `info.remoteAddr` -- use `Deno.serve(handler)`                     |
 | Bun                                        | `server.requestIP(request)` -- use `Bun.serve({ fetch: handler })` |
+| A `Request` a tool hands to the handler    | `remoteAddr` it is sent with (see `mount-in-web-frameworks`)       |
 
 ## `partitionBy: 'ip'` needs a declared trusted proxy
 
@@ -233,8 +240,8 @@ is what takes callers out of it.
 
 | Field               | Type                | Default   | Description                                                                      |
 | ------------------- | ------------------- | --------- | -------------------------------------------------------------------------------- |
-| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges                                                       |
-| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges                                                       |
+| `allowList`         | `string[]`          | —         | Allowed IPs or CIDR ranges; startup refuses any other entry                      |
+| `denyList`          | `string[]`          | —         | Blocked IPs or CIDR ranges; startup refuses any other entry                      |
 | `defaultAction`     | `'allow' \| 'deny'` | `'allow'` | Action when IP matches neither list, or no client IP is known                    |
 | `trustProxy`        | `boolean`           | `false`   | `true` reads `X-Forwarded-For` like `FRONTMCP_TRUST_PROXY`; `false` defers to it |
 | `trustedProxyDepth` | `number`            | `1`       | Proxies appending to `X-Forwarded-For`; read with `trustProxy: true`             |
@@ -242,9 +249,9 @@ is what takes callers out of it.
 ## Partition Strategies
 
 - **`'global'`** — Single shared counter for all clients. Use for global capacity limits.
-- **`'ip'`** — Separate counter per client IP. Use for per-client rate limiting.
-- **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user; anonymous callers share one `anonymous` counter. A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
-- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters, and so is every user of a server whose apps sign users in in more than one way (BC2-243). Anonymous callers fall back to the session, as above.
+- **`'ip'`** — Separate counter per client IP. Use for per-client rate limiting. Where the host knows no address, a signed-in user is counted as under `'caller'`.
+- **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user, counted as under `'caller'`; anonymous callers share one `anonymous` counter. A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
+- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters, and so is every user of a server whose apps sign users in in more than one way (BC2-243). A session without a user is counted by its client IP, so a caller that opens another session keeps its counter; anonymous callers without a session share one `anonymous` counter, as above.
 - **`'caller'`** — Separate counter per signed-in user (with the tenant), else per client IP: a user keeps one budget from any address, and anonymous callers are told apart by address, never by a session id they chose. A user of another issuer is counted by issuer and subject, as under `'userId'`. Checked right after authentication, like `'userId'`; the OAuth and discovery routes count it by IP.
 
 ## Distributed Rate Limiting

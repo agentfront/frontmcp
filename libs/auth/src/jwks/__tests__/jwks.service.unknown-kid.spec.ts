@@ -8,12 +8,16 @@ import * as dns from 'node:dns';
 
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
+import { createRequestStore } from '@frontmcp/utils';
+
 import { JwksService } from '../jwks.service';
 
 jest.mock('node:dns', () => ({ promises: { lookup: jest.fn() } }));
+let mockOnEdge = false;
 // The DNS answers here are public addresses no test dials: a pinned request goes to the mocked `fetch`.
 jest.mock('@frontmcp/utils', () => ({
   ...jest.requireActual('@frontmcp/utils'),
+  isEdgeRuntime: () => mockOnEdge,
   pinnedFetch: () => (input: string | URL, init?: RequestInit) => fetch(input, init),
 }));
 
@@ -52,6 +56,7 @@ describe('JwksService — unknown kid', () => {
   });
 
   afterEach(() => {
+    mockOnEdge = false;
     mockFetch.mockRestore();
     jest.useRealTimers();
   });
@@ -105,6 +110,101 @@ describe('JwksService — unknown kid', () => {
     const result = await service.verifyTransparentToken(await sign(currentPrivateKey, 'desk-2'), [PROVIDER]);
 
     expect(result.ok).toBe(false);
+  });
+
+  it('makes one fetch for callers that ask at once, and none for five seconds after one that found no keys', async () => {
+    const service = new JwksService();
+    const found = async () => (await service.getJwksForProvider(PROVIDER))?.keys.length ?? 0;
+    const answer = mockFetch.getMockImplementation();
+    mockFetch.mockImplementation(async () => new Response('unavailable', { status: 503 }));
+
+    expect(await Promise.all([found(), found(), found()])).toEqual([0, 0, 0]);
+    const requests = mockFetch.mock.calls.length;
+    expect(new Set(mockFetch.mock.calls.map(([input]) => String(input))).size).toBe(requests);
+
+    mockFetch.mockImplementation(answer);
+    jest.advanceTimersByTime(4_000);
+    expect(await found()).toBe(0);
+    expect(mockFetch).toHaveBeenCalledTimes(requests);
+
+    jest.advanceTimersByTime(1_000);
+    expect(await Promise.all([found(), found()])).toEqual([1, 1]);
+    expect(mockFetch).toHaveBeenCalledTimes(requests + 1);
+  });
+
+  it('fetches the keys outside the request that needs them', async () => {
+    const service = new JwksService();
+    const request = createRequestStore<string>();
+    const fetchedIn: Array<string | undefined> = [];
+    mockFetch.mockImplementation(async () => {
+      fetchedIn.push(request.getStore());
+      return Response.json({ keys: publishedKeys });
+    });
+
+    await request.run('request', () => service.getJwksForProvider(PROVIDER));
+
+    expect(fetchedIn).toEqual([undefined]);
+  });
+
+  it('keeps the fetches of two providers apart', async () => {
+    const service = new JwksService();
+    mockFetch.mockImplementation(async (input) =>
+      String(input) === KEYS_URL ? Response.json({ keys: [currentKey] }) : new Response('unavailable', { status: 503 }),
+    );
+
+    expect(await service.getJwksForProvider({ id: 'other', issuerUrl: 'https://other.example.com' })).toBeUndefined();
+    expect((await service.getJwksForProvider(PROVIDER))?.keys).toHaveLength(1);
+  });
+
+  describe('on an edge runtime, where a fetch ends with the request that made it', () => {
+    /** Runs `request`, whose fetch never settles: its client has gone. */
+    async function leave(request: () => Promise<unknown>): Promise<void> {
+      const made = mockFetch.mock.calls.length;
+      mockFetch.mockImplementationOnce(() => new Promise<Response>(() => undefined));
+      void request();
+      while (mockFetch.mock.calls.length === made) await new Promise(setImmediate);
+    }
+
+    beforeEach(() => {
+      mockOnEdge = true;
+    });
+
+    it('fetches the keys for each request, and does not wait for the fetch of another', async () => {
+      const service = new JwksService();
+      await leave(() => service.getJwksForProvider(PROVIDER));
+
+      expect((await service.getJwksForProvider(PROVIDER))?.keys).toHaveLength(1);
+    });
+
+    it('does so for an unknown kid too, at most once a minute after a refetch that is over', async () => {
+      const service = new JwksService();
+      await service.getJwksForProvider(PROVIDER);
+      publishedKeys = [currentKey, nextKey];
+      const token = await sign(nextPrivateKey, 'desk-3');
+      await leave(() => service.verifyTransparentToken(token, [PROVIDER]));
+
+      expect(await service.verifyTransparentToken(token, [PROVIDER])).toMatchObject({ ok: true });
+      await service.verifyTransparentToken(await sign(nextPrivateKey, 'rogue'), [PROVIDER]);
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('makes none for five seconds after a fetch that found no keys, whatever else is in flight', async () => {
+      const service = new JwksService();
+      const down = async () => new Response('unavailable', { status: 503 });
+      let answer: (response: Response) => void = () => undefined;
+      mockFetch.mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)));
+      const failing = service.getJwksForProvider(PROVIDER);
+      while (mockFetch.mock.calls.length === 0) await new Promise(setImmediate);
+      await leave(() => service.getJwksForProvider(PROVIDER));
+      mockFetch.mockImplementation(down);
+      answer(await down());
+      expect(await failing).toBeUndefined();
+      const requests = mockFetch.mock.calls.length;
+
+      jest.advanceTimersByTime(4_000);
+      expect(await service.getJwksForProvider(PROVIDER)).toBeUndefined();
+      expect(mockFetch).toHaveBeenCalledTimes(requests);
+    });
   });
 
   it('never fetches for a provider with inline keys', async () => {

@@ -104,10 +104,13 @@ describe("servingMode: 'direct-url'", () => {
     expect(page).toContain('window.__mcpToolOutput = null;');
   });
 
-  it('lets any host frame the page', async () => {
+  it('lets any host frame the page, which has an origin of its own', async () => {
     const response = await get(server, '/widgets/weather');
 
-    expect(response.headers.get('content-security-policy')).toBe('frame-ancestors *');
+    expect(response.headers.get('content-security-policy')).toBe(
+      'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads; ' +
+        'frame-ancestors *',
+    );
     expect(response.headers.get('x-frame-options')).toBeNull();
   });
 
@@ -124,6 +127,7 @@ describe("servingMode: 'direct-url'", () => {
 
     expect(content.text).toContain('<iframe id="frontmcp-widget" src="http://mcp.example.com/widgets/weather"');
     expect(content.text).not.toContain('weather-widget');
+    expect(content.text).toContain("if (event.origin !== 'null') return;");
   });
 
   it("declares the route's origin as a frame, beside the tool's own csp", async () => {
@@ -189,6 +193,27 @@ describe('the URL the ui:// resource frames', () => {
       handled: true,
       error: expect.stringContaining('set FRONTMCP_PUBLIC_URL'),
     });
+  });
+});
+
+describe('the route of a tool with `enabled`', () => {
+  it('answers as a path with no route while the tool is off, asked for each request', async () => {
+    const radarSwitch = { on: false };
+    const server = await serve({
+      apps: [ForecastApp],
+      enabled: ({ name }) =>
+        name === 'radar' ? { get: () => radarSwitch.on, subscribe: () => () => undefined } : undefined,
+    });
+    const answerTo = async (path: string) => {
+      const response = await get(server, path);
+      return { status: response.status, body: await response.text() };
+    };
+
+    expect(await answerTo('/maps/radar')).toEqual(await answerTo('/maps/no-such-widget'));
+    expect((await answerTo('/widgets/weather')).status).toBe(200);
+
+    radarSwitch.on = true;
+    expect((await answerTo('/maps/radar')).body).toContain('radar-widget');
   });
 });
 

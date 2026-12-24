@@ -9,6 +9,7 @@ import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } f
 import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Plugin, type FlowCtxOf } from '../../common';
+import { FrontMcpContextStorage } from '../../context';
 import { PublicMcpError } from '../../errors';
 import { EventDeliverHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
@@ -625,6 +626,24 @@ describe('events:deliver', () => {
           reason: 'owner-unchecked',
         });
         expect(received).toHaveLength(0);
+        live.mockRestore();
+      });
+
+      it('is checked by authorize() in a request of the owner', async () => {
+        const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValueOnce(true);
+        const requests = scope.providers.get(FrontMcpContextStorage);
+        const checkedAs = jest.fn();
+        reviewAccess.mockImplementationOnce(async () => checkedAs(requests.getStore()?.authInfo));
+        const subscription = await storedSubscription({ ...checkedLongAgo(), principalKey: `principal:${agent.sub}` });
+
+        await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
+
+        const workload = { ...entry, subject: 'agent-7' };
+        expect(checkedAs).toHaveBeenCalledTimes(1);
+        expect(checkedAs.mock.calls[0][0]).toMatchObject({
+          clientId: agent.sub,
+          extra: { principal: { kind: 'machine', sub: agent.sub, workload } },
+        });
         live.mockRestore();
       });
 

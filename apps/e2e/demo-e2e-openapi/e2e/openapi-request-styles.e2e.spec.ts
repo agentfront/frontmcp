@@ -98,7 +98,7 @@ describe('OpenAPI adapter: request styles', () => {
 
     expect(result).toBeSuccessful();
     expect(received.map(({ request }) => [request.url, request.headers['x-fields']])).toEqual([
-      ['/orders/7,a%20b?filter[state]=open%20now&filter[page][size]=5', 'id,total'],
+      ['/orders/7,a%20b?filter%5Bstate%5D=open%20now&filter%5Bpage%5D%5Bsize%5D=5', 'id,total'],
     ]);
   });
 

@@ -19,6 +19,7 @@ import {
   grantSubjectOf,
   grantTimeClaims,
   grantTimesOf,
+  idJagClaimsSayWhoseUser,
   IdJagError,
   IdJagVerifier,
   incrementalAuthRequiresSignIn,
@@ -33,13 +34,16 @@ import {
   isPersistentTokenStorage,
   isRedisTokenStorage,
   isReservedJwtClaim,
+  isReservedPersonSubject,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
+  isUnverifiedEmail,
   isWorkloadSubject,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
+  providerAddressProblem,
   providerNamesOtherIssuers,
   refreshTokenFamilyOfCode,
   requiresSignedInBrowser,
@@ -47,6 +51,7 @@ import {
   resolveUpstreamClient,
   serverSubjectIdentifier,
   SessionCredentialVault,
+  SessionRateLimiter,
   StorageAuthorizationStore,
   StorageConsentStore,
   StorageFederatedAuthSessionStore,
@@ -54,10 +59,10 @@ import {
   SUBJECT_ID_CLAIM,
   subjectIdIssuerOf,
   tokenStorageKeyHashSecret,
-  tokenTenantOf,
   tokenVerifyFailureOf,
   unforwardedTenantClaim,
   UNLISTED_TENANT_MESSAGE,
+  unlistedIdJagTenantOf,
   unverifiedLocalSignIn,
   vaultSecretFromEnv,
   verifyClientAssertion,
@@ -77,7 +82,6 @@ import {
   type GrantSubject,
   type GrantSubjectPolicy,
   type GrantTimes,
-  type IdJagGrantEntry,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -112,8 +116,10 @@ import {
   computeIssuer,
   computeResource,
   defaultHttpPort,
+  FlowControl,
   FrontMcpAuth,
   getPinnedPublicUrl,
+  httpRespond,
   ProviderScope,
   resourceUriMatches,
   type AuthOptionsInput,
@@ -133,6 +139,7 @@ import {
   type StaticAuthOptions,
 } from '../../common/types/options/auth';
 import { installContextExtensions } from '../../context/context-extension';
+import { requestClientIp } from '../../context/frontmcp-context-storage';
 import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../../provider/provider.registry';
@@ -545,6 +552,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Storage adapter backing the persistent stores (kept for disposal). */
   private storageAdapter?: StorageAdapter;
 
+  /** See {@link failedAttempts}: made with the first attempt, so a server nobody signs in at does not load it. */
+  private failedAttemptsImpl?: SessionRateLimiter;
+
   /** Closes each storage this instance opened (persistent, vault, replay guard, secure store), on scope dispose. */
   private readonly storageClosers: Array<() => Promise<void>> = [];
   /** Whether the empty `VAULT_SECRET` warning was logged. */
@@ -747,17 +757,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.otherSubjectIssuer(subjectIdIssuerOf(verifiedClaims));
   }
 
-  /**
-   * Whether the claims of a token of this server say whose user its person is. The token of an ID-JAG names the provider
-   * in `sub_id`, except where `subjects: 'server'` makes its people the server's own; one an earlier version issued
-   * names no provider, so without a `sub_id` the claims say it only when each `id-jag` entry's people are the own ones.
-   */
+  /** Whether the claims of a token of this server say whose user its person is ({@link idJagClaimsSayWhoseUser}). */
   saysWhoseUser(claims: Readonly<Record<string, unknown>>): boolean {
-    if (claims['gty'] !== JWT_BEARER_GRANT_TYPE || subjectIdIssuerOf(claims) !== undefined) return true;
-    const entries = (this.assertionGrantsOptions?.issuers ?? []).filter((entry) => entry.profile === 'id-jag');
-    const isOwn = ({ subjects, issuer }: IdJagGrantEntry) =>
-      subjects === 'server' || this.otherSubjectIssuer(normalizeIssuer(issuer)) === undefined;
-    return entries.length > 0 && entries.every(isOwn);
+    return idJagClaimsSayWhoseUser(claims, this.assertionGrantsOptions?.issuers ?? [], this.ownSubjectIssuer());
   }
 
   /** Who named a stored grant's subject; a grant stored without it is read by mode (see the docs on upgrading). */
@@ -1501,6 +1503,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Release what this instance started: the in-memory stores' timers and the storage it opened. */
   private async releaseResources(): Promise<void> {
     this.disposeInMemoryStores();
+    this.failedAttemptsImpl?.dispose();
     await Promise.allSettled(this.storageClosers.splice(0).map((close) => close()));
   }
 
@@ -1746,7 +1749,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // secret (timing-safe) — previously the secret was never checked.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
     const client = await this.dcrClientRegistry.load(clientId);
-    if (this.dcrClientRegistry.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
+    if (this.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
       this.logger.warn('Client authentication failed at token endpoint (authorization_code)');
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
@@ -2099,7 +2102,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // refresh token must not be redeemable with just the public client_id.
     // The registration load returns is the one checked: a load for another client can drop it from memory meanwhile
     const client = await this.dcrClientRegistry.load(clientId);
-    if (this.dcrClientRegistry.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
+    if (this.verifyClientSecret(clientId, clientSecret, client) === 'invalid') {
       this.logger.warn('Client authentication failed at token endpoint (refresh_token)');
       return { error: 'invalid_client', error_description: 'Client authentication failed' };
     }
@@ -2252,10 +2255,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     };
   }
 
-  /** Whether a person's subject takes the workload namespace `wag:`, or `client:` while `client_credentials` is on. */
+  /** Whether a person's subject is in the namespace of workloads (`wag:`) or of clients (`client:`). */
   isReservedPersonSubject(sub: string): boolean {
-    if (isWorkloadSubject(sub)) return true;
-    return this.isClientCredentialsEnabled() && sub.startsWith('client:');
+    return isReservedPersonSubject(sub);
   }
 
   /** Whether `/oauth/token` accepts the `client_credentials` grant: `auth.clientCredentials` in local mode. */
@@ -2703,12 +2705,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       gty: JWT_BEARER_GRANT_TYPE,
       scope: scopes.join(' '),
       ...(claims.email !== undefined && { email: claims.email }),
+      ...(isUnverifiedEmail(claims) && { email_verified: false }),
       ...(claims.name !== undefined && { name: claims.name }),
       ...(claims.tenant !== undefined && { tenant: claims.tenant }),
       ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
       ...issuingServerClaim(this.serverName),
     };
-    const tenant = this.unlistedTenantOf(entry, { ...tokenClaims, iss: request.issuer, aud: request.audience });
+    const tenant = unlistedIdJagTenantOf(
+      entry,
+      { ...tokenClaims, iss: request.issuer, aud: request.audience },
+      { tenant: (this.options as TokenTenantOptions).tenant, ownIssuer: this.ownSubjectIssuer() },
+    );
     if (tenant !== undefined) {
       this.logger.warn(`Identity assertion refused at token endpoint: ${UNLISTED_TENANT_MESSAGE}`, {
         issuer: entry.issuer,
@@ -2733,18 +2740,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       expires_in: this.accessTokenTtlSeconds,
       ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
     };
-  }
-
-  /**
-   * The tenant `auth.tenant` reads from the claims of an ID-JAG's access token, whichever claim it reads, when the
-   * provider of `entry` may not name it: an entry with `tenants` names those, and one without them none, unless its
-   * provider is the server's own. As for the `tenant` claim, `auth.issuerTenants` adds none.
-   */
-  private unlistedTenantOf(entry: IdJagGrantEntry, tokenClaims: Record<string, unknown>): string | undefined {
-    const provider = normalizeIssuer(entry.issuer);
-    const limited = entry.tenants === undefined ? this.otherSubjectIssuer(provider) : provider;
-    const { tenant } = this.options as TokenTenantOptions;
-    return tokenTenantOf(tokenClaims, { tenant, assertionGrants: { issuers: [entry] } }, limited).unlistedTenant;
   }
 
   /** Authenticate the client of a jwt-bearer request as registered: undefined when it may redeem an ID-JAG. */
@@ -2775,6 +2770,49 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return 'error' in declared ? declared : undefined;
   }
 
+  /** The failed sign-ins and client secrets of the last minutes, by kind and address; each instance counts its own. */
+  get failedAttempts(): SessionRateLimiter {
+    return (this.failedAttemptsImpl ??= new SessionRateLimiter({ maxRequests: 50, windowMs: 5 * 60_000 }));
+  }
+
+  /**
+   * Counts an attempt of one kind from the address of the current request as failed, until {@link attemptSucceeded}
+   * takes it back; the seconds to wait, and nothing counted, when too many failed.
+   */
+  countAttempt(kind: string): number | undefined {
+    const { allowed, retryAfterMs = 0 } = this.failedAttempts.check(this.attemptKey(kind));
+    return allowed ? undefined : Math.ceil(retryAfterMs / 1000);
+  }
+
+  attemptSucceeded(kind: string): void {
+    this.failedAttempts.giveBack(this.attemptKey(kind));
+  }
+
+  private attemptKey(kind: string): string {
+    return `${kind}:${requestClientIp() ?? 'unknown'}`;
+  }
+
+  /** Judges a client's secret; answers 429 instead after too many wrong ones for the client from one address. */
+  private verifyClientSecret(clientId: string, secret: string | undefined, client: RegisteredClient | undefined) {
+    const attempt = `client:${clientId}`;
+    const retryAfter = this.countAttempt(attempt);
+    if (retryAfter !== undefined) {
+      this.logger.warn(
+        'Too many failed client authentications from one address: the request is refused. ' +
+          'Behind a proxy, clients share its address unless FRONTMCP_TRUST_PROXY=1 is set.',
+      );
+      FlowControl.respond(
+        httpRespond.json(
+          { error: 'too_many_requests', error_description: 'Too many failed client authentications; retry later.' },
+          { status: 429, headers: { 'Retry-After': String(retryAfter) } },
+        ),
+      );
+    }
+    const verdict = this.dcrClientRegistry.verifyClientSecret(clientId, secret, client);
+    if (verdict !== 'invalid') this.attemptSucceeded(attempt);
+    return verdict;
+  }
+
   /** Whether the request authenticates the client by the method it was registered with: its secret, or its key. */
   private async authenticatesClient(
     client: RegisteredClient,
@@ -2782,7 +2820,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   ): Promise<boolean> {
     const method = client.token_endpoint_auth_method;
     if (method === 'client_secret_basic' || method === 'client_secret_post') {
-      return this.dcrClientRegistry.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
+      return this.verifyClientSecret(client.client_id, presented.clientSecret, client) === 'ok';
     }
     const keys = client.jwks;
     if (method !== 'private_key_jwt' || !keys) return false;
@@ -2968,6 +3006,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * Register an upstream OAuth provider configuration
    */
   registerProvider(config: UpstreamProviderConfig): void {
+    this.assertProviderAddress(config.id, 'authorization endpoint', config.authorizationEndpoint);
+    this.assertProviderAddress(config.id, 'token endpoint', config.tokenEndpoint);
+    if (config.userInfoEndpoint) this.assertProviderAddress(config.id, 'userinfo endpoint', config.userInfoEndpoint);
+
     // Credentials are bound to the authorization server that issued them
     // (MCP 2026-07-28, SEP-2352). Re-registering a provider under a DIFFERENT
     // issuer means the counterparty changed, so anything cached for the old one
@@ -2990,6 +3032,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     this.providerConfigs.set(config.id, config);
     this.logger.info(`Registered upstream provider: ${config.id}`);
+  }
+
+  private assertProviderAddress(providerId: string, what: string, url: string): void {
+    const problem = providerAddressProblem(url);
+    if (problem) throw new AuthConfigurationError(`Provider "${providerId}": the ${what} ${url} ${problem}`);
   }
 
   /** The authorization server a provider's tokens come from: its issuer, else its token endpoint. */
@@ -3128,14 +3175,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     const callbackUrl = `${this.issuer}/oauth/provider/${id}/callback`;
     const scopes = options.scopes ?? ['openid'];
+    this.assertProviderAddress(id, 'issuer (auth.provider)', options.provider);
     const client = await this.resolveRemoteClient(options, id, callbackUrl, scopes);
     if (!client) {
       return;
     }
 
-    const discovered = discoversRemoteEndpoints(cfg)
-      ? await discoverRemoteProviderEndpoints(options.provider)
-      : undefined;
+    let discovered: RemoteProviderEndpoints | undefined;
+    if (discoversRemoteEndpoints(cfg)) {
+      discovered = await discoverRemoteProviderEndpoints(options.provider);
+    }
 
     this.registerProvider({
       id,

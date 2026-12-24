@@ -1,6 +1,6 @@
 // file: libs/sdk/src/notification/notification.service.ts
 
-import { principalIssuerOf, tenantOf } from '@frontmcp/auth';
+import { principalIssuerOf, tenantOf, type AuthOptions, type AuthPrincipal } from '@frontmcp/auth';
 import {
   ListRootsResultSchema,
   type AuthInfo,
@@ -13,7 +13,10 @@ import {
 } from '@frontmcp/protocol';
 import { awaitOutsideRequest } from '@frontmcp/utils';
 
+import { appGrantOf } from '../auth/authorized-apps.utils';
+import { decidedPrincipalOf } from '../auth/caller-identity';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
+import { workloadPushCheck } from '../common/utils/workload-owner.utils';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
 import { announcesListChangeNow } from '../surface/list-change-batch';
@@ -331,19 +334,30 @@ export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user
     principalIssuer?: string;
     /** The issuer of the scope's own sign-in, on a server with several (see `Authorization.signInIssuer`). */
     signInIssuer?: string;
+    /** The apps the caller's token may use (`authorized_apps`), when it is limited to some. */
+    authorization?: { authorizedAppIds: string[] };
+    /** The caller's principal, when the server decided another than the claims name. */
+    principal?: AuthPrincipal;
   };
 };
 
-/** The caller a request's auth info names, as a session keeps it: its identity, tenant and expiry, without its token. */
-export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
+/**
+ * The caller a request's auth info names, as a session keeps it: its identity, tenant, expiry and the apps its token
+ * may use on a server with these `auth` options, without the token.
+ */
+export function sessionCallerOf(authInfo: Partial<AuthInfo>, authOptions?: AuthOptions): SessionCaller {
   const { clientId, scopes, user, claims } = authInfo;
   const tenant = tenantOf(authInfo);
   const principalIssuer = principalIssuerOf(authInfo);
   const signInIssuer = authInfo.extra?.['signInIssuer'];
+  const appGrant = appGrantOf(authOptions, authInfo);
+  const principal = decidedPrincipalOf(authInfo, { ...user });
   const extra = {
     ...(tenant !== undefined && { tenant }),
     ...(principalIssuer !== undefined && { principalIssuer }),
     ...(typeof signInIssuer === 'string' && { signInIssuer }),
+    ...(appGrant && { authorization: { authorizedAppIds: [...appGrant] } }),
+    ...(principal !== undefined && { principal }),
   };
   return {
     clientId,
@@ -355,14 +369,20 @@ export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
   };
 }
 
+/** The auth info of a request that runs as a session's caller: what the session keeps, with the user in `extra` too. */
+export function callerAuthInfoOf(caller: SessionCaller | undefined): Partial<AuthInfo> {
+  if (!caller?.user) return { ...caller };
+  return { ...caller, extra: { ...caller.extra, user: caller.user } };
+}
+
 /** How many times an update checks a session's caller that requests keep replacing before it gives the update up. */
-const MAX_CALLER_RECHECKS = 3;
+export const MAX_CALLER_RECHECKS = 3;
 
 /** The most resource URIs one session, or one `subscriptions/listen` request, subscribes to at once. */
 export const MAX_RESOURCE_SUBSCRIPTIONS = 1000;
 
 /** Whether two callers a session kept name the same caller with the same claims: a request keeps a new copy. */
-function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
+export function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
   return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 
@@ -414,6 +434,8 @@ export interface RegisteredServer {
   stdio?: boolean;
   /** The caller of the session's latest request, without its token: an event pushed to the session is checked against it */
   caller?: SessionCaller;
+  /** Settles when the notifications sent so far to a session of a WAG principal are written or dropped */
+  pushes?: Promise<void>;
   /** The platform bindings (`this.workerEnv`) of the session's latest subscribing request: an update is checked with them */
   platformEnv?: unknown;
   /** Client capabilities from the initialize request */
@@ -584,6 +606,21 @@ export class NotificationService {
       );
     }
     return deleted;
+  }
+
+  /**
+   * Go on with a session's connection under another id, for another caller. What the client declared, its log level and
+   * the channels it follows move; its resource subscriptions end, as the caller before made them.
+   */
+  moveSession(sessionId: string, newSessionId: string): void {
+    const registered = this.servers.get(sessionId);
+    if (!registered) return;
+    const logLevel = this.logLevels.get(sessionId);
+    const channelNames = this.channelSubscriptions.get(sessionId);
+    this.unregisterServer(sessionId);
+    this.servers.set(newSessionId, { ...registered, sessionId: newSessionId, caller: undefined });
+    if (logLevel) this.logLevels.set(newSessionId, logLevel);
+    if (channelNames) this.channelSubscriptions.set(newSessionId, channelNames);
   }
 
   /**
@@ -1484,6 +1521,21 @@ export class NotificationService {
       void this.sendOnRequestStream(server, sessionId, method, params, relatedRequestId);
       return;
     }
+    const registered = this.servers.get(sessionId);
+    const mayGoOn = workloadPushCheck(this.scope.auth, { ...registered?.caller });
+    if (!registered || !mayGoOn) return this.writeNotification(server, sessionId, method, params);
+    // One after the other, so the session gets them in the order they were sent
+    registered.pushes = (registered.pushes ?? Promise.resolve()).then(async () => {
+      if (await mayGoOn()) this.writeNotification(server, sessionId, method, params);
+    });
+  }
+
+  private writeNotification(
+    server: McpServer,
+    sessionId: string,
+    method: McpNotificationMethod,
+    params?: Record<string, unknown>,
+  ): void {
     try {
       // MCP SDK's server.notification() sends a JSON-RPC notification
       server.notification({ method, params: params ?? {} });

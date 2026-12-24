@@ -24,12 +24,14 @@ import {
   buildToolConsentPage,
   builtInAuthPageHeaders,
   completeCurrentProvider,
+  consentDestinationOf,
   consentRecordUser,
   escapeHtml,
   getNextProvider,
   isOwnResource,
   isSameSubject,
   isSessionComplete,
+  isUnverifiedEmail,
   rememberedConsentUser,
   startNextProvider,
   subjectFromProvider,
@@ -75,7 +77,12 @@ import { oauthBasePath } from '../../flows/flow.http-path';
 import { initialAuthorizedApps, withoutSkippedApps } from '../authorized-apps.utils';
 import { clientDetailsOf, isListedClient, resolveClientDisplayName } from '../client-display-name';
 import { projectConsentTools } from '../consent-tools.helper';
-import { LocalPrimaryAuth, validateAuthorizationIssuer } from '../instances/instance.local-primary-auth';
+import {
+  LocalPrimaryAuth,
+  validateAuthorizationIssuer,
+  type ConsentMetadata,
+  type UserInfo,
+} from '../instances/instance.local-primary-auth';
 import { requiredProviderIds } from '../required-providers.utils';
 import { parseFormBody } from './form-body.utils';
 import {
@@ -85,6 +92,7 @@ import {
   requestHoldsSigninBinding,
   SIGNED_IN_ELSEWHERE,
   signedInOwnerOf,
+  signedInTenantOf,
   SIGNIN_BINDING_REFUSED,
   signinCookiePath,
   withCookie,
@@ -684,6 +692,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // overwritten by a later provider. No PII is logged.
       if (userInfo) {
         const profileFromSubject = subjectFromProvider(this.getLocalAuth().options);
+        const namedEmail = session.userInfo.email;
         const namesSubject = !session.userInfo.sub && !!userInfo.sub;
         if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
@@ -706,6 +715,9 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           if (!session.userInfo.name && userInfo.name) {
             session.userInfo.name = userInfo.name;
           }
+        }
+        if (session.userInfo.email !== namedEmail && isUnverifiedEmail(userInfo.claims)) {
+          session.userInfo.emailVerified = false;
         }
       }
     } else {
@@ -833,10 +845,17 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     return Object.keys(forwarded).length > 0 ? forwarded : undefined;
   }
 
-  /** The claims the token adds: the forwarded provider claims, and `email_verified: false` for a typed email. */
+  /**
+   * The claims the token adds: the forwarded provider claims, those `authenticate()` returned, and `email_verified:
+   * false` for an email nobody checked.
+   */
   private tokenClaimsOf(session: FederatedAuthSession): Record<string, unknown> | undefined {
-    const forwarded = this.forwardedProviderClaims(session);
-    return session.userInfo.emailVerified === false ? { ...forwarded, email_verified: false } : forwarded;
+    const claims = {
+      ...this.forwardedProviderClaims(session),
+      ...session.customClaims,
+      ...(session.userInfo.emailVerified === false && { email_verified: false }),
+    };
+    return Object.keys(claims).length > 0 ? claims : undefined;
   }
 
   private async completeFederatedAuth(
@@ -935,7 +954,20 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
 
     // Stable user for rememberConsent — the minted token's `userSub`, with the issuer that named it.
     const rememberConsent = consentConfig?.rememberConsent ?? true;
-    const consentUser = this.rememberedUserOf(session, userSub);
+    const customClaims = this.tokenClaimsOf(session);
+    const signedIn = {
+      sub: userSub,
+      subjectIssuer,
+      subjectOrigin,
+      email: session.userInfo.email,
+      name: session.userInfo.name,
+    };
+    const consentUser = this.rememberedUserOf(session, signedIn, {
+      selectedProviderIds,
+      skippedProviderIds,
+      federatedLoginUsed: true,
+      customClaims,
+    });
     const canRemember = consentEnabled && rememberConsent;
 
     // Remote mode shows no page before the provider: the client is approved here, or on the consent screen.
@@ -951,7 +983,11 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // (new tool appeared); otherwise render the screen fresh (keep the session).
       if (!consent?.consentSubmitted) {
         if (canRemember) {
-          const remembered = await localAuth.consentStore.get(consentUser, session.clientId);
+          const remembered = await localAuth.consentStore.get(
+            consentUser,
+            session.clientId,
+            consentDestinationOf(session.redirectUri),
+          );
           if (remembered) {
             const seen = new Set(remembered.seenToolIds);
             const hasNewTool = availableToolIds.some((id) => !seen.has(id));
@@ -1018,6 +1054,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           consentToRemember = {
             ...consentRecordUser(consentUser),
             clientId: session.clientId,
+            destination: consentDestinationOf(session.redirectUri),
             selectedToolIds: submitted,
             seenToolIds: availableToolIds,
             updatedAt: Date.now(),
@@ -1040,14 +1077,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     const grant = session.authorizedAppIds ?? initialAuthorizedApps(this.scope.auth?.options, apps, undefined);
     const authorizedAppIds = grant && withoutSkippedApps(grant, apps, skippedProviderIds);
 
-    const customClaims = this.tokenClaimsOf(session);
-    const signedIn = {
-      sub: userSub,
-      subjectIssuer,
-      subjectOrigin,
-      email: session.userInfo.email,
-      name: session.userInfo.name,
-    };
     const signedInOwner = signedInOwnerOf(localAuth, this.rawInput.request, signedIn, session.scopes, {
       audience: session.resource,
       consentMetadata: {
@@ -1066,8 +1095,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       this.respondSessionEnded();
       return;
     }
-    if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
-    if (consent !== undefined && rememberConsent) await this.rememberClientApproval(session, consentUser);
 
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
@@ -1102,6 +1129,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       await this.discardSignIn(session);
       throw err;
     });
+    // Only now, so a sign-in that gets no code leaves the user the credentials of the one before
+    if (!(await this.startVaultSession(session, signedInOwner))) {
+      await this.discardSignIn(session);
+      this.respond(
+        this.htmlPage(this.renderErrorPage('server_error', 'Could not start a new session. Please try again.'), 500),
+      );
+      return;
+    }
+    if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
+    if (consent !== undefined && rememberConsent) await this.rememberClientApproval(session, consentUser);
 
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
@@ -1144,12 +1181,24 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Who remembered consent and approvals belong to: the subject, with its issuer unless that is the server's own. An own
-   * user has the issuer of the scope's sign-in on a server with several, whose apps may share the token storage.
+   * Who remembered consent and approvals belong to: the subject, with its tenant (`auth.tenant`), and with its issuer
+   * unless that is the server's own. An own user has the issuer of the scope's sign-in on a server with several, whose
+   * apps may share the token storage.
    */
-  private rememberedUserOf(session: FederatedAuthSession, userSub: string): UserStoreOwner {
-    const otherIssuer = this.getLocalAuth().otherSubjectIssuer(this.subjectIssuerOf(session, userSub));
-    return rememberedConsentUser({ sub: userSub, subjectIssuer: otherIssuer ?? this.scope.signInIssuer });
+  private rememberedUserOf(
+    session: FederatedAuthSession,
+    user: UserInfo,
+    consentMetadata: ConsentMetadata,
+  ): UserStoreOwner {
+    const localAuth = this.getLocalAuth();
+    return rememberedConsentUser({
+      sub: user.sub,
+      subjectIssuer: localAuth.otherSubjectIssuer(user.subjectIssuer) ?? this.scope.signInIssuer,
+      tenantId: signedInTenantOf(localAuth, this.rawInput.request, user, session.scopes, {
+        audience: session.resource,
+        consentMetadata,
+      }),
+    });
   }
 
   /** The issuer that named `userSub`, when a provider of this sign-in named it. */
@@ -1173,7 +1222,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
   ): Promise<boolean> {
     if (submitted || !this.asksClientApproval(session)) return false;
     try {
-      return !remember || !(await this.getLocalAuth().clientApprovalStore.get(user, session.clientId));
+      const approvals = this.getLocalAuth().clientApprovalStore;
+      return !remember || !(await approvals.get(user, session.clientId, consentDestinationOf(session.redirectUri)));
     } catch (err) {
       this.logger.warn('Client approval: the approval store failed', err);
       return true;
@@ -1193,6 +1243,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       await this.getLocalAuth().clientApprovalStore.set({
         ...consentRecordUser(user),
         clientId: session.clientId,
+        destination: consentDestinationOf(session.redirectUri),
         selectedToolIds: [],
         seenToolIds: [],
         updatedAt: Date.now(),
@@ -1316,6 +1367,21 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     }
     await this.discardSignIn(session);
     return true;
+  }
+
+  /**
+   * Start the user's session vault with the credentials `authenticate()` returned. An "authorize this app" link goes on
+   * with the session, so one that returned none leaves the vault as it is. False when the vault cannot be changed.
+   */
+  private async startVaultSession(session: FederatedAuthSession, owner: UserStoreOwner): Promise<boolean> {
+    if (session.incrementalSubject && !session.credentials?.length) return true;
+    try {
+      await this.getLocalAuth().credentialVault?.startSession(owner, session.credentials);
+      return true;
+    } catch (err) {
+      this.logger.error(`Failed to start the session vault: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
   }
 
   /** Drop the pending authorization and provider tokens of a claimed sign-in that issues no code. */

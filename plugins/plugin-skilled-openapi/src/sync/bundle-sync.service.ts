@@ -1,11 +1,11 @@
 // file: plugins/plugin-skilled-openapi/src/sync/bundle-sync.service.ts
 
 import {
-  bundleDigest,
   bundleSkillToActions,
   compareBundleVersions,
   diffBundles,
   formatDiffSummary,
+  isSameBundle,
   resolveSkillLoadOrder,
   SkillDependencyCycleError,
   SkillDependencyMissingError,
@@ -32,7 +32,7 @@ import {
   type SkillContent,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
-import { escapeControlCharacters } from '@frontmcp/utils';
+import { escapeControlCharacters, startSharedWork } from '@frontmcp/utils';
 
 import { uncheckedKeywordsOf } from '../executor/schema-cache';
 import { type HiddenOpEntry, type HiddenOpRegistry } from '../registry/hidden-op.registry';
@@ -161,16 +161,19 @@ export class BundleSyncService {
    * ready for the first apply.
    */
   async ensureReady(): Promise<void> {
-    if (!this.source) return;
+    const source = this.source;
+    if (!source) return;
     const startsSource = this.readyPromise === undefined;
-    this.readyPromise ??= this.bootstrap(this.source);
+    this.readyPromise ??= startSharedWork(() => this.bootstrap(source));
     await this.readyPromise;
     if (startsSource) return;
     const unapplied = this.unappliedBundle;
     if (!unapplied || this.bundleStore.current()) return;
-    this.retryingApply ??= this.enqueueSourceApply(unapplied.bundle, unapplied.origin).finally(() => {
-      this.retryingApply = undefined;
-    });
+    this.retryingApply ??= startSharedWork(() => this.enqueueSourceApply(unapplied.bundle, unapplied.origin)).finally(
+      () => {
+        this.retryingApply = undefined;
+      },
+    );
     await this.retryingApply;
   }
 
@@ -207,7 +210,7 @@ export class BundleSyncService {
     if (this.readyPromise === undefined) return this.start();
     await this.ensureReady();
     try {
-      await this.source?.refresh?.();
+      await startSharedWork(async () => this.source?.refresh?.());
     } catch (e) {
       this.recordPullFailure(describeLoadError(e), false, tokenFailureOf(e));
     }
@@ -239,7 +242,7 @@ export class BundleSyncService {
   /** Apply a pushed bundle once the first bundle and those queued before it are applied. */
   async applyPushed(bundle: ResolvedBundle): Promise<BundleApplyResult> {
     await this.ensureReady();
-    return this.enqueueApply(bundle);
+    return startSharedWork(() => this.enqueueApply(bundle));
   }
 
   /** The bundle being served, or why there is none: a failed load counts only while no bundle is loaded. */
@@ -264,6 +267,8 @@ export class BundleSyncService {
    *   2. There is no background event loop, so a deferred/fire-and-forget apply
    *      (the old `setImmediate(source.start())`) can never complete after the
    *      response is sent — the awaiting tool drives it to completion inline.
+   * {@link startSharedWork} keeps that request for the platform; only FrontMCP's own context is left, so the source,
+   * its timers and what it applies belong to no caller.
    * A failed first sync is logged and recorded instead of hanging or 500-ing
    * every call: {@link ensureLoaded} then answers why there are no skills.
    */
@@ -524,7 +529,7 @@ export class BundleSyncService {
     const diff = diffBundles(previous, bundle);
 
     // The bundle served pulled again: its skills and tools stay registered, so clients get no list_changed for it.
-    if (previous && bundleDigest(previous) === bundleDigest(bundle)) {
+    if (previous && isSameBundle(previous, bundle)) {
       this.bundleStore.swap(bundle);
       return { applied: true, bundleId: bundle.bundleId, bundleVersion: bundle.version, diff };
     }

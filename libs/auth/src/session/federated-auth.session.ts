@@ -16,6 +16,7 @@ import { randomUUID } from '@frontmcp/utils';
 
 import { AuthFlowError } from '../errors/auth-internal.errors';
 import { type GrantTimes } from './grant-times';
+import { type PendingLoginState } from './pending-login';
 
 /**
  * PKCE data for upstream provider OAuth flow
@@ -119,6 +120,12 @@ export interface FederatedAuthSession {
     emailVerified?: boolean;
   };
 
+  /** The claims `authenticate()` returned for the user, which the minted token carries. */
+  customClaims?: Record<string, unknown>;
+
+  /** The credentials `authenticate()` returned, stored in the vault when the code is minted. */
+  credentials?: PendingLoginState['credentials'];
+
   /** PKCE challenge for final FrontMCP token exchange */
   frontmcpPkce: {
     challenge: string;
@@ -204,6 +211,8 @@ export interface FederatedAuthSessionRecord {
     subjectOrigin?: 'issuer' | 'server';
     emailVerified?: boolean;
   };
+  customClaims?: Record<string, unknown>;
+  credentials?: PendingLoginState['credentials'];
   frontmcpPkce: {
     challenge: string;
     method: 'S256';
@@ -273,6 +282,10 @@ export interface FederatedAuthSessionCreateParams {
   state?: string;
   resource?: string;
   userInfo: FederatedAuthSession['userInfo'];
+  /** The claims `authenticate()` returned (see `FederatedAuthSession.customClaims`). */
+  customClaims?: FederatedAuthSession['customClaims'];
+  /** The credentials `authenticate()` returned (see `FederatedAuthSession.credentials`). */
+  credentials?: FederatedAuthSession['credentials'];
   frontmcpPkce: { challenge: string; method: 'S256' };
   providerIds: string[];
   /** SHA-256 of the sign-in binding cookie, from the pending authorization. */
@@ -379,6 +392,8 @@ export class InMemoryFederatedAuthSessionStore implements FederatedAuthSessionSt
       state: params.state,
       resource: params.resource,
       userInfo: params.userInfo,
+      ...(params.customClaims && { customClaims: params.customClaims }),
+      ...(params.credentials && { credentials: params.credentials }),
       frontmcpPkce: params.frontmcpPkce,
       providerQueue: [...params.providerIds],
       completedProviders: new Map(),
@@ -432,6 +447,8 @@ export function createFederatedAuthSession(
     state: params.state,
     resource: params.resource,
     userInfo: params.userInfo,
+    ...(params.customClaims && { customClaims: params.customClaims }),
+    ...(params.credentials && { credentials: params.credentials }),
     frontmcpPkce: params.frontmcpPkce,
     providerQueue: [...params.providerIds],
     completedProviders: new Map(),

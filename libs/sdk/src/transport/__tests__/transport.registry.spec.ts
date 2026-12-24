@@ -893,6 +893,24 @@ describe('TransportService', () => {
 
       await expect(service.deleteStoredSession('failing-session')).rejects.toThrow('Redis down');
     });
+
+    it('rejects while the configured store was not reached yet, and deletes once it is', async () => {
+      jest.useFakeTimers();
+      try {
+        mockRedisSessionStore.ping.mockResolvedValueOnce(false);
+        service = createServiceWithEnabledFlag(mockScope, { enabled: true, redis: { host: 'localhost' } });
+        await service.ready;
+
+        await expect(service.deleteStoredSession('kept-session')).rejects.toThrow(SessionEndUnconfirmedError);
+        expect(mockRedisSessionStore.delete).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(1000);
+        await service.deleteStoredSession('kept-session');
+        expect(mockRedisSessionStore.delete).toHaveBeenCalledWith('kept-session');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   // ============================================
@@ -1037,7 +1055,9 @@ describe('TransportService', () => {
     };
     const flush = () => new Promise((resolve) => setImmediate(resolve));
     const published = () => pubsub.publish.mock.calls.map(([, message]) => JSON.parse(message as string));
-    const signed = (message: object) => signChannelMessage(deriveChannelKey('session-end'), message);
+    const signingKey = deriveChannelKey('session-end');
+    const signed = (message: object) =>
+      signChannelMessage(signingKey, `session-end:${channelKeyId(signingKey)}`, message);
 
     beforeEach(async () => {
       Object.assign(mockRedisSessionStore, pubsub);
@@ -2121,7 +2141,14 @@ describe('TransportService - Redis HA behaviour (#646)', () => {
       expect(service.getSessionKeyPrefix()).toBe('myapp:session:');
     });
 
-    it('defaults to the transport namespace', async () => {
+    it('names the server when its redis sets no keyPrefix', async () => {
+      const scope = { ...mockScope, metadata: { info: { name: 'billing', version: '1.0.0' } } };
+      service = new TransportService(scope as never, { redis: { host: 'localhost', keyPrefix: 'mcp:' } } as never);
+      await service.ready;
+      expect(service.getSessionKeyPrefix()).toBe('mcp:1194b2bc90eb7961:session:');
+    });
+
+    it('defaults to the transport namespace without a store', async () => {
       service = new TransportService(mockScope as never);
       await service.ready;
       expect(service.getSessionKeyPrefix()).toBe('mcp:transport:session:');

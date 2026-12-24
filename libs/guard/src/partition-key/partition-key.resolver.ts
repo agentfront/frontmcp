@@ -22,6 +22,9 @@ const UNRESOLVED_TENANT_PARTITION = 'no-tenant';
 /** Bucket for callers without a workload grant entry under `partitionBy: 'grantEntry'`. */
 const UNRESOLVED_GRANT_ENTRY_PARTITION = 'no-grant-entry';
 
+/** Bucket for callers without a user and a session under `partitionBy: 'userId'`, and the session id they have here. */
+const ANONYMOUS_PARTITION = 'anonymous';
+
 /** What the user partition of a caller with a tenant starts with. */
 const TENANT_USER_MARK = '~';
 
@@ -36,7 +39,7 @@ export function resolvePartitionKey(
     return 'global';
   }
 
-  const ctx: PartitionKeyContext = context ?? { sessionId: 'anonymous' };
+  const ctx: PartitionKeyContext = context ?? { sessionId: ANONYMOUS_PARTITION };
 
   if (typeof partitionBy === 'function') {
     return partitionBy(ctx);
@@ -54,20 +57,21 @@ export function resolvePartitionKey(
       // caps nothing. It only applies where no peer address exists at all — the web-fetch
       // adapter supplies one on Cloudflare Workers, Deno and Bun, and behind a proxy
       // FRONTMCP_TRUST_PROXY makes the forwarded client IP available.
-      return ctx.clientIp ?? (ctx.userId ? `user:${ctx.userId}` : UNRESOLVED_IP_PARTITION);
+      return ctx.clientIp ?? (ctx.userId ? userPartition(ctx) : UNRESOLVED_IP_PARTITION);
     case 'session':
       return ctx.sessionId;
     case 'userId':
-      if (ctx.userId === undefined) return ctx.sessionId;
+      // Never the id of the session: a caller without a user opens as many as it likes
+      if (ctx.userId === undefined) {
+        const byIp = ctx.sessionId !== ANONYMOUS_PARTITION && ctx.clientIp !== undefined;
+        return byIp ? `~ip:${ctx.clientIp}` : ANONYMOUS_PARTITION;
+      }
       // A user id is its partition as before; one in a tenant is marked (a user id of that form shares its bucket)
       if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}${JSON.stringify([ctx.tenant, ctx.userId])}`;
       return ctx.userId;
     case 'caller':
       // A signed-in user keeps one budget whatever address it calls from, and callers behind one NAT keep theirs
-      if (ctx.userId === undefined) return ctx.clientIp ?? UNRESOLVED_IP_PARTITION;
-      // A user in a tenant is marked, so no user id without one, whatever its form, shares its bucket
-      if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}user:${JSON.stringify([ctx.tenant, ctx.userId])}`;
-      return `user:${ctx.userId}`;
+      return ctx.userId === undefined ? (ctx.clientIp ?? UNRESOLVED_IP_PARTITION) : userPartition(ctx);
     case 'tenant':
       return ctx.tenant === undefined ? UNRESOLVED_TENANT_PARTITION : `tenant:${ctx.tenant}`;
     case 'grantEntry':
@@ -75,6 +79,11 @@ export function resolvePartitionKey(
     default:
       return 'global';
   }
+}
+
+/** The bucket of a signed-in user. One in a tenant is marked, so no user id without one, whatever its form, shares it. */
+function userPartition({ tenant, userId }: PartitionKeyContext): string {
+  return tenant === undefined ? `user:${userId}` : `${TENANT_USER_MARK}user:${JSON.stringify([tenant, userId])}`;
 }
 
 /**

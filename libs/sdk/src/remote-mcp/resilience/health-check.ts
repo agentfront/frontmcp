@@ -2,6 +2,7 @@
  * @file health-check.ts
  * @description Health check mechanism for proactive monitoring of remote MCP connections
  */
+import { startSharedWork } from '@frontmcp/utils';
 
 export type HealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown';
 
@@ -51,7 +52,7 @@ export class HealthChecker {
   private consecutiveFailures = 0;
   private consecutiveSuccesses = 0;
   private intervalTimer?: ReturnType<typeof setInterval>;
-  private isChecking = false;
+  private running?: Promise<HealthCheckResult>;
 
   constructor(appId: string, checkFn: () => Promise<void>, options: HealthCheckOptions = {}) {
     this.appId = appId;
@@ -85,22 +86,17 @@ export class HealthChecker {
   }
 
   /**
-   * Perform a single health check
+   * Perform a single health check, or join the one that is running. It runs outside the request whose call asks for it:
+   * every caller shares its result.
    */
-  async check(): Promise<HealthCheckResult> {
-    // Prevent overlapping checks
-    if (this.isChecking) {
-      return (
-        this.lastResult || {
-          status: this.status,
-          lastChecked: new Date(),
-          consecutiveFailures: this.consecutiveFailures,
-          consecutiveSuccesses: this.consecutiveSuccesses,
-        }
-      );
-    }
+  check(): Promise<HealthCheckResult> {
+    this.running ??= startSharedWork(() => this.runCheck()).finally(() => {
+      this.running = undefined;
+    });
+    return this.running;
+  }
 
-    this.isChecking = true;
+  private async runCheck(): Promise<HealthCheckResult> {
     const startTime = Date.now();
 
     try {
@@ -159,8 +155,6 @@ export class HealthChecker {
       }
 
       return this.lastResult;
-    } finally {
-      this.isChecking = false;
     }
   }
 

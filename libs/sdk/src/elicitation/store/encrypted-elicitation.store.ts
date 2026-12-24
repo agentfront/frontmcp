@@ -255,8 +255,8 @@ export class EncryptedElicitationStore implements ElicitationStore {
   /**
    * Delete a pending elicitation fallback by elicit ID.
    */
-  async deletePendingFallback(elicitId: string): Promise<void> {
-    await this.store.deletePendingFallback(elicitId);
+  async deletePendingFallback(elicitId: string): Promise<boolean> {
+    return this.store.deletePendingFallback(elicitId);
   }
 
   // ============================================

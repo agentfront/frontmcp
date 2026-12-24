@@ -109,7 +109,8 @@ describe('a managed edge Worker on workerd', () => {
     const form = await new Response(byMultipart.body, { headers }).formData();
     expect([...form.entries()]).toEqual([
       ['note', 'Pens & ink'],
-      ['invoices', '["inv_1","inv_2"]'],
+      ['invoices', 'inv_1'],
+      ['invoices', 'inv_2'],
     ]);
   });
 

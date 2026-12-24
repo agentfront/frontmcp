@@ -47,6 +47,14 @@ A request is served as `2026-07-28` when ANY of these is true:
 Everything else — including every `initialize` and every request carrying
 `Mcp-Session-Id` — takes the session pipeline unchanged.
 
+## How a client cancels a request over HTTP
+
+- On `2026-07-28`, by closing the request before its answer: `this.signal` of its tool or resource aborts, on Node
+  and on web runtimes, for a JSON answer and a stream. A request closed after its answer cancels nothing. Work that must
+  finish anyway doesn't use `this.signal`, or runs as a task.
+- In a session (`2024-11-05` … `2025-11-25`), with `notifications/cancelled`. A connection a session loses cancels
+  nothing: the call goes on, and the client can resume the stream.
+
 ## Over stdio
 
 `FrontMcpInstance.runStdio()` and a `--stdio` / `FRONTMCP_STDIO=1` server serve
@@ -147,6 +155,9 @@ FrontMCP 2.0 runs on the MCP SDK v2, which answers a missing resource with `-326
 
 `server/discover` returns the capabilities and `instructions` `initialize` would: `experimental['claude/channel']` when the server has channels, and the server's `instructions` with the channel hint and the skills line or catalog (`skillsConfig.injectInstructions`) for that caller. Up to 1.9.2 it sent neither the channel capability nor the hint and catalog.
 
+A caller holds up to 500 `subscriptions/listen` streams open on one server: a signed-in user, or without one, a client
+IP. One more is answered with `429` and `QUOTA_EXCEEDED`; close one, then retry.
+
 ## Mirrored request headers
 
 Streamable HTTP only; stdio carries everything in the body. The server validates that headers agree with the body and rejects a mismatch
@@ -161,7 +172,7 @@ const inputSchema = {
 
 A conforming client then sends `Mcp-Param-Region: us-west1` alongside
 `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name`. Non-ASCII values travel as
-`=?base64?…?=`.
+`=?base64?…?=`. A number travels in decimal, as JSON writes it (`42`, `42.0`, `4.2e1`).
 
 ## Multi Round-Trip Requests (MRTR)
 
@@ -228,7 +239,9 @@ client could get them after the call's result.
 
 A tool with `execution: { taskSupport: 'optional' }` then returns
 `{ "resultType": "task", "task": { "taskId", "status", "ttlMs", "pollIntervalMs" } }`.
-Poll `tasks/get`; answer `input_required` with `tasks/update`; `tasks/cancel`
+Poll `tasks/get`; answer `input_required` with `tasks/update`, which takes the
+answers to what the task asks now. An update sent once more, for one whose
+answer was lost, is acknowledged and changes nothing. `tasks/cancel`
 still works, through the same hookable `tasks:cancel` flow a 2025-11-25 cancel
 runs: it aborts an in-process task and sends a CLI-runner worker `SIGTERM`. A
 worker records the host it runs on, and only that host signals it or checks
@@ -239,6 +252,9 @@ extension is answered `-32021` with HTTP 400 and
 `data.requiredCapabilities: { extensions: { "io.modelcontextprotocol/tasks": {} } }`,
 as the spec requires for a missing client capability (up to 1.15 it was `-32602`).
 A `MissingClientCapabilityError` inside a task is stored as `-32021` too.
+
+The server decides alone what runs as a task: a `task` parameter, which 2025-11-25 clients send, asks for nothing here
+(BC2-281).
 
 A task's outcome is exactly what the same call returns inline. A tool that throws
 or calls `this.fail()` ends its task with the inline `isError` result: the public

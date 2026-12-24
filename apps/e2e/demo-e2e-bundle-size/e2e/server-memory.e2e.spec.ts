@@ -35,7 +35,10 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // here a step before), and macOS measures 23.9 MB here
 // Then +100 KB: the sign-in options, callers named with their issuer, and the npm updates with the MCP SDK 2.6.0 (Linux CI
 // measures 24.82 MB)
-const LIVE_HEAP_MAX_BYTES = 24_900_000;
+// Then +30 KB: whom a session counts for, and the hosts an embedded listener answers under
+// Then +250 KB: V8's table of the SDK bundle's top-level names doubled (+131 KB), and one rule for the apps a token names
+// Then +59 KB: each caller's work in a request of its own, and shared work outside every request
+const LIVE_HEAP_MAX_BYTES = 25_239_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -70,7 +73,12 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +8 KB: the start and end of a sign-in, and the confirmation code of a connect page
 // Then +40 KB: a caller named with the issuer of its sign-in, and the confirmation code of a refusal a tool threw
 // Then +42 KB: the MCP SDK 2.6.0: its new code (+32 KB), and stand-ins for the lists whose issues it caps (+10 KB)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_290_000;
+// Then +10 KB: which `initialize` opens a hosted session, and the ids it issues
+// Then +60 KB of headroom: Linux CI measures up to 17 KB above the budget that macOS measured
+// Then +200 KB: V8's table of the SDK bundle's top-level names doubled (+131 KB), and one rule for the apps a token names
+// Then +36 KB: each caller's work in a request of its own, and shared work outside every request
+// Then +54 KB: the key prefix from the server's name, with headroom: Linux CI measured 13 KB above the budget before
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_650_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
@@ -300,6 +308,8 @@ describe("require('@frontmcp/sdk')", () => {
   it('keeps its live heap within its budget', () => {
     const script = [
       `require(${JSON.stringify(resolve(workspaceRoot, 'libs/sdk/dist/index.js'))});`,
+      // One GC leaves up to 400 KB that the next one frees
+      'globalThis.gc();',
       'globalThis.gc();',
       'process.stdout.write(String(process.memoryUsage().heapUsed));',
     ].join('');

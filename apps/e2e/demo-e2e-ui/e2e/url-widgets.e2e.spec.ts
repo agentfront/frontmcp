@@ -22,7 +22,7 @@ test.describe('URL-served widgets E2E', () => {
 
       expect(response.status).toBe(200);
       expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
-      expect(response.headers.get('content-security-policy')).toBe('frame-ancestors *');
+      expect(response.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts .*; frame-ancestors \*$/);
       expect(response.headers.get('x-frame-options')).toBeNull();
       const page = await response.text();
       expect(page).toContain('forecast-widget');

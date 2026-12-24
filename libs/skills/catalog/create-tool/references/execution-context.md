@@ -27,6 +27,11 @@ description: What ToolContext provides at runtime — this.get, this.fetch, this
 | `this.elicit(message, schema)`                                   | Request interactive input from the user mid-execution. See [`elicitation.md`](./elicitation.md)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `this.isPlatform(os)` / `this.isRuntime(rt)` / `this.isEnv(env)` | Imperative platform checks (declarative form is `availableWhen` — see [`availability.md`](./availability.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
+`this.callTool()` runs the called tool in the request of the tool that calls it, with that request's caller, token,
+session and headers, also from code that runs late: a timer, or a listener that another request sets off. They stay as
+they were in that request, also after the token expired or the session ended, so stop a timer or a listener that is no
+longer wanted.
+
 ## Properties
 
 | Property        | Type                  | Description                                                                                                                                                                |
@@ -107,6 +112,8 @@ this.fetch(url, {
 
 ### Egress: where `this.fetch` may connect (since 2.0)
 
+`this.fetch` requests `http:` and `https:` URLs; a URL of another scheme (`data:`, `blob:`) is refused with `EgressDeniedError`. Decode a `data:` URL in the tool, or read it with the runtime's own `fetch`.
+
 `this.fetch` refuses, with `EgressDeniedError` (`EGRESS_DENIED`), a loopback, private (RFC 1918, IPv6 unique local), carrier-grade NAT, link-local or cloud metadata destination, and the names `localhost`, `*.localhost` and the metadata service names. A host name is checked after DNS, every address of the answer, and on Node.js the connection goes to the addresses that were checked; each redirect hop is checked the same way. Set the rules in `@FrontMcp({ fetch: { egress } })`:
 
 ```typescript
@@ -120,7 +127,7 @@ this.fetch(url, {
 })
 ```
 
-`allowPrivate: true` opens loopback, private and carrier-grade NAT addresses; link-local and metadata addresses stay refused unless an `allow` entry names them. Behind a proxy dispatcher (`setGlobalDispatcher`, `NODE_USE_ENV_PROXY`) each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes only the host rules and IP literals are checked (there is no DNS step), and in a browser only the first URL. For a hard guarantee set `strict: true`: a request whose connection cannot be pinned (a proxy dispatcher, a request's own `dispatcher`, an edge runtime or a browser) is then refused with `EGRESS_DENIED` before anything is sent, unless an `allow` entry names its host or it is an IP literal. A test that calls a local mock server through `this.fetch` needs `allowPrivate` or an `allow` entry.
+An entry is a host name, `*.` and a host name, an IP address or a CIDR range; startup refuses any other, such as a URL, a host with a port, a netmask or `10.20.*`. An IPv4 `deny` entry also names the IPv6 addresses that carry the address (NAT64 under `64:ff9b::/96`, 6to4); where your network has a NAT64 prefix of its own, list the range under it as well, such as `2001:db8:64::198.51.100.0/120`. `allowPrivate: true` opens loopback, private and carrier-grade NAT addresses; link-local and metadata addresses stay refused unless an `allow` entry names them. Behind a proxy dispatcher (`setGlobalDispatcher`, `NODE_USE_ENV_PROXY`) each hop is checked before it is sent and the connection resolves the name again. On Cloudflare Workers and other edge runtimes only the host rules and IP literals are checked (there is no DNS step), and in a browser only the first URL. For a hard guarantee set `strict: true`: a request whose connection cannot be pinned (a proxy dispatcher, a request's own `dispatcher`, an edge runtime or a browser) is then refused with `EGRESS_DENIED` before anything is sent, unless an `allow` entry names its host or it is an IP literal. A test that calls a local mock server through `this.fetch` needs `allowPrivate` or an `allow` entry.
 
 The configured `requestTimeout` (30s by default) applies when you pass no `signal` in the options, and so does the `Request`'s own signal; a `signal` passed in the options replaces both. `this.fetch()` is also aborted with `this.signal`, so a cancelled or timed-out call stops its requests.
 

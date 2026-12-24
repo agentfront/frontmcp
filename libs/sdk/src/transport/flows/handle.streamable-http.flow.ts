@@ -33,9 +33,13 @@ import {
   type ExtAppsJsonRpcRequest,
 } from '../../ext-apps';
 import { applyMachineIdHeader, applyNodeAffinity } from '../../ha/ha-headers';
+import { type Scope } from '../../scope';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
+import { toolCallRefusal } from '../../tool/tool-call-gate';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal, requestIdOf } from '../mcp-refusal';
+import { sessionHolderOf } from '../persistent-session-owner';
+import { type Transporter } from '../transport.types';
 
 export const plan = {
   pre: ['applyNodeHeaders', 'parseInput', 'router'],
@@ -227,7 +231,7 @@ export function buildReinitFailedResponse(sessionId: string, requestId: RequestI
   );
 }
 
-export interface StreamableHttpTransport {
+export interface StreamableHttpTransport extends Pick<Transporter, 'runWidgetCall'> {
   handleRequest(request: unknown, response: unknown): Promise<void>;
 }
 
@@ -244,6 +248,7 @@ export interface StreamableHttpTransportLookupService {
     sessionId: string,
     storedSession: StoredSession,
     response: ServerResponse,
+    holder?: string,
   ): Promise<StreamableHttpTransport | undefined>;
   wasSessionCreatedAsync(type: 'streamable-http', token: string, sessionId: string): Promise<boolean>;
 }
@@ -258,8 +263,9 @@ export async function lookupStreamableHttpTransport(params: {
   token: string;
   sessionId: string;
   response: ServerResponse;
+  holder?: string;
 }): Promise<StreamableHttpTransportLookupResult> {
-  const { transportService, token, sessionId, response } = params;
+  const { transportService, token, sessionId, response, holder } = params;
 
   const inMemoryTransport = await transportService.getTransporter('streamable-http', token, sessionId);
   if (inMemoryTransport) {
@@ -276,6 +282,7 @@ export async function lookupStreamableHttpTransport(params: {
         sessionId,
         storedSession,
         response,
+        holder,
       );
 
       if (recreatedTransport) {
@@ -333,6 +340,10 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
   @Stage('applyNodeHeaders')
   async applyNodeHeaders() {
     applyMachineIdHeader(this.rawInput.response);
+  }
+
+  private get sessionHolder(): string {
+    return sessionHolderOf(this.rawInput.request[ServerRequestTokens.auth] as Authorization | undefined);
   }
 
   @Stage('parseInput')
@@ -465,7 +476,13 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       syncStreamableHttpAuthorizationSession(authorization, session);
 
       const heldBefore = transportService.hasLocalTransporter('streamable-http', token, session.id);
-      const transport = await transportService.createTransporter('streamable-http', token, session.id, response);
+      const transport = await transportService.createTransporter(
+        'streamable-http',
+        token,
+        session.id,
+        response,
+        this.sessionHolder,
+      );
 
       // An `initialize` request for an already-initialized transport is treated as
       // an idempotent re-initialization rather than dead-ended with the MCP SDK's
@@ -573,6 +590,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -626,6 +644,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       token,
       sessionId: session.id,
       response,
+      holder: this.sessionHolder,
     });
 
     if (transportLookup.kind !== 'transport') {
@@ -715,6 +734,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -797,6 +817,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -856,9 +877,8 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
           // so its call is on that client's surface, as the client's own `tools/call` is.
           // The widget that makes the call is already on screen and wants the data only, so the
           // flow's applyUI stage does not render the tool's page into this result (#681).
-          const result = await this.scope.runFlow('tools:call-tool', {
-            request: { method: 'tools/call', params: { name, arguments: args } },
-            ctx: {
+          const run = async (signal?: AbortSignal) => {
+            const ctx = {
               // The caller the widget's session belongs to, as the transport adapter builds it for `tools/call`
               authInfo: sessionAuthInfoFromAuthorization(
                 authorization,
@@ -867,8 +887,18 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
               ),
               surface: mcpRequestSurface(this.scope),
               _skipUI: true,
-            },
-          });
+              ...(signal ? { signal } : {}),
+            };
+            // A tool the client cannot call is answered as an unknown one, as its own `tools/call` is
+            const refusal = await toolCallRefusal(this.scope as Scope, { name, args, ctx });
+            if (refusal) throw refusal;
+            return this.scope.runFlow('tools:call-tool', {
+              request: { method: 'tools/call', params: { name, arguments: args } },
+              ctx,
+            });
+          };
+          const { id } = message as ExtAppsJsonRpcRequest;
+          const result = await (transport?.runWidgetCall?.(id, run) ?? run());
           // Parse and return the tool result
           const parsed = CallToolResultSchema.safeParse(result);
           if (parsed.success) {

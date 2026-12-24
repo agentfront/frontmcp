@@ -2,7 +2,6 @@ import { inspect } from 'node:util';
 
 import type { Credential } from '../../session';
 import {
-  credentialSecretForms,
   credentialSecretsOf,
   MIN_REDACTED_SECRET_LENGTH,
   redactCredentialText,
@@ -22,16 +21,6 @@ const oauth: Credential = {
   tokenType: 'Bearer',
   scopes: ['repo'],
 };
-
-describe('credentialSecretForms', () => {
-  it('gives each secret value, and the JSON-escaped form a text answer carries where it differs', () => {
-    const pem = '-----BEGIN KEY-----\nplaceholder-key-body\n-----END KEY-----';
-    const forms = credentialSecretForms({ type: 'api_key', key: pem, headerName: 'X-Key' } as Credential);
-
-    expect(forms).toEqual([pem, JSON.stringify(pem).slice(1, -1)]);
-    expect(credentialSecretForms(oauth).sort()).toEqual([ACCESS, REFRESH].sort());
-  });
-});
 
 describe('credentialSecretsOf', () => {
   it("lists an OAuth credential's tokens, not its other members", () => {
@@ -114,6 +103,20 @@ describe('redactCredentialText', () => {
   it('replaces the secret values of the credentials given', () => {
     expect(redactCredentialText(`upstream refused ${REFRESH} (was ${ACCESS})`, [oauth])).toBe(
       'upstream refused [REDACTED] (was [REDACTED])',
+    );
+  });
+
+  it('replaces them where a link or JSON writes them with escapes', () => {
+    const key: Credential = { type: 'api_key', key: 'placeholder/1+"a"', headerName: 'X-Key' };
+
+    expect(redactCredentialText('GET /?k=placeholder%2F1%2B%22a%22 {"key":"placeholder/1+\\"a\\""}', [key])).toBe(
+      'GET /?k=[REDACTED] {"key":"[REDACTED]"}',
+    );
+  });
+
+  it('replaces the password of a URL without a user name', () => {
+    expect(redactCredentialText('connect redis://:p4ssw0rd-placeholder@cache.internal:6379 failed')).toBe(
+      'connect redis://:[REDACTED]@cache.internal:6379 failed',
     );
   });
 

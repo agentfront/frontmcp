@@ -370,6 +370,17 @@ describe('budget counts', () => {
     expect(await decisionOf(ada, { toolName: 'codecall.keep', args: {} })).toEqual({ decision: 'allow' });
   });
 
+  it('begins no count while a memory store holds as many entries as it may, and drops none of them', async () => {
+    const store = new CodeCallBudgetStore(storage, [CALLS_PER_MINUTE], clock, 1);
+    const ada = meterFor(store, 'subject:ada');
+    await useCalls(ada, 0);
+
+    expect(await decisionOf(ada)).toEqual({ decision: 'allow' });
+    const another = meterFor(store, 'subject:bob').startCall(ARCHIVE).dispatch.beforeExecute();
+    await expect(another).rejects.toThrow('The budgets could not be checked');
+    expect(await storage.keys('*')).toHaveLength(1);
+  });
+
   it('treats a stored count that is not a number as reached', async () => {
     const store = new CodeCallBudgetStore(storage, [CALLS_PER_MINUTE], clock);
     const ada = meterFor(store, 'subject:ada');
@@ -388,6 +399,28 @@ describe('budget counts', () => {
       decision: 'denied',
       findings: [{ rule: BUDGET_UNAVAILABLE_RULE }],
     });
+  });
+
+  it('asks whether a call would run only when a budget would stop it', async () => {
+    const store = new CodeCallBudgetStore(storage, [{ ...CALLS_PER_HOUR, limit: 1 }], clock);
+    const runsFor = jest.fn(async () => false);
+    const approval = {
+      approvals: approvalsWith({}, Date.now()),
+      grantedByPerson: new Set<string>(),
+      canApprove: true,
+      runsFor,
+    };
+    const ada = new BudgetMeter(store, 'subject:ada', approval);
+
+    expect((await ada.check(ARCHIVE)).decision.decision).toBe('allow');
+    expect(runsFor).not.toHaveBeenCalled();
+    await ada.startCall(ARCHIVE).dispatch.beforeExecute();
+
+    // Its own refusal answers it, also when the budgets cannot be read
+    expect((await ada.check(ARCHIVE)).decision.decision).toBe('allow');
+    jest.spyOn(store, 'exceededOf').mockRejectedValueOnce(new Error('connection refused'));
+    expect((await ada.check(ARCHIVE)).decision.decision).toBe('allow');
+    expect(runsFor).toHaveBeenCalledTimes(2);
   });
 
   it('stops a call when the run lost a count while the call was being admitted, giving back what it took', async () => {
@@ -697,6 +730,17 @@ describe('budget approvals', () => {
     expect(await storage.ttl(marker)).toBeGreaterThanOrEqual(2999);
   });
 
+  it('spends no grant while a memory store holds as many entries as it may, and drops none of them', async () => {
+    const full = new CodeCallBudgetStore(await sharedStorage(), [RECORDS_PER_HOUR], Date.now, 1);
+    const countsUntil = Date.now() + MAX_AGE_MS;
+    expect(await full.claim('grant-1', countsUntil)).toBeDefined();
+
+    await expect(full.claim('grant-2', countsUntil)).rejects.toThrow('storage.memory.maxEntries');
+
+    expect(await full.isSpent('grant-1')).toBe(true);
+    expect(await full.isSpent('grant-2')).toBe(false);
+  });
+
   it('refuses a claim when the grant stops counting while its marker is being written', async () => {
     let now = grantedAt;
     const countsUntil = grantedAt + 500;
@@ -753,7 +797,8 @@ describe('a call stopped as it starts, with the run journal', () => {
     journal = new RunJournal();
   });
 
-  const effectsSoFar = () => effectsSoFarOf({ journal } as unknown as RunReviewCaller, () => false);
+  const judge = () => ({ allowed: false, reason: 'not a tool of a scope' });
+  const effectsSoFar = () => effectsSoFarOf({ journal, judge } as unknown as RunReviewCaller);
   const meterWithJournal = () =>
     new BudgetMeter(store, 'subject:ada', {
       approvals: approvalsWith({}, Date.now()),

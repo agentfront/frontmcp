@@ -190,8 +190,12 @@ transport: {
   stream, or runs a long tool call, is never idle.
 - A public-mode session is released when its `auth.sessionTtl` ends, as its id stops resuming it then.
 - An `initialize` the server refuses (invalid params) keeps no session.
-- A new session past `maxSessions` releases the session unused the longest; when every session has a request
-  or stream open, the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`).
+- A new session past `maxSessions` releases one of the caller who holds the most sessions, or of the caller who opens
+  it when they hold as many: the one unused the longest. A signed-in user is one caller (per tenant, with
+  `auth.tenant`), with every token and client of theirs; everyone else is one caller together. When all of those
+  sessions have a request or stream open, one of them is released if that caller holds at least two more, otherwise an
+  unused one of the caller who opens the new session, and with neither the `initialize` is answered `503`
+  (`SESSION_LIMIT_REACHED`). Before 2.0 it was the session unused the longest of all callers.
 - The limit is per server (scope) and per process; sessions are looked over at least once a minute and when a
   session opens. **Since 1.14**; up to 1.13 a session stayed until the client sent `DELETE` or closed its SSE
   stream. `{ idleTimeoutMs: false, maxSessions: false }` turns idle and capacity release off; a public-mode
@@ -213,20 +217,22 @@ Every refusal on the MCP endpoint (`<entryPath>`, `/sse`, `/message`) is a JSON-
 is masked in production and logged once with its `errorId`. `data.code` is the field to read. OAuth endpoints keep
 RFC 6749 `{ error, error_description }`, and health and custom `http.routes` keep their own formats.
 
-| Refusal                                                      | HTTP                         | `error.code` | `data.code`                            |
-| ------------------------------------------------------------ | ---------------------------- | ------------ | -------------------------------------- |
-| No token, or a token the server does not accept              | 401 + `WWW-Authenticate`     | `-32001`     | `UNAUTHORIZED`                         |
-| A token without the scopes the server requires               | 403 + `WWW-Authenticate`     | `-32003`     | `INSUFFICIENT_SCOPE`                   |
-| `throttle.ipFilter` rejects the caller                       | 403                          | `-32003`     | `IP_REJECTED`                          |
-| A `POST` whose `Content-Type` is not `application/json`      | 415                          | `-32600`     | `UNSUPPORTED_MEDIA_TYPE`               |
-| `throttle.global` exceeded                                   | 429 + `Retry-After`          | `-32603`     | `RATE_LIMIT_EXCEEDED` (`retryAfterMs`) |
-| No session id on a request other than `initialize`           | 400 (`missingSessionStatus`) | `-32600`     | `SESSION_NOT_INITIALIZED`              |
-| A session the server does not hold (`POST`, `GET`, `DELETE`) | 404                          | `-32600`     | `SESSION_NOT_FOUND`                    |
-| `GET` / `DELETE` under protocol 2026-07-28                   | 405 + `Allow: POST`          | `-32600`     | `METHOD_NOT_ALLOWED`                   |
-| Session owner unreachable (distributed)                      | 503 + `Retry-After`          | `-32603`     | `SESSION_OWNER_UNREACHABLE`            |
-| Rate-limit store unreachable                                 | 503 + `Retry-After`          | `-32603`     | `GUARD_STORAGE_UNAVAILABLE`            |
-| `DELETE` not confirmed by every instance                     | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
-| Any other error out of the request                           | its status, else 500         | its class's  | its class's (`SERVER_ERROR`)           |
+| Refusal                                                       | HTTP                         | `error.code` | `data.code`                            |
+| ------------------------------------------------------------- | ---------------------------- | ------------ | -------------------------------------- |
+| No token, or a token the server does not accept               | 401 + `WWW-Authenticate`     | `-32001`     | `UNAUTHORIZED`                         |
+| A token without the scopes the server requires                | 403 + `WWW-Authenticate`     | `-32003`     | `INSUFFICIENT_SCOPE`                   |
+| `throttle.ipFilter` rejects the caller                        | 403                          | `-32003`     | `IP_REJECTED`                          |
+| A `POST` whose `Content-Type` is not `application/json`       | 415                          | `-32600`     | `UNSUPPORTED_MEDIA_TYPE`               |
+| `throttle.global` exceeded                                    | 429 + `Retry-After`          | `-32603`     | `RATE_LIMIT_EXCEEDED` (`retryAfterMs`) |
+| No session id on a request other than `initialize`            | 400 (`missingSessionStatus`) | `-32600`     | `SESSION_NOT_INITIALIZED`              |
+| A session the server does not hold (`POST`, `GET`, `DELETE`)  | 404                          | `-32600`     | `SESSION_NOT_FOUND`                    |
+| `GET` / `DELETE` under protocol 2026-07-28                    | 405 + `Allow: POST`          | `-32600`     | `METHOD_NOT_ALLOWED`                   |
+| Session owner unreachable (distributed)                       | 503 + `Retry-After`          | `-32603`     | `SESSION_OWNER_UNREACHABLE`            |
+| Rate-limit store unreachable                                  | 503 + `Retry-After`          | `-32603`     | `GUARD_STORAGE_UNAVAILABLE`            |
+| `DELETE` not confirmed by every instance                      | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
+| `DELETE` while the session store was not reached yet          | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
+| A body that is an array of messages (one message per request) | 400                          | `-32600`     | `INVALID_REQUEST`                      |
+| Any other error out of the request                            | its status, else 500         | its class's  | its class's (`SERVER_ERROR`)           |
 
 Up to 1.x the global rate limit answered `-32029`, an IP refusal and an unknown session `-32001`, and a `DELETE` of
 an ended or foreign session, a `PublicMcpError` thrown out of the request and any other error answered `text/plain`

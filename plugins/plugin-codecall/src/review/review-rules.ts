@@ -7,6 +7,8 @@ import { argumentIssuesOf } from './input-schema-check';
 /** A tool as the built-in rules read it. */
 export interface ReviewedTool {
   name: string;
+  /** Its full name `owner.name`; two tools share one only where two apps have one id, or one name and no id. */
+  fullName: string;
   annotations?: Readonly<CodeCallFilterToolAnnotations>;
   /** The tool's input schema as JSON Schema, or null when it has none. */
   inputSchema: Readonly<Record<string, unknown>> | null;
@@ -15,8 +17,10 @@ export interface ReviewedTool {
 /** What the rules need from the run: the tools this caller may reach, and whether a person can approve. */
 export interface ReviewRulesContext {
   rules: CodeCallReviewRules;
-  /** The tool for this name, or undefined when this caller's script may not call it. */
-  toolOf(name: string): ReviewedTool | undefined;
+  /** The tool for this name, or undefined when this caller's script may not call it; given a call's place, its tool. */
+  toolOf(name: string, callIndex?: number): ReviewedTool | undefined;
+  /** Whether the tool was withheld from the caller before any call: `availability` refuses it, whatever a call reaches. */
+  isWithheld?(name: string, callIndex?: number): boolean;
   hasApprovalChannel: boolean;
 }
 
@@ -24,6 +28,8 @@ export interface ReviewRulesContext {
 export interface ApprovalCall {
   toolName: string;
   args: unknown;
+  /** The full name of the tool `toolName` reaches: the approval is for that tool. */
+  fullName?: string;
 }
 
 /** What the rules decided: a refusal, or the calls that need an approval before they run. */
@@ -92,26 +98,32 @@ export class ReviewRules {
     if (changes.length > 0) return needsChanges(changes);
     const approvalCalls = namedCalls
       .filter((call) => this.isComplete(call) && this.isDestructive(call.toolName))
-      .map((call) => ({ toolName: call.toolName, args: call.args }));
+      .map((call) => this.approvalCallOf(call.toolName, call.args));
     return { approvalCalls };
   }
 
-  /** The rules over one call, with the arguments it really has; a `keep` or `recall` reaches no tool. */
-  reviewCall(toolName: string, args: unknown): RulesVerdict {
+  /** The rules over the call at `callIndex`, with the arguments it really has; a `keep` or `recall` reaches no tool. */
+  reviewCall(toolName: string, args: unknown, callIndex?: number): RulesVerdict {
     if (isKeptValueCall(toolName)) return { approvalCalls: [] };
-    const unavailable = this.unavailableFindings([{ toolName }]);
+    // The tool this call runs, which may have been replaced since the script was reviewed
+    this.tools.set(toolName, this.context.toolOf(toolName, callIndex));
+    const unavailable = this.unavailableFindings([{ toolName }], callIndex);
     if (unavailable.length > 0) return this.denial(unavailable);
     const noChannel = this.noApprovalChannelFindings([{ toolName }]);
     if (noChannel.length > 0) return this.denial(noChannel);
     const argumentRecord = typeof args === 'object' && args !== null ? (args as Record<string, unknown>) : {};
     const changes = this.inputFindings(toolName, argumentRecord, true);
     if (changes.length > 0) return needsChanges(changes);
-    return { approvalCalls: this.isDestructive(toolName) ? [{ toolName, args }] : [] };
+    return { approvalCalls: this.isDestructive(toolName) ? [this.approvalCallOf(toolName, args)] : [] };
   }
 
   private toolOf(name: string): ReviewedTool | undefined {
     if (!this.tools.has(name)) this.tools.set(name, this.context.toolOf(name));
     return this.tools.get(name);
+  }
+
+  private approvalCallOf(toolName: string, args: unknown): ApprovalCall {
+    return { toolName, args, fullName: this.toolOf(toolName)?.fullName };
   }
 
   private denial(findings: ReviewFinding[]): RulesVerdict {
@@ -127,10 +139,10 @@ export class ReviewRules {
     return this.context.rules.destructive && this.toolOf(toolName)?.annotations?.destructiveHint === true;
   }
 
-  private unavailableFindings(calls: readonly NamedCall[]): ReviewFinding[] {
+  private unavailableFindings(calls: readonly NamedCall[], callIndex?: number): ReviewFinding[] {
     if (!this.context.rules.availability) return [];
     return calls
-      .filter((call) => !this.toolOf(call.toolName))
+      .filter((call) => !this.toolOf(call.toolName) || this.context.isWithheld?.(call.toolName, callIndex) === true)
       .map((call) => ({
         rule: 'unavailable-tool',
         message: `Tool "${shownNameOf(call.toolName)}" is not available to this script`,

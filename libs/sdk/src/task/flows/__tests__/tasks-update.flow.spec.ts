@@ -160,6 +160,76 @@ describe('tasks:update flow', () => {
     expect(resume).not.toHaveBeenCalled();
   });
 
+  it('refuses an answer to another question than the task asks before the task changes', async () => {
+    await storeTask(parkedTask('task-asks-another', { inputRequests: { next: { method: 'elicitation/create' } } }));
+    const resume = jest.fn(async () => undefined);
+
+    await expect(continueAs({ sessionId: OWNER }, 'task-asks-another', resume)).rejects.toBeInstanceOf(
+      TaskUpdateRefusedError,
+    );
+
+    expect(await scope.taskStore?.get('task-asks-another', OWNER)).toMatchObject({
+      status: 'input_required',
+      inputResponses: { earlier: { action: 'accept' } },
+    });
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['asks another question', { status: 'input_required' as const }],
+    ['is at work', { status: 'working' as const, inputRequests: undefined }],
+    ['ended', { status: 'completed' as const, inputRequests: undefined }],
+  ])('acknowledges an update sent once more, and changes nothing, while the task %s', async (state, overrides) => {
+    const taskId = `task-repeated-${state.replace(/ /g, '-')}`;
+    const inputResponses = { approve: { action: 'accept' } };
+    await storeTask(
+      parkedTask(taskId, { inputRequests: { next: { method: 'elicitation/create' } }, inputResponses, ...overrides }),
+    );
+    const before = await scope.taskStore?.get(taskId, OWNER);
+    const resume = jest.fn(async () => undefined);
+
+    await expect(continueAs({ sessionId: OWNER }, taskId, resume)).resolves.toEqual({});
+
+    expect(await scope.taskStore?.get(taskId, OWNER)).toEqual(before);
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges both of two equal updates sent at once, and resumes the task once', async () => {
+    await storeTask(parkedTask('task-sent-twice'));
+    const resume = jest.fn(async () => undefined);
+
+    const sent = [1, 2].map(() => continueAs({ sessionId: OWNER }, 'task-sent-twice', resume));
+
+    await expect(Promise.all(sent)).resolves.toEqual([{}, {}]);
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('acknowledges an answer to a question the task went on from without it', async () => {
+    const asked = { approve: { method: 'elicitation/create' }, name: { method: 'elicitation/create' } };
+    await storeTask(parkedTask('task-went-on', { inputRequests: asked }));
+    await continueAs({ sessionId: OWNER }, 'task-went-on');
+    const resume = jest.fn(async () => undefined);
+
+    const late = { taskId: 'task-went-on', inputResponses: { name: { action: 'accept' } } };
+    await expect(runUpdate(late, { authInfo: { sessionId: OWNER }, resume })).resolves.toEqual({});
+
+    expect((await scope.taskStore?.get('task-went-on', OWNER))?.inputResponses).not.toHaveProperty('name');
+    expect(resume).not.toHaveBeenCalled();
+  });
+
+  it('keeps the answers to the questions the task asks, and ignores the other keys', async () => {
+    await storeTask(parkedTask('task-some-asked'));
+    const inputResponses = { approve: { action: 'accept' }, later: { action: 'accept' } };
+
+    await runUpdate(
+      { taskId: 'task-some-asked', inputResponses },
+      { authInfo: { sessionId: OWNER }, resume: jest.fn(async () => undefined) },
+    );
+
+    const stored = await scope.taskStore?.get('task-some-asked', OWNER);
+    expect(stored?.inputResponses).toEqual({ earlier: { action: 'accept' }, approve: { action: 'accept' } });
+  });
+
   it('refuses a call without a resume callback before the task changes', async () => {
     await storeTask(parkedTask('task-no-resumer'));
 

@@ -8,6 +8,7 @@ import { sha256Hex } from '@frontmcp/utils';
 
 import type { ServerRequest, ServerResponse } from '../../common';
 import { ServerRequestTokens } from '../../common/tokens/server.tokens';
+import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import {
   InvalidTransportSessionError,
   SessionClaimConflictError,
@@ -78,6 +79,7 @@ function createLogger() {
 function createScope(haManager?: Record<string, jest.Mock>) {
   return {
     logger: createLogger(),
+    metadata: { info: { name: 'desk', version: '1.0.0' } },
     registryFlows: jest.fn().mockResolvedValue(undefined),
     notifications: {
       setClientCapabilities: jest.fn(),
@@ -259,7 +261,10 @@ describe('TransportService — distributed sessions (#680)', () => {
       );
 
       expect(transporter).not.toBeInstanceOf(RemoteTransporter);
-      expect(haManager.attemptTakeover).toHaveBeenCalledWith('mcp:transport:session:sess-1', 'node-dead');
+      expect(haManager.attemptTakeover).toHaveBeenCalledWith(
+        `mcp:${serverKeyPart('desk')}:session:sess-1`,
+        'node-dead',
+      );
       // The record written back names this node — not the stopped one it was read from — and
       // keeps the audit fields the takeover recorded.
       expect(mockStore.set).toHaveBeenCalledWith(

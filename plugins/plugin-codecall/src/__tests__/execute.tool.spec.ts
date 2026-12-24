@@ -7,11 +7,21 @@ import { RunTelemetryToken } from '../runs/run-spans';
 import EnclaveService, { type EnclaveExecutionResult } from '../services/enclave.service';
 import ExecuteTool from '../tools/execute.tool';
 
+// The owner of a run is not what these specs are about
+jest.mock('@frontmcp/plugin-result-handles', () => ({ resultOwnerOf: () => ({}), ResultHandleStore: class {} }));
+
 // Mock the SDK - ToolContext with dependency injection
 jest.mock('@frontmcp/sdk', () => ({
+  authoritiesHiding: jest.requireActual('@frontmcp/sdk').authoritiesHiding,
+  // Names are found, and tools for the app page only told apart, as the SDK does it
+  lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
+  isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
   // CodeCall's error classes extend these (#1704)
   PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
+  isInterimSignal: jest.requireActual('@frontmcp/sdk').isInterimSignal,
+  passesThroughCallTool: jest.requireActual('@frontmcp/sdk').passesThroughCallTool,
+  failureOf: jest.requireActual('@frontmcp/sdk').failureOf,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   // Each script call asks the client for input under keys of its own; these specs make no request
   runInInputScope: (_scope: string, run: () => unknown) => run(),
@@ -946,17 +956,13 @@ describe('ExecuteTool', () => {
     it('should return undefined when getTools throws', async () => {
       const { tool, mockEnclave } = createExecuteTool();
 
-      // The run starts from the tools listed when it begins; the registry fails while the script runs
-      tool.scope.tools.getTools = jest
-        .fn()
-        .mockReturnValueOnce([])
-        .mockImplementation(() => {
-          throw new Error('Registry unavailable');
-        });
-
       let capturedEnv: any;
       mockEnclave.execute.mockImplementation(async (_script: string, env: unknown) => {
         capturedEnv = env;
+        // The run starts from the tools listed when it begins; the registry fails while the script runs
+        tool.scope.tools.getTools = jest.fn(() => {
+          throw new Error('Registry unavailable');
+        });
         return {
           success: true,
           result: capturedEnv.getTool('any:tool'),
@@ -1151,6 +1157,7 @@ describe('ExecuteTool', () => {
         'return { total: 3 };',
         expect.any(Object),
         expect.any(RunJournal),
+        undefined,
         undefined,
       );
       expect(keep).toHaveBeenCalledWith(

@@ -322,9 +322,9 @@ reason. Test it by asserting an empty `values` list, not an `AUTHORITY_DENIED` e
 - **Deny on load/read** — loading a gated skill the caller can't access throws
   `AuthorityDeniedError` (MCP code `-32003`). A denied `tools/call` answers an `isError: true`
   result with `_meta.code: 'AUTHORITY_DENIED'` instead.
-  Covers `skills/load` (MCP) and `skill://<path>/SKILL.md` and `skill://<path>/<file>`
-  reads (SEP-2640). Over HTTP, `GET /skills/{id}` answers 404 for such a skill, as
-  for an unknown one.
+  Covers `skills/load` (MCP). A read of `skill://<path>/SKILL.md` or
+  `skill://<path>/<file>` (SEP-2640), and a subscription to one, answers `-32602` for such
+  a skill, and `GET /skills/{id}` over HTTP 404, as for an unknown one.
 - **Filter on discovery** — gated skills the caller can't access are removed from
   `skills/search` / `skills/list` (MCP) and
   skill-path autocomplete (SEP-2640), and `GET /skills` (HTTP).
@@ -346,7 +346,8 @@ Two limitations to design around:
   `GET /skills`, `/llm.txt` and `/llm_full.txt` run the server's own auth, and gated
   skills are evaluated against the caller it verified. `'api-key'`, `'bearer'` and
   `'public'` surface no claims, so there gated skills are left out of every listing and
-  `GET /skills/{id}` answers 404 for them. Ungated skills are unaffected.
+  `GET /skills/{id}` answers 404 for them. Ungated skills are served; a tool with
+  `authorities` that one names is listed as missing, without its schema.
 
 Boot-time fail-fast covers skills too: a `@Skill` with `authorities` but no configured
 authorities engine fails server startup with `AuthConfigurationError`, exactly like a
@@ -382,9 +383,11 @@ denies such a rule if it runs anyway (even under `not`):
   `allOf`/`anyOf`, an `operator` other than `'AND'`/`'OR'`
 - an ABAC condition with no `value`, or one the operator can't use: `exists` needs `true`/`false`;
   `in`/`notIn` a non-empty list; `gt`/`gte`/`lt`/`lte` a number; `startsWith`/`endsWith`/`matches`
-  a string (a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists`)
+  a string (a `{ fromInput }` / `{ fromClaims }` reference works for all but `exists`, and `matches`
+  takes `{ fromClaims }` only: a rule whose pattern comes from the arguments is refused)
 
-A `{ fromInput }` / `{ fromClaims }` reference that resolves to nothing at call time fails `match`
+A `{ fromInput }` / `{ fromClaims }` reference that resolves to nothing at call time, or to an empty
+string for `startsWith`, `endsWith`, `contains` or `matches`, fails `match`
 and every operator, `neq` and `notIn` included, and a ReBAC `resourceId` reference that resolves to
 no string fails its relationship. Such a check is unknown rather than false, so it never leads to a
 grant: `not` around it denies too, `anyOf` (or `operator: 'OR'`) grants only through another branch
@@ -396,7 +399,8 @@ To leave an entry open, remove its `authorities`. There is no opt-out.
 `tools/list`, refused on `tools/call`), and tools declared inside an agent are checked against
 the caller the agent runs for, also with `execution.useToolFlow: false`. The agent's model reads a
 refused tool as a direct `tools/call` caller does, `{"error":"Access denied to Tool \"<name>\""}`
-as the tool result (since 2.0), and the server log says why.
+as the tool result (since 2.0), and the server log says why. The model is not given the definition of
+a tool whose `authorities` refuse that caller, unless its rule reads the arguments.
 
 ## Scenario Routing Table
 

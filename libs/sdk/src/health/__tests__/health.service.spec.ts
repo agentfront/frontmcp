@@ -1,10 +1,11 @@
-import { isProduction } from '@frontmcp/utils';
+import { createRequestStore, isProduction } from '@frontmcp/utils';
 
 import { HealthService, type HealthScopeView } from '../health.service';
 import type { HealthProbe } from '../health.types';
 
 // Mock @frontmcp/utils
 jest.mock('@frontmcp/utils', () => ({
+  ...jest.requireActual('@frontmcp/utils'),
   sha256Hex: jest.fn((data: string) => {
     // Simple deterministic hash for testing — uses content, not just length
     let h = 0;
@@ -64,11 +65,17 @@ describe('HealthService', () => {
       expect(result.status).toBe('ok');
       expect(result.server.name).toBe('test-server');
       expect(result.server.version).toBe('1.0.0');
-      expect(result.runtime.platform).toBe('linux');
-      expect(result.runtime.runtime).toBe('node');
-      expect(result.runtime.deployment).toBe('standalone');
-      expect(result.runtime.env).toBe('test');
+      expect(result.runtime).toEqual({ platform: 'linux', runtime: 'node', deployment: 'standalone', env: 'test' });
       expect(result.uptime).toBeGreaterThanOrEqual(1);
+    });
+
+    it('should omit runtime in production, unless includeDetails is true', () => {
+      jest.mocked(isProduction).mockReturnValueOnce(true);
+      const answer = new HealthService(defaultConfig, defaultServerInfo).getHealthz();
+      expect(answer).toEqual({ status: 'ok', server: defaultServerInfo, uptime: expect.any(Number) });
+
+      const detailed = new HealthService({ ...defaultConfig, includeDetails: true }, defaultServerInfo).getHealthz();
+      expect(detailed.runtime?.platform).toBe('linux');
     });
 
     it('should use "unknown" for missing server info', () => {
@@ -331,6 +338,42 @@ describe('HealthService', () => {
       const result = await service.getReadyz();
 
       expect(result.probes).toBeDefined();
+    });
+
+    it('should answer requests that come while the probes run with one check, and check again after it', async () => {
+      const service = new HealthService(defaultConfig, defaultServerInfo);
+      let finish: () => void = () => undefined;
+      const check = jest.fn(
+        () => new Promise<{ status: 'healthy' }>((resolve) => (finish = () => resolve({ status: 'healthy' }))),
+      );
+      service.registerProbe({ name: 'p', check });
+
+      const answers = [service.getReadyz(), service.getReadyz(), service.getReadyz()];
+      expect(check).toHaveBeenCalledTimes(1);
+      finish();
+      expect((await Promise.all(answers)).map(({ status }) => status)).toEqual(['ready', 'ready', 'ready']);
+
+      const next = service.getReadyz();
+      expect(check).toHaveBeenCalledTimes(2);
+      finish();
+      await next;
+    });
+
+    it('should run the probes outside the request that asks, with what every request shares', async () => {
+      const request = createRequestStore<{ caller?: string; bindings: string }>({
+        sharedPart: ({ bindings }) => ({ bindings }),
+      });
+      const service = new HealthService(defaultConfig, defaultServerInfo);
+      const ranIn: unknown[] = [];
+      const check = async () => {
+        ranIn.push(request.getStore());
+        return { status: 'healthy' as const };
+      };
+      service.registerProbe({ name: 'p', check });
+
+      await request.run({ caller: 'ada', bindings: 'env' }, () => service.getReadyz());
+
+      expect(ranIn).toEqual([{ bindings: 'env' }]);
     });
 
     it('should return ready with no probes registered', async () => {

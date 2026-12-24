@@ -7,6 +7,7 @@
  */
 
 import { type Token } from '@frontmcp/di';
+import { startSharedWork } from '@frontmcp/utils';
 
 import {
   AppEntry,
@@ -36,6 +37,7 @@ import { buildRemoteConnectRequest, mcpClientServiceOf } from '../../remote-mcp/
 import ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../../skill/skill.registry';
 import ToolRegistry from '../../tool/tool.registry';
+import { remoteUrlForLog } from '../../utils/remote-url';
 import { appIdOf } from '../app.utils';
 import { EmptyAdapterRegistry, EmptyPluginRegistry, EmptySkillRegistry } from './empty-app-registries';
 
@@ -131,7 +133,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
 
   protected async initialize(): Promise<void> {
     const logger = this.scopeProviders.getActiveScope().logger;
-    logger.info(`Initializing remote app: ${this.id} (${this.metadata.url})`);
+    logger.info(`Initializing remote app: ${this.id} (${remoteUrlForLog(this.metadata.url)})`);
 
     try {
       // Wait for registries to be ready
@@ -174,7 +176,8 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
 
   /**
    * Ensure capabilities are loaded, using cache if available.
-   * This is called lazily when tools/resources/prompts are accessed.
+   * This is called lazily when tools/resources/prompts are accessed. Every caller is served what it finds, so it runs
+   * outside the request that needs it first.
    */
   async ensureCapabilitiesLoaded(): Promise<void> {
     // Check if already loaded and cache is valid
@@ -188,7 +191,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
     }
 
     // Start loading
-    this.loadingPromise = this.discoverAndRegisterCapabilities();
+    this.loadingPromise = startSharedWork(() => this.discoverAndRegisterCapabilities());
     try {
       await this.loadingPromise;
       this.capabilitiesLoaded = true;

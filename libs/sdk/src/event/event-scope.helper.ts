@@ -2,6 +2,7 @@ import { isPublicMode } from '@frontmcp/auth/schemas';
 import { type Token } from '@frontmcp/di';
 import { getRuntimeContext, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
+import { layoutScopeOf } from '../auth/user-store-issuer';
 import {
   ProviderScope,
   type EntryOwnerRef,
@@ -13,18 +14,15 @@ import {
 import { eventsConfigSchema, type EventsConfig, type EventsConfigOptions } from '../common/metadata/event.metadata';
 import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { type HealthProbeResult } from '../common/types/options/health';
+import { serverKeyPart } from '../common/utils/server-keys.utils';
+import { ownRequest } from '../context/request-owner';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import type ProviderRegistry from '../provider/provider.registry';
 import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
 import { ScopeEventPublisher } from './event-publisher';
-import {
-  mayKeepOwner,
-  namedSubscriber,
-  reauthorizeSubscriber,
-  reauthorizeWorkloadOwner,
-} from './event-reauthorization';
+import { mayKeepOwner, reauthorizeOwner } from './event-reauthorization';
 import EventRegistry from './event.registry';
 import EventDeliverFlow from './flows/event-deliver.flow';
 import EventEndedFlow from './flows/event-ended.flow';
@@ -126,11 +124,14 @@ function keysByTenant(scope: ScopeEntry): boolean {
   return (scope.auth?.options as { tenant?: unknown } | undefined)?.tenant !== undefined;
 }
 
-/** The key prefix of the server's subscriptions: its own, so servers that share a store never see each other's. */
+/**
+ * The key prefix of what the scope stores of its events. An app with an endpoint of its own keeps them apart from the
+ * other apps of the server, and servers with other names apart from each other.
+ */
 function storeKeyPrefixOf(scope: ScopeEntry, eventsConfig: EventsConfig): string {
-  const configuredPrefix = eventsConfig.store?.keyPrefix;
-  if (configuredPrefix) return configuredPrefix;
-  return `mcp:events:${sha256Hex(`server:${scope.metadata.info.name}`).slice(0, 16)}:`;
+  const serverPrefix = eventsConfig.store?.keyPrefix ?? `mcp:events:${serverKeyPart(scope.metadata.info.name)}:`;
+  const appId = layoutScopeOf(scope);
+  return appId === undefined ? serverPrefix : `${serverPrefix}app:${sha256Hex(appId).slice(0, 16)}:`;
 }
 
 /** The readiness of the outbox: healthy with its depth while its storage answers. */
@@ -193,6 +194,7 @@ async function enableWebhookDelivery(
     logger,
     keysByTenant: keysByTenant(scope),
     mayKeepOwner: (subscription) => mayKeepOwner(scope, subscription),
+    nobody: () => ownRequest(scope, {}),
     // An end its owner did not ask for runs as a request of its own, not in the context of whichever request found it
     ended: (ending) =>
       scope.runFlow(
@@ -205,7 +207,8 @@ async function enableWebhookDelivery(
     secret,
     durable,
     settings: webhook.delivery,
-    attempt: (delivery) => scope.runFlowForOutput('events:deliver', { delivery }),
+    // Whichever request queued, retries or finds a delivery, the attempt names no caller; it keeps the trace
+    attempt: (delivery) => ownRequest(scope, {}).run(() => scope.runFlowForOutput('events:deliver', { delivery })),
     metrics: eventRegistry.metrics ?? createEventMetrics(undefined),
     logger,
   });
@@ -223,10 +226,9 @@ async function enableWebhookDelivery(
     maxEvents: eventsConfig.poll.maxEvents,
     maxBodyBytes: EVENT_DELIVERY_MAX_BYTES,
     reauthorizeEveryMs: eventsConfig.subscriptions.reauthorizeEveryMs,
-    reauthorize: (event, record) =>
-      reauthorizeSubscriber({ scope, event, subscriber: namedSubscriber(scope, record), arguments: record.arguments }),
+    reauthorize: (event, record) => reauthorizeOwner({ scope, record, event }),
     storedWithoutTenant: (record) => subscriptions.isStoredWithoutTenant(record),
-    checkOwner: (record) => reauthorizeWorkloadOwner(scope, record.subscriber),
+    checkOwner: (record) => reauthorizeOwner({ scope, record, event: undefined }),
     terminate: (record, reason) =>
       terminateEventSubscription({
         subscriptions,

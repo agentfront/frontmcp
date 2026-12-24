@@ -20,7 +20,8 @@ function createClient() {
   return client as typeof client & RelayRedisClient;
 }
 
-const signed = (message: object) => signChannelMessage(deriveChannelKey('relay'), message);
+const POD_A = 'mcp:ha:notify:pod-a';
+const signed = (message: object) => signChannelMessage(deriveChannelKey('relay'), POD_A, message);
 
 describe('NotificationRelay', () => {
   it("subscribes to this pod's channel and hands it every relay message", async () => {
@@ -47,7 +48,7 @@ describe('NotificationRelay', () => {
     const message: HaRelayMessage = { kind: 'destroy-session', sessionId: 's', sourceNodeId: 'pod-b', timestamp: 1 };
 
     subscriber.emit('mcp:ha:notify:pod-a', JSON.stringify(message));
-    subscriber.emit('mcp:ha:notify:pod-a', signChannelMessage(new Uint8Array(32).fill(1), message));
+    subscriber.emit('mcp:ha:notify:pod-a', signChannelMessage(new Uint8Array(32).fill(1), POD_A, message));
     subscriber.emit('mcp:ha:notify:pod-a', signed(message).replace('"sessionId":"s"', '"sessionId":"t"'));
     expect(handler).not.toHaveBeenCalled();
 

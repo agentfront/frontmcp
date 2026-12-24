@@ -454,13 +454,14 @@ export const localDcrConfigSchema = z.object({
    * Allowlist of redirect URIs. Each entry is matched EXACTLY or as a simple
    * glob (`*` matches any run of characters). When set, both DCR registrations
    * and `/oauth/authorize` requests are rejected unless their `redirect_uri`
-   * matches an entry. When unset, no redirect_uri allowlist is enforced.
+   * matches an entry; an empty list permits none. When unset, no redirect_uri
+   * allowlist is enforced.
    */
   allowedRedirectUris: z.array(z.string().min(1)).optional(),
   /**
    * Allowlist of client ids. When set, only these `client_id`s may register
    * (DCR registrations are forced to one of these ids) or be used at
-   * `/oauth/authorize`. When unset, any client id is accepted (subject to the
+   * `/oauth/authorize`; an empty list permits none. When unset, any client id is accepted (subject to the
    * other checks). CIMD URL client ids are validated by the CIMD layer and are
    * exempt from this allowlist.
    */
@@ -799,7 +800,7 @@ export const consentConfigSchema = z.object({
   customMessage: z.string().optional(),
 
   /**
-   * Remember consent for future sessions
+   * Remember consent for future sessions of the same user (and tenant), client and host its code returns to
    * @default true
    */
   rememberConsent: z.boolean().default(true),

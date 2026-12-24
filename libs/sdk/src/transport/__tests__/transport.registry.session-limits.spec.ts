@@ -2,18 +2,28 @@
  * TransportService releases Streamable HTTP sessions past their end of life, and keeps at most
  * `transport.sessions.maxSessions` of them.
  */
+import { createRequestStore } from '@frontmcp/utils';
+
 import { SessionLimitReachedError } from '../../errors/transport.errors';
 import { DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_TIMEOUT_MS, TransportService } from '../transport.registry';
 
 const openStreams = new Map<string, boolean>();
+/** Sessions whose creation waits until its promise resolves. */
+const creations = new Map<string, Promise<void>>();
+/** The request the code runs in, and those the sessions were released in. */
+const mockRequest = createRequestStore<string>();
+const mockReleasedIn: Array<string | undefined> = [];
 
 jest.mock('../transport.local', () => ({
   LocalTransporter: jest
     .fn()
     .mockImplementation((_scope, key: { sessionId: string }, _res, onDispose?: () => void) => ({
       type: 'streamable-http',
-      ready: jest.fn().mockResolvedValue(undefined),
-      destroy: jest.fn().mockImplementation(async () => onDispose?.()),
+      ready: async () => creations.get(key.sessionId),
+      destroy: jest.fn().mockImplementation(async () => {
+        mockReleasedIn.push(mockRequest.getStore());
+        onDispose?.();
+      }),
       markAsInitialized: jest.fn(),
       get hasOpenStreams() {
         return openStreams.get(key.sessionId) ?? false;
@@ -54,7 +64,10 @@ const storedSession = (id: string) =>
 describe('TransportService session limits', () => {
   let service: TransportService;
 
-  beforeEach(() => openStreams.clear());
+  beforeEach(() => {
+    openStreams.clear();
+    creations.clear();
+  });
   afterEach(async () => {
     jest.useRealTimers();
     await service?.destroy();
@@ -99,6 +112,17 @@ describe('TransportService session limits', () => {
     expect(await service.releaseStaleSessions(now + 1_500)).toBe(0);
   });
 
+  it('releases a session outside the request that needs its place', async () => {
+    service = serviceWith({ maxSessions: 1 });
+    await service.createTransporter('streamable-http', 'token', 'unused', response);
+    mockReleasedIn.length = 0;
+
+    await mockRequest.run('request', () => service.createTransporter('streamable-http', 'token', 'next', response));
+
+    expect(service.hasLocalTransporter('streamable-http', 'token', 'next')).toBe(true);
+    expect(mockReleasedIn).toEqual([undefined]);
+  });
+
   it('answers SessionLimitReachedError when every session has a stream open', async () => {
     service = serviceWith({ maxSessions: 1 });
     await service.createTransporter('streamable-http', 'token', 'streaming', response);
@@ -108,6 +132,79 @@ describe('TransportService session limits', () => {
       SessionLimitReachedError,
     );
     expect(new SessionLimitReachedError(1).statusCode).toBe(503);
+  });
+
+  describe('with several holders', () => {
+    const open = (id: string, holder: string) =>
+      service.createTransporter('streamable-http', `token-${id}`, id, response, holder);
+    const held = () =>
+      ['a1', 'a2', 'a3', 'b1', 'b2', 'b3', 'c1'].filter((id) =>
+        service.hasLocalTransporter('streamable-http', `token-${id}`, id),
+      );
+
+    it('releases the session unused the longest of the one who holds the most', async () => {
+      service = serviceWith({ maxSessions: 3 });
+      await open('b1', 'b');
+      await open('a1', 'a');
+      await open('a2', 'a');
+
+      await open('a3', 'a');
+      expect(held()).toEqual(['a2', 'a3', 'b1']);
+
+      await open('b2', 'b');
+      expect(held()).toEqual(['a3', 'b1', 'b2']);
+    });
+
+    it('releases one of whoever holds the most, also when only another has an unused one', async () => {
+      service = serviceWith({ maxSessions: 4 });
+      for (const id of ['a1', 'a2', 'a3']) {
+        await open(id, 'a');
+        openStreams.set(id, true);
+      }
+      await open('b1', 'b');
+
+      await open('c1', 'c');
+      expect(held()).toEqual(['a2', 'a3', 'b1', 'c1']);
+    });
+
+    it('releases a session of the one who opens it when nobody holds more', async () => {
+      service = serviceWith({ maxSessions: 4 });
+      for (const id of ['a1', 'a2']) await open(id, 'a');
+      for (const id of ['b1', 'b2']) await open(id, 'b');
+
+      await open('b3', 'b');
+      expect(held()).toEqual(['a1', 'a2', 'b2', 'b3']);
+    });
+
+    it('counts a session that is still being created for the one who opens it', async () => {
+      service = serviceWith({ maxSessions: 3 });
+      await open('a1', 'a');
+      await open('b1', 'b');
+      let created: () => void = () => undefined;
+      creations.set('b2', new Promise((resolve) => (created = resolve)));
+      const creating = open('b2', 'b');
+
+      await open('c1', 'c');
+      created();
+      await creating;
+      expect(held()).toEqual(['a1', 'b2', 'c1']);
+    });
+
+    it('releases a session in use only to even out what two hold', async () => {
+      service = serviceWith({ maxSessions: 3 });
+      for (const id of ['a1', 'a2', 'a3']) {
+        await open(id, 'a');
+        openStreams.set(id, true);
+      }
+
+      await open('b1', 'b');
+      expect(held()).toEqual(['a2', 'a3', 'b1']);
+
+      openStreams.set('b1', true);
+      await expect(open('b2', 'b')).rejects.toBeInstanceOf(SessionLimitReachedError);
+      await expect(open('a1', 'a')).rejects.toBeInstanceOf(SessionLimitReachedError);
+      expect(held()).toEqual(['a2', 'a3', 'b1']);
+    });
   });
 
   it('keeps concurrent new sessions within maxSessions', async () => {

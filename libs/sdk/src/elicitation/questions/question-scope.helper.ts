@@ -1,5 +1,5 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { sha256Hex, type SqliteAdapterOptions } from '@frontmcp/utils';
+import { type SqliteAdapterOptions } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
 import { type RawZodShape } from '../../common/types/common.types';
@@ -8,6 +8,7 @@ import {
   type PersistentQuestionsOptionsInterface,
   type PersistentQuestionsStorage,
 } from '../../common/types/options/elicitation';
+import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
@@ -119,7 +120,7 @@ export async function openPersistentQuestions(options: {
     redis: options.redis,
     sqlite: options.sqlite,
   });
-  const keyPrefix = `mcp:questions:${sha256Hex(`server:${serverName}`).slice(0, 16)}:`;
+  const keyPrefix = `mcp:questions:${serverKeyPart(serverName)}:`;
   const { store, type, encrypted } = await createQuestionStore({ storage, keyPrefix, logger });
   logger.info('Persistent questions are on', { type, encrypted });
   return {

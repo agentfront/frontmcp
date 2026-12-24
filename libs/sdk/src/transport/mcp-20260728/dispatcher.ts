@@ -22,7 +22,13 @@ import { issuerTenantSubjectKey, resolveIssuer } from '../../common/utils/issuer
 import { lookupTool } from '../../common/utils/tool-lookup.utils';
 import { type FrontMcpContext } from '../../context';
 import { InvalidRequestParamsError, toMcpAnswer, type AnswerLogger } from '../../errors';
-import { isInputRequired, isUploadRequired, MRTR_CAPABLE_METHODS, resultTextOf } from '../../errors/mcp-answer';
+import {
+  isInputRequired,
+  isInterimSignal,
+  isUploadRequired,
+  MRTR_CAPABLE_METHODS,
+  resultTextOf,
+} from '../../errors/mcp-answer';
 import { type Scope } from '../../scope';
 import { type TaskRecord } from '../../task/task.types';
 import { isToolHiddenFrom } from '../../tool/tool-call-gate';
@@ -86,7 +92,8 @@ export type DispatchResult =
 export { MRTR_CAPABLE_METHODS };
 
 /**
- * Identify the caller for `requestState` binding.
+ * Identify the caller for `requestState` binding: a signed-in caller by its token's issuer, tenant and subject together
+ * (see {@link issuerTenantSubjectKey}).
  *
  * Falls back to a fixed anonymous marker rather than a random value: public
  * servers must still be able to redeem their own state on the retry, and there
@@ -95,7 +102,9 @@ export { MRTR_CAPABLE_METHODS };
  */
 export function resolvePrincipal(authInfo: Record<string, unknown> | undefined): string {
   const clientId = authInfo?.['clientId'];
-  if (!isAnonymousSubject(clientId)) return clientId as string;
+  if (!isAnonymousSubject(clientId)) {
+    return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(authInfo), clientId as string);
+  }
 
   const token = authInfo?.['token'];
   // Hash the WHOLE token. A prefix would collide: every HS256 JWT starts with
@@ -212,6 +221,7 @@ async function resumeTask(params: {
   frontmcpContext?.setMrtrExchange(
     new MrtrExchange({
       carriedResponses: record.inputResponses ?? {},
+      carriedValues: record.carriedValues,
       clientCapabilities,
       // A caller that never declared the revision is refused an elicitation as a legacy caller is.
       clientDeclaredRevision,
@@ -380,7 +390,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
   // as "no prior answers", which restarts the exchange rather than failing a
   // caller whose state merely expired.
   const binding: RequestStateBinding = {
-    principal: resolvePrincipal(authInfo),
+    // With the server's name: servers that share a secret do not redeem each other's state
+    principal: JSON.stringify([scope.metadata.info.name, resolvePrincipal(authInfo)]),
     binding: computeRequestBinding(method, params),
   };
   const carried = decodeRequestState(params['requestState'], binding);
@@ -443,7 +454,8 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     return { kind: 'error', status: 200, error: { code: -32602, message: taskDecision.reason } };
   }
 
-  const dispatchBody = taskDecision.kind === 'create' ? { ...body, params: { ...params, task: {} } } : body;
+  // Only the decision above makes a task; a `task` parameter of the client asks for nothing in this revision
+  const dispatchBody = { ...body, params: { ...params, task: taskDecision.kind === 'create' ? {} : undefined } };
 
   const ctx = {
     signal: signal ?? new AbortController().signal,
@@ -475,8 +487,12 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
       if (created) return { kind: 'result', result: decorate(buildCreateTaskResult(created)) };
     }
 
+    await exchange.end();
     return { kind: 'result', result: decorate(raw) };
   } catch (error) {
+    // The calls still at work beside the one that asked: what they carry is in the answer
+    if (isInterimSignal(error)) await error.settle?.();
+    await exchange.end();
     if (isUploadRequired(error)) {
       return method === 'tools/call'
         ? { kind: 'result', result: decorate(buildUploadRequiredResult(error)) }

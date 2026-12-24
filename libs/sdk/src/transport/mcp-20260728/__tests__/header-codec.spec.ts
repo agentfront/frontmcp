@@ -89,6 +89,23 @@ describe('2026-07-28 header value codec', () => {
       expect(headerMatchesBodyValue('43', 42)).toBe(false);
     });
 
+    it('reads every spelling JSON has for a number, and no other', () => {
+      expect(['-4.2e1', '-42', '-42.0', '-420E-1'].map((text) => headerMatchesBodyValue(text, -42))).toEqual([
+        true,
+        true,
+        true,
+        true,
+      ]);
+      expect(headerMatchesBodyValue(String(1e21), 1e21)).toBe(true);
+      expect(['', ' ', '0x0', '0b0', '.0'].map((text) => headerMatchesBodyValue(text, 0))).toEqual([
+        false,
+        false,
+        false,
+        false,
+        false,
+      ]);
+    });
+
     it('rejects a non-numeric header against a numeric body value', () => {
       expect(headerMatchesBodyValue('not-a-number', 42)).toBe(false);
     });

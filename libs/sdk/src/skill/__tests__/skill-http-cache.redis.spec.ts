@@ -2,7 +2,21 @@
  * The Redis-backed skills HTTP cache on a single node, a cluster, and the app's own client (#1503):
  * keys are found with SCAN (on every master of a cluster), never KEYS.
  */
+import { type ScopeEntry } from '../../common';
 import { createSkillHttpCache } from '../cache/skill-http-cache.factory';
+import { getSkillHttpCache } from '../cache/skill-http-cache.holder';
+
+const mockOwnClient = {
+  connect: jest.fn(async () => undefined),
+  quit: jest.fn(async () => 'OK'),
+  get: jest.fn(async () => null),
+  on: jest.fn(),
+};
+jest.mock('ioredis', () => ({
+  __esModule: true,
+  default: jest.fn(() => mockOwnClient),
+  Redis: jest.fn(() => mockOwnClient),
+}));
 
 function master(keys: string[]) {
   return { scan: jest.fn().mockResolvedValue(['0', keys]) };
@@ -64,5 +78,22 @@ describe('createSkillHttpCache on Redis', () => {
       'skills:llm_full.txt',
       'skills:skill:x',
     ]);
+  });
+
+  it('closes the connection it opened when the scope of the cache is disposed', async () => {
+    const onDispose: Array<() => void | Promise<void>> = [];
+    const scope = {
+      metadata: { id: 'desk', skillsConfig: { cache: { enabled: true, redis: { provider: 'redis' } } } },
+      logger: { warn: jest.fn(), verbose: jest.fn() },
+      onDispose: (callback: () => void | Promise<void>) => onDispose.push(callback),
+    } as unknown as ScopeEntry;
+
+    const cache = await getSkillHttpCache(scope);
+    expect(cache?.type).toBe('redis');
+    expect(mockOwnClient.connect).toHaveBeenCalledTimes(1);
+    expect(mockOwnClient.quit).not.toHaveBeenCalled();
+
+    for (const callback of onDispose) await callback();
+    expect(mockOwnClient.quit).toHaveBeenCalledTimes(1);
   });
 });

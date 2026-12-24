@@ -15,8 +15,16 @@
  * @module elicitation/helpers/mrtr-request.helper
  */
 
+import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type FrontMcpContext } from '../../context';
 import { SamplingNotAvailableError } from '../../errors';
+import { checkQuestionChanges } from './question-changes';
+
+/** Who sends a prompt: what a warning about it names, and where it goes. */
+interface PromptSender {
+  entryName: string;
+  logger?: FrontMcpLogger;
+}
 
 /** A message in a sampling conversation. */
 export interface SamplingMessage {
@@ -70,11 +78,15 @@ export interface Root {
  * implemented, so calling this on an older connection fails explicitly rather
  * than hanging.
  */
-export function performSample(ctx: FrontMcpContext | undefined, options: SampleOptions): SampleResult {
+export function performSample(
+  ctx: FrontMcpContext | undefined,
+  options: SampleOptions,
+  { entryName, logger }: PromptSender = { entryName: 'sample' },
+): SampleResult {
   const mrtr = ctx?.getMrtrExchange?.();
   if (!mrtr) throw new SamplingNotAvailableError();
 
-  return mrtr.resolveSampling({
+  const prompt = {
     messages: options.messages,
     maxTokens: options.maxTokens,
     ...(options.systemPrompt === undefined ? {} : { systemPrompt: options.systemPrompt }),
@@ -83,7 +95,8 @@ export function performSample(ctx: FrontMcpContext | undefined, options: SampleO
     ...(options.stopSequences === undefined ? {} : { stopSequences: options.stopSequences }),
     ...(options.includeContext === undefined ? {} : { includeContext: options.includeContext }),
     ...(options.metadata === undefined ? {} : { metadata: options.metadata }),
-  });
+  };
+  return mrtr.resolveSampling(prompt, (changes) => checkQuestionChanges(changes, entryName, logger, 'sample'));
 }
 
 /**

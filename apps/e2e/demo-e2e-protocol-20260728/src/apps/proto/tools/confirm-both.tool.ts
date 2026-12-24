@@ -8,8 +8,8 @@ const inputSchema = {
 
 /**
  * Asks to confirm two actions at once, each through `confirm` in an input scope of its own: the client gets one
- * question per action (`first/elicitation-1`, `second/elicitation-1`), and each action gets its own answer on the
- * retry, whichever asks first.
+ * question per action (`first/tool:confirm:1/elicitation-1`, `second/tool:confirm:1/elicitation-1`), and each action gets
+ * its own answer on the retry, whichever asks first.
  */
 @Tool({
   name: 'confirm-both',

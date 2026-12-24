@@ -323,6 +323,11 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
   private async enforceGlobalRateLimit(manager: GuardManager): Promise<void> {
     const context = this.tryGetContext();
+    // The host that handed the request on counted it
+    if (this.rawInput.request[ServerRequestTokens.admitted] === true) {
+      context?.set(GLOBAL_RATE_LIMIT_CHECKED, true);
+      return;
+    }
     let result: Awaited<ReturnType<GuardManager['checkGlobalRateLimit']>>;
     try {
       const partition = buildPartitionContext(context);
@@ -828,14 +833,13 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   /**
    * A Durable Object's persistent MCP session (the web-fetch request carries its
    * server + transport under {@link ServerRequestTokens.webTransport}) belongs to
-   * the caller that opened it. Its `mcp-session-id` is a plain id the worker's
-   * router chose, which `session:verify` cannot check against the caller's
-   * token, so the first request to reach the session claims it for its caller
-   * and any other caller is answered as MCP answers an unknown session (404),
-   * before the transport sees the request. The caller is its verified subject
-   * (and tenant, under `auth.tenant`), else its token; an anonymous caller
-   * without a token has neither, and the unguessable id is then the only
-   * credential, as for any anonymous session.
+   * the caller that opened it. Its `mcp-session-id` is sealed by the server and
+   * names a session, not a caller, so the first request to reach the session
+   * claims it for its caller and any other caller is answered as MCP answers an
+   * unknown session (404), before the transport sees the request. The caller is
+   * its verified subject (and tenant, under `auth.tenant`), else its token; an
+   * anonymous caller without a token has neither, and the unguessable id is then
+   * the only credential, as for any anonymous session.
    * The owner is also recorded in the session's owner store (a Durable Object's
    * storage), so an instance rebuilt after eviction keeps refusing strangers.
    * No-op outside that path.
@@ -871,6 +875,9 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const req = request as unknown as Record<PropertyKey, unknown>;
     const webRequest = req[ServerRequestTokens.webRequest] as Request | undefined;
     if (!webRequest) return; // Node/Express path — defer to the Node handle stages.
+
+    // One message per request, as on the Node hosts; the transport would run a whole batch as one request
+    if (Array.isArray(request.body)) this.respond(this.refusal(new InvalidMcpRequestError()));
 
     try {
       const webCtx = req[ServerRequestTokens.webCtx] as { waitUntil?(promise: Promise<unknown>): void } | undefined;
@@ -1120,13 +1127,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
             else if (!(error instanceof InvalidTransportSessionError)) cleanupUncertain = true;
           }
         }
-        try {
-          await transportService.endSessionOnOtherInstances(sessionId);
-        } catch (error) {
-          if (!(error instanceof SessionEndUnconfirmedError)) throw error;
-          unconfirmed ??= error;
+        for (const end of ['endSessionOnOtherInstances', 'deleteStoredSession'] as const) {
+          try {
+            await transportService[end](sessionId);
+          } catch (error) {
+            if (!(error instanceof SessionEndUnconfirmedError)) throw error;
+            unconfirmed ??= error;
+          }
         }
-        await transportService.deleteStoredSession(sessionId);
       }
       // What providers keep for the session (Remember's session memory) is released before the DELETE answers
       await this.scope.notifications.sessionEndSettled(sessionId);

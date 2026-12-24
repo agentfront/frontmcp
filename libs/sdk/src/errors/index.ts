@@ -143,6 +143,7 @@ export {
 export {
   ElicitationNotSupportedError,
   ElicitationNotOwnedError,
+  ElicitationQuestionChangedError,
   ElicitationTimeoutError,
   ElicitationFallbackRequired,
   ElicitationStoreNotInitializedError,
@@ -167,6 +168,7 @@ export {
   isMrtrSignal,
   MissingClientCapabilityError,
   SamplingNotAvailableError,
+  type RequestStateSource,
 } from './mrtr.error';
 
 // Export the MCP files extension's errors
@@ -273,6 +275,7 @@ export {
   EVENT_SUBSCRIBE_CONFLICT,
   EventPublishEndpointError,
   EventSubscriptionStoreError,
+  EventOwnerUnknownError,
   EventsNotEnabledError,
   EventNotRegisteredError,
   InvalidEventPublishError,

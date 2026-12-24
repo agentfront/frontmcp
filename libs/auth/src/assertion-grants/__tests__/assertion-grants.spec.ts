@@ -18,6 +18,7 @@ import {
   grantProfileOfType,
   isAssertionGrantAddressPinned,
   isAssertionGrantEntryId,
+  isReservedPersonSubject,
   isWorkloadSubject,
   normalizeJwtType,
   reservedNamespaceOverlap,
@@ -68,6 +69,11 @@ describe('entry ids and subject namespaces', () => {
   it('tells a workload subject by its wag: namespace', () => {
     expect(isWorkloadSubject('wag:acme:a1')).toBe(true);
     expect(isWorkloadSubject('acme:wag:a1')).toBe(false);
+  });
+
+  it('keeps wag: and client: subjects for workloads and clients', () => {
+    expect(['wag:acme:a1', 'client:desk'].map(isReservedPersonSubject)).toEqual([true, true]);
+    expect(['client', 'clients:desk', 'acme|client:desk'].map(isReservedPersonSubject)).toEqual([false, false, false]);
   });
 });
 

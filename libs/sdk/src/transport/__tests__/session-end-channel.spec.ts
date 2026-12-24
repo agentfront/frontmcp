@@ -39,7 +39,8 @@ class FakeRedis {
 
 /** The key the instances of one deployment share. */
 const signingKey = new Uint8Array(32).fill(7);
-const signed = (message: object, key = signingKey) => signChannelMessage(key, message);
+const signed = (message: object, key = signingKey) =>
+  signChannelMessage(key, `session-end:${channelKeyId(signingKey)}`, message);
 
 function logger() {
   return { info: jest.fn(), warn: jest.fn() };

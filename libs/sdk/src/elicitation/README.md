@@ -127,8 +127,11 @@ For clients that don't support the standard protocol, FrontMCP automatically fal
 3. Framework catches the error and returns structured instructions to the LLM
 4. LLM asks the user and collects input
 5. LLM calls `sendElicitationResult` tool with the user's response
-6. Original tool is re-invoked with the result pre-injected
-7. Tool's `elicit()` returns immediately with the resolved result
+6. Original tool is re-invoked with the answers its questions got so far
+7. Each `elicit()` returns the answer given to its question (the same message and schema); a question without one is
+   asked in the same way. A call whose question changes for the sixth time ends with
+   `ELICITATION_QUESTION_CHANGED`
+8. `sendElicitationResult` answers with the tool's result, or with the error result of any call of the tool when it fails
 
 **Key benefit**: Tool code is identical for both flows - no code changes needed!
 

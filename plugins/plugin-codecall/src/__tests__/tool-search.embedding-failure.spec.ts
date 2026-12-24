@@ -26,6 +26,7 @@ function createScope(tools: ToolEntry<any, any>[]) {
       child: () => scope.logger,
     },
     tools: {
+      getTools: () => tools,
       subscribe: jest.fn((options: { immediate?: boolean }, listener: (event: { snapshot: unknown[] }) => void) => {
         toolChangeListener = listener;
         if (options.immediate) listener({ snapshot: tools });

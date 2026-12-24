@@ -10,6 +10,7 @@ import {
   cp,
   ensureDir,
   ensureDirSync,
+  ensureOwnerOnlyDirSync,
   ensureOwnerOnlyFileSync,
   fileExists,
   fileExistsSync,
@@ -230,6 +231,46 @@ describe('FS Utils', () => {
       ensureOwnerOnlyFileSync(link);
 
       expect(fs.statSync(target).mode & 0o777).toBe(0o644);
+    });
+  });
+
+  describe('ensureOwnerOnlyDirSync', () => {
+    const onPosix = process.platform === 'win32' ? it.skip : it;
+    const modeOf = (p: string) => fs.statSync(p).mode & 0o777;
+
+    onPosix('creates a missing directory for its owner only, and those above it with the default mode', () => {
+      const previousUmask = process.umask(0o022);
+      try {
+        const home = path.join(tempDir, 'home');
+        ensureOwnerOnlyDirSync(path.join(home, 'logs'));
+
+        expect([modeOf(home), modeOf(path.join(home, 'logs'))]).toEqual([0o755, 0o700]);
+      } finally {
+        process.umask(previousUmask);
+      }
+    });
+
+    onPosix('takes the access of the group and others from an existing directory, and keeps what is in it', () => {
+      const logs = path.join(tempDir, 'logs');
+      fs.mkdirSync(logs);
+      fs.chmodSync(logs, 0o755);
+      fs.writeFileSync(path.join(logs, 'desk.log'), 'line');
+
+      ensureOwnerOnlyDirSync(logs);
+
+      expect(modeOf(logs)).toBe(0o700);
+      expect(fs.readFileSync(path.join(logs, 'desk.log'), 'utf8')).toBe('line');
+    });
+
+    onPosix('leaves the directory a symbolic link points to as it is', () => {
+      const target = path.join(tempDir, 'target');
+      fs.mkdirSync(target);
+      fs.chmodSync(target, 0o755);
+      fs.symlinkSync(target, path.join(tempDir, 'logs'));
+
+      ensureOwnerOnlyDirSync(path.join(tempDir, 'logs'));
+
+      expect(modeOf(target)).toBe(0o755);
     });
   });
 

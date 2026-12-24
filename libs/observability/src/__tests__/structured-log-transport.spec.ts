@@ -179,6 +179,54 @@ describe('StructuredLogTransport', () => {
     });
   });
 
+  it.each([[undefined], [['note']]])(
+    'should log an object as its toJSON writes it (redactFields: %j)',
+    (redactFields) => {
+      const sink = createMockSink();
+      const transport = new StructuredLogTransport([sink], { redactFields });
+      const order = Object.defineProperty({ id: 1, lines: 200 }, 'toJSON', {
+        value: () => ({ id: 1, lines: '200 lines' }),
+      });
+
+      transport.log(makeLogRecord({ args: [order, new Date(0), { nested: order }] }));
+
+      expect(JSON.parse(JSON.stringify(sink.entries[0].attributes))).toEqual({
+        id: 1,
+        lines: '200 lines',
+        nested: { id: 1, lines: '200 lines' },
+      });
+    },
+  );
+
+  it.each(['total', 'toJSON'])('should write the line without an object whose %s getter throws', (name) => {
+    const sink = createMockSink();
+    const transport = new StructuredLogTransport([sink], { redactFields: ['note'] });
+    const order = Object.defineProperty({ page: 7 }, name, {
+      enumerable: true,
+      get: () => {
+        throw new Error('not loaded');
+      },
+    });
+
+    transport.log(makeLogRecord({ args: [order, { id: 1 }] }));
+
+    expect(sink.entries).toEqual([expect.objectContaining({ message: 'test message', attributes: { id: 1 } })]);
+  });
+
+  it('should leave an object out whole when one of its getters throws', () => {
+    const sink = createMockSink();
+    const order = {
+      page: 7,
+      get total(): number {
+        throw new Error('not loaded');
+      },
+    };
+
+    new StructuredLogTransport([sink]).log(makeLogRecord({ args: [{ id: 1 }, order] }));
+
+    expect(sink.entries).toEqual([expect.objectContaining({ attributes: { id: 1 } })]);
+  });
+
   it('should include static fields in every entry', () => {
     const sink = createMockSink();
     const transport = new StructuredLogTransport([sink], {

@@ -232,6 +232,19 @@ describe('federated-auth.session', () => {
       store.dispose();
     });
 
+    it('should keep what authenticate() returned, also through a round-trip, and omit it when it is not given', () => {
+      const store = new InMemoryFederatedAuthSessionStore();
+      const returned = { customClaims: { team: 'design' }, credentials: [{ key: 'crm', secret: 'sk-crm' }] };
+      const params = { ...makeCreateParams(), ...returned };
+
+      for (const session of [createFederatedAuthSession(params), store.createSession(params)]) {
+        expect(fromSessionRecord(toSessionRecord(session))).toMatchObject(returned);
+      }
+      expect(createFederatedAuthSession(makeCreateParams())).not.toHaveProperty('customClaims');
+      expect(createFederatedAuthSession(makeCreateParams())).not.toHaveProperty('credentials');
+      store.dispose();
+    });
+
     it('should create a session with custom TTL', () => {
       const params = makeCreateParams();
       const ttlMs = 5 * 60 * 1000;

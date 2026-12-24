@@ -9,7 +9,7 @@ import {
   JobAlreadyExistsError,
   JobsDisabledError,
 } from '../../errors';
-import { registrantOf } from '../../job/job-run-access';
+import { ANONYMOUS_REGISTRANT, makeRoomToRegister, registrantOf } from '../../job/job-run-access';
 import { MAX_RUNTIME_WORKFLOW_STEPS } from './runtime-workflow.limits';
 
 @Tool({
@@ -103,6 +103,7 @@ export default class RegisterWorkflowTool extends ToolContext {
     const workflowId = input.name;
 
     const owner = registrantOf(this.authInfo, this.scope.authoritiesContextBuilder);
+    makeRoomToRegister(workflowRegistry.getWorkflows(true), workflowRegistry, owner, 'workflow');
     workflowRegistry.registerDynamic({
       kind: WorkflowKind.DYNAMIC,
       provide: workflowId,
@@ -115,7 +116,7 @@ export default class RegisterWorkflowTool extends ToolContext {
         tags: input.tags,
         ...(input.startStepsWhenReady === undefined ? {} : { startStepsWhenReady: input.startStepsWhenReady }),
       },
-      registeredBy: owner.ownerSub ?? 'anonymous',
+      registeredBy: owner.ownerSub ?? ANONYMOUS_REGISTRANT,
       registeredAt: Date.now(),
       ...owner,
     });

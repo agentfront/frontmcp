@@ -38,7 +38,6 @@ export default defineConfig({
         heartbeatIntervalMs: 5000, // Write heartbeat every 5s (fast detection)
         heartbeatTtlMs: 15000, // 3x interval for TTL
         takeoverGracePeriodMs: 3000, // Wait 3s before claiming orphaned sessions
-        redisKeyPrefix: 'mcp:ha:', // Default prefix for all HA keys
       },
       server: {
         http: { port: 8080 },

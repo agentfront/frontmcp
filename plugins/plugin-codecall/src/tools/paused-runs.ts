@@ -17,10 +17,10 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
-/** A run `codecall.cancel` ended: it is never resumed or continued. */
+/** A run that `codecall.cancel`, or cancelling the request that ran it, ended: it is never resumed or continued. */
 export function runCancelledError(runId: string): PublicMcpError {
   return new PublicMcpError(
-    `Run "${runId}" was cancelled with codecall.cancel: it is not resumed, and nothing runs again`,
+    `Run "${runId}" was cancelled: it is not resumed, and nothing runs again`,
     'RUN_CANCELLED',
     410,
   );
@@ -61,20 +61,59 @@ export function runAlreadyContinuedError(runId: string): PublicMcpError {
 }
 
 /**
- * A retry of a request in which this call's run already answered, after a call with effects, while another part of the
- * request asked the client for something: the run's script is not run again, so no call runs twice.
+ * A retry of a request in which this call's run already ran, after a person's approval or with a call that has effects,
+ * while another part of the request asked the client for something: it is not run again, so no call runs twice.
  */
 export function runAlreadyEndedError(runId: string): PublicMcpError {
   return new PublicMcpError(
-    `Run "${runId}" already answered in an earlier round of this request, after calls with effects: this retry does ` +
-      'not run its script again, so no call runs twice',
+    `Run "${runId}" was already answered in an earlier round of this request, after a person approved it or a call with ` +
+      'effects ran, and there is no answer of it to give again: this retry does not run it again, so no call runs twice',
     'RUN_ALREADY_ENDED',
     409,
     undefined,
     {
-      say: "Read the run's outcome with codecall.status, and run the request's other scripts in a request of their own",
+      say: "Read the outcome of a script's run with codecall.status, and make the request's other calls in a request of their own",
       tool: 'codecall.status',
     },
+  );
+}
+
+/**
+ * A retry of a request of which a run is still at work, or was when an earlier round was answered and could not say
+ * since how it ended: no call of the request runs, and once it ended the same request gets what it answered and goes
+ * on.
+ */
+export function runStillRunningError(runId: string): PublicMcpError {
+  return new PublicMcpError(
+    `Run "${runId}" was still running when an earlier round of this request was answered, and has not answered since: ` +
+      'until it has, this call runs nothing, so no call runs twice',
+    'RUN_STILL_RUNNING',
+    409,
+    undefined,
+    {
+      say: 'Send the same request again in a while: it gets what the run answered. codecall.status shows how the run of a script ended',
+      tool: 'codecall.status',
+    },
+  );
+}
+
+/** What an answer adds when nobody was asked to approve a call, since the server could not keep what it answers. */
+export const NOT_KEPT_REASON =
+  'the server keeps as many answers of earlier calls as it may, so nobody was asked to approve it';
+
+/**
+ * A call that a server's own tool makes and a person has to approve, when what it answers could not be kept for a later
+ * round of the request: `runs.maxRecordsPerOwner` requests of the caller keep answers or wait for one, or the memory
+ * store is full. Nobody was asked.
+ */
+export function keptAnswersLimitError(): PublicMcpError {
+  return new PublicMcpError(
+    'The server keeps as many answers of earlier calls as it may, so it could not give the answer of this call to a ' +
+      'later round of the request: nobody was asked to approve the call, and it did not run',
+    'KEPT_ANSWERS_LIMIT',
+    429,
+    undefined,
+    { say: 'Make the call in a request of its own, with codecall.invoke or codecall.execute' },
   );
 }
 
@@ -88,8 +127,8 @@ export function runContinuationMismatchError(runId: string): PublicMcpError {
 }
 
 /**
- * A request whose link to a paused run could not be read or written: storage failed, so whether the request continues a
- * run is unknown. Nothing ran; the same request can be sent again.
+ * A request whose link to a paused run could not be read or written, or whose run could not be claimed: storage failed,
+ * so whether the request continues a run is unknown. Nothing ran; the same request can be sent again.
  */
 export function runLookupFailedError(): PublicMcpError {
   return new PublicMcpError(
@@ -97,7 +136,29 @@ export function runLookupFailedError(): PublicMcpError {
     'RUN_LOOKUP_FAILED',
     503,
     undefined,
-    { say: 'Send the same request again' },
+    { say: 'Send the same request again; a person who already approved it may be asked once more' },
+  );
+}
+
+/** A request sent again with answers, on a server whose storage cannot tell that they count once (no conditional writes). */
+export function approvalStorageUnsupportedError(): PublicMcpError {
+  return new PublicMcpError(
+    'This server cannot go on with a call whose request is sent again with answers: the storage of its approvals has ' +
+      'no conditional writes, so nothing was run',
+    'APPROVAL_STORAGE_UNSUPPORTED',
+    501,
+    undefined,
+    { say: 'Sending the request again does not help; the server needs another storage for review or budgets' },
+  );
+}
+
+/** A call that began after its request was answered with a question to the client, whose retry makes the call. */
+export function requestAnsweredError(): PublicMcpError {
+  return new PublicMcpError(
+    'The request was answered with a question to the client before this call began: nothing was run, and the ' +
+      "client's retry makes the call",
+    'REQUEST_ANSWERED',
+    409,
   );
 }
 
@@ -148,8 +209,8 @@ export interface PauseClaim {
  * Claims the run's pause for this caller, once, and keeps the run `resuming`, so no later read takes it for paused. The
  * claim outlives the pause by `runMs`, the time the resumed run may take; a pause that expired meanwhile is not found.
  * A failure before the resumed run starts releases the claim and keeps the run paused, so it can be resumed again; so
- * does the claim's `keepPaused`, for a resumed run that ended before any call (its script review refused it, or
- * failed). The pause it keeps holds `correctedArguments`, so a retry of the resume runs the call as it was corrected;
+ * does the claim's `keepPaused`, for a resumed run that ended before any call ran (its script review refused it or
+ * failed, or it diverged from the record). The pause it keeps holds `correctedArguments`, so a retry of the resume runs the call as it was corrected;
  * corrected arguments that would not let the pause be kept whole are refused before the claim.
  */
 export async function claimPausedRun(

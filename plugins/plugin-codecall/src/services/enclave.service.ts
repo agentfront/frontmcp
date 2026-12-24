@@ -4,6 +4,7 @@ import type { ConsoleHandler, ReferenceSidecarOptions } from '@enclave-vm/core';
 import type { ReviewContext, ReviewOptions, ReviewReport, ToolHandler } from '@enclave-vm/core/worker';
 
 import { Provider, ProviderScope, type FrontMcpLogger } from '@frontmcp/sdk';
+import { safeStringify } from '@frontmcp/utils';
 
 import type { CodeCallVmEnvironment, ResolvedCodeCallVmOptions } from '../codecall.symbol';
 import type { CodeCallSidecarOptions } from '../codecall.types';
@@ -32,7 +33,7 @@ import {
   type CodeCallScriptRuntimes,
 } from './runtime';
 import { ExecutionGate } from './runtime/execution-gate';
-import { ScriptConsoleLog } from './script-console';
+import { SCRIPT_LOG_FULL, SCRIPT_LOG_MAX_CHARACTERS, ScriptConsoleLog } from './script-console';
 
 /**
  * Result from enclave execution - maps to existing VmExecutionResult interface
@@ -72,6 +73,8 @@ export interface EnclaveExecutionResult {
   };
   /** Every decision of the review hooks, when the run was reviewed. */
   review?: ReviewReport;
+  /** Set when the `signal` of {@link EnclaveService.execute} ended the execution. */
+  cancelled?: true;
 }
 
 /** The review of one run: Enclave's hooks, and the caller they receive as `context`. */
@@ -323,6 +326,8 @@ export default class EnclaveService {
    * @param environment - The VM environment with callTool, getTool, etc.
    * @param journal - Records each tool call as the tool handler is entered; closed when the run returns
    * @param review - The review of the script and each call, when the server's `review` is on
+   * @param signal - Ends the execution once aborted, with a `cancelled` result: it returns at once, also while a tool
+   *   the script called still runs, and what is left of the script reaches no tool or host function
    * @returns Execution result with success/error and logs
    * @throws ScriptTooLargeError if script exceeds max length and sidecar is disabled
    */
@@ -331,6 +336,7 @@ export default class EnclaveService {
     environment: CodeCallVmEnvironment,
     journal = new RunJournal(),
     review?: EnclaveRunReview,
+    signal?: AbortSignal,
   ): Promise<EnclaveExecutionResult> {
     const logs: string[] = [];
 
@@ -432,7 +438,7 @@ export default class EnclaveService {
         }
       : undefined;
 
-    const hostFunctions = this.hostFunctionsOf(environment, logs, gate);
+    const hostFunctions = this.hostFunctionsOf(environment, logs, gate, replay);
     const { rapidEnumerationThreshold, rapidEnumerationOverrides } = this.vmOptions;
 
     const spec: CodeCallScriptRunSpec = {
@@ -462,7 +468,10 @@ export default class EnclaveService {
         ...(rapidEnumerationThreshold !== undefined && { threshold: rapidEnumerationThreshold }),
         ...(rapidEnumerationOverrides !== undefined && { overrides: rapidEnumerationOverrides }),
       },
-      ...(review && { review: journaledReviewHooks(review.hooks, journal), reviewContext: review.context }),
+      ...(review && {
+        review: gate.guardReviewHooks(journaledReviewHooks(review.hooks, journal)),
+        reviewContext: review.context,
+      }),
       ...replay?.hooks,
     };
 
@@ -482,8 +491,16 @@ export default class EnclaveService {
       return replayRefusal(settings.runtime, logs);
     }
 
+    let abandoned: Promise<unknown> | undefined;
+    const cancellation = cancellationOf(signal, () => gate.close());
     try {
-      const result = await runner.run(script);
+      if (signal?.aborted) return cancelledResult(logs);
+      const running = runner.run(script);
+      const result = await Promise.race([running, cancellation.cancelled]);
+      if (!result) {
+        abandoned = running;
+        return cancelledResult(logs);
+      }
       gate.close();
       // The calls still running in their tools: a refusal held while they settle is not one (see `releaseRefusal`).
       const pendingToolCalls = journal.running();
@@ -493,9 +510,12 @@ export default class EnclaveService {
       const ended = replay ? replayEndOf(replay, result, mapped, runner.reportsRefusals === true) : mapped;
       return result.review ? { ...ended, review: result.review } : ended;
     } finally {
+      cancellation.dispose();
       gate.close();
       journal.close();
-      runner.dispose();
+      // The sandbox takes no signal: a cancelled script goes on behind the closed gate until it ends or times out
+      if (abandoned) void abandoned.catch(() => undefined).finally(() => runner.dispose());
+      else runner.dispose();
     }
   }
 
@@ -529,30 +549,45 @@ export default class EnclaveService {
   }
 
   /**
-   * The host functions a script may call: `getTool` always, `mcpLog` and `mcpNotify` when the
-   * environment has them. Each is closed with the execution.
+   * The host functions a script may call: `getTool` always, `mcpLog` and `mcpNotify` when the environment has them, up
+   * to {@link SCRIPT_LOG_MAX_CHARACTERS} together. Each is closed with the execution.
    */
   private hostFunctionsOf(
     environment: CodeCallVmEnvironment,
     logs: string[],
     gate: ExecutionGate,
+    replay?: RunReplay,
   ): Record<string, CodeCallHostFunction> {
     const { getTool, mcpLog, mcpNotify } = environment;
     const functions: Record<string, CodeCallHostFunction> = {
       getTool: gate.guardHostFunction('getTool', (name) => getTool(name as string)),
     };
-    if (mcpLog) {
-      functions['mcpLog'] = gate.guardHostFunction('mcpLog', (level, message, metadata) => {
+    const log: CodeCallHostFunction | undefined =
+      mcpLog &&
+      ((level, message, metadata) => {
         const logLevel = level as 'debug' | 'info' | 'warn' | 'error';
         mcpLog(logLevel, message as string, metadata as Record<string, unknown> | undefined);
         logs.push(`[mcp:${logLevel}] ${message as string}`);
       });
-    }
+    let characters = 0;
+    const bounded =
+      (write: CodeCallHostFunction): CodeCallHostFunction =>
+      (...args) => {
+        const full = characters > SCRIPT_LOG_MAX_CHARACTERS;
+        if (!full) characters += safeStringify(args).length;
+        if (characters <= SCRIPT_LOG_MAX_CHARACTERS) return write(...args);
+        // Enclave's rate limit counts a dropped line too
+        return full || !log ? replay?.hostFunctionCalled() : log('warn', SCRIPT_LOG_FULL);
+      };
+    if (log) functions['mcpLog'] = gate.guardHostFunction('mcpLog', bounded(log));
     if (mcpNotify) {
-      functions['mcpNotify'] = gate.guardHostFunction('mcpNotify', (event, payload) => {
-        mcpNotify(event as string, payload as Record<string, unknown>);
-        logs.push(`[notify] ${event as string}`);
-      });
+      functions['mcpNotify'] = gate.guardHostFunction(
+        'mcpNotify',
+        bounded((event, payload) => {
+          mcpNotify(event as string, payload as Record<string, unknown>);
+          logs.push(`[notify] ${event as string}`);
+        }),
+      );
     }
     return functions;
   }
@@ -703,6 +738,33 @@ function divergedResult(
 ): EnclaveExecutionResult {
   const { name, message, code } = why;
   return { success: false, error: { name, message, code }, logs: mapped.logs, timedOut: false, stats: mapped.stats };
+}
+
+/** Calls `onCancel`, and settles `cancelled`, as soon as `signal` aborts; `dispose()` stops listening to it. */
+function cancellationOf(
+  signal: AbortSignal | undefined,
+  onCancel: () => void,
+): { cancelled: Promise<undefined>; dispose: () => void } {
+  let onAbort = (): void => undefined;
+  const cancelled = new Promise<undefined>((resolve) => {
+    onAbort = () => {
+      onCancel();
+      resolve(undefined);
+    };
+  });
+  signal?.addEventListener('abort', onAbort, { once: true });
+  return { cancelled, dispose: () => signal?.removeEventListener('abort', onAbort) };
+}
+
+/** An execution its caller's signal ended. */
+function cancelledResult(logs: string[]): EnclaveExecutionResult {
+  return {
+    success: false,
+    cancelled: true,
+    error: { name: 'AbortError', code: 'CANCELLED', message: 'The script was cancelled' },
+    logs,
+    timedOut: false,
+  };
 }
 
 /** A run that replays another, refused before any of it ran: the runtime cannot replay a run's clock, random and call order. */

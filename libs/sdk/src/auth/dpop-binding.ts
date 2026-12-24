@@ -1,10 +1,17 @@
-import { DPOP_SIGNING_ALGORITHMS, type DpopOptions } from '@frontmcp/auth';
-import { createStorage, randomUUID, type RootStorage } from '@frontmcp/utils';
+import {
+  checkTokenBinding,
+  DPOP_SIGNING_ALGORITHMS,
+  extractBearerToken,
+  type DpopOptions,
+  type TokenBindingRefusal,
+} from '@frontmcp/auth';
+import { createStorage, parseAuthorizationCredentials, randomUUID, type RootStorage } from '@frontmcp/utils';
 
 import {
   getRequestBaseUrl,
   isRedisConnectionOptions,
   redisStorageConfigOf,
+  ServerRequestTokens,
   type RedisConnectionOptions,
   type ScopeEntry,
   type ServerRequest,
@@ -25,6 +32,45 @@ export function dpopRequestUrl(request: ServerRequest): string {
   const { originalUrl, url, path } = request as { originalUrl?: string; url?: string; path?: string };
   const target = originalUrl ?? url ?? path ?? '/';
   return new URL(target, `${getRequestBaseUrl(request)}/`).toString();
+}
+
+/** The access token of a request, and what the request sends to use it. */
+export interface PresentedToken {
+  token?: string;
+  /** The scheme the token came with: `DPoP` for a sender-constrained token (RFC 9449 §7.1), else `Bearer`. */
+  tokenScheme?: 'bearer' | 'dpop';
+  /** The request's `DPoP` header, as sent (several are joined with commas). */
+  dpopHeader?: string;
+}
+
+export function presentedTokenOf(request: ServerRequest): PresentedToken {
+  const authorization = request.headers?.['authorization'] as string | undefined;
+  const dpopToken = parseAuthorizationCredentials(authorization, 'DPoP');
+  const token = extractBearerToken(authorization) ?? dpopToken;
+  const dpopHeader = request.headers?.['dpop'] as string | string[] | undefined;
+  return {
+    token,
+    tokenScheme: dpopToken ? 'dpop' : token ? 'bearer' : undefined,
+    dpopHeader: Array.isArray(dpopHeader) ? dpopHeader.join(',') : dpopHeader,
+  };
+}
+
+/** Whether a request may use the verified access token it presents: undefined when it may (`checkTokenBinding`). */
+export function tokenBindingRefusal(
+  scope: ScopeEntry,
+  request: ServerRequest,
+  presented: PresentedToken,
+  claims: Record<string, unknown> | undefined,
+): Promise<TokenBindingRefusal | undefined> {
+  return checkTokenBinding({
+    ...presented,
+    claims,
+    dpop: dpopOptionsOf(scope.auth?.options),
+    method: request.method,
+    url: () => dpopRequestUrl(request),
+    claimOnce: async (key, ttlMs) =>
+      (await dpopClaimOnce(scope)(key, ttlMs)) || request[ServerRequestTokens.admitted] === true,
+  });
 }
 
 const replayStores = new WeakMap<ScopeEntry, Promise<RootStorage>>();

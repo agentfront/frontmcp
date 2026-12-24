@@ -16,6 +16,7 @@ import {
   type FrontMcpConfigInput,
   type LogRecord,
 } from '../../common';
+import { FrontMcpContextStorage } from '../../context';
 import {
   EventForbiddenError,
   EventNotFoundError,
@@ -56,6 +57,8 @@ const vaultOpened = event({
 const allEvents: EventType[] = [orderCreated, auditLogged, webhookOnly, vaultOpened];
 
 const logLines: string[] = [];
+/** The session of the request each line was logged in. */
+const loggedIn: Array<string | undefined> = [];
 
 /** Keeps what the server logs. */
 @LogTransport({ name: 'EventStreamCapture', description: 'Captures log lines' })
@@ -63,6 +66,7 @@ class CaptureLogTransport extends LogTransportInterface {
   /** Keeps the message of one log record. */
   log(record: LogRecord): void {
     logLines.push(record.message);
+    loggedIn.push(new FrontMcpContextStorage().getStore()?.sessionId);
   }
 }
 
@@ -215,14 +219,28 @@ describe('events:stream', () => {
     expect(scope.events?.streams?.size).toBe(0);
   });
 
-  it('logs an onUnsubscribe that throws', async () => {
-    onUnsubscribe.mockRejectedValueOnce(new Error('upstream'));
-    const stream = await openStream(scope);
+  it.each([
+    ['rejects', () => Promise.reject(new Error('upstream'))],
+    [
+      'throws',
+      () => {
+        throw new Error('upstream');
+      },
+    ],
+  ])('logs an onUnsubscribe that %s, in the request of the reader', async (_how, fail) => {
+    const logged = await startScope({ logging: capturedLogging });
+    logLines.length = 0;
+    loggedIn.length = 0;
+    onUnsubscribe.mockImplementationOnce(fail);
+    const stream = await openStream(logged);
 
     stream.close();
     await new Promise((resolve) => setImmediate(resolve));
 
     expect(onUnsubscribe).toHaveBeenCalledTimes(1);
+    expect(logLines).toEqual([expect.stringContaining('onUnsubscribe of event "order.created" failed')]);
+    expect(loggedIn).toEqual(['ada-session']);
+    await logged.dispose();
   });
 
   describe('refusals', () => {

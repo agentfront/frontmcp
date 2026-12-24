@@ -242,7 +242,15 @@ With `'inherit'`, `/skills`, `/llm.txt` and `/llm_full.txt` need the same creden
 as the MCP endpoint (401/403 otherwise; only a public-mode server lets everyone in),
 and skills with `authorities` are listed only for a caller whose verified claims
 satisfy them. The other modes surface no claims, so gated skills are never served
-over HTTP there, and `GET /skills/<gated id>` answers 404.
+over HTTP there, and `GET /skills/<gated id>` answers 404. So does a skill with
+`authorities` from an external provider on a server without an `authorities` config.
+
+`/llm_full.txt` and `GET /skills/<id>` give the schemas of the tools the caller's
+`tools/list` has. Every other tool a skill names (its `authorities` or `publicAccess`
+leave it out, it is off, or it is for agents only) is among the missing tools. The
+modes that surface no claims have no schema of a tool with `authorities`: use
+`'inherit'` for a client that plans with those. A custom route passes the caller to
+`formatSkillsForLlmFull(registry, tools, 'http', skills, { scope, context, authInfo })`.
 
 Custom routes that guard skills content should call `authorizeSkillHttpRequest(scope,
 skillsConfig, request)` from `@frontmcp/sdk`, which covers every mode.
@@ -267,6 +275,10 @@ skillsConfig: {
 ```
 
 Memory cache is the default; for multi-pod deployments use Redis or another supported provider.
+
+`/llm.txt` and `/llm_full.txt` are kept. A kept document is served only while everything it prints (the skills' text, the tools and their schemas) is still what this server would print, so a changed skill shows at once. Each server of a process has its own cache. Servers that share a Redis need a `keyPrefix` each (default `frontmcp:skills:<scope id>:cache:`): with the same one they replace each other's documents, and none is ever reused.
+
+The answers of `/llm.txt`, `/llm_full.txt` and `/skills` carry `Cache-Control: no-store`: what they give depends on the caller, so no client or proxy keeps them.
 
 ## Audit Log
 

@@ -19,7 +19,7 @@ import { randomUUID, sha256Hex } from '@frontmcp/utils';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type SessionIdPayload } from '../common/types';
 import { type FetchEgressOptionsInterface } from '../common/types/options/outbound-fetch';
-import { type ElicitOptions, type ElicitResult } from '../elicitation';
+import { type ElicitAnswer, type ElicitOptions, type ElicitResult } from '../elicitation';
 import { checkedElicitAnswer } from '../elicitation/helpers/checked-elicit-answer';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { AIPlatformType, ClientInfo } from '../notification';
@@ -28,8 +28,16 @@ import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import { getRunningFlow } from './running-flow';
 import { generateTraceContext, type TraceContext } from './trace-context';
 
-/** Symbol key for storing pre-resolved elicit result in context store */
-const PRE_RESOLVED_ELICIT_KEY = Symbol.for('frontmcp:pre-resolved-elicit');
+/** Symbol key for the answers the questions of a call that runs again got (see {@link FrontMcpContext.setElicitAnswers}) */
+const ELICIT_ANSWERS_KEY = Symbol.for('frontmcp:elicit-answers');
+
+/** The answers a run was started with: those its questions have not taken yet, and those they took, in order. */
+interface ElicitAnswers {
+  left: ElicitAnswer[];
+  taken: ElicitAnswer[];
+  /** How often an earlier run asked another question than the one that was answered. */
+  questionChanges: number;
+}
 
 /** Symbol key for the in-flight MRTR exchange (protocol 2026-07-28) */
 const MRTR_EXCHANGE_KEY = Symbol.for('frontmcp:mrtr-exchange');
@@ -69,18 +77,22 @@ export interface MrtrExchangeRef {
       url?: string;
     },
     inputKey?: string,
+    onChange?: (changes: number) => void,
   ): ElicitResult<unknown>;
 
-  resolveSampling(pending: {
-    messages: unknown[];
-    maxTokens: number;
-    systemPrompt?: string;
-    modelPreferences?: Record<string, unknown>;
-    temperature?: number;
-    stopSequences?: string[];
-    includeContext?: 'none' | 'thisServer' | 'allServers';
-    metadata?: Record<string, unknown>;
-  }): { role: string; content: unknown; model?: string; stopReason?: string };
+  resolveSampling(
+    pending: {
+      messages: unknown[];
+      maxTokens: number;
+      systemPrompt?: string;
+      modelPreferences?: Record<string, unknown>;
+      temperature?: number;
+      stopSequences?: string[];
+      includeContext?: 'none' | 'thisServer' | 'allServers';
+      metadata?: Record<string, unknown>;
+    },
+    onChange?: (changes: number) => void,
+  ): { role: string; content: unknown; model?: string; stopReason?: string };
 
   resolveRoots(): { roots: Array<{ uri: string; name?: string }> };
 
@@ -98,6 +110,40 @@ export interface MrtrExchangeRef {
 
   /** A `requestState` for the client to echo: the answers so far and the carried values, as they are now. */
   requestState?(): string;
+
+  /** Calls `settle` before an answer that asks the client for something is built; false when one already went out. */
+  beforeAsking?(settle: (late: Promise<void>) => Promise<void>): boolean;
+
+  /** Calls `end` before the request's last answer goes out, one that asks the client for nothing. */
+  beforeEnd?(end: () => Promise<unknown>): void;
+
+  /** Says that the request is over, unless an answer that asks the client for something went out. */
+  end?(): Promise<void>;
+
+  /** When a `requestState` minted from now on expires (epoch ms); undefined for the default lifetime. */
+  readonly stateExpiresAt?: number;
+
+  /**
+   * The input scope of a call made while the request is served (`<prefix><place>`): the one it asked the client in on an
+   * earlier run, found by its tool and arguments, else a place where no other call asked.
+   */
+  callScope?(call: {
+    prefix: string;
+    name: string;
+    args: unknown;
+    place?: number;
+    since?: number;
+    exact?: boolean;
+  }): string;
+
+  /** Says that the calls of `prefix` are made again in this request, so each finds the scope it had. */
+  restartCalls?(prefix: string): void;
+
+  /** The name `what` was carried under on an earlier run, also in a call whose arguments change; `name` otherwise. */
+  nameOf?(name: string, what: string): string;
+
+  /** Says that an input scope names the one question asked in it, which is the same one in other words. */
+  nameQuestion?(scope: string): void;
 
   /** The input requests the calling code's input scope counted so far, which a resumed call counts on from. */
   inputCounts?(): Record<string, Record<string, number>>;
@@ -175,6 +221,12 @@ export interface FrontMcpContextArgs {
    */
   platformEnv?: unknown;
   /**
+   * Whether the context is no request, but holds `platformEnv` for work that every caller shares (see
+   * {@link FrontMcpContext.forSharedWork}).
+   * @internal
+   */
+  bindingsOnly?: boolean;
+  /**
    * The incoming HTTP request whose caller the server's auth has not admitted yet. Only the HTTP entry
    * points set it: any other context is the server process's own, and its caller is authorized.
    * @internal
@@ -195,6 +247,8 @@ export interface FollowUpTemplate {
   readonly sessionMetadata?: SessionIdPayload;
   /** The request asked for skills-only mode, which its later work stays in. */
   readonly skillsOnly: boolean;
+  /** The caller admitted for `args.unverifiedRequest` in one of the requests made from it, for those that follow. */
+  admitted?: Partial<AuthInfo>;
 }
 
 /**
@@ -347,6 +401,12 @@ export class FrontMcpContext {
    */
   readonly platformEnv: unknown;
 
+  /**
+   * Whether this is no request, but the bindings for shared work alone (see {@link FrontMcpContextArgs.bindingsOnly}).
+   * @internal
+   */
+  readonly bindingsOnly: boolean;
+
   // =====================
   // Auth (mutable, progressively populated)
   // =====================
@@ -357,6 +417,8 @@ export class FrontMcpContext {
   private _sessionMetadata?: SessionIdPayload;
   private _credentialMiddleware?: FetchCredentialApplier;
   private _unverifiedRequest?: Record<string, unknown>;
+  /** What this request was made from, when that has an unverified request. */
+  private _followUpOf?: FollowUpTemplate;
 
   // =====================
   // References (pointers)
@@ -396,6 +458,7 @@ export class FrontMcpContext {
     this._authInfo = args.authInfo ?? {};
     this._unverifiedRequest = args.unverifiedRequest;
     this.platformEnv = args.platformEnv;
+    this.bindingsOnly = args.bindingsOnly ?? false;
 
     // Configuration with defaults
     this.config = {
@@ -458,6 +521,18 @@ export class FrontMcpContext {
   recordAuthorization(authInfo: Partial<AuthInfo>): void {
     this.updateAuthInfo(authInfo);
     this._unverifiedRequest = undefined;
+  }
+
+  /**
+   * Record the caller the server's auth admitted for {@link unverifiedRequest}. The follow-up requests after this one
+   * start with that caller until its credentials expire: some, such as a DPoP proof, can be verified only once.
+   *
+   * @param authInfo - The auth info of the verified authorization
+   * @internal
+   */
+  admitCaller(authInfo: Partial<AuthInfo>): void {
+    this.recordAuthorization(authInfo);
+    if (this._followUpOf) this._followUpOf.admitted = authInfo;
   }
 
   /**
@@ -651,21 +726,49 @@ export class FrontMcpContext {
   }
 
   // =====================
-  // Pre-Resolved Elicit
+  // Elicit Answers
   // =====================
 
   /**
-   * Set a pre-resolved elicit result for fallback continuation.
+   * Set the answers the questions of a call got so far, for the run `sendElicitationResult` starts: each `elicit()`
+   * takes the one given to its question.
    *
-   * Used when sendElicitationResult is called to re-invoke the original tool
-   * with the user's response already available. The tool's elicit() call will
-   * return this result immediately instead of making a new elicit request.
-   *
-   * @param result - The elicit result from the user
    * @internal
    */
-  setPreResolvedElicitResult(result: ElicitResult<unknown>): void {
-    this.store.set(PRE_RESOLVED_ELICIT_KEY, result);
+  setElicitAnswers(answers: readonly ElicitAnswer[], questionChanges = 0): void {
+    this.store.set(ELICIT_ANSWERS_KEY, { left: [...answers], taken: [], questionChanges } satisfies ElicitAnswers);
+  }
+
+  /**
+   * The answer to the question of this digest, once per run; undefined when the person was not asked it yet.
+   *
+   * @internal
+   */
+  takeElicitAnswer(digestOf: () => string): ElicitResult<unknown> | undefined {
+    const answers = this.store.get(ELICIT_ANSWERS_KEY) as ElicitAnswers | undefined;
+    if (!answers?.left.length) return undefined;
+    const question = digestOf();
+    const answer = answers.left.find((given) => given.question === question);
+    if (!answer) return undefined;
+    answers.left.splice(answers.left.indexOf(answer), 1);
+    answers.taken.push(answer);
+    return answer.result;
+  }
+
+  /**
+   * What the next question of the call is kept with: the answers this run took so far, and how often the call asked
+   * another question than the one that was answered. `isAnother`: this run did, as an answer is left.
+   *
+   * @internal
+   */
+  elicitProgress(): { answers: readonly ElicitAnswer[]; questionChanges: number; isAnother: boolean } {
+    const given = this.store.get(ELICIT_ANSWERS_KEY) as ElicitAnswers | undefined;
+    const isAnother = !!given?.left.length;
+    return {
+      answers: given?.taken ?? [],
+      questionChanges: (given?.questionChanges ?? 0) + Number(isAnother),
+      isAnother,
+    };
   }
 
   // =====================
@@ -716,29 +819,6 @@ export class FrontMcpContext {
    */
   getRequestNotificationSink(): RequestNotificationSinkRef | undefined {
     return this.store.get(REQUEST_NOTIFICATION_SINK_KEY) as RequestNotificationSinkRef | undefined;
-  }
-
-  /**
-   * Get the pre-resolved elicit result, if any.
-   *
-   * Called by elicit() to check if a result was pre-resolved (fallback continuation).
-   *
-   * @returns The pre-resolved result, or undefined if not set
-   * @internal
-   */
-  getPreResolvedElicitResult(): ElicitResult<unknown> | undefined {
-    return this.store.get(PRE_RESOLVED_ELICIT_KEY) as ElicitResult<unknown> | undefined;
-  }
-
-  /**
-   * Clear the pre-resolved elicit result.
-   *
-   * Called after the result has been consumed to prevent it from being used again.
-   *
-   * @internal
-   */
-  clearPreResolvedElicitResult(): void {
-    this.store.delete(PRE_RESOLVED_ELICIT_KEY);
   }
 
   // =====================
@@ -801,6 +881,24 @@ export class FrontMcpContext {
   }
 
   /**
+   * What work that every caller shares keeps of this request: the platform's bindings, which belong to the deployment,
+   * in a context that names nobody. Undefined for a request without bindings: such work has no context then, as at
+   * startup.
+   * @internal
+   */
+  forSharedWork(): FrontMcpContext | undefined {
+    if (this.bindingsOnly) return this;
+    if (this.platformEnv === undefined) return undefined;
+    return new FrontMcpContext({
+      sessionId: `anon:${randomUUID()}`,
+      scopeId: this.scopeId,
+      config: this.config,
+      platformEnv: this.platformEnv,
+      bindingsOnly: true,
+    });
+  }
+
+  /**
    * A new request made from `template`, with a request id of its own.
    * @internal
    */
@@ -811,6 +909,11 @@ export class FrontMcpContext {
     context._platformType = template.platformType;
     context._sessionMetadata = template.sessionMetadata;
     if (template.skillsOnly) context.set(SKILLS_ONLY_REQUEST, true);
+    if (template.args.unverifiedRequest) {
+      context._followUpOf = template;
+      const { admitted } = template;
+      if (admitted && (admitted.expiresAt ?? Infinity) * 1000 > Date.now()) context.recordAuthorization(admitted);
+    }
     return context;
   }
 
@@ -901,8 +1004,8 @@ export class FrontMcpContext {
    * - x-request-id header
    * - The request's x-frontmcp-* headers, only for origins in forwardCustomHeadersTo
    *
-   * Refuses, with EgressDeniedError, a destination `fetch.egress` refuses: by default a loopback, private, link-local
-   * or cloud metadata address, checked after DNS on each redirect hop.
+   * Refuses, with EgressDeniedError, a URL that is not http or https, and a destination `fetch.egress` refuses: by
+   * default a loopback, private, link-local or cloud metadata address, checked after DNS on each redirect hop.
    *
    * @param input - Request URL or Request object
    * @param init - Request options
@@ -926,11 +1029,11 @@ export class FrontMcpContext {
       if (isFrontMcpCredentials(creds)) {
         providerCredentialsUsed = true;
         if (this._credentialMiddleware) {
-          const result = await this._credentialMiddleware.applyCredentials(
-            requestUrlOf(input),
-            init as FrontMcpFetchInit,
-            { checkAddresses: egress.egressAddressCheck(this.config.egress, requestUrlOf(input)), fallback: send },
-          );
+          const url = egress.requestUrlOf(input);
+          const result = await this._credentialMiddleware.applyCredentials(url, init as FrontMcpFetchInit, {
+            checkAddresses: egress.egressAddressCheck(this.config.egress, url),
+            fallback: send,
+          });
           effectiveInit = result.init;
           if (result.send) send = egress.egressCheckedSend(this.config.egress, result.send);
           // Preserve Request method/body when URL changes (e.g., queryApplier)
@@ -956,7 +1059,7 @@ export class FrontMcpContext {
 
     const inputRequest = effectiveInput instanceof Request ? effectiveInput : undefined;
     const headers = new Headers(effectiveInit.headers ?? inputRequest?.headers);
-    const targetOrigin = originOf(requestUrlOf(effectiveInput));
+    const targetOrigin = originOf(egress.requestUrlOf(effectiveInput));
 
     // The caller's token goes only to allow-listed origins, and never alongside provider credentials.
     const forwardsCallerToken =
@@ -1019,12 +1122,6 @@ export class FrontMcpContext {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
     }
   }
-}
-
-function requestUrlOf(input: RequestInfo | URL): string {
-  if (typeof input === 'string') return input;
-  if (input instanceof URL) return input.href;
-  return input.url;
 }
 
 function originOf(url: string): string | undefined {

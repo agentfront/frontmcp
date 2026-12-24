@@ -4,7 +4,7 @@
  * Used for providers configured with `loading: 'lazy'` (default).
  * A factory or refresh that throws is answered with `CredentialProviderFailedError`, its message logged only at debug.
  * Prevents concurrent loads of one provider for one caller (deduplication). A `global` provider's factory and refresh
- * get no caller identity: its credential is the server's.
+ * get no caller identity, and run outside the caller's request: its credential is the server's.
  */
 
 import type { AuthLogger } from '../../common/auth-logger.interface';
@@ -12,7 +12,7 @@ import type { Credential } from '../../session';
 import type { NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext, ResolvedCredential } from '../auth-providers.types';
 import { credentialFailureOf } from '../credential-failure';
-import { extractCredentialExpiry, factoryContextFor } from '../credential-helpers';
+import { askForCredential, extractCredentialExpiry, factoryContextFor } from '../credential-helpers';
 
 /**
  * What tells one load apart: the provider and connection, and the session and user the factory loads it for (none when
@@ -71,10 +71,8 @@ export class LazyCredentialLoader {
     this.logger?.debug(`Loading lazy credential: ${config.name}`);
 
     try {
-      const credential = await config.factory({
-        ...factoryContextFor(config.scope, context),
-        metadata: config.metadata,
-      });
+      const factoryContext = { ...factoryContextFor(config.scope, context), metadata: config.metadata };
+      const credential = await askForCredential(config.scope, () => config.factory(factoryContext));
 
       if (!credential) {
         this.logger?.debug(`Lazy credential "${config.name}" returned null`);
@@ -120,7 +118,9 @@ export class LazyCredentialLoader {
         metadata: config.metadata,
         existingCredential: context.existingCredential,
       };
-      const credential = config.refresh ? await config.refresh(refreshContext) : await config.factory(refreshContext);
+      const credential = await askForCredential(config.scope, () =>
+        config.refresh ? config.refresh(refreshContext) : config.factory(refreshContext),
+      );
 
       if (!credential) {
         this.logger?.debug(`Credential refresh "${config.name}" returned null`);

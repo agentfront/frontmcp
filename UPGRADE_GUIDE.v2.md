@@ -236,29 +236,29 @@ what is left for you.
 
 Find the entries of an area:
 
-| Area                                                           |                                                                                                                                                                                                                                                   |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                     |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231                                                                                                                                                                   |
-| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                                                                  |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                                                                |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                                                        |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                                                                   |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243 |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243                                                                                                                                        |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                              |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182                                                                                                                                        |
-| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                              |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215                                                                                                                                                                                              |
-| Skills                                                         | BC2-008                                                                                                                                                                                                                                           |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                                                     |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                                                       |
-| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                  |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                                                        |
-| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                  |
-| Channels                                                       | BC2-220, BC2-221, BC2-222                                                                                                                                                                                                                         |
-| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                           |
+| Area                                                           |                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                                                                                                                                                                                       |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296                                                                                                                                                                                                                                                                                                          |
+| Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                                                                                                           |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292                                                                                                                                                                                                                                                                                                                                     |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299                                                                                                                                                                                                                         |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297                                                                                                                                                                                                                                                                                        |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294 |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301                                                                                                                                                                                                                                                                                        |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296                                                                                                                                                                                                                                                                                                          |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276                                                                                                                                                                                                                                                             |
+| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284                                                                                                                                                                                                                                                                                                                                     |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                        |
+| Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315                                                                                                                                                                                                                                                                                                                                                       |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                   |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306                                                                                                                               |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                     |
+| Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283                                                                                                                                                                                                                                                                                                                                                                         |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                                                                                                                 |
+| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259                                                                                                                                                                                                                                                                                                                                                                                  |
+| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                                                                                                                                                                             |
 
 ### Changes
 
@@ -2179,7 +2179,8 @@ let pending tool approval requests be decided or expire, and upgrade every repli
 window where budgets apply: a retry that 2.0 receives for a run paused under 1.x starts a new run, so its completed
 calls run again. After it, start a paused run again with `codecall.execute`, request an answer again for a new handle,
 and expect each signed-in caller's budgets to count from zero and a user another issuer named to consent and approve
-the client again.
+the client again. An approval of a CodeCall call or script given under 1.x is asked for once more, since its id now
+covers the tools too.
 
 Until access tokens issued before the upgrade expire, a user another issuer named counts CodeCall budgets under
 the bare subject with such a token and under issuer and subject with a new one. Code that grants tool approvals
@@ -2623,6 +2624,27 @@ auth: { mode: 'local', local: { issuer: 'https://mcp.example.com' } },
 **Verify:** a user who connects an app again keeps it across a restart, and the store's keys for them start with `q:`
 after its prefix (`authproviders:q:user:` in the vault).
 
+#### BC2-225: CodeCall leaves out tools for the app page only
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-225-codecall-leaves-out-tools-for-the-app-page-only)
+
+**Applies when:** the project uses CodeCall and a tool declares `_meta: { ui: { visibility: ['app'] } }`, in either quote
+style and also with the array over several lines (`-U`):
+
+```bash
+rg -nU "visibility['\"]?:\s*\[\s*['\"]app['\"]\s*,?\s*\]" -g '!node_modules'
+```
+
+**Change:** a tool scripts or the model use names both. A tool for the page alone keeps `['app']`, and in the mode
+`codecall_only` (the default) needs `visibleInListTools: true` for the page's own call, as in 1.x:
+
+```ts
+_meta: { ui: { visibility: ['model', 'app'] } }, // for the model and the page
+_meta: { ui: { visibility: ['app'] } }, codecall: { visibleInListTools: true }, // for the page alone
+```
+
+**Verify:** `codecall.search` finds the tools for the model and none for the page alone, and the page still calls its own.
+
 #### BC2-226: An OpenAPI call is checked against its whole schema and sends each query value under its own name
 
 **Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-226-an-openapi-call-is-checked-against-its-whole-schema-and-sends-each-query-value-under-its-own-name)
@@ -2652,6 +2674,40 @@ Rename a property of an exploded object that has the name of another query param
 takes an input that fits in a question of 8,192 characters.
 
 **Verify:** the calls your tests and clients make answer as before, and each startup warning names a keyword you expect.
+
+#### BC2-227: A hook does not switch the tool of a CodeCall call
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-227-a-hook-does-not-switch-the-tool-of-a-codecall-call)
+
+**Applies when:** the project uses CodeCall and one of its hooks on `tools:call-tool` switches a call to another tool:
+
+```bash
+rg -n "state\.set\(\s*['\"](tool|input)['\"]|state\.tool\s*=[^=]|\.name\s*=[^=]" -g '*.ts' -g '!node_modules'
+```
+
+Of the matches, only a hook that changes `state.input.name` or `state.tool` is concerned; one that changes the
+arguments is not.
+
+**Change:** one of the two. Keep the hook, which still switches a client's own calls, and let scripts and
+`codecall.invoke` name the second tool themselves:
+
+```ts
+return await callTool('report_v2', { id: 'q3' }); // in the script
+```
+
+Or remove the hook, and let the first tool call the second, for every caller:
+
+```ts
+async execute(input: { id: string }) {
+  return this.callTool('report_v2', input);
+}
+```
+
+With the hook in place CodeCall refuses the call to the first tool, so that tool does not run: a script's `callTool()`
+fails with the code `NOT_FOUND`, and `codecall.invoke` answers `Tool "…" not found`.
+
+**Verify:** a script gets the result you expect, and the server's log has no
+`refused a call CodeCall judged for another tool`.
 
 #### BC2-228: A connect page that no signed-in browser binds asks for a confirmation code
 
@@ -2710,6 +2766,29 @@ have none until the user signs in again, nor do those of a remote provider that 
 **Verify:** the access tokens of a new sign-in carry `auth_time` in local mode, and in remote mode when the provider
 sends it, and it stays the same after a refresh.
 
+#### BC2-230: Closing a 2026-07-28 request over HTTP cancels it
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-230-closing-a-2026-07-28-request-over-http-cancels-it)
+
+**Applies when:** the server answers protocol 2026-07-28 over HTTP, and the work of a tool or resource that uses
+`this.signal` or `this.fetch()` must finish although its client closed the request:
+
+```bash
+rg -n "this\.(signal|fetch)\b" -g '*.ts' -g '!node_modules'
+```
+
+**Change:** leave `this.signal` and `this.fetch()` out of that work, or run the tool as a task, with `tasks` enabled,
+for clients that support tasks: a task goes on after the request that created it, until `tasks/cancel`.
+
+```ts
+@Tool({ name: 'import_rows', inputSchema: { rows: z.array(rowSchema) }, execution: { taskSupport: 'optional' } })
+```
+
+A client also closes a request when its own time limit passes or its connection breaks. A prompt has no signal, and a
+session of an earlier protocol goes on after a lost connection, as in 1.x.
+
+**Verify:** close a 2026-07-28 request while its tool runs: the work stops, or finishes where it must.
+
 #### BC2-231: `parseCookies()` and `getCookie()` take a cookie's name as the browser sends it
 
 **Package:** `@frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-231-parsecookies-and-getcookie-take-a-cookies-name-as-the-browser-sends-it)
@@ -2725,6 +2804,46 @@ rg -n "\b(parseCookies|getCookie)\(" -g '!node_modules'
 one you want on the longer path, or give them two names: the first one sent counts.
 
 **Verify:** the pages that read your cookies find each of them after a sign-in in a browser.
+
+#### BC2-232: An approval on 2026-07-28 needs a storage with conditional writes
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-232-an-approval-on-2026-07-28-needs-a-storage-with-conditional-writes)
+
+**Applies when:** CodeCall has `review` with Cloudflare KV as its storage, the server has `elicitation` enabled, and
+its clients use protocol 2026-07-28:
+
+```bash
+rg -n -U "review:[\s\S]{0,300}cloudflare-kv" -g '*.ts' -g '!node_modules'
+```
+
+**Change:** give `review` another storage. On Cloudflare a D1 database or a Durable Object has the conditional writes
+CodeCall needs to record an answer:
+
+```ts
+CodeCallPlugin.init({ review: { storage: { type: 'cloudflare-d1' } } });
+```
+
+With Cloudflare KV the server warns when it starts, and refuses a request sent again with the person's answer
+(`APPROVAL_STORAGE_UNSUPPORTED`). A client of an earlier protocol answers in the same request, which needs no storage.
+
+**Verify:** the server starts without the warning `review.storage is Cloudflare KV`, and a call that a person approves
+on protocol 2026-07-28 runs.
+
+#### BC2-235: The rules of a workflow that an event starts run in a request of the event's role
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-235-the-rules-of-a-workflow-that-an-event-starts-run-in-a-request-of-the-events-role)
+
+**Applies when:** a `@Workflow` with `trigger: 'event'` has a `custom` permission or an `inputSchema` whose code reads the
+request context, to see who emitted the event: `rg -n "trigger: 'event'|FrontMcpContextStorage"`.
+
+**Change:** that code now finds the role `event:<event>`, not the caller who emitted. Emit what the workflow needs of the
+caller in the payload:
+
+```ts
+this.scope.channelEventBus?.emit('order.paid', { orderId, paidBy: this.auth.user.sub });
+```
+
+**Verify:** the workflow still starts for its event, and no warning in the log names it.
 
 #### BC2-236: An OpenAPI body is sent in the media type of its operation
 
@@ -2782,7 +2901,7 @@ rg -n "style: ?(label|matrix|cookie|deepObject)|\"style\": ?\"(label|matrix|cook
 ```
 
 **Change:** nothing for an API that follows its document and decodes its query. Update a test or a mock that compares the URL as
-text (`%20` for `+`, `filter[state]` for `filter%5Bstate%5D`), or compare `new URL(url).searchParams`. Where the API
+text (`%20` for `+`, `ids=a,b` for `ids=a%2Cb`), or compare `new URL(url).searchParams`. Where the API
 expects another form than its document says, correct the parameter:
 
 ```yaml
@@ -2958,6 +3077,1031 @@ same issuer and subject are one caller at every app.
 
 **Verify:** a user approves a tool once and is not asked again, and the `userId` of the approval's webhook starts with
 `issuer-principal:`.
+
+#### BC2-244: ContentView shows the source of a React component as text
+
+**Package:** `@frontmcp/ui` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-244-contentview-shows-the-source-of-a-react-component-as-text)
+
+**Applies when:** the app shows React components from their source with `@frontmcp/ui/renderer`:
+`rg -n "registerAllRenderers|[rR]eactJsxRenderer|getRenderer\(" -g '!node_modules'`, and one of the texts it gives `ContentView` or
+`renderContent()` is the source of a component you wrote. Also when a chart's JSON styles single rows with more than `fill`, or a
+flow's JSON uses `domAttributes`.
+
+**Change:** render that component with the JSX renderer itself:
+
+```tsx
+import { ContentView, reactJsxRenderer } from '@frontmcp/ui/renderer';
+
+const preview = isComponent ? reactJsxRenderer.render(source) : <ContentView content={source} />;
+```
+
+`isComponent` is what your app knows about the text, such as the file it comes from, not what the text looks like. Style a row
+of a chart with `fill`, and a node or an edge of a flow with `style`.
+
+**Verify:** the component is rendered, and `ContentView` shows other content as before.
+
+#### BC2-245: A remote app's circuit breaker counts the failures of the remote
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-245-a-remote-apps-circuit-breaker-counts-the-failures-of-the-remote)
+
+**Applies when:** the server has remote apps (`App.remote()`), and a monitor, a test or your code waits for their circuit breaker to open:
+`rg -n "REMOTE_CIRCUIT_OPEN|getCircuitBreakerStatus|resetCircuitBreaker" -g '!node_modules'`.
+
+**Change:** nothing for most servers. HTTP 5xx answers open the circuit and mark the remote unhealthy, and so do calls without an
+answer (a timeout, a lost connection) while the remote fails the gateway's own check too. A call the remote refuses (HTTP 401,
+403, 404, 429, a JSON-RPC error), and one that runs past `timeout` while the remote works, fail for their caller alone. In a test,
+let the remote fail:
+
+```typescript
+// 5 in a row open the circuit
+remote.answerWith(new Response(null, { status: 503 }));
+```
+
+Watch refused calls by their own codes, `REMOTE_AUTH_ERROR` and `REMOTE_TOOL_EXECUTION_ERROR`.
+
+**Verify:** five calls the remote answers with HTTP 403 leave the app's other tools callable, and `/readyz` stays 200.
+
+#### BC2-246: sendElicitationResult answers a failed tool with the tool's own error result
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-246-sendelicitationresult-answers-a-failed-tool-with-the-tools-own-error-result)
+
+**Applies when:** tools ask with `this.elicit()`, clients without elicitation use them, and a client, a prompt or a test reads the error text:
+`rg -n "Error re-invoking" -g '!node_modules'`.
+
+**Change:** a tool that fails after its question was answered now gives the error result of any call of the tool. Check the code in
+place of the text:
+
+```typescript
+expect(result.isError).toBe(true);
+expect(result._meta?.code).toBe('TICKET_OPEN');
+```
+
+**Verify:** a tool that throws after `this.elicit()` answers `sendElicitationResult` with its own message and code.
+
+#### BC2-247: Tasks of tasks.runner: 'cli' count in the rate and concurrency limits
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-247-tasks-of-tasksrunner-cli-count-in-the-rate-and-concurrency-limits)
+
+**Applies when:** a server runs its tasks in worker processes and sets limits:
+`rg -n "runner: 'cli'" -g '!node_modules'` and `rg -n "rateLimit|concurrency|throttle" -g '!node_modules'`.
+
+**Change:** raise the limits that long-running tasks need, or let them wait for a slot:
+
+```typescript
+@Tool({
+  name: 'export_report',
+  inputSchema: {},
+  execution: { taskSupport: 'optional' },
+  concurrency: { maxConcurrent: 1, queueTimeoutMs: 600_000 },
+  timeout: { executeMs: 900_000 },
+})
+```
+
+**Verify:** a task past `maxConcurrent` waits up to `queueTimeoutMs`, then ends with the error result `QUEUE_TIMEOUT`: `failed` under
+2025-11-25, `completed` with `result.isError` under 2026-07-28.
+
+#### BC2-248: The cache keys arguments by value, and leaves a call with a class instance uncached
+
+**Package:** `@frontmcp/plugin-cache` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-248-the-cache-keys-arguments-by-value-and-leaves-a-call-with-a-class-instance-uncached)
+
+**Applies when:** a cached tool's input schema returns instances of your own classes:
+`rg -n "\.transform\(" -g '!node_modules'` in the tools with `cache`. Also when servers share a cache, or a cached tool takes
+objects whose keys its caller chooses, such as `z.record()`.
+
+**Change:** return plain values from the schema and build the instance in the tool:
+
+```typescript
+@Tool({
+  name: 'quote',
+  inputSchema: { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) },
+  cache: true,
+})
+class QuoteTool extends ToolContext {
+  async execute({ price }: { price: { amount: string; currency: string } }) {
+    return quoteFor(new Money(price.amount, price.currency));
+  }
+}
+```
+
+Update all servers that share a cache at once. For a tool whose caller chooses keys, start 2.0 with a new `keyPrefix` or an
+empty cache.
+
+**Verify:** a second call with the same arguments is served from the cache, and the log has no
+`CachePlugin does not cache a call of`.
+
+#### BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-250-an-agents-tools-get-parsed-arguments-without-the-tool-flow-and-its-invoke-tool-runs-that-agent)
+
+**Applies when:** an agent sets `useToolFlow: false`, or two apps of the server have an agent with the same `id` (or the same `name`
+without an `id`):
+
+```bash
+rg -n "useToolFlow: *false|@Agent\(" -g '!node_modules'
+```
+
+**Change:** add an argument that such a tool reads and its `inputSchema` does not declare to the schema. A client that calls
+`<app>.invoke_<id>` of two agents with one id now reaches both: give each an `id` that says which is which.
+
+**Verify:** a call of the agent runs its tool with the schema's defaults filled in, and each `invoke_<id>` tool answers as the
+agent of its app.
+
+#### BC2-251: Plain-object entries of a package keep every field they declare, and their inputSchema is checked in full
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-251-plain-object-entries-of-a-package-keep-every-field-they-declare-and-their-inputschema-is-checked-in-full)
+
+**Applies when:** the server loads packages whose entries are plain objects, or you publish one:
+
+```bash
+rg -n "\.esm\(" -g '!node_modules'
+```
+
+**Change:** read the metadata those entries declare. Register the plugins and set the `authorities` it needs, and give each JSON
+Schema `type: 'object'` at its root. Leave out a tool that does not load until its package is fixed:
+
+```ts
+app.esm('@acme/tools@^1.0.0', { namespace: 'acme', filter: { exclude: { tools: ['order'] } } });
+```
+
+In place of a specifier string (`tools: ['@acme/tools@^1.0.0']`), name the tools that load: `Tool.esm('@acme/tools@^1.0.0', 'refund')`.
+
+**Verify:** the server starts, `tools/list` shows each package tool with its `title` and `annotations`, and a call each tool took
+before still succeeds.
+
+#### BC2-252: Two skills with one id stop the server
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-252-two-skills-with-one-id-stop-the-server)
+
+**Applies when:** two skills of the server have the same `id`, or the same `name` without an `id`, across its apps, `SKILL.md`
+directories and packages:
+
+```bash
+rg -n -A3 "@Skill\(|skill\(" -g '*.ts' -g '!node_modules'
+rg -n "^(id|name):" -g 'SKILL.md' -g '!node_modules'
+```
+
+**Change:** give one of the two an `id` of its own:
+
+```ts
+@Skill({ id: 'ops-runbook', name: 'runbook', skillPath: ['ops', 'runbook'], description: 'Runbook of operations' })
+```
+
+A client that loads that skill with `skills/load` or `GET /skills/{id}` names it by the new id.
+
+A skill of a package you do not write, two versions of one package included, is left out with the filter of one app:
+
+```ts
+App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } });
+```
+
+**Verify:** the server starts, and a read of each skill's `SKILL.md` answers with its own text.
+
+#### BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-253-a-job-or-workflow-registered-at-runtime-is-listed-for-and-run-by-the-caller-who-registered-it)
+
+**Applies when:** the server sets `jobs.allowDynamicRegistration`, and callers run what another caller registered:
+
+```bash
+rg -n "allowDynamicRegistration|register_job|register_workflow" -g '!node_modules'
+```
+
+**Change:** declare the jobs and workflows several callers share with `@Job` and `@Workflow`. Let other callers run an entry
+your own code registers with an `execute` rule:
+
+```ts
+scope.workflows.registerDynamic({
+  kind: WorkflowKind.DYNAMIC,
+  provide: 'nightly',
+  metadata: { name: 'nightly', steps, permissions: [{ action: 'execute', roles: ['ops'] }] },
+  registeredAt: Date.now(),
+});
+```
+
+**Verify:** each caller is listed the entries it registered and the declared ones, and runs them.
+
+#### BC2-254: The apps a token names in `authorized_apps` cover every kind of entry, not only tools and routes
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-254-the-apps-a-token-names-in-authorized_apps-cover-every-kind-of-entry-not-only-tools-and-routes)
+
+**Applies when:** `auth.incrementalAuth` is set, and a client signs in for some of the server's apps and uses the resources, prompts,
+jobs, skills, events or channels of another:
+
+```bash
+rg -n "incrementalAuth|authorized_apps|authorizedAppIds" -g '!node_modules'
+```
+
+**Change:** request every app the client uses when the user signs in, or open the `authUrl` of the `AUTHORIZATION_REQUIRED`
+answer to add one. An entry every token may use belongs to no app: declare it on the server. Give a job or event that
+several apps declare a class and a name of its own in each: one class for all of them needs the grant of the app that declares
+it last.
+
+```ts
+@FrontMcp({
+  info: { name: 'desk', version: '2.0.0' },
+  apps: [NotesApp, PayrollApp],
+  resources: [HelpResource], // needs no app grant
+  auth: { mode: 'local', incrementalAuth: { enabled: true } },
+})
+export default class Server {}
+```
+
+**Verify:** a client signed in with `apps=notes` reads the resources and prompts of `notes`, and gets `AUTHORIZATION_REQUIRED`
+with an `authUrl` for those of another app.
+
+#### BC2-255: `this.fetch` requests `http` and `https` URLs only
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-255-thisfetch-requests-http-and-https-urls-only)
+
+**Applies when:** a tool, resource, prompt, agent or job calls `this.fetch()` with a `data:` or `blob:` URL:
+
+```bash
+rg -n "this\.fetch\(" -g '!node_modules'
+rg -n "['\"\`](data|blob):" -g '!node_modules'
+```
+
+**Change:** read such a URL with the runtime's own `fetch`:
+
+```ts
+const image = await fetch('data:image/png;base64,iVBORw0KGgo=');
+```
+
+**Verify:** the tool answers as before, and no call fails with `EGRESS_DENIED` naming a URL's scheme.
+
+#### BC2-256: A request listener on a loopback address answers its loopback names
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-256-a-request-listener-on-a-loopback-address-answers-its-loopback-names)
+
+**Applies when:** your own `http.Server`, or a framework's, runs `createRequestListener()` or `createHandler()` on a loopback address, and
+clients reach it under another name, such as through nginx or a tunnel on the same machine that passes the name on in `Host` or
+`X-Forwarded-Host`:
+
+```bash
+rg -n "createRequestListener|createHandler\(" -g '!node_modules'
+```
+
+**Change:** name the public host:
+
+```bash
+export FRONTMCP_PUBLIC_URL=https://mcp.example.com
+```
+
+`allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name it as well, and replace the loopback names and the derived `Origin` check: add the name
+a health check on the machine uses, such as `127.0.0.1:3000`, and set `allowedOrigins`.
+
+**Verify:** a request through the proxy and a local health check are answered as before, and no answer is
+`403 {"error":"Forbidden","message":"Invalid Host header"}` or `"Invalid X-Forwarded-Host header"`.
+
+#### BC2-257: The server's own resources serve a URI before a remote server's
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-257-the-servers-own-resources-serve-a-uri-before-a-remote-servers)
+
+**Applies when:** the server has an `App.remote()` app or a `Resource.remote()` entry, and a resource or template of its own whose URI the
+remote server lists too:
+
+```bash
+rg -n "(App|app|Resource)\.remote\(" -g '!node_modules'
+```
+
+**Change:** nothing, when the server's own resource is the one to serve. Else remove the local resource, or give it another URI.
+
+**Verify:** `resources/list` names one resource for each URI, and `resources/read` answers with the content of the one you expect.
+
+#### BC2-258: Which session a full server releases, and which request opens one on a Worker
+
+**Package:** `@frontmcp/sdk, @frontmcp/edge` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-258-which-session-a-full-server-releases-and-which-request-opens-one-on-a-worker)
+
+**Applies when:** the server has an `auth` that signs users in, serves clients of a protocol before 2026-07-28, and reaches
+`transport.sessions.maxSessions` (10,000 by default):
+
+```bash
+rg -n "maxSessions|SESSION_LIMIT_REACHED" -g '!node_modules'
+```
+
+or it runs on Cloudflare Workers with `sessions`:
+
+```bash
+rg -n "sessions: \{|FRONTMCP_SESSIONS" -g '!node_modules'
+```
+
+**Change:** raise `maxSessions` when one user, such as a service account, keeps very many sessions open at once. On Workers, set the
+secret that session ids are encrypted with, in every auth mode, before the deploy. Clients then open new sessions, on the
+`404` their old ones get:
+
+```bash
+npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32
+```
+
+**Verify:** no `initialize` is answered `503` with `SESSION_LIMIT_REACHED`, or `500` with `SESSION_SECRET_REQUIRED`.
+
+#### BC2-259: An app with its own endpoint keeps its events under its own keys
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-259-an-app-with-its-own-endpoint-keeps-its-events-under-its-own-keys)
+
+**Applies when:** the server serves MCP events from apps with endpoints of their own, and keeps them in Redis or SQLite:
+
+```bash
+rg -n "splitByApp|standalone:" -g '!node_modules'
+rg -n -A6 "events:" -g '!node_modules' | rg "redis|sqlite"
+```
+
+**Change:** nothing in code. Clients of those apps subscribe again after the upgrade.
+
+**Verify:** a client that subscribes after the upgrade receives the events of its app, and the store's keys hold `:app:`.
+
+#### BC2-260: A sign-in that links a provider keeps what `authenticate()` returned
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-260-a-sign-in-that-links-a-provider-keeps-what-authenticate-returned)
+
+**Applies when:** the server is in local mode with `authenticate()` and `providers`, or in remote mode with tools that use
+`this.credentials`:
+
+```bash
+rg -n "authenticate:|authenticate\(|this\.credentials" -g '!node_modules'
+```
+
+**Change:** nothing in code. Check that the `claims` your `authenticate()` returns are ones you want in the token, and let a
+tool ask again for a credential that a user stored in an earlier session or with another client.
+
+**Verify:** after a sign-in that links a provider, the token has the claims of `authenticate()`.
+
+#### BC2-261: The token says when a provider did not verify the user's email
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-261-the-token-says-when-a-provider-did-not-verify-the-users-email)
+
+**Applies when:** users sign in with a provider and your code reads `email`:
+
+```bash
+rg -n "user\.email|claims\.email|email_verified" -g '!node_modules'
+```
+
+**Change:** treat an `email` beside `email_verified: false` as a name the user typed, not as an address they own.
+
+**Verify:** the token of a user whose provider has not verified the email carries `email_verified: false`, and
+`/oauth/userinfo` answers it.
+
+#### BC2-262: An empty list of clients or domains admits none
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-262-an-empty-list-of-clients-or-domains-admits-none)
+
+**Applies when:** the config sets one of these lists, and it can be empty:
+
+```bash
+rg -n "allowedClientIds|allowedRedirectUris|allowedDomains" -g '!node_modules'
+```
+
+**Change:** leave the option out where you mean no list:
+
+```ts
+dcr: { ...(uris.length && { allowedRedirectUris: uris }) },
+```
+
+**Verify:** a client registers and signs in with the config of each environment.
+
+#### BC2-263: In production the addresses of providers are https
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-263-in-production-the-addresses-of-providers-are-https)
+
+**Applies when:** a server that runs in production (every `NODE_ENV` but `development` and `test`, see BC2-216) has a
+provider on http:
+
+```bash
+rg -n "http://" -g '!node_modules' | rg -i "provider|issuer|endpoint|tokenUrl|jwksUrl|authorizeUrl|remote"
+```
+
+**Change:** use the https address of each provider. With a provider on a loopback address, set its keys in
+`providerConfig.jwks`: in production the server reads none from there.
+
+**Verify:** the server starts with `NODE_ENV=production`, and a user signs in.
+
+#### BC2-264: A provider's RSA key needs at least 1024 bits
+
+**Package:** `@frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-264-a-providers-rsa-key-needs-at-least-1024-bits)
+
+**Applies when:** the log of 1.x has the warning about an RSA key smaller than 2048 bits. This prints the length of each RSA key
+of a provider:
+
+```bash
+curl -s https://idp.example.com/.well-known/jwks.json | node -e 'JSON.parse(require("fs").readFileSync(0)).keys.filter((k) => k.kty === "RSA").forEach((k) => console.log(k.kid, Buffer.from(k.n, "base64url").length * 8))'
+```
+
+**Change:** have the provider publish and sign with a key of 2048 bits or more.
+
+**Verify:** the log has no line about a short RSA key.
+
+#### BC2-265: Subjects that start with `client:` are kept for clients
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-265-subjects-that-start-with-client-are-kept-for-clients)
+
+**Applies when:** the subjects of your users start with `client:`:
+
+```bash
+rg -n "client:\$\{|'client:" -g '!node_modules'
+```
+
+**Change:** return another `sub`, and move what your tools keep under the old one. In remote mode, have the provider issue
+another subject:
+
+```ts
+authenticate: async ({ fields }) => ({ ok: true, sub: `account:${fields.account}` }),
+```
+
+**Verify:** each of your users signs in.
+
+#### BC2-266: A token bound to anything but a DPoP key is refused
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-266-a-token-bound-to-anything-but-a-dpop-key-is-refused)
+
+**Applies when:** the provider issues tokens bound to a client certificate (mutual TLS). This prints the `cnf` of a token:
+
+```bash
+node -p 'JSON.parse(Buffer.from(process.argv[1].split(".")[1], "base64url")).cnf' "$TOKEN"
+```
+
+**Change:** turn the certificate binding off for this server's tokens at the provider, or use DPoP with `auth: { ..., dpop: {} }`.
+
+**Verify:** a call with a token of the provider answers 200.
+
+#### BC2-267: The filesystem store names its files with capitals percent-encoded
+
+**Package:** `@frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-267-the-filesystem-store-names-its-files-with-capitals-percent-encoded)
+
+**Applies when:** a server or a script uses the filesystem store, or reads its directory:
+
+```bash
+rg -n "FileSystemStorageAdapter|type: 'filesystem'" -g '!node_modules'
+```
+
+**Change:** nothing in code. Stop the 1.x servers that use the directory before the first 2.0 server starts there, and let
+that start write to the directory.
+
+**Verify:** after the start, a key with a capital letter is still read, and its file name has `%` and two hexadecimal digits for it.
+
+#### BC2-270: A text condition in a rule needs a text, and `matches` a pattern of the server
+
+**Package:** `@frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-270-a-text-condition-in-a-rule-needs-a-text-and-matches-a-pattern-of-the-server)
+
+**Applies when:** a rule of `authorities` compares texts with a value from the arguments or the claims:
+
+```bash
+rg -n "op: '(matches|startsWith|endsWith|contains)'" -g '!node_modules'
+```
+
+**Change:** write a `matches` pattern in the rule. Leave an optional argument out of such a rule, or give it a default in the
+`inputSchema`: a call without a text for it is refused.
+
+**Verify:** the server starts, and a call with the argument filled in is answered as in 1.x.
+
+#### BC2-271: The authorities of a prompt read its arguments
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-271-the-authorities-of-a-prompt-read-its-arguments)
+
+**Applies when:** a `@Prompt` has a rule that reads the input:
+
+```bash
+rg -n -A12 "@Prompt\(" -g '!node_modules' | rg "fromInput|'input\."
+```
+
+**Change:** read each such rule once as the rule of a tool: it now decides by the arguments.
+
+**Verify:** `prompts/get` answers for an argument the rule admits, and refuses one it doesn't.
+
+#### BC2-272: The page of a tool the caller is not listed, and a skill it may not use, answer as unknown
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-272-the-page-of-a-tool-the-caller-is-not-listed-and-a-skill-it-may-not-use-answer-as-unknown)
+
+**Applies when:** a client or a test reads the page of a tool its caller is not listed, or subscribes to a skill, or a tool with
+`servingMode: 'direct-url'` has an `enabled` source:
+
+```bash
+rg -n "direct-url|ui://widget/|skill://" -g '!node_modules'
+```
+
+**Change:** read pages and subscribe to skills as a caller who may use them. In an `enabled` source of a `direct-url` tool, answer
+for `get(undefined)`.
+
+**Verify:** the pages of the tools in `tools/list` load, also in a frame.
+
+#### BC2-273: An agent's model is given the tools its caller may use
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-273-an-agents-model-is-given-the-tools-its-caller-may-use)
+
+**Applies when:** the tools of an agent have `authorities` or `enabled`, or `publicAccess` lets anonymous callers call an agent
+that inherits tools (`execution.inheritParentTools`):
+
+```bash
+rg -n "@Agent\(" -g '!node_modules'
+```
+
+**Change:** where the agent's instructions name such a tool, say what to do when it is not there.
+
+**Verify:** the agent answers a caller who may not use the tool.
+
+#### BC2-274: In production an agent's model reads an error ID in place of an internal message
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-274-in-production-an-agents-model-reads-an-error-id-in-place-of-an-internal-message)
+
+**Applies when:** an agent relies on the message of a tool's plain `Error` in production:
+
+```bash
+rg -n "throw new Error\(" -g '*.tool.ts' -g '!node_modules'
+```
+
+**Change:** in the tools of an agent, throw a `ToolError` for a failure the model can act on (`No such city; use the English name`).
+
+**Verify:** with `NODE_ENV=production`, the agent goes on after a tool failed with a `ToolError`.
+
+#### BC2-275: A remembered approval holds for one tenant and one host the code returns to
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-275-a-remembered-approval-holds-for-one-tenant-and-one-host-the-code-returns-to)
+
+**Applies when:** users approve clients (`consent`, or a client the server does not know), or your code calls a `ConsentStore`:
+
+```bash
+rg -n "rememberConsent|ConsentStore|consentRecordKey" -g '!node_modules'
+```
+
+**Change:** pass `consentDestinationOf(redirectUri)` to `ConsentStore.get()`, `delete()` and `consentRecordKey()`. Tell users that
+they approve their clients once more.
+
+**Verify:** a second sign-in of the same client is not asked again.
+
+#### BC2-276: Each question of a tool gets the answer that was given to it
+
+**Package:** `@frontmcp/sdk, @frontmcp/storage-sqlite` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-276-each-question-of-a-tool-gets-the-answer-that-was-given-to-it)
+
+**Applies when:** the message or the schema of a question is built with a time, a random ID or data that changes:
+
+```bash
+rg -n "this\.elicit\(" -g '!node_modules'
+```
+
+**Change:** take what changes out of the question, or read it once before the call and pass it as an argument.
+
+**Verify:** with a 2026-07-28 client, the tool finishes after one answer per question. The log has no
+`elicit: a question of "<tool>" is another one than when it was answered`.
+
+#### BC2-280: An event stream ends when the token of its reader expires
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-280-an-event-stream-ends-when-the-token-of-its-reader-expires)
+
+**Applies when:** an MCP client of yours, other than FrontMCP's, opens `events/stream`, or a `connect()` client whose token or
+user expires subscribes to events:
+
+```bash
+rg -n "events/stream|events\.subscribe\(" -g '!node_modules'
+```
+
+**Change:** open the next stream when one completes, with a token that is still valid and the cursor of the last `event` or
+`heartbeat`. When the subscription of a `connect()` client ends with an `EventSubscriptionTerminatedError`, connect again with
+a new token.
+
+**Verify:** with tokens that live a minute, the client still gets an event published after two.
+
+#### BC2-281: The server alone decides what runs as a task under 2026-07-28
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-281-the-server-alone-decides-what-runs-as-a-task-under-2026-07-28)
+
+**Applies when:** a client sends a `task` parameter under protocol 2026-07-28, or starts tasks on a Worker without sessions:
+
+```bash
+rg -n "task: \{" -g '!node_modules'
+```
+
+**Change:** declare the `io.modelcontextprotocol/tasks` extension in the client's capabilities and leave `task` out. On a Worker
+without sessions, sign the caller in to start tasks.
+
+**Verify:** a call of a tool with `taskSupport: 'optional'` answers `resultType: 'task'` to a client that declares the extension.
+
+#### BC2-282: The fetch handler refuses an array of messages
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-282-the-fetch-handler-refuses-an-array-of-messages)
+
+**Applies when:** a client posts JSON-RPC batches to a server on a fetch handler:
+
+```bash
+rg -n "JSON\.stringify\(\[" -g '!node_modules'
+```
+
+**Change:** send each message in a request of its own.
+
+**Verify:** no request of your clients is answered `400` with `-32600`.
+
+#### BC2-283: In production a failed run keeps an error ID in place of an internal message
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-283-in-production-a-failed-run-keeps-an-error-id-in-place-of-an-internal-message)
+
+**Applies when:** a client, a dashboard, a test or a channel with a `job-completion` source reads the `error` of a run in
+production:
+
+```bash
+rg -n "get_job_status|get_workflow_status|job://runs|job-completion" -g '!node_modules'
+```
+
+**Change:** in jobs, throw a `PublicMcpError` (or call `this.fail()`) for a failure whose reason the caller should read, and look
+up any other by its error ID in the server's log.
+
+**Verify:** with `NODE_ENV=production`, a run that failed with a `PublicMcpError` keeps its message in `get_job_status`.
+
+#### BC2-284: An in-process session belongs to one issuer, tenant and subject
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-284-an-in-process-session-belongs-to-one-issuer-tenant-and-subject)
+
+**Applies when:** your code calls `setAuthInfo()` for more than one caller, or stores the session ID of an in-process call:
+
+```bash
+rg -n "setAuthInfo\(|createInMemoryServer\(" -g '!node_modules'
+```
+
+**Change:** subscribe to resources again after `setAuthInfo()` names another caller. Pass a `sessionId` in `authContext` where
+calls must share a session you choose.
+
+**Verify:** after `setAuthInfo()` with another caller, a tool that returns `this.context.sessionId` returns another one.
+
+#### BC2-285: The session keys of a server on Redis name the server
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-285-the-session-keys-of-a-server-on-redis-name-the-server)
+
+**Applies when:** a server keeps its sessions on Redis or Upstash with the default `keyPrefix`, or runs in distributed mode, and
+two deployments or servers share the store, its instances have different `info.name`s, or an ACL rule, a dashboard or a script
+names its keys:
+
+```bash
+rg -n "mcp:(session|ha|bus):|keyPrefix: 'mcp:'" -g '!node_modules'
+```
+
+**Change:** expect clients to open a new session once after the update. Give every instance of a deployment the same `info.name`,
+and two deployments of the same server on one Redis a `keyPrefix` each. Servers with different names need a `keyPrefix` each when
+they run jobs there, and a `tasks.keyPrefix` each when they run tasks. Name the new keys in ACL rules and scripts.
+
+**Verify:** `redis-cli --scan --pattern '*:session:*'` lists keys that start with `mcp:` and a hash of the server's name, or with
+your own `keyPrefix`.
+
+#### BC2-286: Instances act once on each message from another, within a minute
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-286-instances-act-once-on-each-message-from-another-within-a-minute)
+
+**Applies when:** more than one instance shares a Redis: distributed mode (`FRONTMCP_DEPLOYMENT_MODE=distributed`, the `distributed`
+build target), or `transport.persistence` with Redis:
+
+```bash
+rg -n "distributed|persistence" -g 'frontmcp.config.*' -g 'src/**/*.ts'
+```
+
+**Change:** deploy 2.0 on every instance at once, not one after the other, and keep the clocks of the hosts within a minute of
+each other (NTP). In distributed mode with a `redis.keyPrefix` of your own this matters most: 1.x and 2.0 instances find the same
+stored sessions but not each other's heartbeats, and take over each other's sessions. Questions that wait for a
+`sendElicitationResult` are best answered before the update, or asked again after it.
+
+**Verify:** a request sent to an instance that does not own the session is answered, and a `DELETE` answers `204`.
+
+#### BC2-287: A `DELETE` answers 503 until the session store is reached
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-287-a-delete-answers-503-until-the-session-store-is-reached)
+
+**Applies when:** the server keeps sessions in Redis or Upstash and a client of yours ends its session with `DELETE`:
+
+```bash
+rg -n "persistence" -g '!node_modules'
+```
+
+**Change:** repeat a `DELETE` answered `503` after the `Retry-After` seconds.
+
+**Verify:** with Redis stopped before the server starts, a `DELETE` answers `503`; once Redis runs, it answers `204`.
+
+#### BC2-288: Rate limits count a user per tenant wherever they count users
+
+**Package:** `@frontmcp/sdk, @frontmcp/guard` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-288-rate-limits-count-a-user-per-tenant-wherever-they-count-users)
+
+**Applies when:** the server sets `auth.tenant` and a `partitionBy` function reads `sessionId`:
+
+```bash
+rg -n "partitionBy: \(" -g '!node_modules'
+```
+
+**Change:** read `ctx.userId` and `ctx.tenant` in the function in place of `ctx.sessionId`.
+
+**Verify:** one user signed in at two tenants has the full limit in each.
+
+#### BC2-290: In production `/healthz` names the runtime when `health.includeDetails` is on
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-290-in-production-healthz-names-the-runtime-when-healthincludedetails-is-on)
+
+**Applies when:** a monitor or a script reads `runtime` from `/healthz` of a server in production:
+
+```bash
+rg -n "healthz" -g '!node_modules'
+```
+
+**Change:** set `includeDetails` where the monitor needs it:
+
+```ts
+@FrontMcp({ health: { includeDetails: true } })
+```
+
+**Verify:** `curl -s https://<server>/healthz` has what the monitor reads.
+
+#### BC2-291: A number in an `Mcp-Param-*` header is spelled in decimal
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-291-a-number-in-an-mcp-param--header-is-spelled-in-decimal)
+
+**Applies when:** a client or gateway of your own builds `Mcp-Param-*` headers:
+
+```bash
+rg -n -i "mcp-param-" -g '!node_modules'
+```
+
+**Change:** write a number as `String(value)` or `JSON.stringify(value)` does.
+
+**Verify:** a `tools/call` of that client with a number in a header answers 200.
+
+#### BC2-292: A caller holds up to 500 `subscriptions/listen` streams open
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-292-a-caller-holds-up-to-500-subscriptionslisten-streams-open)
+
+**Applies when:** many clients of a 2026-07-28 server listen as one user, or from one IP without a sign-in:
+
+```bash
+rg -n "subscriptions/listen|FRONTMCP_TRUST_PROXY" -g '!node_modules'
+```
+
+**Change:** set `FRONTMCP_TRUST_PROXY=1` behind a proxy that sets the client's address, and open one stream per client.
+
+**Verify:** the log of a load test has no 429 on `subscriptions/listen`.
+
+#### BC2-293: `partitionBy: 'userId'` counts a session without a user under its client IP
+
+**Package:** `@frontmcp/guard, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-293-partitionby-userid-counts-a-session-without-a-user-under-its-client-ip)
+
+**Applies when:** a server that admits anonymous callers has a limit with `partitionBy: 'userId'`:
+
+```bash
+rg -n "partitionBy: 'userId'" -g '!node_modules'
+```
+
+**Change:** set `FRONTMCP_TRUST_PROXY=1` behind a proxy, and check that the limit fits the users of one address.
+
+**Verify:** anonymous users at two addresses each have the whole limit.
+
+#### BC2-294: Failed sign-ins are limited per client IP
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-294-failed-sign-ins-are-limited-per-client-ip)
+
+**Applies when:** the server is in local mode with `authenticate()`, or has clients with a `client_secret`, and runs behind a proxy:
+
+```bash
+rg -n "authenticate:|authenticate\(|clientSecret|FRONTMCP_TRUST_PROXY" -g '!node_modules'
+```
+
+**Change:** set `FRONTMCP_TRUST_PROXY=1` behind a proxy that sets the client's address.
+
+**Verify:** the server's log names the address of the client, not of the proxy, for a request.
+
+#### BC2-295: The page of a `'direct-url'` widget has an origin of its own
+
+**Package:** `@frontmcp/sdk, @frontmcp/uipack, @frontmcp/ui` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-295-the-page-of-a-direct-url-widget-has-an-origin-of-its-own)
+
+**Applies when:** a tool's widget is served by `'direct-url'`, and it uses `fetch()`, module scripts, fonts, cookies or storage:
+
+```bash
+rg -n "direct-url|localStorage|sessionStorage|document\.cookie" -g '!node_modules'
+```
+
+**Change:** call the server through the bridge and put code that reads storage in a `try`, or serve the page yourself with `servingMode: 'custom-url'`.
+
+**Verify:** the widget renders and works in the host, and the browser's console has no error of storage or CORS.
+
+#### BC2-296: Startup refuses an entry of `throttle.ipFilter` that is no address
+
+**Package:** `@frontmcp/guard, @frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-296-startup-refuses-an-entry-of-throttleipfilter-that-is-no-address)
+
+**Applies when:** the config sets one of these lists:
+
+```bash
+rg -n "allowList|denyList" -g '!node_modules'
+```
+
+**Change:** write each range with a prefix length, and filter the empty entries of a split variable:
+
+```ts
+denyList: (process.env.DENY ?? '').split(',').filter(Boolean),
+```
+
+**Verify:** the server starts with the config of each environment.
+
+#### BC2-297: In production packages are loaded over https
+
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-297-in-production-packages-are-loaded-over-https)
+
+**Applies when:** a server that runs with `NODE_ENV=production` loads packages with a `loader`:
+
+```bash
+rg -n "registryUrl|loader:" -A3 -g '!node_modules' | rg "http://"
+```
+
+**Change:** use the https address, or a loopback address where a sidecar on the same host reaches the registry.
+
+**Verify:** the server starts with `NODE_ENV=production`, and `tools/list` has the tools of the package.
+
+#### BC2-298: The client reads that a call to a remote app failed, the log why
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-298-the-client-reads-that-a-call-to-a-remote-app-failed-the-log-why)
+
+**Applies when:** a client, a test or a prompt reads the text of a failed remote call:
+
+```bash
+rg -n "Remote (tool|resource|prompt) " -g '!node_modules'
+```
+
+**Change:** match the code (`REMOTE_TOOL_EXECUTION_ERROR`) instead of the text, and throw `PublicMcpError` from a mapper whose
+message the user should read.
+
+**Verify:** stop the remote and call one of its tools: the client gets the text above, and the log has the cause.
+
+#### BC2-299: The gateway reads up to 16 MiB of one answer of a remote app
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-299-the-gateway-reads-up-to-16-mib-of-one-answer-of-a-remote-app)
+
+**Applies when:** a remote app returns results of more than 16 MiB in one answer:
+
+```bash
+rg -n "App\.remote\(|\.remote\(" -g '!node_modules'
+```
+
+**Change:** page the result at the remote, or return a link to it.
+
+**Verify:** the tools with the largest results answer through the gateway.
+
+#### BC2-300: In production, a Skilled OpenAPI call that could not be made names what failed and an error ID
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-300-in-production-a-skilled-openapi-call-that-could-not-be-made-names-what-failed-and-an-error-id)
+
+**Applies when:** a client, a workflow script or a test reads the `error` of a Skilled OpenAPI action that got no answer, or a `SkilledOpenApiCredentialResolver` throws an error whose message is for the caller.
+
+**Find:** `rg -n "ECONNREFUSED|fetch failed|ssrf check|auth resolution failed|SkilledOpenApiCredentialResolver" -g '!node_modules'`
+
+**Change:** compare the part of `error` before `(error ID:`, and throw `PublicMcpError` from the resolver for a message the caller has to read. Look for the reason in the server's log, under the error ID.
+
+**Verify:** with `NODE_ENV=production`, an action of a service that is not running answers `request to the service failed (error ID: err_...)`, and the log has a warning with that ID.
+
+#### BC2-301: A Skilled OpenAPI action sends a connected credential only to the origins its provider lists
+
+**Package:** `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-301-a-skilled-openapi-action-sends-a-connected-credential-only-to-the-origins-its-provider-lists)
+
+**Applies when:** `SkilledOpenApiPlugin.init({ authProviders })` names a provider of `authProvidersVault` that has `origins`: `rg -n "authProviders|origins:" -g '!node_modules'`
+
+**Change:** compare the `baseUrl` of the services in your bundle with the `origins` of the provider, and add each origin that is missing: `https://api.example.com`, or `https://*.example.com` for every subdomain.
+
+**Verify:** an action of each service answers as before, and none fails with `auth resolution failed`.
+
+#### BC2-302: The comparison of two skill bundles covers their services and auth bindings
+
+**Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-302-the-comparison-of-two-skill-bundles-covers-their-services-and-auth-bindings)
+
+**Applies when:** your code calls `diffBundles()` or `formatDiffSummary()`, builds a `BundleDiff`, or a log filter reads the summary of an applied bundle: `rg -n "diffBundles|formatDiffSummary|BundleDiff|bundle-sync" -g '!node_modules'`
+
+**Change:** add `changedServices: []` and `changedAuthBindingRefs: []` to a `BundleDiff` you build, and let the log filter accept text after `ops`.
+
+**Verify:** `tsc` passes, and the filter matches the line of a bundle whose service moved.
+
+#### BC2-303: The CodeCall review denies a call of a tool that is switched off
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-303-the-codecall-review-denies-a-call-of-a-tool-that-is-switched-off)
+
+**Applies when:** `CodeCallPlugin.init({ review })` is set on a server where a tool has `enabled`: `rg -n "review:|enabled:" -g '!node_modules'`
+
+**Change:** nothing in the server. A client or a test that expects `needs_changes` or `needs_approval` for a call of a tool that is off expects `denied`.
+
+**Verify:** a script that calls such a tool answers `denied`.
+
+#### BC2-304: A CodeCall script's namespaces hold only the tools its caller is offered, and a hidden tool answers as an unknown one
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-304-a-codecall-scripts-namespaces-hold-only-the-tools-its-caller-is-offered-and-a-hidden-tool-answers-as-an-unknown-one)
+
+**Applies when:** a server with `CodeCallPlugin` has tools named `<namespace>.<method>` with `authorities`, `enabled` or `availableWhen`, or a client reads the error of `codecall.invoke`: `rg -n "authorities:|enabled:|availableWhen:|Access denied" -g '!node_modules'`
+
+**Change:** in stored scripts and prompts, call a tool whose rule reads its arguments by its name (with `review`, the `availability` rule denies such a tool):
+
+```js
+await callTool('reports.publish', { id: 'r1' }); // not reports.publish({ id: 'r1' })
+```
+
+**Verify:** `return Object.keys(<namespace>);` lists the tools the caller finds with `codecall.search`.
+
+#### BC2-305: CodeCall refuses a script in which `<!--` can be read in two ways
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-305-codecall-refuses-a-script-in-which----can-be-read-in-two-ways)
+
+**Applies when:** a stored or generated CodeCall script has `<!--` outside a string: `rg -n "<!--" -g '!node_modules' -g '*.{js,ts}'`
+
+**Change:** a comment starts with `//`; the operators have spaces between them (`a < !--b`).
+
+**Verify:** `codecall.execute` runs the script, without `AMBIGUOUS_SYNTAX` in its error.
+
+#### BC2-306: A CodeCall script writes at most 1 MB with `mcpLog` and `mcpNotify`
+
+**Package:** `@frontmcp/plugin-codecall` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-306-a-codecall-script-writes-at-most-1-mb-with-mcplog-and-mcpnotify)
+
+**Applies when:** stored CodeCall scripts log whole records: `rg -n "mcpLog\(|mcpNotify\(" -g '!node_modules'`
+
+**Change:** log an id or a count, and return the records or keep them with `keep(name, value)`.
+
+**Verify:** the server's log has no line that starts with `Dropping the rest of what this script logs`.
+
+#### BC2-310: The structured log writes an object as JSON does
+
+**Package:** `@frontmcp/observability, @frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-310-the-structured-log-writes-an-object-as-json-does)
+
+**Applies when:** the server logs class instances or objects with a `toJSON()` and sets `redactFields`, or your code calls
+`redactFields()`:
+
+```bash
+rg -n "redactFields|type: 'callback'" -g '!node_modules'
+```
+
+**Change:** nothing for most servers. A callback sink that tests the class of a logged value reads its members instead.
+
+**Verify:** a log line of an object with a `toJSON()` shows what the method returns.
+
+#### BC2-311: The span of a request a tool sends names no query values
+
+**Package:** `@frontmcp/observability` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-311-the-span-of-a-request-a-tool-sends-names-no-query-values)
+
+**Applies when:** a dashboard, an alert or a sampling rule reads query values from `url.full`:
+
+```bash
+rg -n "url\.full|URL_FULL" -g '!node_modules'
+```
+
+**Change:** match on the path or the query names, or set the value you need as an attribute of your own with
+`this.telemetry.setAttributes()`.
+
+**Verify:** the client span of a request with a query has `REDACTED` for each value.
+
+#### BC2-312: The OTLP log sink does not follow redirects
+
+**Package:** `@frontmcp/observability` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-312-the-otlp-log-sink-does-not-follow-redirects)
+
+**Applies when:** the server exports logs with an `otlp` sink:
+
+```bash
+rg -n "type: 'otlp'|OTEL_EXPORTER_OTLP" -g '!node_modules'
+```
+
+**Change:** when `curl -si -X POST <endpoint>/v1/logs` answers with a 3xx status, set the endpoint to the URL in its
+`location` header.
+
+**Verify:** the console shows no `[OtlpSink] Export failed` line, and the logs arrive at the collector.
+
+#### BC2-313: Only its own user reads a server's log and process files
+
+**Package:** `@frontmcp/sdk, frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-313-only-its-own-user-reads-a-servers-log-and-process-files)
+
+**Applies when:** a log collector, a script or a colleague reads `~/.frontmcp/logs` or `~/.frontmcp/pids` as another user
+than the one the server runs as:
+
+```bash
+rg -n "\.frontmcp/(logs|pids)|dev\.log" -g '!node_modules'
+```
+
+**Change:** set `FRONTMCP_LOG_DIR` to a folder that user can read. For the logs of `frontmcp start` and `daemon start`,
+make `~/.frontmcp/logs` a symbolic link to it.
+
+**Verify:** `ls -ld ~/.frontmcp/logs` shows `drwx------`, and the collector still gets new lines.
+
+#### BC2-314: The HTTP skill documents give the tools of the caller's `tools/list`
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-314-the-http-skill-documents-give-the-tools-of-the-callers-toolslist)
+
+**Applies when:** a client reads `/llm_full.txt` or `GET /skills/{id}`, and a skill names a tool that has `authorities` or that `publicAccess` leaves out.
+
+**Change:** let the client sign in with a token that satisfies the tool's `authorities`, under `skillsConfig.auth: 'inherit'`. In a custom route, pass `authInfo` to `formatSkillsForLlmFull()`.
+
+**Verify:** the document names no tool the client needs after `Missing:`.
+
+#### BC2-315: The HTTP skill documents are not cached by clients or proxies
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-315-the-http-skill-documents-are-not-cached-by-clients-or-proxies)
+
+**Applies when:** a proxy or CDN in front of the server keeps `/llm.txt`, `/llm_full.txt` or `/skills`.
+
+**Change:** let the proxy pass the requests on, and set `skillsConfig.cache` to keep the documents on the server. Only for skills every caller may read, give the proxy a rule with a time of its own.
+
+**Verify:** `curl -sI -X GET <url>/llm.txt` shows `cache-control: no-store`.
+
+#### BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
+
+**Package:** `@frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-316-uicontentsecurity-keeps-three-position-values-in-a-style-attribute)
+
+**Applies when:** a widget with `ui.contentSecurity` sets a computed `position` in a `style` attribute:
+
+```bash
+rg -n "contentSecurity|sanitizeHtml|position:\s*(inherit|initial|unset|revert|attr)" -g '!node_modules'
+```
+
+**Change:** write `static`, `relative` or `absolute`, or move the declaration to a rule in a `<style>` element.
+
+**Verify:** the widget page has the element where it was.
 
 ### Removals
 

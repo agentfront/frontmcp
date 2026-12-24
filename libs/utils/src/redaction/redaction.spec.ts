@@ -126,6 +126,74 @@ describe('redactFields', () => {
     expect(result.token).toBe('[REDACTED]');
   });
 
+  it('should redact the members of a class instance, and keep one with nothing to redact', () => {
+    class Point {
+      constructor(readonly id: number) {}
+    }
+    class Row extends Point {
+      readonly note = 'draft';
+    }
+    const other = new Point(2);
+
+    const result = redactFields({ row: new Row(1), rows: [new Row(3), other], other }, ['note']);
+
+    expect(result).toEqual({
+      row: { id: 1, note: '[REDACTED]' },
+      rows: [{ id: 3, note: '[REDACTED]' }, other],
+      other,
+    });
+    expect(result.other).toBe(other);
+  });
+
+  it('should redact what toJSON returns, as JSON writes the object', () => {
+    const page = { cursor: 7, toJSON: () => ({ page: 2, note: 'draft' }) };
+    const plain = Object.defineProperty({ cursor: 7 }, 'toJSON', { value: () => ({ page: 3 }) });
+
+    expect(redactFields({ page, plain }, ['note'])).toEqual({
+      page: { page: 2, note: '[REDACTED]' },
+      plain: { page: 3 },
+    });
+  });
+
+  it('should call toJSON once for each object, as JSON does', () => {
+    const pages = [1, 2, 3];
+    const next = { note: 'draft', toJSON: () => ({ page: pages.shift() }) };
+
+    expect(redactFields({ first: { next } }, ['note'])).toEqual({ first: { next: { page: 1 } } });
+    expect(pages).toEqual([2, 3]);
+  });
+
+  it('should return a record for an object whose toJSON gives none', () => {
+    const page = { note: 'draft', cursor: 7, toJSON: () => null };
+
+    expect(redactFields(page, ['note'])).toMatchObject({ note: '[REDACTED]', cursor: 7 });
+    expect(redactFields({ page }, ['note'])).toEqual({ page: null });
+  });
+
+  it('should keep the name and message of an Error with a redacted member', () => {
+    const error = Object.assign(new RangeError('no page left'), { page: 7, note: 'draft' });
+
+    expect(redactFields({ error }, ['note'])).toEqual({
+      error: { name: 'RangeError', message: 'no page left', page: 7, note: '[REDACTED]' },
+    });
+  });
+
+  it('should read objects that link to each other once per level', () => {
+    let read = 0;
+    const nodes = Array.from({ length: 12 }, (_, id) => ({
+      get id() {
+        read++;
+        return id;
+      },
+    }));
+    for (const node of nodes)
+      nodes.forEach((other, id) => other !== node && Object.assign(node, { [`to${id}`]: other }));
+
+    redactFields({ node: nodes[0] }, ['note']);
+
+    expect(read).toBeLessThanOrEqual(12 * 5);
+  });
+
   it('should redact the keys a predicate names', () => {
     const result = redactFields({ apiKey: 'k', name: 'n' }, (key) => key.endsWith('Key'));
     expect(result).toEqual({ apiKey: '[REDACTED]', name: 'n' });

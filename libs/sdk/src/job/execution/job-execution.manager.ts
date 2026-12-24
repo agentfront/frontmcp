@@ -6,7 +6,7 @@ import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { type JobProgressTarget } from '../../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type WorkflowExecutionResult } from '../../common/interfaces/workflow.interface';
-import { type JobInterruptReason, type JobPermission, type JobRunner } from '../../common/metadata/job.metadata';
+import { type JobInterruptReason, type JobRunner } from '../../common/metadata/job.metadata';
 import { FrontMcpContext } from '../../context';
 import {
   JobCancelledError,
@@ -39,6 +39,7 @@ import {
   runJobAttemptFlow,
   runJobCleanup,
   settledWithin,
+  storedRunError,
   toJobError,
   willRetryJobAttempt,
   type JobAttemptOutcome,
@@ -46,16 +47,17 @@ import {
   type JobRunRecorder,
 } from '../job-attempt';
 import { detachedRunContext, jobContextProviders } from '../job-context-providers';
-import { JobPermissionGuard } from '../job-permission.guard';
 import {
   assertRunOwnerLive,
   assertWorkloadCallerLive,
   callerSessionOf,
   jobRunUri,
+  mayUseEntry,
   registrantRefOf,
   runOwnerOf,
   runOwnerRefOf,
   runWorkloadOf,
+  ungrantedJobOf,
   type RunOwnerRef,
 } from '../job-run-access';
 import { type JobRegistryInterface } from '../job.registry';
@@ -460,8 +462,8 @@ export class JobExecutionManager {
   }
 
   /**
-   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules, and a WAG
-   * caller's entry.
+   * Throw unless the caller may submit a run of the entry: its `create` rules and its `execute` rules admit them, they
+   * registered it, for an entry registered at runtime, and a WAG caller's entry is live.
    *
    * Uses the same error for "not authorized" as the tools use for "not found",
    * so a caller cannot enumerate which restricted jobs exist by comparing
@@ -469,15 +471,22 @@ export class JobExecutionManager {
    */
   private async assertMaySubmit(entry: JobEntry | WorkflowEntry, opts: ExecuteJobOptions): Promise<void> {
     const { name } = entry;
-    const permissions: JobPermission[] | undefined = entry.metadata.permissions;
     for (const action of ['create', 'execute'] as const) {
-      if (!(await JobPermissionGuard.check(permissions, action, opts.authInfo, opts.authoritiesContextBuilder))) {
-        this.logger.warn(`Execution of "${name}" denied: caller does not satisfy its ${action} permissions`);
+      if (!(await mayUseEntry(this.scopeOf(entry), entry, [action], opts))) {
+        this.logger.warn(`Execution of "${name}" denied: the caller may not ${action} it`);
         throw new JobNotAuthorizedError(name);
       }
     }
+    this.assertStepAppsGranted(entry, opts.authInfo);
     await assertWorkloadCallerLive(this.authOf(entry), opts.authInfo);
     await this.assertRegistrantLive(entry);
+  }
+
+  /** A detached workflow run has no token to check its steps with, so the apps of their jobs are checked before it. */
+  private assertStepAppsGranted(entry: JobEntry | WorkflowEntry, authInfo: ExecuteJobOptions['authInfo']): void {
+    if (!('steps' in entry.metadata) || entry.metadata.runner !== 'detached') return;
+    const jobName = ungrantedJobOf(this.scopeOf(entry), entry, this.options.workflows?.jobs, authInfo);
+    if (jobName !== undefined) throw new JobNotAuthorizedError(jobName);
   }
 
   /** Throw `WorkloadEntryDisabledError` for a runtime job or workflow whose registrant's WAG entry is not live. */
@@ -488,7 +497,11 @@ export class JobExecutionManager {
 
   /** The auth instance the WAG checks of an entry's runs read: the manager's scope, else the entry's own, as runs use. */
   private authOf(entry: JobEntry | WorkflowEntry): unknown {
-    return (this.scope ?? entry.providers.getActiveScope()).auth;
+    return this.scopeOf(entry).auth;
+  }
+
+  private scopeOf(entry: JobEntry | WorkflowEntry): ScopeEntry {
+    return this.scope ?? entry.providers.getActiveScope();
   }
 
   /**
@@ -1279,7 +1292,7 @@ export class JobExecutionManager {
         const { error } = outcome;
         return this.writeEnd(runId, {
           state: finishedStateOf(error),
-          error: storedRunError(error),
+          error: storedRunError(error, `Run ${runId}`, this.logger),
           completedAt: Date.now(),
           attempt: outcome.attempt,
           ...logs,
@@ -1415,7 +1428,7 @@ export class JobExecutionManager {
       ...steps,
       state: outcome.state,
       ...(outcome.result === undefined ? {} : { result: outcome.result }),
-      ...(error ? { error: storedRunError(error) } : {}),
+      ...(error ? { error: storedRunError(error, `Run ${runId}`, this.logger) } : {}),
       completedAt: Date.now(),
     });
   }
@@ -1613,8 +1626,11 @@ function currentPid(): number {
 }
 
 /** The caller a detached run counts for: its owner, or the session of a caller without a subject; none for a trigger. */
-function callerKeyOf(record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'sessionId'>): string | undefined {
-  if (record.ownerSub) return `owner:${record.ownerIss ?? ''}#${record.ownerSub}`;
+function callerKeyOf(
+  record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant' | 'sessionId'>,
+): string | undefined {
+  const { ownerIss, ownerTenant, ownerSub } = record;
+  if (ownerSub) return `owner:${JSON.stringify([ownerIss, ownerTenant, ownerSub])}`;
   const sessionId = callerSessionOf(record.sessionId);
   return sessionId ? `session:${sessionId}` : undefined;
 }
@@ -1634,11 +1650,6 @@ function statusOf(record: JobRunRecord | WorkflowRunRecord, state: JobExecutionS
   if ('workflowName' in record)
     return { type: 'workflow:status', runId: record.runId, state, workflowName: record.workflowName };
   return { type: 'job:status', runId: record.runId, state, jobName: record.jobName };
-}
-
-/** The error a run record keeps: its name and message, without the stack trace. */
-function storedRunError(error: Error): { message: string; name: string } {
-  return { message: error.message, name: error.name };
 }
 
 /** What a cancel writes to the run record. */

@@ -11,6 +11,7 @@ import { holdSecondWriteUntil, raceFirstReads } from '../../__test-utils__/helpe
 import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, LogLevel, type FrontMcpConfigInput } from '../../common';
+import { FrontMcpContextStorage } from '../../context';
 import { EventForbiddenError, EventSubscribeConflictError, EventUnsupportedError } from '../../errors';
 import { type Scope } from '../../scope/scope.instance';
 
@@ -333,6 +334,21 @@ describe('webhook subscriptions of an event with check()', () => {
     });
     expect(deliveries.filter((delivery) => delivery.subscriptionId === subscribed.id)).toHaveLength(1);
     await expect(store?.get(subscribed.id)).resolves.toBeUndefined();
+  });
+
+  it('checks an owner again in a request of theirs', async () => {
+    const requests = scope.providers.get(FrontMcpContextStorage);
+    const subscribed = await subscribe('audit-check', {}, 'audit.recorded', asBob);
+    const checkedAs: unknown[] = [];
+    auditAuthorize.mockImplementation(() => void checkedAs.push(requests.getStore()?.authInfo.user?.sub));
+
+    await scope.events?.subscriptions?.store.update(subscribed.id, { lastAuthorizedAt: 0 });
+    audits.push('a-checked');
+    await deliveredTo(subscribed.id, 1);
+
+    expect(checkedAs).toEqual(['bob']);
+    auditAuthorize.mockReset();
+    await scope.events?.subscriptions?.store.delete(subscribed.id);
   });
 
   it('sends its terminated envelope only to the lifetime it ended, not to one subscribed again before it is sent', async () => {

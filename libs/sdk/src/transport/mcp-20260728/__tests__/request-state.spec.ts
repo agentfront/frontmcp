@@ -1,7 +1,10 @@
+import { issuerTenantSubjectKey } from '@frontmcp/auth';
 import { getRuntimeContext, hmacSha256, type RuntimeContext } from '@frontmcp/utils';
 
 import { resolvePrincipal } from '../dispatcher';
 import {
+  carriedValuesIn,
+  claimedValuesIn,
   computeRequestBinding,
   decodeRequestState,
   encodeRequestState,
@@ -122,6 +125,25 @@ describe('requestState integrity', () => {
     const body = Buffer.from('not json', 'utf8').toString('base64url');
     const mac = Buffer.from(hmacSha256(getRequestStateKey(), new TextEncoder().encode(body))).toString('base64url');
     expect(decodeRequestState(`${body}.${mac}`, BINDING)).toEqual({ ok: false, reason: 'malformed' });
+  });
+});
+
+describe('the carried values of a requestState', () => {
+  const state = encodeRequestState(RESPONSES, BINDING, -1, { note: 'kept' });
+  const signedElsewhere = `${state.split('.')[0]}.${'0'.repeat(43)}`;
+
+  it('are read without its caller and lifetime when this server signed it', () => {
+    expect(carriedValuesIn(state)).toEqual({ note: 'kept' });
+    expect(carriedValuesIn(signedElsewhere)).toBeUndefined();
+    expect(carriedValuesIn(encodeRequestState(RESPONSES, BINDING))).toBeUndefined();
+    expect(carriedValuesIn(undefined)).toBeUndefined();
+  });
+
+  it('are read as claimed when it did not', () => {
+    expect(claimedValuesIn(signedElsewhere)).toEqual({ note: 'kept' });
+    for (const none of ['', 'no-state', 'bm90LWpzb24.x', `${'a'.repeat(MAX_REQUEST_STATE_BYTES)}.x`]) {
+      expect(claimedValuesIn(none)).toEqual({});
+    }
   });
 });
 
@@ -322,6 +344,12 @@ describe('resolvePrincipal (token collision)', () => {
 
   it('prefers a verified clientId over the token', () => {
     expect(resolvePrincipal({ clientId: 'user-1', token: 'anything' })).toBe('user-1');
+  });
+
+  it('names a caller by the issuer, tenant and subject of its token', () => {
+    const caller = { clientId: 'user-1', user: { iss: 'https://a.example', sub: 'user-1' }, extra: { tenant: 'acme' } };
+
+    expect(resolvePrincipal(caller)).toBe(issuerTenantSubjectKey('https://a.example', 'acme', 'user-1'));
   });
 
   it('falls back to anonymous with neither', () => {
