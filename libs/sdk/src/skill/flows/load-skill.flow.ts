@@ -159,7 +159,6 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
       const loadResult = await skillToolsOfferedTo(this.scope, result, {
         ctx,
         authInfo,
-        context: this.tryGetContext(),
         rendersPages,
       });
       if (loadResult.warning) warnings.push(loadResult.warning);

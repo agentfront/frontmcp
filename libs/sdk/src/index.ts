@@ -699,6 +699,8 @@ export type {
 
 export const ToolHook = /* @__PURE__ */ FlowHooksOf('tools:call-tool');
 export const ListToolsHook = /* @__PURE__ */ FlowHooksOf('tools:list-tools');
+// Exported so that its flow lands in the public type graph and `FlowHooksOf('tools:filter')` typechecks
+export type { default as FilterToolsFlow } from './tool/flows/filter-tools.flow';
 export const HttpHook = /* @__PURE__ */ FlowHooksOf('http:request');
 // `@HttpRoute` requests: the stages of `http:route`, from checkIpFilter through checkAppGrant to handle
 export const HttpRouteHook = /* @__PURE__ */ FlowHooksOf('http:route');

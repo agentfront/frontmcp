@@ -71,6 +71,19 @@ export async function publicAccessMatcher(
   return (entry) => isPubliclyListed(publicAccess, kind, entry, isSharedName);
 }
 
+/** The tools this caller may be told of: for an anonymous one those `publicAccess` lists, for any other all of them. */
+export async function publiclyListedTools<T>(
+  scope: PublicAccessScope & Pick<ScopeEntry, 'auth'>,
+  authInfo: unknown,
+  tools: T[],
+  entryOf: (tool: T) => PublicAccessEntryNames,
+): Promise<T[]> {
+  const publicAccess = publicAccessFor(scope.auth?.options, authInfo);
+  if (!publicAccess) return tools;
+  const isListed = await publicAccessMatcher(scope, publicAccess, 'tools');
+  return tools.filter((tool) => isListed(entryOf(tool)));
+}
+
 /** One warning per name `publicAccess` lists that more than one app's entry of that kind has. */
 export function warnSharedPublicAccessNames(
   scope: PublicAccessScope,

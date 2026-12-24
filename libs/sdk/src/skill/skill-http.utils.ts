@@ -11,7 +11,6 @@
 
 import type { SkillContent, SkillEntry, ToolEntry } from '../common';
 import type { SkillResources, SkillVisibility } from '../common/metadata/skill.metadata';
-import type { FrontMcpContext } from '../context/frontmcp-context';
 import type ToolRegistry from '../tool/tool.registry';
 import {
   firstToolsByName,
@@ -93,7 +92,6 @@ export function formatSkillsForLlmCompact(skills: SkillEntry[]): string {
 /** The caller `/llm_full.txt` is made for. */
 interface LlmFullCaller {
   scope: SkillToolsScope;
-  context?: FrontMcpContext;
   authInfo?: Record<string, unknown>;
 }
 
@@ -149,7 +147,6 @@ export async function loadSkillsForLlmFull(
           ? await skillToolsOfferedTo(caller.scope, loaded, {
               surface: SKILLS_HTTP_SURFACE,
               authInfo: caller.authInfo ?? {},
-              context: caller.context,
             })
           : skillToolsForCaller(loaded, toolRegistry, undefined, SKILLS_HTTP_SURFACE),
       );

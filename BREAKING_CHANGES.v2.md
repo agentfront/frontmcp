@@ -5518,6 +5518,56 @@ await client.callTool({ name: 'merge_pr', arguments: {} }); // refused: not a to
 
 **Automatic fix:** no
 
+## BC2-319: CodeCall and a loaded skill name the tools whose feature flag is on for the caller
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-codecall`, `@frontmcp/plugin-feature-flags` | **Category:** change | **Severity:** low
+
+A tool whose `featureFlag` is off for the caller is left out of `tools/list` and refused by `tools/call`. In 2.0 `codecall.search`, `codecall.describe`, a script's `getTool()` and its namespaces leave it out too, with `review` on a call of it is denied as of a tool that is not available, and `skills/load`, `GET /skills/{id}` and `/llm_full.txt` report it as missing, without its schema, and `skills/search` as not available. A namespace whose tools are all left out is gone, and a script that names it is refused as a whole (`Unknown identifier`). In 1.x they name it, and the call is refused. They ask a new flow, `tools:filter`, which tools are on for the caller: it leaves out the tools whose `enabled` is off, `FeatureFlagPlugin` those whose flag is off, and a plugin of your own can hook it. Each search, description and script evaluates the flags of the tools, in one batch. `skills/search` gives `available: false` for each tool that `skills/load` reports as missing, whatever the reason. Unchanged: the call itself, which answers `FEATURE_FLAG_DISABLED`, and the answers of `codecall.search` and `codecall.describe`, which are kept for a minute per caller. To change: a plugin that hides tools from `tools/list` with its own `tools:list-tools` hook hides them from CodeCall and loaded skills with a `Did('filterTools')` hook on `tools:filter`.
+
+**Before:**
+
+```typescript
+// 1.x: reports.forecast has `featureFlag: 'planning'`, which is off
+return Object.keys(reports); // ['read', 'forecast']
+```
+
+**After:**
+
+```typescript
+// 2.0
+return Object.keys(reports); // ['read']
+```
+
+**Automatic fix:** no
+
+## BC2-320: `channel-reply` answers an error of `onReply()` as any tool does
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+When `onReply()` of a two-way channel throws, `channel-reply` still answers `isError: true`, and the answer is now that of any tool that throws. A `PublicMcpError` answers its own message and code. In production any other error answers `Internal FrontMCP error. Please contact support with error ID: err_…`, and its message is in the server's log under that ID; in development its message goes out as before. The text no longer starts with `Error: Failed to send reply to channel`, and `_meta` has the `code` and the `errorId`. To change: throw a `PublicMcpError` from `onReply()` for a reason Claude should read, such as a closed chat, and look for `isError` instead of the text.
+
+**Before:**
+
+```typescript
+// 1.x
+async onReply(reply: string) {
+  if (!(await post(reply)).ok) throw new Error('The chat is closed');
+}
+// content: 'Error: Failed to send reply to channel "support": The chat is closed'
+```
+
+**After:**
+
+```typescript
+// 2.0: a reason for Claude to read is a public error
+async onReply(reply: string) {
+  if (!(await post(reply)).ok) throw new PublicMcpError('The chat is closed', 'CHAT_CLOSED', 409);
+}
+// content: 'The chat is closed', _meta.code: 'CHAT_CLOSED'
+```
+
+**Automatic fix:** no
+
 ## BC2-321: In a browser, a channel handles the event of a request after that request
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
@@ -5591,6 +5641,29 @@ const { _meta } = await client.listTools();
 // 2.0: keyed with MCP_SESSION_SECRET. Send back the hash the server gave
 const { _meta } = await client.listTools();
 await client.callTool({ name, arguments: {}, _meta: { 'frontmcp/surface': _meta['frontmcp/surface'] } });
+```
+
+**Automatic fix:** no
+
+## BC2-324: CodeCall names an anonymous caller the tools `publicAccess` lists
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+`publicAccess.tools` lists the tools an anonymous caller may see in `tools/list` and call. In 2.0 `codecall.search`, `codecall.describe`, a script's `getTool()` and its namespaces go by it too: they leave out the other tools, and with `review` on a call of one is denied as of a tool that is not available. A namespace whose tools are all left out is gone, and a script that names it is refused as a whole (`Unknown identifier`). In 1.x they name every tool, and the call of one that is not listed is refused. The flow `tools:filter` applies it, behind the hooks of its `filterTools` stage (BC2-319). Unchanged: a signed-in caller, a server without `publicAccess.tools`, and the call itself, which answers `PUBLIC_ACCESS_DENIED`. To change: list the tools that the scripts of anonymous callers use in `publicAccess.tools`, as their calls need already.
+
+**Before:**
+
+```typescript
+// auth: { mode: 'public', publicAccess: { tools: ['reports.read', 'codecall.execute'] } }
+// 1.x: a script of an anonymous caller
+return Object.keys(reports); // ['read', 'close']
+```
+
+**After:**
+
+```typescript
+// 2.0
+return Object.keys(reports); // ['read']
 ```
 
 **Automatic fix:** no

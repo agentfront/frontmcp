@@ -80,7 +80,11 @@ export default class DescribeTool extends ToolContext {
       }
       const tool = access.entry;
       if (withheld.has(tool.fullName)) {
-        audit?.logSecurityAccessDenied(executionId, toolName, "withheld by the tool's authorities or enabled");
+        audit?.logSecurityAccessDenied(
+          executionId,
+          toolName,
+          "withheld by the tool's authorities, its enabled or a plugin",
+        );
         notFound.push(toolName);
         continue;
       }

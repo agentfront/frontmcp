@@ -26,10 +26,6 @@ jest.mock('@frontmcp/sdk', () => ({
   // Each script call asks the client for input under keys of its own; these specs make no request
   runInInputScope: (_scope: string, run: () => unknown) => run(),
   getCallSurface: () => undefined,
-  // Every tool is on: these specs set no `enabled`.
-  FrontMcpContextStorage: class MockFrontMcpContextStorage {},
-  isEntryEnabled: async () => true,
-  switchesOf: () => undefined,
   Tool:
     (_config: unknown) =>
     <T>(target: T) =>
@@ -59,6 +55,7 @@ jest.mock('@frontmcp/sdk', () => ({
         getTools: jest.fn(() => []),
       },
       runFlow: jest.fn(() => Promise.resolve(null)),
+      runFlowForOutput: async (_flow: string, input: unknown) => input,
     };
     authInfo = undefined;
     logger = undefined;

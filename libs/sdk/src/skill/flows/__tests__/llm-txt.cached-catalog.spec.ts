@@ -49,7 +49,11 @@ function scopeWith(catalog: { skills: SkillStub[]; tools?: ToolStub[] }, scopeId
     },
     tools: { getTools: () => catalog.tools ?? [] },
     onDispose: jest.fn(),
-    runFlowForOutput: async (_flow: string, input: { skills: SkillStub[] }) => ({ skills: input.skills }),
+    // `skills:filter` leaves out nothing, and `tools:filter` the tools that are switched off
+    runFlowForOutput: async (_flow: string, { skills, tools }: { skills?: SkillStub[]; tools?: ToolStub[] }) => ({
+      skills,
+      tools: tools?.filter((tool) => tool.metadata.enabled !== false),
+    }),
   };
 }
 

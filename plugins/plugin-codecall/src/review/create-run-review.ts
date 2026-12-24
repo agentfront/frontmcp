@@ -1,7 +1,7 @@
 import type { PreReviewInput, ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
 import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
-import { getCallSurface, type ToolEntry } from '@frontmcp/sdk';
+import { getCallSurface, type ToolContext, type ToolEntry } from '@frontmcp/sdk';
 
 import { DEFAULT_APPROVAL_MAX_AGE_SECONDS } from '../codecall.types';
 import type CodeCallConfig from '../providers/code-call.config';
@@ -15,17 +15,17 @@ import {
   toCodeCallPolicyTool,
   type JudgeTool,
 } from '../security';
-import { isOutOfReach, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
+import { isOutOfReach, toolsInReach, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
 import { ReviewRules, type ReviewedTool } from './review-rules';
 import type CodeCallReviewService from './review.service';
 import { RunReview } from './run-review';
-import { invokedToolsOf, scriptToolsOf, type ReviewedScript, type ScriptToolsScope } from './script-tools';
+import { invokedToolsOf, scriptToolsOf, type ReviewedScript } from './script-tools';
 
 /** Who a run is reviewed for, and what they may reach. */
 export interface RunReviewCaller {
-  scope: ScriptToolsScope;
+  scope: ToolContext['scope'];
   config: CodeCallConfig;
   authInfo: unknown;
   /** The policy's answer for each tool the script names: the one a call is made by, for a call of the run. */
@@ -84,11 +84,11 @@ function callableByScripts({ scope, config }: RunReviewCaller): (tool: ToolEntry
 async function callableByCaller(caller: RunReviewCaller): Promise<(tool: ToolEntry) => boolean> {
   const { scope, authInfo } = caller;
   const surface = getCallSurface();
-  const callable = new Set<ToolEntry>();
-  for (const tool of scope.tools.getTools(true).filter(callableByScripts(caller))) {
-    if (!isOfferedToCaller(tool.metadata.availableWhen, surface)) continue;
-    if (!(await isOutOfReach(scope, authInfo, tool))) callable.add(tool);
-  }
+  const offered = scope.tools
+    .getTools(true)
+    .filter(callableByScripts(caller))
+    .filter((tool) => isOfferedToCaller(tool.metadata.availableWhen, surface));
+  const callable = await toolsInReach(scope, authInfo, offered);
   return (tool) => callable.has(tool);
 }
 

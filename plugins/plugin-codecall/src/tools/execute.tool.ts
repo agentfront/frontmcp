@@ -1061,7 +1061,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
     // Set up the VM environment with tool integration
     const allowedToolSet = allowedTools ? new Set(allowedTools) : null;
-    // `getTool` answers synchronously, so the tools the caller's authorities or `enabled` withhold are judged now.
+    // `getTool` answers synchronously, so the tools withheld from the caller are judged now.
     const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
     const callNameOf = callNamesOf(this.scope);
 
@@ -1297,7 +1297,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
           // Describe the entry the policy judged, resolved as `callTool` would resolve it.
           const tool = introspectionAccess.entry;
           if (withheld.has(tool.fullName)) {
-            audit?.logSecurityAccessDenied(executionId, name, "withheld by the tool's authorities or enabled");
+            audit?.logSecurityAccessDenied(
+              executionId,
+              name,
+              "withheld by the tool's authorities, its enabled or a plugin",
+            );
             return undefined;
           }
 

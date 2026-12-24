@@ -16,6 +16,7 @@ import {
   type ListChangedKind,
   type PromptEntry,
   type ProviderType,
+  type ToolEntry,
 } from '@frontmcp/sdk';
 
 import type { FeatureFlagAdapter } from './adapters/feature-flag-adapter.interface';
@@ -46,6 +47,7 @@ const GetPromptHook = (FlowHooksOf as any)('prompts:get-prompt');
 const CompleteHook = (FlowHooksOf as any)('completion:complete');
 
 const FilterSkillsHook = FlowHooksOf('skills:filter');
+const FilterToolsHook = FlowHooksOf('tools:filter');
 
 const SUPPORTED_ADAPTERS: readonly string[] = ['static', 'splitio', 'launchdarkly', 'unleash', 'custom'];
 
@@ -295,23 +297,18 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
    */
   @ListToolsHook.Did('findTools', { priority: 50, appliesTo: 'uncovered-apps' })
   async filterListTools(flowCtx: FlowCtxOf<'tools:list-tools'>) {
-    const { tools } = flowCtx.state;
-    if (!tools || tools.length === 0) return;
-
     // The list holds the tools this plugin's own gate judges (its app's, and apps no instance covers)
-    const flaggedTools = this.collectFlagRefs(tools, (item) => item.tool.metadata.featureFlag);
-    if (flaggedTools.size === 0) return;
+    const filtered = await this.withFlagsOn(flowCtx.state.tools, ({ tool }) => tool);
+    if (filtered) flowCtx.state.set('tools', filtered);
+  }
 
-    const adapter = this.get(FeatureFlagAdapterToken) as FeatureFlagAdapter;
-    const flagResults = await this.batchEvaluateRefs(adapter, flaggedTools);
-
-    const filtered = tools.filter((item) => {
-      const ref = (item.tool.metadata as any)?.featureFlag as FeatureFlagRef | undefined;
-      if (!ref) return true;
-      return this.isRefEnabled(ref, flagResults);
-    });
-
-    flowCtx.state.set('tools', filtered);
+  /**
+   * The same for the tools CodeCall and a loaded skill name: those surfaces ask `tools:filter`, not `tools/list`.
+   */
+  @FilterToolsHook.Did('filterTools', { priority: 50, appliesTo: 'uncovered-apps' })
+  async filterTools(flowCtx: FlowCtxOf<'tools:filter'>) {
+    const filtered = await this.withFlagsOn(flowCtx.state.tools, (tool) => tool);
+    if (filtered) flowCtx.state.set('tools', filtered);
   }
 
   /**
@@ -490,6 +487,21 @@ export default class FeatureFlagPlugin extends DynamicPlugin<FeatureFlagPluginOp
   // ─────────────────────────────────────────────────────────────────────────
   // Private Helpers
   // ─────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The items whose tool has no feature flag, or one that is on for the caller; undefined when no tool has a flag,
+   * so nothing is left out.
+   */
+  private async withFlagsOn<T>(items: T[] = [], toolOf: (item: T) => ToolEntry): Promise<T[] | undefined> {
+    const flagOf = (item: T) => toolOf(item).metadata.featureFlag;
+    const refs = this.collectFlagRefs(items, flagOf);
+    if (refs.size === 0) return undefined;
+    const answers = await this.batchEvaluateRefs(this.get(FeatureFlagAdapterToken) as FeatureFlagAdapter, refs);
+    return items.filter((item) => {
+      const ref = flagOf(item);
+      return !ref || this.isRefEnabled(ref, answers);
+    });
+  }
 
   /**
    * Collect unique flag keys from items that have a featureFlag metadata.

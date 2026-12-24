@@ -13,16 +13,12 @@ jest.mock('@frontmcp/sdk', () => ({
   isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
-  // Every tool is on: these specs set no `enabled`.
-  FrontMcpContextStorage: class MockFrontMcpContextStorage {},
-  isEntryEnabled: async () => true,
-  switchesOf: () => undefined,
   Tool: (config: any) => (target: any) => target,
   Provider: (_config: any) => (target: any) => target,
   ProviderScope: { GLOBAL: 'global', CONTEXT: 'context' },
   ToolContext: class MockToolContext {
     private services = new Map<unknown, unknown>();
-    scope = {};
+    scope = { tools: { getTools: () => [] } };
 
     constructor(_args?: any) {
       // Intentionally empty - mock constructor
@@ -77,6 +73,7 @@ describe('SearchTool', () => {
             { name: 'users:list', fullName: 'users:list', metadata: {} },
           ],
         },
+        runFlowForOutput: async (_flow: string, input: unknown) => input,
         authoritiesEngine: { evaluate: async (authorities: { allow: boolean }) => ({ granted: authorities.allow }) },
         authoritiesContextBuilder: { build: (authInfo: unknown) => authInfo },
       };

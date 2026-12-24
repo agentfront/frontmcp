@@ -253,8 +253,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // deliveries, nested requests, late calls), and shared work outside every request, with 1,024 bytes to spare
   // Then +1,345 and +1,332: sessions, keys and streams that name their caller and their server, with 1,024 bytes to spare
   // Then +1,678 and +1,677: a tool call that asks the client under keys of its own, with 1,024 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_542_869 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_550_089 },
+  // Then +2,360 for both: 2,170 bytes for a keyed surface hash, the active skills in the record of a session, and the
+  // `tools:filter` flow, and 190 that restore the 1,024 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_545_229 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_552_449 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

@@ -89,24 +89,12 @@ export class ChannelReplyTool extends ToolContext {
       };
     }
 
-    try {
-      await channel.handleReply(text, reply.meta);
-      this.logger.info(`channel-reply: reply sent to channel "${channel_name}"`);
-      return {
-        content: [{ type: 'text', text: `Reply sent to channel "${channel_name}" successfully.` }],
-      };
-    } catch (err) {
-      this.logger.error(`channel-reply: failed to send reply to channel "${channel_name}"`, { error: err });
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error: Failed to send reply to channel "${channel_name}": ${err instanceof Error ? err.message : 'Unknown error'}`,
-          },
-        ],
-        isError: true,
-      };
-    }
+    // What onReply() throws is answered like the error of any tool: a public error's message, else a masked one
+    await channel.handleReply(text, reply.meta);
+    this.logger.info(`channel-reply: reply sent to channel "${channel_name}"`);
+    return {
+      content: [{ type: 'text', text: `Reply sent to channel "${channel_name}" successfully.` }],
+    };
   }
 
   /**

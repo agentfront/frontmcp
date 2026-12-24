@@ -377,7 +377,7 @@ export class ChannelInstance extends ChannelEntry {
   /**
    * Handle a reply from Claude Code (for two-way channels).
    *
-   * @throws What `onReply()` throws, so the `channel-reply` tool reports the failure to the caller.
+   * @throws What `onReply()` throws, so `channel-reply` answers the caller with an error.
    */
   async handleReply(reply: string, meta?: Record<string, string>): Promise<void> {
     if (!this.twoWay) {

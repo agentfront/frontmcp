@@ -13,7 +13,7 @@ Two-way channels let external users communicate with Claude Code through messagi
 2. **Transform**: `onEvent()` converts to `ChannelNotification`
 3. **Push**: Notification sent to Claude Code session
 4. **Reply**: Claude calls `channel-reply` with the response text and the `reply_token` of the message it answers: each message of a two-way channel carries one, minted for the session it reaches. `onReply()` gets the `meta` of that message, not a `meta` of the tool call, so a reply goes back to the conversation it answers. A token another session received, or none, is refused; a session not subscribed to the channel (a client that did not declare `claude/channel` at initialize) gets `Channel "<name>" not found among the channels this session is subscribed to.` and nothing is sent. A request without a session (MCP 2026-07-28 `subscriptions/listen` clients, an in-process call) is refused; `channels: { enabled: true, replyRequiresSubscription: false }` lets it reply with a `meta` of its own, as 1.x did by default
-5. **Forward**: `onReply()` sends the reply back to the external platform. If it throws, `channel-reply` answers an error result with the message, so Claude knows the reply did not go out (up to 1.8.7 the tool reported success)
+5. **Forward**: `onReply()` sends the reply back to the external platform. If it throws, `channel-reply` answers an error result, as a tool that throws does, so Claude knows the reply did not go out: the message of a `PublicMcpError` reaches Claude, and in production any other error is `Internal FrontMCP error` with an error ID, its message only in the server's log
 
 ## API Surface
 

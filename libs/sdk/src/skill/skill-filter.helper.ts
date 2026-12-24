@@ -12,14 +12,12 @@ import type { AuthoritiesMetadata } from '@frontmcp/auth';
 import type { EntryAvailability } from '@frontmcp/utils';
 
 import { publicAccessFor, publicAccessMatcher } from '../auth/public-access.utils';
-import type { ScopeEntry, SkillEntry } from '../common';
+import type { ScopeEntry, SkillEntry, ToolEntry } from '../common';
 import { availabilityForCall, callSurfaceOf, isOfferedOnSurface, type CallSurface } from '../common/availability';
 import type { SkillMetadata } from '../common/metadata';
 import { resolveToolVisibility, type ToolVisibility } from '../common/metadata/tool.metadata';
 import { getCallSurface } from '../context/call-surface';
-import type { FrontMcpContext } from '../context/frontmcp-context';
 import { isListedByAuthorities } from '../surface/entry-authorized';
-import { isEntryEnabled, switchesOf, type SwitchedEntry, type SwitchesScope } from '../surface/entry-enabled';
 import { isAppOnlyTool } from '../tool/ui/app-only-tools';
 import { filterSkillsByAuthorities, normalizeAuthInfoForAuthorities } from './skill-authorities.helper';
 import { createSkillEntryResolver, skillResultId, type SkillEntryLookup } from './skill-entry.resolver';
@@ -227,29 +225,28 @@ export async function skillToolsListedFor<T extends LoadedSkillTools>(
   );
 }
 
-/** The part of a scope a skill load needs to judge its tools' `enabled` for this request. */
-export interface SkillToolSwitchesScope extends SwitchesScope {
-  readonly tools?: { getTools(includeHidden?: boolean): ReadonlyArray<SwitchedEntry & { name: string }> } | null;
-}
+/** The part of a scope a skill load needs to judge which of its tools are on for this caller. */
+export type SkillToolSwitchesScope = Pick<ScopeEntry, 'runFlowForOutput'> & {
+  readonly tools?: { getTools(includeHidden?: boolean): readonly ToolEntry[] } | null;
+};
 
-/** A loaded skill's tools less those whose `enabled` is off for this request: reported as missing, without schema. */
+/**
+ * A loaded skill's tools less those the `tools:filter` flow leaves out for this caller, by their `enabled` or, for one,
+ * a feature flag: reported as missing, without schema.
+ */
 export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
   scope: SkillToolSwitchesScope,
   loaded: T,
-  context: FrontMcpContext | undefined,
 ): Promise<T> {
-  const { tools } = scope;
-  if (!tools || loaded.availableTools.length === 0) return loaded;
-  const toolsByName = firstToolsByName(tools.getTools(true));
-  const enabled = await Promise.all(
-    loaded.availableTools.map((name) => {
-      const tool = toolsByName.get(name);
-      return tool === undefined || isEntryEnabled(switchesOf(scope, 'tools', tool), context);
-    }),
-  );
+  const { tools: registry } = scope;
+  if (!registry || loaded.availableTools.length === 0) return loaded;
+  const toolsByName = firstToolsByName(registry.getTools(true));
+  const tools = loaded.availableTools.flatMap((name) => toolsByName.get(name) ?? []);
+  if (tools.length === 0) return loaded;
+  const { tools: on } = await scope.runFlowForOutput('tools:filter', { tools });
   return withToolsMissing(
     loaded,
-    loaded.availableTools.filter((_, index) => !enabled[index]),
+    tools.filter((tool) => !on.includes(tool)).map((tool) => tool.name),
   );
 }
 
@@ -266,7 +263,6 @@ export async function skillToolsOfferedTo<T extends LoadedSkillTools>(
   loaded: T,
   caller: {
     authInfo: Record<string, unknown>;
-    context: FrontMcpContext | undefined;
     ctx?: unknown;
     surface?: CallSurface;
     /** Whether the caller's client renders MCP Apps pages, which may call the tools for the page only. */
@@ -274,7 +270,7 @@ export async function skillToolsOfferedTo<T extends LoadedSkillTools>(
   },
 ): Promise<T> {
   const onSurface = skillToolsForCaller(loaded, scope.tools, caller.ctx, caller.surface, caller.rendersPages);
-  return skillToolsEnabledFor(scope, await skillToolsListedFor(scope, onSurface, caller.authInfo), caller.context);
+  return skillToolsEnabledFor(scope, await skillToolsListedFor(scope, onSurface, caller.authInfo));
 }
 
 /** `loaded` with `names` moved from its available tools to its missing ones, and named in its warning. */
