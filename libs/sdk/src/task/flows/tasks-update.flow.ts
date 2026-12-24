@@ -14,7 +14,8 @@ import {
   TaskUpdateRefusedError,
   WorkloadEntryDisabledError,
 } from '../../errors';
-import { askedBefore, asksFor, type TaskRecord } from '../task.types';
+import { askedBefore, asksFor } from '../helpers/asked-inputs';
+import type { TaskRecord } from '../task.types';
 
 /** Re-runs a resumed task in the background; the transport that received the update supplies it. */
 export type ResumeTask = (record: TaskRecord) => Promise<void>;

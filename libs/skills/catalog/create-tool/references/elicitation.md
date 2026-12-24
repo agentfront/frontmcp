@@ -190,8 +190,8 @@ There are no server-to-client requests in this revision. `this.elicit()` answers
   called with `this.callTool()`, or by an agent's model, asks is keyed under that call
   (`tool:<name>:<n>/elicitation-1`): the retry finds the call by its tool and arguments, wherever it makes it. When the
   arguments your tool passes change from run to run (a time, a count), the call finds the answers to the questions it
-  asks again in the same words. So a question names what it is about ("Remove report.pdf?"): an answer to "Sure?" may
-  count for several such calls. A page to open is the same question at the same `url`; its `elicitationId` does not
+  asks again in the same words, whatever its arguments are by then. So a question names what it is about ("Remove
+  report.pdf?"): an answer to "Sure?" may count for another item, or for several such calls. A page to open is the same question at the same `url`; its `elicitationId` does not
   count, and one that is a random UUID does not count in the `url` either.
 - A question or a `this.sample()` prompt with a value that changes on each run (a time, a count, a random ID) never gets
   its answer in such a call: it is asked anew each time. It counts as a changed question: the first change logs a

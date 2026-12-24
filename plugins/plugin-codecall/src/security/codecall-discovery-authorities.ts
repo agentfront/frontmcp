@@ -56,6 +56,12 @@ export async function toolsWithheldByAuthorities(scope: unknown, authInfo: unkno
   return withheld;
 }
 
+/** Whether the `enabled` of a tool is off for the request a scope serves now. */
+export async function isSwitchedOff(scope: unknown, tool: SwitchedEntry): Promise<boolean> {
+  const switches = switchesOf((scope ?? {}) as SwitchesScope, 'tools', tool);
+  return !(await isEntryEnabled(switches, requestContextOf(scope)));
+}
+
 /** The names CodeCall calls the tools by whose `enabled` is off for this request, and their full names. */
 export async function toolsSwitchedOff(scope: unknown, context: FrontMcpContext | undefined): Promise<Set<string>> {
   const switchesScope = (scope ?? {}) as SwitchesScope & AuthoritiesScope;

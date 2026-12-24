@@ -28,8 +28,9 @@ import {
 } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
+import { asksFor } from '../helpers/asked-inputs';
 import { isAlive, isLocalWorker } from '../helpers/process-liveness';
-import { asksFor, isTerminal, TASK_DEFAULTS, type TaskListSource, type TaskRecord } from '../task.types';
+import { isTerminal, TASK_DEFAULTS, type TaskListSource, type TaskRecord } from '../task.types';
 import type { TaskSessionIndex } from './task-session-index';
 import type {
   TaskCancelCallback,

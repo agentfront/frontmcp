@@ -1,8 +1,8 @@
-import type { ToolContext, ToolEntry } from '@frontmcp/sdk';
+import { isToolRefusedTo, type ToolContext, type ToolEntry } from '@frontmcp/sdk';
 
 import type CodeCallConfig from '../providers/code-call.config';
 import { checkCodeCallToolAccess, isBlockedSelfReference, type CodeCallAccessOptions } from '../security';
-import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
+import { isSwitchedOff } from '../security/codecall-discovery-authorities';
 
 /** A tool a call reached: the name it was called by, and the full name of the tool that was. */
 export interface ReachedTool {
@@ -22,19 +22,21 @@ export interface ResultsCaller {
 
 /**
  * The first of `tools`, whose recorded results the caller is to get, that the caller may no longer call, as a live call
- * would find, or whose name reaches another tool now.
+ * would find, or whose name reaches another tool now. The arguments of those calls are not kept, so a tool whose
+ * `authorities` read them is refused only where they refuse the caller with any.
  */
 export async function toolNoLongerAllowed(
   { scope, authInfo, config, access, allowedTools }: ResultsCaller,
   tools: readonly ReachedTool[],
 ): Promise<string | undefined> {
-  const withheld = await toolsWithheldFromCaller(scope, authInfo);
-  const refused = tools.find(({ tool, fullName }) => {
-    if (isBlockedSelfReference(tool)) return false;
+  for (const { tool, fullName } of tools) {
+    if (isBlockedSelfReference(tool)) continue;
     const judged = checkCodeCallToolAccess<ToolEntry>(scope, config, tool, access);
-    if (!judged.allowed || withheld.has(judged.entry.fullName)) return true;
-    if (fullName !== undefined && fullName !== judged.entry.fullName) return true;
-    return allowedTools !== undefined && !allowedTools.has(tool);
-  });
-  return refused?.tool;
+    if (!judged.allowed || (allowedTools && !allowedTools.has(tool))) return tool;
+    const { entry } = judged;
+    if (fullName !== undefined && fullName !== entry.fullName) return tool;
+    if (await isSwitchedOff(scope, entry)) return tool;
+    if (await isToolRefusedTo(scope, entry, { ...authInfo })) return tool;
+  }
+  return undefined;
 }

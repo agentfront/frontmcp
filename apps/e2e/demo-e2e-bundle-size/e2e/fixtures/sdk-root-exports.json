@@ -983,6 +983,7 @@
   "ipFilterConfigSchema": "object",
   "isAlive": "function",
   "isAnonymousSubject": "function",
+  "isAppOnlyTool": "function",
   "isAuthError": "function",
   "isChannelClass": "function",
   "isChannelFunction": "function",
@@ -1058,6 +1059,7 @@
   "localSigningConfigSchema": "object",
   "loggingOptionsSchema": "object",
   "loginConfigSchema": "object",
+  "lookupTool": "function",
   "makeWellKnownPaths": "function",
   "mapEnvToNestedConfig": "function",
   "maxSatisfying": "function",
@@ -1253,5 +1255,6 @@
   "filesOptionsSchema": "object",
   "isInterimSignal": "function",
   "isIpRule": "function",
+  "isToolRefusedTo": "function",
   "isUploadRequired": "function"
 }

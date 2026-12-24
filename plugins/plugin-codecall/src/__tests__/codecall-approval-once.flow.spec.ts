@@ -205,7 +205,24 @@ class BlockUserTool extends ToolContext {
   }
 }
 
+/** The reports that were published, in turn. */
+let published: string[] = [];
+
+@Tool({
+  name: 'reports.publish',
+  description: 'Publishes the report of the month',
+  inputSchema: { id: z.string() },
+  authorities: { attributes: { match: { 'input.id': 'may' } } },
+})
+class PublishReportTool extends ToolContext {
+  async execute({ id }: { id: string }) {
+    published.push(id);
+    return { published: id };
+  }
+}
+
 const TOOLS = [
+  PublishReportTool,
   CloseUserTool,
   MergeUserTool,
   CloseThroughCodeCallTool,
@@ -247,6 +264,7 @@ async function startServer(options: CodeCallPluginOptionsInput): Promise<Server>
     apps: [CrmApp],
     logging: { level: LogLevel.Off },
     elicitation: { enabled: true },
+    authorities: { claimsMapping: { roles: 'roles' } },
     tasks: { enabled: true, defaultPollIntervalMs: 20 },
     auth: { mode: 'static', tokens: [TOKEN] },
   });
@@ -569,6 +587,7 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
   beforeEach(() => {
     closed = [];
     queue = [];
+    published = [];
     salariesAreOpen = true;
     greetingsAreOpen = true;
     watchStopped = false;
@@ -671,6 +690,25 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
 
     expect(refused.structuredContent?.answers?.[0]).toMatchObject({ status: 'denied' });
     expect(JSON.stringify(refused)).not.toContain('4200');
+  });
+
+  it('gets what a call answered whose tool has authorities that read its arguments, and makes the call once', async () => {
+    const script =
+      "const report = await callTool('reports.publish', { id: 'may' });\n" +
+      "const user = await callTool('users.pick', { of: 'crm' });\nreturn { report, user };";
+    const publish = { tool: 'codecall.invoke', args: { tool: 'reports.publish', input: { id: 'may' } } };
+    const inTurn = { calls: [invokeClose('u1'), publish, invokeClose('u2')], together: false };
+    for (const [name, args, options] of [
+      ['codecall.execute', { script }, {}],
+      ['ops.several', inTurn, { budgets: callBudget(1) }],
+    ] as const) {
+      published = [];
+
+      const { answer } = await converse(await startServer(options), name, args);
+
+      expect(JSON.stringify(answer.structuredContent)).toContain('{"published":"may"}');
+      expect(published).toEqual(['may']);
+    }
   });
 
   it('asks again for a call a script makes with other arguments, though the question is the same', async () => {
