@@ -5,6 +5,7 @@
  * Supports pub/sub via Upstash's REST API with polling mechanism.
  */
 
+import { runSharedWork } from '../../async-context';
 import { StorageConfigError, StorageConnectionError } from '../errors';
 import type { MessageHandler, SetOptions, Unsubscribe, UpstashAdapterOptions } from '../types';
 import { COMPARE_AND_DELETE_SCRIPT, COMPARE_AND_EXPIRE_SCRIPT, EXTEND_TTL_SCRIPT } from '../utils/compare-and-delete';
@@ -368,7 +369,7 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
       // Note: Upstash REST API doesn't support true pub/sub
       // This uses a list-based approach as a workaround
       const listKey = `${prefixedChannel}:queue`;
-      const interval = setInterval(async () => {
+      const poll = async () => {
         try {
           // Pop messages from the list
           const message = await client.rpop(listKey);
@@ -387,7 +388,9 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
         } catch {
           // Ignore polling errors
         }
-      }, PUBSUB_POLL_INTERVAL_MS);
+      };
+      // Every handler of the channel shares the interval, so it belongs to no request
+      const interval = runSharedWork(() => setInterval(poll, PUBSUB_POLL_INTERVAL_MS));
 
       // Unref to allow process exit
       if (interval.unref) {

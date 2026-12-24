@@ -6,6 +6,7 @@
 
 import type { RedisOptions } from 'ioredis';
 
+import { createRequestStore } from '../../../async-context';
 import { StorageConfigError, StorageConnectionError } from '../../errors';
 import { createRedisClient, RedisStorageAdapter } from '../redis';
 
@@ -918,6 +919,23 @@ describe('RedisStorageAdapter', () => {
 
         // Clean up
         await unsubscribe();
+        await adapter.disconnect();
+      });
+
+      it('opens the connection every subscription shares outside the request of the first', async () => {
+        const request = createRequestStore<string>();
+        const region = createRequestStore<string>({ sharedPart: (name) => name });
+        const openedIn: Array<string | undefined> = [];
+        const adapter = new RedisStorageAdapter({ url: 'redis://localhost:6379' });
+        await adapter.connect();
+        MockRedisClass.mockImplementationOnce(() => {
+          openedIn.push(request.getStore(), region.getStore());
+          return mockRedisInstance;
+        });
+
+        await region.run('eu', () => request.run('first', () => adapter.subscribe('channel', jest.fn())));
+
+        expect(openedIn).toEqual([undefined, 'eu']);
         await adapter.disconnect();
       });
 
