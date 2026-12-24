@@ -157,7 +157,10 @@ function specPartOf(source: string): string {
   return isUrlOrPath ? source : source.slice(at + 1);
 }
 
-/** Whether `spec` is a path: not a URL, a remote or the shorthand of a repository. */
+/**
+ * Whether `spec` is a path: not a URL, a remote or the shorthand of a repository. A colon anywhere but in a drive or a
+ * `file:` URL makes it none, since npm doesn't read every path with one as a path, not even after `./`.
+ */
 function isPathSpec(spec: string): boolean {
   return FILE_URL.test(spec) || DRIVE_PATH.test(spec) || !(spec.includes(':') || NPM_GITHUB_SHORTHAND.test(spec));
 }
