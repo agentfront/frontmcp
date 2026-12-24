@@ -1,4 +1,4 @@
-import { base64Encode } from '@frontmcp/utils';
+import { base64Encode, startSharedWork } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
@@ -62,7 +62,11 @@ export class RemoteOAuthTokenSource {
     this.token = undefined;
   }
 
-  private async requestToken(): Promise<CachedToken> {
+  private requestToken(): Promise<CachedToken> {
+    return startSharedWork(() => this.askForToken());
+  }
+
+  private async askForToken(): Promise<CachedToken> {
     this.endpoint ??= this.findTokenEndpoint().catch((error: unknown) => {
       this.endpoint = undefined;
       throw error;

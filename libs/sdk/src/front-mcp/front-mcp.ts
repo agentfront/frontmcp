@@ -1,7 +1,7 @@
 import type { RequestListener } from 'node:http';
 
 import { StdioServerTransport } from '@frontmcp/protocol';
-import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, randomUUID } from '@frontmcp/utils';
+import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, randomUUID, startSharedWork } from '@frontmcp/utils';
 
 import { channelCapabilitiesOf } from '../channel/channel.utils';
 import {
@@ -18,6 +18,7 @@ import {
 } from '../common';
 import { withoutStores } from '../common/metadata/front-mcp-stores';
 import { type SqliteOptionsInput } from '../common/types/options/sqlite/schema';
+import { leaveRequest } from '../context/frontmcp-context-storage';
 import { DirectMcpServerImpl, type DirectMcpServer, type DirectServerOptions } from '../direct';
 import {
   ContainerDisposedError,
@@ -180,7 +181,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   constructor(config: FrontMcpConfigType) {
     this.config = config;
-    this.initialization = this.initialize();
+    // The server serves every caller: a call that builds it, readies it or shuts it down does so outside its request
+    this.initialization = startSharedWork(() => this.initialize());
     this.ready = this.initialization.catch((error: unknown) => this.releaseFailedStart(error));
   }
 
@@ -232,7 +234,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
     await this.scopes.ready;
   }
 
-  async start() {
+  start(): Promise<void> {
+    return startSharedWork(() => this.runStart());
+  }
+
+  private async runStart(): Promise<void> {
     this.log?.info('Starting FrontMCP server...');
     const server = this.providers.get(FrontMcpServer);
     if (!server) {
@@ -322,7 +328,11 @@ export class FrontMcpInstance implements FrontMcpInterface {
   }
 
   /** Run every provider's `onReady()`, once; a host built from `createForGraph()` calls it when it starts serving. */
-  async emitProvidersReady(): Promise<void> {
+  emitProvidersReady(): Promise<void> {
+    return startSharedWork(() => this.runReadyHooks());
+  }
+
+  private async runReadyHooks(): Promise<void> {
     for (const scope of this.getScopes() as Scope[]) {
       await scope.providers.runReadyHooks(scope.logger);
     }
@@ -338,7 +348,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * `bootstrap()` runs it on SIGTERM and SIGINT; call it yourself to manage signals.
    */
   shutdown(): Promise<void> {
-    this.shutdownPromise ??= this.runShutdown();
+    this.shutdownPromise ??= startSharedWork(() => this.runShutdown());
     return this.shutdownPromise;
   }
 
@@ -580,7 +590,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
           'the http.hostFactory host has no getRequestListener()',
         );
       }
-      const requestListener: RequestListener = (request, response) => listener(request, response);
+      // A Node server that a tool opens calls it inside that tool's request
+      const requestListener: RequestListener = (request, response) => leaveRequest(() => listener(request, response));
       return Object.assign(requestListener, { close: () => instance.shutdown() });
     } catch (error) {
       // shutdown() logs any step that fails; the caller needs the reason no listener was returned

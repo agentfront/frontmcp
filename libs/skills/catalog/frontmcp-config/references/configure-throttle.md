@@ -147,6 +147,7 @@ alongside it for the filter to run.
 | Cloudflare Workers (incl. Durable Objects) | `CF-Connecting-IP` -- trusted only when running on Workers         |
 | Deno                                       | `info.remoteAddr` -- use `Deno.serve(handler)`                     |
 | Bun                                        | `server.requestIP(request)` -- use `Bun.serve({ fetch: handler })` |
+| A `Request` a tool hands to the handler    | `remoteAddr` it is sent with (see `mount-in-web-frameworks`)       |
 
 ## `partitionBy: 'ip'` needs a declared trusted proxy
 

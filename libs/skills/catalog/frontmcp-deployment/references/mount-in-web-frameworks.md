@@ -198,6 +198,21 @@ The sample uses `transparent` mode: the app's identity provider issues the token
 
 A client that needs a protocol session (server notifications between requests, a resumable stream, a session-scoped state) cannot get one from a route handler. Run FrontMCP as its own Node service (`deploy-to-node`), with `redis` configured when it runs as more than one instance so a session reaches every instance, or use Durable Object sessions on Cloudflare (`deploy-to-cloudflare`).
 
+## Calling the Handler from a Tool
+
+A tool, a route or a hook may hand a `Request` to the handler, of its own server or of another one in the same process. It is a request like one from the network: its caller, session, headers, trace and bindings (the third argument, `env`) are those it was sent with, and nothing of the request it was sent from. The tool goes on in its own request, with its own `this.auth`, progress and client.
+
+```typescript
+const response = await handle(
+  new Request('http://localhost/mcp/status', { headers: { authorization: `Bearer ${serviceToken}` } }),
+);
+```
+
+- Send the credentials the request needs: without them it is anonymous. To call a tool of the same server for the same caller, use `this.callTool()`.
+- It has no client address either, unless you send one: as the second argument, `handle(request, { remoteAddr: { hostname: this.context.metadata.clientIp } })`, or on Workers as its `cf-connecting-ip` header. Without one, a `throttle.ipFilter` with `defaultAction: 'deny'` answers `403`, and `partitionBy: 'ip'` counts the request by its signed-in caller, or with every other anonymous request that has no address.
+- A Node `(req, res)` handler (`createHandler()`, `createRequestListener()`) is for requests that arrive over HTTP: send it one with `fetch()`. When a tool calls it as a function, the handlers of `http.routes` run in the tool's request.
+- In a browser build without `AsyncContext` a tool must not wait for the handler: requests run one at a time, so it would wait for its own turn (see `build-for-browser`).
+
 ## Limits
 
 - **Streams on serverless:** a `POST` answers as an SSE stream when the client accepts `text/event-stream`, and the stream lasts as long as the call (progress, logging). The platform's maximum function duration ends it; raise it (Next.js `maxDuration`, Vercel or Netlify function settings) for long tool calls.

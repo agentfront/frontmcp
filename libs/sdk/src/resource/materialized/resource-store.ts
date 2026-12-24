@@ -1,7 +1,10 @@
 import { z } from '@frontmcp/lazy-zod';
 import {
+  captureRequest,
   createChangeFeed,
   createStorage,
+  runSharedWork,
+  startSharedWork,
   type ChangeFeed,
   type NamespacedStorage,
   type PublishOptions,
@@ -16,6 +19,7 @@ import type {
   ResourceSnapshot,
   ResourceStoreHandle,
 } from '../../common/metadata/materialized.metadata';
+import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
 import { InvalidInputError, InvalidResourceStoreError, ResourceStoreClosedError } from '../../errors/mcp.error';
 import { refuseServerStoresInBrowser } from '../../scope/browser-stores';
 
@@ -58,7 +62,8 @@ export interface ProducedKeyThrottle {
 export interface ProducedKeyOptions<T> extends ProducedKeyThrottle {
   /**
    * Computes the value; stored as JSON like every value. It runs on a read of a dirty key, and after `markDirty()`
-   * while someone subscribes, in the process that declares the key: never while the key is clean.
+   * while someone subscribes, in the process that declares the key: never while the key is clean. Every reader is
+   * served the value, so it runs outside every request and finds no caller in the request context.
    */
   produce: () => T | Promise<T>;
 }
@@ -171,6 +176,44 @@ interface KeyBackend {
 const NAMESPACE = 'frontmcp-resources';
 
 /**
+ * `listener`, called in the request running now by whoever calls it. The call takes no turn in a browser build without
+ * AsyncContext, since the request that has the turn may be waiting for it; there, an async listener has the request
+ * until its first `await`.
+ */
+function inThisRequest<A extends unknown[]>(listener: (...args: A) => void): (...args: A) => void {
+  const request = captureRequest();
+  return (...args) =>
+    request.run(() => {
+      listener(...args);
+    });
+}
+
+/** The {@link inThisRequest} call of each topic listener, by the request that subscribed it. */
+const topicCalls = new WeakMap<object, WeakMap<() => void, () => void>>();
+/** Stands there for code outside every request, and for work that every caller shares. */
+const NO_REQUEST = {};
+
+function runningRequest(): object {
+  try {
+    const context = new FrontMcpContextStorage().getStore();
+    return context && !context.bindingsOnly ? context : NO_REQUEST;
+  } catch {
+    // A browser context does not answer while two runs of it overlap
+    return {};
+  }
+}
+
+/** The one call of `listener` for the request running now: a topic keeps a function once, however often it is added. */
+function topicCallOf(listener: () => void): () => void {
+  const request = runningRequest();
+  const calls = topicCalls.get(request) ?? new WeakMap<() => void, () => void>();
+  topicCalls.set(request, calls);
+  const call = calls.get(listener) ?? inThisRequest(listener);
+  calls.set(listener, call);
+  return call;
+}
+
+/**
  * Values with a revision, kept in a storage that several processes can share; `@Resource({ from: store.key(name) })`
  * serves one of them, and its subscribers learn of every write. The topic API (`subscribe`, `publish`) is the same
  * change feed, for other live views such as SSE routes: a key's topic is its name.
@@ -241,13 +284,19 @@ export class ResourceStore implements ResourceStoreHandle {
     });
   }
 
-  /** Call `listener` when `topic` is published, in this process or in another one that shares the storage. */
+  /**
+   * Call `listener` when `topic` is published, in this process or in another one that shares the storage. It runs in the
+   * request that subscribed, not in the publisher's; subscribed outside a request, it runs in none. A function that two
+   * requests subscribe is called for each of them, until the one returned here stops it; one that a request subscribes
+   * twice is called once.
+   */
   subscribe(topic: string, listener: () => void): () => void {
+    const call = topicCallOf(listener);
     let stopped = false;
     let unsubscribe: (() => void) | undefined;
     this.open().then(
       ({ feed }) => {
-        if (!stopped) unsubscribe = feed.subscribe(topic, listener);
+        if (!stopped) unsubscribe = feed.subscribe(topic, call);
       },
       (error) => this.backend.reportError(error),
     );
@@ -293,7 +342,11 @@ export class ResourceStore implements ResourceStoreHandle {
 
   private open(): Promise<OpenStore> {
     if (!this.opened) {
-      const opening = this.openStorage();
+      // Everyone shares the connection and its timers, so they belong to no request
+      let opening!: Promise<OpenStore>;
+      runSharedWork(() => {
+        opening = this.openStorage();
+      });
       opening.catch(() => {
         if (this.opened === opening) this.opened = undefined;
       });
@@ -438,6 +491,7 @@ class StoredResourceKey<T> implements ResourceKey<T> {
   }
 
   subscribe(listener: (snapshot: ResourceSnapshot<T>) => void): () => void {
+    const call = inThisRequest(listener);
     let active = true;
     let seen: Promise<ResourceSnapshot<T> | undefined> = this.current().then(
       (snapshot) => snapshot,
@@ -454,7 +508,7 @@ class StoredResourceKey<T> implements ResourceKey<T> {
       }
       if (!active || !isNewSnapshot(snapshot, last)) return snapshot;
       try {
-        listener(snapshot);
+        call(snapshot);
       } catch (error) {
         this.backend.reportError(error);
       }
@@ -481,7 +535,8 @@ class StoredResourceKey<T> implements ResourceKey<T> {
  * A key whose value `produce` computes. It is dirty until its first run in this process, and again after each
  * `markDirty()`. A read of a dirty key runs the producer and waits for it; while someone subscribes, a dirty key runs
  * it on a timer, no sooner than `minIntervalMs` and `costFactor` times the last run's duration after the last run, so
- * a burst of dirty marks makes one run. A run whose output has the JSON already stored keeps the revision.
+ * a burst of dirty marks makes one run. A run whose output has the JSON already stored keeps the revision. Every reader
+ * is served the output, so the producer runs outside the request that starts it.
  */
 class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey<T> {
   /** Moves on each `markDirty()`; the key is clean once a run that started at the current one has stored its output. */
@@ -577,7 +632,7 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
       () => {
         this.timer = undefined;
         if (this.subscribers > 0 && !this.run && this.dirty) {
-          // start() reports the failure; no read waits for this run.
+          // The run reports its failure; no read waits for it.
           this.start().catch(() => undefined);
         }
       },
@@ -587,6 +642,10 @@ class ProducedKey<T> extends StoredResourceKey<T> implements ProducedResourceKey
   }
 
   private start(): Promise<ResourceSnapshot<T>> {
+    return startSharedWork(() => this.runProducer());
+  }
+
+  private runProducer(): Promise<ResourceSnapshot<T>> {
     clearTimeout(this.timer);
     this.timer = undefined;
     const generation = (this.runGeneration = this.generation);

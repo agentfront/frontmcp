@@ -47,7 +47,6 @@ import {
   detectPrincipalForMode,
   encryptJson,
   isAuthPrincipal,
-  normalizeIssuer,
   resolvePrincipal,
   scopesFromClaims,
 } from '@frontmcp/auth/schemas';
@@ -56,6 +55,7 @@ import { getMachineId, randomUUID, sha256, sha256Hex, timingSafeEqual } from '@f
 
 import { detectPlatformFromUserAgent } from '../../notification/notification.service';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
+import { transparentPrincipalIssuer } from '../caller-identity';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { decryptPublicSession, parseSessionHeader } from '../session/utils/session-id.utils';
 import { transparentTokenAudiences } from '../transparent-audience';
@@ -727,10 +727,8 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
 
     if (result.ok) {
       this.state.set({ jwtPayload: result.payload });
-      const tokenIssuer = normalizeIssuer(result.issuer);
-      if (isTransparentMode(authOptions) && tokenIssuer !== normalizeIssuer(auth.issuer)) {
-        this.state.set('principalIssuer', tokenIssuer);
-      }
+      const principalIssuer = transparentPrincipalIssuer(auth, result.issuer);
+      if (principalIssuer !== undefined) this.state.set('principalIssuer', principalIssuer);
       // Only a token this server signed names its user's issuer in `sub_id`; a provider's token never does here.
       const signedHere = isOrchestratedMode(authOptions) ? (auth as Partial<LocalPrimaryAuth>) : undefined;
       const subjectIssuer = signedHere?.principalIssuerOf?.(result.payload ?? {});

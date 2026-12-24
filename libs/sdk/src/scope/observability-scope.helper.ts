@@ -145,7 +145,7 @@ export function observabilityPlugins({
             const contextAccessor = contextStorage
               ? () => {
                   const ctx = contextStorage.getStore();
-                  if (!ctx) return undefined;
+                  if (!ctx || ctx.bindingsOnly) return undefined;
                   return {
                     requestId: ctx.requestId,
                     traceContext: ctx.traceContext,

@@ -197,6 +197,17 @@ without a view. The stream ends, and stops listening to the store, when the clie
 down, and on a people route when the person's session expires or ends (checked before each view and heartbeat). See
 `create-resource` (`materialized-resource`) for the store.
 
+Each view, the first one too, is made in a request of its reader, whoever wrote: `this.auth`, `this.person`,
+`this.params` and `this.context` are those of the request that opened the stream, and a tool the view calls with
+`this.callTool()` runs for that caller, with its session, headers and trace, a request id of its own, and new
+request-scoped providers for each view. The tool does not see what a hook or the route stored on the context of the
+request that opened the stream (`this.context.set()`): pass it as an argument, or store it in a hook of
+`tools:call-tool`. No client waits for the request of a view, so the tool cannot elicit and its progress goes nowhere.
+On a `'public'` route the server verifies the reader's token once, when a view first calls what only an admitted caller
+may (listing tools or skills, for example), and again only after the token expired.
+`sse.store.subscribe()` is called outside every request: a store of your own does not see the reader there, only the
+platform bindings (a Worker's `env`), as `new FrontMcpContextStorage().getStore()?.platformEnv`.
+
 ## `@HttpRoute` Options
 
 | Field             | Type                                              | Default                                             | Notes                                                                                                                                                                             |

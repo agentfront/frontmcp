@@ -11,6 +11,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { followUpRequest } from '../../context/request-owner';
 import { EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import {
@@ -158,7 +159,10 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     this.state.set('context', context);
   }
 
-  /** Open the stream within the caller's limit: `onSubscribe` first, `onUnsubscribe(..., 'closed')` when it ends. */
+  /**
+   * Open the stream within the caller's limit: `onSubscribe` first, `onUnsubscribe(..., 'closed')` when it ends. What
+   * the stream does after this request, it does in follow-up requests of its reader, whoever publishes or ends it.
+   */
   @Stage('openStream')
   async openStream() {
     const streams = this.events.streams as EventStreams;
@@ -166,6 +170,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     const { config } = this.events;
     const subscriptionArguments = this.state.required.arguments;
     const codes = this.codes;
+    const inRequest = followUpRequest(this.scope);
     const stream = new EventStream({
       requestId: this.input.requestId,
       event,
@@ -190,6 +195,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
         }),
       accessRevoked: { code: codes.forbidden, message: 'Forbidden', data: { reason: 'Access revoked' } },
       signal: this.input.signal,
+      inRequest,
       logger: this.logger,
     });
 
@@ -206,11 +212,8 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     stream.onClose(() => {
       const warn = (error: unknown) =>
         this.logger.warn(`onUnsubscribe of event "${event.name}" failed for stream ${subscription.id}`, error);
-      try {
-        Promise.resolve(context.onUnsubscribe?.(subscriptionArguments, subscription, 'closed')).catch(warn);
-      } catch (error) {
-        warn(error);
-      }
+      const unsubscribed = async () => context.onUnsubscribe?.(subscriptionArguments, subscription, 'closed');
+      inRequest.start(() => unsubscribed().catch(warn)).catch(warn);
     });
     streams.add(stream);
     try {

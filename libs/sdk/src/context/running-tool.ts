@@ -7,7 +7,7 @@
  * request context itself does. Providers read it when they are used, not when they are built, since a
  * CONTEXT provider can outlive the call that built it.
  */
-import { AsyncLocalStorage } from '@frontmcp/utils';
+import { createRequestStore } from '@frontmcp/utils';
 
 /** A tool whose code is running. */
 export interface RunningTool {
@@ -17,7 +17,7 @@ export interface RunningTool {
   readonly fullName: string;
 }
 
-const runningTools = new AsyncLocalStorage<RunningTool>();
+const runningTools = createRequestStore<RunningTool>();
 
 /**
  * Run `fn` as `tool`: the tool flows wrap both the construction of the tool's context and its

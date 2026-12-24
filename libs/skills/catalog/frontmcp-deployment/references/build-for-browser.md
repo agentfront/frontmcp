@@ -136,11 +136,51 @@ info or running tool:
   requests could carry the headers of a later call to another remote.
 - A workflow runs its ready steps one at a time, whatever its `maxConcurrency`, so each step runs
   once instead of overlapping and being retried.
-- A tool must not call its own server through a `DirectClient`/`DirectMcpServer` (it waits for its
-  own turn); use `this.scope` flows. A request that waits more than 10s for its turn logs why.
-- Timers and un-awaited promises must not read request context.
+- A tool must not call a server of the page through a `DirectClient`/`DirectMcpServer` or a fetch handler (it waits for
+  its own turn); use `this.scope` flows. A request that waits more than 10s for its turn logs why.
+- `server.events.publish()`, and so `usePublishEvent()`, `useDomEventSource()` and `useRouterBridge()`, take a turn like
+  a call: a publish made while a request runs comes after that request. Page code, a timer and a listener publish that
+  way.
+- Code that runs inside a request (a class tool, a hook, an event's `authorize()`, `match()`, `transform()` or
+  `onUnsubscribe()`) publishes with `this.events.publish()` or an injected `EventPublisher`, which take no turn. Never
+  await `server.events.publish()` there: it waits for the turn of the very request that awaits it, so neither is ever
+  answered, and **every later request of the page waits behind them** until the page is loaded again.
+- Timers and un-awaited promises must not read request context. After its request, `this.callTool()` works in them: it
+  takes a turn, in the request of the tool that made them.
+- While another request of the same caller runs, such a late `this.callTool()` runs in that request, which may await it:
+  an event bus whose `emit()` awaits its listeners works. A request that sets the call off and does not await it can
+  overlap with it, as with any two calls of one request (`AsyncContextOverlapError`). The call has the context of that
+  request only until the request ends, and what reads it later fails with `RequestContextNotAvailableError`. So let the
+  request await the call, or set the call off while no request of that caller runs.
+- That holds between the entry points of a page too (a `connect()` client, `server.callTool()`, the WebMCP plugin) when
+  none of them names a user, or all name the same `sub`; the call then runs in the request of the tool that made it, in
+  the turn of the one that runs. An `iss` that only some of them name makes no difference, two different ones do.
+- A request must not await `this.callTool()` of an object that a request of another caller made (a listener left before
+  the user of the page signed in, say, or by an entry point that names no user when another one names one): the call
+  waits for a turn, so the request waits for itself.
 - An open `events/stream` (a push subscription of a `connect()` client) gives up its turn while it waits for
   events, so the page's other requests run while it is open.
+- Each view of a live route (`@HttpRoute({ sse })`) and each `check()` of an open event stream takes a turn like a
+  request, and `match()` and `transform()` run for one open stream after another in the turn of whoever publishes. The
+  page's other requests wait meanwhile, so keep them short.
+- The webhook subscriptions of a published event are served one after another too, and so are their first deliveries:
+  `publish()` returns after the last one, and each slow callback holds up the page's requests for up to
+  `webhook.delivery.timeoutMs`.
+- The look for ended subscriptions takes a turn of its own, after the request that found it due.
+- So does each message a channel's service connection hands to `pushIncoming()`, and the check of an event's payload and
+  rules before a `trigger: 'event'` workflow starts.
+- An app event (`channelEventBus.emit()`) that a request emits takes no turn: it is handled in that request, such as that
+  of the tool that emits it, which does not wait for the channel's `onEvent()`. When `onEvent()` is still at work as that
+  request goes on, its call fails with `AsyncContextOverlapError`. Each one emitted while no request or background job
+  runs, by page code or by the `onEvent()` of an earlier one, takes a turn of its own, so emit it from page code.
+- `onEvent()` has the turn it runs in until it ends, as a request does. It calls tools with `this.callTool()` and
+  publishes with `this.events.publish()`. Never await `server.callTool()` or `server.events.publish()` there: the call
+  waits for the turn of the `onEvent()` that awaits it, and every later request of the page waits behind them.
+- Work that every request shares takes no turn, since the request that starts it may wait for it: a computed resource's
+  `produce`, a `global` credential provider's `factory`, the discovery of a remote app, a server built by `create()` or
+  `connect()`. It leaves the running request only until its first `await`. It must not call a server of the page, which
+  takes a turn, while a request waits for it (a read of the resource, a tool that awaits `create()`): each would wait for
+  the other.
 
 ## Usage with @frontmcp/react
 
@@ -211,7 +251,9 @@ For connecting to a remote MCP server (HTTP), create a server-bound `DirectMcpSe
 ### MCP Events in a page
 
 A `create()` server declares events with `eventDefinitions` (the flat config's `events` key is the server's events
-options), and publishes them with `server.events.publish(event, data)`, as a tool does with `this.events.publish`.
+options). The page publishes them with `server.events.publish(event, data)`, which takes a turn, and a class tool with
+`this.events.publish(event, data)` (see [Request context in the browser](#request-context-in-the-browser)). A tool the
+page registers with `registerTool()` or `useDynamicTool` runs without a turn, so it uses `server.events`.
 `@frontmcp/react` adds:
 
 ```tsx

@@ -1,3 +1,5 @@
+import { createRequestStore } from '@frontmcp/utils';
+
 import type { AuthorizationVault } from '../../session';
 import type { NormalizedProviderConfig } from '../auth-providers.registry';
 import type { CredentialFactoryContext } from '../auth-providers.types';
@@ -80,5 +82,70 @@ describe('LazyCredentialLoader in-flight loads', () => {
     await loading;
 
     expect({ during, after: loader.isLoading('github', alice) }).toEqual({ during: [true, false], after: false });
+  });
+});
+
+describe('the request a LazyCredentialLoader calls a provider in', () => {
+  const request = createRequestStore<string>();
+  const calledIn: Array<[string, string | undefined]> = [];
+
+  const provider = (scope: NormalizedProviderConfig['scope'], refresh = true): NormalizedProviderConfig => {
+    const call = (what: string) => async () => {
+      calledIn.push([what, request.getStore()]);
+      await Promise.resolve();
+      calledIn.push([what, request.getStore()]);
+      return { type: 'bearer' as const, token: what };
+    };
+    return {
+      name: 'github',
+      scope,
+      loading: 'lazy',
+      cacheTtl: 0,
+      required: false,
+      factory: call('factory'),
+      ...(refresh && { refresh: call('refresh') }),
+    };
+  };
+
+  /** Loads the credential, then refreshes it, in the request of `alice`. */
+  async function loadAndRefresh(config: NormalizedProviderConfig): Promise<void> {
+    const loader = new LazyCredentialLoader();
+    const context = callerContext('session-a', 'alice');
+    await request.run('alice', async () => {
+      await loader.load(config, context);
+      await loader.refresh(config, { ...context, existingCredential: { type: 'bearer', token: 'old' } });
+    });
+  }
+
+  beforeEach(() => {
+    calledIn.length = 0;
+  });
+
+  it.each(['user', 'session'] as const)("is the caller's for a %s credential", async (scope) => {
+    await loadAndRefresh(provider(scope));
+
+    expect(calledIn).toEqual([
+      ['factory', 'alice'],
+      ['factory', 'alice'],
+      ['refresh', 'alice'],
+      ['refresh', 'alice'],
+    ]);
+  });
+
+  it("is none for a global one, the server's own", async () => {
+    await loadAndRefresh(provider('global'));
+
+    expect(calledIn).toEqual([
+      ['factory', undefined],
+      ['factory', undefined],
+      ['refresh', undefined],
+      ['refresh', undefined],
+    ]);
+  });
+
+  it('is none for a global one its factory loads again on a refresh', async () => {
+    await loadAndRefresh(provider('global', false));
+
+    expect(calledIn).toEqual(Array.from({ length: 4 }, () => ['factory', undefined]));
   });
 });

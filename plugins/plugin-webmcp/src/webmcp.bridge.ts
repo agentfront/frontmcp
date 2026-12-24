@@ -13,7 +13,7 @@ import {
   type FrontMcpLogger,
   type ScopeEntry,
 } from '@frontmcp/sdk';
-import { randomUUID, runRequestExclusive } from '@frontmcp/utils';
+import { randomUUID, startOutsideRequest, startSharedWork } from '@frontmcp/utils';
 
 import { syncListenerOf } from './webmcp.handoff';
 import { resolveDocumentModelContext } from './webmcp.model-context';
@@ -199,12 +199,13 @@ export class WebMcpBridge {
   /**
    * Re-list the server's tools and update the registrations. The bridge does this on every tool
    * registry change; call it when something else changes what the caller may see, such as the
-   * `authContext` a function option returns.
+   * `authContext` a function option returns. The list is the page's: it is read outside the request that changed the
+   * registry.
    */
   refresh(): void {
     if (!this.modelContext || this.stopped) return;
     this.pending = true;
-    this.run ??= this.drain();
+    this.run ??= startSharedWork(() => this.drain());
   }
 
   /** Resolves once no sync is scheduled or running. */
@@ -344,12 +345,12 @@ export class WebMcpBridge {
   }
 
   /**
-   * Run a flow as its own request. A browser build without AsyncContext runs requests one at a
-   * time; this takes the turn. A flow that answers by `respond` is output, not a failure.
+   * Run a flow as its own request, also when another one runs. A browser build without AsyncContext runs requests one
+   * at a time; this takes the turn. A flow that answers by `respond` is output, not a failure.
    */
   private async exclusive<Output>(runFlow: () => Promise<Output>): Promise<Output> {
     try {
-      return await runRequestExclusive(runFlow);
+      return await startOutsideRequest(runFlow);
     } catch (error) {
       if (error instanceof FlowControl && error.type === 'respond') return error.output as Output;
       throw error;
@@ -359,7 +360,7 @@ export class WebMcpBridge {
   /** The caller the flows see: the `authContext` option, or an anonymous `webmcp` caller. */
   private async authInfo(): Promise<WebMcpAuthInfo> {
     const option = this.options.authContext;
-    const authContext = typeof option === 'function' ? await option() : option;
+    const authContext = typeof option === 'function' ? await startSharedWork(async () => option()) : option;
     const user = authContext?.user;
     const signedIn = typeof user?.sub === 'string';
     // `anon:` is what marks a subject anonymous (`this.auth.isAnonymous`, authorities, quotas)

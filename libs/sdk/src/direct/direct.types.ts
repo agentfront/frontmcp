@@ -83,7 +83,8 @@ export interface DirectServerOptions {
 }
 
 /**
- * Options for direct method calls.
+ * Options for direct method calls. A call is a client's request with the caller it names, also when a tool or another
+ * request makes it: nothing of that request (caller, surface, skill session, agent call depth) applies to it.
  */
 export interface DirectCallOptions {
   /** Auth context to inject (simulates JWT header) */
@@ -382,8 +383,10 @@ export interface DirectMcpServer {
   connect(sessionIdOrOptions?: string | ConnectOptions): Promise<DirectClient>;
 
   /**
-   * Publish this server's MCP Events, as `this.events` does in a tool: `server.events.publish(orderPlaced, data)`.
-   * Publishing on a server without events rejects with `EventsNotEnabledError`.
+   * Publish this server's MCP Events from outside its requests: `server.events.publish(orderPlaced, data)`. In a class
+   * tool, a hook or a method of an event, use `this.events`: in a browser build without `AsyncContext` a publish here
+   * waits for its turn, as a call of this server does, so a request that awaits one never ends, and the page's later
+   * requests wait behind it. Publishing on a server without events rejects with `EventsNotEnabledError`.
    */
   readonly events: EventPublisher;
 

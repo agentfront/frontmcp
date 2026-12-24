@@ -1,6 +1,6 @@
 // file: libs/sdk/src/skill/session/skill-session.manager.ts
 
-import { AsyncLocalStorage, EventEmitter } from '@frontmcp/utils';
+import { createRequestStore, EventEmitter } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 import type { SkillContent } from '../../common/interfaces';
@@ -44,7 +44,7 @@ import {
  * ```
  */
 export class SkillSessionManager extends EventEmitter {
-  private readonly storage = new AsyncLocalStorage<SkillSessionState>();
+  private readonly storage = createRequestStore<SkillSessionState>({ perObject: true });
   private readonly options: Required<SkillSessionOptions>;
   private readonly logger?: FrontMcpLogger;
   private readonly store?: SkillSessionStore;
@@ -87,6 +87,14 @@ export class SkillSessionManager extends EventEmitter {
   /** Whether skills can be activated for `sessionId`: its skill session is kept already, or the store has room. */
   async hasRoomFor(sessionId: string): Promise<boolean> {
     return (await this.store?.hasRoomFor?.(sessionId)) ?? true;
+  }
+
+  /**
+   * Forgets the manager's async store. Its scope calls this when it is disposed.
+   * @internal
+   */
+  close(): void {
+    this.storage.unregister();
   }
 
   /** Forget the skill session of an MCP session that ended. */

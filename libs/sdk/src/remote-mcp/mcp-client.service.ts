@@ -15,6 +15,7 @@ import {
   type Tool,
   type Transport,
 } from '@frontmcp/protocol';
+import { startSharedWork } from '@frontmcp/utils';
 
 import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client';
 
@@ -184,9 +185,14 @@ export class McpClientService {
   // ═══════════════════════════════════════════════════════════════════
 
   /**
-   * Connect to a remote MCP server
+   * Connect to a remote MCP server. Every caller shares the connection, its refreshes and its health checks, so it is
+   * opened outside the request that asks for it.
    */
-  async connect(request: McpConnectRequest): Promise<McpClientConnection> {
+  connect(request: McpConnectRequest): Promise<McpClientConnection> {
+    return startSharedWork(() => this.openConnection(request));
+  }
+
+  private async openConnection(request: McpConnectRequest): Promise<McpClientConnection> {
     const { appId, name, url, transportType } = request;
 
     this.logger.info(`Connecting to remote MCP server: ${appId} at ${url}`);
@@ -205,16 +211,16 @@ export class McpClientService {
     // Update status
     this.updateConnectionStatus(appId, 'connecting');
 
+    const requestScopes = createRemoteRequestScopes();
     try {
       const headers = await this.connectionHeaders(request);
-      const requestScopes = createRemoteRequestScopes();
       // Protocol 2026-07-28 remotes are stateless and have no `initialize`, so
       // the upstream SDK client cannot drive them. When selected (or discovered
       // via `auto`), swap in FrontMCP's own client behind an adapter that
       // presents the same surface to everything downstream.
       const connection2026 = await this.tryConnect2026(request, headers, requestScopes);
       if (connection2026) {
-        this.connections.set(appId, connection2026);
+        this.storeConnection(appId, connection2026);
         await this.discoverCapabilities(appId);
         this.startCapabilityRefresh(appId, request);
         this.startHealthCheck(appId);
@@ -271,7 +277,7 @@ export class McpClientService {
       };
 
       // Store connection
-      this.connections.set(appId, connection);
+      this.storeConnection(appId, connection);
       this.noteSharedUpstreamSession(request);
 
       // Discover capabilities
@@ -294,9 +300,16 @@ export class McpClientService {
 
       return connection;
     } catch (error) {
+      requestScopes.unregister();
       this.updateConnectionStatus(appId, 'error', error as Error);
       throw new RemoteConnectionError(appId, url, error as Error);
     }
+  }
+
+  /** Keeps `connection` as the remote's own, in place of one that was lost. */
+  private storeConnection(appId: string, connection: McpClientConnection): void {
+    this.connections.get(appId)?.requestScopes.unregister();
+    this.connections.set(appId, connection);
   }
 
   /**
@@ -323,6 +336,7 @@ export class McpClientService {
       return;
     }
 
+    connection.requestScopes.unregister();
     try {
       await connection.client.close();
     } catch (error) {
@@ -703,12 +717,14 @@ export class McpClientService {
   // ═══════════════════════════════════════════════════════════════════
 
   /**
-   * Resolve authentication headers for a remote request
+   * Resolve authentication headers for a remote request. With `requireCredentials`, a `forward` or `mapped` call that has
+   * no credentials to send fails with `RemoteAuthError`.
    */
   async resolveAuthHeaders(
     appId: string,
     authConfig: McpRemoteAuthConfig | undefined,
     gatewayAuthInfo?: AuthInfo,
+    requireCredentials = false,
   ): Promise<Record<string, string>> {
     if (!authConfig) {
       return {};
@@ -723,6 +739,9 @@ export class McpClientService {
           ? decodeJwtPayloadSafe(gatewayAuthInfo?.token)?.[authConfig.tokenClaim]
           : gatewayAuthInfo?.token;
         if (typeof token !== 'string' || token.length === 0) {
+          if (requireCredentials) {
+            throw new RemoteAuthError(appId, 'the caller has no token to forward (remoteAuth mode "forward")');
+          }
           this.logger.warn(`No gateway auth token to forward for ${appId}`);
           return {};
         }
@@ -730,13 +749,20 @@ export class McpClientService {
         return { [headerName]: `Bearer ${token}` };
       }
 
-      case 'mapped':
+      case 'mapped': {
+        let credentials: McpStaticCredentials;
+        let headers: Record<string, string>;
         try {
-          const credentials = await authConfig.mapper(gatewayAuthInfo);
-          return this.buildAuthHeaders(credentials);
+          credentials = await authConfig.mapper(gatewayAuthInfo);
+          headers = this.buildAuthHeaders(credentials);
         } catch (error) {
           throw new RemoteAuthError(appId, `Auth mapping failed: ${(error as Error).message}`);
         }
+        if (requireCredentials && !credentials.value) {
+          throw new RemoteAuthError(appId, 'the remoteAuth mapper gave no credentials for the caller');
+        }
+        return headers;
+      }
 
       case 'oauth': {
         const oauth = this.oauthSources.get(appId);
@@ -828,7 +854,12 @@ export class McpClientService {
     const auth = this.configs.get(appId)?.auth;
     const fromCaller =
       auth?.mode === 'forward' || auth?.mode === 'mapped'
-        ? await this.resolveAuthHeaders(appId, auth, authContext?.authInfo as AuthInfo | undefined)
+        ? await this.resolveAuthHeaders(
+            appId,
+            auth,
+            authContext?.authInfo as AuthInfo | undefined,
+            authContext?.withoutCredentials,
+          )
         : {};
     return { ...authContext?.headers, ...fromCaller };
   }
@@ -1202,7 +1233,7 @@ export class McpClientService {
     const delay = this.options.autoReconnectDelayMs * Math.pow(2, attempts);
     this.logger.info(`Scheduling auto-reconnect for ${appId} in ${delay}ms (attempt ${attempts + 1})`);
 
-    const timer = setTimeout(async () => {
+    const reconnect = async () => {
       this.reconnectTimers.delete(appId);
       this.reconnectAttempts.set(appId, attempts + 1);
 
@@ -1220,7 +1251,9 @@ export class McpClientService {
         // Schedule next attempt
         this.scheduleAutoReconnect(appId);
       }
-    }, delay);
+    };
+    // Set by the call that found the connection broken, for everybody
+    const timer = setTimeout(() => startSharedWork(reconnect), delay);
 
     this.reconnectTimers.set(appId, timer);
   }

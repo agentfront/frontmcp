@@ -197,6 +197,8 @@ export interface McpRemoteAuthContext {
   authInfo?: Partial<AuthInfo>;
   /** Resolved headers to send to remote server */
   headers?: Record<string, string>;
+  /** The call has no caller's credentials to pass on, so one that needs them fails and is not sent. */
+  withoutCredentials?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════

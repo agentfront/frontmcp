@@ -19,6 +19,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { followUpRequest } from '../../context/request-owner';
 import { EventResourceExhaustedError, InvalidEventPublishError, type EventErrorCodes } from '../../errors';
 import { callerPlatformOf, EVENT_DIALECTS, resolveEventDialect } from '../event-dialect';
 import {
@@ -221,6 +222,8 @@ export default class EventPollFlow extends FlowBase<typeof name> {
       quotaKey,
       leaseMs: pollLeaseMs(nextPollMs),
       context,
+      // Also for a lease that exists: one that lapsed is started again by this poll
+      inRequest: followUpRequest(this.scope),
     });
   }
 

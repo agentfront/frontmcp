@@ -1,5 +1,6 @@
 // file: libs/sdk/src/notification/notification.service.ts
 
+import { tenantOf, type AuthPrincipal } from '@frontmcp/auth';
 import {
   ListRootsResultSchema,
   type AuthInfo,
@@ -12,6 +13,7 @@ import {
 } from '@frontmcp/protocol';
 import { awaitOutsideRequest } from '@frontmcp/utils';
 
+import { decidedPrincipalOf, principalIssuerOf } from '../auth/caller-identity';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
@@ -328,12 +330,42 @@ export function isChannelCapableSession(session: Pick<RegisteredServer, 'stdio' 
  * event gates read it, and when their credentials expire (epoch seconds, a JWT `exp`). It never holds the bearer
  * token, the session payload or the transport.
  */
-export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user' | 'claims' | 'expiresAt'>>;
+export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user' | 'claims' | 'expiresAt'>> & {
+  extra?: {
+    /** The caller's tenant (`auth.tenant`), when the token names one. */
+    tenant?: string;
+    /** The issuer that qualifies the caller's subject, when it is not the server's own. */
+    principalIssuer?: string;
+    /** The caller's principal, when the server decided another than the claims name. */
+    principal?: AuthPrincipal;
+  };
+};
 
-/** The caller a request's auth info names, as a session keeps it: its identity and its expiry, without its token. */
+/** The caller a request's auth info names, as a session keeps it: its identity, tenant and expiry, without its token. */
 export function sessionCallerOf(authInfo: Partial<AuthInfo>): SessionCaller {
   const { clientId, scopes, user, claims } = authInfo;
-  return { clientId, scopes, user, claims, expiresAt: authInfo.expiresAt ?? user?.exp };
+  const tenant = tenantOf(authInfo);
+  const principalIssuer = principalIssuerOf(authInfo);
+  const principal = decidedPrincipalOf(authInfo, { ...user });
+  const extra = {
+    ...(tenant !== undefined && { tenant }),
+    ...(principalIssuer !== undefined && { principalIssuer }),
+    ...(principal !== undefined && { principal }),
+  };
+  return {
+    clientId,
+    scopes,
+    user,
+    claims,
+    expiresAt: authInfo.expiresAt ?? user?.exp,
+    ...(Object.keys(extra).length > 0 && { extra }),
+  };
+}
+
+/** The auth info of a request that runs as a session's caller: what the session keeps, with the user in `extra` too. */
+export function callerAuthInfoOf(caller: SessionCaller | undefined): Partial<AuthInfo> {
+  if (!caller?.user) return { ...caller };
+  return { ...caller, extra: { ...caller.extra, user: caller.user } };
 }
 
 /** How many times an update checks a session's caller that requests keep replacing before it gives the update up. */

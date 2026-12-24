@@ -239,6 +239,7 @@ export {
   EventCallbackEndpointError,
   EventPublishEndpointError,
   EventSubscriptionStoreError,
+  EventOwnerUnknownError,
   EventsNotEnabledError,
   EventNotRegisteredError,
   InvalidEventPublishError,

@@ -1,5 +1,5 @@
 import type { AuthInfo, EventDeliveryStatus } from '@frontmcp/protocol';
-import { canonicalJson, getRuntimeContext, sha256Hex } from '@frontmcp/utils';
+import { canonicalJson, getRuntimeContext, sha256Hex, type RequestEntry } from '@frontmcp/utils';
 
 import {
   type EventEntry,
@@ -8,6 +8,7 @@ import {
   type FrontMcpLogger,
 } from '../../common';
 import { type EventsConfig } from '../../common/metadata/event.metadata';
+import { OUTSIDE } from '../../context/request-owner';
 import { type EventCallbackVerifier } from './event-callback-verifier';
 import { type EventTerminationError } from './event-subscription-termination';
 import {
@@ -31,6 +32,8 @@ export interface EventSubscriptionsOptions {
   logger: FrontMcpLogger;
   /** Whether owner keys have the caller's tenant: `auth.tenant` is set. */
   keysByTenant?: boolean;
+  /** A request that names no caller, for an end its owner did not ask for. @default outside every request */
+  nobody?: () => RequestEntry;
   /** Runs the `events:ended` flow for a subscription that ended; the scope sets it. */
   ended?: (ending: EventSubscriptionEnding) => Promise<unknown>;
 }
@@ -167,7 +170,10 @@ export class EventSubscriptions {
     await event.create(authInfo).onSubscribe?.(record.arguments, subscriptionRefOf(record));
   }
 
-  /** Call the event's `onUnsubscribe` for a removed subscription; a failure there is logged, never thrown. */
+  /**
+   * Call the event's `onUnsubscribe` for a removed subscription; a failure there is logged, never thrown. An
+   * `'unsubscribed'` runs in the request of the caller who asked for it, any other end in one that names no caller.
+   */
   async notifyUnsubscribed(
     record: EventSubscriptionRecord,
     reason: EventUnsubscribeReason,
@@ -175,8 +181,10 @@ export class EventSubscriptions {
   ): Promise<void> {
     const event = this.options.events.findByName(record.eventName);
     if (!event) return;
+    const tell = async () =>
+      event.create(authInfo).onUnsubscribe?.(record.arguments, subscriptionRefOf(record), reason);
     try {
-      await event.create(authInfo).onUnsubscribe?.(record.arguments, subscriptionRefOf(record), reason);
+      await (reason === 'unsubscribed' ? tell() : this.nobody().run(tell));
     } catch (error) {
       this.logger.warn(`onUnsubscribe of event "${record.eventName}" failed for subscription ${record.id}`, error);
     }
@@ -235,8 +243,17 @@ export class EventSubscriptions {
     await this.store.close();
   }
 
-  /** Run a sweep nobody waits for; its failure is logged. */
+  /** A request that names no caller; it keeps the trace and the platform bindings of the running one. */
+  private nobody(): RequestEntry {
+    return this.options.nobody?.() ?? OUTSIDE;
+  }
+
+  /** Run a sweep nobody waits for, in a request that names no caller; its failure is logged. */
   private sweepInBackground(now: number): void {
-    this.sweep(now).catch((error: unknown) => this.logger.warn('The subscription expiry sweep failed', error));
+    // Before the sweep has its turn, so nothing starts another meanwhile
+    this.lastSweepAt = now;
+    this.nobody()
+      .start(() => this.sweep(now))
+      .catch((error: unknown) => this.logger.warn('The subscription expiry sweep failed', error));
   }
 }

@@ -1,5 +1,12 @@
 import type { EventDeliveryErrorCategory } from '@frontmcp/protocol';
-import { getMachineId, getRuntimeContext, randomUUID, type NamespacedStorage } from '@frontmcp/utils';
+import {
+  getAsyncContextMode,
+  getMachineId,
+  getRuntimeContext,
+  randomUUID,
+  runEach,
+  type NamespacedStorage,
+} from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
 import { type EventPriority, type EventsConfig } from '../../common/metadata/event.metadata';
@@ -206,13 +213,19 @@ export class EventOutbox {
     this.lastSweepAt = now;
     if (!this.options.durable && this.usesTimers) return;
     const keys = await this.options.storage.keys(`${RECORD_PREFIX}*`);
-    const dueAttempts: Promise<void>[] = [];
+    const batches: Promise<void>[] = [];
     const due: SlotRequest[] = [];
+    // Two batches at once would overlap in the request that sweeps, where the runtime has no async context
+    const startBatch = async (batch: SlotRequest[]) => {
+      const attempts = this.startDue(batch);
+      if (getAsyncContextMode() === 'native') batches.push(attempts);
+      else await attempts;
+    };
     let startBy = 0;
     try {
       for (const key of keys) {
         if (due.length >= MAX_DUE_COLLECTED || (due.length > 0 && Date.now() >= startBy)) {
-          dueAttempts.push(...this.startDue(due.splice(0)));
+          await startBatch(due.splice(0));
         }
         const id = key.slice(RECORD_PREFIX.length);
         if (this.timers.has(id) || this.inFlight.has(id)) continue;
@@ -227,19 +240,18 @@ export class EventOutbox {
       }
     } finally {
       // Also when the store failed on the way: what was taken so far is this process's to attempt
-      dueAttempts.push(...this.startDue(due));
+      await startBatch(due);
     }
-    await Promise.all(dueAttempts);
+    await Promise.all(batches);
   }
 
-  /** Start due deliveries, each owner's high-priority ones first; gives the attempts to wait for where no timer runs. */
-  private startDue(due: SlotRequest[]): Promise<void>[] {
-    if (this.usesTimers && this.stopped) return [];
+  /** Start due deliveries, each owner's high-priority ones first; waits for the attempts only where no timer runs. */
+  private async startDue(due: SlotRequest[]): Promise<void> {
+    if (this.usesTimers && this.stopped) return;
     // Another sweep may have started one of them since this one took it
-    const attempts = highPriorityFirst(due)
-      .filter(({ id }) => !this.timers.has(id) && !this.inFlight.has(id))
-      .map((request) => this.run(request.id, request));
-    return this.usesTimers ? [] : attempts;
+    const ready = highPriorityFirst(due).filter(({ id }) => !this.timers.has(id) && !this.inFlight.has(id));
+    const attempts = runEach(ready, (request) => this.run(request.id, request));
+    if (!this.usesTimers) await attempts;
   }
 
   /** How many deliveries are stored, waiting for an attempt. */

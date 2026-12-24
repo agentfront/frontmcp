@@ -123,8 +123,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +37 and +37: the incrementalAuth.requireSignIn option key
   // Then +512 and +511: the priority of an event's webhook deliveries and the slots reserved for high priority (#2128)
   // Then +123 and +123: the warning about an unused top-level sqlite counts the signed requests kept in it
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_406_055 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_413_243 },
+  // Then +6,538 and +6,560: the work of a caller in a request that names them (live views, event and webhook checks,
+  // nested requests, a late callTool()), and shared work outside every request, plus 1,024 bytes of room
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_412_593 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_419_803 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -162,7 +164,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +644: startup warnings and opt-ins for sign-in, NODE_ENV, rate limits, tenants and remotes
 // Then +169: a stateless request keeps its platform, chosen in a flow stage, and the sign-in policy moves into @frontmcp/auth
 // Then +37: the incrementalAuth.requireSignIn option key
-const VITE_INITIAL_CHUNK_MAX_BYTES = 814_700;
+// Then +9,127: the work of a caller in a request that names them, shared work outside every request, and the module
+// that names a session's caller, which the chunk shares with the sign-in code, plus 1,024 bytes of room
+const VITE_INITIAL_CHUNK_MAX_BYTES = 823_827;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

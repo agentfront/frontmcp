@@ -13,12 +13,14 @@ import {
 } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
 import { type AuthInfo, type CallToolResult } from '@frontmcp/protocol';
-import { getRuntimeContext, randomUUID, type RuntimeContext } from '@frontmcp/utils';
+import { getRuntimeContext, heldTurn, randomUUID, type RuntimeContext } from '@frontmcp/utils';
 
 import { unconfiguredAuthProviders } from '../../auth/vault/unconfigured-auth-providers';
 import { ConfigService } from '../../builtin/config/providers/config.service';
 import { FRONTMCP_CONTEXT, type FrontMcpContext } from '../../context';
 import { workerEnvOf } from '../../context/frontmcp-context-storage';
+import { inRequestOf } from '../../context/request-owner';
+import { type RunningTool } from '../../context/running-tool';
 import { EventsNotEnabledError } from '../../errors/event.errors';
 import { DependencyNotFoundError, RequestContextNotAvailableError } from '../../errors/mcp.error';
 import { ProviderNotAvailableError } from '../../errors/provider.errors';
@@ -81,6 +83,12 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * and other cancellable work; `offload()` terminates its worker with it. Undefined where the caller gives none.
    */
   readonly signal?: AbortSignal;
+
+  /** @internal Set by ToolInstance: the tool whose context this is, which its late calls run as */
+  declare _toolInternal?: RunningTool;
+
+  /** @internal The turn this context was made in, where requests take turns (a browser build without `AsyncContext`) */
+  readonly _turnInternal = heldTurn();
 
   constructor(args: ExecutionContextBaseArgs) {
     const { providers, logger, authInfo, signal } = args;
@@ -285,6 +293,21 @@ export abstract class ExecutionContextBase<Out = unknown> {
    * Authority/authorization checks still run — an internal call carries the
    * same `authInfo` as the surrounding request, so ABAC/RBAC guards apply.
    *
+   * The called tool runs in the request this context belongs to, with its caller, token, session and headers, also when
+   * the code calls late: from a timer, or from a listener that another request sets off. They stay as they were: a
+   * token that expired or a session that ended since is not checked again. An event's context names its caller but
+   * keeps no request: its late call runs in the running one when that is of the same caller (with that one's token and
+   * grants), else in a new one that names its caller and has no headers and no session (an in-process client that names
+   * no user keeps its session). Two callers that nobody is signed in for are the same one only with the same anonymous
+   * id or session. A channel's belongs to the event it was made for; in `onReply()`, and for the one a service
+   * connection has for all its events, it is the running request.
+   *
+   * In a browser build without `AsyncContext` a late call takes a turn, as a request does, unless the running request
+   * is of the same caller: it then runs in that one, which must await it. A request that another entry point of the
+   * page made for the same user, or for nobody who is signed in, must await it too; the call then runs in the turn of
+   * that one, in the request of this context. A request that awaits a call of a context another caller's request made
+   * waits for itself.
+   *
    * `availableWhen.surface`: the call carries {@link callToolSurface}. From a tool, resource or
    * prompt that is none (in-process dispatch, which no surface restricts); a job's call carries
    * `'job'`, an agent's `'agent'`, and an HTTP trigger's `'http-trigger'`, so a tool whose `surface`
@@ -329,7 +352,7 @@ export abstract class ExecutionContextBase<Out = unknown> {
       ...(surface && { surface }),
       ...(opts?.signal && { signal: opts.signal }),
     };
-    const result = await scope.runFlow('tools:call-tool', { request, ctx });
+    const result = await inRequestOf(this, () => scope.runFlow('tools:call-tool', { request, ctx }));
     if (!result) {
       throw new Error(`callTool("${name}") returned no result`);
     }

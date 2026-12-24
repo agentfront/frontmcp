@@ -1,4 +1,4 @@
-import { getRuntimeContext } from '@frontmcp/utils';
+import { getRuntimeContext, startOutsideRequest, type RequestEntry } from '@frontmcp/utils';
 
 import {
   type EventContext,
@@ -31,6 +31,8 @@ export interface PollLeaseRequest {
   leaseMs: number;
   /** The event's context, whose `onSubscribe` and `onUnsubscribe` the lease calls. */
   context: EventContext;
+  /** Enters a request of the caller, for the `onUnsubscribe` of a lease this poll starts. @default outside every request */
+  inRequest?: RequestEntry;
 }
 
 export interface EventPollLeasesOptions {
@@ -120,7 +122,7 @@ export class EventPollLeases {
 
   /** Call the event's `onSubscribe`, then keep the lease. */
   private async subscribe(request: PollLeaseRequest, now: number): Promise<void> {
-    const { subscription, context, leaseMs } = request;
+    const { subscription, context, leaseMs, inRequest } = request;
     await context.onSubscribe?.(request.arguments, subscription);
     this.leases.set(subscription.id, {
       subscription,
@@ -129,7 +131,8 @@ export class EventPollLeases {
       quotaKey: request.quotaKey ?? request.principalKey,
       expiresAt: now + leaseMs,
       end: async (reason) => {
-        await context.onUnsubscribe?.(request.arguments, subscription, reason);
+        const tell = async () => context.onUnsubscribe?.(request.arguments, subscription, reason);
+        await (inRequest ? inRequest.run(tell) : tell());
       },
     });
   }
@@ -165,9 +168,13 @@ export class EventPollLeases {
     this.sweepInBackground(now);
   }
 
-  /** Run a sweep nobody waits for; its failure is logged. */
+  /** Run a sweep nobody waits for, outside the request that found it due; its failure is logged. */
   private sweepInBackground(now: number): void {
-    this.sweep(now).catch((error: unknown) => this.logger.warn('The poll lease sweep failed', error));
+    // Before the sweep has its turn, so nothing starts another meanwhile
+    this.lastSweepAt = now;
+    startOutsideRequest(() => this.sweep(now)).catch((error: unknown) =>
+      this.logger.warn('The poll lease sweep failed', error),
+    );
   }
 
   /** Tell the event a lease ended; a failure there is logged, never thrown. */

@@ -11,7 +11,17 @@ import { type Type } from '@frontmcp/di';
 import type { CallToolResult, GetPromptResult, ReadResourceResult } from '@frontmcp/protocol';
 
 import { PromptContext, ResourceContext, ToolContext, type ToolInputType, type ToolOutputType } from '../../common';
+import type { FrontMcpContext } from '../../context';
 import type { McpClientService } from '../mcp-client.service';
+import type { McpRemoteAuthContext } from '../mcp-client.types';
+
+/** Whose credentials a call to a remote carries: the caller's, unless the request has none to pass on. */
+function remoteAuthContextOf(
+  authInfo: McpRemoteAuthContext['authInfo'],
+  request: FrontMcpContext | undefined,
+): McpRemoteAuthContext {
+  return { authInfo, ...(request?.withoutCredentials && { withoutCredentials: true }) };
+}
 
 /**
  * Creates a remote tool context class with closed-over dependencies.
@@ -32,7 +42,7 @@ export function createRemoteToolContextClass(
 ): Type<ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult>> {
   return class DynamicRemoteToolContext extends ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult> {
     async execute(input: unknown): Promise<CallToolResult> {
-      const authContext = { authInfo: this.getAuthInfo() };
+      const authContext = remoteAuthContextOf(this.getAuthInfo(), this.tryGetContext());
       return mcpClient.callTool(remoteAppId, remoteToolName, input as Record<string, unknown>, authContext);
     }
   } as Type<ToolContext<ToolInputType, ToolOutputType, unknown, CallToolResult>>;
@@ -51,7 +61,7 @@ export function createRemoteResourceContextClass<Params extends Record<string, s
 ): Type<ResourceContext<Params, ReadResourceResult>> {
   return class DynamicRemoteResourceContext extends ResourceContext<Params, ReadResourceResult> {
     async execute(uri: string, _params: Params): Promise<ReadResourceResult> {
-      const authContext = { authInfo: this.getAuthInfo() };
+      const authContext = remoteAuthContextOf(this.getAuthInfo(), this.tryGetContext());
       return mcpClient.readResource(remoteAppId, uri, authContext);
     }
   } as Type<ResourceContext<Params, ReadResourceResult>>;
@@ -72,7 +82,7 @@ export function createRemotePromptContextClass(
 ): Type<PromptContext> {
   return class DynamicRemotePromptContext extends PromptContext {
     async execute(args: Record<string, string>): Promise<GetPromptResult> {
-      const authContext = { authInfo: this.authInfo };
+      const authContext = remoteAuthContextOf(this.authInfo, this.tryGetContext());
       return mcpClient.getPrompt(remoteAppId, remotePromptName, args, authContext);
     }
   } as Type<PromptContext>;

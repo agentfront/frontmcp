@@ -1,5 +1,5 @@
 import { EventOccurrenceSchema, type EventOccurrence } from '@frontmcp/protocol';
-import { randomUUID, type NamespacedStorage } from '@frontmcp/utils';
+import { randomUUID, runEach, startOutsideRequest, type NamespacedStorage } from '@frontmcp/utils';
 
 import { type EventAudience, type FrontMcpLogger } from '../../common';
 import { heldSubscriptionInfoOf, type EventStreamSubscriptionInfo } from '../event-subscription-info';
@@ -141,15 +141,17 @@ export class EventStreams {
   private async deliver(buffered: BufferedEvent): Promise<void> {
     const streams = this.streams.get(buffered.occurrence.name);
     if (!streams) return;
-    await Promise.all([...streams].map((stream) => stream.offer(buffered)));
+    await runEach(streams, (stream) => stream.offer(buffered));
   }
 
   /** Take an occurrence another process published: keep it in this process's buffer and deliver it here. */
   private receive(message: string): void {
     const relayed = parseRelayed(message);
     if (!relayed || relayed.origin === this.nodeId) return;
-    const buffered = this.options.buffer.append(relayed.occurrence, relayed.audience, relayed.subscriptionId);
-    this.deliver(buffered).catch((error: unknown) => this.logger.warn('A relayed event was not delivered', error));
+    // Kept once it has its turn: a stream takes events in the order of the buffer only
+    startOutsideRequest(() =>
+      this.deliver(this.options.buffer.append(relayed.occurrence, relayed.audience, relayed.subscriptionId)),
+    ).catch((error: unknown) => this.logger.warn('A relayed event was not delivered', error));
   }
 }
 

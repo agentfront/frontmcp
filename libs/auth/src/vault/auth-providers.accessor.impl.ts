@@ -24,7 +24,7 @@ import type {
 } from './auth-providers.types';
 import { UNIDENTIFIED_SESSION_PREFIX, type AuthProvidersVault, type CredentialVaultLock } from './auth-providers.vault';
 import type { CredentialCache } from './credential-cache';
-import { extractCredentialExpiry } from './credential-helpers';
+import { askForCredential, extractCredentialExpiry } from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
 
 /** A credential the source deleting failed for, with the error. */
@@ -694,8 +694,10 @@ export class AuthProvidersAccessorImpl implements AuthProvidersLifecycleAccessor
     providerName: string,
     config: NormalizedProviderConfig<T>,
   ): Promise<ResolvedCredential<T> | null> {
-    if (!this.source) return null;
-    const credential = (await this.source.get(this.sourceRequest(providerName, config.scope))) as T | null;
+    const source = this.source;
+    if (!source) return null;
+    const request = this.sourceRequest(providerName, config.scope);
+    const credential = (await askForCredential(config.scope, () => source.get(request))) as T | null;
     if (!credential) return null;
     if (!isLive(credential)) {
       this.logger?.debug(`The credential source answered an expired credential for "${providerName}"`);

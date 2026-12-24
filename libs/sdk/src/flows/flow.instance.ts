@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
 import { tokenName } from '@frontmcp/di';
-import { isDebug, isDevelopment, runRequestExclusive } from '@frontmcp/utils';
+import { captureRequest, isDebug, isDevelopment } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
@@ -499,7 +499,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     if (this.metadata.access !== 'authorized' || !request) return;
     const verified = await scope.runFlow('session:verify', { request, sessionless: true });
     if (verified?.kind === 'authorized') {
-      context.recordAuthorization(authInfoFromAuthorization(verified.authorization));
+      context.admitCaller(authInfoFromAuthorization(verified.authorization));
       return;
     }
     this.logger.verbose(`run: refused '${this.name}': its caller is not authorized`);
@@ -898,12 +898,13 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
       const streamed = this.streamedAnswerOf(responded);
       if (streamed && scope.metadata.future?.finalizeAfterStream === true) {
         const storage = this.getContextStorage();
+        // Whoever ends the stream may be a tool or another request: the closing stages see neither
+        const inRequest = captureRequest();
         const closeStages = async () => {
           await runFinalizeStage({ suppressErrors: true });
         };
-        const close = storage
-          ? () => runRequestExclusive(() => storage.runWithContext(currentContext, closeStages))
-          : closeStages;
+        const close = () =>
+          inRequest.start(() => (storage ? storage.runWithContext(currentContext, closeStages) : closeStages()));
         return answer({ ...streamed, stream: closeWhenStreamEnds(streamed.stream, close) } as FlowOutputOf<Name>);
       }
       if (streamed && hasClosingHooks()) this.reportEarlyFinalizeOnce();

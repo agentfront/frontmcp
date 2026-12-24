@@ -983,7 +983,8 @@ for each request without one) counts as none. Only a session the server verified
 (`FrontMcpContext.verifiedSessionId`) is an identity: the session id the stateless HTTP transport
 gives every request, the fresh per-request id of a request without `mcp-session-id`, and an
 `mcp-session-id` the server did not accept are not. A call with no identity at all skips the
-cache: the tool runs, and the plugin neither reads nor stores an entry for it.
+cache: the tool runs, and the plugin neither reads nor stores an entry for it. So does a call that names another caller
+than the request it runs in, whose caller is the one the tool finds in `this.auth`; `this.callTool()` never makes one.
 
 Set `keyByIdentity: false` **only** when every caller would get byte-identical output: public
 reference data, a currency table, a static document.
@@ -1499,7 +1500,7 @@ const server = await create({
 });
 ```
 
-The plugin is a transport adapter: it lists tools through the `tools:list-tools` flow and runs every agent call through `tools:call-tool`, both on the `'webmcp'` call surface — so hooks, authorities, quota and `availableWhen` apply. It keeps the registrations in sync with the tool registry (including `server.registerTool()` and React `useDynamicTool` tools) and unregisters everything on `server.dispose()`. Without `document.modelContext` (Node, unsupported browsers) it does nothing.
+The plugin is a transport adapter: it lists tools through the `tools:list-tools` flow and runs every agent call through `tools:call-tool`, both on the `'webmcp'` call surface — so hooks, authorities, quota and `availableWhen` apply. It keeps the registrations in sync with the tool registry (including `server.registerTool()` and React `useDynamicTool` tools) and unregisters everything on `server.dispose()`. It lists the tools for the caller `authContext` names, and runs the agent's calls as that caller, in requests of their own, also when someone else's call changed the registry or still runs; an `authContext` function runs outside every request. Without `document.modelContext` (Node, unsupported browsers) it does nothing.
 
 ### Options
 

@@ -7,6 +7,7 @@
  */
 
 import { type Token } from '@frontmcp/di';
+import { startSharedWork } from '@frontmcp/utils';
 
 import {
   AppEntry,
@@ -174,7 +175,8 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
 
   /**
    * Ensure capabilities are loaded, using cache if available.
-   * This is called lazily when tools/resources/prompts are accessed.
+   * This is called lazily when tools/resources/prompts are accessed. Every caller is served what it finds, so it runs
+   * outside the request that needs it first.
    */
   async ensureCapabilitiesLoaded(): Promise<void> {
     // Check if already loaded and cache is valid
@@ -188,7 +190,7 @@ export class AppRemoteInstance extends AppEntry<RemoteAppMetadata> {
     }
 
     // Start loading
-    this.loadingPromise = this.discoverAndRegisterCapabilities();
+    this.loadingPromise = startSharedWork(() => this.discoverAndRegisterCapabilities());
     try {
       await this.loadingPromise;
       this.capabilitiesLoaded = true;

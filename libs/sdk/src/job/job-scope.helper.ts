@@ -439,7 +439,7 @@ function listenToEvents(
 ): WorkflowEventListening {
   let bus: ChannelEventBus | undefined;
   const listening = new Map<WorkflowEntry, () => void>();
-  const listeners = { manager, jobs, authoritiesContextBuilder: () => scope.authoritiesContextBuilder, logger };
+  const listeners = { scope, manager, jobs, authoritiesContextBuilder: () => scope.authoritiesContextBuilder, logger };
   const followRegistry = () => {
     const current = new Set(eventWorkflows(workflows.getWorkflows(true)));
     for (const [workflow, stopListening] of listening) {
