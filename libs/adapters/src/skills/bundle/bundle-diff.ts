@@ -45,7 +45,8 @@ function comparison(): (a: unknown, b: unknown) => boolean {
   const keysOf = (value: Record<string, unknown>) => Object.keys(value).filter((key) => value[key] !== undefined);
   const sameParts = (a: object, b: object): boolean => {
     if (Array.isArray(a) && Array.isArray(b)) {
-      return a.length === b.length && a.every((item, index) => same(item, b[index]));
+      // (`findIndex` also asks for a gap, which is null in JSON)
+      return a.length === b.length && a.findIndex((item, index) => !same(item ?? null, b[index] ?? null)) === -1;
     }
     if (!isRecord(a) || !isRecord(b)) return false;
     const keys = keysOf(a);

@@ -213,6 +213,18 @@ describe('diffBundles', () => {
     expect(diffBundles(withShared('An id'), withShared('A name')).changedOperationIds).toEqual(['o1', 'o2']);
   });
 
+  it('compares a gap in a list as the null it is in JSON', () => {
+    const withEnum = (items: unknown[]) => {
+      const bundle = buildBundle();
+      bundle.operations['o1'].inputSchema = { enum: items };
+      return bundle;
+    };
+
+    expect(isSameBundle(withEnum(Array(1)), withEnum([1]))).toBe(false);
+    expect(isSameBundle(withEnum([1]), withEnum(Array(1)))).toBe(false);
+    expect(isSameBundle(withEnum(Array(1)), withEnum([null]))).toBe(true);
+  });
+
   it('takes a bundle signed again for the same one, and one built later for another', () => {
     const a = buildBundle();
     const integrity = { alg: 'EdDSA', kid: 'key-2', signature: 'c2ln' } as unknown as ResolvedBundle['integrity'];
