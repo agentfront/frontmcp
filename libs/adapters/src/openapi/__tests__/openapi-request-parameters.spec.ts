@@ -43,9 +43,14 @@ describe('buildRequest parameters', () => {
       'an object as deepObject',
       { style: 'deepObject' },
       { R: 1, tags: ['a', 'b'] },
-      '?color[R]=1&color[tags]=a&color[tags]=b',
+      '?color%5BR%5D=1&color%5Btags%5D=a&color%5Btags%5D=b',
     ],
-    ['an object in an object as deepObject', { style: 'deepObject' }, { size: { gte: 5 } }, '?color[size][gte]=5'],
+    [
+      'an object in an object as deepObject',
+      { style: 'deepObject' },
+      { size: { gte: 5 } },
+      '?color%5Bsize%5D%5Bgte%5D=5',
+    ],
     ['reserved characters with allowReserved', { allowReserved: true }, 'a/b:c?d,e', '?color=a/b:c?d,e'],
     [
       'what ends a pair with allowReserved',

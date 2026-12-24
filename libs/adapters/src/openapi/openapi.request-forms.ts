@@ -89,8 +89,8 @@ function contentOf(
     throw refusedInput(tool, `${labelOf(field)} cannot be a file, which only multipart/form-data carries`);
   }
   if (Array.isArray(item)) {
-    if (encoding || holdsFile(item)) return item.map((inner) => contentOf(tool, form, field, encoding, inner));
-    return form.isMultipart ? item : textsOf(tool, itemValue, item);
+    if (encoding || form.isMultipart) return item.map((inner) => contentOf(tool, form, field, encoding, inner));
+    return textsOf(tool, itemValue, item);
   }
   if (isRecord(item) && encoding?.contentType !== undefined && mediaTypeKindOf(encoding.contentType) === 'form') {
     new ObjectNames(tool, []).assertOwn({ ...itemValue, schema: field.schema }, item);

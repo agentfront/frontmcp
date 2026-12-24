@@ -148,7 +148,8 @@ const BODIES: [string, HiddenOpEntry['op']['mapper'], string | RegExp, unknown][
     /^multipart\/form-data; boundary=/,
     [
       ['note', 'a b&é'],
-      ['lines', '["x","y"]'],
+      ['lines', 'x'],
+      ['lines', 'y'],
     ],
   ],
   [
@@ -234,5 +235,5 @@ it('sends lists and objects of the other parameters by their style', async () =>
     deps: depsWith({}, fetchImpl as typeof fetch),
   });
 
-  expect(urls).toEqual([`http://api.billing.test:${apiPort}/v1/invoices/x,y?filter[state]=open%20now`]);
+  expect(urls).toEqual([`http://api.billing.test:${apiPort}/v1/invoices/x,y?filter%5Bstate%5D=open%20now`]);
 });
