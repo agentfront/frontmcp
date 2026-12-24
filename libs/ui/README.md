@@ -169,7 +169,7 @@ export function Report({ content }: { content: string }) {
 
 `ContentView` detects the kind of content in a string, such as CSV, a Mermaid diagram, a chart's JSON or an image URL, and renders it with the matching renderer, wrapped in `Suspense`. `renderContent(content, options?)` does the same without the `Suspense` boundary, and `detectContentType(content)` only names the kind. When more than one renderer matches, the higher priority wins, in this order: pdf, chart, flow, map, mermaid, math, image, video, audio, csv, mdx, html. `registerRenderer()` adds your own `{ type, priority?, canHandle(content), render(content, options?) }`.
 
-The JSX renderer compiles the source of a React component and runs it, so `registerAllRenderers()` leaves it out and `ContentView` never chooses it: the source of a component is shown as it is written. Render a component you wrote with the renderer itself:
+The JSX renderer compiles the source of a React component and runs it, so `registerAllRenderers()` leaves it out and `ContentView` never chooses it: the source of a component is shown as text, or by another renderer that takes it, such as the Markdown one for a source with an `import`. Render a component you wrote with the renderer itself:
 
 ```tsx
 import { reactJsxRenderer } from '@frontmcp/ui/renderer';

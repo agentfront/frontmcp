@@ -81,7 +81,7 @@ export function getRegisteredRenderers(): readonly ContentRenderer[] {
 
 /**
  * Render content by auto-detecting type and finding a matching renderer. The source of a React
- * component is shown as it is written: `reactJsxRenderer.render()` renders the component.
+ * component is shown as text when no renderer takes it: `reactJsxRenderer.render()` renders the component.
  */
 export function renderContent(content: string, options?: RenderOptions): React.ReactElement {
   // First pass: use canHandle (respects priority order)
