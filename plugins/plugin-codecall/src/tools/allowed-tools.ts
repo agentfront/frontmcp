@@ -13,11 +13,13 @@ export interface ReachedTool {
   arguments?: Record<string, unknown>;
 }
 
+/** Whether a tool has `authorities`, which may read the arguments of a call. */
+const isGuarded = ({ metadata }: ToolEntry) => (metadata as { authorities?: unknown }).authorities !== undefined;
+
 /** The call of `entry` by the name `tool`, as {@link toolNoLongerAllowed} judges it later. */
 export function reachedToolOf(tool: string, entry: ToolEntry, args: unknown): ReachedTool {
-  const { fullName, metadata } = entry;
-  const isGuarded = (metadata as { authorities?: unknown }).authorities !== undefined;
-  return { tool, fullName, ...(isGuarded && { arguments: toPlainJson<Record<string, unknown>>(args) ?? {} }) };
+  const { fullName } = entry;
+  return { tool, fullName, ...(isGuarded(entry) && { arguments: toPlainJson<Record<string, unknown>>(args) ?? {} }) };
 }
 
 /** Who gets the results of earlier calls, and what the server decides about the caller's tools with. */
@@ -32,19 +34,20 @@ export interface ResultsCaller {
 
 /**
  * The first of `tools`, whose recorded results the caller is to get, that the caller may no longer call, as a live call
- * would find with the arguments of that call, or whose name reaches another tool now. A record without its arguments
- * (of an earlier version) is judged as a call that sends none.
+ * would find with the arguments of that call, or whose name reaches another tool now. A record that should have those
+ * arguments and does not (of an earlier version) cannot be judged, so its result is not given.
  */
 export async function toolNoLongerAllowed(
   { scope, authInfo, config, access, allowedTools }: ResultsCaller,
   tools: readonly ReachedTool[],
 ): Promise<string | undefined> {
-  for (const { tool, fullName, arguments: args = {} } of tools) {
+  for (const { tool, fullName, arguments: args } of tools) {
     if (isBlockedSelfReference(tool)) continue;
     const judged = checkCodeCallToolAccess<ToolEntry>(scope, config, tool, access);
     if (!judged.allowed || (allowedTools && !allowedTools.has(tool))) return tool;
     const { entry } = judged;
     if (fullName !== undefined && fullName !== entry.fullName) return tool;
+    if (isGuarded(entry) && !args) return tool;
     if (await isSwitchedOff(scope, entry)) return tool;
     if (await isToolRefusedTo(scope, entry, { ...authInfo }, args)) return tool;
   }

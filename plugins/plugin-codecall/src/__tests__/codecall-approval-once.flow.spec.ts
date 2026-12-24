@@ -13,6 +13,7 @@ import { App, createWebFetchHandler, FrontMcpInstance, LogLevel, Tool, ToolConte
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput } from '../codecall.types';
 import CodeCallReviewService from '../review/review.service';
+import { CodeCallRunStore } from '../runs/run-record.store';
 import { ExecuteTool } from '../tools';
 
 jest.setTimeout(60_000);
@@ -239,7 +240,21 @@ class ReadArchiveTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'reports.count',
+  description: 'Counts the reports of a month',
+  inputSchema: { id: z.string() },
+  annotations: { readOnlyHint: true },
+  authorities: { guards: [() => archivesAreOpen] },
+})
+class CountReportsTool extends ToolContext {
+  async execute({ id }: { id: string }) {
+    return { counted: id };
+  }
+}
+
 const TOOLS = [
+  CountReportsTool,
   PublishReportTool,
   ReadArchiveTool,
   CloseUserTool,
@@ -756,9 +771,30 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
         expect(archivesRead).toEqual(['may']);
         expect(text.includes('{"archived":"may"}')).toBe(staysOpen);
         expect(text.includes('"reports.archive\\"')).toBe(!staysOpen);
+        expect(text.includes('already ran')).toBe(!staysOpen);
       }
     },
   );
+
+  it('gives no result of a run an earlier version recorded, without the arguments its tool is judged with', async () => {
+    const script =
+      "const count = await callTool('reports.count', { id: 'may' });\n" +
+      "await callTool('users.pick', { of: 'crm' });\nreturn count;";
+    const server = await startServer({});
+    const first = await server.call('codecall.execute', { script });
+    const read = CodeCallRunStore.prototype.read;
+    jest.spyOn(CodeCallRunStore.prototype, 'read').mockImplementation(async function (this: CodeCallRunStore, ...of) {
+      const record = await read.apply(this, of);
+      return record && { ...record, journal: record.journal.map((entry) => ({ ...entry, arguments: undefined })) };
+    });
+
+    const second = await server.call('codecall.execute', { script }, accepting(first));
+
+    expect(second.structuredContent).toMatchObject({
+      status: 'denied',
+      reason: expect.stringContaining('"reports.count" already ran; send only the calls that did not run'),
+    });
+  });
 
   it('asks again for a call a script makes with other arguments, though the question is the same', async () => {
     const server = await startServer({ review: {}, runs: { enabled: false } });

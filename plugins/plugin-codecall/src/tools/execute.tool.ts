@@ -283,6 +283,16 @@ function replayedToolsOf(run: CodeCallPausedRunRecord): ReachedTool[] {
     .map(({ tool, fullName, arguments: args }) => ({ tool, fullName, ...(args && { arguments: args }) }));
 }
 
+/** How many tools that already ran a refusal names. */
+const MAX_NAMED_TOOLS = 10;
+
+/** Says which tools a run that is not continued called, so that its script is not sent again as it is. */
+function alreadyRanIn(run: CodeCallPausedRunRecord): string {
+  const calls = run.journal.filter(({ kind, outcome }) => kind === undefined && outcome === 'success');
+  const names = [...new Set(calls.map(({ tool }) => `"${tool}"`))].slice(0, MAX_NAMED_TOOLS);
+  return `${names.join(', ')} already ran; send only the calls that did not run, in a new script`;
+}
+
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
 function pendingApprovalOf({ result, review, budgets }: ReviewedAttempt): PendingApproval | undefined {
   const approvalId = result.status === 'needs_approval' ? result.approval?.id : undefined;
@@ -345,7 +355,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return this.call.serve(run, async (tools, runId) => {
       const refused = await toolNoLongerAllowed(this.resultsCaller(), tools);
       if (refused === undefined) return undefined;
-      const reason = `Tool "${refused}", whose result this answer may hold, is no longer allowed for this caller`;
+      const reason =
+        `Tool "${refused}", whose result this answer may hold, is no longer allowed for this caller. ` +
+        `The script already ran, so do not send it again`;
       return { status: 'denied', reason, runId };
     });
   }
@@ -615,7 +627,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
     if (refusedTool) {
       return {
         status: 'denied',
-        reason: `Tool "${refusedTool}", whose result the run would replay, is no longer allowed for this caller; the run was not resumed`,
+        reason:
+          `Tool "${refusedTool}", whose result the run would replay, is no longer allowed for this caller; ` +
+          `the run was not resumed. ${alreadyRanIn(run)}`,
         runId,
       };
     }

@@ -179,7 +179,10 @@ reached the host, Enclave's `callIndex` + 1, on either runtime), the tool, a SHA
 result refused after its tool ran, or `review` for a call a call-phase decision refused before it reached its tool), the
 duration and the result's size. With `runs.resume` (on by default) a run also holds each call's result, or the error the
 script got, and the values the script read from `Date` and `Math.random()`, in order: what it takes to run the script
-again and answer its calls from the record (see [Replay](#replay)). It holds them in memory while it runs, and keeps
+again and answer its calls from the record (see [Replay](#replay)), and the arguments of a call to a tool with
+`authorities`, which are asked about that call again before its result is used in a later round. When they refuse it by
+then, also because the call itself ended the caller's right to it, the run is `denied` and names the tools that already
+ran. It holds them in memory while it runs, and keeps
 none of them in its record, which has the journal's metadata only, unless the run [pauses](#pause-and-resume). A `keep`
 or `recall` is journaled too, under its reserved tool name (`codecall.keep`, `codecall.recall`) with `kind` (`'keep'` or
 `'recall'`) and the `name` it kept or read; it is not a tool call, and its arguments and result never appear in a trace.
