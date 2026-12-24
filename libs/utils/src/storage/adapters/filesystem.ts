@@ -114,6 +114,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
 
   private readonly baseDir: string;
   private readonly extension: string;
+  private readonly extensionBytes: number;
   private readonly dirMode: number;
   private readonly fileMode: number;
   /** The last update queued for each key, so a counter's read and write never interleave with another update. */
@@ -123,6 +124,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     super();
     this.baseDir = options.baseDir;
     this.extension = options.extension ?? '.json';
+    this.extensionBytes = new TextEncoder().encode(this.extension).length;
     this.dirMode = options.dirMode ?? 0o700;
     this.fileMode = options.fileMode ?? 0o600;
   }
@@ -402,7 +404,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
    */
   private keyToPath(key: string): string {
     const safeKey = this.encodeKey(key);
-    const tooLong = safeKey.length + this.extension.length + TEMP_SUFFIX_LENGTH > MAX_FILE_NAME_LENGTH;
+    const tooLong = safeKey.length + this.extensionBytes + TEMP_SUFFIX_LENGTH > MAX_FILE_NAME_LENGTH;
     const name = tooLong ? `${HASHED_NAME_PREFIX}${sha256Hex(key)}` : safeKey;
     return `${this.baseDir}/${name}${this.extension}`;
   }

@@ -447,6 +447,18 @@ describe('FileSystemStorageAdapter', () => {
       },
     );
 
+    it('counts the bytes of the extension of its files, not the letters', async () => {
+      const accented = new FileSystemStorageAdapter({ baseDir: testDir, extension: '.éé' });
+      await accented.connect();
+      const key = 'A'.repeat(77);
+
+      await accented.set(key, 'kept');
+
+      expect(await accented.get(key)).toBe('kept');
+      expect(await accented.keys()).toEqual([key]);
+      await accented.disconnect();
+    });
+
     it('finds the value of a long key that an earlier version stored', async () => {
       await adapter.disconnect();
       const key = 'Report'.repeat(30);
