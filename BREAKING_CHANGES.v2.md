@@ -4071,14 +4071,14 @@ In 1.x `~/.frontmcp/logs` and `~/.frontmcp/pids` (or those under `FRONTMCP_HOME`
 
 **Before:**
 
-```typescript
+```bash
 # 1.x: the folders have the default access of the user's umask
 ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwxr-xr-x
 ```
 
 **After:**
 
-```typescript
+```bash
 # 2.0
 ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwx------
 # a log collector that runs as another user reads a folder you name
