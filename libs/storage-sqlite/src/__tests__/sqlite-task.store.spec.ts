@@ -248,13 +248,29 @@ describe('SqliteTaskStore', () => {
         livenessProbe: alive,
       });
       const rec = makeRecord({
-        status: 'input_required',
+        status: 'working',
         executor: { host: 'cli', pid: 1234 },
       });
       await s.create(rec);
       const got = await s.get(rec.taskId, rec.sessionId);
-      expect(got?.status).toBe('input_required');
+      expect(got?.status).toBe('working');
       expect(alive).toHaveBeenCalledWith(1234);
+      await s.destroy();
+      cleanup(p);
+    });
+
+    it('leaves a task that waits for input alone, whose worker ended', async () => {
+      const dead = jest.fn().mockReturnValue(false);
+      const p = tmpDbPath();
+      const s = new SqliteTaskStore({ path: p, ttlCleanupIntervalMs: 0, livenessProbe: dead });
+      const paused = makeRecord({ status: 'input_required', executor: { host: 'cli', pid: 9999 } });
+      await s.createWithinLimit(paused, 1);
+
+      // The task also counts as one of its owner's, so there is no room for another
+      expect(await s.createWithinLimit(makeRecord({ taskId: 'another', sessionId: paused.sessionId }), 1)).toBe(false);
+      expect((await s.list(paused.sessionId)).tasks.map(({ status }) => status)).toEqual(['input_required']);
+      expect((await s.get(paused.taskId, paused.sessionId))?.status).toBe('input_required');
+      expect(dead).not.toHaveBeenCalled();
       await s.destroy();
       cleanup(p);
     });

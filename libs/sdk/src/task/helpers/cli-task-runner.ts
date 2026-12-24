@@ -92,8 +92,8 @@ export class CliTaskRunner implements TaskRunner {
       const worker = child;
       await this.recordWorker(record, worker).catch((error: unknown) => {
         this.deps.logger?.warn('[CliTaskRunner] failed to record the worker', { taskId: record.taskId, error });
-        // Nobody else finds out that a worker without a record ended. An outcome it wrote stays: the task is terminal
-        const failUnended = () => void this.markFailed(record, new Error('the worker ended without an outcome'));
+        // Nobody else finds out that a worker without a record ended
+        const failUnended = () => void this.failUnended(record);
         if (worker.exitCode !== null || worker.signalCode !== null) failUnended();
         else worker.once('exit', failUnended);
       });
@@ -159,9 +159,20 @@ export class CliTaskRunner implements TaskRunner {
   }
 
   /**
+   * Fails the run of `record` once its worker ended, unless the worker wrote an outcome or paused the task: one that
+   * waits for the client's input needs no worker, and once it got the input, another worker runs it.
+   */
+  private async failUnended(record: TaskRecord): Promise<void> {
+    const pausesOf = ({ askedInputs = [] }: TaskRecord) => askedInputs.length;
+    const current = await this.deps.store.get(record.taskId, record.sessionId).catch(() => undefined);
+    if (current && (current.status !== 'working' || pausesOf(current) !== pausesOf(record))) return;
+    await this.markFailed(record, new Error('the worker ended without an outcome'));
+  }
+
+  /**
    * Transition a task to `failed` when no worker ran it to its end: a limit refused the run, we couldn't get a worker
-   * off the ground, or one that has no record ended. Its outcome is the answer an inline call gets. Publishes the terminal event so any `tasks/result`
-   * waiter is unblocked, and is best-effort (a failing store write is only logged).
+   * off the ground, or one that has no record ended. Its outcome is the answer an inline call gets. Publishes the
+   * terminal event so any `tasks/result` waiter is unblocked, and is best-effort (a failing store write is only logged).
    */
   private async markFailed(record: TaskRecord, error: unknown): Promise<void> {
     try {

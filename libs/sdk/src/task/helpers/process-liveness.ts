@@ -7,7 +7,7 @@
  * existence via the same error semantics).
  *
  * Used by `CliTaskRunner.cancel` and by `SqliteTaskStore` orphan detection to
- * decide whether a `working`/`input_required` task is still being executed.
+ * decide whether a `working` task is still being executed.
  *
  * @module task/helpers/process-liveness
  */
