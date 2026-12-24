@@ -106,6 +106,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     init: RequestInit | undefined,
     extra: Record<string, string>,
     authInfo?: Partial<AuthInfo>,
+    sent?: Set<string>,
   ): Promise<Response> {
     const server = await this.findServer();
     const identity = this.identityOf(authInfo);
@@ -117,14 +118,14 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
       identity,
     ]);
     const first = await this.tokenFor(cacheKey, server, identity, authInfo);
-    const response = await this.sendWith(first, input, init, extra);
+    const response = await this.sendWith(first, input, init, extra, sent);
     if (response.status !== 401) return this.accepted(cacheKey, first, response);
     this.drop(cacheKey, first);
     if (!first.accepted) return this.refusedNew(cacheKey, response);
 
     await response.body?.cancel().catch(() => undefined);
     const renewed = await this.tokenFor(cacheKey, server, identity, authInfo);
-    const retried = await this.sendWith(renewed, input, init, extra);
+    const retried = await this.sendWith(renewed, input, init, extra, sent);
     if (retried.status !== 401) return this.accepted(cacheKey, renewed, retried);
     this.drop(cacheKey, renewed);
     return this.refusedNew(cacheKey, retried);
@@ -144,9 +145,10 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
     input: string | URL | Request,
     init: RequestInit | undefined,
     extra: Record<string, string>,
+    sent?: Set<string>,
   ): Promise<Response> {
-    if (token.dpopSend) return token.dpopSend(input, withHeaders(init, extra));
-    return fetch(input, withHeaders(init, { ...extra, authorization: `Bearer ${token.accessToken}` }));
+    if (token.dpopSend) return token.dpopSend(input, withHeaders(init, extra, sent));
+    return fetch(input, withHeaders(init, { ...extra, authorization: `Bearer ${token.accessToken}` }, sent));
   }
 
   /** Ends the backoff only while `token` is the cached one: a success of an older token leaves a newer refusal's. */

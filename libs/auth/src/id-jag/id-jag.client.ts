@@ -4,6 +4,7 @@
  * authorization server (RFC 7523).
  */
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
+import { readTokenAnswer } from '../utils/token-answer';
 import { isSecureIdJagUrl } from './id-jag.config';
 import { ID_JAG_TOKEN_TYPE, ID_TOKEN_TYPE, TOKEN_EXCHANGE_GRANT_TYPE } from './id-jag.constants';
 
@@ -108,7 +109,7 @@ async function postTokenRequest(
     body,
     redirect: 'error',
   });
-  const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  const answer = await readTokenAnswer(response);
   if (!response.ok || typeof answer['access_token'] !== 'string') {
     throw new TokenEndpointError(
       response.status,

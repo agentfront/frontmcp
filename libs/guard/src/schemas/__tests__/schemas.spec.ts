@@ -160,6 +160,26 @@ describe('ipFilterConfigSchema', () => {
     expect(result.trustedProxyDepth).toBe(1);
   });
 
+  it('should take addresses and CIDR ranges of both IP versions', () => {
+    const rules = ['203.0.113.7', '198.51.100.0/24', '2001:db8::7', '2001:db8:1::/48', '::ffff:192.0.2.0/120'];
+
+    expect(ipFilterConfigSchema.parse({ denyList: [...rules, ' 192.0.2.1 '] }).denyList).toEqual([
+      ...rules,
+      '192.0.2.1',
+    ]);
+  });
+
+  it.each(['10.0.0.0/255.0.0.0', '10.0.0.*', '10.0.0.1-10.0.0.9', '10.0.0.1/33', 'office.example.com', ''])(
+    'should reject the list entry "%s" and name it',
+    (rule) => {
+      for (const list of ['allowList', 'denyList']) {
+        expect(() => ipFilterConfigSchema.parse({ [list]: [rule] })).toThrow(
+          `\\"${rule}\\" is not an IP address or CIDR range`,
+        );
+      }
+    },
+  );
+
   it('should reject invalid defaultAction', () => {
     expect(() => ipFilterConfigSchema.parse({ defaultAction: 'block' })).toThrow();
   });

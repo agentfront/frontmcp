@@ -175,6 +175,43 @@ export function normalizeEsmExport(moduleExport: unknown): FrontMcpPackageManife
   );
 }
 
+/** What an app or a server may declare beside the kinds of a manifest: more entries, and what decides about a call. */
+const OPTIONS_NOT_LOADED = [
+  'plugins',
+  'adapters',
+  'flows',
+  'routes',
+  'channels',
+  'events',
+  'auth',
+  'authProviders',
+  'authorities',
+  'enabled',
+  'throttle',
+  'input',
+  'output',
+] as const;
+
+/** The options of a module's exported `@App`, `@FrontMcp` or manifest that {@link normalizeEsmExport} leaves out. */
+export function optionsNotLoaded(moduleExport: unknown): string[] {
+  const module = (moduleExport ?? {}) as Record<string, unknown>;
+  const exported = module['default'] ?? module;
+  if (isDecoratedAppClass(exported)) return optionsSetIn([collectAppMetadata(exported)]);
+  const server = getDecoratorConfig(exported);
+  if (server) return optionsSetIn([server, ...server.apps.filter(isDecoratedAppClass).map(collectAppMetadata)]);
+  // Any other value of these names may be an export of the package's own
+  return Array.isArray((exported as { plugins?: unknown }).plugins) ? ['plugins'] : [];
+}
+
+function optionsSetIn(declarations: object[]): string[] {
+  return OPTIONS_NOT_LOADED.filter((option) =>
+    declarations.some((declaration) => {
+      const value = (declaration as Record<string, unknown>)[option];
+      return Array.isArray(value) ? value.length > 0 : value !== undefined;
+    }),
+  );
+}
+
 /**
  * Check if an object looks like a FrontMcpPackageManifest (has name + version).
  */

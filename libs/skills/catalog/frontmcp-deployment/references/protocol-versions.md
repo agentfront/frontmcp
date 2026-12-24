@@ -147,6 +147,9 @@ FrontMCP 2.0 runs on the MCP SDK v2, which answers a missing resource with `-326
 
 `server/discover` returns the capabilities and `instructions` `initialize` would: `experimental['claude/channel']` when the server has channels, and the server's `instructions` with the channel hint and the skills line or catalog (`skillsConfig.injectInstructions`) for that caller. Up to 1.9.2 it sent neither the channel capability nor the hint and catalog.
 
+A caller holds up to 500 `subscriptions/listen` streams open on one server: a signed-in user, or without one, a client
+IP. One more is answered with `429` and `QUOTA_EXCEEDED`; close one, then retry.
+
 ## Mirrored request headers
 
 Streamable HTTP only; stdio carries everything in the body. The server validates that headers agree with the body and rejects a mismatch
@@ -161,7 +164,7 @@ const inputSchema = {
 
 A conforming client then sends `Mcp-Param-Region: us-west1` alongside
 `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name`. Non-ASCII values travel as
-`=?base64?…?=`.
+`=?base64?…?=`. A number travels in decimal, as JSON writes it (`42`, `42.0`, `4.2e1`).
 
 ## Multi Round-Trip Requests (MRTR)
 

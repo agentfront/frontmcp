@@ -15,7 +15,8 @@ import { type FrontMcpLogger } from '../common';
 import { EsmCacheError, EsmManifestInvalidError, EsmPackageLoadError } from '../errors/esm.errors';
 import { resolveRegistryToken, type EsmRegistryAuth } from './esm-auth.types';
 import { type EsmCacheEntry, type EsmCacheManager } from './esm-cache';
-import { normalizeEsmExport, type FrontMcpPackageManifest } from './esm-manifest';
+import { normalizeEsmExport, optionsNotLoaded, type FrontMcpPackageManifest } from './esm-manifest';
+import { fetchPackage } from './package-address';
 import {
   applyImportMap,
   buildEsmShUrl,
@@ -132,21 +133,28 @@ export class EsmModuleLoader {
     return this.fetchAndCache(specifier, resolvedVersion, cacheVersion);
   }
 
-  /** The version a bundle is cached under: a bundle rewritten by an import map is cached apart, per map. */
+  /** The version a bundle is cached under: apart per server it comes from, and per import map that rewrites it. */
   private cacheVersionOf(resolvedVersion: string): string {
     const entries = Object.entries(this.importMap).sort(([a], [b]) => a.localeCompare(b));
-    return entries.length > 0
-      ? `${resolvedVersion}+import-map.${sha256Hex(JSON.stringify(entries)).slice(0, 12)}`
-      : resolvedVersion;
+    return `${resolvedVersion}+${sha256Hex(JSON.stringify([this.bundleServer, entries])).slice(0, 16)}`;
   }
 
   /** The manifest of `rawModule`, or an {@link EsmManifestInvalidError} naming the package. */
   private manifestOf(rawModule: unknown, specifier: ParsedPackageSpecifier): FrontMcpPackageManifest {
+    let manifest: FrontMcpPackageManifest;
     try {
-      return normalizeEsmExport(rawModule);
+      manifest = normalizeEsmExport(rawModule);
     } catch (error) {
       throw new EsmManifestInvalidError(specifier.fullName, (error as Error).message);
     }
+    const left = optionsNotLoaded(rawModule);
+    if (left.length > 0) {
+      this.logger?.warn(
+        `The package ${specifier.fullName} declares ${left.join(', ')}, which a loaded package does not apply: its ` +
+          `entries run without them. Declare what they need on this server.`,
+      );
+    }
+    return manifest;
   }
 
   /**
@@ -265,7 +273,7 @@ export class EsmModuleLoader {
 
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await fetchPackage(url, {
         headers: this.bundleHeaders(),
         signal: controller.signal,
       });
@@ -316,8 +324,8 @@ export class EsmModuleLoader {
    */
   private async importFromPath(filePath: string): Promise<unknown> {
     const { pathToFileURL } = require('node:url') as typeof import('node:url');
-    // NO cache-busting query. The disk cache path is keyed by package@version
-    // (an immutable coordinate — see EsmCache.getEntryDir), so the same path
+    // NO cache-busting query. The disk cache path is keyed by package@version,
+    // server and import map (see cacheVersionOf), so the same path
     // always holds the same content and reusing Node's ESM module cache is
     // correct; a new version resolves to a new path and is imported fresh.
     //

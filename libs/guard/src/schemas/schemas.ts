@@ -4,6 +4,8 @@
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import { isIpRule } from '../ip-filter';
+
 // ============================================
 // Partition Key Schema
 // ============================================
@@ -54,9 +56,17 @@ export const timeoutConfigSchema = z.object({
 // IP Filter Config Schema
 // ============================================
 
+const ipRuleSchema = z
+  .string()
+  .trim()
+  .refine(isIpRule, {
+    error: ({ input }) =>
+      `"${String(input)}" is not an IP address or CIDR range. Write a range with a prefix length, such as "10.20.0.0/16".`,
+  });
+
 export const ipFilterConfigSchema = z.object({
-  allowList: z.array(z.string()).optional().describe('IP addresses or CIDR ranges to always allow.'),
-  denyList: z.array(z.string()).optional().describe('IP addresses or CIDR ranges to always block.'),
+  allowList: z.array(ipRuleSchema).optional().describe('IP addresses or CIDR ranges to always allow.'),
+  denyList: z.array(ipRuleSchema).optional().describe('IP addresses or CIDR ranges to always block.'),
   defaultAction: z
     .enum(['allow', 'deny'])
     .optional()

@@ -275,7 +275,7 @@ function readUrlWidgetResource(
         {
           uri,
           mimeType,
-          text: buildUrlWidgetShell({ url, title: toolName }),
+          text: buildUrlWidgetShell({ url, title: toolName, sandboxed: source.servingMode === 'direct-url' }),
           ...(resourceMeta ? { _meta: resourceMeta } : {}),
         },
       ],

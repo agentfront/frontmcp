@@ -32,6 +32,13 @@ describe('buildUrlWidgetShell', () => {
     expect(page).toContain('if (event.origin !== widgetOrigin) return;');
   });
 
+  it('relays the messages of a sandboxed widget by its opaque origin, in a frame that stays on its URL', () => {
+    const sandboxed = buildUrlWidgetShell({ url: 'https://mcp.example.com/widgets/weather', sandboxed: true });
+    expect(sandboxed).toContain("if (event.origin !== 'null') return;");
+    expect(sandboxed).toContain("frame.contentWindow.postMessage(event.data, '*')");
+    expect(sandboxed).toContain('frame-src https://mcp.example.com"');
+  });
+
   it('normalizes and escapes the URL, and escapes the title', () => {
     const escaped = buildUrlWidgetShell({ url: 'https://cdn.example.com/w?a=1&b="2"', title: '<b>x</b>' });
     expect(escaped).toContain('src="https://cdn.example.com/w?a=1&amp;b=%222%22"');

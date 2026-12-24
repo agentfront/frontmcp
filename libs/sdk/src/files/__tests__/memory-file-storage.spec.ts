@@ -33,6 +33,7 @@ describe('MemoryFileStorage', () => {
   it('issues a one-write PUT path target and keeps the bytes it took', async () => {
     const target = await storage.createUploadTarget({
       key: 'k1',
+      caller: 'ada',
       size: BYTES.byteLength,
       mimeType: 'text/plain',
       expiresAt: inAnHour(),
@@ -57,6 +58,7 @@ describe('MemoryFileStorage', () => {
   it('refuses a body of another size or type, and keeps the target open for a good one', async () => {
     const target = await storage.createUploadTarget({
       key: 'k2',
+      caller: 'ada',
       size: BYTES.byteLength,
       mimeType: 'text/plain',
       expiresAt: inAnHour(),
@@ -73,6 +75,7 @@ describe('MemoryFileStorage', () => {
   it('answers 404 for an unknown or expired target, and issues none over stdio', async () => {
     const expired = await storage.createUploadTarget({
       key: 'k3',
+      caller: 'ada',
       size: 1,
       mimeType: 'text/plain',
       expiresAt: new Date(Date.now() - 1),
@@ -82,20 +85,63 @@ describe('MemoryFileStorage', () => {
     expect((await put(storage, 'unknown', BYTES)).status).toBe(404);
     expect((await put(storage, tokenOf(expired?.path), new Uint8Array(1))).status).toBe(404);
     expect(
-      await storage.createUploadTarget({ key: 'k4', size: 1, mimeType: 'a/b', expiresAt: inAnHour(), stdio: true }),
+      await storage.createUploadTarget({
+        key: 'k4',
+        caller: 'ada',
+        size: 1,
+        mimeType: 'a/b',
+        expiresAt: inAnHour(),
+        stdio: true,
+      }),
     ).toBeUndefined();
   });
 
   it('refuses a target past its byte budget', async () => {
     await expect(
-      storage.createUploadTarget({ key: 'big', size: 2048, mimeType: 'a/b', expiresAt: inAnHour(), stdio: false }),
+      storage.createUploadTarget({
+        key: 'big',
+        caller: 'ada',
+        size: 2048,
+        mimeType: 'a/b',
+        expiresAt: inAnHour(),
+        stdio: false,
+      }),
     ).rejects.toBeInstanceOf(FileRefusedError);
+  });
+
+  it("keeps room for others: one caller's files hold half of it, or one larger file, until they expire", async () => {
+    let now = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const inAMinute = () => new Date(now + 60_000);
+    let files = 0;
+    const declare = (caller: string, size: number) =>
+      storage
+        .createUploadTarget({ key: `f${++files}`, caller, size, mimeType: 'a/b', expiresAt: inAMinute(), stdio: false })
+        .then(
+          (target) => target !== undefined,
+          (error: FileRefusedError) => error.code,
+        );
+
+    expect(await declare('ada', 512)).toBe(true);
+    expect(await declare('ada', 1)).toBe('FILE_TOO_LARGE');
+    expect(await declare('bob', 100)).toBe(true);
+    const bytes = new Uint8Array(400);
+    const offer = { key: 'd', caller: 'bob', mimeType: 'a/b', bytes, expiresAt: inAMinute(), stdio: false };
+    expect(await storage.createDownloadTarget(offer)).toBeDefined();
+    expect(await declare('bob', 13)).toBe('FILE_TOO_LARGE');
+
+    now += 60_001;
+    expect(await declare('ada', 1000)).toBe(true);
+    expect(await declare('bob', 25)).toBe('FILE_TOO_LARGE');
+    expect(await declare('bob', 24)).toBe(true);
+    jest.restoreAllMocks();
   });
 
   it('takes a multipart form POST in form mode', async () => {
     const formStorage = new MemoryFileStorage({ form: true });
     const target = await formStorage.createUploadTarget({
       key: 'f1',
+      caller: 'ada',
       size: BYTES.byteLength,
       mimeType: 'text/plain',
       expiresAt: inAnHour(),
@@ -121,6 +167,7 @@ describe('MemoryFileStorage', () => {
   it('serves a download whole, by range, and by HEAD', async () => {
     const target = await storage.createDownloadTarget({
       key: 'd1',
+      caller: 'ada',
       name: 'notes "v1".txt',
       mimeType: 'text/plain',
       bytes: BYTES,

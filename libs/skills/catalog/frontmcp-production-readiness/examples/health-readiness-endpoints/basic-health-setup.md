@@ -32,7 +32,7 @@ import { MyApp } from './apps/my-app';
     persistence: {}, // auto-uses global redis
   },
   // health endpoints are enabled by default:
-  // GET /healthz  -> { status: 'ok', server: {...}, runtime: {...}, uptime: ... }
+  // GET /healthz  -> { status: 'ok', server: {...}, uptime: ... }, and runtime: {...} outside production
   // GET /readyz   -> { status: 'ready', catalog: {...}, probes: { 'session-store': {...} } }
   // GET /health   -> legacy alias for /healthz
 })
@@ -59,7 +59,7 @@ Test the endpoints:
 ```bash
 # Liveness probe
 curl http://localhost:3001/healthz
-# {"status":"ok","server":{"name":"my-server","version":"1.0.0"},"runtime":{"platform":"linux","runtime":"node","deployment":"standalone","env":"production"},"uptime":42.5}
+# {"status":"ok","server":{"name":"my-server","version":"1.0.0"},"runtime":{"platform":"linux","runtime":"node","deployment":"standalone","env":"development"},"uptime":42.5}
 
 # Readiness probe (includes auto-discovered session-store probe)
 curl http://localhost:3001/readyz

@@ -32,7 +32,14 @@ class CountLinesTool extends ToolContext {
   }
 }
 
-@App({ id: 'docs', name: 'Docs', tools: [CountLinesTool] })
+@Tool({
+  name: 'count_lines_hourly',
+  inputSchema: { file: fileInput({ accept: ['text/plain'] }), label: z.string() },
+  rateLimit: { maxRequests: 1, windowMs: 3_600_000 },
+})
+class CountLinesHourlyTool extends CountLinesTool {}
+
+@App({ id: 'docs', name: 'Docs', tools: [CountLinesTool, CountLinesHourlyTool] })
 class DocsApp {}
 
 const fileArg = {
@@ -101,6 +108,28 @@ describe('files extension over protocol 2026-07-28', () => {
     );
 
     expect(retry.message.result?.['structuredContent']).toEqual({ label: 'x', lines: 2 });
+  });
+
+  it("counts the call that declares a file against the tool's rateLimit, and its retry with the bytes not again", async () => {
+    const call = async (requestState?: string) => {
+      const params = { name: 'count_lines_hourly', arguments: { label: 'x', file: fileArg }, requestState };
+      const { message } = await rpc20260728(server.handler, 'tools/call', params, { capabilities: declares });
+      return message;
+    };
+    const { uploads, requestState } = (await call()).result as {
+      uploads: Array<{ path: string }>;
+      requestState: string;
+    };
+    await server.handler(
+      new Request(`http://localhost${uploads[0].path}`, {
+        method: 'PUT',
+        body: TEXT as Uint8Array<ArrayBuffer>,
+        headers: { 'content-type': 'application/octet-stream', 'content-length': String(TEXT.byteLength) },
+      }),
+    );
+
+    expect((await call(requestState)).result?.['structuredContent']).toEqual({ label: 'x', lines: 2 });
+    expect(JSON.stringify(await call())).toContain('Rate limit exceeded');
   });
 
   it('binds a requestState to the arguments as JSON values, whatever their member order', () => {

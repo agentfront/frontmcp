@@ -11,7 +11,7 @@ A partition key determines how requests are grouped into buckets. Built-in strat
 | `'global'`  | Returns the literal string `'global'`              | --                                         |
 | `'ip'`      | `context.clientIp`                                 | `'unknown-ip'`                             |
 | `'session'` | `context.sessionId`                                | -- (always present)                        |
-| `'userId'`  | `context.userId` (with `context.tenant`, when set) | `context.sessionId`                        |
+| `'userId'`  | `context.userId` (with `context.tenant`, when set) | `context.clientIp`, or `'anonymous'`       |
 | `'tenant'`  | `context.tenant`                                   | `'no-tenant'`                              |
 | `'caller'`  | `user:` + `context.userId` (with `context.tenant`) | `context.clientIp`, then `'ip:unresolved'` |
 

@@ -67,17 +67,19 @@ export function hasInvalidHeaderChars(value: string): boolean {
   return false;
 }
 
+/** A number as JSON spells it. */
+const JSON_NUMBER = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/i;
+
 /**
  * Compare a decoded header value against the value found in the request body.
  *
  * Numbers are compared numerically per the spec note (`42` and `42.0` are
- * equal); booleans use their lowercase spelling; everything else is an exact
+ * equal), when the header spells one in decimal; booleans use their lowercase spelling; everything else is an exact
  * string match.
  */
 export function headerMatchesBodyValue(headerValue: string, bodyValue: unknown): boolean {
   if (typeof bodyValue === 'number') {
-    const parsed = Number(headerValue);
-    return Number.isFinite(parsed) && parsed === bodyValue;
+    return JSON_NUMBER.test(headerValue) && Number(headerValue) === bodyValue;
   }
   if (typeof bodyValue === 'boolean') {
     return headerValue === String(bodyValue);

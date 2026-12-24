@@ -107,7 +107,7 @@ spec:
               value: production
 ```
 
-When `includeDetails: false`, the `/readyz` response omits per-probe details:
+With `includeDetails: false`, `/healthz` omits `runtime`, and the `/readyz` response omits per-probe details:
 
 ```json
 {

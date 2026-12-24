@@ -136,19 +136,23 @@ The client declares the extension on each request, in `_meta["io.modelcontextpro
 - A tool unsafe to repeat (no `idempotentHint` or `readOnlyHint` annotation) accepts each upload `requestState` once,
   marked in storage every instance shares (the top-level `redis` or `sqlite`, else memory): a second retry is
   `-32602`, so concurrent retries run the tool once.
+- The first call counts against the tool's `rateLimit` before its targets are issued; the first retry that brings the
+  bytes is that same call and does not count again.
 - Set `VAULT_SECRET` (or `JWT_SECRET`) to one value on every instance, so a retry can land on any of them.
 - A tool that runs as a task (`execution.taskSupport: 'required'`) can't take uploaded files yet; with `'optional'`,
   a call with uploaded files runs inline.
 
 ## Storage
 
-`MemoryFileStorage` keeps bytes in the process and serves `path` targets under the MCP address
-(`<mcp>/files/u/<token>` for uploads, `<mcp>/files/d/<token>` for downloads). Each upload target takes one write of
-exactly the declared size, carries a random 256-bit token, and stops working when its `requestState` expires.
-`new MemoryFileStorage({ maxBytes, form: true })` caps the bytes it holds (256 MiB by default) and issues
-`multipart/form-data` POST targets. It suits one instance; several instances need a `FileStorage` whose targets all
-of them reach, such as an object store with pre-signed one-write URLs (`targets: 'url'`). Over stdio, which has no
-MCP address, only `url` targets work.
+`MemoryFileStorage` keeps bytes in the process and serves `path` targets under the MCP address (`<mcp>/files/u/<token>`
+for uploads, `<mcp>/files/d/<token>` for downloads). Each upload target takes one write of exactly the declared size,
+carries a random 256-bit token, and stops working when its `requestState` expires. `new MemoryFileStorage({ maxBytes,
+form: true })` caps the bytes it holds (256 MiB by default) and issues `multipart/form-data` POST targets. The files of
+one caller, declared, uploaded and offered, hold at most half of `maxBytes`, or one larger file; the next one is
+refused (`FILE_TOO_LARGE`) until earlier ones expire. A `FileStorage` of your own gets the caller's opaque key as
+`caller` in each target request. `MemoryFileStorage` suits one instance; several instances need a `FileStorage` whose
+targets all of them reach, such as an object store with pre-signed one-write URLs (`targets: 'url'`). Over stdio, which
+has no MCP address, only `url` targets work.
 
 ## Testing
 

@@ -1,7 +1,10 @@
 import { providerAddressProblem } from '@frontmcp/auth';
-import { base64Encode } from '@frontmcp/utils';
+import { type AuthInfo } from '@frontmcp/protocol';
+import { base64Encode, readTextWithLimit } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
+import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp-stateless.client';
+import { remoteUrlForLog } from '../utils/remote-url';
 import { fetchWithinOrigin } from '../utils/same-origin-fetch.utils';
 import { withHeaders, type RemoteTokenSource } from './remote-request-headers';
 
@@ -70,9 +73,11 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     input: string | URL | Request,
     init: RequestInit | undefined,
     extra: Record<string, string>,
+    _authInfo?: Partial<AuthInfo>,
+    sent?: Set<string>,
   ): Promise<Response> {
     const sendOnce = async () =>
-      fetch(input, withHeaders(init, { authorization: await this.authorization(), ...extra }));
+      fetch(input, withHeaders(init, { authorization: await this.authorization(), ...extra }, sent));
     let response = await sendOnce();
     if (response.status === 401) {
       await response.body?.cancel().catch(() => undefined);
@@ -104,7 +109,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     }
 
     const response = await fetch(endpoint.url, { method: 'POST', headers, body: body.toString(), redirect: 'error' });
-    const answer = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    const answer = ((await readJson(response)) ?? {}) as Record<string, unknown>;
     if (!response.ok || typeof answer['access_token'] !== 'string') {
       const reason = typeof answer['error'] === 'string' ? `: ${answer['error']}` : '';
       throw new RemoteAuthError(this.appId, `the token endpoint answered HTTP ${response.status}${reason}`);
@@ -132,7 +137,7 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     if (!isResourceOf(resource, remote)) {
       throw new RemoteAuthError(
         this.appId,
-        `the remote's protected resource metadata names the resource ${resource}, which is not ${this.remoteUrl} or ${remote.origin}, so no token is asked for it`,
+        `the remote's protected resource metadata names the resource ${resource}, which is not ${remoteUrlForLog(this.remoteUrl)} or ${remote.origin}, so no token is asked for it`,
       );
     }
     if (configuredTokenUrl) return { url: configuredTokenUrl, resource, postsSecret: false };
@@ -216,6 +221,15 @@ export function wellKnownUrls(url: URL, name: string): URL[] {
   return path ? [new URL(`/.well-known/${name}${path}`, url.origin), root] : [root];
 }
 
+/** The JSON value of an answer; undefined when it is not JSON, or larger than 16 MiB. */
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await readTextWithLimit(response, DEFAULT_MAX_RESPONSE_BYTES));
+  } catch {
+    return undefined;
+  }
+}
+
 /** The JSON object of the first of `urls` that answers with one that `accept` takes. */
 export async function firstJson(
   urls: URL[],
@@ -228,7 +242,7 @@ export async function firstJson(
       await response.body?.cancel().catch(() => undefined);
       continue;
     }
-    const json: unknown = await response.json().catch(() => undefined);
+    const json = await readJson(response);
     if (json && typeof json === 'object' && accept(json as Record<string, unknown>)) {
       return json as Record<string, unknown>;
     }

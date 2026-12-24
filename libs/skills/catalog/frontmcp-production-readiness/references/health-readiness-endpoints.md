@@ -36,13 +36,14 @@ export default class Server {}
 
 ### `/healthz` (Liveness)
 
-Lightweight, no I/O. Returns server info, runtime context, and uptime.
+Lightweight, no I/O. Returns server info and uptime, and `runtime` when `health.includeDetails` is on (the default
+outside production).
 
 ```json
 {
   "status": "ok",
   "server": { "name": "my-server", "version": "1.0.0" },
-  "runtime": { "platform": "linux", "runtime": "node", "deployment": "standalone", "env": "production" },
+  "runtime": { "platform": "linux", "runtime": "node", "deployment": "standalone", "env": "development" },
   "uptime": 3600.5
 }
 ```
@@ -52,7 +53,8 @@ Lightweight, no I/O. Returns server info, runtime context, and uptime.
 
 ### `/readyz` (Readiness)
 
-Deep check: probes all registered dependencies, returns catalog hash and registry counts.
+Deep check: probes all registered dependencies, returns catalog hash and registry counts. Requests that come while the
+probes run get the answer of that run.
 
 ```json
 {

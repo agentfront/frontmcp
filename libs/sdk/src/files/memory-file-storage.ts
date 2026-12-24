@@ -12,7 +12,10 @@ import type {
 } from './file-storage.types';
 
 export interface MemoryFileStorageOptions {
-  /** The most bytes held at once, staged uploads and offered files together. @default 268435456 (256 MiB) */
+  /**
+   * The most bytes held at once, staged uploads and offered files together; half of it for the files of one caller.
+   * @default 268435456 (256 MiB)
+   */
   maxBytes?: number;
   /** Issue `multipart/form-data` POST targets instead of PUT targets. @default false */
   form?: boolean;
@@ -20,6 +23,7 @@ export interface MemoryFileStorageOptions {
 
 interface UploadSlot {
   key: string;
+  caller: string;
   size: number;
   expiresAt: number;
   state: 'open' | 'writing' | 'done';
@@ -28,6 +32,7 @@ interface UploadSlot {
 }
 
 interface DownloadSlot {
+  caller: string;
   name?: string;
   mimeType: string;
   bytes: Uint8Array;
@@ -85,6 +90,7 @@ async function readCapped(body: ReadableStream<Uint8Array>, limit: number): Prom
 /**
  * Files kept in this process's memory, behind `path` targets FrontMCP serves under the MCP address: each upload
  * target takes one write of the declared size, and everything expires with the `requestState` it was issued under.
+ * One caller's files hold at most half of the room, or one larger file.
  * For one instance and development; several instances need a shared storage.
  */
 export class MemoryFileStorage implements FileStorage {
@@ -95,6 +101,7 @@ export class MemoryFileStorage implements FileStorage {
   private readonly uploadsByKey = new Map<string, UploadSlot>();
   private readonly downloads = new Map<string, DownloadSlot>();
   private heldBytes = 0;
+  private readonly heldByCaller = new Map<string, number>();
   private sweeper?: ReturnType<typeof setInterval>;
 
   constructor(options: MemoryFileStorageOptions = {}) {
@@ -104,10 +111,11 @@ export class MemoryFileStorage implements FileStorage {
 
   async createUploadTarget(request: UploadTargetRequest): Promise<IssuedUploadTarget | undefined> {
     if (request.stdio) return undefined;
-    this.reserve(request.size);
+    this.reserve(request.caller, request.size);
     const token = this.newToken();
     const slot: UploadSlot = {
       key: request.key,
+      caller: request.caller,
       size: request.size,
       expiresAt: request.expiresAt.getTime(),
       state: 'open',
@@ -130,9 +138,10 @@ export class MemoryFileStorage implements FileStorage {
 
   async createDownloadTarget(request: DownloadTargetRequest): Promise<IssuedDownloadTarget | undefined> {
     if (request.stdio) return undefined;
-    this.reserve(request.bytes.byteLength);
+    this.reserve(request.caller, request.bytes.byteLength);
     const token = this.newToken();
     this.downloads.set(sha256Hex(token), {
+      caller: request.caller,
       name: request.name,
       mimeType: request.mimeType,
       bytes: request.bytes,
@@ -157,12 +166,22 @@ export class MemoryFileStorage implements FileStorage {
     return base64urlEncode(randomBytes(32));
   }
 
-  private reserve(size: number): void {
+  private reserve(caller: string, size: number): void {
     this.sweep();
-    if (this.heldBytes + size > this.maxBytes) {
+    const held = this.heldByCaller.get(caller) ?? 0;
+    const pastShare = held > 0 && held + size > this.maxBytes / 2;
+    if (pastShare || this.heldBytes + size > this.maxBytes) {
       throw new FileRefusedError('The server has no room for this file now; try again later', 'FILE_TOO_LARGE');
     }
     this.heldBytes += size;
+    this.heldByCaller.set(caller, held + size);
+  }
+
+  private release(caller: string, size: number): void {
+    this.heldBytes -= size;
+    const held = (this.heldByCaller.get(caller) ?? 0) - size;
+    if (held > 0) this.heldByCaller.set(caller, held);
+    else this.heldByCaller.delete(caller);
   }
 
   private expired(slot: { expiresAt: number }): boolean {
@@ -180,12 +199,12 @@ export class MemoryFileStorage implements FileStorage {
       if (!this.expired(slot)) continue;
       this.uploads.delete(hash);
       this.uploadsByKey.delete(slot.key);
-      this.heldBytes -= slot.size;
+      this.release(slot.caller, slot.size);
     }
     for (const [hash, slot] of this.downloads) {
       if (!this.expired(slot)) continue;
       this.downloads.delete(hash);
-      this.heldBytes -= slot.bytes.byteLength;
+      this.release(slot.caller, slot.bytes.byteLength);
     }
   }
 
