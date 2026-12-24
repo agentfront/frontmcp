@@ -16,6 +16,9 @@ export const MAX_SHOWN_CHARS = 8192;
 /** What a `denied` adds when the approval cannot be shown to a person whole. */
 export const NOT_SHOWN_REASON = 'it cannot be shown to a person in full here, so nobody was asked to approve it';
 
+/** What a `denied` adds when the run cannot wait for the person's answer. */
+export const NOT_PAUSED_REASON = 'the run could not be kept paused for the answer, so nobody was asked to approve it';
+
 /** Characters that do not show as themselves: controls, format characters (bidirectional, zero-width), line separators. */
 const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
@@ -38,6 +41,11 @@ export function clientCanElicit(scope: ScopeEntry, context: FrontMcpContext | un
   const exchange = (context as ElicitationExchange).getMrtrExchange?.();
   if (exchange) return exchange.supportsElicitation?.('form') === true;
   return scope.notifications.getClientCapabilities(context.sessionId)?.elicitation !== undefined;
+}
+
+/** Whether a person's answer comes with the client's next request (protocol 2026-07-28), which makes the call again. */
+export function isAnsweredByRetry(context: FrontMcpContext | undefined): boolean {
+  return (context as ElicitationExchange | undefined)?.getMrtrExchange?.() !== undefined;
 }
 
 const NAMED_ESCAPES: Readonly<Record<string, string>> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' };

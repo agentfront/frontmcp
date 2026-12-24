@@ -123,6 +123,7 @@ export class RunJournal {
       running: () => this.running(),
       changed: () => this.changed(),
       arrivals: () => this.options.replay?.callsSeen ?? this.entries.length,
+      replaying: () => (this.callsNotMade.length > 0 ? (this.options.replay?.recordedEntries.length ?? 0) : 0),
     });
   }
 
@@ -228,6 +229,12 @@ export class RunJournal {
   /** The entries so far, without closing the journal. */
   entriesSoFar(): readonly CodeCallJournalEntry[] {
     return this.entries;
+  }
+
+  /** The calls of the run this one replays that it has not made again so far: they ran, though no entry here says so. */
+  get callsNotMade(): CodeCallJournalEntry[] {
+    const made = new Set(this.entries.map((entry) => entry.position));
+    return (this.options.replay?.recordedEntries ?? []).filter((entry) => !made.has(entry.position));
   }
 
   /** The arguments and result of a call, when `keepValues` is on. */

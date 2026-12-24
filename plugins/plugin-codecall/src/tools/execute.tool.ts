@@ -31,7 +31,9 @@ import {
   approvalAnswerSchema,
   approvalQuestionOf,
   clientCanElicit,
+  isAnsweredByRetry,
   MAX_APPROVALS_ASKED,
+  NOT_PAUSED_REASON,
   NOT_SHOWN_REASON,
   type ApprovalSubject,
 } from '../review/approval-elicitation';
@@ -231,8 +233,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
   /**
    * Runs the script, and each time a person approves, through elicitation, the call it stopped at, resumes it from that
-   * call, replaying the attempt that stopped (or runs it again from `source` when it could not pause there). Without
-   * `review` or `budgets`, or without a client that can ask, it runs once.
+   * call, replaying the attempt that stopped (or runs it again from `source` when it could not pause there). Nobody is
+   * asked about a run that would not go on with the answer. Without `review` or `budgets`, or without a client that can
+   * ask, it runs once.
    */
   private async runApproved(
     input: ExecuteToolInput,
@@ -257,6 +260,15 @@ export abstract class CodeCallScriptTool extends ToolContext {
     for (let asked = 0; canElicit && asked < MAX_APPROVALS_ASKED; asked++) {
       const pending = pendingApprovalOf(attempt);
       if (attempt.result.status !== 'needs_approval' || !pending) break;
+      const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
+      if (!this.goesOnWithAnswer(attempt, next !== undefined, source)) {
+        const unpaused = unpausedResultOf(attempt.result, pending, attempt.effectsSoFar());
+        if (unpaused === attempt.result) {
+          return this.unaskedApproval(attempt, attempt.result.reason, NOT_PAUSED_REASON);
+        }
+        // The Approval plugin can still approve the call of a run that is kept paused
+        return this.tryGet(ApprovalServiceViewToken) ? attempt : { ...attempt, result: unpaused };
+      }
       const question = approvalQuestionOf(
         attempt.result.reason,
         pending,
@@ -271,7 +283,6 @@ export abstract class CodeCallScriptTool extends ToolContext {
         };
       }
       approvedByPerson.add(pending.reference.id);
-      const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
       if (!next) break;
       replayed = next.source;
       callsBefore += attempt.journal.close().length;
@@ -288,6 +299,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return attempt;
   }
 
+  /**
+   * Whether the run that stopped goes on once a person answered: in this request, when it `canRetry` there. On protocol
+   * 2026-07-28 the answer comes with the client's retry, which runs a new run's script from its start: so only while no
+   * tool with effects ran or started, and never for a run `source` resumes, whose pause this request claimed.
+   */
+  private goesOnWithAnswer(attempt: ReviewedAttempt, canRetry: boolean, source: RunReplaySource | undefined): boolean {
+    if (!isAnsweredByRetry(this.tryGetContext())) return canRetry;
+    if (source !== undefined || attempt.effectsSoFar().length > 0) return false;
+    return canRetry || attempt.journal.replay !== undefined;
+  }
+
   /** What a question about `pending` shows: the call's tool as the server resolves it, and the script. */
   private approvalSubjectOf(pending: PendingApproval, script: string): ApprovalSubject {
     const access = pending.call && this.checkToolPolicy(pending.call.toolName, getCallSurface());
@@ -296,9 +318,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
   }
 
   /** A stopped run nobody can be asked about: it waits for the Approval plugin where that is installed, else `denied`. */
-  private unaskedApproval(attempt: ReviewedAttempt, reason: string): ReviewedAttempt {
+  private unaskedApproval(attempt: ReviewedAttempt, reason: string, unasked = NOT_SHOWN_REASON): ReviewedAttempt {
     if (this.tryGet(ApprovalServiceViewToken)) return attempt;
-    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${NOT_SHOWN_REASON}` } };
+    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${unasked}` } };
   }
 
   private async attemptRun(

@@ -583,6 +583,25 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(executed).toEqual(['users.close:u3']);
     });
 
+    it.each([
+      ['denied without the Approval plugin', false, 'denied'],
+      ['needs_approval with the Approval plugin', true, 'needs_approval'],
+    ])('asks nobody after a read in a run that cannot pause: %s', async (_answer, approvalPlugin, status) => {
+      const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
+      const codecall = { vm, review: {}, runs: { resume: false } };
+      const client = await open({ codecall, approvalPlugin, elicitation: true }, { onElicitation });
+
+      const outcome = await execute(
+        client,
+        "const page = await callTool('users.list', { limit: 1 });\nreturn await callTool('users.close', { id: page.items[0].id });",
+      );
+
+      expect(outcome.status).toBe(status);
+      expect(outcome.reason?.includes('the run could not be kept paused for the answer')).toBe(!approvalPlugin);
+      expect(onElicitation).not.toHaveBeenCalled();
+      expect(executed).toEqual(['users.list']);
+    });
+
     it('asks the person after a call that is not read-only ran, and resumes from the call it stopped at', async () => {
       const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
       const client = await open(setup, { onElicitation });

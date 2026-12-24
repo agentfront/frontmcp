@@ -91,12 +91,13 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
 /**
  * The call a run stopped before, when the run can pause there (see {@link stoppedAtOf}): every call of the run settled
  * (a `parallel()`'s calls beside it too), the calls before it are answered again as the script got them (none of them
- * another `needs_approval`), and replaying the calls a resume answers from the record stays clear of Enclave's
- * detectors. Nothing the tool or its error says decides it.
+ * another `needs_approval`), replaying the calls a resume answers from the record stays clear of Enclave's detectors,
+ * and a run that replays another made every call that one recorded, so its own record holds them too. Nothing the tool
+ * or its error says decides it.
  */
 export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): CodeCallJournalEntry | undefined {
   const { replay } = journal;
-  if (!replay || !journal.replayable) return undefined;
+  if (!replay || !journal.replayable || replay.diverged || journal.callsNotMade.length > 0) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);

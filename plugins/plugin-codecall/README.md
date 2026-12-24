@@ -295,7 +295,10 @@ first:
 - **The resume.** It answers every recorded call from the record, matched by position, tool and arguments, and runs
   only the paused call live: a `parallel()` of five calls whose third needed approval resolves, once a person approved
   it, to the same five results in the same order, and only the third call runs. Each call keeps the idempotency key of
-  its position (`this.idempotencyKey`), so the paused call gets the same key it would have had.
+  its position (`this.idempotencyKey`), so the paused call gets the same key it would have had. A resumed run that
+  stops at another call pauses again once its script made every recorded call again. One that left a recorded call out
+  (its script took another branch) is not paused again: nobody is asked for an approval it needs, and after a tool with
+  effects ran its answer is `needs_changes` (`approval-after-effects`).
 - **Several calls stop.** The run pauses at the first of them in call order. A `needs_approval` goes first, since
   Enclave stops the run there: another call's answer the script never got is moot, and its call did not run. A
   resume asks those calls again, live, so the next resume may pause at the next call that needs approval: one
@@ -502,7 +505,17 @@ A run that cannot pause (without `runs.resume`, without an owner, on a runtime t
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
 without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
 finding (`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it
-in a script of their own. No approval is asked for, by elicitation either.
+in a script of their own. No approval is asked for, by elicitation either. When only tools with `readOnlyHint` ran,
+nobody is asked by elicitation either: the answer is `needs_approval` with the Approval plugin, and `denied` without
+it.
+
+On protocol 2026-07-28 a person's answer to an elicitation comes with the client's retry of the request, which runs the
+script from its start. So a person is asked there only while no tool without `readOnlyHint` ran or started in the run,
+and after reads alone only with `runs.resume` on; the retry makes those reads again. After a tool without `readOnlyHint`
+the answer is `needs_changes`, as above. With the Approval plugin the run pauses instead, where it can, and
+`codecall:resume` goes on from the paused call without running the calls before it again. A run that `codecall:resume`
+goes on with asks nobody by elicitation on that protocol: it pauses again for the Approval plugin, and without the
+plugin the answer is `needs_changes`, or `denied` after reads alone.
 
 ### Approvals
 
@@ -537,10 +550,11 @@ A person approves through one of two channels:
   the person, showing the tool and every argument the approval covers, as canonical JSON with its keys sorted, with
   the arguments the tool does not declare named, and with control, bidirectional and invisible characters shown as
   escapes (for an approval of the whole script, the script). Once they approve, it resumes the run from that call in
-  the same request (up to 5 approvals), or runs the same script again when it could not pause there, and a decline
-  gives `denied`. Each approval lets that one call run: a second identical call asks again. Arguments or a script
-  longer than 8192 characters are not asked about: the answer stays `needs_approval` for the Approval plugin when it
-  is installed, and is `denied` otherwise.
+  the same request (up to 5 approvals), or runs the same script again when no call reached its tool and it could not
+  pause there. On protocol 2026-07-28 the client's retry runs the script from its start, so a person is asked only
+  while no tool without `readOnlyHint` ran. A decline gives `denied`. Each approval lets that one call run: a second
+  identical call asks again. Arguments or a script longer than 8192 characters are not asked about: the answer stays
+  `needs_approval` for the Approval plugin when it is installed, and is `denied` otherwise.
 
 Without either, a destructive call is `denied`, and the reason says why.
 
@@ -610,8 +624,8 @@ async execute({ ids }: { ids: string[] }) {
   resume; the calls a resumed run answers from its record are neither checked nor counted again.
 - **Approving a call over a budget.** A budget's `needs_approval` carries an `approval` whose `id` covers this script,
   this call's tool and arguments, its place in the run, and that budget; it has no `anyArgumentsId`. A person grants it
-  as a review approval ([Approvals](#approvals)): through the Approval plugin, or through elicitation, which asks in
-  the same call, for each budget the call is over. Each grant lets exactly one call over the limit run, spent as the
+  as a review approval ([Approvals](#approvals)): through the Approval plugin, or through elicitation, which asks for
+  each budget the call is over. Each grant lets exactly one call over the limit run, spent as the
   call's tool starts, and that call is counted. Sending the same script again, or the same call again, asks again, and
   a call over two budgets needs a grant for each, spent together or not at all. The call that spends an Approval
   plugin grant sets a marker in `budgets.storage` (set only if absent, kept while the grant counts, and refused once

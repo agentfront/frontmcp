@@ -117,6 +117,16 @@ export class RunReplay {
     return this.source !== undefined;
   }
 
+  /** The calls the replayed run recorded, which this run answers from the record as its script makes them again. */
+  get recordedEntries(): CodeCallJournalEntry[] {
+    return [...this.recorded.values()];
+  }
+
+  /** Whether the run made another call than the one it replays recorded. */
+  get diverged(): boolean {
+    return this.divergence !== undefined;
+  }
+
   /** Whether the runtime applied {@link hooks}, so this run can be replayed in turn. */
   get recordsReads(): boolean {
     return this.applied;
