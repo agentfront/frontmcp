@@ -16,6 +16,7 @@
 
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
+import { CredentialStorageError } from '../../errors/auth-internal.errors';
 import { SessionCredentialVault } from '../session-credential-vault';
 import { createSessionCredentialVault } from '../session-credential-vault.factory';
 
@@ -220,6 +221,17 @@ describe('SessionCredentialVault', () => {
 
       expect((await vault.list('user-alpha')).sort()).toEqual(['crm', 'login']);
       expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-3' });
+    });
+
+    it('says so when each try ends in a vault that a sign-in replaced', async () => {
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementation(async (...args) => {
+        if (args[2] === 'crm') await vault.startSession('user-alpha', [{ key: 'login', secret: 'sk-2' }]);
+        return store(...args);
+      });
+
+      await expect(vault.add('user-alpha', [{ key: 'crm', secret: 'sk-3' }])).rejects.toThrow(CredentialStorageError);
+      expect(await vault.list('user-alpha')).toEqual(['login']);
     });
   });
 

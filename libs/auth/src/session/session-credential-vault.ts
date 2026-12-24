@@ -32,6 +32,7 @@
 import { randomUUID, type SetOptions, type StorageAdapter } from '@frontmcp/utils';
 
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
+import { CredentialStorageError } from '../errors/auth-internal.errors';
 import { isQualifiedUser, isSameOwner, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
 import { VaultEncryption, type EncryptedData } from './vault-encryption';
 import { vaultSecretFromEnv } from './vault-secret';
@@ -232,6 +233,8 @@ export class SessionCredentialVault {
   /**
    * Add credentials to the subject's current vault, made when it has none. A sign-in can start a new vault meanwhile:
    * they are added to that one too, twice at most.
+   *
+   * @throws CredentialStorageError when sign-ins kept starting new vaults, and the current one lacks the credentials
    */
   async add(sub: UserStoreOwner, credentials: ReadonlyArray<{ key: string } & StoredCredential>): Promise<void> {
     for (let round = 0; round < 3; round++) {
@@ -239,6 +242,7 @@ export class SessionCredentialVault {
       for (const { key, secret, metadata } of credentials) await this.store(sub, vaultId, key, { secret, metadata });
       if ((await this.getVaultId(sub)) === vaultId) return;
     }
+    throw new CredentialStorageError('the user signed in again each time the credentials were added');
   }
 
   /**
