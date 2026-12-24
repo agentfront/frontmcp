@@ -2798,7 +2798,7 @@ rg -n "style: ?(label|matrix|cookie|deepObject)|\"style\": ?\"(label|matrix|cook
 ```
 
 **Change:** nothing for an API that follows its document and decodes its query. Update a test or a mock that compares the URL as
-text (`%20` for `+`, `filter[state]` for `filter%5Bstate%5D`), or compare `new URL(url).searchParams`. Where the API
+text (`%20` for `+`, `ids=a,b` for `ids=a%2Cb`), or compare `new URL(url).searchParams`. Where the API
 expects another form than its document says, correct the parameter:
 
 ```yaml

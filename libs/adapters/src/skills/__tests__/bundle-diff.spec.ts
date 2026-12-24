@@ -192,6 +192,22 @@ describe('diffBundles', () => {
     expect(diffBundles(a, buildBundle(again)).isNoOp).toBe(true);
   });
 
+  it('compares bundles of more than 32 MiB', () => {
+    const instructions = 'i'.repeat(256 * 1024);
+    const skills = Array.from({ length: 130 }, (_, i) => ({ ...buildBundle().skills[0], id: `s${i}`, instructions }));
+    const a = buildBundle({ skills });
+
+    expect(diffBundles(a, structuredClone(a)).isNoOp).toBe(true);
+    expect(diffBundles(a, buildBundle()).removedSkillIds).toHaveLength(129);
+  });
+
+  it('takes a member that is undefined as left out', () => {
+    const a = buildBundle();
+    const o1 = { ...a.operations['o1'], summary: undefined };
+
+    expect(diffBundles(a, buildBundle({ operations: { o1 } })).isNoOp).toBe(true);
+  });
+
   it('formats summary for non-no-op diffs', () => {
     const a = buildBundle();
     const b = buildBundle({ skills: [] });
