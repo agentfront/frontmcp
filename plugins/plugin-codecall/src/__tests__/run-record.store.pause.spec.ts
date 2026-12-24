@@ -12,9 +12,16 @@ import {
   type StorageConfig,
 } from '@frontmcp/utils';
 
-import { CodeCallRunStore, type CodeCallRunCaller, type CodeCallRunInput } from '../runs/run-record.store';
+import { argumentsHashOf } from '../runs/run-journal';
+import { sentForCallOf } from '../runs/run-pause';
+import {
+  CodeCallRunStore,
+  type CodeCallPausedRunRecord,
+  type CodeCallRunCaller,
+  type CodeCallRunInput,
+} from '../runs/run-record.store';
 import { sealedHandleOf, storeKeyOf } from '../runs/stored-keys';
-import { claimPausedRun } from '../tools/paused-runs';
+import { claimPausedRun, keepCorrection } from '../tools/paused-runs';
 
 function callerOf(session: string, subject?: string): CodeCallRunCaller {
   const authInfo = subject === undefined ? {} : { clientId: subject };
@@ -148,6 +155,82 @@ describe('paused runs in the run store', () => {
     await claimPausedRun(store, paused, alice, 1000);
     expect(await store.read(runId, alice)).toMatchObject({ status: 'resuming' });
     await expect(claimPausedRun(store, paused, alice, 1000)).rejects.toThrow('is not paused');
+  });
+
+  it('can be resumed after a resume that was over before it ran, when releasing its claim failed once', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const paused = (await store.readPaused(runId, alice)) as CodeCallPausedRunRecord;
+    const { keepPaused } = await claimPausedRun(store, paused, alice, 1000);
+    jest.spyOn(store, 'release').mockRejectedValueOnce(new Error('storage down'));
+
+    expect(await keepPaused()).toBe(true);
+
+    const { run } = await claimPausedRun(store, paused, alice, 1000);
+    expect(run).toMatchObject({ runId, pause: { id: paused.pause.id } });
+  });
+
+  it('keeps the arguments of each resume with the run, and gives them to the one that claims it', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const paused = (await store.readPaused(runId, alice)) as CodeCallPausedRunRecord;
+
+    await keepCorrection(store, paused, alice, { id: 'o2' });
+    await keepCorrection(store, paused, alice, { id: 'o3' });
+    const { run } = await claimPausedRun(store, paused, alice, 1000);
+
+    const { position } = paused.pause.call;
+    expect(run.pause).toMatchObject({
+      arguments: { id: 'o3' },
+      sentArguments: { [argumentsHashOf({ id: 'o2' })]: position, [argumentsHashOf({ id: 'o3' })]: position },
+    });
+  });
+
+  it('refuses new corrected arguments once the record has no room to note them, and keeps the ones it has', async () => {
+    const records = (await createStorage({ type: 'memory' })).namespace('codecall-runs');
+    const small = new CodeCallRunStore(new ResultHandleStore(records, 60), {
+      maxRecordBytes: 2048,
+      resume: true,
+      claims: records.namespace('claims'),
+    });
+    const runId = (await small.keep(alice, pausedRun())) as string;
+    const read = async () => (await small.readPaused(runId, alice)) as CodeCallPausedRunRecord;
+    const kept: string[] = [];
+    const keepUntilRefused = async (): Promise<unknown> => {
+      for (let n = 100; n < 200; n++) {
+        try {
+          await keepCorrection(small, await read(), alice, { id: `order-${n}` });
+          kept.push(`order-${n}`);
+        } catch (error: unknown) {
+          return error;
+        }
+      }
+      return undefined;
+    };
+
+    expect(await keepUntilRefused()).toMatchObject({ code: 'RUN_CORRECTION_TOO_LARGE' });
+
+    const { pause } = await read();
+    expect(kept.length).toBeGreaterThan(2);
+    expect(pause.arguments).toEqual({ id: kept[kept.length - 1] });
+    expect(kept.map((id) => sentForCallOf(pause, { id }))).toEqual(kept.map(() => pause.call.position));
+    await expect(keepCorrection(small, await read(), alice, { id: kept[0] })).resolves.toMatchObject({
+      pause: { arguments: { id: kept[0] } },
+    });
+    await small.onShutdown();
+  });
+
+  it('notes the arguments of a refused resume by their hash, and of a second one as any', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const [first, second, third] = ['o1', 'o2', 'o3'].map((id) => argumentsHashOf({ id }));
+    const known = () => Promise.all([first, second, third].map((hash) => store.mayBeUnplaced(runId, alice, hash)));
+    expect(await known()).toEqual([false, false, false]);
+
+    await store.noteUnplaced(runId, alice, first, 60);
+    await store.noteUnplaced(runId, alice, first, 60);
+    expect(await known()).toEqual([true, false, false]);
+
+    await store.noteUnplaced(runId, alice, second, 60);
+    expect(await known()).toEqual([true, true, true]);
+    expect(await store.mayBeUnplaced(runId, callerOf('session-2', 'eve'), first)).toBe(false);
   });
 
   it('keeps a paused run for its own TTL', async () => {

@@ -3,9 +3,17 @@ import type { PreReviewInput, ReviewDecision } from '@enclave-vm/core/worker';
 import { createToolCallError, TOOL_CALL_ERROR_CODES, type ToolCallErrorCode } from '../errors';
 import { markRefusedBeforeTool } from '../runs/call-stage';
 import { argumentsHashOf, RunJournal } from '../runs/run-journal';
-import { pausableSoFar, pausedRunOf, pendingCallOf, resumeSourceOf, retrySourceOf } from '../runs/run-pause';
+import {
+  correctedPauseOf,
+  pausableSoFar,
+  pausedRunOf,
+  pendingCallOf,
+  resumeSourceOf,
+  retrySourceOf,
+  sentForCallOf,
+} from '../runs/run-pause';
 import type { CodeCallRunInput } from '../runs/run-record.store';
-import type { CodeCallCallDecision, CodeCallJournalEntry } from '../runs/run-record.types';
+import type { CodeCallCallDecision, CodeCallJournalEntry, CodeCallRunPause } from '../runs/run-record.types';
 import { journaledReviewHooks, RunReplay, type RunReplaySource, type RunReplayToolLimits } from '../runs/run-replay';
 
 const APPROVAL: CodeCallCallDecision = { decision: 'needs_approval', reason: 'destructive' };
@@ -265,6 +273,33 @@ describe('replaying refusals', () => {
     await expect(journal.replay?.answerOf({ callIndex: 1 }, 'orders.void', {})).rejects.toThrow(
       'call 2 to "orders.void" has no recorded result',
     );
+  });
+});
+
+describe('the corrected arguments of a pause', () => {
+  const pause: CodeCallRunPause = {
+    id: 'pause-1',
+    call: { position: 2, tool: 'orders.get', argumentsHash: 'a'.repeat(64) },
+    answer: 'tool_error',
+    expiresAt: new Date(0).toISOString(),
+    script: 'return 1;',
+  };
+
+  it('are noted for its call, with those the pause had before', () => {
+    const kept = { ...pause, arguments: { id: 'o1' } };
+    expect(sentForCallOf(kept, { id: 'o1' })).toBe(2);
+    expect(sentForCallOf(kept, { id: 'o2' })).toBeUndefined();
+
+    const replaced = correctedPauseOf(kept, { id: 'o2' });
+
+    expect(replaced.arguments).toEqual({ id: 'o2' });
+    expect(['o1', 'o2'].map((id) => sentForCallOf(replaced, { id }))).toEqual([2, 2]);
+  });
+
+  it('stay noted for the call they were first sent for', () => {
+    const later = { ...correctedPauseOf(pause, { id: 'o1' }), call: { ...pause.call, position: 3 } };
+
+    expect(sentForCallOf(correctedPauseOf(later, { id: 'o1' }), { id: 'o1' })).toBe(2);
   });
 });
 

@@ -224,7 +224,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       const client = await open(setup);
 
       expect(await executeDescriptionOf(client)).toContain('| needs_changes | needs_approval | denied | review_failed');
-      expect(await executeDescriptionOf(client)).toContain('then codecall:resume { runId, arguments? }');
+      expect(await executeDescriptionOf(client)).toContain('then codecall:resume { runId, arguments?, position? }');
     });
 
     it('asks for changes to a literal argument of the wrong type, with its place, and runs nothing', async () => {

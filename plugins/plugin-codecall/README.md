@@ -234,10 +234,12 @@ uncaught, before its tool ran: its input, or a [budget](#budgets) as the tool st
 those beside it in a `parallel()`, see [Inside `parallel()`](#inside-parallel)) get their recorded results without
 running again, `Date` and `Math.random()` read their recorded values, and the paused call runs live, then the rest of
 the script. Its optional `arguments` replace the paused call's arguments, and only that call's; the
-recorded results and the script's variables never change. A run that pauses at that same call again keeps them, so a
-later resume without `arguments` runs the call with them. The answer is a `codecall:execute` result, which may pause
-again at a later call. `codecall:status` reads a run's status (`paused` and until when, `resuming` while a resume
-runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
+recorded results and the script's variables never change. Send `position` with them, the `paused.call.position` of the
+answer: when the run is paused before another call by then, nothing runs (see **The call they are for** below). The run
+keeps the arguments sent last until the call ran, so a later resume without `arguments` runs the call with them. The
+answer is a `codecall:execute` result, which may pause again at a later call. `codecall:status` reads a run's status
+(`paused` and until when, `resuming` while a resume runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a
+paused run.
 
 - **Only before the call ran.** Whether a call reached its tool comes from FrontMCP's call flow (its input
   validation stage, the review hooks, and the call flow entering the tool's `execute()`), never from a tool's error
@@ -270,10 +272,22 @@ runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told
   it is not found. A resume checks again that the caller may call each tool whose result it replays, with the
   arguments that call had, and every live call goes through the policy, the review and the call flow as usual.
-  Corrected `arguments` go to the server's reviewers first (`reviewer`, `provider`), as the one-call script
-  `codecall:invoke` would send them; anything but `allow` is the answer, with `paused`, and the run stays paused. When
-  they want a person's approval, the Approval plugin can grant it, and the run is then resumed with the same
-  `arguments`; without the plugin the answer is `denied`.
+- **Corrected arguments.** They go to the server's reviewers first (`reviewer`, `provider`), as the one-call script
+  `codecall:invoke` would send them. Any answer of the reviewers but `allow`, and a review that fails, leave the run
+  paused, and the answer has `paused`. When they want a person's approval, the Approval plugin can grant it, and the run
+  is then resumed without `arguments`; without the plugin the answer is `denied`. The run keeps the corrected arguments
+  through all of these: a later resume without `arguments` sends them to the reviewers again, and never makes the call
+  as the script had it.
+- **The call they are for.** Corrected arguments are for one call. With `position` it is the call at that position.
+  Without it, arguments the run was sent before are for the call they were first sent for, and new ones for the call
+  the run is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with
+  `paused`, its `reason` names both calls and says how to go on, and the run stays paused. So a `codecall:resume` with
+  `position` is safe to send again: once its call ran, it runs nothing. A later call that needs the same arguments as an
+  earlier one needs its `position`, and so do new arguments of a resume that was refused before the run took them, for
+  example while another request was resuming it. Once two different sets were refused so, any new arguments need it.
+- **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
+  room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
+  stays paused with those it has.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
   holds the script, the results and clock and random values of the calls before the paused one, and the arguments of
@@ -489,12 +503,12 @@ the review's.
 With `review` on, `codecall:execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
 
-| `status`         | Payload                                                             | What the agent does                                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `needs_changes`  | `findings`: `rule`, `message`, `location`, `suggestion`, `toolName` | Fixes the script and sends it again.                                                                                                                                                                                                                          |
-| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                        | Waits for a person to approve, then resumes the run with `codecall:resume` when it has `paused`, or sends the same script again.                                                                                                                              |
-| `denied`         | `reason`, `findings?`, `paused?`                                    | Doesn't retry. With `paused`, resumes the run once the reason is gone, or cancels it.                                                                                                                                                                         |
-| `review_failed`  | `error.message`, `paused?`                                          | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
+| `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `needs_changes`  | `findings` (`rule`, `message`, `location`, `suggestion`, `toolName`), `paused?` | Fixes the script and sends it again. With `paused`, sends corrected arguments and their `position` with `codecall:resume`, or cancels the run first.                                                                                                          |
+| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                                    | Waits for a person to approve, then resumes the run with `codecall:resume` when it has `paused`, or sends the same script again.                                                                                                                              |
+| `denied`         | `reason`, `findings?`, `paused?`                                                | Doesn't retry. With `paused`, does what the reason says: resumes the run once the reason is gone, or with other arguments and their `position`, or cancels it before it sends the calls that did not run in a new script.                                     |
+| `review_failed`  | `error.message`, `paused?`                                                      | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
 
 A refused script runs no statement. A call the rules refuse while the script runs (a computed argument of the wrong
 type, a computed tool name) throws in the script, which may catch it; uncaught, it ends the run with that status. A

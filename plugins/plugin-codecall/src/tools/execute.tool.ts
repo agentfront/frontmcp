@@ -85,6 +85,7 @@ import {
   type CodeCallExecuteResult,
   type ExecuteToolInput,
 } from './execute.schema';
+import { CANCEL_FIRST } from './paused-runs';
 
 /** A paused run that `codecall:resume` runs again: its first start, and what it replays. */
 export interface ResumedRun {
@@ -210,7 +211,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const { result: ended, journal, review, budgets } = attempt;
       const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
-        return { ...ended, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
+        const howToGoOn = `the run was not resumed: codecall:resume it once the review allows it, or ${CANCEL_FIRST}`;
+        const denied = ended.status === 'denied' && { reason: `${ended.reason}; ${howToGoOn}` };
+        return { ...ended, ...denied, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
       }
       const runOf = (answer: CodeCallExecuteResult): CodeCallRunInput => ({
         scriptHash,

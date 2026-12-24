@@ -248,10 +248,16 @@ With `runs.resume` (on by default), a run that stops **before** a call ran is ke
 call-phase decision refused it (review's or a budget's `needs_approval`, or an uncaught `needs_changes` or `denied`),
 or the call flow refused it, uncaught, before its tool ran (its input, or a budget as the tool started). The result
 keeps its status and adds `paused: { call: { position, tool }, expiresAt }`. Fix the cause (a person approves, or send
-corrected arguments), then call `codecall:resume { runId, arguments? }` instead of sending the script again: it runs the
-same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
-script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
-only. The answer is a `codecall:execute` result, which may pause again. `codecall:status` reads a run, and
+corrected arguments), then call `codecall:resume { runId, arguments?, position? }` instead of sending the script again:
+it runs the same script, answers each call that ran from the record (matched by position, tool and arguments), replays
+the script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
+only. The run keeps the arguments sent last until the call ran, whatever the reviewers answer to them. Send `position`
+with them, the `paused.call.position` of the answer: they go to that call only. Without `position`, arguments sent
+before are for the call they were first sent for, and new ones for the paused call. A resume for another call than the
+paused one runs nothing: the answer is `denied` with `paused`, and its reason says how to go on. `position` is needed
+for a later call with the same arguments as an earlier one, and for the arguments of a resume that was refused before
+the run took them. Arguments the record has no room for in `runs.maxRecordBytes` are refused with
+`RUN_CORRECTION_TOO_LARGE`. The answer is a `codecall:execute` result, which may pause again. `codecall:status` reads a run, and
 `codecall:cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
 (its script review failed or refused it) stays paused, and its answer has `paused` again: resume it, or

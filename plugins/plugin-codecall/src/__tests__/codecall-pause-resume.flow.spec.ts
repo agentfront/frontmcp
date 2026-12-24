@@ -204,6 +204,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, elicitation = false) 
 interface Answer {
   status: string;
   runId?: string;
+  reason?: string;
   result?: unknown;
   paused?: { call: { position: number; tool: string }; expiresAt: string };
   error?: { message: string; code?: string };
@@ -515,7 +516,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
 
     expect(refused).toMatchObject({
       status: 'denied',
-      reason: 'Mail goes to our own domain only',
+      reason:
+        'Mail goes to our own domain only; the run was not resumed: send other arguments with codecall:resume, and ' +
+        '"position": 1; otherwise cancel this run with codecall:cancel before you send the calls that did not run in a ' +
+        'new script',
       runId: paused.runId,
       paused: { call: { position: 1, tool: 'mail.send' } },
     });
@@ -574,6 +578,32 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
   });
 
+  it('says how to go on when the reviewer refuses the script of a resumed run, which stays paused', async () => {
+    let refuses = false;
+    const reviewer = () =>
+      refuses ? { decision: 'denied' as const, reason: 'Not now' } : { decision: 'allow' as const };
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { reviewer, policy: 'Any' } });
+    const client = await open(config, `review-refuses-${runtime}`);
+    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    let now = Date.now() + 6 * 60_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    refuses = true;
+    const refused = await call(client, 'codecall:resume', { runId });
+    refuses = false;
+    now += 6 * 60_000;
+
+    expect(refused).toMatchObject({ status: 'denied', runId, paused: { call: { tool: 'orders.refund' } } });
+    expect(refused.reason).toBe(
+      'Not now; the run was not resumed: codecall:resume it once the review allows it, or cancel this run with ' +
+        'codecall:cancel before you send the calls that did not run in a new script',
+    );
+    expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
+      status: 'ok',
+    });
+    expect([called('orders.note'), called('orders.refund')]).toEqual([1, 1]);
+  });
+
   it('says that the run is paused when the review of its corrected arguments fails', async () => {
     const reviewer = ({ code }: { code: string }) => {
       if (code.startsWith('return await callTool("orders.refund"')) throw new Error('the reviewer is down');
@@ -605,9 +635,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
 
     expect(denied).toMatchObject({
       status: 'denied',
-      reason:
+      reason: expect.stringContaining(
         "A person reads each refund; nobody can approve a resume's arguments here: only the Approval plugin can, and " +
-        'the server does not have it',
+          'the server does not have it; the run was not resumed: send other arguments with codecall:resume',
+      ),
       paused: { call: { tool: 'orders.refund' } },
     });
     expect(called('orders.refund')).toBe(0);
