@@ -5494,3 +5494,27 @@ In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: st
 ```
 
 **Automatic fix:** no
+
+## BC2-321: In a browser, a channel handles the event of a request after that request
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x, in a runtime without `node:async_hooks` and without `AsyncContext` (a browser), a channel handles an event that a request raises (an app event a tool emits, the end of a job or of an agent) while that request runs. A call whose tool ends before the `onEvent()` it set off is then answered with an error, and only once `onEvent()` has ended. In 2.0 the channel handles the event after the request, in a turn of its own: the call is answered with what its tool returned, and `onEvent()` and the hooks of the notification still find the caller, the session and the trace of the request. Unchanged: Node.js, Bun, Deno and Cloudflare Workers, where `onEvent()` starts at once. To change: a tool, a job or an agent that runs in a browser must not wait for what the `onEvent()` of an event it raises does, since that starts once the request has ended. Return, and let the channel or a later call tell the client.
+
+**Before:**
+
+```typescript
+// 1.x, in a browser: the tool waits for what the channel does with the event
+this.scope.channelEventBus.emit('order.paid', { orderId });
+await this.get(Receipts).written(orderId); // onEvent() writes it
+```
+
+**After:**
+
+```typescript
+// 2.0: the channel writes the receipt once this call is answered
+this.scope.channelEventBus.emit('order.paid', { orderId });
+return { orderId, receipt: 'pending' };
+```
+
+**Automatic fix:** no

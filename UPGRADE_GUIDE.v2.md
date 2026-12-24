@@ -256,8 +256,8 @@ Find the entries of an area:
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                     |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283                                                                                                                                                                                                                                                                                                                                                                         |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                                                                                                                 |
-| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                                                                                                                                                                                    |
-| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259                                                                                                                                                                                                                                                                                                                                                                                  |
+| Servers in the browser                                         | BC2-076, BC2-185, BC2-321                                                                                                                                                                                                                                                                                                                                                                                           |
+| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-321                                                                                                                                                                                                                                                                                                                                                                         |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                                                                                                                                                                             |
 
 ### Changes
@@ -4102,6 +4102,20 @@ rg -n "contentSecurity|sanitizeHtml|position:\s*(inherit|initial|unset|revert|at
 **Change:** write `static`, `relative` or `absolute`, or move the declaration to a rule in a `<style>` element.
 
 **Verify:** the widget page has the element where it was.
+
+#### BC2-321: In a browser, a channel handles the event of a request after that request
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-321-in-a-browser-a-channel-handles-the-event-of-a-request-after-that-request)
+
+**Applies when:** the server runs in a page and has a channel with an `app-event`, `job-completion` or `agent-completion` source:
+
+```bash
+rg -n "channelEventBus|app-event|job-completion|agent-completion" -g '!node_modules'
+```
+
+**Change:** a tool, job or agent returns without waiting for what the channel's `onEvent()` does with an event it raises.
+
+**Verify:** in the page, a call that raises an event is answered at once, and the channel's notification follows it.
 
 ### Removals
 

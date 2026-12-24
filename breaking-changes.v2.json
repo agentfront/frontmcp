@@ -2397,5 +2397,16 @@
     "old": "// 1.x, with ui.contentSecurity\n// <div style=\"position: inherit; top: 0\"> is kept as it is",
     "new": "// 2.0, with ui.contentSecurity\n// <div style=\"position: inherit; top: 0\"> becomes <div style=\" top: 0\">",
     "migration": "In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: sticky` and a `position` set with `var()` from its `style` attributes. In 2.0 `static`, `relative` and `absolute` are the values that stay: `inherit`, `initial`, `unset`, `revert` and `attr()` are removed too, and so is a `position` with a comment before its colon. `sanitizeHtml()` of `@frontmcp/uipack` does the same. Unchanged: the other declarations of the attribute, `<style>` elements, and widgets without `ui.contentSecurity`. To change: write one of the three values in the attribute, or position the element with a rule in a `<style>` element."
+  },
+  {
+    "id": "BC2-321",
+    "title": "In a browser, a channel handles the event of a request after that request",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x, in a browser: the tool waits for what the channel does with the event\nthis.scope.channelEventBus.emit('order.paid', { orderId });\nawait this.get(Receipts).written(orderId); // onEvent() writes it",
+    "new": "// 2.0: the channel writes the receipt once this call is answered\nthis.scope.channelEventBus.emit('order.paid', { orderId });\nreturn { orderId, receipt: 'pending' };",
+    "migration": "In 1.x, in a runtime without `node:async_hooks` and without `AsyncContext` (a browser), a channel handles an event that a request raises (an app event a tool emits, the end of a job or of an agent) while that request runs. A call whose tool ends before the `onEvent()` it set off is then answered with an error, and only once `onEvent()` has ended. In 2.0 the channel handles the event after the request, in a turn of its own: the call is answered with what its tool returned, and `onEvent()` and the hooks of the notification still find the caller, the session and the trace of the request. Unchanged: Node.js, Bun, Deno and Cloudflare Workers, where `onEvent()` starts at once. To change: a tool, a job or an agent that runs in a browser must not wait for what the `onEvent()` of an event it raises does, since that starts once the request has ended. Return, and let the channel or a later call tell the client."
   }
 ]

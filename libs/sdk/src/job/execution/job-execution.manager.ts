@@ -8,6 +8,7 @@ import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { type WorkflowExecutionResult } from '../../common/interfaces/workflow.interface';
 import { type JobInterruptReason, type JobRunner } from '../../common/metadata/job.metadata';
 import { FrontMcpContext } from '../../context';
+import { contextStorageOf } from '../../context/frontmcp-context-storage';
 import {
   JobCancelledError,
   JobInterruptedError,
@@ -303,9 +304,9 @@ export class JobExecutionManager {
     }
 
     if (opts.background) {
-      const runOpts = withBackgroundContext(opts, this.scope ?? job.providers.getActiveScope());
-      // Spawn background execution, as its own request (it outlives this one; a no-op on Node)
-      void runRequestExclusive(() => this.executeJobBackground(job, input, runId, runOpts))
+      const runOpts = withBackgroundContext(opts, this.scopeOf(job));
+      const request = opts.context && runOpts.context;
+      void this.startBackground(job, request, () => this.executeJobBackground(job, input, runId, runOpts))
         .catch(async (err) => {
           this.logger.error(`Background job execution failed: ${err}`);
           try {
@@ -440,25 +441,39 @@ export class JobExecutionManager {
   ): Promise<InlineJobResult | BackgroundJobResult> {
     const { runId } = record;
     if (runOptions.background) {
-      const runOpts = withBackgroundContext(runOptions, this.scope ?? workflow.providers.getActiveScope());
-      runRequestExclusive(() => this.executeWorkflowBackground(workflow, jobRegistry, runId, runOpts)).catch(
-        async (err) => {
-          this.logger.error(`Background workflow execution failed: ${err}`);
-          try {
-            await this.updateState(runId, {
-              state: 'failed',
-              error: { message: err?.message ?? String(err), name: err?.name ?? 'Error' },
-              completedAt: Date.now(),
-            });
-          } catch (updateErr) {
-            this.logger.error(`Failed to update run state after error: ${updateErr}`);
-          }
-        },
-      );
+      const runOpts = withBackgroundContext(runOptions, this.scopeOf(workflow));
+      const request = runOptions.context && runOpts.context;
+      const run = () => this.executeWorkflowBackground(workflow, jobRegistry, runId, runOpts);
+      this.startBackground(workflow, request, run).catch(async (err) => {
+        this.logger.error(`Background workflow execution failed: ${err}`);
+        try {
+          await this.updateState(runId, {
+            state: 'failed',
+            error: { message: err?.message ?? String(err), name: err?.name ?? 'Error' },
+            completedAt: Date.now(),
+          });
+        } catch (updateErr) {
+          this.logger.error(`Failed to update run state after error: ${updateErr}`);
+        }
+      });
       return { runId, state: 'pending' };
     }
 
     return this.executeWorkflowInline(workflow, jobRegistry, runId, runOptions);
+  }
+
+  /**
+   * Start a background run, which outlives the request that started it, in a turn of its own where requests take turns.
+   * All of it runs in `request`, the run's copy of the caller's, so that a channel handles its end as the caller's too.
+   * A run started without a caller's context, such as one the server starts itself, has none and enters no request.
+   */
+  private startBackground(
+    entry: JobEntry | WorkflowEntry,
+    request: FrontMcpContext | undefined,
+    run: () => Promise<void>,
+  ): Promise<void> {
+    const storage = request && contextStorageOf(this.scopeOf(entry));
+    return runRequestExclusive(() => (storage ? storage.runWithContext(request, run) : run()));
   }
 
   /**
