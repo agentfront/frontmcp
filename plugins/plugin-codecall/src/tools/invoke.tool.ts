@@ -149,12 +149,16 @@ export default class InvokeTool extends ToolContext {
       return notAvailable(toolName);
     };
     if (!decision.allowed) return refuse(decision.reason);
-    const hiding = await hidingFromCaller(this, decision.entry, input.input);
-    if (hiding !== undefined) return refuse(hiding);
 
     // This call is a run of the one-call script it stands for: a person's answers that come with the client's retry
     // are for this call only, once, and a later round of the request gets what the approved call answered
     const call = new CallInRequest(this, requestKeyOf('codecall.invoke', input), this.logger);
+    const hiding = await hidingFromCaller(this, decision.entry, input.input);
+    if (hiding !== undefined) {
+      call.release();
+      const refusal = refuse(hiding);
+      return call.carried?.ended ? alreadyMade(toolName) : refusal;
+    }
     const asksApprovals = this.tryGet(CodeCallApprovalLedgerToken) ?? this.tryGet(CodeCallBudgetStoreToken);
     if (!asksApprovals) call.release();
     const caller = { scope: this.scope, authInfo: this.authInfo, config, access };
