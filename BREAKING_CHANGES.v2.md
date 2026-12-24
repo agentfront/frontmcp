@@ -5548,3 +5548,26 @@ In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.sto
 ```
 
 **Automatic fix:** no
+
+## BC2-323: The surface hash of a list is keyed by the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`_meta['frontmcp/surface']` of `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list` is a hash of the list. A client sends it back with a call, so the server knows which list the call was made from. In 2.0 the server keys it, with a key derived from `MCP_SESSION_SECRET`, and a client reads it from the list it was given. Instances with the same `MCP_SESSION_SECRET` give one list the same hash. A server without that secret uses a key of its own process: a call that sends back the hash another process gave, for a tool that is gone, hidden or off, is answered `STALE_TOOL_LIST`, and one for a listed tool runs. Unchanged: the format (16 hexadecimal characters), and calls that send no hash. To change: nothing for a client that sends back the hash it was given; one that kept a hash from before the update lists the tools again when it is told to. A test that expects a certain hash reads it from the list, or calls `surfaceHash()` of `@frontmcp/sdk` in the server's process. Set `MCP_SESSION_SECRET` on every instance behind a load balancer.
+
+**Before:**
+
+```typescript
+// 1.x: a hash of the list
+const { _meta } = await client.listTools();
+```
+
+**After:**
+
+```typescript
+// 2.0: keyed with MCP_SESSION_SECRET. Send back the hash the server gave
+const { _meta } = await client.listTools();
+await client.callTool({ name, arguments: {}, _meta: { 'frontmcp/surface': _meta['frontmcp/surface'] } });
+```
+
+**Automatic fix:** no

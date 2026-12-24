@@ -2419,5 +2419,16 @@
     "old": "// 1.x: a deployment that names each of its instances, on one job store\n@FrontMcp({\n  info: { name: `billing-${process.env.HOSTNAME}`, version: '1.0.0' },\n  redis: { provider: 'redis', host: 'redis.internal' },\n  jobs: { enabled: true },\n})",
     "new": "// 2.0: a run is known only to the server that started it, so its instances have one name\n@FrontMcp({\n  info: { name: 'billing', version: '1.0.0' },\n  redis: { provider: 'redis', host: 'redis.internal' },\n  jobs: { enabled: true },\n})",
     "migration": "In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. Dynamic job definitions are still shared by every server on the store. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write."
+  },
+  {
+    "id": "BC2-323",
+    "title": "The surface hash of a list is keyed by the server",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: a hash of the list\nconst { _meta } = await client.listTools();",
+    "new": "// 2.0: keyed with MCP_SESSION_SECRET. Send back the hash the server gave\nconst { _meta } = await client.listTools();\nawait client.callTool({ name, arguments: {}, _meta: { 'frontmcp/surface': _meta['frontmcp/surface'] } });",
+    "migration": "`_meta['frontmcp/surface']` of `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list` is a hash of the list. A client sends it back with a call, so the server knows which list the call was made from. In 2.0 the server keys it, with a key derived from `MCP_SESSION_SECRET`, and a client reads it from the list it was given. Instances with the same `MCP_SESSION_SECRET` give one list the same hash. A server without that secret uses a key of its own process: a call that sends back the hash another process gave, for a tool that is gone, hidden or off, is answered `STALE_TOOL_LIST`, and one for a listed tool runs. Unchanged: the format (16 hexadecimal characters), and calls that send no hash. To change: nothing for a client that sends back the hash it was given; one that kept a hash from before the update lists the tools again when it is told to. A test that expects a certain hash reads it from the list, or calls `surfaceHash()` of `@frontmcp/sdk` in the server's process. Set `MCP_SESSION_SECRET` on every instance behind a load balancer."
   }
 ]
