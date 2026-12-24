@@ -3,7 +3,14 @@ import type { LookupAddress } from 'node:dns';
 
 import type { JSONWebKeySet, JWK } from 'jose';
 
-import { isEdgeRuntime, isProduction, isRedirectResponse, readTextWithLimit, rsaVerify } from '@frontmcp/utils';
+import {
+  isEdgeRuntime,
+  isProduction,
+  isRedirectResponse,
+  readTextWithLimit,
+  rsaVerify,
+  startSharedWork,
+} from '@frontmcp/utils';
 
 import { fetchPinnedTo, resolveAndCheckHostname } from '../cimd/cimd.validator';
 import { noopAuthLogger, type AuthLogger } from '../common/auth-logger.interface';
@@ -513,7 +520,7 @@ export class JwksService {
     if (last && (last.failedAt === undefined || Date.now() - last.failedAt < FAILED_KEY_FETCH_TTL_MS)) return last.done;
 
     const fetching: { done: Promise<JSONWebKeySet | undefined>; failedAt?: number } = {
-      done: this.requestProviderJwks(ref).then((jwks) => {
+      done: startSharedWork(() => this.requestProviderJwks(ref)).then((jwks) => {
         if (jwks) {
           this.keyFetches.delete(ref.id);
         } else {

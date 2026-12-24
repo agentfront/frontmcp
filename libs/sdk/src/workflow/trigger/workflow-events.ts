@@ -1,15 +1,17 @@
 import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
 
 import { type ChannelEventBus } from '../../channel/sources/app-event.source';
-import { WorkflowTriggerPrincipal } from '../../common';
+import { WorkflowTriggerPrincipal, type ScopeEntry } from '../../common';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import { ownRequest } from '../../context/request-owner';
 import { InvalidInputError, JobNotAuthorizedError } from '../../errors';
 import { type JobExecutionManager } from '../../job/execution/job-execution.manager';
 import { type JobRegistryInterface } from '../../job/job.registry';
 import { eventWorkflows, workflowEventName } from './workflow-triggers';
 
 export interface WorkflowEventListeners {
+  scope: ScopeEntry;
   bus: ChannelEventBus;
   manager: JobExecutionManager;
   jobs: JobRegistryInterface;
@@ -20,7 +22,8 @@ export interface WorkflowEventListeners {
 
 /**
  * Start a background run of each `trigger: 'event'` workflow whenever the bus emits its event, with the payload as
- * its input, as the role `event:<event>`. A run that can't start is logged, never thrown at the emitter.
+ * its input, as the role `event:<event>`: the workflow's rules and input are checked in a request of that role, not in
+ * the request that emitted the event. A run that can't start is logged, never thrown at the emitter.
  *
  * @returns What stops listening
  */
@@ -38,7 +41,7 @@ async function startEventRun(
   workflow: WorkflowEntry,
   event: string,
   payload: unknown,
-  { manager, jobs, authoritiesContextBuilder, logger }: WorkflowEventListeners,
+  { scope, bus, manager, jobs, authoritiesContextBuilder, logger }: WorkflowEventListeners,
 ): Promise<void> {
   const cannotStart = (reason: string) =>
     logger.warn(`Event "${event}" did not start workflow "${workflow.name}": ${reason}`);
@@ -48,13 +51,19 @@ async function startEventRun(
     return;
   }
   const principal = new WorkflowTriggerPrincipal('event', event);
+  const authInfo = principal.toAuthInfo();
   try {
-    await manager.executeWorkflow(workflow, jobs, {
-      background: true,
-      authInfo: principal.toAuthInfo(),
-      authoritiesContextBuilder: authoritiesContextBuilder(),
-      workflowInput: input as Record<string, unknown>,
-    });
+    const request = ownRequest(scope, { authInfo });
+    await bus.startInOwnTurn(() =>
+      request.run(() =>
+        manager.executeWorkflow(workflow, jobs, {
+          background: true,
+          authInfo,
+          authoritiesContextBuilder: authoritiesContextBuilder(),
+          workflowInput: input as Record<string, unknown>,
+        }),
+      ),
+    );
   } catch (error) {
     if (error instanceof JobNotAuthorizedError) {
       cannotStart(`its create or execute rules don't allow the role "${principal.role}"; add it to their roles`);

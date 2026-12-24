@@ -8,6 +8,8 @@ import * as dns from 'node:dns';
 
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
+import { createRequestStore } from '@frontmcp/utils';
+
 import { JwksService } from '../jwks.service';
 
 jest.mock('node:dns', () => ({ promises: { lookup: jest.fn() } }));
@@ -128,6 +130,20 @@ describe('JwksService — unknown kid', () => {
     jest.advanceTimersByTime(1_000);
     expect(await Promise.all([found(), found()])).toEqual([1, 1]);
     expect(mockFetch).toHaveBeenCalledTimes(requests + 1);
+  });
+
+  it('fetches the keys outside the request that needs them', async () => {
+    const service = new JwksService();
+    const request = createRequestStore<string>();
+    const fetchedIn: Array<string | undefined> = [];
+    mockFetch.mockImplementation(async () => {
+      fetchedIn.push(request.getStore());
+      return Response.json({ keys: publishedKeys });
+    });
+
+    await request.run('request', () => service.getJwksForProvider(PROVIDER));
+
+    expect(fetchedIn).toEqual([undefined]);
   });
 
   it('keeps the fetches of two providers apart', async () => {

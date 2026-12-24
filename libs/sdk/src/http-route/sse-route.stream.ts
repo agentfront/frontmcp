@@ -1,3 +1,5 @@
+import { type RequestEntry } from '@frontmcp/utils';
+
 const encoder = new TextEncoder();
 const HEARTBEAT = encoder.encode(': keep-alive\n\n');
 
@@ -14,6 +16,8 @@ export interface SseRouteStreamOptions {
   onClose?: () => void;
   /** Asked before each view and heartbeat; the stream ends once it answers `false` (the person's session ended). */
   authorized?: () => boolean | Promise<boolean>;
+  /** The reader's request, which every view and heartbeat runs in. @default where a publish or a timer starts it */
+  inRequest?: RequestEntry;
 }
 
 /** One `data:` event: an object as JSON, a string as one data line per line. */
@@ -42,7 +46,7 @@ export class SseRouteStream implements AsyncIterableIterator<Uint8Array> {
 
   constructor(private readonly options: SseRouteStreamOptions) {
     this.unsubscribe = options.subscribe(() => this.schedule());
-    this.heartbeat = setInterval(() => void this.beat(), options.heartbeatMs);
+    this.heartbeat = setInterval(() => this.beat(), options.heartbeatMs);
     this.heartbeat.unref?.();
     void this.produce();
   }
@@ -106,19 +110,36 @@ export class SseRouteStream implements AsyncIterableIterator<Uint8Array> {
     return authorized !== false;
   }
 
-  private async beat(): Promise<void> {
-    if (await this.stillAuthorized()) this.offer(HEARTBEAT, false);
+  /**
+   * Runs `work`, which nobody awaits, in the reader's request, where its failure is reported too. It may wait for its
+   * turn, and the stream end meanwhile.
+   */
+  private start(work: () => Promise<void>): Promise<void> {
+    const { inRequest, onError } = this.options;
+    const whileOpen = async () => {
+      if (!this.closed) await work();
+    };
+    const reported = () => whileOpen().catch(onError);
+    // What fails outside `reported` is the turn or the request itself
+    return inRequest ? inRequest.start(reported).catch(onError) : reported();
+  }
+
+  private beat(): void {
+    void this.start(async () => {
+      if (await this.stillAuthorized()) this.offer(HEARTBEAT, false);
+    });
   }
 
   private async produce(): Promise<void> {
+    // Set before the view has its turn, so publishes that arrive meanwhile are part of it
     this.producing = true;
-    this.dirty = false;
     try {
-      if (!(await this.stillAuthorized())) return;
-      const view = await this.options.produce();
-      if (view !== undefined) this.offer(encoder.encode(formatSseEvent(view)), true);
-    } catch (error) {
-      this.options.onError(error);
+      await this.start(async () => {
+        this.dirty = false;
+        if (!(await this.stillAuthorized())) return;
+        const view = await this.options.produce();
+        if (view !== undefined) this.offer(encoder.encode(formatSseEvent(view)), true);
+      });
     } finally {
       this.producing = false;
       if (this.dirty) this.schedule();

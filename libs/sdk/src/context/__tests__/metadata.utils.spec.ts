@@ -2,7 +2,7 @@
  * Unit tests for metadata extraction utilities
  */
 
-import { extractClientIp, extractMetadata } from '../metadata.utils';
+import { extractClientIp, extractMetadata, startsOwnRequest } from '../metadata.utils';
 
 describe('extractMetadata', () => {
   describe('standard headers', () => {
@@ -285,5 +285,22 @@ describe('extractClientIp', () => {
 
       expect(extractClientIp(headers, { trustProxy: true })).toBe('2001:db8::2');
     });
+  });
+});
+
+describe('startsOwnRequest', () => {
+  it.each([
+    ['a context marked ownRequest', { ownRequest: true }],
+    ['a direct call with its own headers', { metadata: { userAgent: 'app/1.0' } }],
+    ['a direct call with its own platform bindings', { platformEnv: {} }],
+  ])('is true for %s', (_what, ctx) => {
+    expect(startsOwnRequest(ctx)).toBe(true);
+  });
+
+  it.each([
+    ['no context', undefined],
+    ['a context that only names the caller', { authInfo: { sessionId: 'reader-session' } }],
+  ])('is false for %s', (_what, ctx) => {
+    expect(startsOwnRequest(ctx)).toBe(false);
   });
 });

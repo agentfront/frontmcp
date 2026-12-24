@@ -2,12 +2,17 @@
  * TransportService releases Streamable HTTP sessions past their end of life, and keeps at most
  * `transport.sessions.maxSessions` of them.
  */
+import { createRequestStore } from '@frontmcp/utils';
+
 import { SessionLimitReachedError } from '../../errors/transport.errors';
 import { DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_TIMEOUT_MS, TransportService } from '../transport.registry';
 
 const openStreams = new Map<string, boolean>();
 /** Sessions whose creation waits until its promise resolves. */
 const creations = new Map<string, Promise<void>>();
+/** The request the code runs in, and those the sessions were released in. */
+const mockRequest = createRequestStore<string>();
+const mockReleasedIn: Array<string | undefined> = [];
 
 jest.mock('../transport.local', () => ({
   LocalTransporter: jest
@@ -15,7 +20,10 @@ jest.mock('../transport.local', () => ({
     .mockImplementation((_scope, key: { sessionId: string }, _res, onDispose?: () => void) => ({
       type: 'streamable-http',
       ready: async () => creations.get(key.sessionId),
-      destroy: jest.fn().mockImplementation(async () => onDispose?.()),
+      destroy: jest.fn().mockImplementation(async () => {
+        mockReleasedIn.push(mockRequest.getStore());
+        onDispose?.();
+      }),
       markAsInitialized: jest.fn(),
       get hasOpenStreams() {
         return openStreams.get(key.sessionId) ?? false;
@@ -102,6 +110,17 @@ describe('TransportService session limits', () => {
     jest.restoreAllMocks();
 
     expect(await service.releaseStaleSessions(now + 1_500)).toBe(0);
+  });
+
+  it('releases a session outside the request that needs its place', async () => {
+    service = serviceWith({ maxSessions: 1 });
+    await service.createTransporter('streamable-http', 'token', 'unused', response);
+    mockReleasedIn.length = 0;
+
+    await mockRequest.run('request', () => service.createTransporter('streamable-http', 'token', 'next', response));
+
+    expect(service.hasLocalTransporter('streamable-http', 'token', 'next')).toBe(true);
+    expect(mockReleasedIn).toEqual([undefined]);
   });
 
   it('answers SessionLimitReachedError when every session has a stream open', async () => {

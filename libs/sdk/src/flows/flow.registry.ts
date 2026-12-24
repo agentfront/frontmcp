@@ -11,6 +11,7 @@ import {
   type ServerRequest,
 } from '../common';
 import { FrontMcpContextStorage } from '../context';
+import { leaveRequest } from '../context/frontmcp-context-storage';
 import { inProcessRequestContext, startsOwnRequest, type InProcessRequestMetadata } from '../context/metadata.utils';
 import {
   FlowNameConflictError,
@@ -135,23 +136,24 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
       return flow.run(input, deps ?? new Map()) as Promise<FlowOutputOf<Name> | undefined>;
     }
 
-    // Extract session info from MCP handler context (input.ctx.authInfo)
-    // MCP handlers pass { request, ctx } where ctx has authInfo
-    const mcpCtx = (input as any)?.ctx;
-
-    // Direct calls carry their headers as `ctx.metadata` (#709) and their platform bindings as
-    // `ctx.platformEnv` (#706); such a call is its own request, as is any marked `ownRequest`
-    const inProcessMetadata: InProcessRequestMetadata | undefined = mcpCtx?.metadata;
-    const inProcessPlatformEnv: unknown = mcpCtx?.platformEnv;
-    const ownRequest = startsOwnRequest(mcpCtx);
-
-    // Check if we're already in a context (e.g., HTTP middleware flow)
+    // Check if we're already in a request's context (e.g., HTTP middleware flow)
     const existingContext = contextStorage.getStore();
-    if (existingContext && !ownRequest) {
+    const isInRequest = existingContext !== undefined && !existingContext.bindingsOnly;
+    if (isInRequest && !startsOwnRequest((input as { ctx?: unknown } | undefined)?.ctx)) {
       // Already in context, run directly
       return flow.run(input, deps ?? new Map()) as Promise<FlowOutputOf<Name> | undefined>;
     }
 
+    return leaveRequest(() => this.runInOwnContext(flow, input, deps, contextStorage));
+  }
+
+  /** Runs `flow` in a new request context, made from what `input` says of its request. */
+  private runInOwnContext<Name extends FlowName>(
+    flow: FlowInstance<FlowName>,
+    input: FlowInputOf<Name>,
+    deps: Map<Token, Type> | undefined,
+    contextStorage: FrontMcpContextStorage,
+  ): Promise<FlowOutputOf<Name> | undefined> {
     const scope = this.providers.getActiveScope();
 
     // HTTP flows run by adapters without a middleware server (the Web fetch handler)
@@ -165,7 +167,17 @@ export default class FlowRegistry extends RegistryAbstract<FlowInstance<FlowName
       );
     }
 
+    // Extract session info from MCP handler context (input.ctx.authInfo)
+    // MCP handlers pass { request, ctx } where ctx has authInfo
+    const mcpCtx = (input as any)?.ctx;
     const authInfo = mcpCtx?.authInfo;
+
+    // Direct calls carry their headers as `ctx.metadata` (#709) and their platform bindings as `ctx.platformEnv` (#706).
+    // Any other flow takes those of the shared work that runs it, the only context that can still be held here
+    const inProcessMetadata: InProcessRequestMetadata | undefined = mcpCtx?.metadata;
+    const inProcessPlatformEnv: unknown = startsOwnRequest(mcpCtx)
+      ? mcpCtx.platformEnv
+      : contextStorage.getStore()?.platformEnv;
 
     // Get session ID from authInfo (set by ensureAuthInfo in transport adapter)
     // Fall back to anonymous session if not available

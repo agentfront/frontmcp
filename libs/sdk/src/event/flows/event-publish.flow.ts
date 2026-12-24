@@ -1,6 +1,6 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EventOccurrenceSchema, type EventOccurrence } from '@frontmcp/protocol';
-import { sha256Hex } from '@frontmcp/utils';
+import { runEach, sha256Hex } from '@frontmcp/utils';
 
 import { CHANNEL_NOTIFICATION_METHOD } from '../../channel/channel.utils';
 import {
@@ -15,16 +15,13 @@ import {
 import { EVENT_PRIORITIES } from '../../common/metadata/event.metadata';
 import { isInAudience } from '../../common/utils/audience.utils';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
-import { EventNotRegisteredError } from '../../errors';
-import { type RegisteredServer } from '../../notification/notification.service';
+import { ownRequest } from '../../context/request-owner';
+import { EventNotRegisteredError, EventOwnerUnknownError } from '../../errors';
+import { callerAuthInfoOf, type RegisteredServer } from '../../notification/notification.service';
 import { channelSessionReader, eventChannelMessage, type EventChannelMessage } from '../event-channel';
 import { EVENT_DIALECTS } from '../event-dialect';
-import {
-  hasReauthorization,
-  namedSubscriber,
-  reauthorizeSubscriber,
-  reauthorizeWorkloadOwner,
-} from '../event-reauthorization';
+import { ownerRequestOf, type EventOwnerRequest } from '../event-owner';
+import { hasReauthorization, namedSubscriber, reauthorizeOwner, reauthorizeSubscriber } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { type BufferedEvent } from '../poll/event-buffer';
 import {
@@ -47,6 +44,12 @@ export interface EventDeliveryPlan {
 }
 
 export { isInAudience } from '../../common/utils/audience.utils';
+
+/** What one publish does for one subscription: the request of its owner, and the event object made for them. */
+interface OwnerWork extends EventOwnerRequest {
+  /** Made when `match()` or `transform()` first needs it. */
+  context?: EventContext;
+}
 
 const audienceValueSchema = z.union([z.string(), z.array(z.string())]);
 
@@ -124,13 +127,15 @@ const encoder = new TextEncoder();
 })
 export default class EventPublishFlow extends FlowBase<typeof name> {
   logger = this.scopeLogger.child('EventPublishFlow');
+  /** The work for each subscription, by its id; undefined for an owner the stored record does not name exactly. */
+  private readonly ownerWork = new Map<string, OwnerWork | undefined>();
 
   /** The event registry of the scope: the flow is registered with it. */
   private get events(): EventRegistry {
     return this.scope.events as EventRegistry;
   }
 
-  /** Find the event and the context its `match` and `transform` run on. */
+  /** Find the event, and a context for no one that says which methods it has. */
   @Stage('validate')
   async validate() {
     const eventName = this.input.occurrence.name;
@@ -221,8 +226,8 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
 
   /**
    * Check an owner whose last check is old against the event's `authorities`, then its `authorize()`, again, and a WAG
-   * principal's entry on every delivery. A refusal ends the subscription; a check that could not be made neither
-   * delivers nor ends it, and is made again next time.
+   * principal's entry on every delivery, each in a request of that owner. A refusal ends the subscription; a check that
+   * could not be made neither delivers nor ends it, and is made again next time.
    */
   @Stage('reauthorize')
   async reauthorize() {
@@ -236,11 +241,11 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     const now = Date.now();
     const allowed: EventSubscriptionRecord[] = [];
     for (const subscription of this.state.required.subscriptions) {
-      const { subscriber, arguments: subscriptionArguments } = subscription;
       const isDue = checksEvent && now - subscription.lastAuthorizedAt > reauthorizeEveryMs;
-      const check = isDue
-        ? await reauthorizeSubscriber({ scope: this.scope, event, subscriber, arguments: subscriptionArguments })
-        : await reauthorizeWorkloadOwner(this.scope, subscriber);
+      const check = await reauthorizeOwner(
+        { scope: this.scope, record: subscription, event: isDue ? event : undefined },
+        () => this.workFor(subscription),
+      );
       if (check.outcome === 'granted') {
         if (isDue) await subscriptions?.store.update(subscription.id, { lastAuthorizedAt: now });
         allowed.push(subscription);
@@ -258,7 +263,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     this.state.set('subscriptions', allowed);
   }
 
-  /** Ask the event's `match()` which subscriptions receive the event; one that throws is left out alone. */
+  /** Ask the event's `match()`, as each owner, which subscriptions receive the event; one that throws is left out alone. */
   @Stage('match')
   async match() {
     const { context, subscriptions } = this.state.required;
@@ -266,8 +271,11 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     const deliveries: EventDeliveryPlan[] = [];
     for (const subscription of subscriptions) {
       try {
-        const matches = (await context.match?.(occurrence, subscription.arguments, subscription.subscriber)) ?? true;
-        if (matches) deliveries.push({ subscription, occurrence });
+        const { arguments: args, subscriber } = subscription;
+        const matches = context.match
+          ? await this.asOwner(subscription, (own) => own.match?.(occurrence, args, subscriber))
+          : undefined;
+        if (matches ?? true) deliveries.push({ subscription, occurrence });
       } catch (error) {
         this.logger.warn(`match: event "${occurrence.name}" failed for subscription ${subscription.id}`, error);
       }
@@ -275,7 +283,7 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     this.state.set('deliveries', deliveries);
   }
 
-  /** Let the event's `transform()` shape the event for each subscription; one that throws is left out alone. */
+  /** Let the event's `transform()`, as each owner, shape the event for them; one that throws is left out alone. */
   @Stage('transform')
   async transform() {
     const { context, deliveries } = this.state.required;
@@ -284,7 +292,8 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     for (const delivery of deliveries) {
       const { subscription, occurrence } = delivery;
       try {
-        const transformed = await context.transform(occurrence, subscription.arguments, subscription.subscriber);
+        const { arguments: args, subscriber } = subscription;
+        const transformed = await this.asOwner(subscription, (own) => own.transform?.(occurrence, args, subscriber));
         shaped.push({ subscription, occurrence: EventOccurrenceSchema.parse(transformed) });
       } catch (error) {
         this.logger.warn(`transform: event "${occurrence.name}" failed for subscription ${subscription.id}`, error);
@@ -313,27 +322,35 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
     this.state.set('deliveries', fitting);
   }
 
-  /** Hand one delivery per subscription to the outbox, with the `webhook-id` its dialect uses. */
+  /**
+   * Hand one delivery per subscription to the outbox, with the `webhook-id` its dialect uses. One that cannot be queued
+   * fails the publish, after the others were queued.
+   */
   @Stage('enqueue')
   async enqueue() {
     const { outbox } = this.events;
     const { event, deliveries } = this.state.required;
     if (!outbox) return;
     const priority = this.input.priority ?? event.metadata.priority;
-    const queued = deliveries.map(({ subscription, occurrence, body }) => {
+    const failures: unknown[] = [];
+    await runEach(deliveries, async ({ subscription, occurrence, body }) => {
       const usesEventId = EVENT_DIALECTS[subscription.dialect].webhookId === 'eventId';
-      return outbox.enqueue({
-        kind: 'event',
-        subscriptionId: subscription.id,
-        subscriptionCreatedAt: subscription.createdAt,
-        principalKey: subscription.principalKey,
-        eventName: occurrence.name,
-        body: body as string,
-        webhookId: usesEventId ? occurrence.eventId : eventWebhookIdOf(subscription.id, occurrence.eventId),
-        priority,
-      });
+      try {
+        await outbox.enqueue({
+          kind: 'event',
+          subscriptionId: subscription.id,
+          subscriptionCreatedAt: subscription.createdAt,
+          principalKey: subscription.principalKey,
+          eventName: occurrence.name,
+          body: body as string,
+          webhookId: usesEventId ? occurrence.eventId : eventWebhookIdOf(subscription.id, occurrence.eventId),
+          priority,
+        });
+      } catch (error) {
+        failures.push(error);
+      }
     });
-    await Promise.all(queued);
+    if (failures.length > 0) throw failures[0];
     this.events.metrics?.count('matched', this.input.occurrence.name, deliveries.length);
   }
 
@@ -380,8 +397,8 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
 
   /**
    * Send a channel message to one session, when the event's own rules let the caller of its latest request see the
-   * occurrence: the `audience`, then the event's `authorities` and `authorize()`, with no subscription arguments. A
-   * session whose caller's credentials have expired is sent nothing.
+   * occurrence: the `audience`, then the event's `authorities` and `authorize()`, with no subscription arguments, in a
+   * request of that caller. A session whose caller's credentials have expired is sent nothing.
    */
   private async notifyChannelSession(session: RegisteredServer, message: EventChannelMessage): Promise<boolean> {
     const { event, context } = this.state.required;
@@ -391,8 +408,18 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
       if (!reader || !isInAudience(audience, reader.subscriber)) return false;
       if (hasReauthorization(this.scope, event, context.authorize !== undefined)) {
         const { subscriber } = reader;
-        const authInfo = session.caller;
-        const access = await reauthorizeSubscriber({ scope: this.scope, event, subscriber, arguments: {}, authInfo });
+        const { caller, sessionId, platformEnv } = session;
+        const asCaller = { authInfo: { ...callerAuthInfoOf(caller), sessionId }, sessionId, platformEnv };
+        const access = await ownRequest(this.scope, asCaller).run(() =>
+          reauthorizeSubscriber({
+            scope: this.scope,
+            event,
+            subscriber,
+            arguments: {},
+            authInfo: caller,
+            withoutCredentials: true,
+          }),
+        );
         if (access.outcome === 'failed') throw access.error;
         if (access.outcome === 'refused') return false;
         // The session may have a new token by now, one that names fewer apps or that expired
@@ -409,6 +436,21 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
       );
       return false;
     }
+  }
+
+  /** The work of this publish for a subscription: one request of its owner, whatever the event does there. */
+  private workFor(subscription: EventSubscriptionRecord): OwnerWork | undefined {
+    const { id } = subscription;
+    if (!this.ownerWork.has(id)) this.ownerWork.set(id, ownerRequestOf(this.scope, subscription));
+    return this.ownerWork.get(id);
+  }
+
+  /** Run a method of the event for a subscription: on the event object made for its owner, in their request. */
+  private asOwner<R>(subscription: EventSubscriptionRecord, method: (context: EventContext) => R): R {
+    const work = this.workFor(subscription);
+    if (!work) throw new EventOwnerUnknownError(subscription.id);
+    const { event } = this.state.required;
+    return work.request.run(() => method((work.context ??= event.create(work.authInfo))));
   }
 
   /** End a subscription the server no longer serves; a failure is logged so the other subscriptions are still served. */

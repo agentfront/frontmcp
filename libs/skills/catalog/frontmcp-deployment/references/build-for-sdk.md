@@ -101,6 +101,10 @@ const result = await server.callTool('calculate', { a: 2, b: 2, operation: 'add'
 // Without authContext.user the call runs as an anonymous caller (anon:<id>, one per session), as an HTTP
 // request without a token. Name the caller of one call: user claims, token, sessionId, extra, and its OAuth scopes
 await server.callTool('calculate', { a: 1, b: 1, operation: 'add' }, { authContext: { scopes: ['math:use'] } });
+// Made inside a tool, it is still a client's request with the caller it names: the tool's caller, surface, skill session
+// and agent call depth don't apply. It is answered like any client's: output.budget and result handles shorten it,
+// /metrics counts it, and a tool that clients cannot call is not found. For a call by the tool itself, with the whole
+// answer, use this.callTool()
 // Request metadata reaches this.context.metadata: userAgent, clientIp (an IP address) and
 // x-frontmcp-* customHeaders (other keys are dropped); x-frontmcp-trace-id continues a trace
 await server.callTool(
@@ -164,6 +168,8 @@ create({
 ```
 
 A `create()` server builds one scope, the root scope, which holds the synthetic app (`standalone: false`) and applies `auth` as the server's auth. A server-scoped plugin (`@Plugin({ scope: 'server' })`) in `plugins` installs there. Up to 1.9.4 the synthetic app had a scope of its own and an empty root scope started too, so every `create()` server ran two task stores, two task runners and their timers, and a server-scoped plugin failed with `InvalidPluginScopeError`.
+
+A server that `create()`, `createDirect()` or `connect()` builds serves whoever calls it, so it is built outside every request, also when a tool of another server calls them: its providers' constructors, `onReady()` and the timers they start see no caller, and neither does their `onShutdown()`, whoever ends the server. The platform bindings of the call that builds or ends it stay readable in the request context (`platformEnv` of the `FrontMcpContextStorage` store, and `this.workerEnv` in a channel's `onConnect()`), so give every call the same bindings where shared work reads them. In a browser build without `AsyncContext` no caller is seen only until the first `await` of the build or the shutdown, and no bindings are kept (see `build-for-browser`). A server that a tool starts with `bootstrap()` or `runUnixSocket()` listens, and answers its requests, outside that tool's request too. The tool goes on in its own request.
 
 A `create()`, `createDirect()` or `connect()` server is reached in process only, so its scopes set up nothing that serves HTTP: no transport (`scope.transportService` is `undefined`), no `http:*` flows, custom `http.routes`, channel webhook routes or health checks (`scope.healthService` is `undefined`). Of `http`, only `forwardHeaders` applies: a `create()` or `createDirect()` call's `DirectCallOptions.metadata.customHeaders` keeps the headers it names, as an HTTP request does. A `connect()` client's `callTool()` takes no per-call metadata. Without `auth`, the scope's auth is public mode without the OAuth, discovery and session flows (`scope.auth.options.mode` is `'public'`); with `auth`, it is the auth of that mode with its flows, as before. To serve the same config over HTTP, use `FrontMcpInstance.bootstrap()`, `createHandler()` or `createFetchHandler()`.
 
@@ -269,6 +275,10 @@ All `connect*()` functions return a `DirectClient` with these methods:
 | `submitElicitationResult(elicitId, response)` | Answer a fallback question (`_meta.elicitationPending.elicitId`): calls the `sendElicitationResult` tool and returns the waiting tool's result                                                                                                           |
 | `setLogLevel(level)`                          | Set the `notifications/message` level                                                                                                                                                                                                                    |
 | `close()`                                     | Clean up connection; clients of the same config share one server, disposed when the last of them closes. A `server.connect()` client leaves its server to `server.dispose()`                                                                             |
+
+A call that a tool makes through a client is answered like any other call of a client: `output.budget`, result handles and the `clients` profile of its `clientInfo.name` shape the answer, so it can be shortened or come without `structuredContent`. `this.callTool()` gets the whole answer.
+
+A callback that a tool gives its client (`onProgress`, `onElicitation()`, `onNotification()`, `onResourceUpdated()`) runs in that tool's request, so `this.callTool()` in it calls for the tool's own caller. In a browser build without `AsyncContext` a tool cannot wait for its client at all (see `build-for-browser`).
 
 ## SDK vs Node Target
 

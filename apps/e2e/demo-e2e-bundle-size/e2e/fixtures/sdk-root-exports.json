@@ -168,6 +168,7 @@
   "EventNameConflictError": "class",
   "EventNotFoundError": "class",
   "EventNotRegisteredError": "class",
+  "EventOwnerUnknownError": "class",
   "EventPollHook": "object",
   "EventProtocolError": "class",
   "EventPublishEndpointError": "class",

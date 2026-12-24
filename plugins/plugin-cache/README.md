@@ -147,6 +147,12 @@ once after the upgrade. `partition: 'caller'` keeps the 1.x key, the caller alon
   verified, such as an MCP 2026-07-28 client without authentication, runs the tool on every call, and the plugin
   neither reads nor stores an entry for it. An anonymous id (`anon:…`) counts as no identity. There's no error or
   warning.
+- **A call that names another caller than its request skips the cache.** `this.callTool()` never makes one; code that
+  runs the `tools:call-tool` flow with an auth info of its choice can. The cached tool finds the request's caller in
+  `this.auth`, so its answer is not one for the caller the call names. An entry that every caller shares is still used,
+  and `cache: { invalidates: [{ caller: 'current' }] }` drops the entries of the request's caller.
+- **With `partition: 'token'`, so does a call that names another token than its request**, also one of the same caller,
+  such as `this.callTool()` of an event object from a listener that a later request of its caller sets off.
 - **For tools whose answer is the same for everyone** (exchange rates, a public catalog), set
   `keyByIdentity: false`. Every caller then shares one entry per tool and arguments, so never use it for tools whose
   answer depends on the caller's account, tenant or permissions.

@@ -7,6 +7,8 @@
 
 import 'reflect-metadata';
 
+import { startSharedWork } from '@frontmcp/utils';
+
 import { getDecoratorConfig, type FrontMcpConfigInput } from '../common';
 import type { FrontMcpInstance } from '../front-mcp/front-mcp';
 import type { Scope } from '../scope/scope.instance';
@@ -100,7 +102,7 @@ export function joinInstance(
     if (remaining > 0) return;
     if (instanceCache.get(cacheKey) === instancePromise) instanceCache.delete(cacheKey);
     const instance = await instancePromise;
-    await instance.disposeScopes();
+    await startSharedWork(() => instance.disposeScopes());
   };
   return { instancePromise, release };
 }

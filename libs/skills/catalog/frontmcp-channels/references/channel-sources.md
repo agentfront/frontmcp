@@ -9,7 +9,7 @@ Every channel has a source that determines how events flow into it. FrontMCP sup
 
 Whatever the source, `onEvent()` may return any `meta` keys. A character of a key that is not a letter, a digit or an underscore is sent as `_` (`chat-id` as `chat_id`), because Claude Code drops such a key (see `channel-claude-code`).
 
-`onEvent()` runs in a request context of its own, so `this.context`, `this.auth`, `this.fetch()` (with trace headers) and `this.callTool()` work there. An event raised inside a request, such as an app event a tool emits, keeps that request's session, auth and trace. Any other event (a webhook, a service connector, a file watcher) gets a new anonymous context, which every tool it calls shares. Up to 1.15.1 `this.context` threw in `onEvent()`, `this.auth` was always anonymous, and each `this.callTool()` from an event outside a request ran in an anonymous session of its own.
+`onEvent()` runs in a request context of its own, so `this.context`, `this.auth`, `this.fetch()` (with trace headers) and `this.callTool()` work there. An event raised inside a request, such as an app event a tool emits, keeps that request's session, auth and trace. Any other event (a webhook, a service connector, a file watcher) gets a new anonymous context, which every tool it calls shares. That holds for each message a service connector hands to `pushIncoming()`, with a trace of its own, whichever request opened the connection or made the call (see [Service Connector Source](#service-connector-source)). What `onEvent()` leaves for later (a timer, a listener) keeps the context of its event, whichever request sets it off. A service connector or file watcher has one object for all its events, so a listener of it runs in the request that sets it off: await in `onEvent()` what needs `this.callTool()`. Up to 1.15.1 `this.context` threw in `onEvent()`, `this.auth` was always anonymous, and each `this.callTool()` from an event outside a request ran in an anonymous session of its own.
 
 ## Webhook Source
 
@@ -200,6 +200,10 @@ class WhatsAppChannel extends ChannelContext {
 }
 ```
 
+Hand every message to `pushIncoming()`. It is then handled in a new request that names nobody, also when a tool or `onReply()` opened the connection again after it was lost: `this.auth` is anonymous in `onEvent()` and in the tools it calls, and hooks of the notification see no caller either. Only `this.workerEnv` stays that of the request that opened the connection. Do not call `this.callTool()` in the connection's own callback (`client.on('message', ...)`): that callback runs in the request that opened the connection, so the tool would run for that caller. Who wrote a message is only in its payload: check the sender in `onEvent()`, and pass what a tool needs to know of it as arguments.
+
+In a browser build without `AsyncContext` a message takes a turn like a request: one that arrives while a request runs is handled after it. `this.workerEnv` is not set for a message there.
+
 ## File Watcher Source
 
 Watches files and directories. For a channel that defines no `onConnect()`, the framework watches the declared `paths` while the channel is connected, and hands each file event to `onEvent()`. The channel needs no watcher of its own.
@@ -239,6 +243,7 @@ class LogWatcherChannel extends ChannelContext {
 - **Paths.** A directory is watched for its direct files, not for its subdirectories. A file is watched through its parent directory, so it stays watched when an editor replaces it. A path that does not exist yet is watched from the moment it appears. The files that are there when the watch starts are not reported.
 - **No globs.** A path is watched as written. For `./logs/*.log` the server logs a warning at startup and watches a file of that name: declare `./logs`, or each file.
 - **Debounce.** A change is reported once its directory saw no change for 100 ms. Several writes to one file in that time are one `change`.
+- **Request.** Each event is handled in a new request that names nobody, with a trace of its own. When the server is built inside a call that has platform bindings (a tool that calls `createDirect()`, for example), `this.workerEnv` in `onEvent()` is that call's.
 - **Lifetime.** The watch starts when the channel is connected, at startup. It ends when the channel disconnects, at shutdown and at `dispose()`, before `onDisconnect()` runs.
 - **Where it does not run.** In a serverless, edge or browser runtime nothing is watched: the server logs a warning and still connects the channel. CLI mode and a build that boots the server to read it register no channel, so they watch nothing.
 - **Failure.** A watch that fails is logged (`Channel "log-watcher" stopped watching its paths`). The server and its other channels keep running.

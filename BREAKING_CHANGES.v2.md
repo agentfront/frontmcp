@@ -3665,6 +3665,28 @@ parseCookies('my%2dcart=1; theme=dark; theme=light'); // { 'my%2dcart': '1', the
 
 **Automatic fix:** no
 
+## BC2-235: The rules of a workflow that an event starts run in a request of the event's role
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the `permissions` (a `custom` function too) and the `inputSchema` of a workflow with `trigger: 'event'` are checked in the request that emitted the event, so code of theirs that reads the request context (`FrontMcpContextStorage`) finds the caller who emitted. In 2.0 they are checked in a request of the role `event:<event>`, in the emitter's trace, whoever emitted the event. Unchanged: the role `event:<event>` that `roles` and the argument of `custom` name (`authInfo.extra.workflowTrigger`), and whom the run and its jobs run as. To change: put what the workflow needs of the emitter into the event's payload, which is the run's input. Verify: the workflow still starts for its event.
+
+**Before:**
+
+```typescript
+// 1.x: the request context of the rule is that of the tool that emitted order.paid
+custom: () => new FrontMcpContextStorage().getStore()?.authInfo.user?.sub === 'billing',
+```
+
+**After:**
+
+```typescript
+// 2.0: it is one of event:order.paid, so the emitter says in the payload who they are
+this.scope.channelEventBus?.emit('order.paid', { orderId, paidBy: this.auth.user.sub });
+```
+
+**Automatic fix:** no
+
 ## BC2-236: An OpenAPI body is sent in the media type of its operation
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** high

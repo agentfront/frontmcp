@@ -110,7 +110,8 @@ export interface ResolvedCredential<T extends Credential = Credential> {
 /**
  * Context passed to credential factories and refresh functions. A `global` provider's credential is the server's, shared
  * by every caller, so its factory and refresh get only `vault`, `metadata` and, on refresh, `existingCredential`: the
- * caller's fields (`sessionId`, `userSub`, `userKey`, `userEmail`, `userName`, `appId`, `toolId`) are absent.
+ * caller's fields (`sessionId`, `userSub`, `userKey`, `userEmail`, `userName`, `appId`, `toolId`) are absent, and both
+ * run outside every request.
  */
 export interface CredentialFactoryContext {
   /** Current session ID; absent for a `global` provider */
@@ -471,7 +472,10 @@ export interface CredentialSourceRequest {
  * caller's `set()`, `rotate()`, `revoke()` and `revokeAll()`, and the vault's `deleteUser()`, before the vault does.
  */
 export interface CredentialSource {
-  /** The caller's credential for the provider, or null when the source has none. */
+  /**
+   * The caller's credential for the provider, or null when the source has none. For a `global` provider, whose credential
+   * every caller shares, it runs outside every request, and the request it gets still names the caller who needs it now.
+   */
   get(request: CredentialSourceRequest): Promise<Credential | null>;
   /** Keep a credential the caller set or rotated. */
   set?(request: CredentialSourceRequest, credential: Credential): Promise<void>;

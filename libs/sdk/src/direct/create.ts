@@ -118,6 +118,9 @@ export function buildConfig(config: CreateConfig): FrontMcpConfigInput {
  * Returns a `DirectMcpServer` that provides `listTools`, `callTool`,
  * `listResources`, `readResource`, `listPrompts`, `getPrompt`, and `dispose`.
  *
+ * The server serves whoever calls it, so it is built outside any request: created in a tool, its providers and the work
+ * they start see no caller, as they do in a server created at startup.
+ *
  * @param config - Flat configuration combining server and app fields
  * @returns A ready-to-use `DirectMcpServer`
  *

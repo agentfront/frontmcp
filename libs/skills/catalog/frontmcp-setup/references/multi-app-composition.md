@@ -188,7 +188,7 @@ The gateway reads at most 16 MiB of one answer of a remote, or of one event of a
 
 Remote tools keep their `title` and `outputSchema` in `tools/list`, and remote resources, resource templates and prompts their `title`.
 
-Each remote tool, resource, resource template and prompt is listed once; when `cacheTTL` expires the gateway re-reads the remote's lists and replaces what it proxied before (dropped entries disappear, nothing is duplicated).
+Each remote tool, resource, resource template and prompt is listed once; when `cacheTTL` expires the gateway re-reads the remote's lists and replaces what it proxied before (dropped entries disappear, nothing is duplicated). Every caller shares these lists and the gateway's connection, so the gateway reads them, refreshes them, and opens a lost connection again, outside the request that made it do so. A call is sent in its caller's request, with what `remoteAuth` says.
 
 `RemoteAuthConfig` modes:
 
@@ -249,7 +249,11 @@ How it behaves:
   and initializes the app before the request's flow collects its hooks, so even the first request runs the app's own
   entry with its plugins' hooks, its aliases, `enabled`, the output schema and the answer budget. Concurrent first
   calls import it once. The checks startup runs on every app run then too (metadata only a plugin enforces, the hook
-  order, the guard a tool's `rateLimit` / `concurrency` needs), and its providers get `onReady()`.
+  order, the guard a tool's `rateLimit` / `concurrency` needs), and its providers get `onReady()`. The import, the
+  providers' constructors and hooks, and what they start (a timer, a queue consumer) run outside every request, as at
+  startup: they see no caller. The platform bindings of the call that loads the app (a Worker's `env`) stay readable in
+  the request context (`platformEnv` of the `FrontMcpContextStorage` store); an app loaded at startup finds none there.
+  The call that loaded the app goes on in its own request.
 - **A stale manifest** (the app's entries differ from what it lists): the loaded entries replace the manifest's, the
   server logs `App "billing" does not match frontmcp.manifest.json (tools): its entries are listed from its code from
 now on.` with the remedy to run `frontmcp build` again, and clients get `list_changed` for each list that changed. When they match, loading sends no `list_changed`.

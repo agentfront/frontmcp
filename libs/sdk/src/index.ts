@@ -456,6 +456,7 @@ export type {
   EventCapabilitiesResult,
   EventDialect,
   EventSubscriberIdentity,
+  EventOwnerIdentity,
   EventSubscriptionEnding,
   EventSubscriptionRecord,
   EventSubscriptionStatus,
@@ -1119,7 +1120,7 @@ export { tenantOf } from '@frontmcp/auth';
 export { keptIssuerOf, principalScopeIdentity } from './auth/session-scope-identity';
 export { isPrincipalIdentity, principalIssuerOf, qualifiedSubject } from '@frontmcp/auth';
 
-// Whether two auth infos name two different signed-in callers, for plugins that keep state per caller
+// Whether two auth infos name two different callers, for plugins that keep state per caller
 export { isOtherCaller } from './context/request-owner';
 
 // The changes to callers' kept authProviders credentials, which a plugin can listen to

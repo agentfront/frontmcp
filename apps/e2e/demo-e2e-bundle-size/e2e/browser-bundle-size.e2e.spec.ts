@@ -249,8 +249,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +679 and +669: the limits a task in a worker process takes its place in
   // Then +826 and +829: limits per caller, checked address lists and the bound of an answer of a remote app
   // Then +3,806 and +3,829: one answer for what a caller is not listed, and answers kept with their questions
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_535_838 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_543_052 },
+  // Then +4,008 and +4,028: each caller's work in a request of its own (live views, event streams, webhook checks and
+  // deliveries, nested requests, late calls), and shared work outside every request, with 1,024 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_539_846 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_547_080 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

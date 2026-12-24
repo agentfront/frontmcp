@@ -6,6 +6,7 @@ import {
   FrontMcpContextStorage,
   FrontMcpLogger,
   getGlobalStoreConfig,
+  isOtherCaller,
   isUpstashProvider,
   Plugin,
   ProviderScope,
@@ -605,7 +606,10 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const cache = toolContext?.metadata.cache;
     if (!tool || !toolContext || typeof cache !== 'object' || cache.invalidates === undefined) return;
     const source = {
-      callerIdentity: callerIdentityOf(callerSourceOf(toolContext)),
+      // As `this.cache.invalidate()` in the tool does, when the call names another caller than its request
+      callerIdentity: callerIdentityOf(
+        namesOtherCaller(toolContext) ? requestOf(toolContext) : callerSourceOf(toolContext),
+      ),
       callingApp: appOfTool(tool.fullName, tool.name),
       validatedInputs: validatedInputsOf(this.get(ScopeEntry)),
     };
@@ -720,8 +724,9 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   }
 
   /**
-   * The storage key of a tool call, or undefined when the caller has no identity to key by: such a call is neither
-   * served from the cache nor stored in it.
+   * The storage key of a tool call, or undefined when the caller has no identity to key by, or is not the one of the
+   * request (with `partition: 'token'`, not with the request's token): such a call is neither served from the cache nor
+   * stored in it.
    *
    * Read and write both go through here. They used to build the key at two separate call
    * sites, and a key that differs between them silently disables the cache rather than
@@ -739,9 +744,12 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const caller = callerSourceOf(toolContext);
     const partition = (typeof cache === 'object' ? cache.partition : undefined) ?? this.options.partition ?? 'grants';
     const shared = this.options.keyByIdentity === false && partition !== 'token';
+    if (!shared && namesOtherCaller(toolContext)) return undefined;
     const callerIdentity = shared ? undefined : callerIdentityOf(caller);
     const identity = partition === 'token' ? tokenIdentityOf(caller) : shared ? 'shared' : callerIdentity;
     if (identity === undefined) return undefined;
+    // One caller can have several tokens: the tool finds that of its request, whichever the call names
+    if (partition === 'token' && (tokenIdentityOf(requestOf(toolContext)) ?? identity) !== identity) return undefined;
     const grantedTo = (toolContext as Partial<ToolContext>).auth;
     const grants = !shared && partition === 'grants' && grantedTo ? keyByGrants(toolContext as ToolContext) : undefined;
     const keyBy = await this.keyByValues(tool.name, toolContext, cache);
@@ -926,12 +934,18 @@ function assertInvalidationFor(cache: CachePluginToolOptions | true | undefined,
 
 /** The auth info and verified session of a tool call, from its own auth info or its request context. */
 function callerSourceOf(toolContext: unknown): CallerSource {
-  const ctx = toolContext as {
-    authInfo?: CallerSource['authInfo'];
-    tryGetContext?: () => CallerSource | undefined;
-  };
-  const requestContext = ctx.tryGetContext?.();
-  return { authInfo: ctx.authInfo ?? requestContext?.authInfo, verifiedSessionId: requestContext?.verifiedSessionId };
+  const { authInfo, verifiedSessionId } = requestOf(toolContext);
+  return { authInfo: (toolContext as CallerSource).authInfo ?? authInfo, verifiedSessionId };
+}
+
+/** The caller of the request a tool call runs in, which is the one `this.auth` names in the tool. */
+function requestOf(toolContext: unknown): CallerSource {
+  return (toolContext as { tryGetContext?: () => CallerSource | undefined }).tryGetContext?.() ?? {};
+}
+
+/** Whether a tool call names another caller than the request it runs in. */
+function namesOtherCaller(toolContext: unknown): boolean {
+  return isOtherCaller((toolContext as CallerSource).authInfo, requestOf(toolContext).authInfo);
 }
 
 /** A metadata list given as is, or as a function of the call's input. */

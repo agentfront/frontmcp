@@ -1,4 +1,4 @@
-import { isProduction } from '@frontmcp/utils';
+import { createRequestStore, isProduction } from '@frontmcp/utils';
 
 import { HealthService, type HealthScopeView } from '../health.service';
 import type { HealthProbe } from '../health.types';
@@ -357,6 +357,23 @@ describe('HealthService', () => {
       expect(check).toHaveBeenCalledTimes(2);
       finish();
       await next;
+    });
+
+    it('should run the probes outside the request that asks, with what every request shares', async () => {
+      const request = createRequestStore<{ caller?: string; bindings: string }>({
+        sharedPart: ({ bindings }) => ({ bindings }),
+      });
+      const service = new HealthService(defaultConfig, defaultServerInfo);
+      const ranIn: unknown[] = [];
+      const check = async () => {
+        ranIn.push(request.getStore());
+        return { status: 'healthy' as const };
+      };
+      service.registerProbe({ name: 'p', check });
+
+      await request.run({ caller: 'ada', bindings: 'env' }, () => service.getReadyz());
+
+      expect(ranIn).toEqual([{ bindings: 'env' }]);
     });
 
     it('should return ready with no probes registered', async () => {

@@ -3,7 +3,7 @@
  * @description Core health and readiness orchestrator.
  */
 
-import { getRuntimeContext, isProduction, runOutsideRequest, sha256Hex } from '@frontmcp/utils';
+import { getRuntimeContext, isProduction, sha256Hex, startSharedWork } from '@frontmcp/utils';
 
 import type { HealthOptionsInterface, HealthProbeDefinition, ServerInfoOptions } from '../common';
 import { createRemoteAppProbe, createTransportSessionProbe, type HealthResultProvider } from './health.probes';
@@ -165,7 +165,7 @@ export class HealthService {
    * share the answer.
    */
   getReadyz(): Promise<ReadyzResponse> {
-    this.runningCheck ??= runOutsideRequest(() => this.checkReadiness()).finally(() => {
+    this.runningCheck ??= startSharedWork(() => this.checkReadiness()).finally(() => {
       this.runningCheck = undefined;
     });
     return this.runningCheck;

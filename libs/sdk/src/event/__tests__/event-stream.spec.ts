@@ -1,3 +1,5 @@
+import { captureRequest, createRequestStore, type RequestEntry } from '@frontmcp/utils';
+
 import { type EventContext, type EventEntry, type EventSubscriptionRef } from '../../common';
 import { EventBuffer } from '../poll/event-buffer';
 import {
@@ -885,6 +887,95 @@ describe('EventStream', () => {
       await settle(120_000);
 
       expect(check).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('with the request of its reader', () => {
+    /** Which request code runs in; `undefined` outside every request. */
+    const request = createRequestStore<string>();
+    const readersRequest = () => request.run('reader', () => captureRequest());
+
+    it('delivers an event with methods for its reader in that request, and one without them in none', async () => {
+      const askedIn: Array<string | undefined> = [];
+      const checkOwner = jest.fn(async () => {
+        askedIn.push(request.getStore());
+        return granted as never;
+      });
+      const inRequest = readersRequest();
+      const match = jest.fn(() => Boolean(askedIn.push(`match for ${request.getStore()}`)));
+      const filtered = openable({ match }, { checkOwner, inRequest });
+      const plain = openable({}, { checkOwner, inRequest });
+
+      for (const { stream, buffer, received } of [filtered, plain]) {
+        await stream.open();
+        await settle();
+        askedIn.length = 0;
+        await request.run('publish', () => stream.offer(buffer.append(occurrence('evt_1'))));
+        await settle();
+
+        expect(methodsOf(received)).toEqual(['active', 'event']);
+        // Asked last: whether the event that waits may still be sent, by whoever reads the stream
+        expect(askedIn.slice(0, -1)).toEqual(stream === filtered.stream ? ['reader', 'match for reader'] : [undefined]);
+        stream.close();
+      }
+    });
+
+    it('checks access again at a heartbeat, and calls check() again, in that request', async () => {
+      const reauthorizedIn: Array<string | undefined> = [];
+      const checkedIn: Array<string | undefined> = [];
+      const { stream, reauthorize } = openable(
+        {
+          check: async () => {
+            checkedIn.push(request.getStore());
+            return { events: [], cursor: '1' };
+          },
+        },
+        { inRequest: readersRequest(), reauthorizeEveryMs: 1 },
+      );
+      reauthorize.mockImplementation(async () => {
+        reauthorizedIn.push(request.getStore());
+        return granted;
+      });
+      await request.run('opener', () => stream.open());
+
+      await settle(30_000);
+
+      expect(reauthorizedIn).toEqual(['reader']);
+      expect(checkedIn).toEqual(['opener', 'reader']);
+      stream.close();
+    });
+
+    it('calls check() no more once it ended while the call waited for its turn', async () => {
+      const waiting: Array<() => unknown> = [];
+      const inRequest: RequestEntry = {
+        run: (fn) => fn(),
+        start: (fn) => {
+          waiting.push(fn);
+          return new Promise(() => undefined);
+        },
+      };
+      const check = jest.fn().mockResolvedValue({ events: [], cursor: '1' });
+      const { stream } = openable({ check }, { inRequest, heartbeatMs: 120_000 });
+      await stream.open();
+      await settle(30_000);
+      expect(waiting).toHaveLength(1);
+
+      stream.close();
+      await waiting[0]();
+
+      expect(check).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs work that fails in it', async () => {
+      const failure = new Error('no turn');
+      const inRequest: RequestEntry = { run: (fn) => fn(), start: () => Promise.reject(failure) };
+      const { stream, warn } = openable({}, { inRequest });
+      await stream.open();
+
+      await settle(HEARTBEAT_MS);
+
+      expect(warn).toHaveBeenCalledWith('Work of stream sub_stream failed', failure);
+      stream.close();
     });
   });
 

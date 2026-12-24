@@ -16,6 +16,7 @@ import {
   type SkillContent,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
+import { createRequestStore } from '@frontmcp/utils';
 
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';
 import { BundleSyncService } from '../sync/bundle-sync.service';
@@ -265,6 +266,82 @@ describe('BundleSyncService', () => {
 
       await sync.ensureReady();
       expect(reg.registered).toHaveLength(1);
+    });
+
+    it('starts the source, and applies what it gives then and later, outside the request that needs it first', async () => {
+      const request = createRequestStore<string>();
+      const ranIn: Array<[string, string | undefined]> = [];
+      const note = (step: string) => void ranIn.push([step, request.getStore()]);
+      const reg = new FakeRegistry();
+      const register = reg.registerSkillContent.bind(reg);
+      jest.spyOn(reg, 'registerSkillContent').mockImplementation((content, opts) => {
+        note('register');
+        return register(content, opts);
+      });
+      const { source } = makeSource(buildBundle());
+      const start = source.start;
+      const polled = new Promise<void>((resolve) => {
+        source.start = async () => {
+          note('start');
+          await start();
+          setTimeout(() => resolve(note('poll')), 1);
+        };
+      });
+      reg.failNext = true;
+      const sync = makeSync(reg);
+      sync.attachSource(source);
+
+      // The first apply fails, so the next caller has it applied again
+      await request.run('ada', () => sync.ensureReady());
+      await request.run('bob', () => sync.ensureReady());
+      await polled;
+
+      expect(sync.loadState().status).toBe('loaded');
+      expect(ranIn).toHaveLength(4);
+      expect(new Map(ranIn)).toEqual(
+        new Map([
+          ['start', undefined],
+          ['register', undefined],
+          ['poll', undefined],
+        ]),
+      );
+      expect(ranIn.every(([, name]) => name === undefined)).toBe(true);
+    });
+
+    it('refreshes the source, and applies its bundle and a pushed one, outside the request that asks for it', async () => {
+      const request = createRequestStore<string>();
+      const ranIn: Array<[string, string | undefined]> = [];
+      const reg = new FakeRegistry();
+      const register = reg.registerSkillContent.bind(reg);
+      jest.spyOn(reg, 'registerSkillContent').mockImplementation((content, opts) => {
+        ranIn.push([`register ${content.bundleVersion}`, request.getStore()]);
+        return register(content, opts);
+      });
+      const { source } = makeSource(buildBundle({ version: '1' }));
+      const later = makeSource(buildBundle({ version: '2' })).source;
+      const sync = makeSync(reg);
+      sync.attachSource({
+        ...source,
+        onChange: (listener) => {
+          later.onChange(listener);
+          return source.onChange(listener);
+        },
+        refresh: () => {
+          ranIn.push(['refresh', request.getStore()]);
+          return later.start();
+        },
+      });
+      await sync.ensureReady();
+      ranIn.length = 0;
+
+      await request.run('scheduler', () => sync.refresh());
+      await request.run('pusher', () => sync.applyPushed(buildBundle({ version: '3' })));
+
+      expect(ranIn).toEqual([
+        ['refresh', undefined],
+        ['register 2', undefined],
+        ['register 3', undefined],
+      ]);
     });
 
     it('is a no-op when no source is attached', async () => {

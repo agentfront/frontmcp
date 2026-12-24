@@ -9,7 +9,7 @@ import {
   wagTokenEndpointProblem,
 } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
-import { isProduction } from '@frontmcp/utils';
+import { isProduction, startSharedWork } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../common';
 import type { RemoteDpopKey, RemoteWagAuthConfig } from '../common/metadata/app.metadata';
@@ -354,7 +354,7 @@ export class RemoteWagTokenSource implements RemoteTokenSource {
   }
 
   private findServer(): Promise<WagServer> {
-    this.server ??= this.discoverServer().catch((error: unknown) => {
+    this.server ??= startSharedWork(() => this.discoverServer()).catch((error: unknown) => {
       this.server = undefined;
       throw error;
     });
