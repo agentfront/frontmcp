@@ -212,6 +212,20 @@ describe('MrtrExchange call scopes', () => {
     expect(answerOf()).toEqual(first);
   });
 
+  it('counts from the start again in the scopes inside those calls', () => {
+    const inputResponses = { 'run/1/page:7/elicitation-1': { action: 'accept', content: { ok: true } } };
+    const ex = exchange({ inputResponses });
+    const answerOf = () =>
+      runInInputScope(ex.callScope(scriptCall('Oslo', 1)), () =>
+        runInInputScope('page:7', () => ex.resolveElicitation(QUESTION)),
+      );
+    const first = answerOf();
+
+    ex.restartCalls('run/');
+
+    expect(answerOf()).toEqual(first);
+  });
+
   it('carries no name or argument of a call to the client', () => {
     const [body = ''] = askedBy('Oslo').requestState().split('.');
 

@@ -571,16 +571,13 @@ export class MrtrExchange {
 
   /**
    * The calls named `<prefix><place>` in the calling code's scope are made again in this request: each finds the scope it
-   * had, and what its tool asks is counted from the start there, so it reads the answers it has.
+   * had, and what is asked there, and in scopes inside it, is counted from the start, so it reads the answers it has.
    */
   restartCalls(prefix: string): void {
     const all = inCallingScope(prefix);
     for (const name of [...this.calls.keys()]) if (name.startsWith(all)) this.calls.delete(name);
-    for (const scope of [...this.named.keys()]) {
-      if (!scope.startsWith(all)) continue;
-      this.named.delete(scope);
-      this.counters.delete(scope);
-    }
+    for (const scope of [...this.named.keys()]) if (scope.startsWith(all)) this.named.delete(scope);
+    for (const scope of [...this.counters.keys()]) if (scope.startsWith(all)) this.counters.delete(scope);
   }
 
   /** The first free place of the calls named `all` where an earlier run's call of the same digest asked. */
