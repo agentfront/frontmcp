@@ -201,6 +201,8 @@ describe('SessionCredentialVault', () => {
   });
 
   describe('add (a credential connected mid-session)', () => {
+    afterEach(() => jest.restoreAllMocks());
+
     it('keeps the credentials the vault has, and makes a vault for a subject that has none', async () => {
       await vault.add('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
       await vault.add('user-alpha', [{ key: 'crm', secret: 'sk-2', metadata: { region: 'eu' } }]);
@@ -254,6 +256,39 @@ describe('SessionCredentialVault', () => {
       expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-newer' });
       await vault.add('user-alpha', [{ key: 'login', secret: 'sk-connected' }]);
       expect(await vault.get('user-alpha', 'login')).toEqual({ secret: 'sk-connected' });
+    });
+
+    it('keeps the credential added last when an earlier one reaches the new vault of a sign-in after it', async () => {
+      const store = vault.store.bind(vault);
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+      jest.spyOn(vault, 'store').mockImplementationOnce(async (...args) => {
+        await vault.startSession('user-alpha', [{ key: 'login', secret: 'sk-sign-in' }]);
+        clock.mockReturnValue(now + 1000);
+        await vault.add('user-alpha', [{ key: 'crm', secret: 'sk-newer' }]);
+        return store(...args);
+      });
+
+      await vault.add('user-alpha', [
+        { key: 'crm', secret: 'sk-older' },
+        { key: 'acme', secret: 'sk-2' },
+      ]);
+
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-newer' });
+      expect(await vault.get('user-alpha', 'acme')).toEqual({ secret: 'sk-2' });
+    });
+
+    it('takes a credential stored without the time it was added as the older one', async () => {
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementationOnce(async (...args) => {
+        const vaultId = await vault.rotateVault('user-alpha');
+        await store('user-alpha', vaultId, 'crm', { secret: 'sk-untimed' });
+        return store(...args);
+      });
+
+      await vault.add('user-alpha', [{ key: 'crm', secret: 'sk-added' }]);
+
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-added' });
     });
 
     it('says so when each try ends in a vault that a sign-in replaced', async () => {
