@@ -1021,6 +1021,7 @@ export { PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 // Web-standard MCP transport helpers — stateless runner + persistent (Durable
 // Object) session builder, for the Cloudflare DO session host.
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './transport/web-standard-mcp';
+export { isHostedSessionId, openHostedSession } from './transport/hosted-session';
 export type { WebStandardMcpPair, RunWebStandardMcpOptions } from './transport/web-standard-mcp';
 export type { PersistentSessionOwnerStore } from './transport/persistent-session-owner';
 

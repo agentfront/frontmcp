@@ -47,7 +47,12 @@ async function createFetchHost(config: FrontMcpConfigInput): Promise<TestHost> {
 }
 
 async function createExpressHost(config: FrontMcpConfigInput): Promise<TestHost> {
-  const app = (await FrontMcpInstance.createHandler(config)) as http.RequestListener;
+  // Listens on loopback for a server that pages of other sites reach
+  const security = { dnsRebindingProtection: { enabled: false } };
+  const app = (await FrontMcpInstance.createHandler({
+    ...config,
+    http: { ...config.http, security },
+  } as FrontMcpConfigInput)) as http.RequestListener;
   const server = http.createServer(app);
   nodeServers.push(server);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

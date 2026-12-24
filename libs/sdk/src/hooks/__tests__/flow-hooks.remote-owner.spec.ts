@@ -12,7 +12,7 @@ const REMOTE_APP_OWNER = { kind: 'app', id: 'remote-crm' } as const;
 function createScopeWithLazyRemoteApp(): ScopeEntry {
   let capabilitiesLoaded = false;
   const remotePrompt = { owner: REMOTE_APP_OWNER, fullName: `${REMOTE_APP_OWNER.id}:remote-summary` };
-  const remoteResource = { owner: REMOTE_APP_OWNER };
+  const remoteResource = { owner: REMOTE_APP_OWNER, record: { provide: class {} } };
   const remoteApp = {
     id: REMOTE_APP_OWNER.id,
     isRemote: true,
@@ -31,6 +31,7 @@ function createScopeWithLazyRemoteApp(): ScopeEntry {
     resources: {
       findResourceForUri: (uri: string) =>
         capabilitiesLoaded && uri === 'crm://accounts/1' ? { instance: remoteResource } : undefined,
+      matchTemplatesByUri: () => [],
       lineageOf: () => [REMOTE_APP_OWNER],
     },
     providers: { getRegistries: () => [{ getApps: () => [remoteApp] }] },

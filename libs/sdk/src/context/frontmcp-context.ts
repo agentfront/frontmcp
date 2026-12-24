@@ -901,8 +901,8 @@ export class FrontMcpContext {
    * - x-request-id header
    * - The request's x-frontmcp-* headers, only for origins in forwardCustomHeadersTo
    *
-   * Refuses, with EgressDeniedError, a destination `fetch.egress` refuses: by default a loopback, private, link-local
-   * or cloud metadata address, checked after DNS on each redirect hop.
+   * Refuses, with EgressDeniedError, a URL that is not http or https, and a destination `fetch.egress` refuses: by
+   * default a loopback, private, link-local or cloud metadata address, checked after DNS on each redirect hop.
    *
    * @param input - Request URL or Request object
    * @param init - Request options
@@ -926,11 +926,11 @@ export class FrontMcpContext {
       if (isFrontMcpCredentials(creds)) {
         providerCredentialsUsed = true;
         if (this._credentialMiddleware) {
-          const result = await this._credentialMiddleware.applyCredentials(
-            requestUrlOf(input),
-            init as FrontMcpFetchInit,
-            { checkAddresses: egress.egressAddressCheck(this.config.egress, requestUrlOf(input)), fallback: send },
-          );
+          const url = egress.requestUrlOf(input);
+          const result = await this._credentialMiddleware.applyCredentials(url, init as FrontMcpFetchInit, {
+            checkAddresses: egress.egressAddressCheck(this.config.egress, url),
+            fallback: send,
+          });
           effectiveInit = result.init;
           if (result.send) send = egress.egressCheckedSend(this.config.egress, result.send);
           // Preserve Request method/body when URL changes (e.g., queryApplier)
@@ -956,7 +956,7 @@ export class FrontMcpContext {
 
     const inputRequest = effectiveInput instanceof Request ? effectiveInput : undefined;
     const headers = new Headers(effectiveInit.headers ?? inputRequest?.headers);
-    const targetOrigin = originOf(requestUrlOf(effectiveInput));
+    const targetOrigin = originOf(egress.requestUrlOf(effectiveInput));
 
     // The caller's token goes only to allow-listed origins, and never alongside provider credentials.
     const forwardsCallerToken =
@@ -1019,12 +1019,6 @@ export class FrontMcpContext {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
     }
   }
-}
-
-function requestUrlOf(input: RequestInfo | URL): string {
-  if (typeof input === 'string') return input;
-  if (input instanceof URL) return input.href;
-  return input.url;
 }
 
 function originOf(url: string): string | undefined {

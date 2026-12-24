@@ -46,6 +46,7 @@ import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
+import { resolveResourceForUri } from '../resource-precedence';
 import { enforceResourcePublicAccess } from '../resource-public-access';
 
 const inputSchema = z.object({
@@ -135,13 +136,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   static override async resolveHookOwnerId(rawInput: unknown, scope: ScopeEntry): Promise<string | undefined> {
     const uri = (rawInput as { request?: { params?: { uri?: unknown } } } | undefined)?.request?.params?.uri;
     if (typeof uri !== 'string') return undefined;
-    let match = scope.resources.findResourceForUri(uri);
-    if (!match) {
-      await loadRemoteAppCapabilities(scope);
-      match = scope.resources.findResourceForUri(uri);
-    }
+    let match = await resolveResourceForUri(scope.resources, uri, () => loadRemoteAppCapabilities(scope));
     if (match && (await loadAppOfPlaceholder(scope, match.instance, 'resources')))
-      match = scope.resources.findResourceForUri(uri);
+      match = await resolveResourceForUri(scope.resources, uri);
     if (!match) return undefined;
     resolvedResources.remember(rawInput, uri, match);
     return appOwnerIdOf(scope.resources.lineageOf(match.instance) ?? [], match.instance.owner);
@@ -260,7 +257,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     // Try to find a resource that matches this URI
     // First try exact URI match, then template matching
-    const match = resolvedResources.take(this.rawInput, uri) ?? this.scope.resources.findResourceForUri(uri);
+    const match =
+      resolvedResources.take(this.rawInput, uri) ?? (await resolveResourceForUri(this.scope.resources, uri));
 
     if (!match) {
       this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);

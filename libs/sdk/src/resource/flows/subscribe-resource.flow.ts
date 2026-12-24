@@ -23,6 +23,7 @@ import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
 import { mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 import { assertResourceKeyParams } from '../materialized/resource-store';
+import { resolveResourceForUri } from '../resource-precedence';
 import { enforceResourcePublicAccess } from '../resource-public-access';
 
 /** A UTF-16 surrogate without its pair: text no URI can encode. */
@@ -121,12 +122,8 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       throw new ResourceNotFoundError(uri);
     }
 
-    let match = this.scope.resources.findResourceForUri(uri);
-    if (!match) {
-      // Remote apps list their resources lazily, as resources/read accounts for
-      await loadRemoteAppCapabilities(this.scope);
-      match = this.scope.resources.findResourceForUri(uri);
-    }
+    // Remote apps list their resources lazily, as resources/read accounts for
+    const match = await resolveResourceForUri(this.scope.resources, uri, () => loadRemoteAppCapabilities(this.scope));
     if (!match) throw new ResourceNotFoundError(uri);
 
     const { availableWhen } = match.instance.metadata;

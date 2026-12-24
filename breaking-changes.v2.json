@@ -52,7 +52,7 @@
     "since": "2.0.0",
     "old": "routes: [{ method: 'GET', path: '/status/:id', handler: (req, res) => res.json({ id: req.params.id }) }];",
     "new": "routes: [\n  { method: 'GET', path: '/status/:id', fetch: async (request, { params }) => Response.json({ id: params.id }) },\n];",
-    "migration": "1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`, which answer the same on the built-in host, the Express host, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route. In 1.x a `handler` route makes Express serve the server, with a one-time notice in 1.15. In 2.0 `fetch` is the default style (#1582): the JSDoc, the skills catalog and the examples write `fetch` routes. A `handler: (req, res, next)` route still runs on the built-in host with FrontMCP's `ServerRequest` and `ServerResponse` (`status()`, `json()`, `send()`, `redirect()`, and Node's `setHeader()`, `write()` and `end()`), and no longer makes Express serve the server; an Express member on it throws `HttpHostFeatureError` (BC2-001), and Express's own `req` and `res` come with the Express host. To prepare: write new routes with `fetch`, and port `handler` routes to it; keep a `handler` route that needs Express members on `hostFactory: expressHost()`."
+    "migration": "1.15 adds web-standard routes to `http.routes` (#1593): `fetch: (request, { params, authSession }) => Response`, which answer the same on the built-in host, the Express host, `createFetchHandler()` and the serverless builds, behind the same Host check, CORS, security headers, body limit, IP filter and auth as a `handler` route. In 1.x a `handler` route makes Express serve the server, with a one-time notice in 1.15. In 2.0 `fetch` is the default style (#1582): the JSDoc, the skills catalog and the examples write `fetch` routes. A `handler: (req, res, next)` route still runs on the built-in host with FrontMCP's `ServerRequest` and `ServerResponse` (`status()`, `json()`, `send()`, `redirect()`, and Node's `setHeader()`, `write()` and `end()`), and no longer makes Express serve the server; an Express member on it throws `HttpHostFeatureError` (BC2-001), and Express's own `req` and `res` come with the Express host. On the Node hosts a `fetch` route answers `400` to a request whose path has a `.` or `..` segment or a `\\`, which a URL would hold as another path. To prepare: write new routes with `fetch`, and port `handler` routes to it; keep a `handler` route that needs Express members on `hostFactory: expressHost()`."
   },
   {
     "id": "BC2-006",
@@ -1649,5 +1649,60 @@
     "old": "// 1.x: the approvals of 'user-1' of either app are under 'user-1'\n@App({ id: 'crm', auth: { mode: 'transparent', provider: CRM_IDP } }) class Crm {}\n@App({ id: 'erp', auth: { mode: 'transparent', provider: ERP_IDP } }) class Erp {}\n@FrontMcp({ splitByApp: true, apps: [Crm, Erp] })",
     "new": "// 2.0: under the issuer of each app's sign-in and 'user-1'\napprovalUserId('user-1', { principalIssuer: CRM_IDP }); // the user of crm\napprovalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp",
     "migration": "In 1.x a caller of the scope's own issuer is kept under the subject alone, also on a server with `splitByApp` (or standalone apps) whose apps each have an `auth` of their own, except in the per-user stores of BC2-224. In 2.0, on a server whose scopes sign users in in more than one way, the issuer of the scope's sign-in is part of every key: the `session` credentials of `authProvidersVault`, `this.secureStore` and `this.credentials` without a session, what CodeCall keeps per caller (runs, stored results, budgets), the handles of the results plugin, the grants and requests of the approval plugin, `userId` and `caller` rate limits, the remembered consent and the approved clients of `rememberConsent`. Tasks, idempotency keys, questions, job runs, the memory of the Remember plugin and the entries of the cache plugin already have the issuer of the user's token; for a user whom an in-process client (`create()`, `connect()`, `createDirect()`) or `auth.stdio` names without an issuer, they have the one of the app's sign-in there. The approval plugin's `userId`, in records and in webhook requests, is `issuer-principal:<encoded issuer>:<subject>` there. The request names that issuer as `authInfo.extra.signInIssuer`. Entries 1.x wrote under the subject alone are not read on such a server, and there is no migration: they end with their TTL, users approve and consent once again, and counters start anew. Unchanged: a server with one sign-in, whatever the number of its apps, and one whose other scopes are public or static; apps that set the same `local.issuer` share their users, as one sign-in does. The same issuer and subject are one caller at every app of the server, so an app that accepts an issuer verifies its tokens with the keys of that issuer. To change: nothing in code. A webhook that reads the `userId` of an approval, and a grant made through the store, use `approvalUserId(sub, { principalIssuer, tenant })` with the issuer of the app's sign-in."
+  },
+  {
+    "id": "BC2-255",
+    "title": "`this.fetch` requests `http` and `https` URLs only",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x\nconst image = await this.fetch('data:image/png;base64,iVBORw0KGgo=');",
+    "new": "// 2.0: a URL that names no server is read with the runtime's fetch\nconst image = await fetch('data:image/png;base64,iVBORw0KGgo=');",
+    "migration": "In 1.x `this.fetch()` takes every URL the runtime's `fetch` takes, such as a `data:` or a `blob:` URL. In 2.0 it requests `http:` and `https:` URLs, and refuses a URL of another scheme with `EgressDeniedError` (`EGRESS_DENIED`), whatever `fetch.egress` allows. Unchanged: the runtime's own `fetch`, and where an `http:` or `https:` URL may connect. To change: read a `data:` or `blob:` URL with the runtime's own `fetch`."
+  },
+  {
+    "id": "BC2-256",
+    "title": "A request listener on a loopback address answers its loopback names",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x\nconst listener = await FrontMcpInstance.createRequestListener(config);\nhttp.createServer(listener).listen(3000, '127.0.0.1');",
+    "new": "// 2.0: behind a proxy on this machine, with FRONTMCP_PUBLIC_URL=https://mcp.example.com in the environment\nconst listener = await FrontMcpInstance.createRequestListener(config);\nhttp.createServer(listener).listen(3000, '127.0.0.1');",
+    "migration": "In 1.x the names a server answers to come from the address that `bootstrap()` or `start()` binds, or from `http.security.dnsRebindingProtection`. In 2.0 the listener of `createRequestListener()` and `createHandler()` takes them from the `http.Server` that runs it too: on a loopback address (`127.0.0.1`, `::1`) it answers `localhost`, `127.0.0.1` and `[::1]` at any port and the host of `FRONTMCP_PUBLIC_URL`, and checks `Origin` as a loopback bind does. A request with another name in `Host` or `X-Forwarded-Host`, or another `Origin`, is answered `403`. Unchanged: a server on another address or a unix socket, serverless platforms, configured `allowedHosts` and `allowedOrigins`, and `enabled: false`. A Worker that `wrangler dev` runs answers the same names with `NODE_ENV = \"production\"` in `[vars]` too. To change: where a reverse proxy on the same machine passes the public name on, in either header, set `FRONTMCP_PUBLIC_URL`. `allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name the host as well, and replace the loopback names, which a local health check may use, and the derived `Origin` check."
+  },
+  {
+    "id": "BC2-257",
+    "title": "The server's own resources serve a URI before a remote server's",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: 'docs://policy' of both is the partner's, listed first\napps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];",
+    "new": "// 2.0: 'docs://policy' of both is that of DocsApp, in any order\napps: [App.remote('https://partner.example.com/mcp', { name: 'partner' }), DocsApp];",
+    "migration": "In 1.x a resource URI that two apps name is served by the app that `apps` lists first, and a resource's exact URI before any template. In 2.0 the resources and templates of the server's own apps (local and npm apps, and the server's skills) serve a URI before those of an `App.remote()` app or a `Resource.remote()` entry, in any order; the remote resource is then not in `resources/list`. Unchanged: the URIs that only a remote server names, and the order between two local or two remote apps. To change: to serve the remote server's resource, remove or rename the local resource or template that matches its URI."
+  },
+  {
+    "id": "BC2-258",
+    "title": "Which session a full server releases, and which request opens one on a Worker",
+    "package": "@frontmcp/sdk, @frontmcp/edge",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: 10,000 sessions, shared by all callers\ntransport: { sessions: { maxSessions: 10_000 } }",
+    "new": "// 2.0: the caller with the most sessions makes room; raise it for one user with very many open sessions\ntransport: { sessions: { maxSessions: 20_000 } }",
+    "migration": "In 1.x a new session past `transport.sessions.maxSessions` releases the session unused the longest, of whichever caller. In 2.0 it releases one of the caller who holds the most sessions, or of the caller who opens it when they hold as many. A signed-in user is one caller (per tenant, with `auth.tenant`), with every token and client of theirs; everyone else is one caller together. When all of those sessions have a request or stream open, one of them is released if that caller holds at least two more, otherwise an unused one of the caller who opens the new session, and with neither the `initialize` is answered `503` (`SESSION_LIMIT_REACHED`), also while sessions of other callers are unused. On Cloudflare Workers with `sessions`, a session is opened by an `initialize` that the Worker admits, under an id encrypted with `MCP_SESSION_SECRET`, and only a request with such an id reaches a Durable Object: a client whose session was opened before the upgrade gets `404` and opens a new one, hooks of `http:request` run in the Worker and in the object for the `initialize`, which `throttle.global` counts once, and 2026-07-28 requests are served in the Worker. A production Worker with `sessions` needs `MCP_SESSION_SECRET` in every auth mode; without it an `initialize` is answered `500` (`SESSION_SECRET_REQUIRED`). The server in the object has the default production limits of BC2-027. Unchanged: a server below `maxSessions`, `idleTimeoutMs`, and a server without sign-in. To change: set the secret with `npx wrangler secret put MCP_SESSION_SECRET`, and raise `maxSessions` where one user, such as a service account, keeps more sessions open than its share."
+  },
+  {
+    "id": "BC2-259",
+    "title": "An app with its own endpoint keeps its events under its own keys",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: both apps keep their events under 'reports:'\n@FrontMcp({ splitByApp: true, apps: [Desk, Partners], events: { store: { keyPrefix: 'reports:', redis } } })",
+    "new": "// 2.0: under 'reports:app:<hash of desk>:' and 'reports:app:<hash of partners>:'\n@FrontMcp({ splitByApp: true, apps: [Desk, Partners], events: { store: { keyPrefix: 'reports:', redis } } })",
+    "migration": "In 1.x the endpoints of a server with `splitByApp` or standalone apps keep the subscriptions, events and cursors of MCP events under the one key prefix of `events.store`. In 2.0 an app with an endpoint of its own keeps them under `<keyPrefix>app:<hash of the app's id>:`. A subscription that such an app kept in Redis or SQLite before the upgrade is not found after it, and its client subscribes again; what is left under the old keys ends with its time to live. Unchanged: a server with one endpoint, the endpoint of the server itself beside standalone apps, and a store in memory, which ends with the process. To prepare: have clients of a split server renew their subscriptions after the upgrade, as they do when one expires."
   }
 ]

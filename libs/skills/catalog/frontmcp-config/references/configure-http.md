@@ -215,12 +215,23 @@ browser sends one on every cross-site `POST`. Rejecting the absent case breaks e
 
 **The fetch handler as a local server.** `createFetchHandler()` (Deno, Bun, `wrangler dev`) cannot know the
 names a deployment is reached under, so with no list configured it checks nothing for a request from the
-network. A request whose peer the platform reports as a loopback address is a local server's, and is served
+network. A request whose peer the platform reports as a loopback address, or that reaches a Worker `wrangler dev` runs
+(also with `NODE_ENV = "production"` in `[vars]`), is a local server's, and is served
 under `localhost`, `127.0.0.1` and `[::1]` only, with the `Origin` check a loopback bind derives, as the Express
 host does (since 1.14; up to 1.13 it checked nothing there). A local reverse proxy in front of it sets
-`allowedHosts` to the names it serves, or `enabled: false`. A configured `allowedHosts` is checked against the
+`allowedHosts` to the names it serves, or `enabled: false`. With `routes` in wrangler's configuration, `wrangler dev`
+gives every request the host of the first route, which is answered `403`: run
+`npx wrangler dev --infer-origin-from-routes false`, which keeps `localhost`. A configured `allowedHosts` is checked against the
 host of the request URL, which the server serves under, and against the `Host` header when it names another
 (up to 1.13 the `Host` header only).
+
+**In an `http.Server` of your own.** The listener of `createRequestListener()` or `createHandler()` reads the address
+that server listens on from each request. On a loopback address it answers what a loopback bind answers: `localhost`,
+`127.0.0.1` and `[::1]` at any port, and the host of `FRONTMCP_PUBLIC_URL`, with the derived `Origin` check (since 2.0).
+Behind a reverse proxy on the same machine that passes the public name on, in `Host` or `X-Forwarded-Host`, set
+`FRONTMCP_PUBLIC_URL` to its URL. `allowedHosts` and `FRONTMCP_ALLOWED_HOSTS` name it as well, and replace the loopback
+names, which a local health check may use, and the derived `Origin` check. On another address, on a unix socket and on a
+serverless platform it checks the configured lists only.
 
 ### JSON Content Type
 

@@ -36,6 +36,7 @@ import { applyMachineIdHeader, applyNodeAffinity } from '../../ha/ha-headers';
 import { detectSkillsOnlyMode } from '../../skill/skill-mode.utils';
 import { mcpRequestSurface } from '../mcp-handlers/mcp-surface';
 import { mcpRefusal, requestIdOf } from '../mcp-refusal';
+import { sessionHolderOf } from '../persistent-session-owner';
 
 export const plan = {
   pre: ['applyNodeHeaders', 'parseInput', 'router'],
@@ -244,6 +245,7 @@ export interface StreamableHttpTransportLookupService {
     sessionId: string,
     storedSession: StoredSession,
     response: ServerResponse,
+    holder?: string,
   ): Promise<StreamableHttpTransport | undefined>;
   wasSessionCreatedAsync(type: 'streamable-http', token: string, sessionId: string): Promise<boolean>;
 }
@@ -258,8 +260,9 @@ export async function lookupStreamableHttpTransport(params: {
   token: string;
   sessionId: string;
   response: ServerResponse;
+  holder?: string;
 }): Promise<StreamableHttpTransportLookupResult> {
-  const { transportService, token, sessionId, response } = params;
+  const { transportService, token, sessionId, response, holder } = params;
 
   const inMemoryTransport = await transportService.getTransporter('streamable-http', token, sessionId);
   if (inMemoryTransport) {
@@ -276,6 +279,7 @@ export async function lookupStreamableHttpTransport(params: {
         sessionId,
         storedSession,
         response,
+        holder,
       );
 
       if (recreatedTransport) {
@@ -333,6 +337,10 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
   @Stage('applyNodeHeaders')
   async applyNodeHeaders() {
     applyMachineIdHeader(this.rawInput.response);
+  }
+
+  private get sessionHolder(): string {
+    return sessionHolderOf(this.rawInput.request[ServerRequestTokens.auth] as Authorization | undefined);
   }
 
   @Stage('parseInput')
@@ -465,7 +473,13 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       syncStreamableHttpAuthorizationSession(authorization, session);
 
       const heldBefore = transportService.hasLocalTransporter('streamable-http', token, session.id);
-      const transport = await transportService.createTransporter('streamable-http', token, session.id, response);
+      const transport = await transportService.createTransporter(
+        'streamable-http',
+        token,
+        session.id,
+        response,
+        this.sessionHolder,
+      );
 
       // An `initialize` request for an already-initialized transport is treated as
       // an idempotent re-initialization rather than dead-ended with the MCP SDK's
@@ -573,6 +587,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -626,6 +641,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
       token,
       sessionId: session.id,
       response,
+      holder: this.sessionHolder,
     });
 
     if (transportLookup.kind !== 'transport') {
@@ -715,6 +731,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {
@@ -797,6 +814,7 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
             session.id,
             storedSession,
             response,
+            this.sessionHolder,
           );
         }
       } catch (error) {

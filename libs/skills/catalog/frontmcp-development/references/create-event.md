@@ -410,6 +410,10 @@ encrypt them with: `MCP_EVENTS_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SER
 refuses to start. Upstash is refused: it has no atomic compare-and-set. On Cloudflare Workers `events.store.sqlite`
 runs in a Durable Object, on the object's own SQLite database (see `setup-sqlite`).
 
+An app with an endpoint of its own (`splitByApp`, or a standalone app) keeps its subscriptions, events and cursors under
+keys of its own, `<keyPrefix>app:<hash of the app's id>:`, so what one app publishes goes to the subscribers of that app
+(since 2.0).
+
 `scope.events.subscriptions` is the server's `EventSubscriptions`, with its `store` (`get`, `listByEvent`,
 `countByPrincipal`, `update`, `delete`). The store's records hold the webhook secret and the full callback URL: to
 show who is subscribed (a settings page, a health check, an admin tool), use `listSubscriptions()` instead.
@@ -1602,11 +1606,11 @@ unknown keys.
 
 `events.store` (where subscriptions are kept; `redis` or `sqlite`, not both):
 
-| Field        | Type            | Default                                 | Notes                                    |
-| ------------ | --------------- | --------------------------------------- | ---------------------------------------- |
-| `redis?`     | Redis options   | None                                    | A Redis server. Upstash is refused       |
-| `sqlite?`    | `{ path, ... }` | None                                    | A SQLite file; `path` is required        |
-| `keyPrefix?` | `string`        | `mcp:events:<hash of the server name>:` | The prefix of every key the store writes |
+| Field        | Type            | Default                                 | Notes                                                                                               |
+| ------------ | --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `redis?`     | Redis options   | None                                    | A Redis server. Upstash is refused                                                                  |
+| `sqlite?`    | `{ path, ... }` | None                                    | A SQLite file; `path` is required                                                                   |
+| `keyPrefix?` | `string`        | `mcp:events:<hash of the server name>:` | The prefix of every key the store writes; an app with its own endpoint adds `app:<hash of its id>:` |
 
 `events.subscriptions`:
 

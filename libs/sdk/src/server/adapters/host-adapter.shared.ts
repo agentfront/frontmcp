@@ -2,9 +2,13 @@
 // DNS-rebinding allow-list they derive, how they answer a request that failed, and how they listen and stop. Neither
 // Express nor node:http objects are needed to load this module.
 import type * as http from 'node:http';
+import type { AddressInfo, Server } from 'node:net';
 
-import type { CorsOptions, ServerResponse } from '../../common';
+import { getRuntimeContext } from '@frontmcp/utils';
+
+import type { CorsOptions, ServerRequest, ServerResponse } from '../../common';
 import type { SecurityHeadersOptions, SecurityOptions } from '../../common/types/options/http/interfaces';
+import { getPinnedPublicUrl } from '../../common/utils/path.utils';
 import { MCP_ERROR_CODES, PayloadTooLargeError } from '../../errors/mcp.error';
 import { flowErrorToHttpOutput } from '../../transport/flow-error-output';
 import { createHostValidationMiddleware } from '../middleware/host-validation.middleware';
@@ -14,9 +18,11 @@ import {
   deriveAllowedHosts,
   deriveAllowedOrigins,
   isLoopbackAddress,
+  LOOPBACK_NAMES,
   loopbackNamesOf,
   loopbackPartnerOf,
   shouldEnforceDerivedHosts,
+  type DeriveAllowedHostsInput,
   type LoopbackPartner,
 } from '../security/resolve-allowed-hosts';
 import {
@@ -137,8 +143,24 @@ export type DeriveHostValidation = (
 ) => HostValidation | undefined;
 
 /**
+ * The address the server a request came through listens on. Undefined where no server of this process took it: a
+ * platform that calls the request listener itself.
+ */
+function listeningAddressOf(request: ServerRequest): AddressInfo | undefined {
+  const { server } = (request.socket ?? {}) as { server?: Pick<Server, 'address'> };
+  const address = server?.address?.();
+  return typeof address === 'object' && address !== null ? address : undefined;
+}
+
+/** The port a `Host` header names, or undefined when it names none. A URL would leave out a scheme's default port. */
+function portOfHost(host: string | undefined): number | undefined {
+  return Number(/:(\d{1,5})$/.exec(host ?? '')?.[1]) || undefined;
+}
+
+/**
  * DNS-rebinding protection (GHSA-mc9g-v2cp-vfff), ON by default since v1.7.2 (BC-035): the rules a host enforces
- * before `start()` (`initial`), and how it derives the rest once it knows its listener (`derive`).
+ * before `start()` (`initial`), how it derives the rest once it knows its listener (`derive`), and the rules of a
+ * request that another server of the process hands to the host's listener (`embedded`).
  *
  * `allowedHosts` falls back to the names this process actually answers to — the loopback aliases with and without
  * the bound port, the bound NIC address, and the configured issuer host — whether or not `allowedOrigins` is set. On
@@ -151,6 +173,7 @@ export function planHostValidation(options?: ExpressHostAdapterOptions):
   | {
       initial?: HostValidation;
       derive?: DeriveHostValidation;
+      embedded?: HostValidation;
     }
   | undefined {
   const protection = options?.security?.dnsRebindingProtection;
@@ -174,6 +197,31 @@ export function planHostValidation(options?: ExpressHostAdapterOptions):
   // Configured origins apply before `start()`, which a serverless handler never calls; the derived hosts join them.
   const initial =
     allowedOrigins !== undefined ? createHostValidationMiddleware({ enabled: true, allowedOrigins }) : undefined;
+  const validationOf = (derivation: DeriveAllowedHostsInput): HostValidation | undefined => {
+    const allowedHosts = deriveAllowedHosts(derivation);
+    // Nothing to check against means validating would reject everything, so
+    // skip it rather than fail closed on a valid config.
+    if (!allowedHosts.length) return undefined;
+
+    // A page on another site reaches a loopback server under a loopback Host; only its Origin differs.
+    const corsOrigins = corsAllowedOrigins(options?.cors);
+    const derivedOrigins =
+      isLoopbackAddress(derivation.bindAddress) && corsOrigins
+        ? deriveAllowedOrigins({
+            port: derivation.port,
+            issuer: derivation.issuer,
+            extraOrigins: corsOrigins,
+            loopbackNames: derivation.loopbackNames,
+          })
+        : undefined;
+
+    return createHostValidationMiddleware({
+      enabled: true,
+      allowedHosts,
+      allowedOrigins: allowedOrigins ?? derivedOrigins,
+    });
+  };
+
   // Otherwise the allow-list can only be DERIVED, and that is sound only
   // when this process owns the listener and therefore knows the address and
   // port clients reach it on. `start()` says so; a serverless handler
@@ -213,30 +261,26 @@ export function planHostValidation(options?: ExpressHostAdapterOptions):
       return undefined;
     }
 
-    const allowedHosts = deriveAllowedHosts(derivation);
-    // Nothing to check against means validating would reject everything, so
-    // skip it rather than fail closed on a valid config.
-    if (!allowedHosts.length) return undefined;
-
-    // A page on another site reaches a loopback server under a loopback Host; only its Origin differs.
-    const corsOrigins = corsAllowedOrigins(options?.cors);
-    const derivedOrigins =
-      isLoopbackAddress(derivation.bindAddress) && corsOrigins
-        ? deriveAllowedOrigins({
-            port: derivation.port,
-            issuer: derivation.issuer,
-            extraOrigins: corsOrigins,
-            loopbackNames,
-          })
-        : undefined;
-
-    return createHostValidationMiddleware({
-      enabled: true,
-      allowedHosts,
-      allowedOrigins: allowedOrigins ?? derivedOrigins,
-    });
+    return validationOf(derivation);
   };
-  return { initial, derive };
+
+  // The application's own server hands its requests over: the address it listens on says whether it is a local one,
+  // which answers its loopback names, at the port a development proxy in front of it was asked for. A serverless
+  // platform may serve a public name through a loopback server of its own.
+  const embedded: HostValidation = (req, res, next) => {
+    const address = getRuntimeContext().deployment === 'serverless' ? undefined : listeningAddressOf(req);
+    const validate =
+      address && isLoopbackAddress(address.address)
+        ? validationOf({
+            bindAddress: address.address,
+            port: portOfHost(req.headers?.['host'] as string | undefined),
+            issuer: options?.listen?.issuer ?? getPinnedPublicUrl(),
+            loopbackNames: [...LOOPBACK_NAMES, address.family === 'IPv6' ? `[${address.address}]` : address.address],
+          })
+        : initial;
+    return validate ? validate(req, res, next) : next();
+  };
+  return { initial, derive, embedded };
 }
 
 /** What body-parser and http-errors raise for a request the client got wrong: a 4xx it may be told about. */

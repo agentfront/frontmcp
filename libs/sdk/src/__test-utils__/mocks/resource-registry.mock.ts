@@ -3,7 +3,7 @@
  * Mock factory for ResourceRegistry
  */
 
-import { ResourceMetadata, ResourceTemplateMetadata } from '../../common/metadata';
+import { type ResourceMetadata, type ResourceTemplateMetadata } from '../../common/metadata';
 
 /**
  * Creates a mock ResourceRegistry for testing
@@ -33,6 +33,8 @@ export function createMockResourceRegistry(overrides: Partial<any> = {}) {
       // Simple mock implementation - returns undefined by default
       return undefined;
     }),
+
+    matchTemplatesByUri: jest.fn((_uri: string): Array<{ instance: any; params: Record<string, string> }> => []),
 
     findResourceForUri: jest.fn((uri: string) => {
       const resource = resources.get(uri);

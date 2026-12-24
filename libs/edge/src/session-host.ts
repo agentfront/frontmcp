@@ -16,6 +16,8 @@
 import {
   buildPersistentWebStandardMcp,
   createDeferredServerBuild,
+  isHostedSessionId,
+  openHostedSession,
   runHttpRequestFlowWeb,
   startupFailureResponse,
   type WebFetchSessionRouter,
@@ -43,6 +45,9 @@ interface DurableObjectStorageLike {
 /** Header the worker stamps so the DO binds its transport to the routed session id. */
 const SESSION_ID_HEADER = 'x-frontmcp-session-id';
 
+/** Header the worker stamps on the request that opens a session: its own flow admitted it. */
+const SESSION_OPENED_HEADER = 'x-frontmcp-session-opened';
+
 /** Storage key of the caller that owns the session (see the `http:request` flow's owner check). */
 const SESSION_OWNER_KEY = 'frontmcp:session-owner';
 
@@ -53,9 +58,10 @@ function storedOwner(value: unknown): string | null | undefined {
 
 /**
  * Build the {@link WebFetchSessionRouter} that forwards an MCP request to its
- * per-session Durable Object — addressed by `Mcp-Session-Id`, minting a fresh id
- * for new sessions (`initialize`). Returns `undefined` (→ stateless fallback)
- * when the DO binding isn't present or for CORS preflight (handled by the adapter).
+ * per-session Durable Object — addressed by `Mcp-Session-Id`. An object starts for
+ * an `initialize` alone, under a fresh id, once the Worker's own `http:request`
+ * flow admitted the caller. Returns `undefined` (→ stateless fallback) when the
+ * DO binding isn't present or for CORS preflight (handled by the adapter).
  */
 export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRouter {
   return async (request, env) => {
@@ -63,14 +69,18 @@ export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRou
     if (!ns || typeof ns.idFromName !== 'function' || typeof ns.get !== 'function') return undefined;
     if (request.method.toUpperCase() === 'OPTIONS') return undefined;
 
-    // Subsequent requests carry Mcp-Session-Id; initialize has none → mint one.
     // `idFromName(sessionId)` is deterministic, so every request for a session
     // reaches the same DO instance.
-    const sessionId = request.headers.get('mcp-session-id') ?? randomUUID();
-    const headers = new Headers(request.headers);
-    headers.set(SESSION_ID_HEADER, sessionId);
-    const stub = ns.get(ns.idFromName(sessionId));
-    return stub.fetch(new Request(request, { headers }));
+    const forward = (routed: Request, sessionId: string, opensSession: boolean): Promise<Response> => {
+      const headers = new Headers(routed.headers);
+      headers.set(SESSION_ID_HEADER, sessionId);
+      headers.set(SESSION_OPENED_HEADER, String(opensSession));
+      return ns.get(ns.idFromName(sessionId)).fetch(new Request(routed, { headers }));
+    };
+    const sessionId = request.headers.get('mcp-session-id');
+    return sessionId && isHostedSessionId(sessionId)
+      ? forward(request, sessionId, false)
+      : openHostedSession((opening, newId) => forward(opening, newId, true));
   };
 }
 
@@ -152,7 +162,11 @@ export function createEdgeSessionDurableObject(
 
       // #536 — the DO's own bindings reach tools through the same request token
       // the stateless path uses.
-      const response = await runHttpRequestFlowWeb(scope, request, { env: this.#doEnv, persistent: pair });
+      const response = await runHttpRequestFlowWeb(scope, request, {
+        env: this.#doEnv,
+        persistent: pair,
+        isAdmitted: request.headers.get(SESSION_OPENED_HEADER) === 'true',
+      });
       return (
         response ??
         new Response(JSON.stringify({ error: 'Not Found' }), {

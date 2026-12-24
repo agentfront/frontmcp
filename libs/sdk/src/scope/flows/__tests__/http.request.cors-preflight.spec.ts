@@ -50,7 +50,11 @@ describe('a CORS preflight on the http:request flow', () => {
       apps: [DeskApp],
       logging: { level: LogLevel.Off },
       auth: { mode: 'public' },
-      http: { cors: { origin: ['https://app.example'] } },
+      http: {
+        cors: { origin: ['https://app.example'] },
+        // Listens on loopback for a server that pages of other sites reach
+        security: { dnsRebindingProtection: { enabled: false } },
+      },
     })) as http.RequestListener;
     server = http.createServer(handler);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

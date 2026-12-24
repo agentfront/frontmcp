@@ -196,6 +196,8 @@ On the default `'legacy'` revision, a redirect from the remote is followed only 
 
 `filter` matches the remote's entry names before the namespace prefix; resource templates match under `resources`.
 
+**Resource URIs.** The remote server chooses the URIs of its resources, and they are served as given, without the namespace. A URI that a resource or a template of the server's own apps answers (local and npm apps, and the server's skills) is answered by that one, in whatever order `apps` lists them, and the remote resource is not in `resources/list` (since 2.0). The same holds for `Resource.remote()`. Between two remote apps, the one listed first serves the URI.
+
 ## Lazy Apps (Imported on First Call)
 
 A lazy app is imported on its first call instead of at startup, so a server with many apps starts with only the code
