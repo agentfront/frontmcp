@@ -901,6 +901,27 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     expect(closed).toEqual([]);
   });
 
+  it('says that an invoked call may have run, of a tool the policy no longer offers in a later round', async () => {
+    let isOffered = true;
+    const server = await startServer({
+      review: ASKING_REVIEWER,
+      includeTools: ({ name }) => isOffered || name !== 'steps.n0',
+    });
+    const step = { tool: 'codecall.invoke', args: { tool: 'steps.n0', input: {} } };
+    const args = { calls: [step, invokeClose('u1')], together: false };
+    const first = await server.call('ops.several', args);
+    const second = await server.call('ops.several', args, accepting(first));
+    expect(second.inputRequests).toBeDefined();
+    isOffered = false;
+
+    const third = await server.call('ops.several', args, accepting(second));
+
+    const [again] = third.structuredContent?.answers ?? [];
+    expect(JSON.stringify(again)).toContain('it may have run, so do not send it again');
+    const alone = await server.call(step.tool, step.args);
+    expect(JSON.stringify(alone)).toContain('is not available');
+  });
+
   it('asks again for a call a script makes with other arguments, though the question is the same', async () => {
     const server = await startServer({ review: {}, runs: { enabled: false } });
     const script = "const { id } = await callTool('users.next', {});\nreturn await callTool('users.greet', { id });";
