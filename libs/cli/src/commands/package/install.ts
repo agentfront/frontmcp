@@ -15,6 +15,7 @@ import { clack } from '../../shared/prompts';
 import { packageManagerCommand, runTool } from '../../shared/tool-command';
 import { assertValidPluginName, isPluginContainedPath } from '../build/exec/cli-runtime/plugin-emitter';
 import { type ExecManifest } from '../build/exec/manifest';
+import { SERVER_MANIFEST_FILE } from '../build/server-manifest';
 import { appDir, ensurePmDirs } from '../pm/paths';
 import {
   buildDeclinedMessage,
@@ -382,9 +383,36 @@ function readManifestIn(dir: string): { data: ExecManifest; dir: string } | null
   } catch {
     return null;
   }
-  const manifestFile = files.find((f: string) => f.endsWith('.manifest.json'));
-  if (!manifestFile) return null;
-  return { data: readInstallManifest(path.join(dir, manifestFile)), dir };
+  const manifestFiles = files.filter((f: string) => f.endsWith('.manifest.json'));
+  const manifestFile = manifestFiles.find((f) => f !== SERVER_MANIFEST_FILE);
+  if (manifestFiles.includes(SERVER_MANIFEST_FILE)) {
+    const own = readFrontmcpManifest(path.join(dir, SERVER_MANIFEST_FILE), manifestFile === undefined);
+    if (own) return { data: own, dir };
+  }
+  return manifestFile ? { data: readInstallManifest(path.join(dir, manifestFile)), dir } : null;
+}
+
+/**
+ * The install manifest in `frontmcp.manifest.json`, where an app named `frontmcp` has its own and `frontmcp build`
+ * describes the server of any app. Next to another manifest it is read only when it is that app's and valid.
+ */
+function readFrontmcpManifest(file: string, isOnly: boolean): ExecManifest | undefined {
+  try {
+    const manifest = readInstallManifest(file);
+    if (isOnly || manifest.name === 'frontmcp') return manifest;
+  } catch (err) {
+    if (isOnly && !isServerManifest(file)) throw err;
+  }
+  return undefined;
+}
+
+/** Whether `file` is the description of a server that `frontmcp build` writes. */
+function isServerManifest(file: string): boolean {
+  try {
+    return (JSON.parse(fs.readFileSync(file, 'utf-8')) as { manifestVersion?: unknown }).manifestVersion !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 /**
