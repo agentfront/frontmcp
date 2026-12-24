@@ -45,46 +45,46 @@ import {
 import { SkillToolValidator } from './skill-validator';
 import { SkillEmitter, type SkillChangeEvent } from './skill.events';
 import { createSkillInstance, type SkillInstance } from './skill.instance';
-import { normalizeSkill, skillDiscoveryDeps } from './skill.utils';
+import { isSameSkill, normalizeSkill, skillDiscoveryDeps } from './skill.utils';
 import type { SyncResult } from './sync/sync-state.interface';
 
 /** Page size of `listSkills` when the caller names no `limit` (the skill providers' default). */
 const DEFAULT_LIST_LIMIT = 50;
 
-/** A skill whose id is another skill's `<skill-path>`, and that other skill. */
-interface IdPathCollision {
-  idOwner: SkillEntry;
-  pathOwner: SkillEntry;
-}
-
 /**
- * The first skill whose id is another skill's `<skill-path>`.
+ * Why two of the skills cannot be served together; undefined when they can.
  *
- * `skills/load` and `loadSkill(<id>)` find a skill by its id, and `skill://<skill-path>/SKILL.md` by its
- * path (`findSkillByPath`), so an id that is another skill's path names one skill in the first and the
- * other in the second. An id that is its own path addresses only that skill.
+ * - An id that is another skill's `<skill-path>`: `skills/load` and `loadSkill(<id>)` find a skill by its id, and
+ *   `skill://<skill-path>/SKILL.md` by its path (`findSkillByPath`), so the id names one skill in the first and the
+ *   other in the second. An id that is its own path addresses only that skill.
+ * - Two skills with one id (a skill without an id has its name for it): `skills/load`, the search index and the reads
+ *   of a skill's files find its content by the id. One that two apps register is one skill ({@link isSameSkill}).
  */
-function findIdPathCollision(skills: readonly SkillEntry[]): IdPathCollision | undefined {
+function findSkillCollision(skills: readonly SkillEntry[]): { skill: SkillEntry; reason: string } | undefined {
   const byPath = new Map<string, SkillEntry>();
   for (const skill of skills) {
     const path = skill.getSkillPath();
     if (!byPath.has(path)) byPath.set(path, skill);
   }
-  for (const idOwner of skills) {
-    const id = idOwner.metadata.id;
-    if (!id || id === idOwner.getSkillPath()) continue;
-    const pathOwner = byPath.get(id);
-    if (pathOwner) return { idOwner, pathOwner };
+  const byId = new Map<string, SkillEntry>();
+  for (const skill of skills) {
+    const { id, name } = skill.metadata;
+    const pathOwner = id && id !== skill.getSkillPath() ? byPath.get(id) : undefined;
+    if (pathOwner) {
+      const owner = pathOwner.metadata.name;
+      const reason = `id "${id}" of skill "${name}" is the skill:// path of skill "${owner}". Give one of them another id or name.`;
+      return { skill, reason };
+    }
+    const other = byId.get(id ?? name);
+    if (other && !isSameSkill(other.record, skill.record)) {
+      const [first, second] = [other, skill].map(
+        (s) => `"${s.metadata.name}" (skill://${s.getSkillPath()} of ${s.owner.kind} "${s.owner.id}")`,
+      );
+      return { skill, reason: `id "${id ?? name}" names two skills, ${first} and ${second}. Give one another id.` };
+    }
+    byId.set(id ?? name, skill);
   }
   return undefined;
-}
-
-function describeIdPathCollision({ idOwner, pathOwner }: IdPathCollision): string {
-  const id = idOwner.metadata.id;
-  return (
-    `id "${id}" of skill "${idOwner.metadata.name}" is the skill:// path of skill "${pathOwner.metadata.name}". ` +
-    'Give one of them another id or name.'
-  );
 }
 
 /**
@@ -591,10 +591,7 @@ export default class SkillRegistry
       }
     }
 
-    const collision = findIdPathCollision(this.listAllInstances());
-    if (collision) {
-      throw new InvalidSkillError(collision.idOwner.metadata.name, describeIdPathCollision(collision));
-    }
+    this.assertNoCollision();
 
     // Build indexes
     this.reindex();
@@ -607,6 +604,12 @@ export default class SkillRegistry
     );
 
     this.bump('reset');
+  }
+
+  /** Refuse two skills that one id, or one id and a path, name. */
+  assertNoCollision(): void {
+    const collision = findSkillCollision(this.listAllInstances());
+    if (collision) throw new InvalidSkillError(collision.skill.metadata.name, collision.reason);
   }
 
   /* -------------------- Adoption -------------------- */
@@ -1532,10 +1535,8 @@ export default class SkillRegistry
       this.dynamicRows.filter((r) => r.instance.name === id || superseded.has(r.instance.name)).map((r) => r.instance),
     );
     for (const skills of this.namespacesServingThis()) {
-      const collision = findIdPathCollision([...skills.filter((other) => !leaving.has(other)), instance]);
-      if (collision) {
-        throw new PublicMcpError(`registerSkillContent: ${describeIdPathCollision(collision)}`, 'INVALID_PARAMS');
-      }
+      const collision = findSkillCollision([...skills.filter((other) => !leaving.has(other)), instance]);
+      if (collision) throw new PublicMcpError(`registerSkillContent: ${collision.reason}`, 'INVALID_PARAMS');
     }
     if (existingIdx !== -1) {
       this.dynamicRows.splice(existingIdx, 1);
@@ -1543,7 +1544,7 @@ export default class SkillRegistry
     // A superseded skill the new one collides with leaves in this same commit, so an id never names two skills.
     const mutable = this.asMutableProvider(storage);
     const removed = this.dynamicRows
-      .filter((r) => superseded.has(r.instance.name) && findIdPathCollision([r.instance, instance]))
+      .filter((r) => superseded.has(r.instance.name) && findSkillCollision([r.instance, instance]))
       .map((r) => r.instance.name);
     for (const removedId of removed) {
       this.withdrawDynamicSkill(removedId, mutable);

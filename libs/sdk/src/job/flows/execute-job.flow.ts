@@ -2,6 +2,7 @@
 import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
+import { appIdOfEntry } from '../../auth/app-grant';
 import {
   Flow,
   FlowBase,
@@ -20,7 +21,6 @@ import { runOnSurface } from '../../context/call-surface';
 import { InternalMcpError, JobNotAuthorizedError, JobTimeoutError } from '../../errors';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
-import type ProviderRegistry from '../../provider/provider.registry';
 import { type JobAdmissionSlot } from '../job-admission';
 import {
   afterDelay,
@@ -40,8 +40,13 @@ import {
   type JobRunRecorder,
 } from '../job-attempt';
 import { jobContextProviders } from '../job-context-providers';
-import { JobPermissionGuard } from '../job-permission.guard';
-import { assertRunOwnerLive, assertWorkloadCallerLive, registrantRefOf, type RunOwnerRef } from '../job-run-access';
+import {
+  assertRunOwnerLive,
+  assertWorkloadCallerLive,
+  mayUseEntry,
+  registrantRefOf,
+  type RunOwnerRef,
+} from '../job-run-access';
 import { runnerOf } from '../runner/job-runner';
 import { type JobRunProgress } from '../store/job-state.interface';
 
@@ -173,10 +178,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
    */
   static override resolveHookOwnerId(rawInput: unknown, scope: ScopeEntry): string | undefined {
     const job = jobOf(rawInput);
-    if (!job) return undefined;
-    // The app whose provider registry the job is built on, or one below it (an ESM app's loaded version)
-    const appProviders = job.providers.subtreeBelow(scope.providers as ProviderRegistry);
-    return scope.apps.getApps().find((app) => app.providers === appProviders)?.id;
+    return job && appIdOfEntry(scope, job);
   }
 
   /** The class of the job, whose `static` hooks run from `parseInput` on (#701). */
@@ -206,9 +208,9 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * The job's `permissions` for `execute`, checked on every attempt, and the WAG entries of a caller that is a WAG
-   * principal, of the stored owner of a detached run, and of the registrant of a runtime job or workflow. A denial is
-   * not retried. Both are checked within `ctx.signal` and `ctx.timeoutMs`, the `permissions` first; while the registry
+   * The job's `permissions` for `execute`, and that the caller registered it, for a job registered at runtime, checked
+   * on every attempt, and the WAG entries of a caller that is a WAG principal, of the stored owner of a detached run, and
+   * of the registrant of a runtime job or workflow. A denial is not retried. Both are checked within `ctx.signal` and `ctx.timeoutMs`, the `permissions` first; while the registry
    * cannot be read the attempt waits and checks both again, so each is fresh at admission. The job execution manager
    * also checks them when a run starts, before any run record exists, so a caller that may not run the job leaves no
    * state behind.
@@ -234,17 +236,13 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     if (refusal) throw refusal.error;
   }
 
-  /** Refuse the attempt with `JobNotAuthorizedError` when the caller does not satisfy the job's `execute` permissions. */
+  /** Refuse the attempt with `JobNotAuthorizedError` when the caller may not execute the job, as `mayUseEntry` decides. */
   private async assertMayExecute(): Promise<void> {
     const { job } = this.state.required;
-    const allowed = await JobPermissionGuard.check(
-      job.metadata.permissions,
-      'execute',
-      this.state.authInfo,
-      this.input.ctx.authoritiesContextBuilder,
-    );
-    if (!allowed) {
-      this.logger.warn(`checkJobAuthorization: caller does not satisfy the execute permissions of "${job.name}"`);
+    const { authInfo } = this.state;
+    const { runOwner, authoritiesContextBuilder } = this.input.ctx;
+    if (!(await mayUseEntry(this.scope, job, ['execute'], { authInfo, runOwner, authoritiesContextBuilder }))) {
+      this.logger.warn(`checkJobAuthorization: the caller may not execute "${job.name}"`);
       throw new JobNotAuthorizedError(job.name);
     }
   }

@@ -22,7 +22,7 @@ import {
 } from '@frontmcp/auth';
 
 import { createProviderRegistryWithScope } from '../../__test-utils__/fixtures/scope.fixtures';
-import { Skill, SkillContext, type SkillContent } from '../../common';
+import { Skill, SkillContext, type ScopeEntry, type SkillContent } from '../../common';
 import { assertSkillAuthorized, filterSkillsByAuthorities, getSkillAuthorities } from '../skill-authorities.helper';
 import SkillRegistry from '../skill.registry';
 
@@ -42,6 +42,14 @@ class MockSkillContext extends SkillContext {
   }
 }
 
+/** The parts of a scope that say which apps a caller was granted: no app here needs a grant. */
+const APPS_OF_SCOPE = {
+  apps: { getApps: () => [] },
+  auth: undefined,
+  fullPath: '',
+  skills: undefined,
+} as unknown as Pick<ScopeEntry, 'apps' | 'auth' | 'fullPath' | 'skills'>;
+
 /** Build a real authorities engine + context builder with an `admin` profile. */
 function buildAuthoritiesScope() {
   const profiles = new AuthoritiesProfileRegistry();
@@ -52,6 +60,7 @@ function buildAuthoritiesScope() {
     claimsMapping: { roles: 'roles', permissions: 'permissions' },
   });
   return {
+    ...APPS_OF_SCOPE,
     authoritiesEngine: engine,
     authoritiesContextBuilder: ctxBuilder,
     authoritiesScopeMapping: undefined,
@@ -59,6 +68,7 @@ function buildAuthoritiesScope() {
 }
 
 const NO_ENGINE_SCOPE = {
+  ...APPS_OF_SCOPE,
   authoritiesEngine: undefined,
   authoritiesContextBuilder: undefined,
   authoritiesScopeMapping: undefined,

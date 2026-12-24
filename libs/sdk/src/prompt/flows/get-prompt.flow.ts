@@ -6,6 +6,7 @@ import { GetPromptRequestSchema, GetPromptResultSchema, type AuthInfo } from '@f
 
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { appIdOfEntry, assertAppGranted } from '../../auth/app-grant';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
@@ -38,7 +39,7 @@ import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { appOwnerIdOf } from '../../utils/lineage.utils';
-import { lookupPrompt } from '../prompt-lookup.utils';
+import { grantedPrompt, lookupPrompt } from '../prompt-lookup.utils';
 
 const inputSchema = z.object({
   request: GetPromptRequestSchema,
@@ -80,6 +81,7 @@ const plan = {
     'checkEnabled',
     'checkAppLoaded',
     'checkPublicAccess',
+    'checkAppGrant',
     'checkEntryAuthorities',
     'createPromptContext',
   ],
@@ -233,12 +235,13 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     const { name } = this.state.required.input;
     this.logger.verbose(`findPrompt: looking for prompt with name "${name}"`);
 
-    const prompt = resolvedPrompts.take(this.rawInput, name) ?? lookupPrompt(this.scope.prompts, name);
+    const found = resolvedPrompts.take(this.rawInput, name) ?? lookupPrompt(this.scope.prompts, name);
 
-    if (!prompt) {
+    if (!found) {
       this.logger.warn(`findPrompt: prompt "${name}" not found`);
       throw new PromptNotFoundError(name);
     }
+    const prompt = grantedPrompt(this.scope, found, name, this.state.authInfo);
 
     // `availableWhen` gates prompts/get, not only the listing: a surface the prompt isn't offered on
     // answers like an unknown prompt, and a process-wide axis answers EntryUnavailableError.
@@ -310,6 +313,15 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       this.scope,
       buildPartitionContext(this.tryGetContext()),
     );
+  }
+
+  /** Refuse a caller whose token was not granted the prompt's app, as a call of one of its tools is refused. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { prompt, authInfo } = this.state;
+    if (!prompt) return;
+    const appId = appIdOfEntry(this.scope, prompt, this.scope.prompts.lineageOf(prompt));
+    assertAppGranted(this.scope, appId, prompt.name, authInfo);
   }
 
   /**

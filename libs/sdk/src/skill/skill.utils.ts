@@ -119,6 +119,23 @@ export function isSkillRecord(item: unknown): item is SkillRecord {
 }
 
 /**
+ * Whether two records are of one skill: one class or `skill()` result, or one folder that `skillDir()` read twice, with
+ * the same metadata. Their tools may differ: a package's skill names them with the namespace of the app that loads it.
+ */
+export function isSameSkill(a: SkillRecord, b: SkillRecord): boolean {
+  const isSameFolder = a.kind === SkillKind.FILE && b.kind === SkillKind.FILE && a.filePath === b.filePath;
+  if (a.provide !== b.provide && !isSameFolder) return false;
+  const functions: unknown[] = [];
+  const textOf = (metadata: SkillMetadata) =>
+    JSON.stringify({ ...metadata, tools: undefined }, (_key, value: unknown) => {
+      if (typeof value !== 'function') return value;
+      if (!functions.includes(value)) functions.push(value);
+      return `function ${functions.indexOf(value)}`;
+    });
+  return textOf(a.metadata) === textOf(b.metadata);
+}
+
+/**
  * Get dependency tokens from a skill record for DI graph validation.
  *
  * @param rec - The skill record

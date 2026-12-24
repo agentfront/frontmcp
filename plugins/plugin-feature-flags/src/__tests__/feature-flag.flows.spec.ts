@@ -594,6 +594,8 @@ describe('FeatureFlagPlugin and the skill catalog in the initialize instructions
 });
 
 const SWAPPABLE_PATH = 'swappable-skill';
+/** An id names one skill of the server, so the replacement has its own; its name gives it the path. */
+const REPLACEMENT_ID = 'swappable-skill-replacement';
 
 @Skill({
   name: SWAPPABLE_PATH,
@@ -608,7 +610,7 @@ class SwappableSkill extends SkillContext {}
 class ShadowSwappableSkillTool extends ToolContext {
   async execute() {
     await this.scope.skills.registerSkillContent({
-      id: SWAPPABLE_PATH,
+      id: REPLACEMENT_ID,
       name: SWAPPABLE_PATH,
       description: 'Unflagged replacement workflow',
       instructions: 'Unflagged replacement steps.',
@@ -621,7 +623,7 @@ class ShadowSwappableSkillTool extends ToolContext {
 @Tool({ name: 'unshadow_swappable_skill', inputSchema: {} })
 class UnshadowSwappableSkillTool extends ToolContext {
   async execute() {
-    await this.scope.skills.unregisterSkill(SWAPPABLE_PATH);
+    await this.scope.skills.unregisterSkill(REPLACEMENT_ID);
     return { shadowed: false };
   }
 }

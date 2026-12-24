@@ -82,6 +82,16 @@ describe('App.esm()', () => {
     expect((await srv.listResources()).resources.map((resource) => resource.uri)).toEqual(['status://acme']);
   });
 
+  it('does not start with a tool whose fields @Tool refuses, unless the filter leaves it out', async () => {
+    const unreadable = { name: 'unreadable', visibility: 'sometimes', execute: async () => ({ content: [] }) };
+    const manifest = { ...loadResult.manifest, tools: [...(loadResult.manifest.tools ?? []), unreadable] };
+    load.mockResolvedValue({ ...loadResult, manifest });
+
+    await expect(createGateway({})).rejects.toThrow(/"acme\.unreadable" of a package: visibility: /);
+    const srv = await createGateway({ filter: { exclude: { tools: ['unreadable'] } } });
+    expect((await srv.listTools()).tools.map((tool) => tool.name)).toEqual(['acme.drop-tables', 'acme.echo']);
+  });
+
   it('loads every kind of entry the manifest exports, and warns about none', async () => {
     @Job({ name: 'nightly', inputSchema: {}, outputSchema: {} })
     class NightlyJob extends JobContext {

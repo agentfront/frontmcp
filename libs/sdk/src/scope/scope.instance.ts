@@ -2352,6 +2352,7 @@ export class Scope extends ScopeEntry {
     assertEntryAuthorities(this._authoritiesEngine, this._authoritiesContextBuilder, entriesWithAuthorities(app));
     const problems = findUnenforcedMetadata({ hooks: this.scopeHooks, tools, resources, prompts, agents, skills });
     if (problems.length > 0) throw new UnenforcedMetadataError(problems);
+    this.scopeSkills.assertNoCollision();
     checkHookOrder(hookRunsOf(this.scopeHooks), (message) => this.logger.warn(message));
     // One at a time: lazy apps loading at once must not each set up a guard manager, the last one replacing the others
     const setup = this.lateGuardSetup.then(() => this.initGuardForDeclaredLimits(tools.getTools(true)));

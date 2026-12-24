@@ -4,7 +4,7 @@
  */
 import 'reflect-metadata';
 
-import { Agent, AgentContext, App, Skill, skill } from '../../common';
+import { Agent, AgentContext, App, Skill, skill, type FrontMcpConfigInput } from '../../common';
 import type { DirectMcpServer } from '../../direct/direct.types';
 import { normalizeEsmExport, type FrontMcpPackageManifest } from '../../esm-loader/esm-manifest';
 import { EsmModuleLoader, type EsmLoadResult } from '../../esm-loader/esm-module-loader';
@@ -129,6 +129,23 @@ describe('App.esm() skills and agents', () => {
     expect(toolNames).not.toContain('invoke_planner');
   });
 
+  it('serves a skill of a package that two apps load once', async () => {
+    const plainSkill = { name: 'summarize', description: 'Summarize', instructions: 'Echo it.', tools: ['echo'] };
+    load.mockResolvedValue(loaded({ tools: [echoTool], skills: [ReviewSkill, triageSkill, plainSkill] }));
+    const { FrontMcpInstance } = await import('../../front-mcp/front-mcp');
+    server = await FrontMcpInstance.createDirect({
+      info: { name: 'esm-gateway', version: '1.0.0' },
+      apps: ['acme', 'team'].map((name) => App.esm('@acme/tools@^1.0.0', { name, namespace: name })),
+    });
+
+    expect((await skillUris(server)).sort()).toEqual([
+      'skill://review/SKILL.md',
+      'skill://summarize/SKILL.md',
+      'skill://triage/SKILL.md',
+    ]);
+    expect((await server.listTools()).tools.map((tool) => tool.name).sort()).toEqual(['acme.echo', 'team.echo']);
+  });
+
   it('serves the skills and agents of a default-exported @App class', async () => {
     @App({ name: 'support', skills: [ReviewSkill], agents: [helperAgent('helper', () => 'helped')] })
     class SupportApp {}
@@ -176,12 +193,16 @@ describe('App.esm() skills and agents across versions', () => {
     poller = undefined;
   });
 
-  async function startPolling(first: EsmLoadResult): Promise<{ srv: DirectMcpServer; poll: () => Promise<void> }> {
+  async function startPolling(
+    first: EsmLoadResult,
+    options: Pick<FrontMcpConfigInput, 'skills'> = {},
+  ): Promise<{ srv: DirectMcpServer; poll: () => Promise<void> }> {
     load.mockResolvedValueOnce(first);
     const { FrontMcpInstance } = await import('../../front-mcp/front-mcp');
     server = await FrontMcpInstance.createDirect({
       info: { name: 'esm-gateway', version: '1.0.0' },
       apps: [App.esm('@acme/tools@^1.0.0', { namespace: 'acme', autoUpdate: { enabled: true } })],
+      ...options,
     });
     const started = poller;
     if (!started) throw new Error('the version poller did not start');
@@ -235,6 +256,19 @@ describe('App.esm() skills and agents across versions', () => {
     await poll();
 
     expect(textOf(await srv.callTool('invoke_helper', {}))).toBe('v1');
+  });
+
+  it('keeps the loaded version when the new one exports a skill with the id of a skill of the server', async () => {
+    const { srv, poll } = await startPolling(loaded({ agents: [helperAgent('helper', () => 'v1')] }), {
+      skills: [ReviewSkill],
+    });
+    const other = skill({ name: 'review', description: 'Review a plan', instructions: 'Read the plan.' });
+    load.mockResolvedValueOnce(loaded({ agents: [helperAgent('helper', () => 'v2')], skills: [other] }, '1.1.0'));
+
+    await poll();
+
+    expect(textOf(await srv.callTool('invoke_helper', {}))).toBe('v1');
+    expect(scopeOf(srv).skills.listAllInstances()).toHaveLength(1);
   });
 
   it('lets an agent run that started on the old version finish on it', async () => {

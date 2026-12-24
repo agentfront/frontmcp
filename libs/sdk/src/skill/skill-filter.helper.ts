@@ -44,7 +44,14 @@ type SkillFilterScope = Pick<ScopeEntry, 'runFlowForOutput'>;
 type SkillDiscoveryScope = SkillFilterScope &
   Pick<
     ScopeEntry,
-    'authoritiesEngine' | 'authoritiesContextBuilder' | 'authoritiesScopeMapping' | 'providers' | 'skills'
+    | 'authoritiesEngine'
+    | 'authoritiesContextBuilder'
+    | 'authoritiesScopeMapping'
+    | 'apps'
+    | 'auth'
+    | 'fullPath'
+    | 'providers'
+    | 'skills'
   >;
 
 /**

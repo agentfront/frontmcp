@@ -345,7 +345,8 @@ class OrderResource extends ResourceContext<{ id: number }> {
 ```
 
 - The URI carries strings: a field that wants a number coerces it (`z.coerce.number()`). When the schema gives values that are not strings, pass their type to `ResourceContext<...>`.
-- Invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`.
+- Invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`, on `resources/read` and `resources/subscribe`.
+- The template's `authorities` see the value the schema gives as their input (`input.id`, `{ fromInput: 'id' }`): compare the number above with `value: 7`, not `'7'`.
 - A schema whose JSON Schema names a property the template has no variable for, or is not an object, stops startup (`ENTRY_SCHEMA_INVALID`). `@ResourceTemplate` checks `execute()`'s `params` against the schema, and `resourceTemplate({ paramsSchema })` types its handler's `params`.
 
 ## Function-Style Builders

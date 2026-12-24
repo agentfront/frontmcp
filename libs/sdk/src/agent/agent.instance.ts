@@ -6,6 +6,8 @@ import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
 import { type CallToolRequest, type CallToolResult, type TextContent, type Tool } from '@frontmcp/protocol';
 import { namespacedName } from '@frontmcp/utils';
 
+import { argumentsOf, settledParse } from '../builtin/authorities/authorities-input';
+import { AUTHORITIES_NOT_CONFIGURED } from '../builtin/authorities/authorities-not-configured';
 import { ConfigService } from '../builtin/config';
 import {
   AgentContext,
@@ -665,6 +667,8 @@ export class AgentInstance<
           ...(requestId !== undefined ? { requestId } : {}),
           ...(toolCtx.signal ? { signal: toolCtx.signal } : {}),
         },
+        // Not found again by its name, which an agent of another app may share
+        agent: this,
         gatedBy: 'tools:call-tool',
       });
     };
@@ -873,7 +877,7 @@ export class AgentInstance<
   /** The agents of the scope this agent is registered in that it may call (`swarm`). */
   private getSwarmAgents(): AgentInstance[] {
     if (!this.canSeeSwarm()) return [];
-    return this.scope.agents?.getVisibleAgentsFor(this.id) ?? [];
+    return this.scope.agents?.getVisibleAgentsFor(this) ?? [];
   }
 
   /** With `execution.inheritParentTools`, the tools of the scope this agent is registered in, other than agents. */
@@ -941,17 +945,17 @@ export class AgentInstance<
         return this.callToolThrough(this.agentScope, tool, args, ctx);
       }
 
-      // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled` or `authorities`
+      // Direct execution - faster but bypasses plugins/hooks, never the tool's `enabled`, `inputSchema` or `authorities`
       await this.assertToolEnabled(tool);
-      await this.assertToolAuthorized(tool, ctx.authInfo, args);
+      const input = await this.authorizedToolInput(tool, ctx.authInfo, args);
       const runningTool = runningToolOf(tool);
       // The tool's code sees the agent's surface as `getCallSurface()`, as it would through the flow.
       return runOnSurface(AGENT_SURFACE, async () => {
         // The agent's context providers are the agent's, not the tool's: the tool builds its own.
         const { contextProviders: _agentProviders, ...toolCtx } = ctx;
-        const toolContext = runAsTool(runningTool, () => tool.create(args, toolCtx as ToolCallExtra));
+        const toolContext = runAsTool(runningTool, () => tool.create(input, toolCtx as ToolCallExtra));
         try {
-          return await runAsTool(runningTool, () => Promise.resolve(toolContext.execute(args)));
+          return await runAsTool(runningTool, () => Promise.resolve(toolContext.execute(input)));
         } catch (error) {
           throw failureOf(error);
         }
@@ -1050,6 +1054,24 @@ export class AgentInstance<
   }
 
   /**
+   * The arguments a tool this agent runs directly (`execution.useToolFlow: false`) gets, as `checkEntryAuthorities` and
+   * `validateInput` of tools:call-tool settle them: parsed once with its `inputSchema`, its `authorities` decided on that
+   * parse. Arguments that do not parse are refused with `InvalidInputError`, once the authorities allow the caller.
+   */
+  private async authorizedToolInput(
+    tool: ToolEntry,
+    authInfo: AgentCallExtra['authInfo'] | undefined,
+    args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const call = { name: tool.metadata.name, arguments: args };
+    const parsed = await settledParse(() => tool.parseInput(call));
+    await this.assertToolAuthorized(tool, authInfo, argumentsOf(call, parsed));
+    if ('value' in parsed) return (parsed.value ?? {}) as Record<string, unknown>;
+    const { error } = parsed;
+    throw error instanceof z.ZodError ? new InvalidInputError('Invalid tool input', error.issues) : error;
+  }
+
+  /**
    * The `checkEntryAuthorities` stage of tools:call-tool, for a tool this agent runs directly
    * (`execution.useToolFlow: false`): the caller the agent runs for must satisfy the tool's `authorities`.
    */
@@ -1067,7 +1089,7 @@ export class AgentInstance<
     const ctxBuilder = this.scope.authoritiesContextBuilder;
     // Unreachable once the server has started (it refuses to start this way); fail closed regardless.
     if (!engine || !ctxBuilder) {
-      throw new AuthorityDeniedError({ entryType: 'Tool', entryName, deniedBy: 'authorities are not configured' });
+      throw new AuthorityDeniedError({ entryType: 'Tool', entryName, deniedBy: AUTHORITIES_NOT_CONFIGURED });
     }
 
     const result = await engine.evaluate(

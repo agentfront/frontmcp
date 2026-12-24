@@ -7,6 +7,7 @@ import { namespacedName } from '@frontmcp/utils';
 
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { appIdOfEntry, grantedRegistration, isAppGranted } from '../../auth/app-grant';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
@@ -25,7 +26,7 @@ import { availabilityForCall, callSurfaceOf } from '../../common/availability';
 import { runOnSurface } from '../../context/call-surface';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
 import { ResolvedEntries } from '../../flows/resolved-entries';
-import { lookupPrompt } from '../../prompt/prompt-lookup.utils';
+import { grantedPrompt, lookupPrompt } from '../../prompt/prompt-lookup.utils';
 import { enforceResourcePublicAccess } from '../../resource/resource-public-access';
 import { isEntryEnabled, switchesOf } from '../../surface';
 import { hasUIConfig } from '../../tool/ui/ui-shared';
@@ -75,6 +76,7 @@ const plan = {
     'checkEnabled',
     'checkAppLoaded',
     'checkPublicAccess',
+    'checkAppGrant',
     'checkEntryAuthorities',
     'findWidgetTools',
   ],
@@ -214,8 +216,14 @@ export default class CompleteFlow extends FlowBase<typeof name> {
   async findReference() {
     this.logger.verbose('findReference:start');
     const { ref } = this.state.required;
-    const { prompt, resource } =
+    const found =
       resolvedReferences.take(this.rawInput, referenceKeyOf(ref)) ?? findCompletionReference(this.scope, ref);
+    const prompt =
+      found.prompt && ref.type === 'ref/prompt'
+        ? grantedPrompt(this.scope, found.prompt, ref.name, this.authInfo)
+        : undefined;
+    const resource =
+      found.resource && grantedRegistration(this.scope, this.scope.resources, found.resource, this.authInfo);
     // An entry `availableWhen` excludes from this call (its surface, or a process-wide axis) completes
     // nothing, exactly like a reference to an entry that doesn't exist.
     const callSurface = callSurfaceOf(this.input.ctx);
@@ -286,6 +294,16 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     }
   }
 
+  /** A prompt or resource of an app the caller's token was not granted completes nothing, as its `get` or `read` is refused. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { prompt, resource } = this.state;
+    let appId: string | undefined;
+    if (prompt) appId = appIdOfEntry(this.scope, prompt, this.scope.prompts.lineageOf(prompt));
+    else if (resource) appId = appIdOfEntry(this.scope, resource, this.scope.resources.lineageOf(resource));
+    if (!isAppGranted(this.scope, appId, this.authInfo)) this.completeNothing(`app "${appId}" is not granted`);
+  }
+
   /**
    * The referenced prompt's or resource's `authorities`, checked as `prompts/get` and `resources/read` check them. One
    * they refuse completes nothing, like a hidden one, so the answer carries no policy, values or scopes; the server log
@@ -303,8 +321,15 @@ export default class CompleteFlow extends FlowBase<typeof name> {
     const deniedBy = await this.authoritiesRefusalOf(authorities);
     if (deniedBy === undefined) return;
 
+    this.completeNothing(deniedBy);
+  }
+
+  /** Answer without values: the referenced prompt or resource is not for the caller, and the server log says why. */
+  private completeNothing(reason: string): void {
+    const { prompt, resource } = this.state;
+    const entry = prompt ?? resource;
     this.logger.debug(
-      `complete: ${prompt ? 'prompt' : 'resource'} "${entry.fullName || entry.name}" completes nothing: ${deniedBy}`,
+      `complete: ${prompt ? 'prompt' : 'resource'} "${entry?.fullName || entry?.name}" completes nothing: ${reason}`,
     );
     const output = { completion: { values: [] } };
     this.state.set({ prompt: undefined, resource: undefined, output });
