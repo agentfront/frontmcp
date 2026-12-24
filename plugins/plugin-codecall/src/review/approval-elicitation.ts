@@ -19,6 +19,10 @@ export const NOT_SHOWN_REASON = 'it cannot be shown to a person in full here, so
 /** What a `denied` adds when the run cannot wait for the person's answer. */
 export const NOT_PAUSED_REASON = 'the run could not be kept paused for the answer, so nobody was asked to approve it';
 
+/** What a `denied` adds when a resumed run needs an approval whose answer would come with the client's next request. */
+export const NOT_ASKED_ON_RESUME_REASON =
+  'a resumed run cannot wait for the answer on this protocol, so nobody was asked to approve it';
+
 /** Characters that do not show as themselves: controls, format characters (bidirectional, zero-width), line separators. */
 const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 

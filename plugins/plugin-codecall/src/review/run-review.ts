@@ -36,6 +36,8 @@ export interface RunReviewOptions {
   timeoutMs?: number;
   /** Whether a person can approve: the Approval plugin is installed, or the client can answer an elicitation. */
   hasApprovalChannel: boolean;
+  /** Why nobody can approve without an approval channel, where that is not what the server and the client support. */
+  noApprovalReason?: string;
   /** The tools that are not read-only and have already run in this run, in the order they first ran. */
   effectsSoFar?: () => readonly string[];
   /** Whether the run can pause at the call asked about now: an approval then resumes it from that call. */
@@ -154,6 +156,11 @@ export class RunReview {
     return this.options.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
   }
 
+  /** Whether the run goes on from an earlier one, whose calls ran. */
+  get resumes(): boolean {
+    return this.options.replaysRecord === true;
+  }
+
   /** The approvals this run's calls wait for. */
   get pendingApprovals(): Iterable<PendingApproval> {
     return this.pendingByCallIndex.values();
@@ -232,7 +239,11 @@ export class RunReview {
       return { ...request, decision: 'denied', reason: `${request.reason}; a person refused the approval` };
     }
     if (!this.options.hasApprovalChannel) {
-      return { ...request, decision: 'denied', reason: `${request.reason}; ${NO_APPROVAL_CHANNEL}` };
+      return {
+        ...request,
+        decision: 'denied',
+        reason: `${request.reason}; ${this.options.noApprovalReason ?? NO_APPROVAL_CHANNEL}`,
+      };
     }
     const repeated = consume && pending.call ? (this.options.effectsSoFar?.() ?? []) : [];
     if (pending.call && repeated.length > 0 && !this.options.canPause?.()) {

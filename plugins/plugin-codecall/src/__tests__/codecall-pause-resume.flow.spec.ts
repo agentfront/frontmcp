@@ -23,6 +23,7 @@ import {
   type CallToolResult,
   type ConnectOptions,
   type DirectClient,
+  type EnabledSource,
   type LogRecord,
 } from '@frontmcp/sdk';
 import { mkdtemp, rm, type StorageConfig } from '@frontmcp/utils';
@@ -145,6 +146,17 @@ class ReadRunTool extends ToolContext {
   }
 }
 
+let archiveIsOn = true;
+const archiveSwitch: EnabledSource = { get: () => archiveIsOn, subscribe: () => () => undefined };
+
+@Tool({ name: 'reports.archive', description: 'Archives the reports', inputSchema: {}, enabled: archiveSwitch })
+class ArchiveReportsTool extends ToolContext {
+  async execute() {
+    calls.push({ tool: 'reports.archive', args: {} });
+    return { archived: 2 };
+  }
+}
+
 /** A tool with a rule over the arguments of a call: the regions the caller works on. */
 @Tool({
   name: 'orders.move',
@@ -174,6 +186,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, elicitation = false) 
       PeekOrderTool,
       VoidOrderTool,
       MoveOrderTool,
+      ArchiveReportsTool,
     ],
     plugins: [CodeCallPlugin.init({ mode: 'codecall_only', ...options })],
   })
@@ -504,6 +517,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       status: 'denied',
       reason: 'Mail goes to our own domain only',
       runId: paused.runId,
+      paused: { call: { position: 1, tool: 'mail.send' } },
     });
     expect(called('mail.send')).toBe(0);
     expect(await call(client, 'codecall:status', { runId: paused.runId })).toMatchObject({ status: 'paused' });
@@ -552,11 +566,71 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     reviewerDown = false;
 
     expect(failed).toMatchObject({ status: 'review_failed', runId, paused: { call: { tool: 'orders.refund' } } });
+    expect(failed.error?.message).toContain('codecall:resume the run again, or codecall:cancel it');
     expect(await call(client, 'codecall:status', { runId })).toMatchObject({ status: 'paused' });
     expect(await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
       status: 'ok',
     });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
+  });
+
+  it('says that the run is paused when the review of its corrected arguments fails', async () => {
+    const reviewer = ({ code }: { code: string }) => {
+      if (code.startsWith('return await callTool("orders.refund"')) throw new Error('the reviewer is down');
+      return { decision: 'allow' as const };
+    };
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { reviewer, policy: 'Any' } });
+    const client = await open(config, `correction-review-down-${runtime}`);
+    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+
+    const failed = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } });
+
+    expect(failed).toMatchObject({ status: 'review_failed', runId, paused: { call: { tool: 'orders.refund' } } });
+    expect(failed.error?.message).toContain('codecall:resume the run again, or codecall:cancel it');
+    expect([called('orders.note'), called('orders.refund')]).toEqual([1, 0]);
+  });
+
+  it('denies corrected arguments a person is to approve without the Approval plugin, and keeps the run paused', async () => {
+    const reviewer = ({ code }: { code: string }) =>
+      code.startsWith('return await callTool("orders.refund"')
+        ? { decision: 'needs_approval' as const, reason: 'A person reads each refund' }
+        : { decision: 'allow' as const };
+    const review = { reviewer, policy: 'Refunds' };
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review }, true);
+    const onElicitation = async () => ({ action: 'accept' as const, content: { approve: true } });
+    const client = await open(config, `correction-approval-${runtime}`, { onElicitation });
+    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+
+    const denied = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } });
+
+    expect(denied).toMatchObject({
+      status: 'denied',
+      reason:
+        "A person reads each refund; nobody can approve a resume's arguments here: only the Approval plugin can, and " +
+        'the server does not have it',
+      paused: { call: { tool: 'orders.refund' } },
+    });
+    expect(called('orders.refund')).toBe(0);
+  });
+
+  it('says how to go on when a tool whose result the run replays is switched off, and resumes once it is on', async () => {
+    const client = await open(serverConfig({ vm, runs: { storage: { type: 'memory' } } }), `switched-off-${runtime}`);
+    const { runId } = await call(client, 'codecall:execute', {
+      script:
+        "await callTool('reports.archive', {});\nreturn await callTool('orders.refund', { id: 'o1', cents: -1 });",
+    });
+    const resume = () => call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 5 } });
+
+    archiveIsOn = false;
+    const refused = await resume().finally(() => (archiveIsOn = true));
+
+    expect(refused).toMatchObject({
+      status: 'denied',
+      reason: expect.stringContaining('It stays paused: codecall:resume it once the tool is allowed again'),
+      paused: { call: { position: 2, tool: 'orders.refund' } },
+    });
+    expect(await resume()).toMatchObject({ status: 'ok', result: { refunded: 5 } });
+    expect([called('reports.archive'), called('orders.refund')]).toEqual([1, 1]);
   });
 
   it('writes a line the paused run logged to the server log once, across the pause and the resume', async () => {

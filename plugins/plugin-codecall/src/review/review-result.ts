@@ -16,21 +16,42 @@ export type CodeCallReviewResult =
 
 const REVIEW_STATUSES: ReadonlySet<string> = new Set(['needs_changes', 'needs_approval', 'denied', 'review_failed']);
 
-/** What a failed review leaves behind: nothing before the script ran, the calls before it after a call. */
-function whatRanBefore(outcome: CodeCallReviewOutcome): string {
-  if (outcome.phase === undefined || outcome.phase === 'script') {
-    return 'Nothing ran, so the same script can be sent again.';
-  }
-  return 'The calls before it ran, and their effects are not rolled back.';
+/** What a run goes on from: a paused run that `codecall:resume` resumes, or its own part before an approval. */
+export type RunGoesOnFrom = 'pause' | 'approval';
+
+const HOW_TO_GO_ON: Record<RunGoesOnFrom, string> = {
+  pause:
+    'If the result has "paused", codecall:resume the run again, or codecall:cancel it before you send the calls that ' +
+    'did not run in a new script.',
+  approval: 'Send only the calls that did not run, in a new script.',
+};
+
+/**
+ * What a failed review leaves behind: nothing before the script ran, the calls before it after a call. A run that goes
+ * on from an earlier part leaves the calls that part made.
+ */
+function whatRanBefore(outcome: CodeCallReviewOutcome, goesOnFrom: RunGoesOnFrom | undefined): string {
+  if (outcome.phase === 'call') return 'The calls before it ran, and their effects are not rolled back.';
+  if (!goesOnFrom) return 'Nothing ran, so the same script can be sent again.';
+  return (
+    'No call ran now, and the effects of the calls the run made before are not rolled back. ' + HOW_TO_GO_ON[goesOnFrom]
+  );
 }
 
-/** The result for how the review ended a run. */
-export function reviewResultOf(outcome: CodeCallReviewOutcome, pending?: PendingApproval): CodeCallReviewResult {
+/** The result for how the review ended a run, which may go on from an earlier part of it. */
+export function reviewResultOf(
+  outcome: CodeCallReviewOutcome,
+  pending?: PendingApproval,
+  goesOnFrom?: RunGoesOnFrom,
+): CodeCallReviewResult {
   const findings = outcome.findings ?? [];
   const reason = outcome.reason ?? '';
   switch (outcome.status) {
     case 'review_failed':
-      return { status: 'review_failed', error: { message: `Review failed: ${reason}. ${whatRanBefore(outcome)}` } };
+      return {
+        status: 'review_failed',
+        error: { message: `Review failed: ${reason}. ${whatRanBefore(outcome, goesOnFrom)}` },
+      };
     case 'needs_changes':
       return { status: 'needs_changes', findings };
     case 'needs_approval':

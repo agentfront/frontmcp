@@ -254,8 +254,9 @@ script's `Date` and `Math.random()` values, and runs the paused call live, with 
 only. The answer is a `codecall:execute` result, which may pause again. `codecall:status` reads a run, and
 `codecall:cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
-(its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
-the pause are not written to the server's log again.
+(its script review failed or refused it) stays paused, and its answer has `paused` again: resume it, or
+`codecall:cancel` it before you send the calls that did not run in a new script. Lines the run logged before the pause
+are not written to the server's log again.
 
 ```typescript
 CodeCallPlugin.init({

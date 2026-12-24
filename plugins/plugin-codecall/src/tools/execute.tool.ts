@@ -34,6 +34,7 @@ import {
   clientCanElicit,
   isAnsweredByRetry,
   MAX_APPROVALS_ASKED,
+  NOT_ASKED_ON_RESUME_REASON,
   NOT_PAUSED_REASON,
   NOT_SHOWN_REASON,
   type ApprovalSubject,
@@ -158,6 +159,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /** The id of this call's run: its record's, and what each call's idempotency key is derived from. */
   protected scriptRunId: string = randomUUID();
 
+  /** Whether the tool goes on with a paused run. */
+  protected readonly resumesRun: boolean = false;
+
   /**
    * Resolve the server-side CodeCall policy for a tool name (GHSA-6w3j-82v5-6qrr).
    *
@@ -274,7 +278,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
       if (!this.goesOnWithAnswer(attempt, next !== undefined, source)) {
         const unpaused = unpausedResultOf(attempt.result, pending, attempt.effectsSoFar());
         if (unpaused === attempt.result) {
-          return this.unaskedApproval(attempt, attempt.result.reason, NOT_PAUSED_REASON);
+          const isResumeByRetry = source !== undefined && isAnsweredByRetry(this.tryGetContext());
+          const unasked = isResumeByRetry ? NOT_ASKED_ON_RESUME_REASON : NOT_PAUSED_REASON;
+          return this.unaskedApproval(attempt, attempt.result.reason, unasked);
         }
         // The Approval plugin can still approve the call of a run that is kept paused
         return this.tryGet(ApprovalServiceViewToken) ? attempt : { ...attempt, result: unpaused };
@@ -715,7 +721,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
         audit?.logExecutionFailure(executionId, script, durationMs, `review: ${reviewOutcome.status}`);
         const pending =
           budgets?.pendingApprovalAt(reviewOutcome.callIndex) ?? review?.pendingApprovalAt(reviewOutcome.callIndex);
-        return reviewResultOf(reviewOutcome, pending);
+        const goesOnFrom = this.resumesRun ? 'pause' : 'approval';
+        return reviewResultOf(reviewOutcome, pending, journal.replay?.replaysRun ? goesOnFrom : undefined);
       }
 
       // Map execution result to CodeCall result

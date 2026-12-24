@@ -8,6 +8,7 @@ import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import type { CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
+import { pausedAnswerOf } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord } from '../runs/run-record.store';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
@@ -41,6 +42,8 @@ import {
   outputSchema: resumeToolOutputSchema,
 })
 export default class ResumeTool extends CodeCallScriptTool {
+  protected override readonly resumesRun = true;
+
   async execute({ runId, arguments: sentArguments }: ResumeToolInput): Promise<CodeCallExecuteResult> {
     const runs = this.tryGet(CodeCallRunStoreToken);
     if (!runs?.keepsResultsOf(this)) throw runNotFoundError(runId);
@@ -49,16 +52,17 @@ export default class ResumeTool extends CodeCallScriptTool {
       throw runNeedsReplayedCallsError(runId);
     }
     const correctedArguments = sentArguments ?? run.pause.arguments;
+    const stillPaused = { runId, paused: pausedAnswerOf(run.pause) };
     const refusedTool = await this.toolNoLongerAllowed(run);
     if (refusedTool) {
       return {
         status: 'denied',
-        reason: `Tool "${refusedTool}", whose result the run would replay, is no longer allowed for this caller; the run was not resumed`,
-        runId,
+        reason: `Tool "${refusedTool}", whose result the run would replay, is no longer allowed for this caller; the run was not resumed. It stays paused: codecall:resume it once the tool is allowed again, or codecall:cancel it before you send the calls that did not run in a new script`,
+        ...stillPaused,
       };
     }
     const correctionRefused = correctedArguments && (await this.reviewCorrection(run, correctedArguments));
-    if (correctionRefused) return { ...correctionRefused, runId };
+    if (correctionRefused) return { ...correctionRefused, ...stillPaused };
     const keepPaused = await claimPausedRun(runs, run, this, this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs);
     this.scriptRunId = runId;
     const { pause, journal, clock, random, outputs, startedAt } = run;

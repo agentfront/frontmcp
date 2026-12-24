@@ -276,7 +276,7 @@ export const codeCallDeniedResultSchema = z.object({
   ...runFields,
 });
 
-/** The review itself failed: the same script can be sent again. */
+/** The review itself failed: the message says what ran, and how to go on. */
 export const codeCallReviewFailedResultSchema = z.object({
   status: z.literal('review_failed'),
   error: z.object({ message: z.string() }),

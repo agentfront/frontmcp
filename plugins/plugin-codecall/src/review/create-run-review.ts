@@ -16,7 +16,7 @@ import {
 import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
-import { ReviewRules, type ReviewedTool } from './review-rules';
+import { NO_APPROVAL_OF_ARGUMENTS, ReviewRules, type ReviewedTool } from './review-rules';
 import type CodeCallReviewService from './review.service';
 import { RunReview } from './run-review';
 
@@ -173,7 +173,8 @@ export async function createRunReview(
     effectsSoFar,
     canPause: caller.canPause,
     spendsAtScriptReview: caller.directCall === true,
-    replaysRecord: caller.journal?.replay?.replaysRun === true,
+    replaysRecord: caller.reviewersOnly === true || caller.journal?.replay?.replaysRun === true,
+    ...(caller.reviewersOnly && { noApprovalReason: NO_APPROVAL_OF_ARGUMENTS }),
     reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller)) : []),
     approvals,
     timeoutMs: options.timeoutMs,
