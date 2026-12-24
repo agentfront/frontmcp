@@ -232,14 +232,17 @@ export class SessionCredentialVault {
 
   /**
    * Add credentials to the subject's current vault, made when it has none. A sign-in can start a new vault meanwhile:
-   * they are added to that one too, twice at most.
+   * they are added to that one too, twice at most, but for those that the sign-in brought itself.
    *
    * @throws CredentialStorageError when sign-ins kept starting new vaults, and the current one lacks the credentials
    */
   async add(sub: UserStoreOwner, credentials: ReadonlyArray<{ key: string } & StoredCredential>): Promise<void> {
     for (let round = 0; round < 3; round++) {
       const vaultId = await this.ensureVault(sub);
-      for (const { key, secret, metadata } of credentials) await this.store(sub, vaultId, key, { secret, metadata });
+      for (const { key, secret, metadata } of credentials) {
+        if (round > 0 && (await this.storage.exists(this.dataKey(sub, vaultId, key)))) continue;
+        await this.store(sub, vaultId, key, { secret, metadata });
+      }
       if ((await this.getVaultId(sub)) === vaultId) return;
     }
     throw new CredentialStorageError('the user signed in again each time the credentials were added');
