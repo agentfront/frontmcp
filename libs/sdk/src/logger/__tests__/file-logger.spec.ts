@@ -75,6 +75,24 @@ describe('FileLogTransportInstance', () => {
     expect(files[0]).toMatch(/^test-app-.*\.log$/);
   });
 
+  const onPosix = process.platform === 'win32' ? it.skip : it;
+
+  onPosix(
+    'should keep the logs folder of the home folder to its owner, and leave a folder of your own as it is',
+    () => {
+      const modeOf = (folder: string) => fs.statSync(folder).mode & 0o777;
+      fs.chmodSync(tmpDir, 0o755);
+      createTransport();
+      delete process.env['FRONTMCP_LOG_DIR'];
+      process.env['FRONTMCP_HOME'] = path.join(tmpDir, 'home');
+      createTransport();
+
+      expect(modeOf(tmpDir)).toBe(0o755);
+      expect(modeOf(path.join(tmpDir, 'home', 'logs'))).toBe(0o700);
+      expect(fs.readdirSync(path.join(tmpDir, 'home', 'logs'))).toHaveLength(1);
+    },
+  );
+
   it('should write log records as plain text lines', () => {
     const transport = createTransport();
 

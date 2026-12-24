@@ -228,21 +228,25 @@ export async function skillToolsEnabledFor<T extends LoadedSkillTools>(
   );
 }
 
-/** The names of the tools whose `enabled` is off by a static switch, sorted: what a cached document must still match. */
-export function toolsSwitchedOff(scope: SkillToolSwitchesScope): string[] {
-  const off = [...firstToolsByName(scope.tools?.getTools(true) ?? []).values()].filter((tool) => {
-    const switches = switchesOf(scope, 'tools', tool);
-    return (Array.isArray(switches) ? switches : [switches]).some((one) => one === false);
-  });
-  return off.map((tool) => tool.name).sort();
-}
+/** The scope a loaded skill's tools are judged in. */
+export type SkillToolsScope = SkillToolSwitchesScope & Parameters<typeof skillToolsListedFor>[0];
 
-/** Whether a tool's `enabled` has a source, whose answer can change per request or over time. */
-export function hasToolSwitchSources(scope: SkillToolSwitchesScope): boolean {
-  return (scope.tools?.getTools(true) ?? []).some((tool) => {
-    const switches = switchesOf(scope, 'tools', tool);
-    return (Array.isArray(switches) ? switches : [switches]).some((one) => typeof one === 'object' && one !== null);
-  });
+/**
+ * A loaded skill's tools as this caller's `tools/list` has them. Every other one is reported as missing, without its
+ * schema: a tool of another surface, one its `authorities` or `publicAccess` leave out, and one that is off.
+ */
+export async function skillToolsOfferedTo<T extends LoadedSkillTools>(
+  scope: SkillToolsScope,
+  loaded: T,
+  caller: {
+    authInfo: Record<string, unknown>;
+    context: FrontMcpContext | undefined;
+    ctx?: unknown;
+    surface?: CallSurface;
+  },
+): Promise<T> {
+  const onSurface = skillToolsForCaller(loaded, scope.tools, caller.ctx, caller.surface);
+  return skillToolsEnabledFor(scope, await skillToolsListedFor(scope, onSurface, caller.authInfo), caller.context);
 }
 
 /** `loaded` with `names` moved from its available tools to its missing ones, and named in its warning. */

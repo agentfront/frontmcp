@@ -105,6 +105,17 @@ describe('pm sockets directory', () => {
     expect(fs.statSync(paths.PM_DIRS.sockets).mode & 0o777).toBe(0o700);
   });
 
+  posixIt('keeps the logs and pids folders to their owner, also those an earlier version created', () => {
+    const paths = pathsUnder(home);
+    fs.mkdirSync(paths.PM_DIRS.logs, { recursive: true, mode: 0o755 });
+    fs.chmodSync(paths.PM_DIRS.root, 0o755);
+
+    paths.ensurePmDirs();
+
+    const modeOf = (dir: string) => fs.statSync(dir).mode & 0o777;
+    expect([paths.PM_DIRS.logs, paths.PM_DIRS.pids, paths.PM_DIRS.root].map(modeOf)).toEqual([0o700, 0o700, 0o755]);
+  });
+
   posixIt('leaves the sockets directory mode to the commands that start a socket server', () => {
     const paths = pathsUnder(home);
     fs.mkdirSync(paths.PM_DIRS.sockets, { recursive: true, mode: 0o755 });

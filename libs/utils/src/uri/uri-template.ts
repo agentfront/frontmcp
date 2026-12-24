@@ -88,7 +88,7 @@ function paramNamesOf(parts: TemplatePart[]): string[] {
   return parts.flatMap((part) => (part.kind === 'param' ? [part.name] : []));
 }
 
-function escapeRegex(literal: string): string {
+export function escapeRegex(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
 }
 

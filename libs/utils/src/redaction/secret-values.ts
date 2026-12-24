@@ -1,6 +1,7 @@
 /** Replaces secrets a value repeats, such as the credential of a request in the error of the API that refused it. */
 
-const REDACTED = '[REDACTED]';
+import { escapeRegex } from '../uri/uri-template';
+import { jsonFormOf, REDACTED, redactParts } from './redact-parts';
 
 /** A shorter text is no secret, and replacing every `2` of an answer would leave nothing to read. */
 const MIN_SECRET_LENGTH = 4;
@@ -16,6 +17,11 @@ const HTML_NAMES: Readonly<Record<string, string>> = { '&': 'amp', '<': 'lt', '>
 /** `&#x2F;` or `&#47;` */
 const HTML_NUMBER = /&#(?:x([\da-f]{1,6})|(\d{1,7}));/iy;
 
+interface WrittenSecret {
+  secret: string;
+  characters: WrittenCharacter[];
+}
+
 /** One character of a secret and the ways a text writes it. */
 interface WrittenCharacter {
   character: string;
@@ -26,46 +32,65 @@ interface WrittenCharacter {
 }
 
 /**
- * A copy of a JSON value with each of the secrets replaced by `[REDACTED]` in its strings, names and numbers, also
- * where a secret is written with JSON escapes, percent-encoded or HTML-escaped. A secret shorter than 4 characters is
- * left.
+ * A JSON value with each of the secrets replaced by `[REDACTED]` in its strings, names and numbers, also where a secret
+ * is written with JSON escapes, percent-encoded or HTML-escaped. The parts that hold none are not copied. A secret
+ * shorter than 4 characters is left. `onFound` is called with each secret that is replaced. A `Map`, `Set` or `Error`
+ * that holds one becomes what `sanitizeToJson()` gives for it.
  */
-export function redactSecrets(value: unknown, secrets: readonly string[]): unknown {
+export function redactSecrets(value: unknown, secrets: readonly string[], onFound?: (secret: string) => void): unknown {
   const written = [...new Set(secrets)]
     .filter((secret) => secret.length >= MIN_SECRET_LENGTH)
     .sort((a, b) => b.length - a.length)
-    .map((secret) => Array.from(secret, writtenForms));
-  return written.length === 0 ? value : redactIn(value, written);
+    .map((secret) => ({ secret, characters: Array.from(secret, writtenForms) }));
+  if (written.length === 0) return value;
+  const starts = startsOf(written);
+  const redact = (text: string) => redactText(text, written, starts, onFound);
+  return redactParts(value, {
+    name: redact,
+    leaf: (part) => {
+      const text = String(part);
+      const redacted = redact(text);
+      return redacted === text ? part : redacted;
+    },
+    formOf: sanitizedFormOf,
+  });
 }
 
-function redactIn(value: unknown, secrets: WrittenCharacter[][]): unknown {
-  if (typeof value === 'string') return redactText(value, secrets);
-  if (typeof value === 'number') {
-    const text = String(value);
-    const redacted = redactText(text, secrets);
-    return redacted === text ? value : redacted;
-  }
-  if (Array.isArray(value)) return value.map((item) => redactIn(item, secrets));
-  if (typeof value !== 'object' || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([name, item]) => [redactText(name, secrets), redactIn(item, secrets)]),
-  );
+/** An object as `sanitizeToJson()` gives it where JSON writes nothing of it, and its JSON form otherwise. */
+function sanitizedFormOf(value: object): unknown {
+  if (value instanceof Map) return Object.fromEntries(Array.from(value, ([name, member]) => [String(name), member]));
+  if (value instanceof Set) return [...value];
+  if (value instanceof Error) return { name: value.name, message: value.message, stack: value.stack };
+  return jsonFormOf(value);
 }
 
-function redactText(text: string, secrets: WrittenCharacter[][]): string {
+/** Finds where one of the secrets can stand: the first two characters of one, each in any form. */
+function startsOf(secrets: WrittenSecret[]): RegExp {
+  const anyForm = ({ exact, escapes }: WrittenCharacter) =>
+    `(?:${['&#', ...exact, ...escapes].map(escapeRegex).join('|')})`;
+  const starts = secrets.map(({ characters: [first, second] }) => anyForm(first) + anyForm(second));
+  return new RegExp(['&#', ...starts].join('|'), 'gi');
+}
+
+function redactText(
+  text: string,
+  secrets: WrittenSecret[],
+  starts: RegExp,
+  onFound?: (secret: string) => void,
+): string {
   let redacted = '';
   let copiedUpTo = 0;
-  let index = 0;
-  while (index < text.length) {
-    let length = 0;
-    for (const secret of secrets) length ||= writtenLength(text, index, secret);
-    if (length === 0) {
-      index++;
-      continue;
+  starts.lastIndex = 0;
+  for (let start = starts.exec(text); start; start = starts.exec(text)) {
+    starts.lastIndex = start.index + 1;
+    for (const { secret, characters } of secrets) {
+      const length = writtenLength(text, start.index, characters);
+      if (length === 0) continue;
+      onFound?.(secret);
+      redacted += text.slice(copiedUpTo, start.index) + REDACTED;
+      copiedUpTo = starts.lastIndex = start.index + length;
+      break;
     }
-    redacted += text.slice(copiedUpTo, index) + REDACTED;
-    index += length;
-    copiedUpTo = index;
   }
   return copiedUpTo === 0 ? text : redacted + text.slice(copiedUpTo);
 }

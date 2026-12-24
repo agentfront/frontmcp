@@ -3985,3 +3985,172 @@ In 1.x the endpoints of a server with `splitByApp` or standalone apps keep the s
 ```
 
 **Automatic fix:** no
+
+## BC2-310: The structured log writes an object as JSON does
+
+**Package:** `@frontmcp/observability`, `@frontmcp/utils` | **Category:** change | **Severity:** low
+
+In 1.x the structured log copies the own members of an object you log, also when the object has a `toJSON()`, and `redactFields` passes over a class instance inside a logged object or list. In 2.0 both read an object as `JSON.stringify()` writes it: what its `toJSON()` returns, and the members of a class instance. A class instance with a member named in `redactFields` is a plain object in the log entry, with that member as `[REDACTED]`. The same holds for `redactFields()` of `@frontmcp/utils` and `@frontmcp/observability`, and for the calls `CallRecorderPlugin` records. In a log entry and with `redactFields()`, an `Error` with such a member keeps its name and message as members, and a class instance with members below the depth limit of five levels is `[TRUNCATED]`, as a plain object is. Unchanged: plain objects and lists, a class instance with nothing to redact, and `Date`, `Map`, `Set`, `RegExp` and `Error` values without such a member. To change: nothing for most servers. A callback sink or a caller of `redactFields()` that needs the class of a nested value (`entry.attributes.account instanceof Account`) reads its members instead.
+
+**Before:**
+
+```typescript
+observability: { logging: { redactFields: ['password'], sinks: [{ type: 'stdout' }] } }
+// 1.x
+this.logger.info('order', order); // the own members of `order`, whatever its toJSON() returns
+redactFields({ account: new Account('ada') }, ['password']).account; // the same instance, as it is
+```
+
+**After:**
+
+```typescript
+// 2.0
+this.logger.info('order', order); // what order.toJSON() returns
+redactFields({ account: new Account('ada') }, ['password']).account; // { owner: 'ada', password: '[REDACTED]' }
+```
+
+**Automatic fix:** no
+
+## BC2-311: The span of a request a tool sends names no query values
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+In 1.x the client span of a `this.fetch()` holds the URL of the request as it was given. In 2.0 its `url.full` names the scheme, host, path and query names, with `REDACTED` in place of each query value and of a user name and password, as the OpenTelemetry conventions describe, and it has no fragment. When the request fails, the fetch span and the spans of the call leave those values out of their status and `exception` event too. Unchanged: the request itself, a URL without a query, and every other attribute. To change: nothing in code. A dashboard or a sampling rule that reads a query value from `url.full` reads the path or a query name, or an attribute you set yourself with `this.telemetry.setAttributes()`.
+
+**Before:**
+
+```typescript
+// 1.x: the attributes of the client span of this.fetch('https://api.example.com/items?cursor=c2&limit=50')
+'url.full': 'https://api.example.com/items?cursor=c2&limit=50'
+```
+
+**After:**
+
+```typescript
+// 2.0
+'url.full': 'https://api.example.com/items?cursor=REDACTED&limit=REDACTED'
+```
+
+**Automatic fix:** no
+
+## BC2-312: The OTLP log sink does not follow redirects
+
+**Package:** `@frontmcp/observability` | **Category:** change | **Severity:** low
+
+In 1.x the `otlp` log sink follows a redirect of the collector's endpoint. In 2.0 it sends its headers and log lines to the configured `endpoint` alone: a 3xx answer is a failed export, reported on the console with the endpoint to change, and the sink keeps the lines for its next export, up to `maxQueueSize`. Unchanged: every other answer, and the export of traces. To change: set `endpoint` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) to the final URL of the collector, such as the `https://` one.
+
+**Before:**
+
+```typescript
+// 1.x: http://collector.example.com answers 308 to https://, and the logs arrive there
+observability: {
+  logging: {
+    sinks: [{ type: 'otlp', endpoint: 'http://collector.example.com' }];
+  }
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: name the endpoint that takes the logs
+observability: {
+  logging: {
+    sinks: [{ type: 'otlp', endpoint: 'https://collector.example.com' }];
+  }
+}
+```
+
+**Automatic fix:** no
+
+## BC2-313: Only its own user reads a server's log and process files
+
+**Package:** `@frontmcp/sdk`, `frontmcp` | **Category:** change | **Severity:** low
+
+In 1.x `~/.frontmcp/logs` and `~/.frontmcp/pids` (or those under `FRONTMCP_HOME`) and the log of the dev bridge (`.frontmcp/dev.log`) get the default access of the user's umask. In 2.0 only the user the server runs as can read them: the folders have mode 0700 and the bridge log 0600, also those 1.x created, once a server, `frontmcp start` or the `daemon start` of a built CLI uses them. Unchanged: `~/.frontmcp` itself, the folder `FRONTMCP_LOG_DIR` (or `--log-dir`) names, a `logs` or `pids` folder that is a symbolic link or belongs to another user, and Windows. To change: nothing when the same user reads the logs. A log collector that runs as another user reads a folder of `FRONTMCP_LOG_DIR`, which keeps the access you give it, or `~/.frontmcp/logs` as a symbolic link to such a folder.
+
+**Before:**
+
+```bash
+# 1.x: the folders have the default access of the user's umask
+ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwxr-xr-x
+```
+
+**After:**
+
+```bash
+# 2.0
+ls -ld ~/.frontmcp/logs ~/.frontmcp/pids # drwx------
+# a log collector that runs as another user reads a folder you name
+FRONTMCP_LOG_DIR=/var/log/my-server my-server --stdio
+```
+
+**Automatic fix:** no
+
+## BC2-314: The HTTP skill documents give the tools of the caller's `tools/list`
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `/llm_full.txt` and `GET /skills/{id}` give the schemas of each tool a skill names that is on, the same for every caller. In 2.0 they judge the tools as `skills/load` does: one that the caller's `tools/list` leaves out, by its `authorities` or by `publicAccess`, is among the missing tools, without its schema. With `skillsConfig.auth` `'api-key'`, `'bearer'` or `'public'`, which surface no claims, that is every tool with `authorities`. `GET /skills/{id}` also answers 404 for a stored skill with `authorities` on a server without an `authorities` config, as `skills/load` refuses it. Unchanged: tools without `authorities`, and `/llm.txt` and `GET /skills`, which give names only. To change: for a client that plans with such tools use `skillsConfig.auth: 'inherit'`, and call with a token that satisfies them. In a custom route pass `authInfo` in the last argument of `formatSkillsForLlmFull()`: without it the caller is anonymous. Set `authorities` on `@FrontMcp` when a stored skill declares them.
+
+**Before:**
+
+```typescript
+// 1.x: one answer for every caller
+const skill = await (await fetch(`${url}/skills/reports`)).json();
+// { availableTools: ['list_reports', 'export_report'], missingTools: [], isComplete: true, … }
+```
+
+**After:**
+
+```typescript
+// 2.0: for a caller whose tools/list has no `export_report`
+const skill = await (await fetch(`${url}/skills/reports`)).json();
+// { availableTools: ['list_reports'], missingTools: ['export_report'], isComplete: false, … }
+```
+
+**Automatic fix:** no
+
+## BC2-315: The HTTP skill documents are not cached by clients or proxies
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x `/llm.txt`, `/llm_full.txt`, `/skills` and `/skills/{id}` answer without a `Cache-Control` header. In 2.0 they answer `Cache-Control: no-store` and `Pragma: no-cache`, since the skills and tools they give depend on the caller. Unchanged: `skillsConfig.cache`, which keeps the documents on the server. To change: nothing for a client that reads them. A CDN in front of a server with `skillsConfig.auth: 'public'` that keeps these paths needs a rule that sets its own time.
+
+**Before:**
+
+```typescript
+// 1.x
+(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // null
+```
+
+**After:**
+
+```typescript
+// 2.0
+(await fetch(`${url}/llm.txt`)).headers.get('cache-control'); // 'no-store'
+```
+
+**Automatic fix:** no
+
+## BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
+
+**Package:** `@frontmcp/uipack` | **Category:** change | **Severity:** low
+
+In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: sticky` and a `position` set with `var()` from its `style` attributes. In 2.0 `static`, `relative` and `absolute` are the values that stay: `inherit`, `initial`, `unset`, `revert` and `attr()` are removed too, and so is a `position` with a comment before its colon. `sanitizeHtml()` of `@frontmcp/uipack` does the same. Unchanged: the other declarations of the attribute, `<style>` elements, and widgets without `ui.contentSecurity`. To change: write one of the three values in the attribute, or position the element with a rule in a `<style>` element.
+
+**Before:**
+
+```typescript
+// 1.x, with ui.contentSecurity
+// <div style="position: inherit; top: 0"> is kept as it is
+```
+
+**After:**
+
+```typescript
+// 2.0, with ui.contentSecurity
+// <div style="position: inherit; top: 0"> becomes <div style=" top: 0">
+```
+
+**Automatic fix:** no

@@ -6,6 +6,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema } from '@frontmcp/protocol';
 
 import { InvalidInputError } from '../../../errors';
+import { sessionIdHash } from '../../../logger/session-id-hash';
 import { createMcpServer } from '../../mcp-server.factory';
 import { loadSseTransport, TransportSSEAdapter } from '../transport.sse.adapter';
 
@@ -50,6 +51,33 @@ describe('TransportSSEAdapter.sendElicitRequest', () => {
     expect(sent[0]?.params).toEqual(
       expect.objectContaining({ mode: 'url', url: 'https://example.com/consent', elicitationId: 'elicit-7' }),
     );
+  });
+});
+
+describe('TransportSSEAdapter.initialize', () => {
+  beforeAll(() => loadSseTransport());
+
+  /** Opened with its constructor, without an MCP server behind it. */
+  class OpenedAdapter extends TransportSSEAdapter {
+    override async connectServer(): Promise<void> {}
+    protected override ensureAuthInfo(): never {
+      return undefined as never;
+    }
+  }
+
+  it('opens a session, whose log lines name it by the short hash of its ID', async () => {
+    const lines: string[] = [];
+    const log = (line: string) => lines.push(line);
+    const logger = { verbose: log, info: log, warn: log, error: log, debug: log };
+    const scope = { fullPath: '', metadata: {}, logger: { child: () => logger } };
+    const stream = Object.assign(new EventEmitter(), { writeHead: jest.fn(), write: jest.fn(), end: jest.fn() });
+    const key = { type: 'sse', sessionId: 'session-1' };
+    const adapter = new OpenedAdapter(scope as never, key as never, jest.fn(), stream as never);
+
+    await adapter.initialize({ method: 'GET', headers: {} } as never, stream as never);
+
+    const hash = sessionIdHash('session-1');
+    expect(lines).toEqual([`new transport session: ${hash}`, `[${hash}] handle initialize request`]);
   });
 });
 

@@ -4,6 +4,7 @@ import { type RequestId } from '@frontmcp/protocol';
 import { type ServerResponse } from '../../common';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
 import { ElicitationTimeoutError, InternalMcpError, InvalidInputError } from '../../errors';
+import { sessionIdHash } from '../../logger/session-id-hash';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
 import { streamHeartbeatMs } from '../stream-keep-alive';
 import { rpcRequest } from '../transport.error';
@@ -25,7 +26,6 @@ function sseTransportClass(): typeof RecreateableSSEServerTransport {
 }
 
 export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSEServerTransport> {
-  sessionId: string;
   private ended = false;
 
   /** A destroy without a reason ends the session: closing the transport ends its stream and aborts its in-flight calls. */
@@ -51,8 +51,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
   }
 
   override createTransport(sessionId: string, res: ServerResponse): RecreateableSSEServerTransport {
-    this.sessionId = sessionId;
-    this.logger.info(`new transport session: ${sessionId.slice(0, 40)}`);
+    this.logger.info(`new transport session: ${sessionIdHash(sessionId)}`);
     const SseTransport = sseTransportClass();
     const transport = new SseTransport(`${this.scope.fullPath}/message`, res, {
       sessionId: sessionId,
@@ -75,8 +74,9 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     res: ServerResponse,
     lastEventId?: number,
   ): RecreateableSSEServerTransport {
-    this.sessionId = sessionId;
-    this.logger.info(`recreating transport session: ${sessionId.slice(0, 40)}, lastEventId: ${lastEventId ?? 'none'}`);
+    this.logger.info(
+      `recreating transport session: ${sessionIdHash(sessionId)}, lastEventId: ${lastEventId ?? 'none'}`,
+    );
     const SseTransport = sseTransportClass();
     const transport = new SseTransport(`${this.scope.fullPath}/message`, res, {
       sessionId: sessionId,
@@ -88,7 +88,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
   }
 
   initialize(req: AuthenticatedServerRequest, res: ServerResponse): Promise<void> {
-    this.logger.verbose(`[${this.sessionId}] handle initialize request`);
+    this.logger.verbose(`[${sessionIdHash(this.key.sessionId)}] handle initialize request`);
     this.ensureAuthInfo(req, this);
     return Promise.resolve();
   }
@@ -100,7 +100,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     const authInfo = this.ensureAuthInfo(req, this);
 
     if (this.handleIfElicitResult(req)) {
-      this.logger.verbose(`[${this.sessionId}] handled elicitation result`);
+      this.logger.verbose(`[${sessionIdHash(this.key.sessionId)}] handled elicitation result`);
       // Send HTTP 202 Accepted response for elicitation results
       // The elicitation result is processed asynchronously, so we acknowledge receipt
       res.writeHead(202, { 'Content-Type': 'application/json' });
@@ -108,7 +108,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
       return;
     }
     if (req.method === 'GET') {
-      this.logger.verbose(`[${this.sessionId}] handle get request`);
+      this.logger.verbose(`[${sessionIdHash(this.key.sessionId)}] handle get request`);
       return this.transport.handleMessage(req.body, {
         requestInfo: {
           headers: req.headers as Record<string, string | string[] | undefined>,
@@ -116,7 +116,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
         authInfo,
       });
     } else {
-      this.logger.verbose(`[${this.sessionId}] handle post request`);
+      this.logger.verbose(`[${sessionIdHash(this.key.sessionId)}] handle post request`);
       return this.transport.handlePostMessage(req, res, req.body);
     }
   }

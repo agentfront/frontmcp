@@ -1,4 +1,4 @@
-import { base64Encode } from '@frontmcp/utils';
+import { base64Encode, redactSecrets } from '@frontmcp/utils';
 
 import type { Credential } from '../session';
 
@@ -71,17 +71,6 @@ export function credentialSecretsOf(credential: Credential): string[] {
   return [...secrets].filter((secret) => secret.length >= MIN_REDACTED_SECRET_LENGTH);
 }
 
-/**
- * The forms a credential's secret values ({@link credentialSecretsOf}) take in a tool result: each one, and the
- * JSON-escaped form a JSON text answer carries where it differs (a PEM key's newlines and quotes).
- */
-export function credentialSecretForms(credential: Credential): string[] {
-  return credentialSecretsOf(credential).flatMap((secret) => {
-    const escaped = JSON.stringify(secret).slice(1, -1);
-    return escaped === secret ? [secret] : [secret, escaped];
-  });
-}
-
 const INSPECT = Symbol.for('nodejs.util.inspect.custom');
 
 /**
@@ -97,7 +86,7 @@ export function withRedactedSerialization<T extends Credential>(credential: T): 
 
 const AUTHORIZATION_VALUE = /\b(Bearer|Basic|Token)([ \t]+)[\w.~+/=-]{8,}/gi;
 const JWT_LIKE = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g;
-const URL_PASSWORD = /(\/\/[^\s/:@]+:)[^\s/@]+@/g;
+const URL_PASSWORD = /(\/\/[^\s/:@]*:)[^\s/@]+@/g;
 /** A name and the separator after it, as in `api_key=` or `"token": `, at the start of a word. */
 const NAME_AND_SEPARATOR = /(?<![\w-])([\w-]+)["']?[ \t]*[:=][ \t]*/g;
 /** The value after a separator: quoted (to the closing quote, escapes included) or up to a delimiter. */
@@ -140,16 +129,13 @@ function redactNamedValues(text: string): string {
 
 /**
  * The text with credential values replaced by {@link REDACTED_CREDENTIAL_VALUE}: the secret values of the credentials
- * given, and values that look like one (an `Authorization` value, a JWT, a URL's password, a value named like a secret
- * as in `api_key=...` or `"token": "..."`, also inside another value such as a URL). For text that can carry a
- * credential, such as an upstream error message.
+ * given, also JSON-escaped, percent-encoded or HTML-escaped, and values that look like one (an `Authorization` value, a
+ * JWT, a URL's password, a value named like a secret as in `api_key=...` or `"token": "..."`, also inside another value
+ * such as a URL). For text that can carry a credential, such as an upstream error message.
  */
 export function redactCredentialText(text: string, credentials: readonly Credential[] = []): string {
-  const secrets = credentials.flatMap(credentialSecretsOf).sort((a, b) => b.length - a.length);
-  let redacted = text;
-  for (const secret of secrets) redacted = redacted.split(secret).join(REDACTED_CREDENTIAL_VALUE);
   return redactNamedValues(
-    redacted
+    (redactSecrets(text, credentials.flatMap(credentialSecretsOf)) as string)
       .replace(AUTHORIZATION_VALUE, `$1$2${REDACTED_CREDENTIAL_VALUE}`)
       .replace(JWT_LIKE, REDACTED_CREDENTIAL_VALUE)
       .replace(URL_PASSWORD, `$1${REDACTED_CREDENTIAL_VALUE}@`),

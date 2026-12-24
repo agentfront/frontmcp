@@ -250,12 +250,12 @@ Find the entries of an area:
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-255                                                                                                                                        |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                       |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-257                                                                                                                                                                                              |
-| Skills                                                         | BC2-008                                                                                                                                                                                                                                                    |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204                                                                                                                                                                                              |
+| Skills                                                         | BC2-008, BC2-314, BC2-315                                                                                                                                                                                                                                  |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                     |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                         |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214                                                                                                                                                                                                                |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                            |
 | Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                           |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216                                                                                                                                                 |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                        |
 | Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                           |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259                                                                                                                                                                                                                         |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                    |
@@ -3058,6 +3058,101 @@ rg -n -A6 "events:" -g '!node_modules' | rg "redis|sqlite"
 **Change:** nothing in code. Clients of those apps subscribe again after the upgrade.
 
 **Verify:** a client that subscribes after the upgrade receives the events of its app, and the store's keys hold `:app:`.
+
+#### BC2-310: The structured log writes an object as JSON does
+
+**Package:** `@frontmcp/observability, @frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-310-the-structured-log-writes-an-object-as-json-does)
+
+**Applies when:** the server logs class instances or objects with a `toJSON()` and sets `redactFields`, or your code calls
+`redactFields()`:
+
+```bash
+rg -n "redactFields|type: 'callback'" -g '!node_modules'
+```
+
+**Change:** nothing for most servers. A callback sink that tests the class of a logged value reads its members instead.
+
+**Verify:** a log line of an object with a `toJSON()` shows what the method returns.
+
+#### BC2-311: The span of a request a tool sends names no query values
+
+**Package:** `@frontmcp/observability` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-311-the-span-of-a-request-a-tool-sends-names-no-query-values)
+
+**Applies when:** a dashboard, an alert or a sampling rule reads query values from `url.full`:
+
+```bash
+rg -n "url\.full|URL_FULL" -g '!node_modules'
+```
+
+**Change:** match on the path or the query names, or set the value you need as an attribute of your own with
+`this.telemetry.setAttributes()`.
+
+**Verify:** the client span of a request with a query has `REDACTED` for each value.
+
+#### BC2-312: The OTLP log sink does not follow redirects
+
+**Package:** `@frontmcp/observability` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-312-the-otlp-log-sink-does-not-follow-redirects)
+
+**Applies when:** the server exports logs with an `otlp` sink:
+
+```bash
+rg -n "type: 'otlp'|OTEL_EXPORTER_OTLP" -g '!node_modules'
+```
+
+**Change:** when `curl -si -X POST <endpoint>/v1/logs` answers with a 3xx status, set the endpoint to the URL in its
+`location` header.
+
+**Verify:** the console shows no `[OtlpSink] Export failed` line, and the logs arrive at the collector.
+
+#### BC2-313: Only its own user reads a server's log and process files
+
+**Package:** `@frontmcp/sdk, frontmcp` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-313-only-its-own-user-reads-a-servers-log-and-process-files)
+
+**Applies when:** a log collector, a script or a colleague reads `~/.frontmcp/logs` or `~/.frontmcp/pids` as another user
+than the one the server runs as:
+
+```bash
+rg -n "\.frontmcp/(logs|pids)|dev\.log" -g '!node_modules'
+```
+
+**Change:** set `FRONTMCP_LOG_DIR` to a folder that user can read. For the logs of `frontmcp start` and `daemon start`,
+make `~/.frontmcp/logs` a symbolic link to it.
+
+**Verify:** `ls -ld ~/.frontmcp/logs` shows `drwx------`, and the collector still gets new lines.
+
+#### BC2-314: The HTTP skill documents give the tools of the caller's `tools/list`
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-314-the-http-skill-documents-give-the-tools-of-the-callers-toolslist)
+
+**Applies when:** a client reads `/llm_full.txt` or `GET /skills/{id}`, and a skill names a tool that has `authorities` or that `publicAccess` leaves out.
+
+**Change:** let the client sign in with a token that satisfies the tool's `authorities`, under `skillsConfig.auth: 'inherit'`. In a custom route, pass `authInfo` to `formatSkillsForLlmFull()`.
+
+**Verify:** the document names no tool the client needs after `Missing:`.
+
+#### BC2-315: The HTTP skill documents are not cached by clients or proxies
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-315-the-http-skill-documents-are-not-cached-by-clients-or-proxies)
+
+**Applies when:** a proxy or CDN in front of the server keeps `/llm.txt`, `/llm_full.txt` or `/skills`.
+
+**Change:** let the proxy pass the requests on, and set `skillsConfig.cache` to keep the documents on the server. Only for skills every caller may read, give the proxy a rule with a time of its own.
+
+**Verify:** `curl -sI -X GET <url>/llm.txt` shows `cache-control: no-store`.
+
+#### BC2-316: `ui.contentSecurity` keeps three `position` values in a `style` attribute
+
+**Package:** `@frontmcp/uipack` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-316-uicontentsecurity-keeps-three-position-values-in-a-style-attribute)
+
+**Applies when:** a widget with `ui.contentSecurity` sets a computed `position` in a `style` attribute:
+
+```bash
+rg -n "contentSecurity|sanitizeHtml|position:\s*(inherit|initial|unset|revert|attr)" -g '!node_modules'
+```
+
+**Change:** write `static`, `relative` or `absolute`, or move the declaration to a rule in a `<style>` element.
+
+**Verify:** the widget page has the element where it was.
 
 ### Removals
 

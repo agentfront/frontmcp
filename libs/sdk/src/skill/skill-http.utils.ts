@@ -15,10 +15,11 @@ import type { FrontMcpContext } from '../context/frontmcp-context';
 import type ToolRegistry from '../tool/tool.registry';
 import {
   SKILLS_HTTP_SURFACE,
-  skillToolsEnabledFor,
   skillToolsForCaller,
-  type SkillToolSwitchesScope,
+  skillToolsOfferedTo,
+  type SkillToolsScope,
 } from './skill-filter.helper';
+import type { SkillLoadResult } from './skill-storage.interface';
 import type { SkillRegistryInterface as SkillRegistryInterfaceType } from './skill.registry';
 
 /**
@@ -88,6 +89,13 @@ export function formatSkillsForLlmCompact(skills: SkillEntry[]): string {
   return parts.join('\n\n---\n\n');
 }
 
+/** The caller `/llm_full.txt` is made for. */
+interface LlmFullCaller {
+  scope: SkillToolsScope;
+  context?: FrontMcpContext;
+  authInfo?: Record<string, unknown>;
+}
+
 /**
  * Format skills with full instructions AND tool schemas for /llm_full.txt.
  * Loads full skill content and includes complete tool schemas.
@@ -96,7 +104,9 @@ export function formatSkillsForLlmCompact(skills: SkillEntry[]): string {
  * @param toolRegistry - Tool registry to get tool schemas
  * @param visibility - Optional visibility filter ('http' or 'both')
  * @param skills - The skills to format; defaults to every non-hidden skill in the registry
- * @param switches - The scope and request whose `enabled` switches apply: a tool that is off is listed as missing
+ * @param caller - The caller the document is for: a tool that is off, or that its `authorities` or `publicAccess` leave
+ *   out of this caller's `tools/list`, is listed as missing. Without `authInfo` the caller is anonymous; without
+ *   `caller` neither is judged.
  * @returns Formatted plain text with full skill details
  */
 export async function formatSkillsForLlmFull(
@@ -104,9 +114,23 @@ export async function formatSkillsForLlmFull(
   toolRegistry: ToolRegistry,
   visibility: SkillVisibility = 'both',
   skills: readonly SkillEntry[] = registry.getSkills(false),
-  switches?: { scope: SkillToolSwitchesScope; context?: FrontMcpContext },
+  caller?: LlmFullCaller,
 ): Promise<string> {
-  const parts: string[] = [];
+  return formatLoadedSkillsForLlmFull(
+    await loadSkillsForLlmFull(registry, toolRegistry, visibility, skills, caller),
+    toolRegistry,
+  );
+}
+
+/** The skills {@link formatSkillsForLlmFull} prints, loaded, with their tools as the caller sees them. */
+export async function loadSkillsForLlmFull(
+  registry: SkillRegistryInterfaceType,
+  toolRegistry: ToolRegistry,
+  visibility: SkillVisibility,
+  skills: readonly SkillEntry[],
+  caller?: LlmFullCaller,
+): Promise<SkillLoadResult[]> {
+  const loadedSkills: SkillLoadResult[] = [];
 
   for (const skill of skills) {
     // Filter by visibility
@@ -119,15 +143,28 @@ export async function formatSkillsForLlmFull(
     const loaded = await registry.loadSkill(skill.name);
     if (loaded) {
       // The document serves the MCP surface: a tool it doesn't offer is listed as missing, without its schema.
-      const forCaller = skillToolsForCaller(loaded, toolRegistry, undefined, SKILLS_HTTP_SURFACE);
-      const { availableTools, missingTools } = switches
-        ? await skillToolsEnabledFor(switches.scope, forCaller, switches.context)
-        : forCaller;
-      parts.push(formatSkillForLLMWithSchemas(loaded.skill, availableTools, missingTools, toolRegistry));
+      loadedSkills.push(
+        caller
+          ? await skillToolsOfferedTo(caller.scope, loaded, {
+              surface: SKILLS_HTTP_SURFACE,
+              authInfo: caller.authInfo ?? {},
+              context: caller.context,
+            })
+          : skillToolsForCaller(loaded, toolRegistry, undefined, SKILLS_HTTP_SURFACE),
+      );
     }
   }
 
-  return parts.join('\n\n---\n\n');
+  return loadedSkills;
+}
+
+/** The text of `/llm_full.txt` for skills {@link loadSkillsForLlmFull} loaded. */
+export function formatLoadedSkillsForLlmFull(loaded: readonly SkillLoadResult[], toolRegistry: ToolRegistry): string {
+  return loaded
+    .map(({ skill, availableTools, missingTools }) =>
+      formatSkillForLLMWithSchemas(skill, availableTools, missingTools, toolRegistry),
+    )
+    .join('\n\n---\n\n');
 }
 
 /**
@@ -192,8 +229,7 @@ export function formatSkillForLLMWithSchemas(
       if (isAvailable) {
         const toolEntry = toolEntryByName.get(tool.name);
         if (toolEntry) {
-          const inputSchema = getToolInputSchema(toolEntry);
-          const outputSchema = toolEntry.getRawOutputSchema?.() ?? toolEntry.rawOutputSchema;
+          const { inputSchema, outputSchema } = toolSchemasOf(toolEntry);
 
           if (inputSchema) {
             parts.push('');
@@ -250,15 +286,12 @@ export function formatSkillForLLMWithSchemas(
   return parts.join('\n');
 }
 
-/**
- * Get the input schema for a tool as JSON Schema.
- * Delegates to ToolEntry.getInputJsonSchema() for single source of truth.
- *
- * @param tool - The tool entry
- * @returns JSON Schema object or null if no schema is available
- */
-function getToolInputSchema(tool: ToolEntry): Record<string, unknown> | null {
-  return tool.getInputJsonSchema();
+/** The JSON Schemas of a tool, as `/llm_full.txt` prints them. */
+export function toolSchemasOf(tool: ToolEntry): { inputSchema: Record<string, unknown> | null; outputSchema: unknown } {
+  return {
+    inputSchema: tool.getInputJsonSchema(),
+    outputSchema: tool.getRawOutputSchema?.() ?? tool.rawOutputSchema,
+  };
 }
 
 /**

@@ -119,7 +119,7 @@ export function setupStepsToUserConfig(
     if (required) entry.required = true;
 
     const defaultVal = jsonSchema['default'] ?? override?.default;
-    if (defaultVal !== undefined && !entry.sensitive) {
+    if (defaultVal !== undefined) {
       if (
         (entry.type === 'string' || entry.type === 'directory' || entry.type === 'file') &&
         typeof defaultVal === 'string'
@@ -155,6 +155,12 @@ export function setupStepsToUserConfig(
     const { env: explicitEnvName, ...entry } = option;
     userConfig[key] = entry;
     envNameByKey[key] = explicitEnvName ?? userConfigKeyToEnvName(key);
+  }
+
+  for (const [key, entry] of Object.entries(userConfig)) {
+    if (!entry.sensitive || entry.default === undefined) continue;
+    delete entry.default;
+    warnings.push(`userConfig "${key}" is sensitive, so its default is not written into the bundle`);
   }
 
   return { userConfig, env: bindEnvToUserConfig(envNameByKey), warnings };

@@ -100,6 +100,22 @@ describe('setupStepsToUserConfig', () => {
     expect(result.warnings.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('warns of each default it leaves out of a sensitive entry', () => {
+    const { warnings } = setupStepsToUserConfig([{ id: 'desk-key', prompt: 'Desk key', sensitive: true }], {
+      target: 'mcpb',
+      userConfig: {
+        deskKey: { type: 'string', title: 'Desk key', default: 'placeholder' },
+        region: { type: 'string', title: 'Region', default: 'eu' },
+        shopKey: { type: 'string', title: 'Shop key', sensitive: true, default: 'placeholder' },
+      },
+    });
+
+    expect(warnings).toEqual([
+      'userConfig "deskKey" is sensitive, so its default is not written into the bundle',
+      'userConfig "shopKey" is sensitive, so its default is not written into the bundle',
+    ]);
+  });
+
   it('drops default when sensitive', () => {
     const result = setupStepsToUserConfig([
       {

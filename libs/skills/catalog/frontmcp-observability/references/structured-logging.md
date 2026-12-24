@@ -94,6 +94,8 @@ observability: {
 | `pino`     | Forward to pino instance     | Node.js          | Existing pino setup                  |
 | `callback` | User-provided function       | Any              | Custom integrations                  |
 
+The `otlp` sink posts to `<endpoint>/v1/logs` and does not follow a redirect: set `endpoint` to the collector's final URL (`https://` where it redirects from `http://`). A refused export is reported on the console and sent again with the next one.
+
 ## Field Redaction
 
 Sensitive fields are replaced with `[REDACTED]` before reaching any sink:
@@ -104,7 +106,7 @@ logging: {
 }
 ```
 
-Redaction is recursive (nested objects, and objects in lists, lists of lists included), five levels deep, and case-insensitive. A list counts as a level, as an object does, and an object or list nested deeper than that becomes `'[TRUNCATED]'` (up to 1.12.0 it was passed on unchecked). `redactFields()` is exported from `@frontmcp/utils` (and still from `@frontmcp/observability`); `CallRecorderPlugin` uses the same redaction, at any depth.
+Redaction is recursive (nested objects, and objects in lists, lists of lists included), five levels deep, and case-insensitive. A list counts as a level, as an object does, and an object or list nested deeper than that becomes `'[TRUNCATED]'` (up to 1.12.0 it was passed on unchecked). An object is redacted and logged the way `JSON.stringify()` writes it: what its `toJSON()` returns, and the members of a class instance. An `Error` with a redacted member keeps its name and message. An object whose `toJSON()` or getter throws is left out of the line. `redactFields()` is exported from `@frontmcp/utils` (and still from `@frontmcp/observability`); `CallRecorderPlugin` uses the same redaction, at any depth.
 
 ## CodeCall Audit Events
 

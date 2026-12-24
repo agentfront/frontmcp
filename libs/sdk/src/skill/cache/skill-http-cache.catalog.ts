@@ -1,31 +1,47 @@
 import { sha256Hex } from '@frontmcp/utils';
 
 import type { SkillEntry } from '../../common';
+import type ToolRegistry from '../../tool/tool.registry';
+import { toolSchemasOf } from '../skill-http.utils';
+import type { SkillLoadResult } from '../skill-storage.interface';
 
-/**
- * A digest of the skills a document lists and of the tools switched off when it was made, so the document is never
- * served for another set of skills or of tools.
- */
-function catalogDigest(skills: readonly SkillEntry[], toolsOff: readonly string[]): string {
-  const skillNames = skills.map((skill) => skill.fullName || skill.name).sort();
-  return sha256Hex(JSON.stringify(toolsOff.length === 0 ? skillNames : { skills: skillNames, toolsOff }));
+const digestOf = (madeFrom: unknown) => sha256Hex(JSON.stringify(madeFrom));
+
+/** A digest of all that `/llm.txt` prints of `skills`. */
+export function llmTxtDigest(skills: readonly SkillEntry[]): string {
+  return digestOf(
+    skills.map((skill) => [
+      skill.name,
+      skill.getDescription(),
+      skill.getToolNames(),
+      skill.metadata.tags,
+      skill.metadata.license,
+    ]),
+  );
 }
 
-/** `body`, made from `skills` while `toolsOff` were switched off, as the cache keeps it: prefixed with their digest. */
-export function toCachedDocument(
-  body: string,
-  skills: readonly SkillEntry[],
-  toolsOff: readonly string[] = [],
-): string {
-  return `${catalogDigest(skills, toolsOff)}\n${body}`;
+/** A digest of all that `/llm_full.txt` prints of the skills `loaded` for a caller, their tools' schemas included. */
+export function llmFullTxtDigest(loaded: readonly SkillLoadResult[], tools: ToolRegistry): string {
+  const toolsByName = new Map(tools.getTools(true).map((tool) => [tool.name, tool]));
+  return digestOf(
+    loaded.map(({ skill, availableTools, missingTools }) => [
+      skill,
+      missingTools,
+      availableTools.map((name) => {
+        const tool = toolsByName.get(name);
+        return [name, tool && toolSchemasOf(tool)];
+      }),
+    ]),
+  );
 }
 
-/** The body of a cached document made from exactly `skills` and `toolsOff`; null for one made from others, or none. */
-export function fromCachedDocument(
-  cached: string | null,
-  skills: readonly SkillEntry[],
-  toolsOff: readonly string[] = [],
-): string | null {
-  const prefix = `${catalogDigest(skills, toolsOff)}\n`;
+/** `body` as the cache keeps it: prefixed with the digest of what it was made from. */
+export function toCachedDocument(body: string, digest: string): string {
+  return `${digest}\n${body}`;
+}
+
+/** The body of a cached document made from what `digest` names; null for one made from anything else, or none. */
+export function fromCachedDocument(cached: string | null, digest: string): string | null {
+  const prefix = `${digest}\n`;
   return cached?.startsWith(prefix) ? cached.slice(prefix.length) : null;
 }

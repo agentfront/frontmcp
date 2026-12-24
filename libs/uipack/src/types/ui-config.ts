@@ -91,8 +91,8 @@ export interface UIContentSecurityPolicy {
  *   whose scheme isn't `http:`, `https:` or `mailto:`; relative URLs stay, and so do raster
  *   `data:image/…` URLs in `<img src>`;
  * - `@import` rules in `<style>` elements, `<link rel="stylesheet">` to another origin, and
- *   `position: fixed` and `position: sticky` in `style` attributes, which would let the markup lay
- *   itself over the widget;
+ *   every `position` but `static`, `relative` and `absolute` in `style` attributes, which would let
+ *   the markup lay itself over the widget;
  * - comments, doctypes and processing instructions.
  *
  * Other CSS is not filtered: a `<style>` element can still position or hide elements, and

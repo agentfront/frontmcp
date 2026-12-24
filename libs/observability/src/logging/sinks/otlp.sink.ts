@@ -111,12 +111,17 @@ export class OtlpSink implements LogSink {
           headers: this.headers,
           body: JSON.stringify(payload),
           signal: controller.signal,
+          redirect: 'manual',
         });
         clearTimeout(timeout);
         if (!response.ok) {
-          const body = await response.text().catch(() => '');
+          // A browser gives a redirect the status 0
+          const isRedirect = response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+          const reason = isRedirect
+            ? `${this.endpoint} redirects: set \`endpoint\` to the URL that takes the logs`
+            : (await response.text().catch(() => '')).slice(0, 200);
 
-          console.error(`[OtlpSink] Export failed: HTTP ${response.status} — ${body.slice(0, 200)}`);
+          console.error(`[OtlpSink] Export failed: HTTP ${response.status} — ${reason}`);
           this.requeue(entries);
         }
       } catch (err) {

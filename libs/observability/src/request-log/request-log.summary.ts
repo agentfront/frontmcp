@@ -2,7 +2,7 @@ import type { RequestLogSummary } from './request-log.types';
 
 type ContentLike = { type?: unknown; mimeType?: unknown; text?: unknown; blob?: unknown };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
