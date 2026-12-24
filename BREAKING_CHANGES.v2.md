@@ -5495,6 +5495,29 @@ In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: st
 
 **Automatic fix:** no
 
+## BC2-318: The active skills of a session are kept in its session store
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
+
+A skill that a client activates with `skills/load` (`activateSession: true`) is active for as long as the session lasts. In 2.0 a server with a session store (`redis`, `sqlite`, `transport.persistence`) keeps the active skills in the record of the session, so that every instance holds the session's `tools/call` to them, also after a restart. In 1.x the instance that answered `skills/load` keeps them in its memory. A task that runs in a worker process (`tasks.runner: 'cli'`) runs under the skills that were active when it was created; what the session activates later applies to its next calls. When the server cannot tell which skills are active, it runs no tool. While the session store cannot be read or written, `tools/call` on a server with skills, and `skills/load` with `activateSession: true`, fail with `SKILL_SESSION_UNKNOWN` (503, retryable), and the session goes on once the store answers. That holds for a session opened in process too when the host names its id (`session: { id }`). A session whose record is gone, or does not tell its active skills, ends: the requests that follow get `404`, and the client initializes a new session, in which no skill is active. A server with skills ends a session that 1.x stored in that way, and a server without skills one that has an active skill. While instances of 1.x and 2.0 share a store, a session that both serve ends too, so update all of them. Each `tools/call` of a stored session reads the record when the server has skills, and the `tool_called` event of a skill session counts its `callNumber` from the last change of the skills. Unchanged: a session without a store, one over stdio, and one opened in process under an id the server makes, which keep their active skills in memory, and a request without an MCP session, which activates none (`session.activated` is `false`). To change: a client initializes again when it gets `404`, and then activates its skill again. A class that implements `SessionStore` of `@frontmcp/auth` also needs `update(sessionId, change, ttlMs)`, which replaces a stored session in one step.
+
+**Before:**
+
+```typescript
+// 1.x: after a restart or an update, initialize again and activate the skill again
+await client.connect(transport);
+await client.request('skills/load', { skillIds: ['review-pr'], activateSession: true, policyMode: 'strict' });
+```
+
+**After:**
+
+```typescript
+// 2.0: do that once after the update. From then on the session keeps its active skills, also after a restart
+await client.callTool({ name: 'merge_pr', arguments: {} }); // refused: not a tool of `review-pr`
+```
+
+**Automatic fix:** no
+
 ## BC2-321: In a browser, a channel handles the event of a request after that request
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
@@ -5545,6 +5568,29 @@ In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.sto
   redis: { provider: 'redis', host: 'redis.internal' },
   jobs: { enabled: true },
 })
+```
+
+**Automatic fix:** no
+
+## BC2-323: The surface hash of a list is keyed by the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`_meta['frontmcp/surface']` of `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list` is a hash of the list. A client sends it back with a call, so the server knows which list the call was made from. In 2.0 the server keys it, with a key derived from `MCP_SESSION_SECRET`, and a client reads it from the list it was given. Instances with the same `MCP_SESSION_SECRET` give one list the same hash. A server without that secret uses a key of its own process: a call that sends back the hash another process gave, for a tool that is gone, hidden or off, is answered `STALE_TOOL_LIST`, and one for a listed tool runs. Unchanged: the format (16 hexadecimal characters), and calls that send no hash. To change: nothing for a client that sends back the hash it was given; one that kept a hash from before the update lists the tools again when it is told to. A test that expects a certain hash reads it from the list, or calls `surfaceHash()` of `@frontmcp/sdk` in the server's process. Set `MCP_SESSION_SECRET` on every instance behind a load balancer.
+
+**Before:**
+
+```typescript
+// 1.x: a hash of the list
+const { _meta } = await client.listTools();
+```
+
+**After:**
+
+```typescript
+// 2.0: keyed with MCP_SESSION_SECRET. Send back the hash the server gave
+const { _meta } = await client.listTools();
+await client.callTool({ name, arguments: {}, _meta: { 'frontmcp/surface': _meta['frontmcp/surface'] } });
 ```
 
 **Automatic fix:** no

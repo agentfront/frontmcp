@@ -244,6 +244,20 @@ export class SqliteKvStore {
   }
 
   /**
+   * Replace a value with what `change` makes of it, in one transaction, so no other write comes between.
+   *
+   * @returns Whether there was one
+   */
+  update(key: string, change: (value: string) => string, ttlMs?: number): Promise<boolean> {
+    return this.connection.write(() => {
+      const value = this.get(key);
+      if (value === null) return false;
+      this.set(key, change(value), ttlMs);
+      return true;
+    });
+  }
+
+  /**
    * Delete a key.
    *
    * @returns Whether there was one

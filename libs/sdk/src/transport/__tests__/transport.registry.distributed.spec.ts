@@ -39,6 +39,13 @@ const mockStore = {
   ping: jest.fn().mockResolvedValue(true),
   get: jest.fn(),
   set: jest.fn().mockResolvedValue(undefined),
+  // One step in the real stores; here a read of `get` and a write to `set`
+  update: jest.fn(async (sessionId: string, change: (session: unknown) => unknown, ttlMs?: number) => {
+    const stored: unknown = await mockStore.get(sessionId);
+    if (!stored) return false;
+    await mockStore.set(sessionId, change(stored), ttlMs);
+    return true;
+  }),
   delete: jest.fn().mockResolvedValue(undefined),
   exists: jest.fn(),
   disconnect: jest.fn().mockResolvedValue(undefined),
@@ -249,6 +256,12 @@ describe('TransportService — distributed sessions (#680)', () => {
     it('takes over the session of a stopped node and advertises it', async () => {
       const haManager = createHaManager();
       haManager.attemptTakeover.mockResolvedValue({ claimed: true, reassignedAt: 1234 });
+      // The record as the takeover leaves it
+      mockStore.get.mockResolvedValue({
+        ...storedSession('node-local'),
+        reassignedAt: 1234,
+        reassignedFrom: 'node-dead',
+      });
       const bus = createBus();
       const { service, scope } = await createService({ haManager, bus });
 
@@ -539,6 +552,24 @@ describe('TransportService — distributed sessions (#680)', () => {
         jest.useRealTimers();
       }
     });
+  });
+
+  it('ends a session it owns whose record is gone, with the next request, and withdraws it from the bus', async () => {
+    const bus = createBus();
+    const { service, scope } = await createService({ haManager: createHaManager(), bus });
+    const local = await service.createTransporter('streamable-http', TOKEN, SESSION_ID, response);
+    const readRecord = () => service.withStoredSession(SESSION_ID, (store) => store.get(SESSION_ID));
+    mockStore.get.mockRejectedValueOnce(new Error('redis down'));
+    await expect(readRecord()).rejects.toThrow('redis down');
+    await expect(service.getTransporter('streamable-http', TOKEN, SESSION_ID)).resolves.toBe(local);
+
+    await expect(readRecord()).rejects.toThrow(InvalidTransportSessionError);
+    await expect(service.findRemoteSessionOwner(request())).resolves.toBeUndefined();
+
+    expect(scope.notifications.terminateSession).toHaveBeenCalledWith(SESSION_ID);
+    expect(local.destroy).toHaveBeenCalledWith('the session was deleted');
+    expect(bus.revoke).toHaveBeenCalled();
+    await expect(service.getTransporter('streamable-http', TOKEN, SESSION_ID)).resolves.toBeUndefined();
   });
 
   describe('lookupSessionOwner', () => {
