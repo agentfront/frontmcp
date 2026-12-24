@@ -15,7 +15,7 @@ import { markDirectOnly } from '../../front-mcp/direct-only.flag';
 import { normalizeWorkflow } from '../../workflow/workflow.utils';
 import { type JobExecutionManager } from '../execution/job-execution.manager';
 import { toJobError } from '../job-attempt';
-import { jobExecutionManagerOf } from '../job-run-access';
+import { isStartedIn, jobExecutionManagerOf } from '../job-run-access';
 import { resolveJobsStore, type JobsConfig } from '../job-scope.helper';
 import { normalizeJob } from '../job.utils';
 import { createJobStateStore } from '../store/job-state-store.factory';
@@ -84,7 +84,7 @@ async function managerOf(host: DetachedJobHost, runId: string): Promise<JobExecu
   for (const scope of host.getScopes()) {
     const manager = jobExecutionManagerOf(scope);
     const record = await manager?.getStatus(runId);
-    if (record && (record.scopeId === undefined || record.scopeId === scope.id)) return manager;
+    if (record && isStartedIn(scope, record)) return manager;
   }
   return undefined;
 }

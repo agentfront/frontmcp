@@ -5,10 +5,11 @@ import { mayAccessRun } from '../job-run-access';
 import { type JobRunRecord, type WorkflowRunRecord } from '../store/job-state.interface';
 
 /** A scope whose job and workflow named `export` let anyone read and cancel their runs. */
-function openScope(id: string): ScopeEntry {
+function openScope(id: string, serverName = 'reports'): ScopeEntry {
   const entry = { metadata: { permissions: [{ action: 'read' }, { action: 'delete' }] } };
   return {
     id,
+    metadata: { info: { name: serverName, version: '1.0.0' } },
     authoritiesContextBuilder: undefined,
     jobs: { findByName: () => entry },
     workflows: { findByName: () => entry },
@@ -47,5 +48,20 @@ describe('a run another scope started', () => {
     const run = { runId: 'run-1', jobName: 'export', ownerSub: 'user-1' } as JobRunRecord;
 
     await expect(mayAccessRun(openScope('app-b'), run, 'read', caller)).resolves.toBe(true);
+  });
+});
+
+describe('a run in a store that several servers use', () => {
+  const run = (serverName?: string) =>
+    ({ runId: 'run-1', jobName: 'export', ownerSub: 'user-1', scopeId: 'app', serverName }) as JobRunRecord;
+
+  it('is known only to the server that started it', async () => {
+    await expect(mayAccessRun(openScope('app', 'billing'), run('reports'), 'read', caller)).resolves.toBe(false);
+    await expect(mayAccessRun(openScope('app', 'billing'), run('reports'), 'delete', caller)).resolves.toBe(false);
+    await expect(mayAccessRun(openScope('app', 'reports'), run('reports'), 'read', caller)).resolves.toBe(true);
+  });
+
+  it('is judged as before when it names no server', async () => {
+    await expect(mayAccessRun(openScope('app', 'billing'), run(), 'read', caller)).resolves.toBe(true);
   });
 });

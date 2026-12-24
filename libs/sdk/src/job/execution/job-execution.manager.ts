@@ -52,9 +52,11 @@ import {
   assertRunOwnerLive,
   assertWorkloadCallerLive,
   callerSessionOf,
+  isStartedIn,
   jobRunUri,
   mayUseEntry,
   registrantRefOf,
+  runOriginOf,
   runOwnerOf,
   runOwnerRefOf,
   runWorkloadOf,
@@ -289,7 +291,7 @@ export class JobExecutionManager {
       maxAttempts,
       logs: [],
       background: runner === 'detached' || (opts.background ?? false),
-      scopeId: this.scope?.id,
+      ...runOriginOf(this.scope),
     };
 
     if (runner === 'detached') return this.startDetached(job, runRecord);
@@ -428,7 +430,7 @@ export class JobExecutionManager {
       logs: [],
       background: opts.background ?? false,
       stepResults: {},
-      scopeId: this.scope?.id,
+      ...runOriginOf(this.scope),
     };
     return { record, options: { ...opts, workflowInput } };
   }
@@ -600,11 +602,11 @@ export class JobExecutionManager {
    * ends `interrupted` and its job's cleanup runs here, or `failed` with `JobRunnerBootError` when its detached
    * runner never took it over. An ended run whose cleanup is still owed (its `cleanupPending` mark outlived the
    * process running the cleanup) gets its cleanup here. One process settles each run and runs each owed cleanup,
-   * however many reconcile at once.
+   * however many reconcile at once. A run of another server that shares the store is left to that server.
    */
   async reconcile(): Promise<void> {
     for (const record of await this.stateStore.listRuns()) {
-      if (this.scope && record.scopeId !== undefined && record.scopeId !== this.scope.id) continue;
+      if (this.scope && !isStartedIn(this.scope, record)) continue;
       if (record.cleanupPending) {
         await this.resumeCleanup(record, record.cleanupPending).catch((error: unknown) =>
           this.logger.warn(`Could not run the cleanup run ${record.runId} owes: ${toJobError(error).message}`),
