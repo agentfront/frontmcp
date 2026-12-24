@@ -63,7 +63,7 @@ import {
   runScopeOf,
   type CarryingExchange,
 } from '../runs/run-continuation';
-import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
+import { journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
 import {
   clientPausedRunOf,
   pausableSoFar,
@@ -286,11 +286,19 @@ function replayedToolsOf(run: CodeCallPausedRunRecord): ReachedTool[] {
 /** How many tools that already ran a refusal names. */
 const MAX_NAMED_TOOLS = 10;
 
-/** Says which tools a run that is not continued called, so that its script is not sent again as it is. */
+/**
+ * Says which tools a run that is not continued called, also those that failed once they ran, so that its script is not
+ * sent again as it is.
+ */
 function alreadyRanIn(run: CodeCallPausedRunRecord): string {
-  const calls = run.journal.filter(({ kind, outcome }) => kind === undefined && outcome === 'success');
-  const names = [...new Set(calls.map(({ tool }) => `"${tool}"`))].slice(0, MAX_NAMED_TOOLS);
-  return `${names.join(', ')} already ran; send only the calls that did not run, in a new script`;
+  const calls = new Map<string, number>();
+  for (const entry of run.journal) {
+    if (entry.kind === undefined && reachedTool(entry)) calls.set(entry.tool, (calls.get(entry.tool) ?? 0) + 1);
+  }
+  const names = [...calls].map(([tool, count]) => (count > 1 ? `"${tool}" (${count} calls)` : `"${tool}"`));
+  const more = names.length - MAX_NAMED_TOOLS;
+  const named = `${names.slice(0, MAX_NAMED_TOOLS).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  return `${named} already ran; send only the calls that did not run, in a new script`;
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */

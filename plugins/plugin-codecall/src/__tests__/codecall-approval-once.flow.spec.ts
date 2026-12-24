@@ -8,7 +8,7 @@ import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
 import { MCP_20260728_META, PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
-import { App, createWebFetchHandler, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
+import { App, createWebFetchHandler, FrontMcpInstance, LogLevel, Tool, tool, ToolContext } from '@frontmcp/sdk';
 
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput } from '../codecall.types';
@@ -253,8 +253,21 @@ class CountReportsTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'mail.send', description: 'Sends a mail, and says that it failed', inputSchema: { id: z.string() } })
+class SendMailTool extends ToolContext {
+  async execute({ id }: { id: string }): Promise<{ sent: string }> {
+    throw new Error(`the answer for ${id} got lost`);
+  }
+}
+
+const STEPS = Array.from({ length: 10 }, (_, at) =>
+  tool({ name: `steps.n${at}`, description: `Step ${at}`, inputSchema: {} })(() => ({ done: at })),
+);
+
 const TOOLS = [
   CountReportsTool,
+  SendMailTool,
+  ...STEPS,
   PublishReportTool,
   ReadArchiveTool,
   CloseUserTool,
@@ -793,6 +806,28 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     expect(second.structuredContent).toMatchObject({
       status: 'denied',
       reason: expect.stringContaining('"reports.count" already ran; send only the calls that did not run'),
+    });
+  });
+
+  it('names every tool that ran, also one that failed, when a run is not continued', async () => {
+    archivesAreOpen = true;
+    const script =
+      "await callTool('reports.count', { id: 'may' });\nawait callTool('reports.count', { id: 'june' });\n" +
+      "try { await callTool('mail.send', { id: 'u1' }); } catch (error) {}\n" +
+      `${STEPS.map((_step, at) => `await callTool('steps.n${at}', {});\n`).join('')}` +
+      "return await callTool('users.pick', { of: 'crm' });";
+    const server = await startServer({});
+    const first = await server.call('codecall.execute', { script });
+    archivesAreOpen = false;
+
+    const second = await server.call('codecall.execute', { script }, accepting(first));
+
+    const steps = [0, 1, 2, 3, 4, 5, 6, 7].map((at) => `"steps.n${at}"`).join(', ');
+    expect(second.structuredContent).toMatchObject({
+      status: 'denied',
+      reason: expect.stringContaining(
+        `"reports.count" (2 calls), "mail.send", ${steps} and 2 more already ran; send only`,
+      ),
     });
   });
 
