@@ -84,12 +84,14 @@ export function ownRequest(scope: ScopeEntry, owner: RequestOwner): RequestEntry
  * request-scoped providers are those of any request of the caller: the ones its session keeps, when the server
  * verified one, else built anew. It keeps the context tokens as they are now. The work that first needs an admitted
  * caller has the server's auth verify it, for the later work too. Called outside a request, the work runs outside
- * every request.
+ * every request, and called in work that every caller shares, it runs as such work, with the same bindings.
  */
 export function followUpRequest(scope: ScopeEntry): RequestEntry {
   const storage = contextStorageOf(scope);
-  const template = storage?.getStore()?.followUpTemplate();
-  if (!storage || !template) return OUTSIDE;
+  const running = storage?.getStore();
+  if (!storage || !running) return OUTSIDE;
+  if (running.bindingsOnly) return entryInto(storage, () => running);
+  const template = running.followUpTemplate();
   return entryInto(storage, () => FrontMcpContext.fromFollowUpTemplate(template));
 }
 

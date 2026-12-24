@@ -985,6 +985,7 @@ gives every request, the fresh per-request id of a request without `mcp-session-
 `mcp-session-id` the server did not accept are not. A call with no identity at all skips the
 cache: the tool runs, and the plugin neither reads nor stores an entry for it. So does a call that names another caller
 than the request it runs in, whose caller is the one the tool finds in `this.auth`; `this.callTool()` never makes one.
+With `keyByIdentity: false` (and no `partition: 'token'`) every caller shares the entry, so both kinds of call use it.
 
 Set `keyByIdentity: false` **only** when every caller would get byte-identical output: public
 reference data, a currency table, a static document.

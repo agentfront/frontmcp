@@ -190,7 +190,10 @@ function inThisRequest<A extends unknown[]>(listener: (...args: A) => void): (..
 
 /** The {@link inThisRequest} call of each topic listener, by the request that subscribed it. */
 const topicCalls = new WeakMap<object, WeakMap<() => void, () => void>>();
-/** Stands there for code outside every request, and for work that every caller shares. */
+/**
+ * Stands there for code outside every request, and for work that every caller shares. A server sets its other stores
+ * inside a `FrontMcpContext` only, so without one there are no two requests to tell apart.
+ */
 const NO_REQUEST = {};
 
 function runningRequest(): object {

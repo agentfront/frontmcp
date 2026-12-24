@@ -175,7 +175,8 @@ info or running tool:
   runs, by page code or by the `onEvent()` of an earlier one, takes a turn of its own, so emit it from page code.
 - `onEvent()` has the turn it runs in until it ends, as a request does. It calls tools with `this.callTool()` and
   publishes with `this.events.publish()`. Never await `server.callTool()` or `server.events.publish()` there: the call
-  waits for the turn of the `onEvent()` that awaits it, and every later request of the page waits behind them.
+  waits for the turn of the `onEvent()` that awaits it, and every later request of the page waits behind them. Nor may it
+  wait for what the `onEvent()` of an app event it emits does, since that one runs after it.
 - Work that every request shares takes no turn, since the request that starts it may wait for it: a computed resource's
   `produce`, a `global` credential provider's `factory`, the discovery of a remote app, a server built by `create()` or
   `connect()`. It leaves the running request only until its first `await`. It must not call a server of the page, which

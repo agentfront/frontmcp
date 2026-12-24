@@ -29,6 +29,8 @@ import { resourceStore } from '../../resource/materialized';
 interface View {
   /** `this.auth` of the route. */
   reader: string;
+  /** The request-scoped counter of the route itself. */
+  counter: number;
   /** The request a tool of the view runs in. */
   tool: SeenRequest;
   lastOrder: string;
@@ -45,7 +47,8 @@ let lastOrder = 'none';
 })
 class LiveOrders extends HttpRouteContext {
   async handle() {
-    return { reader: this.auth.user.sub, tool: await seenRequest(this), lastOrder } satisfies View as never;
+    const counter = this.get(RequestCounter).number;
+    return { reader: this.auth.user.sub, counter, tool: await seenRequest(this), lastOrder } satisfies View as never;
   }
 }
 
@@ -120,6 +123,13 @@ export function describeLiveRouteRequests(runtime: string): void {
 
       const counters = stream.events.map(({ tool }) => tool.counter);
       expect(new Set(counters).size).toBe(stream.events.length);
+    });
+
+    it('come from one route object, which keeps the providers it got', async () => {
+      await order();
+
+      const counters = stream.events.map(({ counter }) => counter);
+      expect(counters).toEqual(counters.map(() => counters[0]));
     });
   });
 }

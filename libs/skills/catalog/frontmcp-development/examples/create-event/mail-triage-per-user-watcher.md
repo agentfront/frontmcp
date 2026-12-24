@@ -107,8 +107,8 @@ export class MailApp {}
 
 - `onSubscribe` runs once per new subscription (not on a refresh) and `onUnsubscribe` when it ends, unsubscribed or
   expired: the place to start and stop what an upstream needs per subscriber.
-- `onUnsubscribe` for an expired subscription runs in a request with no caller, so it reads the owner from
-  `subscription.subscriber`, as `onSubscribe` does.
+- `onUnsubscribe` for an expired webhook subscription runs in a request with no caller, and for a lapsed poll
+  subscription in one of its caller, so it reads the owner from `subscription.subscriber`, as `onSubscribe` does.
 - `audience: { sub: owner }` keeps one user's mail away from every other subscription of the same event.
 - Ending the publish flow at `bufferOccurrence` with `ctx.respond(...)` drops the event for every mode: no webhook
   delivery, nothing kept for `events/poll`, nothing streamed.

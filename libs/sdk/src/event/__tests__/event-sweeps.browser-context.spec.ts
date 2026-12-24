@@ -82,14 +82,19 @@ describe('the look for ended subscriptions on the browser async context', () => 
       expect(onUnsubscribe.mock.calls.map(([, { id }, reason]) => [id, reason])).toEqual([['ada', 'expired']]);
     });
 
-    it('leaves a lapsed one that its caller polled again meanwhile', async () => {
+    it('leaves a lapsed one to the poll of its caller, which ends it and starts it again', async () => {
       const { poll, onSubscribe, onUnsubscribe } = await startLeases();
+      onSubscribe.mockClear();
 
-      await runRequestExclusive(() => poll('ada'));
+      await runRequestExclusive(async () => {
+        await Promise.all([poll('ada'), poll('ada')]);
+        expect([onUnsubscribe.mock.calls.length, onSubscribe.mock.calls.length]).toEqual([1, 1]);
+      });
       await afterTheQueue();
 
-      expect(onUnsubscribe).not.toHaveBeenCalled();
+      expect(onUnsubscribe.mock.calls.map(([, { id }, reason]) => [id, reason])).toEqual([['ada', 'expired']]);
       expect(onSubscribe).toHaveBeenCalledTimes(1);
+      expect(onUnsubscribe.mock.invocationCallOrder[0]).toBeLessThan(onSubscribe.mock.invocationCallOrder[0]);
     });
   });
 });

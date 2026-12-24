@@ -564,6 +564,18 @@ export function describeRequestOwner(runtime: string): void {
       inside(readerRequest(), () => expect(entry.run(() => storage.getStore())).toBeUndefined());
     });
 
+    it('runs later work of shared work as shared work, with its bindings and no caller', () => {
+      const shared = readerRequest().forSharedWork() as FrontMcpContext;
+      const entry = inside(shared, () => followUpRequest(scope));
+
+      const contexts = inside(readerRequest(), () => [entered(entry), entered(entry)]);
+
+      expect(contexts.map(({ bindingsOnly, platformEnv }) => [bindingsOnly, platformEnv])).toEqual([
+        [true, BINDINGS],
+        [true, BINDINGS],
+      ]);
+    });
+
     it('takes a turn of its own for work started from a request that does not await it', async () => {
       const order: string[] = [];
       let started: Promise<unknown> | undefined;
@@ -613,7 +625,7 @@ export function describeRequestOwner(runtime: string): void {
         const count = async () => {
           const ctx = { authInfo: args.authInfo };
           const result = await served.runFlow('tools:call-tool', { request, ctx } as never);
-          return (result as { structuredContent?: { number: number; sub: string } }).structuredContent;
+          return result?.structuredContent;
         };
         const first = readerRequest({ scopeId: served.id, ...args });
         const entry = contexts.runWithContext(first, () => followUpRequest(served)) as RequestEntry;

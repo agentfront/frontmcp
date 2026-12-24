@@ -66,7 +66,14 @@ const starters: Record<string, () => Promise<Listening>> = {
     const listener = await FrontMcpInstance.createRequestListener(innerConfig());
     const node = createServer(listener);
     await new Promise<void>((resolve) => node.listen(socketPath, resolve));
-    return { ask: askSocket(socketPath), close: () => new Promise((resolve) => node.close(resolve)) };
+    const close = async () => {
+      try {
+        await new Promise((resolve) => node.close(resolve));
+      } finally {
+        await listener.close();
+      }
+    };
+    return { ask: askSocket(socketPath), close };
   },
 };
 

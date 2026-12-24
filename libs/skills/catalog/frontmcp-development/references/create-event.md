@@ -403,9 +403,11 @@ when no such subscription exists, so a client can repeat it. An anonymous caller
   `'terminated'` (the server ended it, see [Over a subscription's life](#over-a-subscriptions-life)). When it throws,
   the error is logged.
 - `onSubscribe`, and `onUnsubscribe` with `'unsubscribed'`, run in the request of the owner who asked. `onUnsubscribe`
-  with `'expired'` or `'terminated'` runs in a request with no caller, whichever request found the end: read whose
-  subscription it was from `subscription.subscriber`, and call the upstream with the server's own credentials (a remote
-  app with `remoteAuth` mode `forward` is not called there: its tool fails with `REMOTE_AUTH_ERROR`).
+  with `'expired'` or `'terminated'` runs in a request with no caller, whichever request found the end of the webhook
+  subscription: read whose it was from `subscription.subscriber`, and call the upstream with the server's own
+  credentials (a remote app with `remoteAuth` mode `forward` is not called there: its tool fails with
+  `REMOTE_AUTH_ERROR`). A poll subscription ends in a request of its caller instead (see
+  [The poll subscription](#the-poll-subscription)).
 - `subscription` is `{ id, name, mode, subscriber }`. `check()` gets the same one (see
   [Whose events `check()` reads](#whose-events-check-reads)).
 
@@ -1344,7 +1346,7 @@ and arguments (anonymous callers share one):
   poll fails and no lease starts.
 - Each poll renews the lease. It lasts five poll intervals, and at least five minutes.
 - `onUnsubscribe(args, subscription, 'expired')` runs when no poll renewed it in time, in a request of the caller whose
-  poll started the lease.
+  poll started the lease. A poll that comes later starts it again, with `onSubscribe` after `onUnsubscribe`.
 - A caller may hold `subscriptions.maxPerPrincipal` leases; one more is answered `ResourceExhausted` with
   `data.limit: 'pollLeases'` (`'subscriptions'` up to 1.12.0) and a message that says to stop polling one: a lease
   ends when its subscription is not polled for its lease time, and `events/unsubscribe` frees nothing here. Each

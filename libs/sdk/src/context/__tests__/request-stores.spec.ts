@@ -4,12 +4,12 @@
  */
 import 'reflect-metadata';
 
-import { globSync, readFileSync } from 'node:fs';
+import { globSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { EncryptedRedisVault, VaultEncryption } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
-import { captureRequest, runOutsideRequest } from '@frontmcp/utils';
+import { captureRequest, readFileSync, runOutsideRequest } from '@frontmcp/utils';
 
 import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
 import { getAgentCallChain, runAsAgent } from '../../agent/agent-call-chain';

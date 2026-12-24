@@ -122,8 +122,8 @@ export function describeSubscriptionEndRequests(runtime: string): void {
       await ask('events/poll', { name: 'feed.changed', cursor: null });
       laterBy(6 * MINUTE_MS);
       await ask('events/poll', { name: 'feed.changed', cursor: null });
-      // In a browser the poll comes before the look for lapsed ones, and renews it
-      await waitFor(() => calls.length === (runtime === 'Node' ? 1 : 0), { interval: 5 });
+      // The poll ended the lapsed one before it started it again
+      await waitFor(() => calls.length === 1, { interval: 5 });
       calls.length = 0;
 
       await pollLeases().sweep(Date.now() + 6 * MINUTE_MS);
