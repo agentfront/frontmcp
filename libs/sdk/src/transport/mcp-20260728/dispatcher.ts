@@ -212,6 +212,7 @@ async function resumeTask(params: {
   frontmcpContext?.setMrtrExchange(
     new MrtrExchange({
       carriedResponses: record.inputResponses ?? {},
+      carriedValues: record.carriedValues,
       clientCapabilities,
       // A caller that never declared the revision is refused an elicitation as a legacy caller is.
       clientDeclaredRevision,

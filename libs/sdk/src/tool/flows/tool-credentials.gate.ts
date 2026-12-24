@@ -44,6 +44,7 @@ import { sha256Hex } from '@frontmcp/utils';
 import {
   AUTH_PROVIDERS_CONNECT,
   connectCodeKeyOf,
+  connectLinksUsableUntil,
   type AuthProvidersConnect,
   type ConnectCodePrompt,
 } from '../../auth/vault/auth-providers.connect';
@@ -271,8 +272,6 @@ export function credentialsRequiredErrorOf(toolId: string, missing: MissingProvi
 
 /** What a round carries to its retry: the refusal whose codes it asks to show, without the codes. */
 const CODES_ASKED = 'connect-codes';
-/** How long a carried refusal is given again: a minute less than its links work, so the user can still open them. */
-const CODES_ASKED_MAX_AGE_MS = 540_000;
 
 /** The question that shows the code of a refusal's page. */
 const codeKeyOf = (refusal: ToolCredentialsRequiredError, provider: string) =>
@@ -292,7 +291,13 @@ export async function withCodesShown(
   const confirmations = Object.fromEntries(
     Object.entries(refusal.confirmations).map(([provider, { url }]) => [provider, { url, code: '' }]),
   );
-  const carried = { toolId, providers, authUrl, authUrls, message, confirmations, askedAt: Date.now() };
+  const links = Object.values(confirmations).map(({ url }) => url);
+  const usableUntil = connectLinksUsableUntil([
+    ...links,
+    ...Object.values(authUrls ?? {}),
+    ...(authUrl ? [authUrl] : []),
+  ]);
+  const carried = { toolId, providers, authUrl, authUrls, message, confirmations, usableUntil };
   exchange?.carry?.(CODES_ASKED, JSON.stringify(carried));
   const shown: string[] = [];
   let inputRequired: unknown;
@@ -319,9 +324,11 @@ export function answeredRefusalOf(exchange: MrtrExchangeRef | undefined): ToolCr
   if (!exchange || carried === undefined) return undefined;
   exchange.carry?.(CODES_ASKED, undefined);
   if (exchange.supportsElicitation?.('url')) return undefined;
-  const { askedAt, ...params }: ConstructorParameters<typeof ToolCredentialsRequiredError>[0] & { askedAt: number } =
-    JSON.parse(carried);
-  if (Date.now() - askedAt > CODES_ASKED_MAX_AGE_MS) return undefined;
+  const {
+    usableUntil,
+    ...params
+  }: ConstructorParameters<typeof ToolCredentialsRequiredError>[0] & { usableUntil?: number } = JSON.parse(carried);
+  if (usableUntil === undefined || Date.now() > usableUntil) return undefined;
   const refusal = new ToolCredentialsRequiredError(params);
   const answered = refusal
     .providersWithoutLink()

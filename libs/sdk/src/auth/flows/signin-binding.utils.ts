@@ -108,38 +108,45 @@ export function requestHoldsSigninBinding(
 }
 
 /**
+ * The tenant of a browser sign-in's user: `auth.tenant`, read from the claims of the token it mints, with its `aud`, the
+ * resource the grant is for. None when another issuer named the user and may not name the tenant.
+ */
+export function signedInTenantOf(
+  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'>,
+  request: ServerRequest,
+  user: UserInfo,
+  scopes: string[],
+  token: { audience?: string; consentMetadata?: ConsentMetadata } = {},
+): string | undefined {
+  const tenantOptions = localAuth.options as TokenTenantOptions | undefined;
+  if (tenantOptions?.tenant === undefined) return undefined;
+  const claims = {
+    ...localAuth.accessTokenClaims(user, scopes, token.consentMetadata, () => undefined),
+    iss: localAuth.issuerFor(request),
+    ...(token.audience !== undefined && { aud: token.audience }),
+  };
+  return tokenTenantOf(claims, tenantOptions, localAuth.otherSubjectIssuer(user.subjectIssuer)).tenant;
+}
+
+/**
  * Who a browser sign-in signs in, as the access token it mints names them to each per-user store (`resolveRequestSub`):
- * with a tenant (`auth.tenant`, read from the token's claims with its `aud`, the resource the grant is for, where the
- * other issuer may name it), the qualified user of the other issuer (else the token's), the tenant and the subject;
- * without one, a user of another issuer with that issuer, else the subject under the scope's `userStoreIssuer`, else the
- * subject alone.
+ * with a tenant ({@link signedInTenantOf}), the qualified user of the other issuer (else the token's), the tenant and the
+ * subject; without one, a user of another issuer with that issuer, else the subject under the scope's `userStoreIssuer`,
+ * else the subject alone.
  */
 export function signedInOwnerOf(
-  localAuth: Pick<LocalPrimaryAuth, 'options' | 'issuerFor' | 'accessTokenClaims' | 'otherSubjectIssuer'> &
-    Partial<Pick<LocalPrimaryAuth, 'userStoreIssuer'>>,
+  localAuth: Parameters<typeof signedInTenantOf>[0] & Partial<Pick<LocalPrimaryAuth, 'userStoreIssuer'>>,
   request: ServerRequest,
   user: UserInfo,
   scopes: string[],
   token: { audience?: string; consentMetadata?: ConsentMetadata } = {},
 ): UserStoreOwner {
   const principalIssuer = localAuth.otherSubjectIssuer(user.subjectIssuer);
-  const ownerIssuer = principalIssuer ?? localAuth.userStoreIssuer;
-  const tenantOptions = localAuth.options as TokenTenantOptions | undefined;
-  if (tenantOptions?.tenant === undefined) {
-    return credentialUserOwner({ sub: user.sub, principalIssuer: ownerIssuer });
-  }
-  const tokenIssuer = localAuth.issuerFor(request);
-  const claims = {
-    ...localAuth.accessTokenClaims(user, scopes, token.consentMetadata, () => undefined),
-    iss: tokenIssuer,
-    ...(token.audience !== undefined && { aud: token.audience }),
-  };
-  const { tenant: tenantId } = tokenTenantOf(claims, tenantOptions, principalIssuer);
+  const tenantId = signedInTenantOf(localAuth, request, user, scopes, token);
   return credentialUserOwner({
     sub: user.sub,
-    issuer: principalIssuer ?? tokenIssuer,
-    tenantId,
-    principalIssuer: ownerIssuer,
+    ...(tenantId !== undefined && { issuer: principalIssuer ?? localAuth.issuerFor(request), tenantId }),
+    principalIssuer: principalIssuer ?? localAuth.userStoreIssuer,
   });
 }
 

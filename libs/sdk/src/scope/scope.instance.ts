@@ -54,6 +54,7 @@ import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
+import { lookupTool } from '../common/utils/tool-lookup.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
@@ -102,6 +103,7 @@ import {
   serveSkillMethods,
 } from '../skill/skill-scope.helper';
 import SkillRegistry from '../skill/skill.registry';
+import { isEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
 import { takeRunLimits } from '../task/helpers/run-limits';
@@ -1498,6 +1500,10 @@ export class Scope extends ScopeEntry {
     await registerWidgetRoutes({
       widgets,
       registry: this.toolUIRegistry,
+      isToolOn: async (toolName) => {
+        const tool = lookupTool(this, toolName);
+        return !tool || isEntryEnabled(switchesOf(this, 'tools', tool), undefined, this.logger);
+      },
       server: this.httpRouteRegistrar,
       checkClientIp: (request, response) =>
         this.runFlow('http:ip-filter', {

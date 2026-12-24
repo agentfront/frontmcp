@@ -167,6 +167,12 @@ export interface PendingElicitFallback {
   /** The call's idempotency key, which the re-run keeps (see `ToolContext.idempotencyKey`) */
   idempotencyKey?: string;
 
+  /** The answers the call's earlier questions got, which its next run gives them again */
+  answers?: readonly ElicitAnswer[];
+
+  /** How often the call asked another question than the one that was answered */
+  questionChanges?: number;
+
   /** Message displayed to the user */
   elicitMessage: string;
 
@@ -178,6 +184,13 @@ export interface PendingElicitFallback {
 
   /** Absolute timestamp when the elicitation expires */
   expiresAt: number;
+}
+
+/** The answer a person gave to one question of a call, kept for the call's next run. */
+export interface ElicitAnswer {
+  /** The digest of the question's message and schema (`questionDigest`). */
+  question: string;
+  result: ElicitResult<unknown>;
 }
 
 /**

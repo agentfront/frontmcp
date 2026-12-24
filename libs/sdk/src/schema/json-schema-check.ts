@@ -24,12 +24,13 @@ interface AjvEngine {
 
 const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
 
-// Ajv on Node, `@cfworker/json-schema` in a browser build (see @frontmcp/protocol); built the first time a JSON Schema is checked.
-let validatorProvider: AjvJsonSchemaValidator | undefined;
-
-/** A check of values against `schema`, with the MCP SDK's own JSON Schema validator. */
+/**
+ * A check of values against `schema`, with the MCP SDK's own JSON Schema validator: Ajv on Node, `@cfworker/json-schema`
+ * in a browser build (see @frontmcp/protocol). Each schema has a validator of its own, because one keeps the schemas it
+ * compiled under their `$id`: a second schema of the same `$id` would get the first one's check.
+ */
 export function compileJsonSchemaCheck(schema: JsonSchemaObject): JsonSchemaCheck {
-  validatorProvider ??= new AjvJsonSchemaValidator();
+  const validatorProvider = new AjvJsonSchemaValidator();
   const engine = (validatorProvider as unknown as { ajv?: AjvEngine }).ajv;
   const declaredDialect = schema['$schema'];
   if (engine && (declaredDialect === undefined || declaredDialect === DRAFT_2020_12)) {

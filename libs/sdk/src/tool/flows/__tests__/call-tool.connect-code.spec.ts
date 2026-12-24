@@ -6,7 +6,7 @@
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
-import { base64urlDecode } from '@frontmcp/utils';
+import { base64urlDecode, base64urlEncode, signData } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -18,6 +18,7 @@ import {
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../../common';
 import { connect, type ConnectOptions } from '../../../direct';
 import { ToolCredentialsRequiredError } from '../../../errors';
+import { answeredRefusalOf } from '../tool-credentials.gate';
 
 const PAGES = {
   crm: { url: 'http://127.0.0.1/oauth/connect?token=crm', code: 'K7QM-2XRA' },
@@ -29,6 +30,15 @@ const FORM_ONLY = { elicitation: { form: {} } };
 
 let runs = 0;
 let connected = false;
+/** When the page of the tool's refusal expires, for a page whose link is signed; the pages above carry no link. */
+let pageExpiresAt: number | undefined;
+
+function pageOf(provider: Provider): { url: string; code: string } {
+  if (pageExpiresAt === undefined) return PAGES[provider];
+  const link = signData({ provider, exp: pageExpiresAt }, { secret: 'connect-code-test-secret-of-32-bytes' });
+  const url = `http://127.0.0.1/oauth/connect?token=${base64urlEncode(new TextEncoder().encode(link))}`;
+  return { ...PAGES[provider], url };
+}
 
 const inputSchema = {
   providers: z.array(z.enum(['crm', 'mail'])).default(['crm']),
@@ -43,7 +53,7 @@ class SyncContactsTool extends ToolContext {
     const refusal = new ToolCredentialsRequiredError({
       toolId: 'sync_contacts',
       providers,
-      confirmations: Object.fromEntries(providers.map((provider) => [provider, PAGES[provider]])),
+      confirmations: Object.fromEntries(providers.map((provider) => [provider, pageOf(provider)])),
     });
     if (viaFail) this.fail(refusal);
     throw refusal;
@@ -63,6 +73,7 @@ class DeskApp {}
 beforeEach(() => {
   runs = 0;
   connected = false;
+  pageExpiresAt = undefined;
 });
 
 const config = (): FrontMcpConfigInput => ({
@@ -207,6 +218,23 @@ describe('a tool that asks for a credential with a confirmation code, on 2026-07
     }
   });
 
+  it.each([
+    ['runs the tool for a new link when less than a minute of the link is left', 50_000, 2],
+    ['gives the link again while it has longer left', 70_000, 1],
+  ])('%s, however old the question is', async (_case, left, expectedRuns) => {
+    pageExpiresAt = Date.now() + 120_000;
+    const asked = await call({});
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now + 120_000 - left);
+    try {
+      await call({}, retryOf(asked, { crm: 'accept' }));
+
+      expect(runs).toBe(expectedRuns);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('asks for every page in one round, and gives the links of the codes the user accepted', async () => {
     const providers = ['crm', 'mail'];
     const asked = await call({ providers });
@@ -245,5 +273,25 @@ describe('a tool that asks for a credential with a confirmation code, on 2026-07
 
     expect([repeated.structuredContent, replayed.structuredContent]).toEqual([{ runs: 2 }, { runs: 2 }]);
     expect(replayed._meta).toMatchObject({ 'frontmcp/idempotency': { replayed: true } });
+  });
+});
+
+describe('answeredRefusalOf', () => {
+  it.each([
+    ['gives the carried refusal before its links run out', { usableUntil: Date.now() + 60_000 }, true],
+    ['gives none once they have', { usableUntil: Date.now() - 1 }, false],
+    ['gives none when a state of an earlier version does not say until when', {}, false],
+  ])('%s', (_title, until, isGiven) => {
+    const { url } = PAGES.crm;
+    const carried = {
+      toolId: 'sync_contacts',
+      providers: ['crm'],
+      confirmations: { crm: { url, code: '' } },
+      ...until,
+    };
+
+    const refusal = answeredRefusalOf({ carried: () => JSON.stringify(carried), hasAnswer: () => true } as never);
+
+    expect(refusal !== undefined).toBe(isGiven);
   });
 });

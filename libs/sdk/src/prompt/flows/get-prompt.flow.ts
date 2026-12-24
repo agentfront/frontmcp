@@ -8,6 +8,13 @@ import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-place
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
 import { appIdOfEntry, assertAppGranted } from '../../auth/app-grant';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
+import {
+  argumentsOf,
+  authorizedParseOf,
+  isStillAuthorized,
+  settledParse,
+  type AuthorizedParse,
+} from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   buildPartitionContext,
@@ -143,6 +150,9 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
   }
 
   logger = this.scopeLogger.child('GetPromptFlow');
+
+  /** The prompt `checkEntryAuthorities` decided on, and the parsed arguments that `createPromptContext` hands it. */
+  private authorized?: { prompt: PromptEntry; parse: AuthorizedParse };
 
   /** The prompt's name: the one `findPrompt` resolved, else the name the request asks for. */
   get promptName(): string {
@@ -335,13 +345,24 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     const prompt = this.state.prompt;
     if (!prompt) return;
 
-    const metadata = prompt.metadata as unknown as Record<string, unknown>;
-    const authorities = metadata['authorities'];
-    if (!authorities) {
+    if (!(prompt.metadata as unknown as Record<string, unknown>)['authorities']) {
       this.logger.verbose('checkEntryAuthorities:skip (no authorities)');
       return;
     }
 
+    // Rules on `input.*` decide on the arguments execute() gets: createPromptContext hands it this same parse, and
+    // ones that do not parse fail there
+    const input = this.state.input ?? this.input.request.params;
+    const parsed = await settledParse(() => prompt.parseArguments(input.arguments));
+    this.authorized = { prompt, parse: authorizedParseOf(input, parsed) };
+    await this.enforceAuthorities(prompt, argumentsOf(input, parsed));
+    this.logger.verbose('checkEntryAuthorities:done');
+  }
+
+  /** Evaluate the prompt's `authorities` on `input` (the parsed arguments), and refuse the request when they deny it. */
+  private async enforceAuthorities(prompt: PromptEntry, input: Record<string, unknown>): Promise<void> {
+    const authorities = (prompt.metadata as unknown as Record<string, unknown>)['authorities'];
+    if (!authorities) return;
     const engine = this.scope.authoritiesEngine;
     const ctxBuilder = this.scope.authoritiesContextBuilder;
     if (!engine || !ctxBuilder) {
@@ -353,7 +374,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     }
 
     const authInfo = (this.state.authInfo ?? {}) as Record<string, unknown>;
-    const evalCtx = ctxBuilder.build(authInfo);
+    const evalCtx = ctxBuilder.build(authInfo, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
 
     if (!result.granted) {
@@ -375,7 +396,25 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
         requiredScopes,
       });
     }
-    this.logger.verbose('checkEntryAuthorities:done');
+  }
+
+  /**
+   * The arguments `execute()` gets: the parse `checkEntryAuthorities` decided on. When a hook changed them or the
+   * prompt since, they are parsed and decided on again.
+   */
+  private async authorizedArguments(
+    prompt: PromptEntry,
+    input: { arguments?: Record<string, string> },
+  ): Promise<Record<string, unknown>> {
+    const { authorized } = this;
+    if (authorized?.prompt === prompt && isStillAuthorized(authorized.parse, input)) {
+      const { parsed } = authorized.parse;
+      if ('error' in parsed) throw parsed.error;
+      return parsed.value as Record<string, unknown>;
+    }
+    const parsed = await prompt.parseArguments(input.arguments);
+    if (authorized) await this.enforceAuthorities(prompt, parsed);
+    return parsed;
   }
 
   @Stage('createPromptContext')
@@ -388,7 +427,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
 
     try {
       // Parse and validate arguments, cache for reuse in execute stage
-      const parsedArgs = await prompt.parseArguments(input.arguments);
+      const parsedArgs = await this.authorizedArguments(prompt, input);
       this.state.set('parsedArgs', parsedArgs);
 
       // The prompt's own provider hierarchy wins over the scope-level instances in the flow deps.

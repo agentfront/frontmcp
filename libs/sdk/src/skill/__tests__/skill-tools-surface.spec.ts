@@ -9,7 +9,9 @@ import { connect } from '../../direct';
 import type { DirectClient } from '../../direct/client.types';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type { Scope } from '../../scope/scope.instance';
+import type ToolRegistry from '../../tool/tool.registry';
 import { skillToolsEnabledFor, skillToolsForCaller } from '../skill-filter.helper';
+import { formatSkillForLLMWithSchemas } from '../skill-http.utils';
 
 /**
  * A skill names its tools, and loading it reports which of them the caller can use, with their
@@ -38,6 +40,22 @@ class ReindexOrdersTool extends ToolContext {
   }
 }
 
+/** For the MCP Apps page only. */
+@Tool({
+  name: 'confirm_order',
+  description: 'Record what the person picked',
+  inputSchema: { pickedOption: z.string() },
+  _meta: { ui: { visibility: ['app'] } },
+})
+class ConfirmOrderTool extends ToolContext {
+  async execute(_input: { pickedOption: string }) {
+    return { ok: true };
+  }
+}
+
+@Skill({ name: 'order-page', description: 'Show an order', instructions: 'Show it.', tools: ['confirm_order'] })
+class OrderPageSkill extends SkillContext {}
+
 @Skill({
   name: 'order-support',
   description: 'Handle order questions',
@@ -49,7 +67,12 @@ class ReindexOrdersTool extends ToolContext {
 })
 class OrderSupportSkill extends SkillContext {}
 
-@App({ id: 'orders', name: 'Orders', tools: [LookupOrderTool, ReindexOrdersTool], skills: [OrderSupportSkill] })
+@App({
+  id: 'orders',
+  name: 'Orders',
+  tools: [LookupOrderTool, ReindexOrdersTool, ConfirmOrderTool],
+  skills: [OrderSupportSkill, OrderPageSkill],
+})
 class OrdersApp {}
 
 const serverConfig = {
@@ -61,6 +84,9 @@ const serverConfig = {
 
 /** The agent-only tool's schema, as it would appear in any rendering. */
 const AGENT_ONLY_FIELD = 'fullRebuild';
+
+/** The schema of the tool for the page only. */
+const PAGE_ONLY_FIELD = 'pickedOption';
 
 describe('loading a skill reports the tools the caller can use', () => {
   describe('skills/load over MCP', () => {
@@ -108,11 +134,11 @@ describe('loading a skill reports the tools the caller can use', () => {
       scope = instance.getPrimaryScope() as Scope;
     });
 
-    async function loadOn(surface: 'mcp' | 'agent') {
+    async function loadOn(surface: 'mcp' | 'agent', skillId = 'order-support', ctx: object = {}) {
       const output = (await runOnSurface(surface, () =>
         scope.runFlowForOutput('skills:load', {
-          request: { method: 'skills/load', params: { skillIds: ['order-support'], policyMode: 'permissive' } },
-          ctx: {},
+          request: { method: 'skills/load', params: { skillIds: [skillId], policyMode: 'permissive' } },
+          ctx,
         } as never),
       )) as { skills: Array<{ tools: Array<{ name: string; available: boolean; inputSchema?: unknown }> }> };
       return output.skills[0].tools.map((tool) => ({
@@ -134,6 +160,15 @@ describe('loading a skill reports the tools the caller can use', () => {
         { name: 'lookup_order', available: true, schema: true },
         { name: 'reindex_orders', available: true, schema: true },
       ]);
+    });
+
+    it('reports a tool for the MCP Apps page only as available to a client that renders pages, and to an agent', async () => {
+      const mcpAppsHost = { authInfo: { sessionIdPayload: { platformType: 'ext-apps' } } };
+
+      expect(await loadOn('mcp', 'order-page')).toEqual([{ name: 'confirm_order', available: false, schema: false }]);
+      for (const loading of [loadOn('mcp', 'order-page', mcpAppsHost), loadOn('agent', 'order-page')]) {
+        expect(await loading).toEqual([{ name: 'confirm_order', available: true, schema: true }]);
+      }
     });
   });
 
@@ -182,6 +217,14 @@ describe('loading a skill reports the tools the caller can use', () => {
       expect(status).toBe(200);
       expect(body).toContain('orderId');
       expect(body).not.toContain(AGENT_ONLY_FIELD);
+      expect(body).not.toContain(PAGE_ONLY_FIELD);
+    });
+
+    it('reports a tool for the MCP Apps page only as missing from GET /skills/{id}', async () => {
+      const { body } = await get('/skills/order-page');
+
+      expect(JSON.parse(body).missingTools).toEqual(['confirm_order']);
+      expect(body).not.toContain(PAGE_ONLY_FIELD);
     });
   });
 });
@@ -259,6 +302,31 @@ describe('a tool name two apps register', () => {
 
     expect(skillToolsForCaller(loaded(), tools, undefined, 'mcp').availableTools).toEqual(['report']);
     expect((await skillToolsEnabledFor({ tools }, loaded(), undefined)).availableTools).toEqual(['report']);
+  });
+
+  it('is missing when its first tool is not public', () => {
+    const tools = {
+      getTools: () => [
+        { name: 'report', metadata: { visibility: 'hidden' as const } },
+        { name: 'report', metadata: {} },
+      ],
+    };
+
+    expect(skillToolsForCaller(loaded(), tools, undefined, 'mcp').missingTools).toEqual(['report']);
+  });
+
+  it('is described by the schema of its first tool', () => {
+    const toolWith = (field: string) => ({
+      name: 'report',
+      getInputJsonSchema: () => ({ type: 'object', properties: { [field]: {} } }),
+    });
+    const registry = { getTools: () => [toolWith('ofFirst'), toolWith('ofSecond')] } as unknown as ToolRegistry;
+    const skill = { id: 'reports', name: 'reports', description: '', instructions: '', tools: [{ name: 'report' }] };
+
+    const described = formatSkillForLLMWithSchemas(skill, ['report'], [], registry);
+
+    expect(described).toContain('ofFirst');
+    expect(described).not.toContain('ofSecond');
   });
 
   it('is missing when its first tool is switched off, whatever a later one says', async () => {

@@ -12,6 +12,17 @@ export function knownPlatformOf(...platforms: Array<string | undefined>): string
   return platforms.find((platform) => platform !== undefined && platform !== 'unknown');
 }
 
+/** Whether the client of a request renders MCP Apps pages, by its context, its session and its session's token. */
+export function clientRendersAppPages(
+  scope: { notifications?: { getPlatformType(sessionId: string): string } },
+  context: { platformType?: string } | undefined,
+  authInfo: { sessionId?: unknown; sessionIdPayload?: { platformType?: string } },
+): boolean {
+  const { sessionId, sessionIdPayload } = authInfo;
+  const ofSession = typeof sessionId === 'string' ? scope.notifications?.getPlatformType(sessionId) : undefined;
+  return rendersAppPages(knownPlatformOf(context?.platformType, ofSession, sessionIdPayload?.platformType));
+}
+
 /** Whether a client on this platform renders MCP Apps pages, so a tool for the page alone is listed and callable. */
 export function rendersAppPages(platformType: string | undefined): boolean {
   return platformType === 'ext-apps' || platformType === 'openai';

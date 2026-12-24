@@ -395,6 +395,8 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
         const access = await reauthorizeSubscriber({ scope: this.scope, event, subscriber, arguments: {}, authInfo });
         if (access.outcome === 'failed') throw access.error;
         if (access.outcome === 'refused') return false;
+        // The session may have a new token by now, one that names fewer apps or that expired
+        if (!channelSessionReader(this.scope, event, session)) return false;
       }
       const isThisSession = (registered: RegisteredServer) => registered.sessionId === session.sessionId;
       this.scope.notifications.sendCustomNotification(CHANNEL_NOTIFICATION_METHOD, message, isThisSession);

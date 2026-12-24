@@ -7,6 +7,7 @@ import { Agent, AgentContext, App, LogLevel, Tool, ToolContext } from '../../com
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct';
 import { ToolError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { StorageElicitationStore } from '../store/storage-elicitation.store';
 
 /**
  * The elicitation fallback (`sendElicitationResult`, for clients without native elicitation) must
@@ -20,6 +21,9 @@ import { FrontMcpInstance } from '../../front-mcp/front-mcp';
  *   its auth info: `this.auth` failed with "Cannot read properties of undefined (reading 'extra')".
  * - An agent that asked was re-run by its agent name, not by the `invoke_<agent>` tool the caller
  *   called: `Tool "triage" not found`.
+ *
+ * Each question of the re-run gets the answer the person gave to it, so a tool may ask several. A call whose question
+ * is another one on every run ends after a few of them.
  */
 
 @Tool({ name: 'close_ticket', inputSchema: { id: z.string() } })
@@ -60,7 +64,50 @@ class TriageAgent extends AgentContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [CloseTicketTool, ArchiveTicketTool], agents: [TriageAgent] })
+/** Its second question names the answer to the first, and takes another form. */
+@Tool({ name: 'welcome', inputSchema: {} })
+class WelcomeTool extends ToolContext {
+  async execute() {
+    const first = await this.elicit('Enter your name', z.object({ name: z.string() }));
+    const second = await this.elicit(
+      `Hi ${first.content?.name}! Choose your color`,
+      z.object({ color: z.enum(['red', 'green']) }),
+    );
+    return { name: first.content?.name, color: second.content?.color };
+  }
+}
+
+/** Asks one question until it is declined. */
+@Tool({ name: 'collect_tags', inputSchema: {} })
+class CollectTagsTool extends ToolContext {
+  async execute() {
+    const tags: string[] = [];
+    for (;;) {
+      const { status, content } = await this.elicit('Add a tag?', z.object({ tag: z.string() }));
+      if (status !== 'accept' || !content) return { tags };
+      tags.push(content.tag);
+    }
+  }
+}
+
+let runs = 0;
+
+/** Its question is another one on every run. */
+@Tool({ name: 'book_delivery', inputSchema: {} })
+class BookDeliveryTool extends ToolContext {
+  async execute() {
+    runs += 1;
+    const answer = await this.elicit(`Deliver now (${runs})?`, z.object({ ok: z.boolean() }));
+    return { status: answer.status };
+  }
+}
+
+@App({
+  id: 'desk',
+  name: 'Desk',
+  tools: [CloseTicketTool, ArchiveTicketTool, WelcomeTool, CollectTagsTool, BookDeliveryTool],
+  agents: [TriageAgent],
+})
 class DeskApp {}
 
 const config = {
@@ -115,6 +162,25 @@ describe('the elicitation fallback, answered by its owner through createDirect()
     expect(answered).toMatchObject({ structuredContent: { closed: true, by: 'nour' } });
   });
 
+  it('keeps the question open when the answer could not be stored', async () => {
+    const setResolvedResult = jest.spyOn(StorageElicitationStore.prototype, 'setResolvedResult');
+    setResolvedResult.mockRejectedValueOnce(new Error('store down'));
+    const nour: DirectAuthContext = { user: { sub: 'nour' } };
+    const asked = (await callTool(server, 'close_ticket', { id: 'T-1' }, nour)) as ToolResultShape;
+    const answer = {
+      elicitId: asked._meta?.elicitationPending?.elicitId,
+      action: 'accept',
+      content: { confirm: true },
+    };
+
+    const failed = await callTool(server, 'sendElicitationResult', answer, nour);
+    const answered = await callTool(server, 'sendElicitationResult', answer, nour);
+    setResolvedResult.mockRestore();
+
+    expect(failed).not.toMatchObject({ structuredContent: { closed: true } });
+    expect(answered).toMatchObject({ structuredContent: { closed: true, by: 'nour' } });
+  });
+
   it('re-runs the agent that asked, through the tool the caller called', async () => {
     const answered = await askAndAnswer(server, 'invoke_triage', { ticketId: 'T-1' });
 
@@ -145,6 +211,58 @@ describe('the elicitation fallback of a tool that fails after the answer', () =>
       ...(inline as ToolResultShape),
       _meta: expect.objectContaining({ code, errorId: expect.any(String) }),
     });
+  });
+});
+
+describe('the elicitation fallback of a tool that asks more than once', () => {
+  let server: DirectMcpServer;
+
+  beforeEach(async () => {
+    server = await FrontMcpInstance.createDirect(config);
+  });
+
+  afterEach(async () => {
+    await server.dispose();
+  });
+
+  /** Calls a tool and gives one reply to each question that follows: the last answer. */
+  async function answerAll(name: string, replies: Array<Record<string, unknown>>) {
+    const nour: DirectAuthContext = { user: { sub: 'nour' } };
+    let answer = await callTool(server, name, {}, nour);
+    for (const reply of replies) {
+      const elicitId = typeof answer === 'string' ? undefined : answer._meta?.elicitationPending?.elicitId;
+      if (!elicitId) throw new Error(`${name} did not ask: ${JSON.stringify(answer)}`);
+      answer = await callTool(server, 'sendElicitationResult', { elicitId, ...reply }, nour);
+    }
+    return answer;
+  }
+
+  it('gives each question its own answer', async () => {
+    const answered = await answerAll('welcome', [
+      { action: 'accept', content: { name: 'Noa' } },
+      { action: 'accept', content: { color: 'red' } },
+    ]);
+
+    expect(answered).toMatchObject({ structuredContent: { name: 'Noa', color: 'red' } });
+  });
+
+  it('gives a question asked several times its answers in the order they came', async () => {
+    const answered = await answerAll('collect_tags', [
+      { action: 'accept', content: { tag: 'urgent' } },
+      { action: 'accept', content: { tag: 'billing' } },
+      { action: 'decline' },
+    ]);
+
+    expect(answered).toMatchObject({ structuredContent: { tags: ['urgent', 'billing'] } });
+  });
+
+  it('asks a question that changes on every run again a few times, then ends the call', async () => {
+    const yes = { action: 'accept', content: { ok: true } };
+
+    expect(await answerAll('book_delivery', Array(5).fill(yes))).toHaveProperty('_meta.elicitationPending');
+    expect(JSON.stringify(await answerAll('book_delivery', Array(6).fill(yes)))).toContain(
+      '\\"book_delivery\\" asks another question each time it runs',
+    );
   });
 });
 

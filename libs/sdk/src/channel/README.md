@@ -382,6 +382,9 @@ replay), and each channel without an audience of its own is named at startup. A 
 (`targetSessionId`: agent and job completions) needs no audience. An audience object that names nobody (`{}`) is
 refused when the channel is declared; use `'everyone'`.
 
+**Apps:** With `auth.incrementalAuth`, a message of a channel or an event an app declares goes only to sessions and streams whose
+token names the app in `authorized_apps`, as of their latest request.
+
 ## Events as Channel Notifications
 
 An `@Event` with the `channel` option is sent to channel capable sessions as `notifications/claude/channel` each time

@@ -1,3 +1,5 @@
+import { type RequestId } from '@frontmcp/protocol';
+
 import { type ServerRequest, type ServerResponse } from '../common';
 import { type AuthenticatedServerRequest } from '../server/server.types';
 
@@ -72,6 +74,9 @@ export interface Transporter {
   initialize(req: AuthenticatedServerRequest, res: ServerResponse): Promise<void>;
 
   handleRequest(req: AuthenticatedServerRequest, res: ServerResponse): Promise<void>;
+
+  /** Run a widget's `ui/callServerTool` call with the signal of its session; absent where another node has the session. */
+  runWidgetCall?<T>(requestId: RequestId, call: (signal?: AbortSignal) => Promise<T>): Promise<T>;
 
   destroy(reason?: string): Promise<void>;
 

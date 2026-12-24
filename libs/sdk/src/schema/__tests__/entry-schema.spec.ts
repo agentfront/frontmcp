@@ -142,6 +142,25 @@ describe('compileJsonSchemaCheck', () => {
     expect(check({ city: 1 })?.length).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['no dialect', {}],
+    ['2020-12', { $schema: 'https://json-schema.org/draft/2020-12/schema' }],
+    ['2019-09', { $schema: 'https://json-schema.org/draft/2019-09/schema' }],
+    ['draft-07', { $schema: 'http://json-schema.org/draft-07/schema#' }],
+  ])('checks a value with its own schema when another one has the same $id (%s)', (label, dialect) => {
+    const amount = (limits: object) => ({
+      ...dialect,
+      $id: `https://schemas.example.com/${label.replaceAll(' ', '-')}/amount.json`,
+      type: 'object',
+      properties: { amount: { type: 'integer', ...limits } },
+    });
+    const upToTen = compileJsonSchemaCheck(amount({ maximum: 10 }));
+    const any = compileJsonSchemaCheck(amount({}));
+
+    expect(upToTen({ amount: 10 })).toBeUndefined();
+    expect(any({ amount: 11 })).toBeUndefined();
+  });
+
   it('reads array indexes in a path as numbers', () => {
     const check = compileJsonSchemaCheck({ type: 'array', items: { type: 'string' } });
     expect(check(['a', 2])?.[0].path).toEqual([1]);

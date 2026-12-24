@@ -69,7 +69,7 @@ export function describeRequestOwner(runtime: string): void {
       request.setCredentialMiddleware({ applyCredentials: jest.fn() } as never);
       request.setRequestNotificationSink({ log: () => true, progress: () => true });
       request.setMrtrExchange({} as never);
-      request.setPreResolvedElicitResult({ status: 'accept', content: {} });
+      request.setElicitAnswers([{ question: 'q', result: { status: 'accept', content: {} } }]);
       request.set('kept', 'value');
       return request;
     }
@@ -196,7 +196,7 @@ export function describeRequestOwner(runtime: string): void {
         expect(later.credentialMiddleware).toBeUndefined();
         expect(later.getRequestNotificationSink()).toBeUndefined();
         expect(later.getMrtrExchange()).toBeUndefined();
-        expect(later.getPreResolvedElicitResult()).toBeUndefined();
+        expect(later.takeElicitAnswer(() => 'q')).toBeUndefined();
         expect(later.get('kept')).toBeUndefined();
       });
 

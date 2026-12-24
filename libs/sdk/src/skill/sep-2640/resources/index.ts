@@ -12,6 +12,11 @@
  * wins.
  */
 
+import type { ResourceEntry, ScopeEntry } from '../../../common';
+import { SkillResourceNotFoundError } from '../../errors/skill-resource-not-found.error';
+import { assertSkillCatalogLoaded } from '../../skill-catalog-source';
+import { isSkillServable } from '../../skill-filter.helper';
+import { assertSkillReadable, findExternalProviderSkill, findSkillByPath } from '../sep-2640.resource-helpers';
 import { Sep2640SkillFileResource } from './skill-file.resource';
 import { Sep2640SkillMdResource } from './skill-md.resource';
 
@@ -31,4 +36,26 @@ export type Sep2640ResourceCtor = typeof Sep2640SkillMdResource | typeof Sep2640
  */
 export function getSep2640Resources(): Sep2640ResourceCtor[] {
   return [Sep2640SkillMdResource, Sep2640SkillFileResource];
+}
+
+/**
+ * Refuse a `skill://` URI one of these templates matches when no skill the caller may use is at its path, with the
+ * error a read of it gives. Any other template passes.
+ */
+export async function assertTemplateServesSkill(
+  scope: ScopeEntry,
+  { instance, params }: { instance: ResourceEntry; params: Record<string, string> },
+  uri: string,
+  authInfo: Record<string, unknown>,
+): Promise<void> {
+  const templates: unknown[] = getSep2640Resources();
+  if (!templates.includes(instance.record.provide)) return;
+  const { skillPath } = params;
+  let skill = findSkillByPath(scope, skillPath) ?? (await findExternalProviderSkill(scope, skillPath))?.entry;
+  if (!skill) {
+    await assertSkillCatalogLoaded(scope);
+    skill = findSkillByPath(scope, skillPath);
+  }
+  if (!skill || !(await isSkillServable(scope, skill))) throw new SkillResourceNotFoundError(uri);
+  await assertSkillReadable(scope, skill, authInfo, uri);
 }

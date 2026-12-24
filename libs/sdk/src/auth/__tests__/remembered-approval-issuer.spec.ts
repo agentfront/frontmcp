@@ -73,7 +73,10 @@ afterAll(async () => {
   await disposeServers(servers);
 });
 
-async function remoteServer(consent?: { enabled: boolean }): Promise<{ server: TestFetchServer; scope: Scope }> {
+async function remoteServer(
+  consent?: { enabled: boolean },
+  tenant?: string,
+): Promise<{ server: TestFetchServer; scope: Scope }> {
   const server = await createTestFetchServer({
     info: { name: 'remote-desk', version: '1.0.0' },
     apps: [DeskApp],
@@ -87,7 +90,9 @@ async function remoteServer(consent?: { enabled: boolean }): Promise<{ server: T
         jwks: { keys: [providerJwk] },
         additionalIssuers: [PARTNER],
         discoveryEnabled: false,
+        ...(tenant && { forwardClaims: [tenant] }),
       },
+      ...(tenant && { tenant }),
       ...(consent && { consent }),
     } as AuthConfig,
   });
@@ -108,7 +113,13 @@ async function registerClient(server: TestFetchServer): Promise<string> {
 }
 
 /** Sign `clientId` in for the user `issuer` names `SUBJECT`; returns the page the provider callback answers with. */
-async function signIn(scope: Scope, server: TestFetchServer, clientId: string, issuer: string): Promise<Response> {
+async function signIn(
+  scope: Scope,
+  server: TestFetchServer,
+  clientId: string,
+  issuer: string,
+  claims: Record<string, unknown> = {},
+): Promise<Response> {
   const authorize = await httpGet(
     server.handler,
     authorizePath({ client_id: clientId, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'client-state' }),
@@ -116,7 +127,7 @@ async function signIn(scope: Scope, server: TestFetchServer, clientId: string, i
   );
   expect(authorize.status).toBe(302);
   const state = redirectParams(authorize).get('state') ?? '';
-  idTokenForNextExchange = await signIdToken({ iss: issuer, aud: UPSTREAM_CLIENT_ID, sub: SUBJECT });
+  idTokenForNextExchange = await signIdToken({ iss: issuer, aud: UPSTREAM_CLIENT_ID, sub: SUBJECT, ...claims });
   return runProviderCallback(scope, 'idp', { code: 'idp-code', state }, HOST);
 }
 
@@ -159,8 +170,8 @@ describe('remembered client approval with a provider of more than one issuer', (
 
     expect(isCodeRedirect(await approveClient(scope, await signIn(scope, server, clientId, IDP), HOST))).toBe(true);
 
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toEqual(
-      expect.objectContaining({ userSub: SUBJECT, clientId }),
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toEqual(
+      expect.objectContaining({ userSub: SUBJECT, clientId, destination: 'loopback' }),
     );
     expect(isCodeRedirect(await signIn(scope, server, clientId, IDP))).toBe(true);
     expect((await signIn(scope, server, clientId, PARTNER)).status).toBe(200);
@@ -172,6 +183,7 @@ describe('remembered client approval with a provider of more than one issuer', (
     await localAuthOf(scope).clientApprovalStore.set({
       userSub: SUBJECT,
       clientId,
+      destination: 'loopback',
       selectedToolIds: [],
       seenToolIds: [],
       updatedAt: Date.now(),
@@ -190,10 +202,10 @@ describe('remembered client approval with a provider of more than one issuer', (
     await approveClient(scope, await signIn(scope, server, clientId, PARTNER), HOST);
 
     const partnerUser = credentialUserOwner({ sub: SUBJECT, principalIssuer: PARTNER });
-    expect(await localAuthOf(scope).clientApprovalStore.get(partnerUser, clientId)).toEqual(
+    expect(await localAuthOf(scope).clientApprovalStore.get(partnerUser, clientId, 'loopback')).toEqual(
       expect.objectContaining(consentRecordUser(partnerUser)),
     );
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
   });
 });
 
@@ -221,6 +233,26 @@ describe('remembered tool consent with a provider of more than one issuer', () =
   });
 });
 
+describe('remembered approval and consent with `auth.tenant`', () => {
+  const ACME = { org_id: 'acme' };
+
+  it('are kept for the user of the tenant their token names', async () => {
+    const { server, scope } = await remoteServer({ enabled: true }, 'org_id');
+    const clientId = await registerClient(server);
+
+    expect(isCodeRedirect(await submitConsent(scope, await signIn(scope, server, clientId, IDP, ACME)))).toBe(true);
+
+    const acmeUser = credentialUserOwner({ sub: SUBJECT, tenantId: 'acme' });
+    const { consentStore, clientApprovalStore } = localAuthOf(scope);
+    for (const store of [consentStore, clientApprovalStore]) {
+      expect(await store.get(acmeUser, clientId, 'loopback')).toEqual(
+        expect.objectContaining(consentRecordUser(acmeUser)),
+      );
+    }
+    expect(isCodeRedirect(await signIn(scope, server, clientId, IDP, ACME))).toBe(true);
+  });
+});
+
 describe('a sign-in kept from before the issuer was recorded, with a provider of more than one issuer', () => {
   /** The page of a partner sign-in whose session has lost the issuer that named its user. */
   async function pageWithoutIssuer(scope: Scope, page: Response): Promise<string> {
@@ -244,7 +276,7 @@ describe('a sign-in kept from before the issuer was recorded, with a provider of
 
     expect(submitted.status).toBe(400);
     expect(await submitted.text()).toContain('Sign in again');
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
     const ownIssuerUser = await signIn(scope, server, clientId, IDP);
     expect(await ownIssuerUser.text()).toContain('Approve this app');
   });
@@ -258,7 +290,7 @@ describe('a sign-in kept from before the issuer was recorded, with a provider of
 
     expect(submitted.status).toBe(400);
     expect(await submitted.text()).toContain('Sign in again');
-    expect(await localAuthOf(scope).consentStore.get(SUBJECT, clientId)).toBeNull();
-    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId)).toBeNull();
+    expect(await localAuthOf(scope).consentStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
+    expect(await localAuthOf(scope).clientApprovalStore.get(SUBJECT, clientId, 'loopback')).toBeNull();
   });
 });

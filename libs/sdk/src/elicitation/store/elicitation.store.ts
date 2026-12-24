@@ -178,11 +178,13 @@ export interface ElicitationStore {
   getPendingFallback(elicitId: string, sessionId?: string): Promise<PendingElicitFallback | null>;
 
   /**
-   * Delete a pending elicitation fallback by elicit ID.
+   * Delete a pending elicitation fallback by elicit ID. Of two answers that arrive together, only the one whose call
+   * removed the record goes on.
    *
    * @param elicitId - The elicitation ID to delete
+   * @returns Whether this call removed the record
    */
-  deletePendingFallback(elicitId: string): Promise<void>;
+  deletePendingFallback(elicitId: string): Promise<boolean>;
 
   /**
    * Store a resolved elicit result for re-invocation.

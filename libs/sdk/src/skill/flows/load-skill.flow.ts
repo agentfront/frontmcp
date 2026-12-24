@@ -4,13 +4,14 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { InvalidInputError, PublicMcpError } from '../../errors';
+import { clientRendersAppPages } from '../../tool/ui/app-only-tools';
 import { SkillsLoadRequestSchema, SkillsLoadResultSchema } from '../../transport/mcp-handlers/skills-mcp.types';
 import { SkillBundleNotLoadedError } from '../errors/skill-bundle-not-loaded.error';
 import type { SkillActivationResult, SkillPolicyMode } from '../session/skill-session.types';
 import { assertSkillAuthorized } from '../skill-authorities.helper';
 import { readySkillCatalog } from '../skill-catalog-source';
 import { createSkillEntryResolver } from '../skill-entry.resolver';
-import { isSkillServable, skillToolsOfferedTo } from '../skill-filter.helper';
+import { firstToolsByName, isSkillServable, skillToolsOfferedTo } from '../skill-filter.helper';
 import { formatSkillForLLMWithSchemas } from '../skill-http.utils';
 import type { SkillLoadResult } from '../skill-storage.interface';
 import { formatSkillForLLM } from '../skill.utils';
@@ -123,6 +124,7 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
 
     // A plugin's runtime skills are registered once it is ready; a skill not found while they aren't answers retryable.
     const { notLoadedReason } = await readySkillCatalog(this.scope);
+    const rendersPages = clientRendersAppPages(this.scope, this.tryGetContext(), authInfo);
     const loadResults: LoadResultWithActivation[] = [];
     const resolveEntry = createSkillEntryResolver(skillRegistry);
     // A skill asked for twice, by the same ID or by its ID and its name, is loaded and returned once
@@ -158,6 +160,7 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
         ctx,
         authInfo,
         context: this.tryGetContext(),
+        rendersPages,
       });
       if (loadResult.warning) warnings.push(loadResult.warning);
       loadResults.push({ loadResult });
@@ -234,9 +237,7 @@ export default class LoadSkillFlow extends FlowBase<typeof name> {
     const markdownOnly = format === 'markdown';
     const markdownWithSchemas = format !== 'instructions-only';
     const toolsWithSchemas = format === 'full';
-    const toolsByName = new Map(
-      toolsWithSchemas && toolRegistry ? toolRegistry.getTools(false).map((t) => [t.name, t]) : [],
-    );
+    const toolsByName = firstToolsByName((toolsWithSchemas && toolRegistry?.getTools(true)) || []);
     const allToolNames = new Set<string>();
     let allToolsAvailable = true;
 

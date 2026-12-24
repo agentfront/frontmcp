@@ -20,6 +20,7 @@ import { WebStandardStreamableHTTPServerTransport, type AuthInfo, type McpServer
 import { randomUUID } from '@frontmcp/utils';
 
 import { HttpMethodNotAllowedError } from '../errors';
+import { sessionCallerOf } from '../notification/notification.service';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
@@ -38,6 +39,8 @@ export interface WebStandardMcpPair {
     handleRequest(request: Request, options?: { authInfo?: AuthInfo }): Promise<Response>;
     onclose?: () => void;
   };
+  /** The session a persistent pair serves: the caller of its latest request is kept under it. */
+  sessionId?: string;
   /** Where a persistent session keeps its owner across instances (a Durable Object's storage). */
   owner?: PersistentSessionOwnerStore;
 }
@@ -116,7 +119,7 @@ export async function buildPersistentWebStandardMcp(
     scope.notifications.unregisterServer(sessionId);
     previousOnClose?.();
   };
-  return options.owner ? { ...pair, owner: options.owner } : pair;
+  return { ...pair, sessionId, ...(options.owner && { owner: options.owner }) };
 }
 
 export async function runWebStandardMcp(
@@ -127,7 +130,12 @@ export async function runWebStandardMcp(
   // Stateful mode — handle on the Durable Object's persistent transport. No
   // build, no teardown: the DO owns the server's lifecycle.
   if (options.persistent) {
-    return options.persistent.transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
+    const { sessionId, transport } = options.persistent;
+    // As for a Node session: what the server sends on its own is checked against the caller of the latest request
+    if (sessionId !== undefined) {
+      scope.notifications.setCaller(sessionId, sessionCallerOf(options.authInfo ?? {}, scope.auth?.options));
+    }
+    return transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
   }
 
   // A server built for one request can never write to a standalone GET stream, so it offers none, as the spec allows.

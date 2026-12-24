@@ -579,7 +579,7 @@ Agents can include resources and prompts scoped to the agent. The agent's model 
 
 - The built-in tools run through the agent scope's `resources:list-resources` / `resources:list-resource-templates`, `resources:read-resource`, `prompts:list-prompts` and `prompts:get-prompt` flows on the `agent` surface: the agent's plugin hooks, the entries' `authorities` (for the caller the agent runs for) and `availableWhen.surface` apply, also with `useToolFlow: false`.
 - `read_resource({ uri })` returns the resource's text; several contents are each headed by their URI. `get_prompt({ name, arguments })` returns the prompt's description and its messages headed by role (`[user]`, `[assistant]`). Binary content (blobs, images, audio) is never sent: the model reads a one-line description such as `[binary content omitted: docs://logo (image/png, 512 bytes)]`.
-- An unknown URI or prompt, or a denied authority, reaches the model as the tool's error (`{"error":"Resource not found: docs://missing"}`).
+- An unknown URI or prompt, or a denied authority, reaches the model as the tool's error (`{"error":"Resource not found: docs://missing"}`). The model reads of a failed tool call what a client that calls the tool is told: throw a `ToolError` (or `this.fail('<message>')`) for a message it should read. The message of any other error stays in the server log, and in production the model gets a masked one with the error ID.
 - None of the agent's own tools may be named after a built-in tool it is offered: startup fails with `AgentConfigurationError`. A same-named tool of the parent scope (`inheritParentTools`) is not offered; the built-in wins.
 
 ```typescript

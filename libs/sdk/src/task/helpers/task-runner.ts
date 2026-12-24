@@ -23,6 +23,7 @@ import { runRequestExclusive } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 import { failureOf, isInputRequired } from '../../errors/mcp-answer';
+import { carriedValuesIn } from '../../transport/mcp-20260728/request-state';
 import type { TaskStore } from '../store';
 import type { TaskRegistry } from '../task.registry';
 import { isTerminal, type TaskOutcome, type TaskRecord } from '../task.types';
@@ -116,7 +117,8 @@ async function executeTask(params: RunTaskParams): Promise<void> {
           {
             status: 'input_required',
             statusMessage: 'The task is waiting for additional input.',
-            inputRequests: failure.inputRequests,
+            inputRequests: { ...failure.inputRequests },
+            carriedValues: carriedValuesIn(failure.requestState),
           },
           { ifStatus: ['working'] },
         );

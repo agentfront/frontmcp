@@ -2,6 +2,7 @@ import { createMemoryStorage } from '@frontmcp/utils';
 
 import { FlowControl } from '../../../common/interfaces/flow.interface';
 import { ToolCredentialsRequiredError } from '../../../errors';
+import { MrtrExchange } from '../../../transport/mcp-20260728/mrtr';
 import { StorageTaskStore } from '../../store/storage-task.store';
 import { TaskRegistry } from '../../task.registry';
 import type { TaskRecord } from '../../task.types';
@@ -111,6 +112,46 @@ describe('runTaskInBackground when the user must connect a credential (D4, #1704
         _meta: expect.objectContaining({ code: 'TOOL_CREDENTIALS_REQUIRED', authUrl: CONNECT_URL }),
       }),
     });
+  });
+});
+
+describe('runTaskInBackground when the tool asks for input', () => {
+  it('stores what was asked by then, and the values carried to the run that answers it', async () => {
+    const storage = createMemoryStorage({ prefix: 'mcp:task:' });
+    await storage.connect();
+    const store = new StorageTaskStore(storage);
+    const task = newTask('task-asks');
+    await store.createWithinLimit(task, 1);
+    const exchange = new MrtrExchange({
+      clientCapabilities: { elicitation: {} },
+      binding: { principal: 'ada', binding: 'export_report' },
+    });
+    const ask = async (message: string) => exchange.resolveElicitation({ message, requestedSchema: {} });
+
+    await runTaskInBackground({
+      record: task,
+      cleanedRequestParams: task.request.params,
+      ctx: {},
+      scope: {
+        runFlowForOutput: async () => {
+          exchange.carry('note', 'kept');
+          await Promise.all([ask('Which month?'), ask('Which format?')]);
+        },
+      } as never,
+      store,
+      registry: new TaskRegistry(),
+      notifier: { sendStatus: jest.fn() } as unknown as TaskNotifier,
+    });
+
+    const record = await store.get(task.taskId, OWNER);
+    expect(record?.status).toBe('input_required');
+    expect(Object.keys(record?.inputRequests ?? {})).toEqual(['elicitation-1', 'elicitation-2']);
+    expect(Object.keys(record?.carriedValues ?? {})).toEqual([
+      'note',
+      'question:elicitation-1',
+      'question:elicitation-2',
+    ]);
+    await store.destroy();
   });
 });
 

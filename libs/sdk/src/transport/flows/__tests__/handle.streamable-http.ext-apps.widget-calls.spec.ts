@@ -5,6 +5,8 @@
  *    regular `tools/call` of the same tool still gets.
  *  - A `ui/*` method that returns nothing (`ui/log`) answers with `result: {}`: a JSON-RPC success
  *    response without `result` is not a valid response.
+ *  - The call ends with the session, and when the client cancels it, as a `tools/call` does.
+ *  - A tool the client is not offered answers as a name no tool has.
  *  - The MCP Apps names reach the same handlers as the earlier ones, and a widget's
  *    `notifications/message` is a notification: 202 with no body.
  */
@@ -30,7 +32,28 @@ class WeatherTool extends ToolContext {
   }
 }
 
-@App({ id: 'forecast', name: 'Forecast', tools: [WeatherTool] })
+/** Told of each `watch` call that starts, with the signal it got. */
+let watchStarted: (signal: AbortSignal | undefined) => void = () => undefined;
+
+@Tool({ name: 'watch', inputSchema: {} })
+class WatchTool extends ToolContext {
+  async execute() {
+    const { signal } = this;
+    const aborted = new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve()));
+    watchStarted(signal);
+    await Promise.race([aborted, new Promise((resolve) => setTimeout(resolve, 5_000).unref())]);
+    return { aborted: signal?.aborted === true };
+  }
+}
+
+@Tool({ name: 'for_agents', inputSchema: {}, availableWhen: { surface: ['agent'] } })
+class ForAgentsTool extends ToolContext {
+  async execute() {
+    return { ran: true };
+  }
+}
+
+@App({ id: 'forecast', name: 'Forecast', tools: [WeatherTool, WatchTool, ForAgentsTool] })
 class ForecastApp {}
 
 type JsonRpcAnswer = { jsonrpc: string; id: unknown; result?: Record<string, unknown>; error?: unknown };
@@ -60,6 +83,19 @@ describe('widget calls over a session', () => {
     return JSON.parse(data) as JsonRpcAnswer;
   }
 
+  /** Open a session as a client does. */
+  async function openSession(): Promise<string> {
+    const initialized = await post({
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'host', version: '1.0.0' } },
+    });
+    const id = initialized.headers.get('mcp-session-id') ?? '';
+    await initialized.text();
+    expect(id).not.toBe('');
+    await (await post({ method: 'notifications/initialized', id: undefined }, { 'mcp-session-id': id })).text();
+    return id;
+  }
+
   beforeAll(async () => {
     const app = (await FrontMcpInstance.createHandler({
       info: { name: 'widget-calls', version: '1.0.0' },
@@ -70,14 +106,7 @@ describe('widget calls over a session', () => {
     await new Promise<void>((resolve) => node.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(node.address() as AddressInfo).port}`;
 
-    const initialized = await post({
-      method: 'initialize',
-      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'host', version: '1.0.0' } },
-    });
-    sessionId = initialized.headers.get('mcp-session-id') ?? '';
-    await initialized.text();
-    expect(sessionId).not.toBe('');
-    await (await post({ method: 'notifications/initialized', id: undefined }, { 'mcp-session-id': sessionId })).text();
+    sessionId = await openSession();
   });
 
   afterAll(async () => {
@@ -108,6 +137,41 @@ describe('widget calls over a session', () => {
     const result = answer.result ?? {};
     expect(JSON.stringify(result)).toContain('"temperature":21');
     expect((result['_meta'] as Record<string, unknown> | undefined)?.['ui/html']).toBeUndefined();
+  });
+
+  it.each([
+    [
+      'the client cancels it',
+      (session: Record<string, string>) =>
+        post({ method: 'notifications/cancelled', id: undefined, params: { requestId: 41 } }, session),
+    ],
+    [
+      'the client ends its session',
+      (session: Record<string, string>) => fetch(`${base}/`, { method: 'DELETE', headers: session }),
+    ],
+  ])('the signal of a ui/callServerTool call aborts when %s', async (_label, end) => {
+    const session = { 'mcp-session-id': await openSession() };
+    const started = new Promise<AbortSignal | undefined>((resolve) => (watchStarted = resolve));
+    const call = post({ method: 'ui/callServerTool', id: 41, params: { name: 'watch', arguments: {} } }, session);
+    const signal = await started;
+
+    await (await end(session)).text();
+
+    expect(signal?.aborted).toBe(true);
+    await (await call).text();
+  });
+
+  it('ui/callServerTool answers for a tool the client is not offered as for a name no tool has', async () => {
+    const answerTo = async (name: string) => {
+      const { error } = await answerOf(
+        await post({ method: 'ui/callServerTool', params: { name, arguments: {} } }, { 'mcp-session-id': sessionId }),
+      );
+      const { code, message } = error as { code: number; message: string };
+      // Outside production the message goes on to tell a developer why
+      return { code, message: message.split('\n')[0].replace(name, '<name>') };
+    };
+
+    expect(await answerTo('for_agents')).toEqual(await answerTo('no_such_tool'));
   });
 
   it('a notifications/message from a widget is accepted with 202 and no body', async () => {

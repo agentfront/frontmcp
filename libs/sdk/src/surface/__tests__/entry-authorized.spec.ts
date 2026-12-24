@@ -23,7 +23,7 @@ import {
   Tool,
   ToolContext,
 } from '../../common';
-import { isListedByAuthorities } from '../entry-authorized';
+import { isListedByAuthorities, isRefusedForAnyArguments } from '../entry-authorized';
 
 const throwingGuard = (): boolean => {
   throw new Error('policy store down');
@@ -162,4 +162,26 @@ describe('isListedByAuthorities', () => {
       'The authorities of "guard_throws" failed to answer, so it is left out of the list: policy store down',
     );
   });
+});
+
+describe('isRefusedForAnyArguments', () => {
+  const reads: Array<[string, (input: Record<string, unknown>) => boolean]> = [
+    ['a member', (input) => input['projectId'] === 'p1'],
+    ['`in`', (input) => 'projectId' in input],
+    ['Object.keys()', (input) => Object.keys(input).includes('projectId')],
+    ['Object.hasOwn()', (input) => Object.hasOwn(input, 'projectId')],
+  ];
+
+  it.each(reads)('is false for a rule that reads the arguments by %s', async (_way, guard) => {
+    expect(await isRefused(({ input }) => guard(input))).toBe(false);
+  });
+
+  it('is true for a rule that refuses without reading them', async () => {
+    expect(await isRefused(() => false)).toBe(true);
+  });
+
+  function isRefused(guard: (ctx: { input: Record<string, unknown> }) => boolean): Promise<boolean> {
+    const engine = new AuthoritiesEngine(new AuthoritiesProfileRegistry(), new AuthoritiesEvaluatorRegistry());
+    return isRefusedForAnyArguments(engine, new AuthoritiesContextBuilder(), { guards: [guard] }, {}, 'desk');
+  }
 });
