@@ -6,7 +6,9 @@ import { runCmd, writeFileAtomic } from '@frontmcp/utils';
 
 import { type ParsedArgs } from '../../../core/args';
 import { getSelfDependencyRange } from '../../../core/version';
-import { type ExecManifest } from '../../build/exec/manifest';
+import { normalizeConfig } from '../../build/exec/config';
+import { generateManifest, type ExecManifest } from '../../build/exec/manifest';
+import { writeServerManifest } from '../../build/server-manifest';
 import {
   finalInstallPackages,
   findInstalledDeclinedAddons,
@@ -249,6 +251,93 @@ describe('runInstall', () => {
 
       expect(fs.existsSync(path.join(appsDir, 'demo-app', 'demo-app.bundle.js'))).toBe(true);
       expect(registerApp).toHaveBeenCalledWith('demo-app', expect.anything());
+    });
+
+    describe('next to the server manifest that frontmcp build writes', () => {
+      const serverManifest = (name: string) => ({
+        manifestVersion: 1 as const,
+        server: { name, version: '1.0.0' },
+        budget: { instructions: 1024, toolDescription: 1024 },
+        apps: [],
+        tools: [],
+        resources: [],
+        resourceTemplates: [],
+        prompts: [],
+        skills: [],
+      });
+
+      async function writeBuild(name: string, dir: string): Promise<void> {
+        const bundle = `${name}.bundle.js`;
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, bundle), 'built();', 'utf-8');
+        const manifest = generateManifest(normalizeConfig({ name, entry: 'src/main.ts' }), bundle);
+        fs.writeFileSync(path.join(dir, `${name}.manifest.json`), JSON.stringify(manifest, null, 2), 'utf-8');
+        await writeServerManifest(dir, serverManifest(name));
+      }
+
+      it.each(['demo-app', 'my-app', 'frontmcp-app'])('installs the app %s', async (name) => {
+        await writeBuild(name, path.join(packageDir, 'dist', 'node'));
+
+        await install();
+
+        expect(fs.readFileSync(path.join(appsDir, name, `${name}.bundle.js`), 'utf-8')).toBe('built();');
+        expect(registerApp).toHaveBeenCalledWith(name, expect.anything());
+      });
+
+      it('goes on to dist/node when the package root has only the server manifest', async () => {
+        await writeServerManifest(packageDir, serverManifest('my-app'));
+        await writeBuild('my-app', path.join(packageDir, 'dist', 'node'));
+
+        await install();
+
+        expect(registerApp).toHaveBeenCalledWith('my-app', expect.anything());
+      });
+
+      it('finds no manifest to install when the server manifest is the only one', async () => {
+        await writeServerManifest(packageDir, serverManifest('my-app'));
+
+        await expect(install()).rejects.toThrow(/Could not find or generate a manifest/);
+      });
+
+      describe('an app named frontmcp, whose own manifest has the name of the server manifest', () => {
+        const ownManifest = () => path.join(packageDir, 'frontmcp.manifest.json');
+
+        function writeOwn(manifest: Partial<ExecManifest>): void {
+          writePackage({ name: 'frontmcp', ...manifest }, { 'bundle.js': '1;' });
+          fs.renameSync(path.join(packageDir, 'app.manifest.json'), ownManifest());
+        }
+
+        it('is installed', async () => {
+          writeOwn({ bundle: 'bundle.js' });
+
+          await install();
+
+          expect(registerApp).toHaveBeenCalledWith('frontmcp', expect.anything());
+        });
+
+        it('is installed when the package has the manifest of another app too', async () => {
+          writeOwn({ bundle: 'bundle.js' });
+          writePackage({ name: 'another-app', bundle: 'bundle.js' });
+
+          await install();
+
+          expect(registerApp).toHaveBeenCalledWith('frontmcp', expect.anything());
+        });
+
+        it.each([
+          [
+            'a field is missing',
+            '{ "name": "frontmcp" }',
+            /Invalid manifest frontmcp\.manifest\.json:\n {2}- bundle: /,
+          ],
+          ['it is not JSON', '{ "name": ', /JSON/],
+        ])('stops with what is wrong in its manifest when %s', async (_problem, content, message) => {
+          fs.writeFileSync(ownManifest(), content, 'utf-8');
+
+          await expect(install()).rejects.toThrow(message);
+          expect(runCmd).not.toHaveBeenCalled();
+        });
+      });
     });
 
     // #679 — `frontmcp start` runs the bundle as a server: the node target's
