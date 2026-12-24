@@ -85,8 +85,8 @@ export function generationKeysOfCall({ toolName, toolFullName, input, identity, 
   const keys = [
     toolGenerationKey(toolFullName),
     toolGenerationKey(toolName, ANY_APP),
-    callGenerationKey(toolFullName, input),
-    callGenerationKey(toolName, input, ANY_APP),
+    ...callGenerationKeys(toolFullName, input),
+    ...callGenerationKeys(toolName, input, ANY_APP),
   ];
   if (identity !== undefined) keys.push(callerGenerationKey(identity));
   return [...keys, ...tags.map(tagGenerationKey)];
@@ -109,8 +109,8 @@ export async function generationKeysOfTarget(target: CacheInvalidation, source: 
   if (target.input === undefined) return [toolGenerationKey(tool, scope)];
   // Each call in its own app, so a target reaches no other input that one app's validation gives the same form
   const calls = await source.validatedInputs?.(target.tool, app, target.input);
-  if (!calls) return [callGenerationKey(tool, target.input, scope)];
-  return calls.map((call) => callGenerationKey(call.toolFullName, call.input));
+  if (!calls) return callGenerationKeys(tool, target.input, scope);
+  return calls.flatMap((call) => callGenerationKeys(call.toolFullName, call.input));
 }
 
 /** The app of a tool, from its full name (`<app id>.<tool name>`) and its name. */
@@ -120,63 +120,126 @@ export function appOfTool(fullName: string, name: string): string | undefined {
 }
 
 /**
- * A `keyBy` result in a form whose JSON encoding tells its values apart, with object keys sorted: a bigint, a Date (an
- * invalid one apart from every valid one) and a non-finite number are tagged. Anything but these, strings, booleans,
- * null and arrays and plain objects of them is refused, `undefined` included, which JSON would drop or turn into null.
+ * A `keyBy` result in a form whose JSON encoding tells its values apart ({@link keyForm}). It may hold strings, numbers,
+ * booleans, null, bigints, Dates, and arrays and plain objects of them.
  *
- * @throws CachePluginConfigurationError for a value it cannot key by, such as a Map, a Set or a typed array
+ * @throws CachePluginConfigurationError for anything else, `undefined` included
  */
 export function keyByValue(value: unknown): unknown {
-  if (typeof value === 'bigint') return { $bigint: value.toString() };
-  if (typeof value === 'number' && !Number.isFinite(value)) return { $number: String(value) };
-  if (value instanceof Date) return { $date: Number.isNaN(value.getTime()) ? 'invalid' : value.toISOString() };
-  if (Array.isArray(value)) return value.map(keyByValue);
-  if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) return value;
-  const prototype = typeof value === 'object' ? Object.getPrototypeOf(value) : undefined;
-  if (prototype !== Object.prototype && prototype !== null) {
-    const kind =
-      value === undefined
-        ? 'undefined'
-        : `a ${typeof value === 'object' ? (prototype?.constructor?.name ?? 'object') : typeof value}`;
-    throw new CachePluginConfigurationError(
-      `CachePlugin keyBy returned ${kind}, which it cannot key by: return strings, numbers, booleans, bigints, ` +
-        'Dates, or arrays and plain objects of them.',
-    );
-  }
-  const source = value as Record<string, unknown>;
-  return Object.fromEntries(
-    Object.keys(source)
-      .sort()
-      .map((key) => [key, keyByValue(source[key])]),
-  );
+  return keyForm(value, false);
 }
 
 /**
- * Reduce a value to a form whose JSON encoding does not depend on key insertion order, so the
- * same arguments always produce the same key.
+ * The validated arguments of a call, or a credential, in a form whose JSON encoding tells them apart
+ * ({@link keyForm}). Beside what `keyBy` may return, they may hold URLs, Maps, Sets, typed arrays and `undefined`; a
+ * property set to `undefined` counts as left out.
+ *
+ * @throws CachePluginConfigurationError for anything else, such as a class instance, whose state its keys may not show
  */
-export function stableValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(stableValue);
+export function keyByArguments(value: unknown): unknown {
+  return keyForm(value, true);
+}
+
+/**
+ * Plain JSON as it is, with object keys sorted, and every other value as an object with a `$` tag. A plain object's key
+ * that starts with `$` gets another one, so no plain object looks like a tag.
+ */
+function keyForm(value: unknown, ofArguments: boolean): unknown {
+  const form = (item: unknown) => keyForm(item, ofArguments);
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'bigint') return { $bigint: value.toString() };
+  if (typeof value === 'number') {
+    if (Object.is(value, -0)) return { $number: '-0' };
+    return Number.isFinite(value) ? value : { $number: String(value) };
   }
-  if (typeof value === 'object' && value !== null) {
-    const source = value as Record<string, unknown>;
-    return Object.keys(source)
-      .sort()
-      .reduce<Record<string, unknown>>((acc, key) => {
-        acc[key] = stableValue(source[key]);
-        return acc;
-      }, {});
+  if (isPlainArray(value)) return value.map(form);
+  if (isPlainObject(value)) {
+    const keys = Object.keys(value).filter((key) => !ofArguments || value[key] !== undefined);
+    return Object.fromEntries(keys.sort().map((key) => [key.startsWith('$') ? `$${key}` : key, form(value[key])]));
   }
-  return value;
+  if (isBare(value, Date)) return { $date: Number.isNaN(value.getTime()) ? 'invalid' : value.toISOString() };
+  if (ofArguments) {
+    if (value === undefined) return { $undefined: true };
+    if (isBare(value, URL)) return { $url: value.href };
+    if (isBare(value, Map)) return { $map: Array.from(value, ([key, item]) => [form(key), form(item)]) };
+    if (isBare(value, Set)) return { $set: Array.from(value, form) };
+    if (isTypedArray(value)) {
+      const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      return { $bytes: [value.constructor.name, sha256Hex(bytes)] };
+    }
+  }
+  throw new CachePluginConfigurationError(
+    ofArguments
+      ? `CachePlugin found ${kindOf(value)} in the arguments, which it cannot key by: have the input schema return ` +
+          'plain JSON values, bigints, Dates, URLs, Maps, Sets or typed arrays.'
+      : `CachePlugin keyBy returned ${kindOf(value)}, which it cannot key by: return strings, numbers, booleans, ` +
+          'bigints, Dates, or arrays and plain objects of them.',
+  );
+}
+
+/** Whether `prototype` is the built-in one, of this realm or another, that has `method` of its own. */
+function isBuiltIn(prototype: unknown, method: string): boolean {
+  return typeof Object.getOwnPropertyDescriptor(prototype, method)?.value === 'function';
+}
+
+/** An array that holds its items and nothing else: no gaps, no properties of its own. */
+function isPlainArray(value: unknown): value is unknown[] {
+  return (
+    Array.isArray(value) &&
+    isBuiltIn(Object.getPrototypeOf(value), 'push') &&
+    Reflect.ownKeys(value).length === value.length + 1 &&
+    Object.keys(value).every((key, index) => key === String(index))
+  );
+}
+
+/** An object that holds what its keys show and nothing else: no class, no symbol or hidden properties. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return (
+    (prototype === null || isBuiltIn(prototype, 'isPrototypeOf')) &&
+    Reflect.ownKeys(value).length === Object.keys(value).length
+  );
+}
+
+/** Whether `value` is of a built-in class itself, not of a subclass, and has no properties of its own. */
+function isBare<T extends object>(value: unknown, builtIn: { prototype: T }): value is T {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.getPrototypeOf(value) === builtIn.prototype &&
+    Reflect.ownKeys(value).length === 0
+  );
+}
+
+/** A typed array of a built-in class, or a Node Buffer, without properties of its own. */
+function isTypedArray(value: unknown): value is Uint8Array {
+  if (!ArrayBuffer.isView(value) || value instanceof DataView) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  const nodeBuffer = (globalThis as { Buffer?: { prototype: object } }).Buffer;
+  return (
+    (isBuiltIn(Object.getPrototypeOf(prototype), 'subarray') || prototype === nodeBuffer?.prototype) &&
+    Reflect.ownKeys(value).length === (value as Uint8Array).length
+  );
+}
+
+function kindOf(value: unknown): string {
+  if (value === undefined) return 'undefined';
+  if (typeof value !== 'object' || value === null) return `a ${typeof value}`;
+  return `a ${Object.getPrototypeOf(value)?.constructor?.name ?? 'object'}`;
 }
 
 function toolGenerationKey(tool: string, scope = ''): string {
   return `${GENERATION_PREFIX}${scope}tool:${tool}`;
 }
 
-function callGenerationKey(tool: string, input: unknown, scope = ''): string {
-  return `${GENERATION_PREFIX}${scope}call:${sha256Hex(JSON.stringify({ tool, input: stableValue(input) }))}`;
+/** The generation of a call's tool and arguments; none for arguments no entry can be kept under. */
+function callGenerationKeys(tool: string, input: unknown, scope = ''): string[] {
+  try {
+    return [`${GENERATION_PREFIX}${scope}call:${sha256Hex(JSON.stringify({ tool, input: keyByArguments(input) }))}`];
+  } catch {
+    return [];
+  }
 }
 
 /**

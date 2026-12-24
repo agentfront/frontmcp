@@ -251,7 +251,8 @@ export interface TasksConfig {
    *    outlive the task (short-lived CLI hosts, per-request serverless with
    *    a queue fronting it, etc.). MUST pair with a persistent `tasks.sqlite`
    *    or `tasks.redis` backend so the worker and host can read each other's
-   *    state.
+   *    state. A server takes the run's place in its rate and concurrency
+   *    limits before it starts the worker.
    */
   runner?: 'in-process' | 'cli';
 

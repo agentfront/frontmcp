@@ -208,12 +208,8 @@ export async function handleWaitingFallback(
               success: result.success,
             });
 
-            if (result.success && result.result !== undefined) {
-              resolve(result.result);
-            } else {
-              // Return error result
-              resolve(createErrorResult(result.error || 'Elicitation fallback execution failed'));
-            }
+            // A tool that failed has its error result
+            resolve(result.result ?? createErrorResult(result.error || 'Elicitation fallback execution failed'));
           }
         },
         sessionId,

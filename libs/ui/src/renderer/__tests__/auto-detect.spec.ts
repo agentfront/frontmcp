@@ -12,6 +12,7 @@ import {
   registerRenderer,
   renderContent,
 } from '../auto-detect';
+import { isReactJsx } from '../react';
 import type { ContentRenderer } from '../types';
 
 // ============================================
@@ -162,6 +163,32 @@ describe('Renderer Registry', () => {
     registerRenderer(replacement);
     expect(getRenderer('test-type')).toBe(replacement);
     expect(getRegisteredRenderers().length).toBe(countBefore);
+  });
+
+  it('should give the source of a component to the renderer of the text it is', () => {
+    const shownBy = (type: string, canHandle: (content: string) => boolean): ContentRenderer => ({
+      type,
+      canHandle,
+      render: () => React.createElement(type),
+    });
+    clearRegistry();
+    registerRenderer(shownBy('html', () => false));
+    registerRenderer(shownBy('mdx', (content) => content.startsWith('import ')));
+
+    expect(renderContent('const App = () => <div>Hello</div>').type).toBe('html');
+    expect(renderContent('Call useCallTool(name) in the widget').type).toBe('html');
+    expect(renderContent("import React from 'react';\nexport default () => <div>Hello</div>;").type).toBe('mdx');
+  });
+
+  it("should give the source of a component to an app's own renderer for it", () => {
+    const highlighted: ContentRenderer = {
+      type: 'jsx',
+      canHandle: isReactJsx,
+      render: () => React.createElement('code'),
+    };
+    registerRenderer(highlighted);
+
+    expect(renderContent('const App = () => <div>Hello</div>').type).toBe('code');
   });
 
   it('should clear all renderers with clearRegistry', () => {

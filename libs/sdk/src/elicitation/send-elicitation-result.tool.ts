@@ -18,6 +18,8 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { Tool, ToolContext } from '../common';
 import { getCallSurface } from '../context/call-surface';
 import { ElicitationNotOwnedError } from '../errors';
+import { resultTextOf } from '../errors/mcp-answer';
+import { respondedResultOf, toolCallAnswer } from '../transport/mcp-handlers/call-tool-error.utils';
 import type { ElicitResult, ElicitStatus } from './elicitation.types';
 import { resolveElicitationOwner } from './helpers/fallback.helper';
 
@@ -180,32 +182,34 @@ export class SendElicitationResultTool extends ToolContext {
 
       return toolResult;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const result = this.failedRunResult(error, pending.toolName);
 
-      // Publish the error to notify any waiting requests (distributed mode)
+      // Publish the result to notify any waiting requests (distributed mode)
       await store.publishFallbackResult(elicitId, pending.sessionId, {
         success: false,
-        error: errorMessage,
+        result,
+        error: resultTextOf(result),
       });
 
       // Clean up resolved result on error
       await store.deleteResolvedResult(elicitId);
 
-      this.logger.error('sendElicitationResult: original tool failed', {
-        elicitId,
-        toolName: pending.toolName,
-        error: errorMessage,
-      });
+      this.logger.error('sendElicitationResult: original tool failed', { elicitId, toolName: pending.toolName });
 
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error re-invoking ${pending.toolName}: ${errorMessage}`,
-          },
-        ],
-        isError: true,
-      };
+      return result;
     }
+  }
+
+  /** The result for a re-run that failed: what an inline call of the tool answers, a protocol error as a result too. */
+  private failedRunResult(error: unknown, toolName: string): CallToolResult {
+    const options = { toolName, logger: this.logger };
+    const responded = respondedResultOf(error, options);
+    if (responded) return responded;
+    const answer = toolCallAnswer(error, options);
+    if (answer.outcome === 'result') return answer.result;
+    // The answer to a question cannot ask the client for more input
+    const { message, data } =
+      answer.outcome === 'protocol' ? answer.jsonRpc : { message: answer.signal.message, data: undefined };
+    return { content: [{ type: 'text', text: message }], isError: true, _meta: { ...data } };
   }
 }

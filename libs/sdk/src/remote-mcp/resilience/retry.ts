@@ -3,7 +3,10 @@
  * @description Retry utilities with exponential backoff for resilient remote MCP operations
  */
 
-import { InvalidRetryOptionsError } from '../../errors/remote.errors';
+import { McpError, SdkError, SdkErrorCode } from '@frontmcp/protocol';
+
+import { InvalidRetryOptionsError, RemoteAuthError, RemoteToolNotFoundError } from '../../errors/remote.errors';
+import { McpStatelessError } from '../../transport/mcp-20260728/client/mcp-stateless.client';
 
 export interface RetryOptions {
   /** Maximum number of retry attempts (default: 3) */
@@ -120,21 +123,70 @@ interface HttpFailureFields {
 
 const LEGACY_SSE_STATUS = /\(HTTP (\d{3})\)/;
 
-/**
- * The HTTP failure behind `error` or an error it wraps (`originalError`, `cause`): the `http` the
- * 2026-07-28 client records, the numeric `code` of the Streamable HTTP and SSE transports' errors (a
- * JSON-RPC code is negative), or the `(HTTP 503)` the legacy SSE transport writes in its message.
- */
-export function remoteHttpFailureOf(error: unknown): RemoteHttpFailure | undefined {
+/** `error` and the errors it wraps (`originalError`, `cause`), the outermost first. */
+function* errorChain(error: unknown): Generator<HttpFailureFields> {
   for (let current = error, depth = 0; current && typeof current === 'object' && depth < 5; depth++) {
     const fields = current as HttpFailureFields;
-    if (typeof fields.http?.status === 'number') return { ...fields.http, status: fields.http.status };
-    const legacyStatus = typeof fields.message === 'string' ? LEGACY_SSE_STATUS.exec(fields.message)?.[1] : undefined;
-    const status = typeof fields.code === 'number' ? fields.code : Number(legacyStatus);
-    if (status >= 100 && status <= 599) return { status };
+    yield fields;
     current = fields.originalError ?? fields.cause;
   }
+}
+
+/** The status in the message of the legacy SSE transport's own error; a wrapping error's message quotes any text. */
+function legacySseStatusOf({ message, originalError, cause }: HttpFailureFields): number {
+  if (originalError || cause || typeof message !== 'string') return NaN;
+  return Number(LEGACY_SSE_STATUS.exec(message)?.[1]);
+}
+
+/** A JSON-RPC error of either client, whose `code` is the remote's own number and no HTTP status. */
+function isJsonRpcError(error: unknown): boolean {
+  return error instanceof McpError || error instanceof McpStatelessError;
+}
+
+/**
+ * The HTTP failure behind `error` or an error it wraps (`originalError`, `cause`): the `http` the
+ * 2026-07-28 client records, the numeric `code` of the Streamable HTTP and SSE transports' errors,
+ * or the `(HTTP 503)` the legacy SSE transport writes in its message.
+ */
+export function remoteHttpFailureOf(error: unknown): RemoteHttpFailure | undefined {
+  for (const fields of errorChain(error)) {
+    if (typeof fields.http?.status === 'number') return { ...fields.http, status: fields.http.status };
+    if (isJsonRpcError(fields)) return undefined;
+    const status = typeof fields.code === 'number' ? fields.code : legacySseStatusOf(fields);
+    if (status >= 100 && status <= 599) return { status };
+  }
   return undefined;
+}
+
+/** The codes of the protocol client's own errors for a request that got no answer. */
+const UNANSWERED: readonly string[] = [
+  SdkErrorCode.NotConnected,
+  SdkErrorCode.SendFailed,
+  SdkErrorCode.RequestTimeout,
+  SdkErrorCode.ConnectionClosed,
+];
+
+/**
+ * Whether `error` or an error it wraps is about the one call: a JSON-RPC error, an answer the client cannot use, or
+ * a call that was not sent, for want of credentials or because the remote does not list its tool.
+ */
+function isAboutTheCall(error: unknown): boolean {
+  for (const current of errorChain(error)) {
+    if (isJsonRpcError(current) || current instanceof RemoteAuthError || current instanceof RemoteToolNotFoundError) {
+      return true;
+    }
+    if (current instanceof SdkError) return !UNANSWERED.includes(current.code);
+  }
+  return false;
+}
+
+/**
+ * Whether a failed operation can be a failure of the remote itself: an HTTP 5xx, a timeout, or no answer at all. A call
+ * the remote refuses, with another status or a JSON-RPC error, says nothing about the calls of others.
+ */
+export function isRemoteFailure(error: unknown): boolean {
+  const httpFailure = remoteHttpFailureOf(error);
+  return httpFailure ? httpFailure.status >= 500 : !isAboutTheCall(error);
 }
 
 /** Statuses worth another try: request timeout, too early, too many requests, and server errors but 501 and 505. */
@@ -144,11 +196,12 @@ function isTransientStatus(status: number): boolean {
 
 /**
  * Whether a failed remote operation is worth another try: by the HTTP status the remote answered with,
- * else when the request failed on the network or timed out.
+ * else when the request failed on the network or timed out. A JSON-RPC error is an answer, whatever its message says.
  */
 export function isTransientError(error: Error): boolean {
   const httpFailure = remoteHttpFailureOf(error);
   if (httpFailure) return isTransientStatus(httpFailure.status);
+  if (isAboutTheCall(error)) return false;
 
   const message = error.message?.toLowerCase() || '';
   const name = error.name?.toLowerCase() || '';
@@ -165,9 +218,11 @@ export function isTransientError(error: Error): boolean {
 }
 
 /**
- * Check if error is a connection error (requires reconnection)
+ * Check if error is a connection error (requires reconnection). A remote that answered, with an HTTP status or a
+ * JSON-RPC error, has not lost its connection, whatever its message says.
  */
 export function isConnectionError(error: Error): boolean {
+  if (remoteHttpFailureOf(error) || isAboutTheCall(error)) return false;
   const message = error.message?.toLowerCase() || '';
 
   return (

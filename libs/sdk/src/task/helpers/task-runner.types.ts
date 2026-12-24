@@ -7,6 +7,7 @@
  * @module task/helpers/task-runner.types
  */
 
+import type { ToolEntry } from '../../common/entries/tool.entry';
 import type { TaskRecord } from '../task.types';
 
 export interface SpawnContext {
@@ -14,6 +15,8 @@ export interface SpawnContext {
   cleanedRequestParams: Record<string, unknown>;
   /** Original request handler context (carries authInfo etc.). */
   ctx: unknown;
+  /** The tool the call settled on; without it, the one the record names. */
+  tool?: ToolEntry;
 }
 
 export interface TaskRunner {

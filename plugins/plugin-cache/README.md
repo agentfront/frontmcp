@@ -62,7 +62,9 @@ A tool is cached when it has `cache`, or its name matches `toolPatterns`. Nothin
 | `cache: { ttl: 0 }`, or a negative TTL  | Not stored     | The tool isn't cached, even when `toolPatterns` matches it |
 
 The key is a SHA-256 hash of the caller (see below), the tool (`<app id>:<tool name>`), and the validated arguments
-with object keys sorted. A result the tool returns with `isError: true` isn't stored.
+with object keys sorted. What an input schema makes of an argument is keyed by its value: plain JSON, a bigint, a `Date`,
+`URL`, `Map`, `Set` or typed array. A call with anything else in its arguments, such as an instance of your own class, is
+not cached, with a warning once per tool: return a plain object from the schema and build the instance in the tool. A result the tool returns with `isError: true` isn't stored.
 
 ## Invalidation
 

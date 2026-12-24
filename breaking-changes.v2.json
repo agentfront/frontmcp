@@ -1651,6 +1651,61 @@
     "migration": "In 1.x a caller of the scope's own issuer is kept under the subject alone, also on a server with `splitByApp` (or standalone apps) whose apps each have an `auth` of their own, except in the per-user stores of BC2-224. In 2.0, on a server whose scopes sign users in in more than one way, the issuer of the scope's sign-in is part of every key: the `session` credentials of `authProvidersVault`, `this.secureStore` and `this.credentials` without a session, what CodeCall keeps per caller (runs, stored results, budgets), the handles of the results plugin, the grants and requests of the approval plugin, `userId` and `caller` rate limits, the remembered consent and the approved clients of `rememberConsent`. Tasks, idempotency keys, questions, job runs, the memory of the Remember plugin and the entries of the cache plugin already have the issuer of the user's token; for a user whom an in-process client (`create()`, `connect()`, `createDirect()`) or `auth.stdio` names without an issuer, they have the one of the app's sign-in there. The approval plugin's `userId`, in records and in webhook requests, is `issuer-principal:<encoded issuer>:<subject>` there. The request names that issuer as `authInfo.extra.signInIssuer`. Entries 1.x wrote under the subject alone are not read on such a server, and there is no migration: they end with their TTL, users approve and consent once again, and counters start anew. Unchanged: a server with one sign-in, whatever the number of its apps, and one whose other scopes are public or static; apps that set the same `local.issuer` share their users, as one sign-in does. The same issuer and subject are one caller at every app of the server, so an app that accepts an issuer verifies its tokens with the keys of that issuer. To change: nothing in code. A webhook that reads the `userId` of an approval, and a grant made through the store, use `approvalUserId(sub, { principalIssuer, tenant })` with the issuer of the app's sign-in."
   },
   {
+    "id": "BC2-244",
+    "title": "ContentView shows the source of a React component as text",
+    "package": "@frontmcp/ui",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x\nregisterAllRenderers();\nconst preview = <ContentView content={greetingSource} />; // the component",
+    "new": "// 2.0\nconst preview = reactJsxRenderer.render(greetingSource); // the component\nconst text = <ContentView content={greetingSource} />; // its source",
+    "migration": "In 1.x `registerAllRenderers()` of `@frontmcp/ui/renderer` registers the JSX renderer with the others, and `ContentView` and `renderContent()` render a text they detect as the source of a React component as that component. In 2.0 a component is rendered by a call of the JSX renderer itself, `reactJsxRenderer.render(source)`: `registerAllRenderers()` leaves the renderer out, its `canHandle()` answers `false`, and `ContentView` and `renderContent()` show the source like any other text, as Markdown or HTML, also after `registerRenderer(reactJsxRenderer)`. `getRenderer('jsx')` finds a renderer only when the app registers one. `detectContentType()` still names the kind `jsx`, and a renderer of your own whose `canHandle()` takes the source is chosen as before. In a chart's JSON, a row sets the `fill` of its shape and no other attribute, and in a flow's JSON, `domAttributes` of a node or an edge has no effect. To change: where your app shows a component you wrote from its source, call `reactJsxRenderer.render(source)` in place of `<ContentView content={source} />`. Verify: the component is rendered, and `ContentView` shows other content as before."
+  },
+  {
+    "id": "BC2-245",
+    "title": "A remote app's circuit breaker counts the failures of the remote",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: after 5 calls in a row that the remote answers with HTTP 403, the next call of the app\n{ \"isError\": true, \"_meta\": { \"code\": \"REMOTE_CIRCUIT_OPEN\" } }",
+    "new": "// 2.0: the next call reaches the remote; 5 calls in a row that end with HTTP 503 open the circuit",
+    "migration": "In 1.x every tool call of a remote app (`App.remote()`) that fails counts for the app's circuit breaker, for its health (`/readyz`) and for the reconnect that follows three failures in a row, whatever the remote answered. In 2.0 the calls count that the remote itself fails: an HTTP 5xx answer, or no answer (a timeout, a lost connection) while the gateway's own check of the remote, a `tools/list`, fails too. A call it answers with another HTTP status, such as 401, 403, 404 or 429, or with a JSON-RPC error, one that runs past `timeout` while the remote works, and one that is not sent because it has no credentials or the remote does not list the tool, fail for their caller alone. A JSON-RPC error is not tried again either, whatever its message says; in 1.x a message with a word such as `timeout` or `network` was. A caller's own session (`remoteAuth` mode `forward` or `mapped`) that the remote ended is opened again by the caller's next call, and the sessions of others stay open. To change: where a monitor or a test waits for `REMOTE_CIRCUIT_OPEN` after refused calls, let the remote answer with a 5xx, or watch the refusals (`REMOTE_AUTH_ERROR`, `REMOTE_TOOL_EXECUTION_ERROR`). Verify: `rg -n \"REMOTE_CIRCUIT_OPEN|getCircuitBreakerStatus\" -g '!node_modules'` finds no check that refused calls open the circuit."
+  },
+  {
+    "id": "BC2-246",
+    "title": "sendElicitationResult answers a failed tool with the tool's own error result",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: the tool asked, got its answer and failed\n{ \"isError\": true, \"content\": [{ \"type\": \"text\", \"text\": \"Error re-invoking desk.close: The ticket is still open.\" }] }",
+    "new": "// 2.0: the error result of any call of the tool\n{\n  \"isError\": true,\n  \"content\": [{ \"type\": \"text\", \"text\": \"The ticket is still open.\" }],\n  \"_meta\": { \"code\": \"TICKET_OPEN\", \"errorId\": \"err_4f0c2a9b1d3e5f67\", \"timestamp\": \"2026-12-23T10:00:00.000Z\" }\n}",
+    "migration": "A client without elicitation answers a tool's question with the `sendElicitationResult` tool, which runs the tool again. In 1.x a tool that then fails is answered with a text of its own, `Error re-invoking <tool>: <message>`. In 2.0 `sendElicitationResult`, and the call that waited for the answer, get the error result that a call of the tool gives when it fails: the same text, `_meta.code` and `errorId`. A custom elicitation store carries that result: `publishFallbackResult()` gets it as `result` beside `success: false`, and `error` is its text. To change: where a client or a test looks for `Error re-invoking`, check `isError` and `_meta.code`. Verify: `rg -n \"Error re-invoking\" -g '!node_modules'` finds nothing."
+  },
+  {
+    "id": "BC2-247",
+    "title": "Tasks of tasks.runner: 'cli' count in the rate and concurrency limits",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "// 1.x: each task of `runner: 'cli'` starts at once\n@Tool({ name: 'export_report', inputSchema: {}, execution: { taskSupport: 'optional' }, concurrency: { maxConcurrent: 1 } })\n// tasks: { runner: 'cli', sqlite: { path: './tasks.sqlite' } }",
+    "new": "// 2.0: `maxConcurrent` holds these tasks too; let a task wait for its slot\n@Tool({\n  name: 'export_report',\n  inputSchema: {},\n  execution: { taskSupport: 'optional' },\n  concurrency: { maxConcurrent: 1, queueTimeoutMs: 600_000 },\n})",
+    "migration": "With `tasks.runner: 'cli'` each task runs in a worker process. In 2.0 the server counts such a run like an inline call and like a task it runs itself: in the tool's `rateLimit` and `concurrency`, in `throttle.defaultRateLimit` and `defaultConcurrency`, and in `throttle.globalConcurrency`, which a production server sets to 20 calls at once per caller. A run that a limit refuses ends its task with the error result of an inline call (`RATE_LIMIT_EXCEEDED`, `CONCURRENCY_LIMIT` or `QUEUE_TIMEOUT`): `failed` under 2025-11-25, `completed` with `result.isError` under 2026-07-28. The slot is free again when the worker process ends. `throttle.defaultTimeout` ends a run in a worker, and a tool that the task's tool calls with `this.callTool()` is held to its own limits within the worker, each worker counting for itself. To change: give a tool whose tasks take long its own `timeout`, set `concurrency.queueTimeoutMs` where tasks should wait for a slot, and raise the limits your tasks need. A generated CLI is not affected: it holds neither calls nor tasks to limits. Verify: start one task more than the tool's `maxConcurrent`; it ends with `CONCURRENCY_LIMIT`, or waits with `queueTimeoutMs`."
+  },
+  {
+    "id": "BC2-248",
+    "title": "The cache keys arguments by value, and leaves a call with a class instance uncached",
+    "package": "@frontmcp/plugin-cache",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: an instance of your own class in the arguments of a cached tool\nconst inputSchema = { price: z.string().transform((text) => new Money(text)) };",
+    "new": "// 2.0: a plain object is cached; the tool builds the instance\nconst inputSchema = { price: z.string().transform((text) => ({ amount: text, currency: 'EUR' })) };",
+    "migration": "The key of a cached call holds the arguments as the tool's input schema returned them. In 2.0 it holds them by value: plain JSON, bigints, numbers that are not finite, `Date`, `URL`, `Map`, `Set` and typed arrays. A call with anything else in its arguments, such as an instance of your own class, runs uncached, and the plugin warns once per tool. `keyBy` results and `keyByCredential()` are read in the same way. Calls whose arguments hold such values, or an object key that starts with `$`, miss the entries of 1.x once; the keys of plain JSON arguments did not change. To change: have the schema return a plain object and build the instance in `execute()`. Verify: the log has no `CachePlugin does not cache a call of`."
+  },
+  {
     "id": "BC2-250",
     "title": "An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent",
     "package": "@frontmcp/sdk",

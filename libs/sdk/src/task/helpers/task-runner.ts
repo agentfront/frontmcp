@@ -22,12 +22,11 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { runRequestExclusive } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
-import { toMcpAnswer } from '../../errors';
-import { failureOf, isInputRequired, resultTextOf } from '../../errors/mcp-answer';
-import { respondedResultOf, toolCallAnswer } from '../../transport/mcp-handlers/call-tool-error.utils';
+import { failureOf, isInputRequired } from '../../errors/mcp-answer';
 import type { TaskStore } from '../store';
 import type { TaskRegistry } from '../task.registry';
-import { isTerminal, type TaskJsonRpcError, type TaskRecord } from '../task.types';
+import { isTerminal, type TaskOutcome, type TaskRecord } from '../task.types';
+import { endOfRun, failedRunOutcome, toJsonRpcError } from './run-outcome';
 import type { TaskNotifier } from './task-notifier';
 import { markTaskRunContext } from './task-run-context';
 
@@ -93,13 +92,13 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       params: cleanedRequestParams,
     };
 
-    let outcomeOk: CallToolResult | undefined;
-    let outcomeErr: TaskJsonRpcError | undefined;
+    let outcome: TaskOutcome;
     try {
-      outcomeOk = await scope.runFlowForOutput<unknown, CallToolResult>('tools:call-tool', {
+      const data = await scope.runFlowForOutput<unknown, CallToolResult>('tools:call-tool', {
         request: innerRequest,
         ctx: taskCtx,
       });
+      outcome = { kind: 'ok', data };
     } catch (err) {
       // Tasks extension (protocol 2026-07-28): a tool that needs client input
       // parks the task in `input_required` rather than failing. The client
@@ -134,32 +133,15 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         notifier.sendStatus(paused);
         return;
       }
-      // The same answer an inline call gets (toMcpAnswer), stored as it is: an `isError` result, or the JSON-RPC
-      // error of a protocol-level one (a missing client capability is -32021 here too).
-      const toolName = String(cleanedRequestParams['name'] ?? 'unknown');
-      outcomeOk = respondedResultOf(err, { toolName, logger });
-      if (!outcomeOk) {
-        const answer = toolCallAnswer(err, { toolName, logger });
-        if (answer.outcome === 'result') outcomeOk = answer.result;
-        else if (answer.outcome === 'protocol') outcomeErr = answer.jsonRpc as TaskJsonRpcError;
-        else outcomeErr = toJsonRpcError(new Error('A task cannot ask for input outside protocol 2026-07-28'));
-      }
+      outcome = failedRunOutcome(err, cleanedRequestParams, logger);
     }
 
-    const isErrorResult = outcomeErr !== undefined || outcomeOk?.isError === true;
-    const finalStatus = controller.signal.aborted ? 'cancelled' : isErrorResult ? 'failed' : 'completed';
-    const statusMessage = controller.signal.aborted
-      ? 'The task was cancelled before completion.'
-      : (outcomeErr?.message ?? (outcomeOk?.isError === true ? 'Tool execution returned isError: true' : undefined));
-
     const updated = await store.update(taskId, sessionId, {
-      status: finalStatus,
-      statusMessage,
-      outcome: outcomeErr
-        ? { kind: 'error', error: outcomeErr }
-        : outcomeOk
-          ? { kind: 'ok', data: outcomeOk }
-          : undefined,
+      ...endOfRun(outcome),
+      ...(controller.signal.aborted && {
+        status: 'cancelled',
+        statusMessage: 'The task was cancelled before completion.',
+      }),
     });
 
     // The store never overwrites a terminal state: a `tasks/cancel` (on any node) that settled the task first keeps
@@ -212,14 +194,4 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       }
     }
   }
-}
-
-/** The JSON-RPC error a failure of the task's own bookkeeping answers with: masked in production, as on every path. */
-function toJsonRpcError(err: unknown, logger?: FrontMcpLogger): TaskJsonRpcError {
-  const answer = toMcpAnswer(err, { method: 'tools/call', ...(logger ? { logger } : {}) });
-  if (answer.outcome === 'protocol') return answer.jsonRpc as TaskJsonRpcError;
-  if (answer.outcome === 'result') {
-    return { code: -32603, message: resultTextOf(answer.result), data: answer.result._meta };
-  }
-  return { code: -32603, message: answer.signal.message };
 }

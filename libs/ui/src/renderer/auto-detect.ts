@@ -79,11 +79,10 @@ export function getRegisteredRenderers(): readonly ContentRenderer[] {
 }
 
 /**
- * Render content by auto-detecting type and finding a matching renderer.
+ * Render content by auto-detecting type and finding a matching renderer. The source of a React
+ * component is shown like any other text: `reactJsxRenderer.render()` renders the component.
  */
 export function renderContent(content: string, options?: RenderOptions): React.ReactElement {
-  const type = detectContentType(content);
-
   // First pass: use canHandle (respects priority order)
   for (const renderer of rendererRegistry) {
     if (renderer.canHandle(content)) {
@@ -91,7 +90,9 @@ export function renderContent(content: string, options?: RenderOptions): React.R
     }
   }
 
-  // Second pass: exact type match
+  // Second pass: exact type match; a component's source is shown like other text
+  const detected = detectContentType(content);
+  const type = detected === 'jsx' ? 'html' : detected;
   const exact = rendererByType.get(type);
   if (exact) {
     return exact.render(content, options);
