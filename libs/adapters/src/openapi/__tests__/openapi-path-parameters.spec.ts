@@ -72,8 +72,30 @@ describe('path parameters in buildRequest', () => {
     );
   });
 
+  it.each(['..;', '..;v=1', '.;', '.;v=1', ';', ';v=1'])('refuses %j', (value) => {
+    const error = buildError('/tickets/{id}/replies', { id: value });
+
+    expect(error).toBeInstanceOf(PublicMcpError);
+    expect((error as PublicMcpError).getPublicMessage()).toBe(
+      "Path parameter 'id' of operation 'replyToTicket' cannot start with ';', '.;' or '..;'",
+    );
+  });
+
+  it('refuses a matrix parameter after a dot, and sends one that has its segment to itself', () => {
+    const matrixTool = (path: string) => {
+      const tool = toolFor(path, ['id']);
+      tool.mapper = [{ ...tool.mapper[0], style: 'matrix' as const }];
+      return tool;
+    };
+
+    expect(() => buildRequest(matrixTool('/f/.{id}'), { id: '7' }, noSecurity, BASE_URL)).toThrow(PublicMcpError);
+    expect(buildRequest(matrixTool('/f/{id}'), { id: '7' }, noSecurity, BASE_URL).url).toBe(`${BASE_URL}/f/;id=7`);
+  });
+
   it.each([
     ['...', '/v1/tickets/.../replies'],
+    ['a;v=1', '/v1/tickets/a%3Bv%3D1/replies'],
+    ['...;v', '/v1/tickets/...%3Bv/replies'],
     ['v1.2', '/v1/tickets/v1.2/replies'],
     ['%2e%2e', '/v1/tickets/%252e%252e/replies'],
     ['..%2Fadmin', '/v1/tickets/..%252Fadmin/replies'],
@@ -164,6 +186,7 @@ describe('path parameters in buildRequest', () => {
       ['a/', "cannot have an empty, '.' or '..' segment"],
       ['a/../b', "cannot have an empty, '.' or '..' segment"],
       ['a/%2E%2e/b', "cannot have an empty, '.' or '..' segment"],
+      ['a/..;v=1/b', "cannot have an empty, '.' or '..' segment"],
       ['..', "cannot be '.' or '..'"],
       ['', 'cannot be empty'],
     ])('refuses %j: %s', (value, problem) => {
