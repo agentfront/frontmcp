@@ -1,6 +1,7 @@
 import { PublicMcpError } from '@frontmcp/sdk';
 
 import { journalMetadataOf } from '../runs/run-journal';
+import { correctedPauseOf } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunCaller, CodeCallRunStore } from '../runs/run-record.store';
 import type { CodeCallRunRecord } from '../runs/run-record.types';
 
@@ -163,11 +164,15 @@ export function requestAnsweredError(): PublicMcpError {
   );
 }
 
+/** What to do instead of a resume: were the run resumed later, it would make the paused call of a new script again. */
+export const CANCEL_FIRST =
+  'cancel this run with codecall.cancel before you send the calls that did not run in a new script';
+
 /** Corrected arguments that would leave the paused run's record over `runs.maxRecordBytes`: the run stays as it was. */
 export function runCorrectionTooLargeError(runId: string): PublicMcpError {
   return new PublicMcpError(
-    `Run "${runId}" was not resumed: with the corrected arguments its record would pass runs.maxRecordBytes, so it ` +
-      'stays paused with its arguments as they were',
+    `Run "${runId}" was not resumed: with the corrected arguments, and what it notes of those sent before, its record ` +
+      'would pass runs.maxRecordBytes, so it stays paused with its arguments as they were',
     'RUN_CORRECTION_TOO_LARGE',
     413,
   );
@@ -207,8 +212,16 @@ export function unpausedRunOf(run: CodeCallPausedRunRecord): CodeCallRunRecord {
   return { ...rest, journal: journalMetadataOf(run.journal) };
 }
 
+/** A paused run whose pause this caller holds. */
+interface HeldPause {
+  /** The run as it is stored now, with the corrected arguments of the resume that holds the pause. */
+  run: CodeCallPausedRunRecord;
+  remainingSeconds: () => number;
+  release: () => Promise<void>;
+}
+
 /** A claim on a paused run's pause: how long it holds, and how to give it back with the run kept paused. */
-export interface PauseClaim {
+export interface PauseClaim extends Pick<HeldPause, 'run'> {
   /** Seconds the claim holds: what is left of the pause, and the time the resumed run may take. */
   ttlSeconds: number;
   /** Keeps the run paused at the pause, with the corrected arguments the resume sent, and releases the claim. */
@@ -216,17 +229,23 @@ export interface PauseClaim {
 }
 
 /**
- * Puts the `correctedArguments` a resume sent in the run's pause before a person is asked about them: the run stays
- * paused, and a later resume without arguments makes the paused call with them.
+ * Keeps the `correctedArguments` a resume sent in the run's pause, before anything is checked or asked about them, and
+ * returns the run with them. It stays paused, and from then on makes the paused call with them only: also when that
+ * resume is refused or fails, and a later one sends no arguments.
  */
 export async function keepCorrection(
   runs: CodeCallRunStore,
-  run: CodeCallPausedRunRecord,
+  paused: CodeCallPausedRunRecord,
   caller: CodeCallRunCaller,
   correctedArguments: Record<string, unknown>,
-): Promise<void> {
-  const { keepPaused } = await claimPausedRun(runs, run, caller, 0, correctedArguments);
-  if (!(await keepPaused())) throw runNotFoundError(run.runId);
+): Promise<CodeCallPausedRunRecord> {
+  const { run, remainingSeconds, release } = await holdPause(runs, paused, caller, 0, correctedArguments);
+  try {
+    await runs.keep(caller, run, Math.max(1, remainingSeconds()));
+  } finally {
+    await release();
+  }
+  return run;
 }
 
 /**
@@ -234,41 +253,71 @@ export async function keepCorrection(
  * claim outlives the pause by `runMs`, the time the resumed run may take; a pause that expired meanwhile is not found.
  * A failure before the resumed run starts releases the claim and keeps the run paused, so it can be resumed again; so
  * does the claim's `keepPaused`, for a resumed run that ended before any call ran (its script review refused it or
- * failed, or it diverged from the record). The pause it keeps holds `correctedArguments`, so a retry of the resume runs the call as it was corrected;
- * corrected arguments that would not let the pause be kept whole are refused before the claim.
+ * failed, or it diverged from the record). The pause it keeps holds `correctedArguments`, so a retry of the resume runs
+ * the call as it was corrected; corrected arguments that would not let the pause be kept whole are refused, and leave it
+ * as it was.
  */
 export async function claimPausedRun(
   runs: CodeCallRunStore,
-  run: CodeCallPausedRunRecord,
+  paused: CodeCallPausedRunRecord,
   caller: CodeCallRunCaller,
   runMs: number,
   correctedArguments?: Record<string, unknown>,
 ): Promise<PauseClaim> {
-  const remainingSeconds = () => Math.ceil((Date.parse(run.pause.expiresAt) - Date.now()) / 1000);
-  const ttlSeconds = Math.max(1, remainingSeconds() + Math.ceil(runMs / 1000));
-  const kept = correctedArguments ? { ...run, pause: { ...run.pause, arguments: correctedArguments } } : run;
-  if (kept !== run && !runs.fitsWhole(caller, kept)) throw runCorrectionTooLargeError(run.runId);
-  const token = await runs.claim(run.runId, caller, run.pause.id, ttlSeconds);
-  if (!token) throw runNotPausedError(run.runId, 'being resumed or was cancelled');
-  const release = () => runs.release(run.runId, caller, run.pause.id, token).catch(() => undefined);
+  const { run, remainingSeconds, release } = await holdPause(runs, paused, caller, runMs, correctedArguments);
   const keepPaused = async (): Promise<boolean> => {
     try {
       if (remainingSeconds() < 1) return false;
-      await runs.keep(caller, kept, remainingSeconds());
+      await runs.keep(caller, run, remainingSeconds());
       return true;
     } finally {
       await release();
     }
   };
-  if (!(Date.parse(run.pause.expiresAt) > Date.now())) {
-    await release();
-    throw runNotFoundError(run.runId);
-  }
+  const ttlSeconds = claimSecondsOf(remainingSeconds(), runMs);
   try {
     await runs.keep(caller, { ...unpausedRunOf(run), status: 'resuming' }, ttlSeconds);
   } catch (error: unknown) {
     await keepPaused().catch(() => undefined);
     throw error;
   }
-  return { ttlSeconds, keepPaused };
+  return { run, ttlSeconds, keepPaused };
+}
+
+/**
+ * Claims the pause of `paused`, and reads the run again under the claim: another resume may have kept its corrected
+ * arguments since `paused` was read, and what the run notes of them is never lost.
+ */
+async function holdPause(
+  runs: CodeCallRunStore,
+  { runId, pause }: CodeCallPausedRunRecord,
+  caller: CodeCallRunCaller,
+  runMs: number,
+  correctedArguments: Record<string, unknown> | undefined,
+): Promise<HeldPause> {
+  const remainingSeconds = () => Math.ceil((Date.parse(pause.expiresAt) - Date.now()) / 1000);
+  const token = await runs.claim(runId, caller, pause.id, claimSecondsOf(remainingSeconds(), runMs));
+  if (!token) throw runNotPausedError(runId, 'being resumed or was cancelled');
+  // Tried twice: a claim that stays refuses every other resume until it expires
+  const giveUpClaim = () => runs.release(runId, caller, pause.id, token);
+  const release = () =>
+    giveUpClaim()
+      .catch(giveUpClaim)
+      .catch(() => undefined);
+  try {
+    const stored = await readPausedRun(runs, runId, caller);
+    if (stored.pause.id !== pause.id) throw runAlreadyContinuedError(runId);
+    if (!correctedArguments) return { run: stored, remainingSeconds, release };
+    const run = { ...stored, pause: correctedPauseOf(stored.pause, correctedArguments) };
+    if (!runs.fitsWhole(caller, run)) throw runCorrectionTooLargeError(runId);
+    return { run, remainingSeconds, release };
+  } catch (error: unknown) {
+    await release();
+    throw error;
+  }
+}
+
+/** How long a claim holds: what is left of the pause, and the time the resumed run may take. */
+function claimSecondsOf(remainingSeconds: number, runMs: number): number {
+  return Math.max(1, remainingSeconds + Math.ceil(runMs / 1000));
 }

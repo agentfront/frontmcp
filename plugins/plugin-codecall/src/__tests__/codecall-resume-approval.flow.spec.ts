@@ -245,6 +245,16 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
       expect(calls).toEqual(['note o1', 'refund o1 5']);
     });
 
+    it('makes the corrected call once with an approval whose state is not valid, since the run keeps the arguments', async () => {
+      const args = { runId: await pausedRun(SCRIPT), arguments: CORRECTED };
+
+      const approved = answering(await send('codecall.resume', args), true);
+      const resumed = await send('codecall.resume', args, { ...approved, requestState: `x${approved.requestState}` });
+
+      expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 5 });
+      expect(calls).toEqual(['note o1', 'refund o1 5']);
+    });
+
     it('keeps the run paused when the person declines, and makes no call', async () => {
       const args = { runId: await pausedRun(SCRIPT), arguments: CORRECTED };
 

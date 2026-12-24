@@ -5689,3 +5689,26 @@ return Object.keys(reports); // ['read']
 ```
 
 **Automatic fix:** no
+
+## BC2-330: The `arguments` of a `codecall.resume` stay with their call
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+Corrected `arguments` of a `codecall.resume` are for one call of the run. The new input `position` names it: send the `paused.call.position` of the answer with them. Without `position`, arguments the run was sent before are for the call they were first sent for, and new ones for the call it is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with `paused`, its `reason` names both calls and says how to go on, and the run stays paused. Three cases need `position`: a later call with the same arguments as an earlier one; new arguments in a retry whose `requestState` is missing or cannot be verified (protocol 2026-07-28); and those of a resume that was refused or failed before the run took them, for example while another request was resuming it. Once that happened to two different sets, any new arguments need it. Arguments the run's record has no room to note in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The run keeps the arguments sent last until their call ran, whatever its reviewers answer, so a resume without `arguments` sends those to the reviewers again. Unchanged: a run that is never sent `arguments`. To change: an agent that reads the tool's description needs nothing. Code that calls `codecall.resume` with `arguments` sends `position` too, and reads the `reason` of a `denied` answer that has `paused`.
+
+**Before:**
+
+```typescript
+// 1.x
+await client.callTool('codecall.resume', { runId, arguments: { id: 'o2', copies: 5 } });
+```
+
+**After:**
+
+```typescript
+// 2.0: `position` names the call the arguments are for
+const { position } = answer.paused.call;
+await client.callTool('codecall.resume', { runId, arguments: { id: 'o2', copies: 5 }, position });
+```
+
+**Automatic fix:** no

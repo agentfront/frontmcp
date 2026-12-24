@@ -107,6 +107,11 @@ export interface CodeCallRunPause {
    * went out. The call ran and is run again, live, by the retry or `codecall.resume`.
    */
   client?: { code: string };
+  /**
+   * The position of the call that the corrected arguments of each `codecall.resume` of the run were first sent for, by
+   * their SHA-256 (hex). Sent again without a `position`, they are taken for that call, never for another one.
+   */
+  sentArguments?: Record<string, number>;
   /** The ids of approvals a person gave the run that no call it recorded spent: the resumed run has them. */
   approvals?: string[];
   /** How often a person gave the run each approval so far, by id: the resumed run asks for the next one, not again. */

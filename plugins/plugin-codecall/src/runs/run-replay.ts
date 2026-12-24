@@ -17,6 +17,8 @@ export interface RunReplayPending {
 /** What a run that is run again replays: the calls its journal recorded, and the clock and random values it read. */
 export type RunReplaySource = Pick<CodeCallRunRecord, 'journal' | 'clock' | 'random' | 'outputs'> & {
   pending?: RunReplayPending;
+  /** What the run's resumes sent so far, for its next pause (see `CodeCallRunPause.sentArguments`). */
+  sentArguments?: Record<string, number>;
 };
 
 /** What the runtime reads for a run that may be replayed. */

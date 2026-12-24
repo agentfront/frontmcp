@@ -65,7 +65,7 @@ import {
   runScopeOf,
   type CarryingExchange,
 } from '../runs/run-continuation';
-import { journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
+import { argumentsHashOf, journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
 import {
   clientPausedRunOf,
   pausableSoFar,
@@ -119,8 +119,8 @@ import {
   type ExecuteToolInput,
 } from './execute.schema';
 import {
+  CANCEL_FIRST,
   claimPausedRun,
-  keepCorrection,
   keptAnswersLimitError,
   NOT_KEPT_REASON,
   readPausedRun,
@@ -296,9 +296,6 @@ function replayedToolsOf(run: CodeCallPausedRunRecord): ReachedTool[] {
 
 /** How many tools that already ran a refusal names. */
 const MAX_NAMED_TOOLS = 10;
-
-/** What to do instead of a resume: were the run resumed later, it would make the paused call of a new script again. */
-const CANCEL_FIRST = 'cancel this run with codecall.cancel before you send the calls that did not run in a new script';
 
 /**
  * Says which tools a run that is not continued called, also those that failed once they ran, so that its script is not
@@ -632,9 +629,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return this.inputExchange()?.carried?.(CARRIES_RUNS) !== undefined;
   }
 
-  /** Whether this request is a client's retry of one that answered `input_required` (protocol 2026-07-28). */
-  protected isInputRetry(): boolean {
-    return this.inputExchange()?.retried === true || this.call.carried !== undefined;
+  /** Whether this request repeats an earlier one, of which its `requestState` tells nothing that is verified. */
+  protected isUnverifiedRetry(): boolean {
+    return this.inputExchange()?.unverifiedRetry === true;
   }
 
   /** The request's MRTR exchange (protocol 2026-07-28), which carries values to the client's retry. */
@@ -645,10 +642,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /**
    * Continues a paused run, once: claims its pause (one request wins, on any instance sharing the store), runs its
    * script again with the calls before the paused one answered from its journal, and runs the paused call live, with
-   * the agent's corrected arguments when it sent them. The caller must own the run and may still call every tool whose
-   * result it replays; the run's own checks and review apply to the rest. A run they refuse stays paused, and the answer
-   * says so. `link` is the request linked to the pause, which stays linked while the run is continued, so the same
-   * request meanwhile is refused rather than run anew.
+   * the corrected arguments its pause keeps: `sentArguments` are those this request sent. The caller must own the run and
+   * may still call every tool whose result it replays; the run's own checks and review apply to the rest. A run they
+   * refuse stays paused, and the answer says so. `link` is the request linked to the pause, which stays linked while the
+   * run is continued, so the same request meanwhile is refused rather than run anew.
    */
   protected async continuePausedRun(
     run: CodeCallPausedRunRecord,
@@ -660,7 +657,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     if (run.pause.needsReplayedCalls && !(await this.get(EnclaveService).replaysCallTimes())) {
       throw runNeedsReplayedCallsError(runId);
     }
-    const correctedArguments = sentArguments ?? run.pause.arguments;
+    const correctedArguments = run.pause.arguments;
     const stillPaused = { runId, paused: pausedAnswerOf(run.pause) };
     const notResumed = ['the run was not resumed', alreadyRanIn(run.journal), CANCEL_FIRST].filter(Boolean).join('; ');
     const legacyTool = this.legacyToolNameIn(run);
@@ -686,23 +683,32 @@ export abstract class CodeCallScriptTool extends ToolContext {
     // The script's call passed the sequence checks with its own arguments; the corrected ones are judged here
     const argumentsRefusal = correctedArguments && argumentsRefusalOf(run.pause.call.tool, correctedArguments);
     if (argumentsRefusal) {
-      return { status: 'denied', reason: `${argumentsRefusal}; the run was not resumed`, ...stillPaused };
+      const how = `send other arguments with codecall.resume, and "position": ${run.pause.call.position}`;
+      const reason = `${argumentsRefusal}; the run was not resumed: ${how}`;
+      return { status: 'denied', reason, ...stillPaused };
     }
-    const correctionRefused = await this.reviewCorrection(run, sentArguments);
+    const correctionRefused = await this.reviewCorrection(run);
     if (correctionRefused) return { ...correctionRefused, ...stillPaused };
     this.call.checkAnswerIsKept();
     const runMs = this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs;
-    const { keepPaused, ttlSeconds } = await claimPausedRun(runs, run, this, runMs, sentArguments);
+    const claim = await claimPausedRun(runs, run, this, runMs, sentArguments);
+    const { keepPaused, ttlSeconds } = claim;
+    // Another resume corrected the call since: this one was judged without those arguments
+    if (argumentsHashOf(claim.run.pause.arguments) !== argumentsHashOf(correctedArguments)) {
+      await keepPaused().catch(() => false);
+      throw runNotPausedError(runId, 'being resumed with other arguments');
+    }
     if (link !== undefined) await this.keepLinkedWhileResumed(runs, link, run, keepPaused, ttlSeconds);
     if (!this.call.resume(runId, replayedToolsOf(run))) {
       await keepPaused().catch(() => false);
       throw requestAnsweredError();
     }
-    const { pause, journal, clock, random, outputs, startedAt } = run;
+    const { pause, journal, clock, random, outputs, startedAt } = claim.run;
     const pending = { call: pause.call, arguments: correctedArguments };
+    const source = { journal, clock, random, outputs, pending, sentArguments: pause.sentArguments };
     return this.runAndKeep(
       { script: pause.script, allowedTools: pause.allowedTools },
-      { startedAt, source: { journal, clock, random, outputs, pending }, keepPaused, pause, link },
+      { startedAt, source, keepPaused, pause, link },
     );
   }
 
@@ -733,12 +739,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
    * scripts, and the stored script does not hold these arguments. When they want a person's approval, a client that can
    * ask is asked. Undefined when the call may run: they allow it, or none are configured, or it was not corrected.
    */
-  private async reviewCorrection(
-    run: CodeCallPausedRunRecord,
-    sentArguments: Record<string, unknown> | undefined,
-  ): Promise<CodeCallReviewResult | undefined> {
+  private async reviewCorrection(run: CodeCallPausedRunRecord): Promise<CodeCallReviewResult | undefined> {
     const service = this.tryGet(CodeCallReviewService);
-    const correctedArguments = sentArguments ?? run.pause.arguments;
+    const correctedArguments = run.pause.arguments;
     if (!service?.hasReviewers || !correctedArguments) return undefined;
     const code = invocationScriptOf(run.pause.call.tool, correctedArguments);
     const surface = getCallSurface();
@@ -767,10 +770,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       return { refusal, pending: review.pendingApproval };
     };
     const { refusal, pending } = await decide();
-    if (refusal?.status !== 'needs_approval' || !pending) return refusal;
-    // The resume that comes with the approval, or the client's retry, finds the corrected arguments in the pause
-    if (sentArguments) await keepCorrection(this.get(CodeCallRunStoreToken), run, this, sentArguments);
-    if (!canElicit) return refusal;
+    if (refusal?.status !== 'needs_approval' || !pending || !canElicit) return refusal;
     const unapproved = await this.askAboutCorrection(run, pending, refusal, code);
     if (unapproved) return unapproved;
     granted.add(pending.reference.id);

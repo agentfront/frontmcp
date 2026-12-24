@@ -5,7 +5,8 @@ import type { CarriedRunContinuation } from './run-record.types';
 
 /** The part of the request's MRTR exchange that carries a value to the client's retry in its `requestState`. */
 export interface CarryingExchange {
-  readonly retried?: boolean;
+  /** Whether the request repeats an earlier one, and no verified `requestState` tells what that one came to. */
+  readonly unverifiedRetry?: boolean;
   carried?(name: string): string | undefined;
   carry?(name: string, value: string | undefined): void;
   requestState?(): string;

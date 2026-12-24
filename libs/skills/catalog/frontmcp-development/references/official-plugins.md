@@ -280,13 +280,22 @@ With `runs.resume` (on by default), a run that stops **before** a call ran is ke
 call-phase decision refused it (review's or a budget's `needs_approval`, or an uncaught `needs_changes` or `denied`),
 or the call flow refused it, uncaught, before its tool ran (its input, or a budget as the tool started). The result
 keeps its status and adds `paused: { call: { position, tool }, expiresAt }`. Fix the cause (a person approves, or send
-corrected arguments), then call `codecall.resume { runId, arguments? }` instead of sending the script again: it runs the
+corrected arguments), then call `codecall.resume { runId, arguments?, position? }` instead of sending the script again: it runs the
 same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
 only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays paused). Corrected
 arguments go to `review.reviewer` and `review.provider` first; when they want an approval, the person is asked in the
-same request through elicitation, or the answer is `needs_approval` for the Approval plugin and the run keeps the
-arguments (resume it without them once granted). The answer is a `codecall.execute` result, which may pause again.
+same request through elicitation, or the answer is `needs_approval` for the Approval plugin (resume the run without
+arguments once granted). The run keeps the arguments sent last until the call ran, whatever the reviewers answer. Send
+`position` with them, the `paused.call.position` of the answer: they go to that call only. Without `position`, arguments
+sent before are for the call they were first sent for, and new ones for the paused call. A resume for another call than
+the paused one runs nothing: the answer is `denied` with `paused`, and its reason says how to go on (since 2.0,
+BC2-330). `position` is needed for a later call with the same arguments as an earlier one, for new arguments in a retry
+whose `requestState` is missing or cannot be verified, for those of a resume that was refused or failed before the
+run took them (while another request was resuming it, for one), and for any new ones once that happened to two sets. A tool
+of yours that asks the client before it calls `codecall.resume` must send it. Arguments the record has no room for in
+`runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The answer is a
+`codecall.execute` result, which may pause again.
 `codecall.status` reads a run, and `codecall.cancel` ends a paused one and removes the link of its request (a later
 resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that cancels the request of a
