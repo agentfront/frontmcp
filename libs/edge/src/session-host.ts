@@ -45,7 +45,7 @@ interface DurableObjectStorageLike {
 /** Header the worker stamps so the DO binds its transport to the routed session id. */
 const SESSION_ID_HEADER = 'x-frontmcp-session-id';
 
-/** Header the worker stamps on the request that opens a session: its own flow verified it, and claimed its DPoP proof. */
+/** Header the worker stamps on the request that opens a session: its own flow admitted it. */
 const SESSION_OPENED_HEADER = 'x-frontmcp-session-opened';
 
 /** Storage key of the caller that owns the session (see the `http:request` flow's owner check). */
@@ -165,7 +165,7 @@ export function createEdgeSessionDurableObject(
       const response = await runHttpRequestFlowWeb(scope, request, {
         env: this.#doEnv,
         persistent: pair,
-        isProofClaimed: request.headers.get(SESSION_OPENED_HEADER) === 'true',
+        isAdmitted: request.headers.get(SESSION_OPENED_HEADER) === 'true',
       });
       return (
         response ??

@@ -1537,29 +1537,31 @@ export class TransportService {
   }
 
   /**
-   * The session a full server releases for a new one of `holder`: the one unused the longest of whoever holds the
-   * most, among `holder` and those who hold more. When all of those are in use, someone who still holds the most after
-   * the exchange gives up one in use.
+   * The session a full server releases for a new one of `holder`: the one unused the longest of whoever holds the most.
+   * When all of those are in use, they give up one if they still hold the most after the exchange, and otherwise
+   * `holder` gives up one of its own that is unused.
    */
   private sessionToReleaseFor(holder: string): SessionLife | undefined {
+    const lives = [...this.sessionLives.values()];
     const held = new Map<string, number>();
-    for (const place of [...this.sessionLives.values(), ...this.reservedSessionPlaces])
+    for (const place of [...lives, ...this.reservedSessionPlaces])
       held.set(place.holder, (held.get(place.holder) ?? 0) + 1);
-    const heldBy = (life: SessionLife) => held.get(life.holder) ?? 0;
     const own = held.get(holder) ?? 0;
+    let most = own;
+    for (const count of held.values()) most = Math.max(most, count);
 
-    let unused: SessionLife | undefined;
-    let inUse: SessionLife | undefined;
-    const goesBefore = (life: SessionLife, other: SessionLife | undefined) =>
-      !other ||
-      heldBy(life) > heldBy(other) ||
-      (heldBy(life) === heldBy(other) && life.lastActiveAt < other.lastActiveAt);
-    for (const life of this.sessionLives.values()) {
-      if (this.lookupLocal(life.key)?.hasOpenStreams === false) {
-        if ((life.holder === holder || heldBy(life) > own) && goesBefore(life, unused)) unused = life;
-      } else if (heldBy(life) > own + 1 && goesBefore(life, inUse)) inUse = life;
-    }
-    return unused ?? inUse;
+    const isUnused = (life: SessionLife) => this.lookupLocal(life.key)?.hasOpenStreams === false;
+    const oldest = (candidates: SessionLife[]) =>
+      candidates.reduce<SessionLife | undefined>(
+        (first, life) => (first && first.lastActiveAt <= life.lastActiveAt ? first : life),
+        undefined,
+      );
+    const ofLargest = most > own ? lives.filter((life) => held.get(life.holder) === most) : [];
+    return (
+      oldest(ofLargest.filter(isUnused)) ??
+      (most > own + 1 ? oldest(ofLargest) : undefined) ??
+      oldest(lives.filter((life) => life.holder === holder && isUnused(life)))
+    );
   }
 
   /** Make room for a new or restored session and hold its place until the returned function gives it back. */

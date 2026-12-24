@@ -33,6 +33,7 @@ let firstChunkReceived: () => void = () => undefined;
 beforeAll(async () => {
   upstream = createServer((request, response) => {
     if (request.url === '/to-second') response.writeHead(302, { location: `http://second.test:${port}/ok` }).end();
+    else if (request.url === '/to-data') response.writeHead(302, { location: 'data:text/plain,x' }).end();
     else if (request.url === '/post-to-get') response.writeHead(302, { location: '/temporary' }).end();
     else if (request.url === '/temporary') response.writeHead(307, { location: '/ok' }).end();
     else if (request.url === '/upload') {
@@ -108,6 +109,13 @@ describe.each([
     );
 
     expect(await response.text()).toBe(`ok GET second.test:${port}`);
+  });
+
+  it('refuses a redirect to a URL that is not http or https', async () => {
+    await expect(egressSendFor({ allowPrivate: true })(`http://first.test:${port}/to-data`, {})).rejects.toMatchObject({
+      code: 'EGRESS_DENIED',
+      message: expect.stringContaining('it requests http and https URLs only'),
+    });
   });
 
   it('refuses a host the allow list names when it resolves to an address a deny entry lists', async () => {

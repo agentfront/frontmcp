@@ -145,6 +145,10 @@ function loadUndici(): UndiciParts | undefined {
   }
 }
 
+/** What Node's fetch says of a redirect to a URL that is not http or https. */
+const REDIRECTED_TO_OTHER_SCHEME = 'URL scheme must be a HTTP(S) scheme';
+const HTTP_ONLY = 'it requests http and https URLs only';
+
 const connectionRefusals = new Map<string, EgressDeniedError>();
 
 function refused(hostname: string, reason: string): EgressDeniedError {
@@ -160,6 +164,9 @@ async function withEgressRefusal(response: Promise<Response>): Promise<Response>
   } catch (error) {
     const cause = (error as { cause?: { message?: unknown } }).cause;
     if (cause instanceof EgressDeniedError) throw cause;
+    if (cause?.message === REDIRECTED_TO_OTHER_SCHEME) {
+      throw new EgressDeniedError('a redirect to a URL of another scheme', HTTP_ONLY);
+    }
     // fetch rewraps an error from another realm (a test sandbox) as new Error(String(error))
     const rewrapped = typeof cause?.message === 'string' ? connectionRefusals.get(cause.message) : undefined;
     throw rewrapped ?? error;
@@ -233,7 +240,7 @@ function isStream(body: BodyInit | null | undefined): boolean {
 /** Throws unless the URL is http or https, the only schemes `this.fetch()` requests, and names a host that is not refused. */
 function assertHostAllowed(policy: EgressPolicy, url: URL): void {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new EgressDeniedError(`a ${url.protocol} URL`, 'it requests http and https URLs only');
+    throw new EgressDeniedError(`a ${url.protocol} URL`, HTTP_ONLY);
   }
   const verdict = policy.hostVerdict(url.hostname);
   if (verdict.kind === 'refused') throw new EgressDeniedError(url.origin, verdict.reason);

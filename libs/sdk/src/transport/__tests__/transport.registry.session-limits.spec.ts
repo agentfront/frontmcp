@@ -136,6 +136,18 @@ describe('TransportService session limits', () => {
       expect(held()).toEqual(['a3', 'b1', 'b2']);
     });
 
+    it('releases one of whoever holds the most, also when only another has an unused one', async () => {
+      service = serviceWith({ maxSessions: 4 });
+      for (const id of ['a1', 'a2', 'a3']) {
+        await open(id, 'a');
+        openStreams.set(id, true);
+      }
+      await open('b1', 'b');
+
+      await open('c1', 'c');
+      expect(held()).toEqual(['a2', 'a3', 'b1', 'c1']);
+    });
+
     it('releases a session of the one who opens it when nobody holds more', async () => {
       service = serviceWith({ maxSessions: 4 });
       for (const id of ['a1', 'a2']) await open(id, 'a');

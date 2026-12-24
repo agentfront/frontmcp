@@ -121,4 +121,6 @@ export class Sep2640SkillFileResource extends ResourceContext<Params> {
   }
 }
 
-serveOnly(Sep2640SkillFileResource, (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined);
+serveOnly(Sep2640SkillFileResource, {
+  serves: (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined,
+});

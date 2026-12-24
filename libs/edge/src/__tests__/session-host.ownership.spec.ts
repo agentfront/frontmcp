@@ -256,6 +256,29 @@ describe('the Durable Object of a session', () => {
   });
 });
 
+describe('throttle.global', () => {
+  it('counts the request that opens a session once, for the Worker and the object together', async () => {
+    const limited = await FrontMcpInstance.createForGraph({
+      info: { name: 'edge-limited-sessions', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+      auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks }, requireAudience: false },
+      throttle: { enabled: true, global: { maxRequests: 2, windowMs: 60_000, partitionBy: 'global' } },
+    } as never);
+    const env = workerEnv(limited);
+    const nour = await signToken('nour');
+    const statuses: number[] = [];
+    for (let request = 0; request < 3; request++) {
+      const opened = await send(env, nour, { method: 'POST', body: initializeAs('nour') });
+      statuses.push(opened.status);
+      await opened.body?.cancel();
+    }
+
+    expect(statuses).toEqual([200, 200, 429]);
+    await limited.shutdown();
+  });
+});
+
 describe('Durable Object session ownership', () => {
   it('refuses another caller who presents the session id, on POST, GET and DELETE', async () => {
     const env = workerEnv();

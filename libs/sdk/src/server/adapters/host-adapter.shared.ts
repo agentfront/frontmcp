@@ -152,9 +152,9 @@ function listeningAddressOf(request: ServerRequest): AddressInfo | undefined {
   return typeof address === 'object' && address !== null ? address : undefined;
 }
 
-/** The port a `Host` header names, or undefined for the default one. */
+/** The port a `Host` header names, or undefined when it names none. A URL would leave out a scheme's default port. */
 function portOfHost(host: string | undefined): number | undefined {
-  return Number(URL.parse(`http://${host}`)?.port) || undefined;
+  return Number(/:(\d{1,5})$/.exec(host ?? '')?.[1]) || undefined;
 }
 
 /**

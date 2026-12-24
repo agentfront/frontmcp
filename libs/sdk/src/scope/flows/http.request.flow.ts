@@ -323,6 +323,11 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
   private async enforceGlobalRateLimit(manager: GuardManager): Promise<void> {
     const context = this.tryGetContext();
+    // The host that handed the request on counted it
+    if (this.rawInput.request[ServerRequestTokens.admitted] === true) {
+      context?.set(GLOBAL_RATE_LIMIT_CHECKED, true);
+      return;
+    }
     let result: Awaited<ReturnType<GuardManager['checkGlobalRateLimit']>>;
     try {
       const partition = buildPartitionContext(context);

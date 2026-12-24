@@ -15,6 +15,7 @@ import {
   findExternalProviderSkill,
   findSkillByPath,
   getSepVisibleSkills,
+  loadExternalProviderSkill,
   renderServedSkillMd,
   renderSkillMd,
 } from '../sep-2640.resource-helpers';
@@ -90,4 +91,7 @@ export class Sep2640SkillMdResource extends ResourceContext<Params> {
   }
 }
 
-serveOnly(Sep2640SkillMdResource, (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined);
+serveOnly(Sep2640SkillMdResource, {
+  serves: (scope, _uri, { skillPath }) => findSkillByPath(scope, skillPath) !== undefined,
+  lookUp: async (scope, _uri, { skillPath }) => (await loadExternalProviderSkill(scope, skillPath)) !== undefined,
+});

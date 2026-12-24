@@ -7,8 +7,10 @@ import {
   type TestFetchServer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, Resource, resource, resourceTemplate, skill, type FrontMcpConfigInput } from '../../common';
+import type { SkillContent } from '../../common/interfaces';
 import { McpClientService } from '../../remote-mcp/mcp-client.service';
 import type { McpClientConnection, McpRemoteCapabilities } from '../../remote-mcp/mcp-client.types';
+import { ExternalSkillProviderBase } from '../../skill/providers/external-skill.provider';
 
 const URL_OF_PARTNER = 'http://localhost:65530/mcp';
 const own = () => (uri: string) => ({ contents: [{ uri, text: 'own' }] });
@@ -23,6 +25,19 @@ class DocsApp {}
 @App({ id: 'mirror', name: 'Mirror', resources: [Resource.remote(URL_OF_PARTNER, 'r0')] })
 class MirrorApp {}
 
+const manual = { id: 'manual', name: 'manual', description: 'The manual', instructions: 'Kept outside.' };
+
+class KeptSkills extends ExternalSkillProviderBase {
+  protected fetchSkill = async (id: string): Promise<SkillContent | null> =>
+    id === manual.id ? ({ ...manual, tools: [] } as SkillContent) : null;
+  protected fetchSkills = async () => [];
+  protected searchExternal = async () => [];
+  protected upsertSkill = async () => undefined;
+  protected deleteSkill = async () => undefined;
+  protected countExternal = async () => 1;
+  protected existsExternal = async (id: string) => id === manual.id;
+}
+
 describe('resources of a remote server', () => {
   const servers: TestFetchServer[] = [];
 
@@ -31,7 +46,11 @@ describe('resources of a remote server', () => {
     for (const { instance } of servers.splice(0)) await instance.shutdown();
   });
 
-  async function serverWith(apps: unknown[], listed: { resources: string[]; templates?: string[] }) {
+  async function serverWith(
+    apps: unknown[],
+    listed: { resources: string[]; templates?: string[] },
+    options: Partial<FrontMcpConfigInput> = {},
+  ) {
     const client = McpClientService.prototype;
     jest.spyOn(client, 'connect').mockResolvedValue({ status: 'connected' } as unknown as McpClientConnection);
     jest.spyOn(client, 'discoverCapabilities').mockResolvedValue({
@@ -48,6 +67,7 @@ describe('resources of a remote server', () => {
       info: { name: 'desk', version: '1.0.0' },
       apps,
       auth: { mode: 'public' },
+      ...options,
     } as unknown as FrontMcpConfigInput);
     servers.push(server);
     const send = async (method: string, params: object) =>
@@ -89,5 +109,26 @@ describe('resources of a remote server', () => {
       expect(await server.text(uri)).toBe('partner');
     }
     expect(await server.text('skill://review/SKILL.md')).toContain('Read the change first.');
+  });
+
+  it.each(['skill://{topic}/SKILL.md', 'skill://{+skillPath}/SKILL.md'])(
+    'are read through the template %s too, for a skill the server does not have',
+    async (template) => {
+      const server = await serverWith([DocsApp, partner], { resources: [], templates: [template] });
+
+      expect(await server.text('skill://triage/SKILL.md')).toBe('partner');
+      expect(await server.text('skill://review/SKILL.md')).toContain('Read the change first.');
+    },
+  );
+
+  it('come after a skill of a read-only external provider', async () => {
+    const uris = ['skill://manual/SKILL.md', 'skill://triage/SKILL.md'];
+    const skillsConfig = { enabled: true, externalProvider: new KeptSkills({ mode: 'read-only' }) };
+    const server = await serverWith([DocsApp, partner], { resources: uris }, { skillsConfig } as never);
+
+    expect(await server.text(uris[0])).toContain('Kept outside.');
+    expect(await server.names(uris[0])).toEqual([]);
+    expect(await server.text(uris[1])).toBe('partner');
+    expect(await server.names(uris[1])).toHaveLength(1);
   });
 });

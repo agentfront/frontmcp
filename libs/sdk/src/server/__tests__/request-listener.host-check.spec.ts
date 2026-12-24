@@ -71,9 +71,11 @@ describe.each([
         { host: 'localhost:5173' },
         { host: '127.0.0.1' },
         { host: '[::1]:3000' },
+        { host: 'localhost:80', origin: 'http://localhost' },
+        { host: 'localhost:80', origin: 'https://localhost:80' },
         { host: 'localhost:5173', origin: 'http://localhost:5173' },
       ]),
-    ).toEqual([200, 200, 200, 200]);
+    ).toEqual([200, 200, 200, 200, 200, 200]);
   });
 
   it('answers the allowed hosts and origins, the CORS origins and the host of FRONTMCP_PUBLIC_URL too', async () => {

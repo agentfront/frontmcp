@@ -199,7 +199,7 @@ npx wrangler secret put JWT_SECRET           # openssl rand -hex 32
 
 The failure is kept until a retry delay passes (1 s, doubling up to 60 s); the first request after it builds again. The cause is logged once per attempt (`wrangler tail`). Same for `createEdgeMcp()`, `createFetchHandler()` on an edge isolate, and each session Durable Object.
 
-Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV=production` the deployment does, so a missing secret fails locally rather than only after a successful deploy.
+Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV=production` the deployment does, so a missing secret fails locally rather than only after a successful deploy. With `routes` in the configuration, run `npx wrangler dev --infer-origin-from-routes false`: by default wrangler replaces the host of local requests with the route's, and a local server answers `403` to any but its loopback names.
 
 ### Background tasks
 

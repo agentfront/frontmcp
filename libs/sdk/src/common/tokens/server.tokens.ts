@@ -55,10 +55,11 @@ interface ServerRequestTokenValue {
       }
     | undefined;
   /**
-   * Set on a request that the host it arrived at verified and handed on, as a Worker does to the Durable Object of the
-   * session it opens: its DPoP proof is claimed there, so the claim made here records the proof and refuses nothing.
+   * Set on a request that the host it arrived at admitted and handed on, as a Worker does to the Durable Object of the
+   * session it opens. `throttle.global` counted it there, and its DPoP proof is claimed there, so the claim made here
+   * records the proof and refuses nothing.
    */
-  proofClaimed: boolean | undefined;
+  admitted: boolean | undefined;
   /**
    * Machine ID of the instance that relayed this request to the instance owning its MCP
    * session (distributed deployments). Set only on a relayed request; such a request is
@@ -86,7 +87,7 @@ export const ServerRequestTokens = {
   webCtx: tokenFactory.meta('webCtx'),
   webEnv: tokenFactory.meta('webEnv'),
   webTransport: tokenFactory.meta('webTransport'),
-  proofClaimed: tokenFactory.meta('proofClaimed'),
+  admitted: tokenFactory.meta('admitted'),
   relayedFrom: tokenFactory.meta('relayedFrom'),
   stdio: tokenFactory.meta('stdio'),
   requestMode: tokenFactory.meta('requestMode'),

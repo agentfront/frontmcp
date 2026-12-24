@@ -178,7 +178,7 @@ describe('createEdgeSessionDurableObject', () => {
     expect(runHttpRequestFlowWeb).toHaveBeenCalledWith(scope, req1, {
       env,
       persistent: { __pair: true },
-      isProofClaimed: false,
+      isAdmitted: false,
     });
 
     // Second request reuses the memoized scope + pair (built once).

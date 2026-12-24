@@ -879,7 +879,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
         algorithms: dpop.algorithms,
         maxAgeSeconds: dpop.proofMaxAgeSeconds,
         claimOnce: async (key, ttlMs) =>
-          (await dpopClaimOnce(this.scope)(key, ttlMs)) || request[ServerRequestTokens.proofClaimed] === true,
+          (await dpopClaimOnce(this.scope)(key, ttlMs)) || request[ServerRequestTokens.admitted] === true,
       });
     } catch (err) {
       if (!(err instanceof DpopProofError)) throw err;

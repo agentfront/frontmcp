@@ -633,17 +633,17 @@ async function enforceBodyLimit(
  * and the Durable Object session host (which passes its `persistent` transport
  * so the GET notification stream + server push work). Returns `undefined` when
  * the flow produced no response (`next`/`handled`) — the caller decides the
- * fallback (typically 404). `isProofClaimed` says that the host which handed the
- * request on has claimed its DPoP proof.
+ * fallback (typically 404). `isAdmitted` says that the host which handed the
+ * request on ran this flow for it: it is counted, and its DPoP proof claimed.
  */
 export async function runHttpRequestFlowWeb(
   scope: Scope,
   request: Request,
-  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair; isProofClaimed?: boolean } = {},
+  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair; isAdmitted?: boolean } = {},
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
   const serverRequest = await toServerRequest(request, url, opts.ctx, opts.persistent, opts.env);
-  if (opts.isProofClaimed) serverRequest[ServerRequestTokens.proofClaimed] = true;
+  if (opts.isAdmitted) serverRequest[ServerRequestTokens.admitted] = true;
   let output: HttpOutput | undefined;
   try {
     // One request at a time in a browser build without AsyncContext (a no-op on Node and Workers).

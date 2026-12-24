@@ -219,7 +219,9 @@ network. A request whose peer the platform reports as a loopback address, or tha
 (also with `NODE_ENV = "production"` in `[vars]`), is a local server's, and is served
 under `localhost`, `127.0.0.1` and `[::1]` only, with the `Origin` check a loopback bind derives, as the Express
 host does (since 1.14; up to 1.13 it checked nothing there). A local reverse proxy in front of it sets
-`allowedHosts` to the names it serves, or `enabled: false`. A configured `allowedHosts` is checked against the
+`allowedHosts` to the names it serves, or `enabled: false`. With `routes` in wrangler's configuration, `wrangler dev`
+gives every request the host of the first route, which is answered `403`: run
+`npx wrangler dev --infer-origin-from-routes false`, which keeps `localhost`. A configured `allowedHosts` is checked against the
 host of the request URL, which the server serves under, and against the `Host` header when it names another
 (up to 1.13 the `Host` header only).
 

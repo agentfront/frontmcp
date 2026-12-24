@@ -18,7 +18,7 @@ export function isHostedSessionId(sessionId: string): boolean {
 /**
  * The transport of a request whose `mcp-session-id` is not a hosted session's, for the `http:request` flow, which
  * reaches it once it admitted the caller. An `initialize` goes to `open` with a new session id, and the host there runs
- * the flow with `isProofClaimed`; any other request is answered as one for an unknown session, or with none.
+ * the flow with `isAdmitted`; any other request is answered as one for an unknown session, or with none.
  */
 export function openHostedSession(
   open: (request: Request, sessionId: string) => Promise<Response>,
