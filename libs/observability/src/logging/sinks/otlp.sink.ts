@@ -117,8 +117,10 @@ export class OtlpSink implements LogSink {
         if (!response.ok) {
           // A browser gives a redirect the status 0
           const isRedirect = response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400);
+          // Read or cancelled, so the connection can be used again
+          if (isRedirect) await response.body?.cancel().catch(() => undefined);
           const reason = isRedirect
-            ? `${this.endpoint} redirects: set \`endpoint\` to the URL that takes the logs`
+            ? `${this.shownEndpoint} redirects: set \`endpoint\` to the URL that takes the logs`
             : (await response.text().catch(() => '')).slice(0, 200);
 
           console.error(`[OtlpSink] Export failed: HTTP ${response.status} — ${reason}`);
@@ -135,6 +137,12 @@ export class OtlpSink implements LogSink {
     } catch {
       // Log export failures must not break the application
     }
+  }
+
+  /** The endpoint without its query, fragment and user info. */
+  private get shownEndpoint(): string {
+    const { origin, pathname } = new URL(this.endpoint);
+    return `${origin}${pathname}`;
   }
 
   private requeue(entries: StructuredLogEntry[]): void {

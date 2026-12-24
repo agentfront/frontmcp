@@ -293,7 +293,7 @@ describe("the provider's identity is checked (#271)", () => {
 });
 
 describe('a sign-in refused for a subject in a reserved namespace', () => {
-  it('deletes the provider tokens, the pending authorization and the sign-in session', async () => {
+  it.each(['wag:acme:a1', 'client:123'])('deletes what the sign-in of %s stored', async (sub) => {
     const key = await idpKey('idp-1');
     const { server, scope } = await remoteServer({ keys: [key.jwk] });
     const localAuth = scope.auth as unknown as LocalPrimaryAuth;
@@ -301,7 +301,7 @@ describe('a sign-in refused for a subject in a reserved namespace', () => {
     const sessionId = providerState.split(':')[1] ?? '';
     const session = await localAuth.federatedSessionStore.get(sessionId);
     if (!session) throw new Error('no sign-in session');
-    idTokenForNextExchange = await key.sign({ iss: IDP, aud: UPSTREAM_CLIENT_ID, sub: 'wag:acme:a1' });
+    idTokenForNextExchange = await key.sign({ iss: IDP, aud: UPSTREAM_CLIENT_ID, sub });
 
     const callback = await runProviderCallback(scope, 'idp', { code: 'idp-code', state: providerState }, HOST);
 

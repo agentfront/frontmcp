@@ -267,13 +267,13 @@ export const cimdSecurityConfigSchema = z.object({
 
   /**
    * Explicit list of allowed domains.
-   * If set, only these domains can host CIMD documents.
+   * If set, only these domains and those under them can host CIMD documents; an empty list permits none.
    */
   allowedDomains: z.array(z.string()).optional(),
 
   /**
    * Explicit list of blocked domains.
-   * These domains cannot host CIMD documents.
+   * These domains and those under them cannot host CIMD documents.
    */
   blockedDomains: z.array(z.string()).optional(),
 

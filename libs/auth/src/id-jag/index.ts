@@ -14,6 +14,7 @@ export {
   type IdJagRefusal,
   type IdJagVerification,
 } from './id-jag';
+export { idJagClaimsSayWhoseUser, unlistedIdJagTenantOf } from './id-jag.people';
 export {
   redeemIdJag,
   requestIdJag,

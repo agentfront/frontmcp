@@ -73,6 +73,7 @@ const USERINFO = {
   roles: ['owner'],
   scope: 'everything',
 };
+let userinfo: Record<string, unknown> = USERINFO;
 
 const realFetch = globalThis.fetch;
 
@@ -84,7 +85,7 @@ beforeAll(() => {
     if (url.href === `${IDP}/token`) {
       return Response.json({ access_token: 'idp-access-token', token_type: 'Bearer', expires_in: 3600 });
     }
-    if (url.href === `${IDP}/userinfo`) return Response.json(USERINFO);
+    if (url.href === `${IDP}/userinfo`) return Response.json(userinfo);
     // The provider's metadata, which remote mode reads its endpoints from by default (BC2-024)
     if (url.href === `${IDP}/.well-known/oauth-authorization-server`) {
       return Response.json({
@@ -107,6 +108,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  userinfo = USERINFO;
   warnings.length = 0;
   debugLines.length = 0;
 });
@@ -188,5 +190,15 @@ describe("remote mode and the provider's claims", () => {
     }
     expect(debugLines.filter((message) => message.includes(NOTE))).toHaveLength(1);
     expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(0);
+  });
+
+  it('says so in the token when the provider did not verify the email, and nothing when it did or does not say', async () => {
+    userinfo = { ...USERINFO, email_verified: false };
+    expect(await signIn()).toMatchObject({ email: 'nour@example.com', email_verified: false });
+
+    for (const says of [{ email_verified: true }, {}]) {
+      userinfo = { ...USERINFO, ...says };
+      expect(await signIn()).not.toHaveProperty('email_verified');
+    }
   });
 });

@@ -41,8 +41,10 @@ export {
   type ResourceScopeOptions,
 } from './scope-grant.utils';
 export { isLoopbackRedirectUri } from './redirect-uri.utils';
+export { providerAddressProblem } from './provider-address';
 export { scopesFromClaims } from './token-scopes.utils';
 export { issuerSubjectKey, issuerTenantSubjectKey } from './issuer-subject-key';
+export { subjectIssuerOf } from './subject-issuer';
 export { credentialUserOwner } from './credential-user-owner';
 export {
   issuerSubjectIdentifier,
@@ -59,8 +61,14 @@ export type { ClientAssertionAddress, ClientAssertionEndpoint } from './client-a
 export { ambiguousAudienceHosts, requestChosenAudienceHosts } from './transparent-audience.utils';
 export type { TransparentAudienceConfig } from './transparent-audience.utils';
 export { secretFromEnv } from './secret-env';
-export { grantTimeClaims, grantTimesOfToken, isReservedJwtClaim, signInClaimsOf } from './sign-in-claims';
-export { subjectFromProvider, type SubjectFromOptions } from './sign-in-subject';
+export {
+  grantTimeClaims,
+  grantTimesOfToken,
+  isReservedJwtClaim,
+  isUnverifiedEmail,
+  signInClaimsOf,
+} from './sign-in-claims';
+export { subjectFromProvider, subjectOfValue, type SubjectFromOptions } from './sign-in-subject';
 export {
   unforwardedTenantClaim,
   unverifiedLocalSignIn,

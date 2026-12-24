@@ -236,29 +236,29 @@ what is left for you.
 
 Find the entries of an area:
 
-| Area                                                           |                                                                                                                                                                                                                                                            |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                              |
-| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256                                                                                                                                                                   |
-| Configuration and ports                                        | BC2-022, BC2-161                                                                                                                                                                                                                                           |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                                                                         |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                                                                 |
-| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217                                                                                                                                                                            |
-| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-258 |
-| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243                                                                                                                                                 |
-| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                                       |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-255                                                                                                                                        |
-| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                       |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-257                                                                                                                                                                                              |
-| Skills                                                         | BC2-008, BC2-314, BC2-315                                                                                                                                                                                                                                  |
-| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                     |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                         |
-| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                            |
-| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                           |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                        |
-| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                           |
-| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259                                                                                                                                                                                                                         |
-| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                    |
+| Area                                                           |                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                                                                                             |
+| The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256                                                                                                                                                                                                                                  |
+| Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                 |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019                                                                                                                                                                                                                                                                                        |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120                                                                                                                                                                                                                |
+| Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263                                                                                                                                                                                                                                  |
+| Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266 |
+| Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260                                                                                                                                                                                                       |
+| Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243                                                                                                                                                                                                                                                                      |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-255                                                                                                                                                                                                       |
+| In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200                                                                                                                                                                                                                                                                      |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-257                                                                                                                                                                                                                                                             |
+| Skills                                                         | BC2-008, BC2-263, BC2-266, BC2-314, BC2-315                                                                                                                                                                                                                                                                               |
+| UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-316                                                                                                                                                                                                                                                    |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-226, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243                                                                                                                                        |
+| Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                           |
+| Jobs and workflows                                             | BC2-035, BC2-050                                                                                                                                                                                                                                                                                                          |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313                                                                                                                                                                                                       |
+| Servers in the browser                                         | BC2-076, BC2-185                                                                                                                                                                                                                                                                                                          |
+| Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259                                                                                                                                                                                                                                                                                        |
+| Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                                                                                   |
 
 ### Changes
 
@@ -3058,6 +3058,134 @@ rg -n -A6 "events:" -g '!node_modules' | rg "redis|sqlite"
 **Change:** nothing in code. Clients of those apps subscribe again after the upgrade.
 
 **Verify:** a client that subscribes after the upgrade receives the events of its app, and the store's keys hold `:app:`.
+
+#### BC2-260: A sign-in that links a provider keeps what `authenticate()` returned
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-260-a-sign-in-that-links-a-provider-keeps-what-authenticate-returned)
+
+**Applies when:** the server is in local mode with `authenticate()` and `providers`, or in remote mode with tools that use
+`this.credentials`:
+
+```bash
+rg -n "authenticate:|authenticate\(|this\.credentials" -g '!node_modules'
+```
+
+**Change:** nothing in code. Check that the `claims` your `authenticate()` returns are ones you want in the token, and let a
+tool ask again for a credential that a user stored in an earlier session or with another client.
+
+**Verify:** after a sign-in that links a provider, the token has the claims of `authenticate()`.
+
+#### BC2-261: The token says when a provider did not verify the user's email
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-261-the-token-says-when-a-provider-did-not-verify-the-users-email)
+
+**Applies when:** users sign in with a provider and your code reads `email`:
+
+```bash
+rg -n "user\.email|claims\.email|email_verified" -g '!node_modules'
+```
+
+**Change:** treat an `email` beside `email_verified: false` as a name the user typed, not as an address they own.
+
+**Verify:** the token of a user whose provider has not verified the email carries `email_verified: false`, and
+`/oauth/userinfo` answers it.
+
+#### BC2-262: An empty list of clients or domains admits none
+
+**Package:** `@frontmcp/auth, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-262-an-empty-list-of-clients-or-domains-admits-none)
+
+**Applies when:** the config sets one of these lists, and it can be empty:
+
+```bash
+rg -n "allowedClientIds|allowedRedirectUris|allowedDomains" -g '!node_modules'
+```
+
+**Change:** leave the option out where you mean no list:
+
+```ts
+dcr: { ...(uris.length && { allowedRedirectUris: uris }) },
+```
+
+**Verify:** a client registers and signs in with the config of each environment.
+
+#### BC2-263: In production the addresses of providers are https
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-263-in-production-the-addresses-of-providers-are-https)
+
+**Applies when:** a server that runs in production (every `NODE_ENV` but `development` and `test`, see BC2-216) has a
+provider on http:
+
+```bash
+rg -n "http://" -g '!node_modules' | rg -i "provider|issuer|endpoint|tokenUrl|jwksUrl|authorizeUrl|remote"
+```
+
+**Change:** use the https address of each provider. With a provider on a loopback address, set its keys in
+`providerConfig.jwks`: in production the server reads none from there.
+
+**Verify:** the server starts with `NODE_ENV=production`, and a user signs in.
+
+#### BC2-264: A provider's RSA key needs at least 1024 bits
+
+**Package:** `@frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-264-a-providers-rsa-key-needs-at-least-1024-bits)
+
+**Applies when:** the log of 1.x has the warning about an RSA key smaller than 2048 bits. This prints the length of each RSA key
+of a provider:
+
+```bash
+curl -s https://idp.example.com/.well-known/jwks.json | node -e 'JSON.parse(require("fs").readFileSync(0)).keys.filter((k) => k.kty === "RSA").forEach((k) => console.log(k.kid, Buffer.from(k.n, "base64url").length * 8))'
+```
+
+**Change:** have the provider publish and sign with a key of 2048 bits or more.
+
+**Verify:** the log has no line about a short RSA key.
+
+#### BC2-265: Subjects that start with `client:` are kept for clients
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-265-subjects-that-start-with-client-are-kept-for-clients)
+
+**Applies when:** the subjects of your users start with `client:`:
+
+```bash
+rg -n "client:\$\{|'client:" -g '!node_modules'
+```
+
+**Change:** return another `sub`, and move what your tools keep under the old one. In remote mode, have the provider issue
+another subject:
+
+```ts
+authenticate: async ({ fields }) => ({ ok: true, sub: `account:${fields.account}` }),
+```
+
+**Verify:** each of your users signs in.
+
+#### BC2-266: A token bound to anything but a DPoP key is refused
+
+**Package:** `@frontmcp/sdk, @frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-266-a-token-bound-to-anything-but-a-dpop-key-is-refused)
+
+**Applies when:** the provider issues tokens bound to a client certificate (mutual TLS). This prints the `cnf` of a token:
+
+```bash
+node -p 'JSON.parse(Buffer.from(process.argv[1].split(".")[1], "base64url")).cnf' "$TOKEN"
+```
+
+**Change:** turn the certificate binding off for this server's tokens at the provider, or use DPoP with `auth: { ..., dpop: {} }`.
+
+**Verify:** a call with a token of the provider answers 200.
+
+#### BC2-267: The filesystem store names its files with capitals percent-encoded
+
+**Package:** `@frontmcp/utils` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-267-the-filesystem-store-names-its-files-with-capitals-percent-encoded)
+
+**Applies when:** a server or a script uses the filesystem store, or reads its directory:
+
+```bash
+rg -n "FileSystemStorageAdapter|type: 'filesystem'" -g '!node_modules'
+```
+
+**Change:** nothing in code. Stop the 1.x servers that use the directory before the first 2.0 server starts there, and let
+that start write to the directory.
+
+**Verify:** after the start, a key with a capital letter is still read, and its file name has `%` and two hexadecimal digits for it.
 
 #### BC2-310: The structured log writes an object as JSON does
 

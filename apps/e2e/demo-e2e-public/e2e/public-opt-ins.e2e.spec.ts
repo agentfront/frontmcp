@@ -9,7 +9,7 @@
  *   and a tool `publicAccess` keeps from anonymous callers stays refused. When `publicAccess` admits no tool and no
  *   prompt, or with `'reject'`, it gets 401 with `WWW-Authenticate`. A JWT of the server's own (signed with its
  *   `JWT_SECRET`, naming it as the issuer) that is issued for another resource is invalid, not foreign: 401 with
- *   `WWW-Authenticate` under every setting (ATK-AUDIENCE-20), while one issued for this server is served as its user.
+ *   `WWW-Authenticate` under every setting, while one issued for this server is served as its user.
  */
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 

@@ -189,6 +189,20 @@ export class SessionCredentialVault {
     return vaultId;
   }
 
+  /**
+   * Start a new session of a subject: its vault holds `credentials` alone. Without any, a vault it has is emptied. When
+   * one can't be stored, the subject keeps the vault it has.
+   */
+  async startSession(
+    sub: UserStoreOwner,
+    credentials: ReadonlyArray<{ key: string } & StoredCredential> = [],
+  ): Promise<void> {
+    if (credentials.length === 0 && !(await this.getVaultId(sub))) return;
+    const vaultId = randomUUID();
+    for (const { key, secret, metadata } of credentials) await this.store(sub, vaultId, key, { secret, metadata });
+    await this.storage.set(this.indexKey(sub), vaultId, this.credentialSetOpts);
+  }
+
   /** The subject's vaultId, or a new vault when it has none; unlike {@link rotateVault}, it never replaces one. */
   async ensureVault(sub: UserStoreOwner): Promise<string> {
     const currentVaultId = await this.getVaultId(sub);

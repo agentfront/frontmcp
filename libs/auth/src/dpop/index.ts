@@ -7,9 +7,11 @@ export {
   DpopKey,
   DpopProofError,
   dpopTargetUri,
+  tokenBindingOf,
   verifyDpopProof,
   type DpopChallengeOptions,
   type DpopProofCheck,
   type DpopRefusal,
   type VerifiedDpopProof,
 } from './dpop';
+export { checkTokenBinding, type TokenBindingCheck, type TokenBindingRefusal } from './token-binding';

@@ -35,8 +35,10 @@ export async function getSkillHttpCache(scope: ScopeEntry): Promise<SkillHttpCac
   if (!cache) {
     cache = createCacheForScope(scope.metadata.id, cacheConfig, scope.logger);
     caches.set(scope, cache);
-    scope.onDispose(() => {
+    scope.onDispose(async () => {
+      const kept = await caches.get(scope);
       caches.delete(scope);
+      await kept?.dispose();
     });
   }
   return cache;

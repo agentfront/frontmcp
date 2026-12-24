@@ -30,6 +30,7 @@ import {
   isOwnResource,
   isSameSubject,
   isSessionComplete,
+  isUnverifiedEmail,
   rememberedConsentUser,
   startNextProvider,
   subjectFromProvider,
@@ -684,6 +685,7 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       // overwritten by a later provider. No PII is logged.
       if (userInfo) {
         const profileFromSubject = subjectFromProvider(this.getLocalAuth().options);
+        const namedEmail = session.userInfo.email;
         const namesSubject = !session.userInfo.sub && !!userInfo.sub;
         if (namesSubject) {
           session.userInfo.sub = userInfo.sub;
@@ -706,6 +708,9 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
           if (!session.userInfo.name && userInfo.name) {
             session.userInfo.name = userInfo.name;
           }
+        }
+        if (session.userInfo.email !== namedEmail && isUnverifiedEmail(userInfo.claims)) {
+          session.userInfo.emailVerified = false;
         }
       }
     } else {
@@ -833,10 +838,17 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     return Object.keys(forwarded).length > 0 ? forwarded : undefined;
   }
 
-  /** The claims the token adds: the forwarded provider claims, and `email_verified: false` for a typed email. */
+  /**
+   * The claims the token adds: the forwarded provider claims, those `authenticate()` returned, and `email_verified:
+   * false` for an email nobody checked.
+   */
   private tokenClaimsOf(session: FederatedAuthSession): Record<string, unknown> | undefined {
-    const forwarded = this.forwardedProviderClaims(session);
-    return session.userInfo.emailVerified === false ? { ...forwarded, email_verified: false } : forwarded;
+    const claims = {
+      ...this.forwardedProviderClaims(session),
+      ...session.customClaims,
+      ...(session.userInfo.emailVerified === false && { email_verified: false }),
+    };
+    return Object.keys(claims).length > 0 ? claims : undefined;
   }
 
   private async completeFederatedAuth(
@@ -1066,8 +1078,6 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       this.respondSessionEnded();
       return;
     }
-    if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
-    if (consent !== undefined && rememberConsent) await this.rememberClientApproval(session, consentUser);
 
     // Create authorization code with consent/federated data
     // Include pendingAuthId for token migration in token exchange flow
@@ -1102,6 +1112,16 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
       await this.discardSignIn(session);
       throw err;
     });
+    // Only now, so a sign-in that gets no code leaves the user the credentials of the one before
+    if (!(await this.startVaultSession(session, signedInOwner))) {
+      await this.discardSignIn(session);
+      this.respond(
+        this.htmlPage(this.renderErrorPage('server_error', 'Could not start a new session. Please try again.'), 500),
+      );
+      return;
+    }
+    if (consentToRemember) await this.rememberConsentSelection(consentToRemember);
+    if (consent !== undefined && rememberConsent) await this.rememberClientApproval(session, consentUser);
 
     this.logger.info(
       `Federated auth complete: ${selectedProviderIds.length} providers authenticated, redirecting to client`,
@@ -1316,6 +1336,21 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
     }
     await this.discardSignIn(session);
     return true;
+  }
+
+  /**
+   * Start the user's session vault with the credentials `authenticate()` returned. An "authorize this app" link goes on
+   * with the session, so one that returned none leaves the vault as it is. False when the vault cannot be changed.
+   */
+  private async startVaultSession(session: FederatedAuthSession, owner: UserStoreOwner): Promise<boolean> {
+    if (session.incrementalSubject && !session.credentials?.length) return true;
+    try {
+      await this.getLocalAuth().credentialVault?.startSession(owner, session.credentials);
+      return true;
+    } catch (err) {
+      this.logger.error(`Failed to start the session vault: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
   }
 
   /** Drop the pending authorization and provider tokens of a claimed sign-in that issues no code. */

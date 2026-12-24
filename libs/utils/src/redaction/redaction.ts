@@ -27,7 +27,12 @@ export function redactFields(
 ): Record<string, unknown> {
   if (typeof fields !== 'function' && fields.length === 0) return obj;
   const hides = sensitiveKeyTest(fields);
-  return redactParts(obj, { hides, maxDepth, copies: true, formOf: loggedFormOf }) as Record<string, unknown>;
+  // An object whose `toJSON()` gives no object is redacted by its members, so the result is a record
+  const formOf = (value: object) => {
+    const form = loggedFormOf(value);
+    return value === obj && (typeof form !== 'object' || form === null) ? value : form;
+  };
+  return redactParts(obj, { hides, maxDepth, copies: true, formOf }) as Record<string, unknown>;
 }
 
 /** The JSON form of an object, with the name and message of an Error, which JSON leaves out. */

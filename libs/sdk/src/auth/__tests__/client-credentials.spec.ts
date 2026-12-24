@@ -514,17 +514,17 @@ describe('the client: subject namespace', () => {
     authenticate: async () => ({ ok: true, sub, claims }),
   });
 
-  it('refuses a person sign-in whose subject starts with client: while the grant is on', async () => {
-    const server = await serverWith({ extra: personNamed(`client:${AGENT_ID}`) });
+  it('is kept for clients, with the grant on or off (BC2-265)', async () => {
+    const on = await serverWith({ extra: personNamed(`client:${AGENT_ID}`) });
+    const off = await serverWith({ clientCredentials: false, extra: personNamed(`client:${AGENT_ID}`) });
 
-    expect((await signIn(server)).status).toBe(400);
+    expect([(await signIn(on)).status, (await signIn(off)).status]).toEqual([400, 400]);
   });
 
-  it('signs in a person whose subject starts with client: on a server without the grant, and any other subject', async () => {
-    const off = await serverWith({ clientCredentials: false, extra: personNamed(`client:${AGENT_ID}`) });
-    const on = await serverWith({ extra: personNamed(AGENT_ID) });
+  it('leaves every other subject to people', async () => {
+    const server = await serverWith({ extra: personNamed(AGENT_ID) });
 
-    expect([(await signIn(off)).status, (await signIn(on)).status]).toEqual([302, 302]);
+    expect((await signIn(server)).status).toBe(302);
   });
 
   it('keeps a person a person by default when the verifier returns gty and client_id (BC2-007)', async () => {

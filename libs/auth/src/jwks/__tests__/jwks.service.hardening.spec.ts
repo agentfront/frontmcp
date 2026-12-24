@@ -10,6 +10,7 @@ import { createSign, generateKeyPairSync, type KeyObject } from 'node:crypto';
 
 import { base64url, exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
+import { noopAuthLogger } from '../../common/auth-logger.interface';
 import { JwksService } from '../jwks.service';
 
 const ISSUER = 'https://idp.hardening.example';
@@ -91,6 +92,24 @@ describe('JwksService — weak-RSA (<2048-bit) fallback hardening', () => {
       { id: 'p', issuerUrl: ISSUER, jwks: { keys: [weakJwk] } },
     ]);
     expect(res.ok).toBe(true);
+  });
+
+  it('uses an RSA key of 1024 bits or more, and names the length of a shorter one in the log', async () => {
+    const use = async (bits: number) => {
+      const pair = generateKeyPairSync('rsa', { modulusLength: bits });
+      const jwk = { ...pair.publicKey.export({ format: 'jwk' }), kid: 'short', alg: 'RS256', use: 'sig' } as JWK;
+      const warn = jest.fn();
+      const service = new JwksService({ logger: { ...noopAuthLogger, warn } });
+      const token = signRs256({ kid: 'short' }, { sub: 'u', iss: ISSUER, exp: now + 3600 }, pair.privateKey);
+      const { ok } = await service.verifyTransparentToken(token, [
+        { id: 'desk-idp', issuerUrl: ISSUER, jwks: { keys: [jwk] } },
+      ]);
+      const named = warn.mock.calls.some(([line]) => String(line).includes(`provider desk-idp has ${bits} bits`));
+      return { ok, named };
+    };
+
+    expect(await use(1024)).toEqual({ ok: true, named: false });
+    expect((await use(1016)).named).toBe(true);
   });
 
   it('rejects a weak-key token whose nbf is in the future (not-yet-valid)', async () => {
