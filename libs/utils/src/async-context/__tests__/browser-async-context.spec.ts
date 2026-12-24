@@ -156,6 +156,48 @@ describe('Browser AsyncLocalStorage without AsyncContext: requests take turns', 
     expect(order).toEqual(['first returned', 'leftover sees first', 'second sees undefined']);
   });
 
+  it('holds one turn for a request until what it left running has ended', async () => {
+    const { AsyncLocalStorage: Storage, heldTurn, runRequestExclusive } = load();
+    const storage = new Storage<string>();
+    const turns: Array<object | undefined> = [heldTurn()];
+
+    await runRequestExclusive(() => {
+      turns.push(heldTurn());
+      void storage.run('left', async () => {
+        await tick(2);
+        turns.push(heldTurn());
+      });
+    });
+    turns.push(heldTurn());
+    await runRequestExclusive(() => void turns.push(heldTurn()));
+
+    const [before, during, left, between, next] = turns;
+    expect([before, between]).toEqual([undefined, undefined]);
+    expect(during).toBeDefined();
+    expect(left).toBe(during);
+    expect(next).toBeDefined();
+    expect(next).not.toBe(during);
+  });
+
+  it('says after 10 seconds what a request that has no turn yet may be waiting for', async () => {
+    const { runRequestExclusive } = load();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    jest.useFakeTimers();
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+
+    const running = runRequestExclusive(() => ended);
+    const waiting = runRequestExclusive(() => undefined);
+    jest.advanceTimersByTime(10_000);
+    const warnings = warn.mock.calls.map(([message]) => String(message));
+    jest.useRealTimers();
+    warn.mockRestore();
+    end();
+    await Promise.all([running, waiting]);
+
+    expect(warnings).toEqual([expect.stringMatching(/more than 10s.*server\.events.*this\.callTool\(\)/)]);
+  });
+
   it('lets another request run while one awaits outside it, then resumes it on its own store', async () => {
     const { AsyncLocalStorage: Storage, awaitOutsideRequest, runRequestExclusive } = load();
     const storage = new Storage<string>();
