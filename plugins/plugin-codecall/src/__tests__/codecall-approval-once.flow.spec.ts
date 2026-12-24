@@ -148,6 +148,8 @@ class GreetUserTool extends ToolContext {
 
 /** Whether the last watch ended because its call was given up. */
 let watchStopped = false;
+/** How long a watch takes when nobody stops it. */
+let watchMs = 3000;
 
 @Tool({
   name: 'users.watch',
@@ -158,7 +160,7 @@ let watchStopped = false;
 class WatchUsersTool extends ToolContext {
   async execute() {
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 3000);
+      const timer = setTimeout(resolve, watchMs);
       this.signal?.addEventListener('abort', () => {
         clearTimeout(timer);
         watchStopped = true;
@@ -690,6 +692,7 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     salariesAreOpen = true;
     greetingsAreOpen = true;
     watchStopped = false;
+    watchMs = 3000;
   });
   afterEach(() => jest.restoreAllMocks());
 
@@ -883,6 +886,45 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     });
   });
 
+  it('names every tool that ran when a run cannot be kept paused for the answer of a person', async () => {
+    const script =
+      "await callTool('steps.n0', {});\nawait callTool('users.export', {});\n" +
+      "const id = 'u' + '1';\nreturn await callTool('users.close', { id });";
+    const server = await startServer({ review: {} });
+    jest.spyOn(CodeCallRunStore.prototype, 'keep').mockRejectedValue(new Error('storage is down'));
+
+    const { structuredContent } = await server.call('codecall.execute', { script });
+
+    expect(structuredContent).toMatchObject({
+      status: 'denied',
+      reason: expect.stringMatching(
+        /nobody was asked to approve it\. "steps\.n0", "users\.export" already ran; send only the calls/,
+      ),
+    });
+    expect(closed).toEqual([]);
+  });
+
+  it('says that an invoked call may have run, of a tool the policy no longer offers in a later round', async () => {
+    let isOffered = true;
+    const server = await startServer({
+      review: ASKING_REVIEWER,
+      includeTools: ({ name }) => isOffered || name !== 'steps.n0',
+    });
+    const step = { tool: 'codecall.invoke', args: { tool: 'steps.n0', input: {} } };
+    const args = { calls: [step, invokeClose('u1')], together: false };
+    const first = await server.call('ops.several', args);
+    const second = await server.call('ops.several', args, accepting(first));
+    expect(second.inputRequests).toBeDefined();
+    isOffered = false;
+
+    const third = await server.call('ops.several', args, accepting(second));
+
+    const [again] = third.structuredContent?.answers ?? [];
+    expect(JSON.stringify(again)).toContain('it may have run, so do not send it again');
+    const alone = await server.call(step.tool, step.args);
+    expect(JSON.stringify(alone)).toContain('is not available');
+  });
+
   it('asks again for a call a script makes with other arguments, though the question is the same', async () => {
     const server = await startServer({ review: {}, runs: { enabled: false } });
     const script = "const { id } = await callTool('users.next', {});\nreturn await callTool('users.greet', { id });";
@@ -921,6 +963,24 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
       expect.stringContaining('users.close'),
     ]);
     expect(third.structuredContent).toMatchObject({ status: 'ok', result: { closed: 'u1' } });
+  });
+
+  it('runs a script again with the answer when a read beside the approval outlasted the review timeout', async () => {
+    watchMs = 9000;
+    const server = await startServer({ review: { timeoutMs: 3000 } });
+    const script =
+      "return await parallel(['watch', 'u1'], async (id) =>\n" +
+      "  id === 'watch' ? await callTool('users.watch', {}) : await callTool('users.close', { id }),\n" +
+      ');';
+    const first = await server.call('codecall.execute', { script });
+    expect(questionsOf(first)).toEqual([expect.stringContaining('users.close')]);
+    expect(closed).toEqual([]);
+    watchMs = 1;
+
+    const second = await server.call('codecall.execute', { script }, accepting(first));
+
+    expect(second.structuredContent).toMatchObject({ status: 'ok', result: [{ watched: true }, { closed: 'u1' }] });
+    expect(closed).toEqual(['u1']);
   });
 
   it('answers each script that asked, on a server that asks for no approvals', async () => {

@@ -217,8 +217,9 @@ return value's size in bytes, and a journal with
 one entry per tool call: `position` (from 1, in the order the host's tool handler was entered, the same on both
 runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `outcome` (`success`, `failure`, or
 `unfinished` when the run ended first), `phase` for a failure (`access`, `input`, `limit`, `execute`, `result` or
-`review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
-its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
+`review`; `execute` once the call flow entered the tool, whatever its error's code, or when it may have; `access` also
+for a call that a hook refused before its tool; `result` for a result refused after its tool ran; `review` for a call a
+call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`; with it are kept the
 arguments of a call to a tool with `authorities`, which are asked about that call again before a later round gets its result. A run a call's client
@@ -396,8 +397,9 @@ requests of one owner in 24 hours that wait for a person or keep an answer: past
 not run (`KEPT_ANSWERS_LIMIT`), so let the client make it as a call of its own. The next round waits for an approved call, or one with
 effects, that was still running 30 seconds after another one asked. When it takes 30 seconds more, that round runs
 nothing and gives `RUN_STILL_RUNNING`: send the same request again later. Arguments longer than 8192 characters are not
-asked about (`needs_approval` stays for the Approval plugin, else `denied`). An approved script runs again from the
-start, so a call that needs approval after a tool without `readOnlyHint` already ran in the script gets `needs_changes`
+asked about (`needs_approval` stays for the Approval plugin, else `denied`). The `denied` of a call that nobody approved
+names the tools that already ran in the script, unless the result has `paused`: then resume the run, or cancel it.
+An approved script runs again from the start, so a call that needs approval after a tool without `readOnlyHint` already ran in the script gets `needs_changes`
 (`approval-after-effects`): send that call in a script of its own, or run the earlier calls separately.
 `codecall.invoke` is reviewed the same way, as the one-call script it stands for. Tools a client calls directly (listed
 outside `codecall_only`) are not reviewed yet.
@@ -442,7 +444,7 @@ CodeCallPlugin.init({
 - A tool for the MCP Apps page only (`_meta: { ui: { visibility: ['app'] } }`) is withheld in every mode, also with `enabledInCodeCall: true`: CodeCall's tools are the model's (`codecall.searchSkills` leaves it out of a skill's `tools` too). Use `visibility: ['model', 'app']` to offer it to both. In `codecall_only` a page-only tool needs `codecall: { visibleInListTools: true }`, so the page can call it.
 - A script's namespaces hold only the tools its caller is offered: not one the caller's `authorities`, its `enabled` or its `availableWhen` keeps from them. A tool their authorities hide is answered as an unknown one by `callTool()` and `codecall.invoke`, unless `authorities.scopeMapping` names scopes that would grant it. A tool whose rule reads its arguments is called by name: `callTool('reports.publish', { id })`; with `review` on, the `availability` rule denies it.
 - A name reaches the tool `tools/call` reaches by it: the exact name first, then the other spelling of `-` and `_`. Where tools of two apps share a name, search, `getTool` and describe name the one the bare name does not reach by its full name (`support.summary`): call it by that.
-- A call goes to the tool the policy, budgets and review decided about. When another tool would serve it (the tools changed meanwhile, or a hook of any stage switches the call: rewrites `state.input.name` or sets `state.tool`), it is refused with `Tool "…" not found`, which a script reads as the code `NOT_FOUND`. A script calls the other tool by its own name instead.
+- A call goes to the tool the policy, budgets and review decided about. When another tool would serve it (the tools changed meanwhile, or a hook of any stage switches the call: rewrites `state.input.name` or sets `state.tool`), it is refused: a script reads the code `NOT_FOUND`, and `codecall.invoke` answers `Tool "…" is not available`, as for a tool that is not there. A script calls the other tool by its own name instead.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.
 - `codecall.searchSkills` and `codecall.searchKnowledge` run the SDK's `skills:filter` flow, so a skill a plugin withholds there (a flag-disabled skill, for one) is absent from both.
 - `directCalls.allowedTools` and `directCalls.filter` only narrow the base policy; listing a withheld tool does not make it callable. Unlisted tools are refused.
