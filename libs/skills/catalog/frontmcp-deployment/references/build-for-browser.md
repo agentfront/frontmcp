@@ -202,7 +202,8 @@ info or running tool:
 - An event of a request that a channel handles (an app event a tool emits with `channelEventBus.emit()`, the end of a job
   or of an agent) takes a turn of its own, after that request, with the request's caller, session and trace. The call is
   answered without waiting for the channel, whose `onEvent()` cannot fail it. So never await in a tool what the
-  `onEvent()` of an event it raises does: it starts once the tool's request has ended. An app event emitted while no
+  `onEvent()` of an event it raises does: it starts once the tool's request has ended, or while that request waits for an
+  answer of its client (`this.elicit()`), which gives up the turn for that time. An app event emitted while no
   request or background job runs takes a turn too. One that page code emits while a request runs counts as an event of
   that request, so let a tool, a job or an idle page emit it.
 - `onEvent()` has the turn it runs in until it ends, as a request does. It calls tools with `this.callTool()` and

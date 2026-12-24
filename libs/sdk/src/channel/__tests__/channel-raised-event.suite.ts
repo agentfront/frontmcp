@@ -4,6 +4,8 @@
  */
 import 'reflect-metadata';
 
+import { z } from '@frontmcp/lazy-zod';
+
 import { createDeferred, waitFor } from '../../__test-utils__/helpers/async.helpers';
 import {
   Agent,
@@ -82,6 +84,16 @@ class PayTool extends ToolContext {
   }
 }
 
+/** Raises an event and then waits for an answer of its client. */
+@Tool({ name: 'pay_and_ask', inputSchema: {} })
+class PayAndAskTool extends ToolContext {
+  async execute() {
+    this.scope.channelEventBus?.emit('order.paid', {});
+    const { status } = await this.elicit('Send a receipt?', z.object({}));
+    return { caller: callerNow(), status, handled: handled.length };
+  }
+}
+
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
   async execute() {
@@ -101,7 +113,7 @@ class SentNotificationsPlugin extends DynamicPlugin<object> {
 @App({
   id: 'orders',
   name: 'Orders',
-  tools: [PayTool, WhoAmITool],
+  tools: [PayTool, PayAndAskTool, WhoAmITool],
   jobs: [CountJob],
   workflows: [CountAllWorkflow],
   agents: [ReviewerAgent],
@@ -124,6 +136,7 @@ export function describeRaisedEventRequests(runtime: string): void {
         logging: { level: LogLevel.Off },
         jobs: { enabled: true },
         channels: { enabled: true },
+        elicitation: { enabled: true },
       });
     });
 
@@ -184,6 +197,23 @@ export function describeRaisedEventRequests(runtime: string): void {
       // The run is marked running before its job is, outside every request
       expect(requestsOfWrites[0]).toBeUndefined();
       expect((await call).structuredContent).toEqual({ caller: 'bob' });
+    });
+
+    it('is that of the call for an event handled while the call waits for its client', async () => {
+      const client = await server.connect({
+        session: { user: { sub: 'ada' } },
+        onElicitation: async () => {
+          await waitFor(() => sentFor.length > 0, SOON);
+          return { action: 'accept', content: {} };
+        },
+      });
+
+      const result = (await client.callTool('pay_and_ask', {})) as { structuredContent?: unknown };
+      await client.close();
+
+      expect(result.structuredContent).toEqual({ caller: 'ada', status: 'accept', handled: 1 });
+      expect(handled).toEqual([{ before: 'ada', after: 'ada', channel: 'ada' }]);
+      expect(sentFor).toEqual(['ada']);
     });
 
     it('leaves the tool that raises the event its own request', async () => {

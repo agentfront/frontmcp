@@ -76,7 +76,10 @@ interface EncryptedCredentialRecord {
   enc: EncryptedData;
   /** Set for one that the sign-in stored which started the vault. */
   fromSignIn?: true;
-  /** When `add()` was called for it, in ms since the epoch; unset for another one, and one an earlier version stored. */
+  /**
+   * When `add()` was called for it, in ms since the epoch by the clock of that instance; unset for another one, and one
+   * an earlier version stored.
+   */
   addedAt?: number;
 }
 
@@ -244,7 +247,9 @@ export class SessionCredentialVault {
   /**
    * Add credentials to the subject's current vault, made when it has none. A sign-in can start a new vault meanwhile:
    * they are added to that one too, twice at most, but for those that the sign-in brought itself, or that a later call
-   * added there already.
+   * added there already. Which of two such calls is the later one is told by the clocks of their instances: its credential
+   * is lost when its clock is behind the other one by more than the time between the two calls. Otherwise the time does
+   * not count, and the last write stays.
    *
    * @throws CredentialStorageError when sign-ins kept starting new vaults, and the current one lacks the credentials
    */

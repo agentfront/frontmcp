@@ -4114,6 +4114,7 @@ rg -n "channelEventBus|app-event|job-completion|agent-completion" -g '!node_modu
 ```
 
 **Change:** a tool, job or agent returns without waiting for what the channel's `onEvent()` does with an event it raises.
+`onEvent()` can also run earlier, while the call waits for an answer of its client (an elicitation).
 
 **Verify:** in the page, a call that raises an event is answered at once, and the channel's notification follows it.
 
@@ -4128,7 +4129,8 @@ rg -n "keyPrefix|sqlite|jobs\s*:" -g 'src/**/*.ts' -g 'frontmcp.config.*'
 ```
 
 **Change:** give every instance of a deployment, and the process of its detached jobs, the same `info.name`, and ask the server
-that started a run about it.
+that started a run about it. Update all servers on a shared store together, since an earlier version does not read which
+server started a run.
 
 **Verify:** `get_job_status` on the server that started a run answers its state after another server on the store restarted.
 
