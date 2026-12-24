@@ -502,6 +502,17 @@ describe('DirectClientImpl', () => {
       expect(mockMcpClient.readResource).toHaveBeenCalledWith({ uri: 'file://test.txt' });
     });
 
+    it('readSkillTextUri asks for a skill URI by its scheme in lower case and its path as given, and for no other URI', async () => {
+      mockMcpClient.readResource.mockResolvedValueOnce({
+        contents: [{ uri: 'skill://refunds/SKILL.md', text: '# Refunds' }],
+      });
+
+      await expect(client.readSkillTextUri('SKILL://refunds/SKILL.md')).resolves.toBe('# Refunds');
+
+      expect(mockMcpClient.readResource).toHaveBeenLastCalledWith({ uri: 'skill://refunds/SKILL.md' });
+      await expect(client.readSkillTextUri('skills://refunds/SKILL.md')).rejects.toThrow('expected a skill:// URI');
+    });
+
     it('listResourceTemplates should call MCP client', async () => {
       await client.listResourceTemplates();
       expect(mockMcpClient.listResourceTemplates).toHaveBeenCalled();

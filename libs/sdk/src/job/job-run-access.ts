@@ -33,6 +33,17 @@ export function jobExecutionManagerOf(scope: ScopeEntry): JobExecutionManager | 
   return (scope as unknown as { _jobExecutionManager?: JobExecutionManager })._jobExecutionManager;
 }
 
+/** What a run a scope starts records of where it started, so servers that share a job store tell their runs apart. */
+export function runOriginOf(scope: ScopeEntry | undefined): Pick<JobRunRecord, 'serverName' | 'scopeId'> {
+  return { scopeId: scope?.id, serverName: scope?.metadata?.info?.name };
+}
+
+/** Whether a run started in this scope of this server, as far as its record names them. */
+export function isStartedIn(scope: ScopeEntry, record: Pick<JobRunRecord, 'serverName' | 'scopeId'>): boolean {
+  const { scopeId, serverName } = runOriginOf(scope);
+  return (record.scopeId ?? scopeId) === scopeId && (record.serverName ?? serverName) === serverName;
+}
+
 /**
  * The owner of a run the caller starts: their subject, their token's issuer and their tenant (`auth.tenant`), each
  * when there is one; none for an anonymous caller.
@@ -123,8 +134,8 @@ function holdsRunToken(record: JobRunRecord, runToken: string | undefined): bool
  * match on the owning issuer, subject and tenant, or on the session for a run without one (anonymous and public
  * servers), or the run token it got at start (`runToken`). Anyone else may only when the job or workflow declares `permissions` for that action and the
  * caller passes them, so a job with no such rule keeps its runs private (GHSA-58v2-gpcc-jmqv). Without the run token,
- * the caller's token must be granted the app of the job, or of each job of the workflow. A run another scope started is
- * not reachable here, even when the scopes share a store.
+ * the caller's token must be granted the app of the job, or of each job of the workflow. A run another scope or another
+ * server started is not reachable here, even when they share a store.
  */
 export async function mayAccessRun(
   scope: ScopeEntry,
@@ -133,7 +144,7 @@ export async function mayAccessRun(
   authInfo: Partial<Record<string, unknown>>,
   runToken?: string,
 ): Promise<boolean> {
-  if (record.scopeId !== undefined && record.scopeId !== scope.id) return false;
+  if (!isStartedIn(scope, record)) return false;
   if (holdsRunToken(record, runToken)) return true;
   const entry = entryOfRun(scope, record);
   if (entry && ungrantedJobOf(scope, entry, scope.jobs, authInfo) !== undefined) return false;

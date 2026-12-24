@@ -55,7 +55,7 @@ export function wireJobCompletionSource(
 
     logger.verbose(`Job completion event for channel "${channel.name}": job=${event.jobName}, status=${event.status}`);
 
-    channel.handleEvent(event, event.sessionId).catch((err) => {
+    channel.handleRaisedEvent(event, event.sessionId).catch((err) => {
       logger.error(`Failed to handle job completion event in channel "${channel.name}"`, { error: err });
     });
   });

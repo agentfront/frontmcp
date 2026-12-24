@@ -164,7 +164,7 @@ interface TaskRow {
 interface Prepared {
   insert: SqliteStatement;
   insertWithinLimit: SqliteStatement;
-  unfinishedWithWorker: SqliteStatement;
+  runningWithWorker: SqliteStatement;
   get: SqliteStatement;
   update: SqliteStatement;
   del: SqliteStatement;
@@ -249,8 +249,8 @@ export class SqliteTaskStore implements TaskStoreInterface {
           'SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM mcp_tasks WHERE session_id = ? ' +
           "AND status IN ('working', 'input_required') AND expires_at > ?) < ?",
       ),
-      unfinishedWithWorker: this.db.prepare(
-        "SELECT * FROM mcp_tasks WHERE session_id = ? AND status IN ('working', 'input_required') " +
+      runningWithWorker: this.db.prepare(
+        "SELECT * FROM mcp_tasks WHERE session_id = ? AND status = 'working' " +
           'AND expires_at > ? AND executor_pid IS NOT NULL',
       ),
       get: this.db.prepare('SELECT * FROM mcp_tasks WHERE task_id = ? AND session_id = ?'),
@@ -301,7 +301,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
       return null;
     }
     const record = this.rowToRecord(row);
-    // Orphan detection: an unfinished task whose CLI worker died is marked failed.
+    // Orphan detection: a running task whose CLI worker died is marked failed.
     if (this.isOrphaned(record)) {
       const failed = await this.failOrphan(record);
       if (failed) return failed;
@@ -469,7 +469,7 @@ export class SqliteTaskStore implements TaskStoreInterface {
 
   /** Mark the owner's tasks whose CLI worker died as failed. Returns whether any were. */
   private async failOrphanedTasks(sessionId: string): Promise<boolean> {
-    const rows = this.prepared().unfinishedWithWorker.all(sessionId, Date.now()) as TaskRow[];
+    const rows = this.prepared().runningWithWorker.all(sessionId, Date.now()) as TaskRow[];
     let failedAny = false;
     for (const row of rows) {
       const record = this.rowToRecord(row);
@@ -478,10 +478,13 @@ export class SqliteTaskStore implements TaskStoreInterface {
     return failedAny;
   }
 
-  /** A worker on another host is never probed: its PID means nothing here. A record naming no host is probed. */
+  /**
+   * Whether the task runs and its worker died. One that waits for the client's input has no worker any more. A worker on
+   * another host is never probed: its PID means nothing here. A record naming no host is probed.
+   */
   private isOrphaned(record: TaskRecord): boolean {
     return (
-      (record.status === 'working' || record.status === 'input_required') &&
+      record.status === 'working' &&
       record.executor?.host === 'cli' &&
       typeof record.executor.pid === 'number' &&
       (record.executor.hostname === undefined || record.executor.hostname === getHostname()) &&
