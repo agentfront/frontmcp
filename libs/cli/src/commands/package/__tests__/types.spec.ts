@@ -40,8 +40,7 @@ describe('install types', () => {
       'demo-app@latest',
       '@acme/demo-app@next',
       'demo@npm:@acme/demo-app@1.0.0',
-      'demo-app-1.0.0.tgz',
-      'vendor/demo-app.tar.gz',
+      'demo-app@https://registry.example.com/demo-app-1.0.0.tgz',
       'https://registry.example.com/demo-app/-/demo-app-1.0.0.tgz',
       'https://example.com/demo-app.tar?token=1',
       'https://packages.example.test/download/42',
@@ -49,14 +48,27 @@ describe('install types', () => {
       'https://github.com/acme/demo-app/releases/download/v1/package',
       'https://gitlab.com/acme/demo-app/-/package_files/7/download',
       'https://bitbucket.org/acme/demo-app/get/v1',
-      'file:../demo-app-1.0.0.tgz',
     ])('keeps %s, a registry package or a tarball, with npm', (source) => {
       expect(parseInstallSource(source)).toEqual({ type: 'npm', ref: source });
     });
 
     it.each([
+      ['demo-app-1.0.0.tgz', './demo-app-1.0.0.tgz'],
+      ['vendor/archives/demo-app.tar.gz', './vendor/archives/demo-app.tar.gz'],
+      ['packages/@acme/demo-app.tgz', './packages/@acme/demo-app.tgz'],
+      ['demo-app@demo-app-1.0.0.tgz', './demo-app-1.0.0.tgz'],
+      ['demo-app@/srv/demo-app-1.0.0.tgz', '/srv/demo-app-1.0.0.tgz'],
+      ['demo-app@file:../demo-app-1.0.0.tgz', 'file:../demo-app-1.0.0.tgz'],
+      ['file:../demo-app-1.0.0.tgz', 'file:../demo-app-1.0.0.tgz'],
+      ['~/demo-app.tgz', '~/demo-app.tgz'],
+    ])('gives npm the archive %s as the path %s', (source, ref) => {
+      expect(parseInstallSource(source)).toEqual({ type: 'npm', ref });
+    });
+
+    it.each([
       ['acme/demo-app', 'github:acme/demo-app'],
       ['acme/demo.app', 'github:acme/demo.app'],
+      ['acme/demo-app.tgz', 'github:acme/demo-app.tgz'],
       ['git://example.com/acme/demo-app', 'git://example.com/acme/demo-app'],
       ['ssh://git@example.com/acme/demo-app', 'ssh://git@example.com/acme/demo-app'],
       ['https://github.com/acme/demo-app', 'https://github.com/acme/demo-app'],
@@ -82,6 +94,13 @@ describe('install types', () => {
       'demo-app@acme/demo-app',
       'demo-app@git+https://example.com/acme/demo-app.git#v1',
       'demo-app@https://example.com/acme/demo-app',
+      'acme/demo-app.tgz#main',
+      'demo-app@acme/demo-app.tgz',
+      'demo-app@github:acme/demo-app.tgz',
+      '@acme/demo-app@git+https://example.com/acme/demo-app.tgz',
+      'demo-app@git://example.com/acme/demo-app.tar.gz',
+      'demo-app@git@example.com:acme/demo-app.tgz',
+      'demo-app@https://github.com/acme/demo-app.tgz',
       'demo-app@file:../demo-app',
       'demo@npm:acme/demo-app',
       'file:../demo-app',
