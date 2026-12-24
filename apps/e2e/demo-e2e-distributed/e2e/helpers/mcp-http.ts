@@ -6,6 +6,11 @@
  * cannot do. These helpers speak Streamable HTTP directly with `fetch`.
  */
 
+import { sha256Hex } from '@frontmcp/utils';
+
+/** What the keys of the example server's sessions start with on Redis: it sets no `redis.keyPrefix`. */
+export const SERVER_KEYS = `mcp:${sha256Hex('server:Demo E2E Distributed').slice(0, 16)}:`;
+
 export interface McpHttpResponse {
   status: number;
   headers: Headers;

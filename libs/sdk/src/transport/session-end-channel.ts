@@ -11,13 +11,14 @@
  * session's calls in flight, and answers `session-ended`. The DELETE answers once every other instance
  * listening on the channel has answered, or, after a bounded wait, with a retryable 503.
  *
- * Every message is signed with a key derived from the session secret; an unsigned or altered one is dropped.
+ * Every message is signed with a key derived from the session secret; an unsigned or altered one is dropped, and so is
+ * one that was already read.
  */
 
 import { randomUUID } from '@frontmcp/utils';
 
 import { SessionEndUnconfirmedError } from '../errors/transport.errors';
-import { channelKeyId, signChannelMessage, verifyChannelMessage } from './channel-signature';
+import { channelKeyId, signChannelMessage, SignedChannelReader } from './channel-signature';
 
 /** Pub/sub on the Redis of the session store the instances share (`RedisSessionStore`). */
 export interface SessionEndPubSub {
@@ -68,11 +69,10 @@ interface PendingEnd {
   onAnswer(): void;
 }
 
-function parse(signingKey: Uint8Array, raw: string): SessionEndMessage | undefined {
-  const candidate = verifyChannelMessage(signingKey, raw) as Partial<SessionEndMessage> | null | undefined;
+function sessionEndMessageOf(message: object | undefined): SessionEndMessage | undefined {
+  const candidate = message as Partial<SessionEndMessage> | undefined;
   if (
     !candidate ||
-    typeof candidate !== 'object' ||
     typeof candidate.requestId !== 'string' ||
     typeof candidate.sessionId !== 'string' ||
     typeof candidate.instanceId !== 'string'
@@ -95,6 +95,7 @@ export class SessionEndChannel {
   private readonly pending = new Map<string, PendingEnd>();
   /** Instances of one deployment share it; another session secret on the same Redis is another channel. */
   private readonly channel: string;
+  private readonly reader: SignedChannelReader;
   private stopListening?: () => Promise<void>;
   private closed = false;
 
@@ -102,6 +103,7 @@ export class SessionEndChannel {
     this.confirmTimeoutMs = options.confirmTimeoutMs ?? SESSION_END_CONFIRM_TIMEOUT_MS;
     this.retryAfterSeconds = options.retryAfterSeconds ?? SESSION_END_RETRY_AFTER_SECONDS;
     this.channel = `${SESSION_END_CHANNEL}:${channelKeyId(options.signingKey)}`;
+    this.reader = new SignedChannelReader(this.channel, options.logger);
   }
 
   /** Whether this instance listens on the channel: only then can it hear the others answer. */
@@ -215,11 +217,11 @@ export class SessionEndChannel {
   }
 
   private signed(message: SessionEndMessage): string {
-    return signChannelMessage(this.options.signingKey, message);
+    return signChannelMessage(this.options.signingKey, this.channel, message);
   }
 
   private onMessage(raw: string): void {
-    const message = parse(this.options.signingKey, raw);
+    const message = sessionEndMessageOf(this.reader.accept(this.options.signingKey, raw));
     if (!message || message.instanceId === this.instanceId) return;
     if (message.kind === 'end-session') {
       void this.endHere(message.requestId, message.sessionId);

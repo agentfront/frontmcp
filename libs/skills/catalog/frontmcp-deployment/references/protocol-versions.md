@@ -243,6 +243,9 @@ extension is answered `-32021` with HTTP 400 and
 as the spec requires for a missing client capability (up to 1.15 it was `-32602`).
 A `MissingClientCapabilityError` inside a task is stored as `-32021` too.
 
+The server decides alone what runs as a task: a `task` parameter, which 2025-11-25 clients send, asks for nothing here
+(BC2-281).
+
 A task's outcome is exactly what the same call returns inline. A tool that throws
 or calls `this.fail()` ends its task with the inline `isError` result: the public
 message and `_meta.code` of a `PublicMcpError`, or, in production, `Internal

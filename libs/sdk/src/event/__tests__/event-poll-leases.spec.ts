@@ -109,6 +109,27 @@ describe('EventPollLeases', () => {
     expect(leases.has('sub_3')).toBe(false);
   });
 
+  it('leaves the place of a lease whose onSubscribe throws to the next one', async () => {
+    const { leases, onSubscribe, request } = harness(1);
+    onSubscribe.mockRejectedValueOnce(new Error('upstream'));
+
+    await expect(leases.renew(request('sub_1'))).rejects.toThrow('upstream');
+    expect(leases.isFull('principal:ada')).toBe(false);
+    await leases.renew(request('sub_2'));
+    expect(leases.isFull('principal:ada')).toBe(true);
+    expect(leases.isFull('principal:bob')).toBe(false);
+  });
+
+  it('leaves the place of a lapsed lease to the next one before a sweep, also where no timer sweeps', async () => {
+    const { leases, request } = harness(1);
+    await leases.renew(request('sub_1'));
+    expect([leases.has('sub_1'), leases.isFull('principal:ada')]).toEqual([true, true]);
+
+    jest.setSystemTime(NOW + LEASE_MS);
+
+    expect([leases.has('sub_1'), leases.isFull('principal:ada')]).toEqual([false, false]);
+  });
+
   it('starts no lease when onSubscribe throws', async () => {
     const { leases, onSubscribe, request } = harness();
     onSubscribe.mockRejectedValueOnce(new Error('upstream'));

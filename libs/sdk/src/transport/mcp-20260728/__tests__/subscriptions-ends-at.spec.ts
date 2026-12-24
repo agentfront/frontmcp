@@ -24,7 +24,7 @@ async function readAll(stream: AsyncIterable<Uint8Array>): Promise<string[]> {
   return text.split('\n\n').filter(Boolean);
 }
 
-describe('a subscriptions/listen stream with endsAt (the caller credentials expiry)', () => {
+describe('the end of a subscriptions/listen stream (endsAt: the caller credentials expiry)', () => {
   it('carries the notifications before endsAt, then ends and releases its registry listeners', async () => {
     const { scope, changeTools, release } = scopeWithTools();
     const { stream } = createSubscriptionStream({
@@ -61,6 +61,29 @@ describe('a subscriptions/listen stream with endsAt (the caller credentials expi
 
     expect(events).toHaveLength(1);
     expect(events[0]).toContain('notifications/subscriptions/acknowledged');
+  });
+
+  it('asks mayGoOn before each notification, and ends once it says no', async () => {
+    const { scope, changeTools, release } = scopeWithTools();
+    const mayGoOn = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const { stream } = createSubscriptionStream({
+      scope,
+      subscriptionId: 'listen-1',
+      requested: { toolsListChanged: true },
+      signal: new AbortController().signal,
+      keepAliveMs: 0,
+      mayGoOn,
+    });
+    const reading = readAll(stream);
+
+    changeTools();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(release).not.toHaveBeenCalled();
+    changeTools();
+
+    expect(await reading).toHaveLength(2);
+    expect(mayGoOn).toHaveBeenCalledTimes(2);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('stays open without endsAt', async () => {

@@ -62,7 +62,7 @@ export function pollLeaseMs(nextPollMs: number): number {
 export class EventPollLeases {
   private readonly leases = new Map<string, PollLease>();
   /** The leases whose `onSubscribe` is running, so concurrent first polls wait for it instead of calling it again. */
-  private readonly starting = new Map<string, Promise<void>>();
+  private readonly starting = new Map<string, Pick<PollLease, 'quotaKey'> & { started: Promise<void> }>();
   private readonly logger: FrontMcpLogger;
   private sweepTimer?: ReturnType<typeof setInterval>;
   private lastSweepAt = 0;
@@ -77,19 +77,23 @@ export class EventPollLeases {
     return this.leases.size;
   }
 
-  /** Whether a new lease would exceed what one reader (an owner, or an anonymous session), or the process, may hold. */
+  /**
+   * Whether a new lease would exceed what one reader (an owner, or an anonymous session), or the process, may hold. A
+   * lapsed lease takes no place, also before a sweep ends it.
+   */
   isFull(quotaKey: string | undefined): boolean {
-    if (this.leases.size >= MAX_POLL_LEASES) return true;
-    let held = 0;
-    for (const lease of this.leases.values()) {
-      if (lease.quotaKey === quotaKey) held += 1;
-    }
-    return held >= this.options.maxPerPrincipal;
+    const now = Date.now();
+    const live = [...this.leases.values()].filter((lease) => lease.expiresAt > now);
+    const starting = [...this.starting].filter(([id]) => !this.leases.has(id)).map(([, start]) => start);
+    const taken = [...live, ...starting];
+    if (taken.length >= MAX_POLL_LEASES) return true;
+    return taken.filter((lease) => lease.quotaKey === quotaKey).length >= this.options.maxPerPrincipal;
   }
 
-  /** Whether the subscription already has a lease, or is getting one. */
+  /** Whether the subscription already has a lease that did not lapse, or is getting one. */
   has(subscriptionId: string): boolean {
-    return this.leases.has(subscriptionId) || this.starting.has(subscriptionId);
+    const lease = this.leases.get(subscriptionId);
+    return (lease !== undefined && lease.expiresAt > Date.now()) || this.starting.has(subscriptionId);
   }
 
   /** The leases this process holds, of every event or of one, with when each lapses unless a poll renews it. */
@@ -115,14 +119,14 @@ export class EventPollLeases {
     if (pending || (lease && lease.expiresAt > now)) {
       if (lease) lease.expiresAt = now + leaseMs;
       this.sweepIfDue(now);
-      return pending;
+      return pending?.started;
     }
     // Taken from the sweep, which no poll waits for
     this.leases.delete(subscription.id);
     this.sweepIfDue(now);
-    const start = this.subscribe(request, now, lease).finally(() => this.starting.delete(subscription.id));
-    this.starting.set(subscription.id, start);
-    return start;
+    const started = this.subscribe(request, now, lease).finally(() => this.starting.delete(subscription.id));
+    this.starting.set(subscription.id, { quotaKey: request.quotaKey ?? request.principalKey, started });
+    return started;
   }
 
   /** End the lease that lapsed, if any, and call the event's `onSubscribe`; then keep the new lease. */

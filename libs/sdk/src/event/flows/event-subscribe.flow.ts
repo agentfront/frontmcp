@@ -361,7 +361,11 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     };
     this.state.set('record', record);
     // Written only over what findSubscription read; only an explicit false is a write another subscribe won
-    const written = await this.subscriptions.store.upsert(record, existing ?? this.state.abandoned ?? null);
+    const { maxPerPrincipal } = this.subscriptions.settings;
+    const expected = existing ?? this.state.abandoned ?? null;
+    // Counted again where it is stored: others may have been stored since `enforceLimits`
+    const written = await this.subscriptions.store.upsert(record, expected, existing ? undefined : maxPerPrincipal);
+    if (written === 'full') throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
     if (written === false) await this.adoptStored(!existing);
   }
 

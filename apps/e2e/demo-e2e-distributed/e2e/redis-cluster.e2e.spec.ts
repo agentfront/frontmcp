@@ -16,7 +16,7 @@ import { Cluster } from 'ioredis';
 
 import { shouldSkipDistributedTests } from '../../../../libs/testing/src/containers/redis-container';
 import { DistributedTestCluster, type ClusterNode } from '../../../../libs/testing/src/server/distributed-test-cluster';
-import { callTool, initializeSession, mcpPost, toolText } from './helpers/mcp-http';
+import { callTool, initializeSession, mcpPost, SERVER_KEYS, toolText } from './helpers/mcp-http';
 
 const CLUSTER_NODES = (process.env['REDIS_CLUSTER_NODES'] ?? '')
   .split(',')
@@ -49,7 +49,7 @@ const seed = (() => {
 
 /** The persisted session record, read through a cluster client. */
 async function storedSession(redis: Cluster, sessionId: string): Promise<Record<string, unknown> | undefined> {
-  const raw = await redis.get(`mcp:session:${sessionId}`);
+  const raw = await redis.get(`${SERVER_KEYS}session:${sessionId}`);
   return raw ? (JSON.parse(raw) as Record<string, unknown>) : undefined;
 }
 
@@ -127,7 +127,7 @@ describe.each([
         Array.from({ length: 16 }, (_, i) => initializeSession((i % 2 === 0 ? a : b).info.baseUrl)),
       );
       const slots = await Promise.all(
-        sessions.map(async (id) => Number(await redis.cluster('KEYSLOT', `mcp:session:${id}`))),
+        sessions.map(async (id) => Number(await redis.cluster('KEYSLOT', `${SERVER_KEYS}session:${id}`))),
       );
       // Sixteen random session ids almost surely span more than one of the three masters' slot ranges
       expect(new Set(slots.map((slot) => Math.min(2, Math.floor(slot / 5461)))).size).toBeGreaterThan(1);
@@ -169,7 +169,7 @@ describeCluster('a session ended on one instance', () => {
 
     const deleted = await fetch(`${b.info.baseUrl}/`, { method: 'DELETE', headers: { 'mcp-session-id': sessionId } });
     expect(deleted.status).toBe(204);
-    expect(await redis.exists(`mcp:session:${sessionId}`)).toBe(0);
+    expect(await redis.exists(`${SERVER_KEYS}session:${sessionId}`)).toBe(0);
     expect((await callTool(a.info.baseUrl, sessionId, 'echo', { message: 'gone' })).status).toBe(404);
   });
 });

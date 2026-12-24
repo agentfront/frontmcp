@@ -93,10 +93,10 @@ describe('Scope HA Redis client (#646)', () => {
     // Startup already tried the session store and closed it, before any network
     expect(storeConnect).toHaveBeenCalled();
     await new Promise((resolve) => setImmediate(resolve));
-    expect(fakeClient.subscribe).toHaveBeenCalledWith(expect.stringMatching(/^mcp:ha:notify:/));
+    expect(fakeClient.subscribe).toHaveBeenCalledWith(expect.stringMatching(/^mcp:e61457bca34da379:ha:notify:/));
     // Heartbeat wrote through the client, not through the config object.
     expect(fakeClient.set).toHaveBeenCalledWith(
-      expect.stringContaining('heartbeat'),
+      expect.stringMatching(/^mcp:e61457bca34da379:ha:heartbeat:/),
       expect.any(String),
       'PX',
       expect.any(Number),
@@ -150,10 +150,42 @@ describe('Scope HA Redis client (#646)', () => {
     expect(createRedisConnection).toHaveBeenCalledWith(expect.objectContaining({ client: appClient }));
     expect(appClient.duplicate).toHaveBeenCalledTimes(1);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(subscriber.subscribe).toHaveBeenCalledWith(expect.stringMatching(/^mcp:ha:notify:/));
+    expect(subscriber.subscribe).toHaveBeenCalledWith(expect.stringMatching(/^mcp:cf53c593031e1e86:ha:notify:/));
 
     await scope.shutdown();
     // The copy is FrontMCP's to close; the app's client is not
     expect(subscriber.quit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['of the server', { keyPrefix: 'desk:' }, undefined],
+    ['of transport.persistence.redis', {}, { redis: { host: 'redis.internal', keyPrefix: 'desk:' } }],
+  ])("puts the HA and bus keys under the keyPrefix %s, with the sessions' keys", async (_name, redis, persistence) => {
+    @App({ id: 'ha-prefix', name: 'ha-prefix' })
+    class HaPrefixApp {}
+
+    const instance = await FrontMcpInstance.createForGraph({
+      info: { name: 'ha-prefix', version: '0.0.0' },
+      apps: [HaPrefixApp],
+      redis: { host: 'redis.internal', ...redis },
+      ...(persistence ? { transport: { persistence } } : {}),
+      tasks: { enabled: false },
+    });
+    const [scope] = instance.getScopes() as unknown as HaScope[];
+    scopes.push(scope);
+
+    expect(fakeClient.set).toHaveBeenCalledWith(
+      expect.stringMatching(/^desk:ha:heartbeat:/),
+      expect.any(String),
+      'PX',
+      expect.any(Number),
+    );
+    const { transportService, transportBus } = scope as unknown as {
+      transportService: { getSessionKeyPrefix(): string };
+      transportBus: { lookupOwner(sessionId: string): Promise<unknown> };
+    };
+    expect(transportService.getSessionKeyPrefix()).toBe('desk:session:');
+    await transportBus.lookupOwner('s-1');
+    expect(fakeClient.hgetall).toHaveBeenCalledWith('desk:bus:session:s-1');
   });
 });

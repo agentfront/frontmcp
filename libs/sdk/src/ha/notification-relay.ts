@@ -1,16 +1,16 @@
 /**
  * Notification Relay — Redis Pub/Sub Cross-Pod Messaging
  *
- * Each pod subscribes to its own channel (`mcp:ha:notify:{nodeId}`).
+ * Each pod subscribes to its own channel (`<redisKeyPrefix>notify:{nodeId}`).
  * Other pods publish to it to deliver a notification to a session it owns,
  * ask it to destroy a session, or relay an HTTP request for one of its
  * sessions (see {@link HaRelayMessage}). Messages are signed with a key derived from the session secret, and
- * a message whose signature does not verify is dropped.
+ * a message whose signature does not verify, or that was already read, is dropped.
  */
 
 import { publishRedisMessage, type FrontMcpRedisClient } from '@frontmcp/utils';
 
-import { deriveChannelKey, signChannelMessage, verifyChannelMessage } from '../transport/channel-signature';
+import { deriveChannelKey, signChannelMessage, SignedChannelReader } from '../transport/channel-signature';
 import { DEFAULT_HA_CONFIG, type HaConfig } from './ha.types';
 import type { HaRelayMessage, NotificationRelayMessage } from './relay-messages';
 
@@ -40,6 +40,7 @@ export interface RelayRedisClient extends Partial<Pick<FrontMcpRedisClient, 'isC
 export class NotificationRelay {
   private handler: RelayHandler | undefined;
   private readonly channel: string;
+  private readonly reader: SignedChannelReader;
   private readonly keyPrefix: string;
 
   constructor(
@@ -48,9 +49,11 @@ export class NotificationRelay {
     private readonly nodeId: string,
     config?: Partial<HaConfig>,
     private signingKey?: Uint8Array,
+    logger?: { warn(message: string): void },
   ) {
     this.keyPrefix = config?.redisKeyPrefix ?? DEFAULT_HA_CONFIG.redisKeyPrefix;
     this.channel = this.channelOf(nodeId);
+    this.reader = new SignedChannelReader(this.channel, logger);
   }
 
   /** The key every node signs and verifies relay messages with: `deriveChannelKey('relay')` unless one was given. */
@@ -107,18 +110,19 @@ export class NotificationRelay {
   async send(targetNodeId: string, message: HaRelayMessage): Promise<number> {
     // On a cluster PUBLISH counts only one node's subscribers; this counts every node's, so a
     // reply of 0 still means the pod does not listen
-    return publishRedisMessage(this.publisher, this.channelOf(targetNodeId), signChannelMessage(this.key, message));
+    const channel = this.channelOf(targetNodeId);
+    return publishRedisMessage(this.publisher, channel, signChannelMessage(this.key, channel, message));
   }
 
   private onMessage = (channel: string, raw: string): void => {
     if (!this.handler || channel !== this.channel) return;
-    let message: unknown;
+    let message: object | undefined;
     try {
-      message = verifyChannelMessage(this.key, raw);
+      message = this.reader.accept(this.key, raw);
     } catch {
       return;
     }
-    if (!message || typeof message !== 'object') return;
+    if (!message) return;
     // Fire-and-forget — handler errors shouldn't crash the relay
     try {
       Promise.resolve(this.handler(message as HaRelayMessage)).catch(() => undefined);

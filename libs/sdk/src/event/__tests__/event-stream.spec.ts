@@ -275,6 +275,48 @@ describe('EventStream', () => {
   });
 
   describe('heartbeat and access', () => {
+    it("ends without `terminated` when the reader's credentials expire, so the client opens the next one", async () => {
+      const { stream, received } = openable({}, { expiresAt: NOW + 60_000 });
+      await stream.open();
+
+      await settle(59_999);
+      expect(stream.isClosed).toBe(false);
+      await settle(1);
+
+      expect(methodsOf(received)).toEqual(['active', 'heartbeat', 'heartbeat']);
+      expect(stream.isClosed).toBe(true);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('ends at the next event when the timer of the expiry comes late', async () => {
+      const { stream, buffer } = openable({}, { expiresAt: NOW + 60_000 });
+      await stream.open();
+
+      jest.setSystemTime(NOW + 60_000);
+      await stream.offer(buffer.append(occurrence('evt_late')));
+
+      expect(stream.isClosed).toBe(true);
+    });
+
+    it('stays open until an expiry beyond the longest timer delay', async () => {
+      const day = 24 * 60 * 60 * 1000;
+      const { stream } = openable({}, { expiresAt: NOW + 30 * day, heartbeatMs: day });
+      await stream.open();
+
+      await settle(29 * day);
+      expect(stream.isClosed).toBe(false);
+      await settle(day);
+      expect(stream.isClosed).toBe(true);
+    });
+
+    it('clears the timer of the expiry when it closes first', () => {
+      const { stream } = openable({}, { expiresAt: NOW + 60_000 });
+
+      stream.close();
+
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
     it('sends a heartbeat with the cursor at each interval', async () => {
       const { stream, buffer, received } = openable();
       await stream.open();

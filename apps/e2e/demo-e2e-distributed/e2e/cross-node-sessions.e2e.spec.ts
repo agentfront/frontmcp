@@ -17,7 +17,7 @@ import {
   type RedisContainerInfo,
 } from '../../../../libs/testing/src/containers/redis-container';
 import { DistributedTestCluster, type ClusterNode } from '../../../../libs/testing/src/server/distributed-test-cluster';
-import { callTool, initializeSession, mcpPost, toolText, waitFor } from './helpers/mcp-http';
+import { callTool, initializeSession, mcpPost, SERVER_KEYS, toolText, waitFor } from './helpers/mcp-http';
 
 const SKIP = shouldSkipDistributedTests();
 const skipIf = (condition: boolean) => (condition ? it.skip : it);
@@ -38,9 +38,9 @@ describe('Distributed cross-node sessions (#680)', () => {
   let cluster: DistributedTestCluster;
   let nodes: ClusterNode[];
 
-  /** The persisted session record (`transport.persistence.redis`, default `mcp:` prefix). */
+  /** The persisted session record (`transport.persistence.redis`, default prefix). */
   async function storedOwner(sessionId: string): Promise<string | undefined> {
-    const raw = await redis.get(`mcp:session:${sessionId}`);
+    const raw = await redis.get(`${SERVER_KEYS}session:${sessionId}`);
     if (!raw) return undefined;
     return (JSON.parse(raw) as { session?: { nodeId?: string } }).session?.nodeId;
   }
@@ -102,7 +102,7 @@ describe('Distributed cross-node sessions (#680)', () => {
     // The owner answered, and names itself as every other relayed response does (#714).
     expect(deleted.headers.get('x-frontmcp-machine-id')).toBe('node-0');
     // A public session's stored record is gone too, so no restart or takeover brings it back (#713).
-    expect(await redis.exists(`mcp:session:${sessionId}`)).toBe(0);
+    expect(await redis.exists(`${SERVER_KEYS}session:${sessionId}`)).toBe(0);
 
     const after = await callTool(other.info.baseUrl, sessionId, 'echo', { message: 'gone' });
     expect(after.status).toBe(404);
@@ -146,7 +146,7 @@ describe('Distributed cross-node sessions (#680)', () => {
     // No request touches the session: a live node's orphan scanner claims it.
     await waitFor(async () => ['node-0', 'node-1'].includes((await storedOwner(sessionId)) ?? ''), 20_000);
     const claimer = (await storedOwner(sessionId)) as string;
-    expect(await redis.hget(`mcp:bus:session:${sessionId}`, 'nodeId')).toBe(claimer);
+    expect(await redis.hget(`${SERVER_KEYS}bus:session:${sessionId}`, 'nodeId')).toBe(claimer);
 
     // Whichever node receives the next request, the claimer serves it.
     const entry = nodes.find((node) => node.machineId !== claimer) ?? nodes[0];

@@ -50,6 +50,8 @@ export interface SubscriptionStreamOptions {
    * matches), asked again for each update, so a caller that lost access stops hearing of it. Without it, all are sent.
    */
   mayReceiveUpdate?: (uri: string, watchedUri: string) => Promise<boolean>;
+  /** Asked before each notification is sent, for a caller whose access can end early; the stream ends once it says no. */
+  mayGoOn?: () => Promise<boolean>;
   /** How long the stream stays quiet before it sends a bare SSE comment (`transport.sse.heartbeatMs`); `0` sends none. */
   keepAliveMs?: number;
   /** When the caller's credentials expire, in epoch milliseconds: the stream sends nothing after it and ends then. */
@@ -117,7 +119,7 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
   acknowledged: SubscriptionFilter;
   stream: AsyncIterable<Uint8Array>;
 } {
-  const { scope, subscriptionId, requested, channels, caller, signal, mayReceiveUpdate, endsAt } = options;
+  const { scope, subscriptionId, requested, channels, caller, signal, mayReceiveUpdate, mayGoOn, endsAt } = options;
   const keepAliveMs = options.keepAliveMs ?? DEFAULT_STREAM_HEARTBEAT_MS;
   const acknowledged = resolveAcknowledgedFilter(scope, requested);
 
@@ -233,6 +235,8 @@ export function createSubscriptionStream(options: SubscriptionStreamOptions): {
 
       for (;;) {
         while (queue.length > 0 && !hasExpired()) {
+          if (mayGoOn && !(await mayGoOn())) return;
+          if (hasExpired()) break;
           const next = queue.shift() as QueuedNotification;
           yield frame({
             jsonrpc: '2.0',

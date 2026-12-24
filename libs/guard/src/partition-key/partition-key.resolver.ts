@@ -57,7 +57,7 @@ export function resolvePartitionKey(
       // caps nothing. It only applies where no peer address exists at all — the web-fetch
       // adapter supplies one on Cloudflare Workers, Deno and Bun, and behind a proxy
       // FRONTMCP_TRUST_PROXY makes the forwarded client IP available.
-      return ctx.clientIp ?? (ctx.userId ? `user:${ctx.userId}` : UNRESOLVED_IP_PARTITION);
+      return ctx.clientIp ?? (ctx.userId ? userPartition(ctx) : UNRESOLVED_IP_PARTITION);
     case 'session':
       return ctx.sessionId;
     case 'userId':
@@ -71,10 +71,7 @@ export function resolvePartitionKey(
       return ctx.userId;
     case 'caller':
       // A signed-in user keeps one budget whatever address it calls from, and callers behind one NAT keep theirs
-      if (ctx.userId === undefined) return ctx.clientIp ?? UNRESOLVED_IP_PARTITION;
-      // A user in a tenant is marked, so no user id without one, whatever its form, shares its bucket
-      if (ctx.tenant !== undefined) return `${TENANT_USER_MARK}user:${JSON.stringify([ctx.tenant, ctx.userId])}`;
-      return `user:${ctx.userId}`;
+      return ctx.userId === undefined ? (ctx.clientIp ?? UNRESOLVED_IP_PARTITION) : userPartition(ctx);
     case 'tenant':
       return ctx.tenant === undefined ? UNRESOLVED_TENANT_PARTITION : `tenant:${ctx.tenant}`;
     case 'grantEntry':
@@ -82,6 +79,11 @@ export function resolvePartitionKey(
     default:
       return 'global';
   }
+}
+
+/** The bucket of a signed-in user. One in a tenant is marked, so no user id without one, whatever its form, shares it. */
+function userPartition({ tenant, userId }: PartitionKeyContext): string {
+  return tenant === undefined ? `user:${userId}` : `${TENANT_USER_MARK}user:${JSON.stringify([tenant, userId])}`;
 }
 
 /**

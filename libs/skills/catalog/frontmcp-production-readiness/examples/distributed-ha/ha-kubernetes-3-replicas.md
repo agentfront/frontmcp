@@ -212,14 +212,14 @@ kubectl get pods -l app=mcp-server
 # mcp-server-7b8f9-ghi56        1/1     Running   0
 
 # Check heartbeat keys in Redis
-kubectl exec -it deploy/redis -- redis-cli KEYS "mcp:ha:heartbeat:*"
-# 1) "mcp:ha:heartbeat:mcp-server-7b8f9-abc12"
-# 2) "mcp:ha:heartbeat:mcp-server-7b8f9-def34"
-# 3) "mcp:ha:heartbeat:mcp-server-7b8f9-ghi56"
+kubectl exec -it deploy/redis -- redis-cli --scan --pattern "*:ha:heartbeat:*"
+# 1) "mcp:50181a1d2031bbae:ha:heartbeat:mcp-server-7b8f9-abc12"
+# 2) "mcp:50181a1d2031bbae:ha:heartbeat:mcp-server-7b8f9-def34"
+# 3) "mcp:50181a1d2031bbae:ha:heartbeat:mcp-server-7b8f9-ghi56"
 
 # Every pod listens on its relay channel: a request that reaches a pod which
 # does not own the session is relayed to the owner and answered from there.
-kubectl exec -it deploy/redis -- redis-cli PUBSUB CHANNELS "mcp:ha:notify:*"
+kubectl exec -it deploy/redis -- redis-cli PUBSUB CHANNELS "*:ha:notify:*"
 
 # Kill a pod and watch takeover
 kubectl delete pod mcp-server-7b8f9-abc12
