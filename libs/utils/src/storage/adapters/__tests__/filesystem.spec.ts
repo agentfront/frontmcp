@@ -5,6 +5,7 @@
 import * as os from 'os';
 import * as path from 'path';
 
+import { sha256Hex } from '../../../crypto';
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from '../../../fs';
 import { StorageConnectionError, StorageNotConnectedError } from '../../errors';
 import { FileSystemStorageAdapter } from '../filesystem';
@@ -498,6 +499,30 @@ describe('FileSystemStorageAdapter', () => {
         expect(await first.get(key)).toBe(expected);
         expect(await first.keys()).toEqual(expected === null ? [] : [key]);
       }
+    });
+
+    it('finds a long key that an earlier version stored in files with a long extension', async () => {
+      const long = new FileSystemStorageAdapter({ baseDir: testDir, extension: `.${'x'.repeat(159)}` });
+      const key = 'A'.repeat(60);
+      await writeFile(path.join(testDir, `${key}.${'x'.repeat(159)}`), JSON.stringify({ value: 'kept' }));
+      await long.connect();
+
+      expect(await long.get(key)).toBe('kept');
+      expect(await long.keys()).toEqual([key]);
+      await long.delete(key);
+      expect(await readdir(testDir)).toEqual([]);
+    });
+
+    it('leaves a file named by a hash as it is when its name is as long as one of an earlier version', async () => {
+      const extension = `.${'é'.repeat(82)}`;
+      const key = 'a'.repeat(100);
+      const file = `sha256.${sha256Hex(key)}${extension}`;
+      await writeFile(path.join(testDir, file), JSON.stringify({ value: 'kept', key }));
+      const accented = new FileSystemStorageAdapter({ baseDir: testDir, extension });
+      await accented.connect();
+
+      expect(await accented.get(key)).toBe('kept');
+      expect(await accented.keys()).toEqual([key]);
     });
 
     it('finds and lists a long key when the store that renamed its file ended there', async () => {
