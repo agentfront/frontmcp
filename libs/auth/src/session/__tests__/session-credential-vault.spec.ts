@@ -239,6 +239,23 @@ describe('SessionCredentialVault', () => {
       expect(await vault.get('user-alpha', 'acme')).toEqual({ secret: 'sk-2' });
     });
 
+    it('keeps the last credential of a key when a sign-in without that key comes between', async () => {
+      const store = vault.store.bind(vault);
+      jest.spyOn(vault, 'store').mockImplementationOnce(async (...args) => {
+        await vault.startSession('user-alpha', [{ key: 'login', secret: 'sk-sign-in' }]);
+        return store(...args);
+      });
+
+      await vault.add('user-alpha', [
+        { key: 'crm', secret: 'sk-older' },
+        { key: 'crm', secret: 'sk-newer' },
+      ]);
+
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-newer' });
+      await vault.add('user-alpha', [{ key: 'login', secret: 'sk-connected' }]);
+      expect(await vault.get('user-alpha', 'login')).toEqual({ secret: 'sk-connected' });
+    });
+
     it('says so when each try ends in a vault that a sign-in replaced', async () => {
       const store = vault.store.bind(vault);
       jest.spyOn(vault, 'store').mockImplementation(async (...args) => {
