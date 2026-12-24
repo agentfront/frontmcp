@@ -1,6 +1,5 @@
 // file: plugins/plugin-skilled-openapi/src/bundle/bundle-diff.ts
 
-import { canonicalize } from '../security/bundle-signature';
 import type { ResolvedBundle } from './bundle.types';
 
 /** A service whose base URL is another in the new bundle. Each is given as its origin and path. */
@@ -33,7 +32,21 @@ export interface BundleDiff {
   isNoOp: boolean;
 }
 
-const same = (a: unknown, b: unknown): boolean => canonicalize(a) === canonicalize(b);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Whether two parts of a bundle are the same JSON, in whatever order their keys are, for a bundle of any size. */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, index) => same(item, b[index]));
+  }
+  if (!isRecord(a) || !isRecord(b)) return false;
+  const keysOf = (value: Record<string, unknown>) => Object.keys(value).filter((key) => value[key] !== undefined);
+  const keys = keysOf(a);
+  return keys.length === keysOf(b).length && keys.every((key) => Object.hasOwn(b, key) && same(a[key], b[key]));
+}
 
 /** What a bundle says, without when and from what it was built and how it is signed. */
 function contentOf({ generatedAt: _at, sourceDigest: _source, integrity: _signature, ...content }: ResolvedBundle) {
