@@ -568,6 +568,9 @@ export class McpClientService {
       this.getConnection(appId);
       const startTime = Date.now();
       let connection: McpClientConnection | undefined;
+      // Those of the connection the call starts on: `reconnect()` gives the next one its own
+      const breaker = this.options.enableCircuitBreaker ? this.circuitBreakerManager.getBreaker(appId) : undefined;
+      const checker = this.healthCheckManager.getChecker(appId);
 
       try {
         // Verify tool exists
@@ -599,16 +602,14 @@ export class McpClientService {
         this.logger.debug(`Tool ${toolName} on ${appId} completed in ${durationMs}ms`);
 
         // Record success for circuit breaker and health check
-        if (this.options.enableCircuitBreaker) {
-          this.circuitBreakerManager.getBreaker(appId).recordSuccess();
-        }
-        this.healthCheckManager.getChecker(appId)?.markHealthy();
+        breaker?.recordSuccess();
+        if (checker === this.healthCheckManager.getChecker(appId)) checker?.markHealthy();
 
         // The result can be either CallToolResult with content, or a CompatibilityCallToolResult with toolResult
         // We normalize it to CallToolResult format
         return result as unknown as CallToolResult;
       } catch (error) {
-        if (isRemoteFailure(error)) void this.countFailure(appId, error as Error);
+        if (isRemoteFailure(error)) void this.countFailure(appId, error as Error, breaker, checker);
 
         this.dropLostCallerSession(appId, connection, error);
         if (this.isSharedConnection(appId, connection)) {
@@ -1599,11 +1600,15 @@ export class McpClientService {
   /**
    * Counts a failed call for the circuit breaker and the health of its remote. A call can end without an answer for its
    * arguments alone, such as one that runs past `timeout`: it counts when the gateway's own check of the remote fails too.
+   * `breaker` and `checker` are those of the connection the call started on; one made since then has its own.
    */
-  private async countFailure(appId: string, error: Error): Promise<void> {
-    const checker = this.healthCheckManager.getChecker(appId);
-    // The breaker of the connection that failed: a new connection made during the check has one of its own
-    const breaker = this.options.enableCircuitBreaker ? this.circuitBreakerManager.getBreaker(appId) : undefined;
+  private async countFailure(
+    appId: string,
+    error: Error,
+    breaker: CircuitBreaker | undefined,
+    checker: HealthChecker | undefined,
+  ): Promise<void> {
+    if (checker !== this.healthCheckManager.getChecker(appId)) return;
     if (remoteHttpFailureOf(error)) checker?.markUnhealthy(error);
     else if (checker && (await checker.check()).consecutiveFailures === 0) return;
     breaker?.recordFailure(error);

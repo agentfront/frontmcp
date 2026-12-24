@@ -376,13 +376,13 @@ export function callerAuthInfoOf(caller: SessionCaller | undefined): Partial<Aut
 }
 
 /** How many times an update checks a session's caller that requests keep replacing before it gives the update up. */
-const MAX_CALLER_RECHECKS = 3;
+export const MAX_CALLER_RECHECKS = 3;
 
 /** The most resource URIs one session, or one `subscriptions/listen` request, subscribes to at once. */
 export const MAX_RESOURCE_SUBSCRIPTIONS = 1000;
 
 /** Whether two callers a session kept name the same caller with the same claims: a request keeps a new copy. */
-function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
+export function isSameCaller(left: SessionCaller | undefined, right: SessionCaller | undefined): boolean {
   return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 

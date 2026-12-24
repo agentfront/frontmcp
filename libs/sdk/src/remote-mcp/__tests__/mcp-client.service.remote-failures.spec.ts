@@ -101,6 +101,9 @@ describe('McpClientService: failures of a remote', () => {
     return remote;
   }
 
+  const failedCallsAtOnce = (count: number) =>
+    Promise.allSettled(Array.from({ length: count }, () => service.callTool('crm', 'lookup', {})));
+
   async function failedCalls(count: number) {
     for (let call = 0; call < count; call++) await service.callTool('crm', 'lookup', {}).catch(() => undefined);
     await settled();
@@ -249,6 +252,19 @@ describe('McpClientService: failures of a remote', () => {
     await settled();
 
     expect(remote.opened).toBe(1);
+  });
+
+  it('counts the calls that were running when the connection was replaced for the one they were made on', async () => {
+    const remote = await remoteWith(noAnswer, { enableAutoReconnect: false });
+    const running = failedCallsAtOnce(5);
+    await settled();
+    remote.answer = served;
+    await service.reconnect('crm');
+    await running;
+    await settled();
+
+    expect(service.getCircuitBreakerStatus('crm')).toMatchObject({ state: 'closed', failureCount: 0 });
+    await expect(service.callTool('crm', 'lookup', {})).resolves.toEqual({ content: [] });
   });
 
   it("does not reconnect the shared connection when a caller's own is lost", async () => {
