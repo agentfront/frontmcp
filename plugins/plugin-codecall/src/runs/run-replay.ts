@@ -334,6 +334,29 @@ export class RunReplay {
     return this.diverge(`script ended before call ${this.recordedCalls}, which its run made`);
   }
 
+  /**
+   * Whether the run keeps to the one it replays; `ended`, that it made every call that one recorded too. One that does
+   * not is not paused in turn, since its record would be incomplete.
+   */
+  keepsToRecord({ ended }: { ended: boolean }): boolean {
+    return !this.divergence && !(ended && this.callsNotMade.length > 0);
+  }
+
+  /** How many calls of the run it replays this run has the answers of. */
+  get callsReplayed(): number {
+    return this.recorded.size;
+  }
+
+  /** The calls of the run it replays that this run has not made so far: they ran all the same. */
+  get callsNotMade(): CodeCallJournalEntry[] {
+    return [...this.recorded].filter(([callIndex]) => !this.pointAtCall.has(callIndex)).map(([, entry]) => entry);
+  }
+
+  /** The {@link callsNotMade} this run can still make: none once it diverged. */
+  get callsToCome(): CodeCallJournalEntry[] {
+    return this.divergence ? [] : this.callsNotMade;
+  }
+
   /** Whether the run diverged from the one it replays with no call made live: that one can still go on as it was. */
   get divergedBeforeLiveCall(): boolean {
     return this.divergence !== undefined && !this.madeLiveCall;

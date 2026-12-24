@@ -612,6 +612,29 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect([called('orders.get'), called('orders.note')]).toEqual([1, 1]);
   });
 
+  it('does not pause a resumed run anew when it left out a call its record holds', async () => {
+    const client = await open(serverConfig({ vm, runs: { storage: { type: 'memory' } } }), `left-out-${runtime}`);
+    const refundOf = (id: string) => calls.filter(({ args }) => (args as { id?: string }).id === id).length;
+    const paused = await call(client, 'codecall.execute', {
+      script:
+        "const all = Object.keys(reports).includes('archive');\n" +
+        "const refunds = [{ id: 'c1', cents: -1 }, { id: 'c2', cents: -1 }, { id: 'c3', cents: 1 }];\n" +
+        "return await parallel(refunds.slice(0, all ? 3 : 2), (refund) => callTool('orders.refund', refund));",
+    });
+    expect(paused).toMatchObject({ paused: { call: { position: 1, tool: 'orders.refund' } } });
+    expect(refundOf('c3')).toBe(1);
+
+    archiveIsOn = false;
+    const resumed = await call(client, 'codecall.resume', {
+      runId: paused.runId,
+      arguments: { id: 'c1', cents: 5 },
+    }).finally(() => (archiveIsOn = true));
+    await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'c2', cents: 5 } });
+
+    expect(resumed.paused).toBeUndefined();
+    expect([refundOf('c1'), refundOf('c2'), refundOf('c3')]).toEqual([1, 0, 1]);
+  });
+
   it('writes a line the paused run logged to the server log once, across the pause and the resume', async () => {
     const logged: string[] = [];
     @LogTransport({ name: 'ResumeLogLines', description: 'Keeps the lines a run logs' })

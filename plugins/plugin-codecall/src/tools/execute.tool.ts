@@ -37,6 +37,7 @@ import {
   clientCanElicit,
   inApprovalScope,
   MAX_APPROVALS_ASKED,
+  NOT_PAUSED_REASON,
   NOT_SHOWN_REASON,
   TOOL_GONE_REASON,
   type ApprovalSubject,
@@ -567,7 +568,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const { result } = attempt;
     if (result.status !== 'needs_approval') return undefined;
     if (this.runRequest !== undefined && attempt.effectsSoFar().length === 0) return undefined;
-    return this.unaskedApproval(attempt, result.reason).result;
+    return this.unaskedApproval(attempt, result.reason, NOT_PAUSED_REASON).result;
   }
 
   /**

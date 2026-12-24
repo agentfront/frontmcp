@@ -137,9 +137,12 @@ export interface JournaledCall {
   args: unknown;
 }
 
-/** The entries of the run so far, without the one unfinished entry of `call`, the call that is starting. */
+/**
+ * The entries of the run so far, with the recorded calls a resumed run has not made again yet, and without the one
+ * unfinished entry of `call`, the call that is starting.
+ */
 function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): CodeCallJournalEntry[] {
-  const entries = [...(journal?.entriesSoFar() ?? [])];
+  const entries = [...(journal?.entriesSoFar() ?? []), ...(journal?.replay?.callsNotMade ?? [])];
   if (!call) return entries;
   const argumentsHash = argumentsHashOf(call.args);
   for (let index = entries.length - 1; index >= 0; index--) {
