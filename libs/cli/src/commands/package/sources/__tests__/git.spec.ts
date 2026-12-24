@@ -30,6 +30,9 @@ describe('fetchFromGit', () => {
     ['github:acme/demo-app#release/1.x', 'https://github.com/acme/demo-app.git', 'release/1.x'],
     ['git+https://example.com/acme/demo-app.git#3f2a9c1', 'https://example.com/acme/demo-app.git', '3f2a9c1'],
     ['https://github.com/acme/demo-app#main', 'https://github.com/acme/demo-app', 'main'],
+    ['github:acme/demo-app#demo-app@1.2.0', 'https://github.com/acme/demo-app.git', 'demo-app@1.2.0'],
+    ['github:acme/demo-app#@acme/demo-app@1.2.0', 'https://github.com/acme/demo-app.git', '@acme/demo-app@1.2.0'],
+    ['github:acme/demo-app#v1.0.0+build.1', 'https://github.com/acme/demo-app.git', 'v1.0.0+build.1'],
   ])('clones %s and checks out the ref after #', async (source, repository, committish) => {
     await fetchFromGit(source, tmpDir);
 
@@ -61,7 +64,7 @@ describe('fetchFromGit', () => {
     );
   });
 
-  it.each(['semver:^1', 'path:packages/app', '--upload-pack=touch', '-b', '', 'v1 two'])(
+  it.each(['semver:^1', 'path:packages/app', '--upload-pack=touch', '-b', '', 'v1 two', 'v1..v2', '@{1}'])(
     'refuses the ref "%s" before git runs',
     async (committish) => {
       await expect(fetchFromGit(`git://example.com/acme/demo-app#${committish}`, tmpDir)).rejects.toThrow(

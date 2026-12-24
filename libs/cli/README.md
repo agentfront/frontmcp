@@ -261,8 +261,16 @@ addon that another installed package depends on is installed with it: the notice
 The runtime packages installed next to the bundle (`@frontmcp/sdk`, `reflect-metadata`, and the optional SDK peers and
 `better-sqlite3` the app's `package.json` lists) take the range the app declares when it is a registry range or tag.
 Any other range (a URL, a tarball, a git repository, an `npm:` alias or a path) is replaced by the default range, with a
-notice. A `file:` range is kept only when the source is a local path and the target is inside it. The manifest's
-`bundle` and `name` can't be `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `.npmrc` or `node_modules`.
+notice. A `file:` range is kept only when the source is a local path and the target is inside it.
+
+The manifest's `bundle` is a `.js`, `.mjs` or `.cjs` file, such as the `<name>.bundle.js` that `frontmcp build` writes.
+Each part of its path starts with a letter, a digit or `_` and has only those, `.` and `-`. `bundle` and `name` can't be
+a file npm reads in its project folder: `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
+`.npmrc`, `.npm-extension.cjs`, `.npm-extension.mjs`, `binding.gyp` or `node_modules`. npm installs the runtime packages
+in `~/.frontmcp/apps/<name>` before the package's files are copied there. When that folder has an `npm-shrinkwrap.json`,
+`yarn.lock`, `.npm-extension.cjs` or `.npm-extension.mjs`, which no install writes, the install stops and names the
+file: remove it and install again. When it has an `.npmrc`, whose settings npm reads, the install names the file and
+goes on.
 
 `frontmcp install` asks before it runs code that comes with the package. A package with no prebuilt manifest is built
 where it was fetched: `npm install` and `frontmcp build --target node` run in it, which run its install scripts and its
