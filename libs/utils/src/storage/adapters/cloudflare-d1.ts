@@ -13,7 +13,7 @@ import type {
   CompareAndSetOptions,
   SetOptions,
 } from '../types';
-import { createGlobMatcher } from '../utils/pattern';
+import { createGlobMatcher, literalPrefixOf } from '../utils/pattern';
 import { BaseStorageAdapter } from './base';
 import { DEFAULT_D1_BINDING, requireWorkerBinding } from './cloudflare-bindings';
 
@@ -36,11 +36,6 @@ function chunks<Item>(items: readonly Item[], size: number): Item[][] {
   const result: Item[][] = [];
   for (let start = 0; start < items.length; start += size) result.push(items.slice(start, start + size));
   return result;
-}
-
-function literalPrefix(pattern: string): string {
-  const end = [pattern.indexOf('*'), pattern.indexOf('?'), pattern.indexOf('\\')].filter((index) => index !== -1);
-  return end.length === 0 ? pattern : pattern.slice(0, Math.min(...end));
 }
 
 export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
@@ -253,7 +248,7 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
 
   async keys(pattern = '*'): Promise<string[]> {
     const prefixedPattern = this.prefixKey(pattern);
-    const listPrefix = literalPrefix(prefixedPattern);
+    const listPrefix = literalPrefixOf(prefixedPattern);
     const matches = createGlobMatcher(prefixedPattern);
     const { results } = await (
       await this.statement(

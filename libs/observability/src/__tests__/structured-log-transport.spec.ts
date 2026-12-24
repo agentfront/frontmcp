@@ -213,6 +213,20 @@ describe('StructuredLogTransport', () => {
     expect(sink.entries).toEqual([expect.objectContaining({ message: 'test message', attributes: { id: 1 } })]);
   });
 
+  it('should leave an object out whole when one of its getters throws', () => {
+    const sink = createMockSink();
+    const order = {
+      page: 7,
+      get total(): number {
+        throw new Error('not loaded');
+      },
+    };
+
+    new StructuredLogTransport([sink]).log(makeLogRecord({ args: [{ id: 1 }, order] }));
+
+    expect(sink.entries).toEqual([expect.objectContaining({ attributes: { id: 1 } })]);
+  });
+
   it('should include static fields in every entry', () => {
     const sink = createMockSink();
     const transport = new StructuredLogTransport([sink], {

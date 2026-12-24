@@ -164,6 +164,31 @@ describe('cimd.validator', () => {
         });
         expect(url.hostname).toBe('any.example.com');
       });
+
+      it.each([
+        ['https://trusted.example.com./client', 'trusted.example.com'],
+        ['https://trusted.example.com/client', 'Trusted.Example.com.'],
+        ['https://bücher.example/client', 'bücher.example'],
+        ['https://shop.xn--bcher-kva.example/client', '*.bücher.example'],
+      ])('matches %s with the entry %s, whichever way each writes the domain', (clientId, entry) => {
+        expect(() => validateClientIdUrl(clientId, { allowedDomains: [entry] })).not.toThrow();
+        expect(() => validateClientIdUrl(clientId, { blockedDomains: [entry] })).toThrow(CimdSecurityError);
+      });
+
+      it.each(['', '*', 'example', 'https://trusted.example.com', 'trusted.example.com:443', 'my-trusted.example.com'])(
+        'matches no other domain with the entry "%s"',
+        (entry) => {
+          expect(() =>
+            validateClientIdUrl('https://trusted.example.com/client', { blockedDomains: [entry] }),
+          ).not.toThrow();
+        },
+      );
+
+      it('accepts no domain with an empty allowedDomains', () => {
+        expect(() => validateClientIdUrl('https://trusted.example.com/client', { allowedDomains: [] })).toThrow(
+          CimdSecurityError,
+        );
+      });
     });
 
     describe('allowInsecureForTesting', () => {

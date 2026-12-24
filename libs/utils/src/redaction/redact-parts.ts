@@ -35,6 +35,15 @@ export function redactParts(value: unknown, redaction: PartsRedaction): unknown 
   const unwritten: Walk = { holders: new Set(), finished: [] };
   let redactions = 0;
 
+  // `toJSON()` runs once for each object, as in `JSON.stringify()`: it can give something else the next time
+  const forms = new Map<object, unknown>();
+  const writtenForm = (part: object): unknown => {
+    if (forms.has(part)) return forms.get(part);
+    const form = formOf(part);
+    if (form !== part) forms.set(part, form);
+    return form;
+  };
+
   const changed = <T>(from: unknown, to: T): T => {
     if (from !== to) redactions++;
     return to;
@@ -54,7 +63,7 @@ export function redactParts(value: unknown, redaction: PartsRedaction): unknown 
 
     const redactionsBefore = redactions;
     walk.holders.add(part);
-    const form = isForm ? part : formOf(part);
+    const form = isForm ? part : writtenForm(part);
     let redacted: unknown;
     if (form === part || walk === unwritten) redacted = redactMembers(part, depth + 1, walk);
     else redact(part, depth, unwritten);

@@ -155,6 +155,21 @@ describe('redactFields', () => {
     });
   });
 
+  it('should call toJSON once for each object, as JSON does', () => {
+    const pages = [1, 2, 3];
+    const next = { note: 'draft', toJSON: () => ({ page: pages.shift() }) };
+
+    expect(redactFields({ first: { next } }, ['note'])).toEqual({ first: { next: { page: 1 } } });
+    expect(pages).toEqual([2, 3]);
+  });
+
+  it('should return a record for an object whose toJSON gives none', () => {
+    const page = { note: 'draft', cursor: 7, toJSON: () => null };
+
+    expect(redactFields(page, ['note'])).toMatchObject({ note: '[REDACTED]', cursor: 7 });
+    expect(redactFields({ page }, ['note'])).toEqual({ page: null });
+  });
+
   it('should keep the name and message of an Error with a redacted member', () => {
     const error = Object.assign(new RangeError('no page left'), { page: 7, note: 'draft' });
 

@@ -8,6 +8,7 @@
  */
 
 import { MemoryStorageAdapter } from '../../storage/adapters/memory';
+import { StorageConnectionError } from '../../storage/errors';
 import type { StorageAdapter } from '../../storage/types';
 import { isBrowser, isNode } from '../runtime';
 import { KeyPersistence } from './key-persistence';
@@ -110,7 +111,9 @@ export async function createKeyPersistence(options?: CreateKeyPersistenceOptions
         adapter = new FileSystemStorageAdapter({ baseDir });
         await adapter.connect();
         connected = true;
-      } catch {
+      } catch (error) {
+        // A directory with files of 1.x that can't be renamed is not one that is unavailable: a new store would differ
+        if (error instanceof StorageConnectionError) throw error;
         adapter = new MemoryStorageAdapter();
       }
     } else if (isBrowser() && typeof indexedDB !== 'undefined') {

@@ -62,6 +62,19 @@ export interface VerifiedDpopProof {
   jti: string;
 }
 
+/**
+ * What the `cnf` claim of a token binds it to (RFC 7800): the thumbprint of a DPoP key, `'unsupported'` for a
+ * confirmation FrontMCP cannot check, such as a client certificate (`x5t#S256`, RFC 8705), or undefined for a token
+ * without `cnf`, which is a bearer token.
+ */
+export function tokenBindingOf(
+  claims: Record<string, unknown> | undefined,
+): { jkt: string } | 'unsupported' | undefined {
+  const cnf = claims?.['cnf'] as { jkt?: unknown } | null | undefined;
+  if (cnf === undefined) return undefined;
+  return typeof cnf?.jkt === 'string' ? { jkt: cnf.jkt } : 'unsupported';
+}
+
 /** The `ath` of a proof that presents `accessToken`: its SHA-256, base64url (RFC 9449 §4.2). */
 export function dpopAccessTokenHash(accessToken: string): string {
   return sha256Base64url(accessToken);

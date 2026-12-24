@@ -5,7 +5,13 @@
  */
 import { ISSUING_SERVER_CLAIM } from '../issuing-server.utils';
 import { isOwnResource } from '../own-resource';
-import { grantTimeClaims, grantTimesOfToken, isReservedJwtClaim, signInClaimsOf } from '../sign-in-claims';
+import {
+  grantTimeClaims,
+  grantTimesOfToken,
+  isReservedJwtClaim,
+  isUnverifiedEmail,
+  signInClaimsOf,
+} from '../sign-in-claims';
 import { unforwardedTenantClaim, unverifiedLocalSignIn } from '../sign-in-policy';
 import { subjectFromProvider } from '../sign-in-subject';
 import { SUBJECT_ID_CLAIM } from '../subject-identifier';
@@ -265,5 +271,15 @@ describe('unforwardedTenantClaim', () => {
       claim: 'organization',
       refuse: true,
     });
+  });
+});
+
+describe('isUnverifiedEmail', () => {
+  it('is true only when the claims say false, as a boolean or as text', () => {
+    expect([false, 'false'].map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual([true, true]);
+    expect([true, 'true', undefined, null, 0].map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual(
+      Array(5).fill(false),
+    );
+    expect(isUnverifiedEmail(undefined)).toBe(false);
   });
 });

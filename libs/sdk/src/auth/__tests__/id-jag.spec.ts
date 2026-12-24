@@ -178,6 +178,17 @@ describe('ID-JAG grant (SEP-990)', () => {
     });
   });
 
+  it('says in the access token that the provider did not verify the email', async () => {
+    const server = await serverWith();
+
+    const issued = await redeem(server, await idJag({ email_verified: false }));
+
+    expect(decodeJwtPayload(issued.body['access_token'] as string)).toMatchObject({
+      email: 'dana@acme.example',
+      email_verified: false,
+    });
+  });
+
   it('names the identity provider without the slash its issuer has at the end', async () => {
     const server = await serverWith({ assertionGrants: grants({ issuer: `${IDP}/` }) });
 

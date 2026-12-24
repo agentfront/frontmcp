@@ -492,7 +492,7 @@ describe('OAuth Callback Flow — the session credential vault at sign-in', () =
     const { vault, adapter, run } = await signIn({ ok: true, sub: SUBJECT });
     const connectedVaultId = await vault.ensureVault(SUBJECT);
     await vault.store(SUBJECT, connectedVaultId, 'github', { secret: 'gh-token' });
-    jest.spyOn(vault, 'rotateVault').mockRejectedValue(new Error('storage down'));
+    jest.spyOn(adapter, 'set').mockRejectedValue(new Error('storage down'));
 
     const { state, output } = await run();
 

@@ -1,6 +1,7 @@
 /**
  * DPoP-bound tokens (RFC 9449, SEP-1932): with `auth.dpop`, the token endpoint binds a token to the key of a request
- * that sends a proof, and the MCP endpoint accepts a bound token only with the `DPoP` scheme and a proof by that key.
+ * that sends a proof, and the MCP endpoint and /oauth/userinfo accept a bound token only with the `DPoP` scheme and a
+ * proof by that key.
  */
 import 'reflect-metadata';
 
@@ -187,6 +188,26 @@ describe('DPoP-bound tokens', () => {
       expect(answer.status).toBe(401);
       expect(answer.headers.get('www-authenticate')).toContain('not bound to a DPoP key');
     });
+  });
+
+  it('answers /oauth/userinfo for a bound token with a proof for that request, and names the scheme otherwise', async () => {
+    const server = await serverWith();
+    const key = await DpopKey.generate();
+    const token = (await machineToken(server, key)).body['access_token'] as string;
+    const url = `${ORIGIN}/oauth/userinfo`;
+    const userinfo = (dpop?: string) =>
+      httpGet(server.handler, '/oauth/userinfo', HOST, { authorization: `DPoP ${token}`, ...(dpop && { dpop }) });
+
+    const answer = await userinfo(await key.proof('GET', url, { accessToken: token }));
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ sub: `client:${AGENT.id}` });
+
+    const unproved = await userinfo();
+    expect(unproved.status).toBe(401);
+    expect(await unproved.json()).toMatchObject({ error: 'invalid_dpop_proof' });
+    expect(unproved.headers.get('www-authenticate')).toMatch(/^DPoP error="invalid_dpop_proof".*algs="ES256/);
+    const anonymous = await httpGet(server.handler, '/oauth/userinfo', HOST);
+    expect(anonymous.headers.get('www-authenticate')).toMatch(/^Bearer error="invalid_token", DPoP algs="ES256/);
   });
 
   it('refuses every bearer token with dpop.required, and says so in the protected resource metadata', async () => {

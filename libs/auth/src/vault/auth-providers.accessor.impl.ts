@@ -202,6 +202,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
 
     // 4. Ask the credential source, then load via factory
     const mark = await this.changeMarkOf(config);
+    const replaced = options?.forceRefresh ? (await this.loadFromVault<T>(target, config))?.credential : undefined;
     const fromSource = await this.loadFromSource<T>(target, config);
     const loaded = fromSource ?? (await this.loader.load(config, this.factoryContextOf(target)));
     if (!loaded) {
@@ -214,7 +215,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     });
 
     // 5. Store in vault and cache
-    return this.keepLoaded(target, config, loaded as ResolvedCredential<T>, mark);
+    return this.keepLoaded(target, config, loaded as ResolvedCredential<T>, mark, replaced);
   }
 
   async getMany(
@@ -638,7 +639,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     });
     if (!refreshed) return null;
     this.noteUse({ type: 'refreshed', providers: [target.provider], ...connectionField(target.connection) });
-    return this.keepLoaded(target, config, refreshed, mark, { refreshed: existingCredential });
+    return this.keepLoaded(target, config, refreshed, mark, existingCredential);
   }
 
   /** A live credential the vault keeps in place of the one being refreshed, kept by another refresh or change. */
@@ -770,40 +771,23 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
   }
 
   /**
-   * Keep a credential a load returned, unless the caller's credentials changed while it loaded (`set()`, `rotate()`,
-   * `revoke()`, here or on another instance): then what the vault keeps now is answered, and the load is dropped. A
-   * refresh is kept only while the vault still keeps the credential it refreshed; else the newer one is answered.
+   * Keep a credential a load or a refresh returned, unless the caller's credentials changed meanwhile (`set()`,
+   * `rotate()`, `revoke()`, here or on another instance): then what the vault keeps now is answered, and the loaded one
+   * is dropped. It is stored only while the vault keeps no live credential, or still the one it takes the place of
+   * (`replaced`); else the newer one is answered.
    */
   private async keepLoaded<T extends Credential>(
     target: CredentialTarget,
     config: NormalizedProviderConfig<T>,
     loaded: ResolvedCredential<T>,
     mark: string | null | symbol,
-    refresh?: { refreshed: Credential | undefined },
+    replaced: Credential | undefined,
   ): Promise<ResolvedCredential<T> | null> {
     if ((await this.changeMarkOf(config)) !== mark) {
-      const current = await this.loadFromVault<T>(target, config);
-      if (!current || !this.isValid(current)) return null;
-      this.cache.set(target.name, current, config.cacheTtl);
+      const current = await this.liveFromVault<T>(target, config);
+      if (current) this.cache.set(target.name, current, config.cacheTtl);
       return current;
     }
-    if (refresh) return this.keepRefreshed(target, config, loaded, refresh.refreshed, mark);
-    await this.storeInVault(target, loaded, config);
-    this.cache.set(target.name, loaded, config.cacheTtl);
-    return loaded;
-  }
-
-  /**
-   * Store a refreshed credential unless the vault keeps a live one other than the credential it was refreshed from; then
-   * that newer one is answered, and the refresh is dropped.
-   */
-  private async keepRefreshed<T extends Credential>(
-    target: CredentialTarget,
-    config: NormalizedProviderConfig<T>,
-    loaded: ResolvedCredential<T>,
-    refreshedFrom: Credential | undefined,
-    mark: string | null | symbol,
-  ): Promise<ResolvedCredential<T> | null> {
     let newer: Credential | null | undefined;
     try {
       newer = await this.vault.storeRefreshedCredential(
@@ -813,7 +797,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
         config.scope,
         this.userId,
         config.cacheTtl,
-        (kept) => kept === null || sameCredential(kept, refreshedFrom),
+        (kept) => kept === null || sameCredential(kept, replaced),
         async () => (await this.changeMarkOf(config)) === mark,
       );
     } catch (error) {
@@ -824,7 +808,7 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       this.cache.set(target.name, loaded, config.cacheTtl);
       return loaded;
     }
-    this.logger?.debug(`Another refresh of "${target.name}" kept a newer credential; this one is dropped`);
+    this.logger?.debug(`The credential loaded for "${target.name}" is dropped: it changed meanwhile`);
     const current = await this.liveFromVault<T>(target, config);
     if (current) this.cache.set(target.name, current, config.cacheTtl);
     return current;
@@ -1120,29 +1104,6 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
       if (error instanceof CredentialStoreUnavailableError) throw error;
       logCredentialError(this.logger, `Failed to load from vault "${target.name}"`, error);
       return null;
-    }
-  }
-
-  /**
-   * Store credential in vault storage
-   */
-  private async storeInVault<T extends Credential>(
-    target: CredentialTarget,
-    resolved: ResolvedCredential<T>,
-    config: NormalizedProviderConfig<T>,
-  ): Promise<void> {
-    try {
-      await this.vault.storeCredential(
-        this.context.sessionId,
-        target.name,
-        resolved.credential,
-        config.scope,
-        this.userId,
-        config.cacheTtl,
-      );
-    } catch (error) {
-      if (error instanceof CredentialStoreUnavailableError) throw error;
-      logCredentialError(this.logger, `Failed to store in vault "${target.name}"`, error);
     }
   }
 

@@ -1,7 +1,8 @@
-import { JwksService } from '@frontmcp/auth';
+import { JwksService, providerAddressProblem } from '@frontmcp/auth';
 
 import { FrontMcpAuth, isPublicUrlPinned, ProviderScope, type ScopeEntry, type ServerRequest } from '../../common';
 import { type TransparentAuthOptions } from '../../common/types/options/auth';
+import { AuthConfigurationError } from '../../errors';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { oauthConnectFlow } from '../flows/oauth-flows';
 import SessionVerifyFlow from '../flows/session.verify.flow';
@@ -43,6 +44,8 @@ export class RemotePrimaryAuth extends FrontMcpAuth<TransparentAuthOptions> {
 
   protected async initialize() {
     const scope = this.providers.getActiveScope();
+    const addressProblem = providerAddressProblem(this.options.provider);
+    if (addressProblem) throw new AuthConfigurationError(`auth.provider ${this.options.provider} ${addressProblem}`);
     // Allowed hosts that name several hosts are several audiences unless one is configured (BC2-212)
     assertTransparentAudienceConfigured(this.options, scope);
 

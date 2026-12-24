@@ -668,9 +668,12 @@ export {
   scopesFromClaims,
   // Redirect URIs
   isLoopbackRedirectUri,
+  // Provider addresses
+  providerAddressProblem,
   // Caller keys
   issuerSubjectKey,
   issuerTenantSubjectKey,
+  subjectIssuerOf,
   // Subject identifiers (RFC 9493)
   issuerSubjectIdentifier,
   serverSubjectIdentifier,
@@ -691,8 +694,10 @@ export {
   grantTimeClaims,
   grantTimesOfToken,
   isReservedJwtClaim,
+  isUnverifiedEmail,
   signInClaimsOf,
   subjectFromProvider,
+  subjectOfValue,
   type SubjectFromOptions,
   unforwardedTenantClaim,
   unverifiedLocalSignIn,

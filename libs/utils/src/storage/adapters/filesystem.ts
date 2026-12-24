@@ -19,9 +19,9 @@
  * ```
  */
 
-import { bytesToHex, randomBytes } from '../../crypto';
+import { bytesToHex, randomBytes, sha256Hex } from '../../crypto';
 import { fileExists, mkdir, readdir, readFile, readJSON, rename, unlink, writeFile } from '../../fs';
-import { StorageOperationError } from '../errors';
+import { StorageConnectionError, StorageOperationError } from '../errors';
 import type { SetOptions } from '../types';
 import { createGlobMatcher } from '../utils/pattern';
 import { BaseStorageAdapter } from './base';
@@ -61,7 +61,16 @@ export interface FileSystemAdapterOptions {
 interface FileEntry {
   value: string;
   expiresAt?: number;
+  /** The key, in a file whose name is the hash of it. */
+  key?: string;
 }
+
+/** The longest file name most disks take. */
+const MAX_FILE_NAME_LENGTH = 255;
+/** What a file's name has added while it is written: a '.', 16 hexadecimal digits and '.tmp'. */
+const TEMP_SUFFIX_LENGTH = 21;
+/** Starts the name of a file named by the hash of its key. An encoded key has no '.'. */
+const HASHED_NAME_PREFIX = 'sha256.';
 
 /**
  * Filesystem-based storage adapter.
@@ -127,6 +136,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
 
     // Create the base directory with dirMode; an existing directory keeps its permissions
     await mkdir(this.baseDir, { recursive: true, mode: this.dirMode });
+    await this.renameEarlierFiles();
 
     this.connected = true;
   }
@@ -202,7 +212,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     }
 
     // Atomic write: write to temp file then rename
-    await this.atomicWrite(filePath, entry);
+    await this.writeEntry(key, entry);
   }
 
   async delete(key: string): Promise<boolean> {
@@ -252,7 +262,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
 
     // Update expiration
     entry.expiresAt = Date.now() + ttlSeconds * 1000;
-    await this.atomicWrite(filePath, entry);
+    await this.writeEntry(key, entry);
 
     return true;
   }
@@ -293,10 +303,10 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
       for (const file of files) {
         if (!file.endsWith(this.extension)) continue;
 
-        const key = this.pathToKey(file);
+        const key = await this.keyOfFile(file);
 
         // Check if key matches pattern
-        if (!matches(key)) continue;
+        if (key === undefined || !matches(key)) continue;
 
         // Check expiration
         const filePath = this.keyToPath(key);
@@ -360,7 +370,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
       newEntry.expiresAt = entry.expiresAt;
     }
 
-    await this.atomicWrite(filePath, newEntry);
+    await this.writeEntry(key, newEntry);
 
     return newValue;
   }
@@ -387,29 +397,75 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   }
 
   /**
-   * Convert a storage key to a file path.
-   * Sanitizes the key to be filesystem-safe.
+   * Convert a storage key to a file path: the key encoded to be filesystem-safe, or the hash of a key whose file name
+   * would be longer than a disk takes, also while it is written.
    */
   private keyToPath(key: string): string {
-    // Encode the key to be filesystem-safe
     const safeKey = this.encodeKey(key);
-    return `${this.baseDir}/${safeKey}${this.extension}`;
+    const tooLong = safeKey.length + this.extension.length + TEMP_SUFFIX_LENGTH > MAX_FILE_NAME_LENGTH;
+    const name = tooLong ? `${HASHED_NAME_PREFIX}${sha256Hex(key)}` : safeKey;
+    return `${this.baseDir}/${name}${this.extension}`;
   }
 
-  /**
-   * Convert a filename back to a storage key.
-   */
-  private pathToKey(filename: string): string {
-    const safeKey = filename.slice(0, -this.extension.length);
-    return this.decodeKey(safeKey);
+  /** Whether a file is named by the hash of its key, which its entry then holds. */
+  private isNamedByHash(filePath: string): boolean {
+    return filePath.startsWith(`${this.baseDir}/${HASHED_NAME_PREFIX}`);
+  }
+
+  /** The storage key of a file, or undefined for one named like a hashed key that this store didn't write. */
+  private async keyOfFile(filename: string): Promise<string | undefined> {
+    const filePath = `${this.baseDir}/${filename}`;
+    if (!this.isNamedByHash(filePath))
+      return this.decodeKey(filename.slice(0, filename.length - this.extension.length));
+    const key = (await this.readEntry(filePath))?.key;
+    return typeof key === 'string' && this.keyToPath(key) === filePath ? key : undefined;
   }
 
   /**
    * Encode a key to be filesystem-safe.
-   * Uses URL encoding to handle special characters.
+   * Uses URL encoding, for upper-case letters too: a disk may take names that differ in letter case only for one file.
    */
   private encodeKey(key: string): string {
-    return encodeURIComponent(key).replace(/\./g, '%2E');
+    return encodeURIComponent(key).replace(/%[0-9A-F]{2}|[A-Z.]/g, (part) =>
+      part.length > 1 ? part : `%${part.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  }
+
+  /**
+   * Give the files of earlier versions, whose names kept upper-case letters, the names their keys have now.
+   *
+   * @throws StorageConnectionError when the directory can't be listed, or a file can't be read or renamed: its value
+   *   would not be found
+   */
+  private async renameEarlierFiles(): Promise<void> {
+    const files = await readdir(this.baseDir).catch((error: Error) => {
+      throw new StorageConnectionError(`Failed to list the files in "${this.baseDir}"`, error, 'filesystem');
+    });
+    for (const file of files) {
+      const name = file.slice(0, file.length - this.extension.length);
+      if (!file.endsWith(this.extension) || !/[A-Z]/.test(name.replace(/%[0-9A-F]{2}/g, ''))) continue;
+      const earlierPath = `${this.baseDir}/${file}`;
+      const entry = await this.readEarlierEntry(file);
+      if (typeof entry?.value !== 'string') continue;
+      try {
+        const key = this.decodeKey(name);
+        if (this.isNamedByHash(this.keyToPath(key))) {
+          await this.writeEntry(key, entry);
+          await unlink(earlierPath);
+        } else {
+          await rename(earlierPath, this.keyToPath(key));
+        }
+      } catch (e) {
+        const error = e as NodeJS.ErrnoException;
+        // No code: not a name this store gives. ENOENT: another process that connects renamed the file
+        if (error.code === undefined || error.code === 'ENOENT' || this.isExpired(entry)) continue;
+        throw new StorageConnectionError(
+          `Failed to rename "${file}", a file of an earlier version`,
+          error,
+          'filesystem',
+        );
+      }
+    }
   }
 
   /**
@@ -425,6 +481,24 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   private async readEntry(filePath: string): Promise<FileEntry | null> {
     try {
       return await readJSON<FileEntry>(filePath);
+    } catch {
+      return null;
+    }
+  }
+
+  /** The entry in a file of an earlier version, or null when the file is gone or holds none. */
+  private async readEarlierEntry(file: string): Promise<FileEntry | null> {
+    let content: string;
+    try {
+      content = await readFile(`${this.baseDir}/${file}`);
+    } catch (e) {
+      const error = e as NodeJS.ErrnoException;
+      // ENOENT: another process that connects renamed the file. EISDIR: a directory, which holds no value
+      if (error.code === 'ENOENT' || error.code === 'EISDIR') return null;
+      throw new StorageConnectionError(`Failed to read "${file}", a file of an earlier version`, error, 'filesystem');
+    }
+    try {
+      return JSON.parse(content) as FileEntry | null;
     } catch {
       return null;
     }
@@ -451,6 +525,12 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
       }
       throw e;
     }
+  }
+
+  /** Write the entry of a key, with the key in it where the file's name does not give it. */
+  private async writeEntry(key: string, entry: FileEntry): Promise<void> {
+    const filePath = this.keyToPath(key);
+    await this.atomicWrite(filePath, this.isNamedByHash(filePath) ? { ...entry, key } : entry);
   }
 
   /**

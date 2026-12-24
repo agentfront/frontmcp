@@ -410,6 +410,33 @@ describe('WagRegistry write rules', () => {
     }
   });
 
+  it('keeps audTenants when a patch holds it as undefined, and clears another field that does', async () => {
+    const { registry } = await harness();
+    await registry.add(admin(), adminEntry({ audTenants: { 'acme-prod': 'A' }, maxAgents: 5 }));
+
+    const updated = await registry.update(admin(), 'acme', { audTenants: undefined, maxAgents: undefined });
+
+    expect(updated).toMatchObject({ audTenants: { 'acme-prod': 'A' }, version: 2 });
+    expect(updated).not.toHaveProperty('maxAgents');
+  });
+
+  it('takes a scope a tenant admin adds to an active entry only once it is disabled, and approved again', async () => {
+    const { registry } = await harness();
+    const both = { scopes: ['tickets:read', 'tickets:write'] };
+    await registry.add(tenantAdmin('A'), tenantEntry({ scopes: ['tickets:read'] }));
+    await registry.approve(admin(), 'acme');
+
+    expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', both))).toEqual([
+      'only a registry administrator adds scopes to an active entry: tickets:write. ' +
+        'Disable the entry, change its scopes and have it approved again',
+    ]);
+    expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { scopes: [] }))).toBe('accepted');
+    await registry.disable(tenantAdmin('A'), 'acme');
+    expect(await registry.update(tenantAdmin('A'), 'acme', both)).toMatchObject({ ...both, status: 'disabled' });
+    expect(await registry.approve(admin(), 'acme')).toMatchObject({ ...both, status: 'active' });
+    expect(await problemsOf(registry.update(admin(), 'acme', { scopes: ['tickets:write'] }))).toBe('accepted');
+  });
+
   it('never adds a removed id again, nor a static one', async () => {
     const { registry, store } = await harness({
       staticEntries: [{ profile: 'wag', id: 'static', issuer: 'https://static.example.com', jwks: { keys: [] } }],

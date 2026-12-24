@@ -121,6 +121,53 @@ describe('SessionCredentialVault', () => {
     });
   });
 
+  describe('startSession', () => {
+    it('holds the credentials of the new session alone, with their metadata', async () => {
+      await vault.startSession('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+      const metadata = { workspace: 'design' };
+
+      await vault.startSession('user-alpha', [
+        { key: 'crm', secret: 'sk-2', metadata },
+        { key: 'mail', secret: 'sk-3' },
+      ]);
+
+      expect(await vault.list('user-alpha')).toEqual(['crm', 'mail']);
+      expect(await vault.get('user-alpha', 'crm')).toEqual({ secret: 'sk-2', metadata });
+    });
+
+    it('keeps the vault a subject has when a credential of the new session cannot be stored', async () => {
+      await vault.startSession('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+      const write = adapter.set.bind(adapter);
+      jest.spyOn(adapter, 'set').mockImplementation(async (key, value, options) => {
+        if (key.endsWith(':mail')) throw new Error('storage down');
+        return write(key, value, options);
+      });
+
+      const started = vault.startSession('user-alpha', [
+        { key: 'crm', secret: 'sk-2' },
+        { key: 'mail', secret: 'sk-3' },
+      ]);
+
+      await expect(started).rejects.toThrow('storage down');
+      expect(await vault.list('user-alpha')).toEqual(['acme']);
+      expect(await vault.get('user-alpha', 'acme')).toEqual({ secret: 'sk-1' });
+    });
+
+    it('empties the vault a subject has when the session brings no credential', async () => {
+      await vault.startSession('user-alpha', [{ key: 'acme', secret: 'sk-1' }]);
+
+      await vault.startSession('user-alpha');
+
+      expect(await vault.list('user-alpha')).toEqual([]);
+    });
+
+    it('creates no vault for a subject without one when the session brings no credential', async () => {
+      await vault.startSession('user-alpha');
+
+      expect(await vault.getVaultId('user-alpha')).toBeUndefined();
+    });
+  });
+
   describe('ensureVault (create when absent, keep when present)', () => {
     it('creates a vault for a subject that has none', async () => {
       const vaultId = await vault.ensureVault('user-alpha');

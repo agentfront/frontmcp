@@ -205,12 +205,14 @@ export class RedisSkillHttpCache implements SkillHttpCache {
   private readonly getClient: () => Promise<RedisClient>;
   private readonly listKeys: (client: RedisClient, pattern: string) => Promise<string[]>;
   private readonly deleteKeys: (client: RedisClient, keys: string[]) => Promise<unknown>;
+  private readonly close?: () => Promise<unknown>;
 
   /**
    * @param options.listKeys how to find the keys matching a pattern; by default the client's `keys()`
    *   (Upstash). A Redis server or cluster is scanned instead (the factory passes SCAN over every master).
    * @param options.deleteKeys how to delete several keys; by default one `del(...keys)` (one DEL per
    *   key on a cluster, whose keys span hash slots).
+   * @param options.close closes the connection when the cache is disposed; without it the client stays open.
    */
   constructor(options: {
     getClient: () => Promise<RedisClient>;
@@ -218,6 +220,7 @@ export class RedisSkillHttpCache implements SkillHttpCache {
     ttlMs?: number;
     listKeys?: (client: RedisClient, pattern: string) => Promise<string[]>;
     deleteKeys?: (client: RedisClient, keys: string[]) => Promise<unknown>;
+    close?: () => Promise<unknown>;
   }) {
     this.getClient = options.getClient;
     this.keyPrefix = options.keyPrefix ?? 'frontmcp:skills:cache:';
@@ -225,6 +228,7 @@ export class RedisSkillHttpCache implements SkillHttpCache {
     this.listKeys =
       options.listKeys ?? ((client, pattern) => (client.keys ? client.keys(pattern) : Promise.resolve([])));
     this.deleteKeys = options.deleteKeys ?? ((client, keys) => client.del(...keys));
+    this.close = options.close;
   }
 
   async getLlmTxt(): Promise<string | null> {
@@ -295,7 +299,7 @@ export class RedisSkillHttpCache implements SkillHttpCache {
   }
 
   async dispose(): Promise<void> {
-    // Redis client lifecycle is managed externally
+    await this.close?.();
   }
 
   private async get<T>(key: string): Promise<T | null> {

@@ -27,7 +27,7 @@ function fakeNetwork(answers: Record<string, Answer>) {
 
 const tokenAnswer: Answer = () => json({ access_token: 'issued', expires_in: 600 });
 
-function source(remoteUrl: string, extra: { issuer?: string } = {}) {
+function source(remoteUrl: string, extra: { issuer?: string; tokenUrl?: string } = {}) {
   return new RemoteOAuthTokenSource('status', remoteUrl, { clientId: 'help-desk', clientSecret: 's3cret', ...extra });
 }
 
@@ -157,5 +157,58 @@ describe('RemoteOAuthTokenSource — the issuer when none is configured or named
     );
     expect(tokenForms).toHaveLength(0);
     expect(asked).not.toContain('http://remote.test/other/token');
+  });
+});
+
+describe('RemoteOAuthTokenSource — addresses in production', () => {
+  const environment = process.env['NODE_ENV'];
+
+  beforeEach(() => {
+    process.env['NODE_ENV'] = 'production';
+  });
+
+  afterEach(() => {
+    process.env['NODE_ENV'] = environment;
+  });
+
+  const RULE = 'must be an https URL in production; only a loopback address may use http';
+
+  it.each([
+    ['http://remote.test/mcp', {}, `the remote URL http://remote.test/mcp ${RULE}`],
+    [
+      'https://remote.test/mcp',
+      { tokenUrl: 'http://auth.test/token' },
+      `remoteAuth.tokenUrl http://auth.test/token ${RULE}`,
+    ],
+    ['https://remote.test/mcp', { issuer: 'http://auth.test' }, `remoteAuth.issuer http://auth.test ${RULE}`],
+    [
+      'https://remote.test/mcp',
+      { issuer: 'https://auth.test' },
+      `the published token endpoint http://auth.test/token ${RULE}`,
+    ],
+  ])('asks no token for %s with %j when an address is on http', async (remoteUrl, extra, problem) => {
+    const { tokenForms } = fakeNetwork({
+      'https://auth.test/.well-known/oauth-authorization-server': () =>
+        json({ issuer: 'https://auth.test', token_endpoint: 'http://auth.test/token' }),
+      'http://auth.test/token': tokenAnswer,
+    });
+
+    const outcome = await source(remoteUrl, extra)
+      .authorization()
+      .then(
+        () => 'a token was asked for',
+        (error: Error) => error.message,
+      );
+
+    expect(outcome).toContain(problem);
+    expect(tokenForms).toHaveLength(0);
+  });
+
+  it('asks one over http on a loopback host', async () => {
+    const { tokenForms } = fakeNetwork({ 'http://127.0.0.1:9400/token': tokenAnswer });
+
+    await source('http://127.0.0.1:9500/mcp', { tokenUrl: 'http://127.0.0.1:9400/token' }).authorization();
+
+    expect(tokenForms).toHaveLength(1);
   });
 });

@@ -141,13 +141,27 @@ export async function wagRegistryPatchedInput(
   const shapeProblems = inputShapeProblems(patch, true);
   if (shapeProblems.length > 0) return { problems: shapeProblems };
   const storedFields = inputFieldsOf(stored);
-  const merged = { ...storedFields, ...(patch as WagRegistryEntryPatch) } as Record<string, unknown>;
-  // A field the patch sets to undefined is cleared
+  // audTenants names the entry's tenant, which never changes: a patch replaces it, and never clears it
+  const { audTenants = storedFields.audTenants, ...changes } = patch as WagRegistryEntryPatch;
+  const merged = { ...storedFields, ...changes, audTenants } as Record<string, unknown>;
+  // Any other field the patch sets to undefined is cleared
   const entry = withoutUndefined(merged) as unknown as WagRegistryEntryInput;
   const tenantProblems = tenantRuleProblems(entry, actor);
   if (tenantProblems.length > 0) return { problems: tenantProblems };
   const problems = wagRegistryEntryProblems(entry, actor, keepingStoredTenants(await limitsOf(entry), storedFields));
+  problems.push(...addedScopeProblems(stored, entry, actor));
   return problems.length > 0 ? { problems } : { entry };
+}
+
+/** An approval covers the scopes the entry had, so only a registry administrator adds one to an active entry. */
+function addedScopeProblems(stored: WagStoredEntry, entry: WagRegistryEntryInput, actor: WagRegistryActor): string[] {
+  if (actor.registryAdmin || stored.status !== 'active') return [];
+  const added = (entry.scopes ?? []).filter((scope) => !stored.scopes?.includes(scope));
+  if (added.length === 0) return [];
+  return [
+    `only a registry administrator adds scopes to an active entry: ${added.join(', ')}. ` +
+      'Disable the entry, change its scopes and have it approved again',
+  ];
 }
 
 /** The limits of an update, under which a tenant the entry already names is not read back again. */

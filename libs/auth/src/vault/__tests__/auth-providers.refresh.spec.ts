@@ -366,6 +366,58 @@ describe('AuthProvidersAccessor.refresh()', () => {
   });
 });
 
+describe('AuthProvidersAccessor.get()', () => {
+  /** A provider whose factory answers `at-1`, `at-2`, ... once `loads` of them run at the same time. */
+  function loadedTogether(loads: number): CredentialProviderConfig<OAuth> {
+    let started = 0;
+    return {
+      name: 'github',
+      scope: 'user',
+      loading: 'lazy',
+      factory: async () => {
+        const own = ++started;
+        await waitFor(() => started >= loads);
+        return oauth(`at-${own}`, `rt-${own}`);
+      },
+    };
+  }
+
+  it('gives two requests that load a credential at the same time the one that was kept first', async () => {
+    const storage = await memoryStore();
+    const provider = loadedTogether(2);
+    const [one, other] = [instanceOf(storage, provider), instanceOf(storage, provider)];
+
+    const [first, second] = await Promise.all([one.request().get('github'), other.request().get('github')]);
+    const later = await one.request().get('github');
+
+    expect({
+      loaded: first !== null,
+      sameForBoth: accessTokenOf(first) === accessTokenOf(second),
+      sameLater: accessTokenOf(first) === accessTokenOf(later),
+    }).toEqual({ loaded: true, sameForBoth: true, sameLater: true });
+  });
+
+  it('keeps the credential of a forced load in place of the one the vault had', async () => {
+    const one = instanceOf(await memoryStore(), loadedTogether(1));
+    await one.request().get('github');
+
+    const forced = await one.request().get('github', { forceRefresh: true });
+
+    expect(accessTokenOf(forced)).toBe('at-2');
+    expect(await keptIn(one.vault)).toBe('rt-2');
+  });
+
+  it('keeps nothing of a loaded credential that has already expired', async () => {
+    const storage = await memoryStore();
+    const expired = { ...oauth('at-1', 'rt-1'), expiresAt: Date.now() - 1_000 };
+    const one = instanceOf(storage, { ...loadedTogether(1), factory: async () => expired });
+
+    await one.request().get('github');
+
+    expect(await storage.keys('*')).toEqual([]);
+  });
+});
+
 describe('AuthProvidersVault.storeRefreshedCredential()', () => {
   const stillRt0 = (kept: { type: string } | null) => kept === null || (kept as OAuth).refreshToken === 'rt-0';
 
@@ -458,6 +510,47 @@ describe('AuthProvidersVault.storeRefreshedCredential()', () => {
 
     expect(answer).toBeNull();
     expect(await storage.keys('*:github')).toEqual([]);
+  });
+
+  it('takes it out again on a store without compare-and-set too', async () => {
+    const storage = await memoryStore();
+    const vault = new AuthProvidersVault(withoutCompareAndSet(storage), { pepper: 'refresh-spec' });
+
+    const answer = await vault.storeRefreshedCredential(
+      SESSION,
+      'github',
+      oauth('at-a', 'rt-a'),
+      'user',
+      'alice',
+      undefined,
+      () => true,
+      async () => false,
+    );
+
+    expect(answer).toBeNull();
+    expect(await storage.keys('*:github')).toEqual([]);
+  });
+
+  it('leaves the record a change stored meanwhile, of the same credential too, on a store without compare-and-set', async () => {
+    const storage = await memoryStore();
+    const vault = new AuthProvidersVault(withoutCompareAndSet(storage), { pepper: 'refresh-spec' });
+
+    const answer = await vault.storeRefreshedCredential(
+      SESSION,
+      'github',
+      oauth('at-a', 'rt-a'),
+      'user',
+      'alice',
+      undefined,
+      () => true,
+      async () => {
+        await vault.storeCredential(SESSION, 'github', oauth('at-a', 'rt-a'), 'user', 'alice', 60_000);
+        return false;
+      },
+    );
+
+    expect(answer).toMatchObject({ accessToken: 'at-a' });
+    expect(await keptIn(vault)).toBe('rt-a');
   });
 
   it('keeps the TTL of the credential it stores', async () => {

@@ -7,6 +7,7 @@
  */
 import { StorageNotSupportedError, StorageOperationError } from '../../errors';
 import type { CloudflareKvNamespace } from '../../types';
+import { escapeGlob } from '../../utils/pattern';
 import { setWorkerBindings } from '../cloudflare-bindings';
 import { CloudflareKvStorageAdapter } from '../cloudflare-kv';
 
@@ -143,6 +144,18 @@ describe('CloudflareKvStorageAdapter', () => {
       expect(await adapter.keys('session:*')).toEqual(['session:1']);
       expect((await adapter.keys('*')).length).toBe(4);
     });
+
+    it.each(['a*', 'a?', 'a[b-d]', 'a\\b'])(
+      'lists the keys under the escaped name "%s", and no others',
+      async (name) => {
+        const { adapter } = await mkAdapter('mcp:');
+        for (const key of [`user:${name}:1`, `user:${name}:2`, 'user:ab:1', 'team:a:1']) await adapter.set(key, 'v');
+
+        const listed = await adapter.keys(`user:${escapeGlob(name)}:*`);
+
+        expect(listed.sort()).toEqual([`user:${name}:1`, `user:${name}:2`]);
+      },
+    );
   });
 
   describe('ping / connection', () => {
