@@ -33,7 +33,7 @@ const REVIEW_LINE =
   '\nREVIEW: the server checks each script and call first. ' +
   'needs_changes: fix what the findings say and send again. ' +
   'needs_approval: a person approves, then codecall.resume the run if the result has "paused", else send the same script again. ' +
-  'denied: do not retry. review_failed: its message says whether anything ran.';
+  'denied: do not retry; with "paused", its reason says what to do. review_failed: its message says whether anything ran.';
 
 /** How a script keeps values for the caller's later scripts, for `keep.ttlSeconds`. */
 function keepLineOf(ttlSeconds: number): string {

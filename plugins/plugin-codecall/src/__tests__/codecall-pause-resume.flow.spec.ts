@@ -30,6 +30,7 @@ import { mkdtemp, rm, type StorageConfig } from '@frontmcp/utils';
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput, CodeCallVmRuntime } from '../codecall.types';
 import { KeptValueCalls } from '../kept-values/kept-value-calls';
+import { RunReview } from '../review/run-review';
 import { callIdempotencyKey } from '../runs/call-idempotency-key';
 import { CodeCallRunStore } from '../runs/run-record.store';
 import { CodeCallRunStoreToken, type CodeCallRunRecord } from '../runs/run-record.types';
@@ -542,6 +543,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       status: 'denied',
       reason: 'Mail goes to our own domain only',
       runId: paused.runId,
+      paused: { call: { position: 1, tool: 'mail.send' } },
     });
     expect(called('mail.send')).toBe(0);
     expect(await call(client, 'codecall.status', { runId: paused.runId })).toMatchObject({ status: 'paused' });
@@ -551,6 +553,67 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       status: 'ok',
       result: { sent: 'ops@example.com' },
     });
+  });
+
+  describe('when a tool whose result the run replays is not allowed any more', () => {
+    const refusedOnResume = async (name: string) => {
+      const client = await open(serverConfig({ vm, runs: { storage: { type: 'memory' } } }), `${name}-${runtime}`);
+      const { runId } = await call(client, 'codecall.execute', {
+        script:
+          "await callTool('reports.archive', {});\nawait callTool('orders.note', { id: 'o1', text: 'refund' });\n" +
+          "return await callTool('orders.refund', { id: 'o1', cents: -1 });",
+      });
+      const resume = () => call<Answer & { reason?: string }>(client, 'codecall.resume', { runId, arguments: REFUND });
+      archiveIsOn = false;
+      const refused = await resume().finally(() => (archiveIsOn = true));
+      return { client, runId, refused, resume };
+    };
+    const REFUND = { id: 'o1', cents: 5 };
+
+    it('says that the run is still paused, and to cancel it before its calls are sent in a new script', async () => {
+      const { client, runId, refused, resume } = await refusedOnResume('replay-refused');
+
+      expect(refused).toMatchObject({ status: 'denied', runId, paused: { call: { tool: 'orders.refund' } } });
+      expect(refused.reason).toBe(
+        'Tool "reports.archive", whose result the run would replay, is no longer allowed for this caller; ' +
+          'the run was not resumed; "reports.archive", "orders.note" already ran; ' +
+          'cancel this run with codecall.cancel before you send the calls that did not run in a new script',
+      );
+      await call(client, 'codecall.cancel', { runId });
+      const script = `return await callTool('orders.refund', ${JSON.stringify(REFUND)});`;
+      expect(await call(client, 'codecall.execute', { script })).toMatchObject({ status: 'ok' });
+      expect(await resume()).toMatchObject({ error: { message: expect.stringContaining('was cancelled') } });
+      expect([called('orders.note'), called('orders.refund')]).toEqual([1, 1]);
+    });
+
+    it('resumes the run once the tool is allowed again', async () => {
+      const { resume } = await refusedOnResume('replay-allowed-again');
+
+      expect(await resume()).toMatchObject({ status: 'ok', result: { refunded: 5 } });
+      expect([called('orders.note'), called('orders.refund')]).toEqual([1, 1]);
+    });
+  });
+
+  it('asks to resume the run when a call goes to another tool than the one its script was reviewed with', async () => {
+    const review = { reviewer: () => ({ decision: 'allow' as const }), policy: 'Any' };
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review });
+    const client = await open(config, `another-tool-${runtime}`);
+    const reachesAnother = jest.spyOn(
+      RunReview.prototype as unknown as { runsAnotherTool(toolName: string): boolean },
+      'runsAnotherTool',
+    );
+    reachesAnother.mockImplementation((toolName) => toolName === 'orders.refund');
+    const script =
+      "await callTool('orders.note', { id: 'o1', text: 'refund' });\n" +
+      "return await callTool('orders.refund', { id: 'o1', cents: 5 });";
+
+    const denied = await call<Answer & { reason?: string }>(client, 'codecall.execute', { script });
+    reachesAnother.mockRestore();
+
+    expect(denied).toMatchObject({ status: 'denied', paused: { call: { tool: 'orders.refund' } } });
+    expect(denied.reason).toContain('; if the result has "paused", codecall.resume the run instead');
+    expect(await call(client, 'codecall.resume', { runId: denied.runId })).toMatchObject({ status: 'ok' });
+    expect([called('orders.note'), called('orders.refund')]).toEqual([1, 1]);
   });
 
   it('refuses up front to resume a run whose replay needs replayed calls on an Enclave without them, and keeps it paused', async () => {
@@ -590,11 +653,29 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     reviewerDown = false;
 
     expect(failed).toMatchObject({ status: 'review_failed', runId, paused: { call: { tool: 'orders.refund' } } });
+    expect(failed.error?.message).not.toContain('the same script can be sent again');
+    expect(failed.error?.message).toMatch(/calls the run made before are not rolled back; .* codecall\.resume the run/);
     expect(await call(client, 'codecall.status', { runId })).toMatchObject({ status: 'paused' });
     expect(await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } })).toMatchObject({
       status: 'ok',
     });
     expect([called('orders.get'), called('orders.note'), called('orders.refund')]).toEqual([1, 1, 1]);
+  });
+
+  it('says that the run is still paused when the review of its corrected arguments fails', async () => {
+    const reviewer = ({ code }: { code: string }) => {
+      if (code.startsWith('return await callTool("orders.refund"')) throw new Error('the reviewer is down');
+      return { decision: 'allow' as const };
+    };
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { reviewer, policy: 'Any' } });
+    const client = await open(config, `correction-review-down-${runtime}`);
+    const { runId } = await call(client, 'codecall.execute', { script: PAUSING_SCRIPT });
+
+    const failed = await call(client, 'codecall.resume', { runId, arguments: { id: 'o1', cents: 1 } });
+
+    expect(failed).toMatchObject({ status: 'review_failed', runId, paused: { call: { tool: 'orders.refund' } } });
+    expect(failed.error?.message).not.toContain('the same script can be sent again');
+    expect([called('orders.note'), called('orders.refund')]).toEqual([1, 0]);
   });
 
   describe('when the reviewer wants an approval for the script on resume, and the person declines', () => {
@@ -915,9 +996,16 @@ describe('resuming a run paused before the 2.0 rename', () => {
 
     const resumed = await call(client, 'codecall.resume', { runId: paused.runId, arguments: { id: 'o1', cents: 7 } });
 
-    expect(resumed).toMatchObject({ status: 'denied', runId: paused.runId });
-    expect((resumed as { reason?: string }).reason).toContain('"shop:orders.get" is named as FrontMCP 1.x named it');
-    expect((resumed as { reason?: string }).reason).toContain('("shop.orders.get")');
+    expect(resumed).toMatchObject({
+      status: 'denied',
+      runId: paused.runId,
+      paused: { call: { position: 3, tool: 'orders.refund' } },
+    });
+    expect((resumed as { reason?: string }).reason).toBe(
+      'Tool "shop:orders.get" is named as FrontMCP 1.x named it; 2.0 names it with "." ("shop.orders.get"), ' +
+        'so the run was not resumed; "shop:orders.get", "orders.note" already ran; cancel this run with ' +
+        'codecall.cancel before you send the calls that did not run in a new script, with the 2.0 names',
+    );
     expect(calls).toEqual([]);
   });
 });

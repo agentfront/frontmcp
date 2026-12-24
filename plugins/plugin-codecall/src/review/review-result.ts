@@ -13,21 +13,33 @@ export type CodeCallReviewResult =
 
 const REVIEW_STATUSES: ReadonlySet<string> = new Set(['needs_changes', 'needs_approval', 'denied', 'review_failed']);
 
-/** What a failed review leaves behind: nothing before the script ran, the calls before it after a call. */
-function whatRanBefore(outcome: CodeCallReviewOutcome): string {
-  if (outcome.phase === undefined || outcome.phase === 'script') {
-    return 'Nothing ran, so the same script can be sent again.';
-  }
-  return 'The calls before it ran, and their effects are not rolled back.';
+/**
+ * What a failed review leaves behind: nothing before the script ran, the calls before it after a call. In a run that
+ * goes on from an earlier one, `resumed`, the calls that one made too.
+ */
+function whatRanBefore(outcome: CodeCallReviewOutcome, resumed: boolean): string {
+  if (outcome.phase === 'call') return 'The calls before it ran, and their effects are not rolled back.';
+  if (!resumed) return 'Nothing ran, so the same script can be sent again.';
+  return (
+    'No call ran now, and the effects of the calls the run made before are not rolled back; if the result has ' +
+    '"paused", codecall.resume the run again instead of sending the script'
+  );
 }
 
-/** The result for how the review ended a run. */
-export function reviewResultOf(outcome: CodeCallReviewOutcome, pending?: PendingApproval): CodeCallReviewResult {
+/** The result for how the review ended a run: one that goes on from an earlier one, when it was `resumed`. */
+export function reviewResultOf(
+  outcome: CodeCallReviewOutcome,
+  pending?: PendingApproval,
+  resumed = false,
+): CodeCallReviewResult {
   const findings = outcome.findings ?? [];
   const reason = outcome.reason ?? '';
   switch (outcome.status) {
     case 'review_failed':
-      return { status: 'review_failed', error: { message: `Review failed: ${reason}. ${whatRanBefore(outcome)}` } };
+      return {
+        status: 'review_failed',
+        error: { message: `Review failed: ${reason}. ${whatRanBefore(outcome, resumed)}` },
+      };
     case 'needs_changes':
       return { status: 'needs_changes', findings };
     case 'needs_approval':

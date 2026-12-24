@@ -283,16 +283,21 @@ keeps its status and adds `paused: { call: { position, tool }, expiresAt }`. Fix
 corrected arguments), then call `codecall.resume { runId, arguments? }` instead of sending the script again: it runs the
 same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
 script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
-only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays paused). The answer is a `codecall.execute` result, which may pause again. `codecall.status` reads a run, and
-`codecall.cancel` ends a paused one and removes the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
+only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays paused). Corrected
+arguments go to `review.reviewer` and `review.provider` first; when they want an approval, the person is asked in the
+same request through elicitation, or the answer is `needs_approval` for the Approval plugin and the run keeps the
+arguments (resume it without them once granted). The answer is a `codecall.execute` result, which may pause again.
+`codecall.status` reads a run, and `codecall.cancel` ends a paused one and removes the link of its request (a later
+resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that cancels the request of a
 `codecall.execute` or `codecall.resume` ends the run at once: the script calls no further tool, a tool still running
 gets the abort on `this.signal`, and the run is kept `cancelled` (a resumed run without a call yet stays paused). So a
 long tool a script calls should pass `this.signal` on, as for a direct call. On protocol 2026-07-28 over HTTP, closing
 the request before its answer cancels it. The server's `throttle.defaultTimeout` on `codecall.execute` or
-`codecall.resume` ends a run the same way. A resumed run that ends before any call
-(its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
-the pause are not written to the server's log again.
+`codecall.resume` ends a run the same way. A resumed run that ends before any call (its script review failed or refused
+it, or a tool whose result it replays is no longer allowed) stays paused, and its answer has `paused` again. While it
+has, `codecall.cancel` the run before you send the calls that did not run in a new script, or a later resume makes them
+again. Lines the run logged before the pause are not written to the server's log again.
 
 ```typescript
 CodeCallPlugin.init({
@@ -371,9 +376,9 @@ The built-in rules use explicit tool annotations and input schemas, with no mode
 `codecall.execute` then has four more statuses, listed in its description: `needs_changes` (`findings`),
 `needs_approval` (`reason`, `approval`), `denied` (`reason`) and `review_failed` (`error.message`). A review that fails
 before the script runs leaves nothing run, and the same script can be sent again; one that fails at a call stops the run
-after the calls before it, whose effects are not rolled back, and the message says which. The model provider and the function reviewer get the script, its
-analysis and the tool descriptions as untrusted data, never as instructions; the API key goes only into the request's
-`authorization` header.
+after the calls before it, whose effects are not rolled back, and the message says which. With `paused`, resume the run
+instead of sending the script. The model provider and the function reviewer get the script, its analysis and the tool
+descriptions as untrusted data, never as instructions; the API key goes only into the request's `authorization` header.
 
 `approval.id` covers one call: the script's SHA-256, the call's tool and arguments and the policy version; the Approval plugin's
 record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,

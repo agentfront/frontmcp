@@ -216,6 +216,20 @@ export interface PauseClaim {
 }
 
 /**
+ * Puts the `correctedArguments` a resume sent in the run's pause before a person is asked about them: the run stays
+ * paused, and a later resume without arguments makes the paused call with them.
+ */
+export async function keepCorrection(
+  runs: CodeCallRunStore,
+  run: CodeCallPausedRunRecord,
+  caller: CodeCallRunCaller,
+  correctedArguments: Record<string, unknown>,
+): Promise<void> {
+  const { keepPaused } = await claimPausedRun(runs, run, caller, 0, correctedArguments);
+  if (!(await keepPaused())) throw runNotFoundError(run.runId);
+}
+
+/**
  * Claims the run's pause for this caller, once, and keeps the run `resuming`, so no later read takes it for paused. The
  * claim outlives the pause by `runMs`, the time the resumed run may take; a pause that expired meanwhile is not found.
  * A failure before the resumed run starts releases the claim and keeps the run paused, so it can be resumed again; so

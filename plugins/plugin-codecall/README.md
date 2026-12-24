@@ -308,9 +308,18 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   and its resumes fail.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told
   it is not found. A resume checks again that the caller may call each tool whose result it replays, and every live
-  call goes through the policy, the review and the call flow as usual. Corrected `arguments` go to the server's
-  reviewers first (`reviewer`, `provider`), as the one-call script `codecall.invoke` would send them; anything but
-  `allow` is the answer, and the run stays paused.
+  call goes through the policy, the review and the call flow as usual.
+- **Refused, still paused.** A resume refused before any call leaves the run as it was, and its answer has `paused`.
+  When a tool whose result the run replays is no longer allowed, the answer is `denied` and names the calls that already
+  ran; the run can be resumed once the tool is allowed again. To go on without that tool, `codecall.cancel` the run
+  **before** sending the calls that did not run in a new script: were the run resumed after all, it would make them a
+  second time.
+- **Corrected arguments.** They go to the server's reviewers first (`reviewer`, `provider`), as the one-call script
+  `codecall.invoke` would send them. When the reviewers want a person's approval, the run keeps the corrected
+  arguments, and the person is asked in the same request where the server and the client support
+  [elicitation](#approvals). With the Approval plugin and no elicitation the answer is `needs_approval`: once it is
+  granted, resume the run without `arguments`. Any answer of the reviewers but `allow`, and a person who does not
+  approve, leave the run paused.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
   holds the script, the results and clock and random values of the calls before the paused one, the arguments of those
@@ -581,12 +590,12 @@ the review's.
 With `review` on, `codecall.execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
 
-| `status`         | Payload                                                             | What the agent does                                                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `needs_changes`  | `findings`: `rule`, `message`, `location`, `suggestion`, `toolName` | Fixes the script and sends it again.                                                                                                                                                                                  |
-| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                        | Waits for a person to approve, then resumes the run with `codecall.resume` when it has `paused`, or sends the same script again.                                                                                      |
-| `denied`         | `reason`, `findings?`                                               | Doesn't retry.                                                                                                                                                                                                        |
-| `review_failed`  | `error.message`                                                     | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. |
+| `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `needs_changes`  | `findings` (`rule`, `message`, `location`, `suggestion`, `toolName`), `paused?` | Fixes the script and sends it again. With `paused`, sends corrected arguments with `codecall.resume`, or cancels the run first.                                                                                                                               |
+| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                                    | Waits for a person to approve, then resumes the run with `codecall.resume` when it has `paused`, or sends the same script again.                                                                                                                              |
+| `denied`         | `reason`, `findings?`, `paused?`                                                | Doesn't retry. With `paused`, resumes the run once the reason is gone, or cancels it before it sends the calls that did not run in a new script.                                                                                                              |
+| `review_failed`  | `error.message`, `paused?`                                                      | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
 
 A refused script runs no statement. A call the rules refuse while the script runs (a computed argument of the wrong
 type, a computed tool name) throws in the script, which may catch it; uncaught, it ends the run with that status. A
@@ -623,10 +632,10 @@ finds a grant holds it, for itself and its resumes, and another run of the same 
 again when the tools its names reach change, and when a tool is added to or removed from a namespace whose name is
 anywhere in the script, in a string or a comment too (any namespace, when the script has a `\u` escape in it). A script
 that computes a tool's name, or has more calls than the review lists, asks again when any tool it may call is added or
-removed. In a run they reviewed, each call goes to the tool its name reached at the
-review; when the tools changed since, the call is `denied`, and the script sent again is reviewed anew. Enclave keeps the reviewers' decisions by the
-script's SHA-256 for 5 minutes, so the same script sent again within that time gets the same answer without a new
-model call.
+removed. In a run they reviewed, each call goes to the tool its name reached at the review; when the tools changed
+since, the call is `denied`, and the script is reviewed anew once the paused run is resumed, or, when it did not pause,
+once the script is sent again. Enclave keeps the reviewers' decisions by the script's SHA-256 for 5 minutes, so the same
+script sent again within that time gets the same answer without a new model call.
 
 A person approves through one of two channels:
 

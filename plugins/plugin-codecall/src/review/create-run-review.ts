@@ -243,7 +243,7 @@ export async function createRunReview(
     effectsSoFar: effectsSoFarOf(caller),
     canPause: caller.canPause,
     spendsAtScriptReview: caller.directCall === true,
-    replaysRecord: caller.journal?.replay?.replaysRun === true,
+    replaysRecord: caller.reviewersOnly === true || caller.journal?.replay?.replaysRun === true,
     reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller, isCallable)) : []),
     ...(service.hasReviewers && { scriptTools }),
     toolOfCall: (name, callIndex) => judgedTool(name, callIndex)?.fullName,

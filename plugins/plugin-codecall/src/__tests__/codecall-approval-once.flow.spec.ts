@@ -860,7 +860,10 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
 
     expect(second.structuredContent).toMatchObject({
       status: 'denied',
-      reason: expect.stringContaining('"reports.count" already ran; send only the calls that did not run'),
+      paused: expect.anything(),
+      reason: expect.stringContaining(
+        '"reports.count" already ran; cancel this run with codecall.cancel before you send',
+      ),
     });
   });
 
@@ -881,7 +884,7 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     expect(second.structuredContent).toMatchObject({
       status: 'denied',
       reason: expect.stringContaining(
-        `"reports.count" (2 calls), "mail.send", ${steps} and 2 more already ran; send only`,
+        `"reports.count" (2 calls), "mail.send", ${steps} and 2 more already ran; cancel this run`,
       ),
     });
   });
