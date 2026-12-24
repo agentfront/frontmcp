@@ -3643,7 +3643,8 @@ rg -n "distributed|persistence" -g 'frontmcp.config.*' -g 'src/**/*.ts'
 
 **Change:** deploy 2.0 on every instance at once, not one after the other, and keep the clocks of the hosts within a minute of
 each other (NTP). In distributed mode with a `redis.keyPrefix` of your own this matters most: 1.x and 2.0 instances find the same
-stored sessions but not each other's heartbeats, and take over each other's sessions.
+stored sessions but not each other's heartbeats, and take over each other's sessions. Questions that wait for a
+`sendElicitationResult` are best answered before the update, or asked again after it.
 
 **Verify:** a request sent to an instance that does not own the session is answered, and a `DELETE` answers `204`.
 
