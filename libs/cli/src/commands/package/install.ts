@@ -36,7 +36,7 @@ import {
 import { fetchFromGit } from './sources/git';
 import { fetchFromLocal } from './sources/local';
 import { fetchFromNpm } from './sources/npm';
-import { isRegistryOrTarballSource, parseInstallSource } from './types';
+import { parseInstallSource, sshRemoteOf, type InstallSource } from './types';
 
 export async function runInstall(opts: ParsedArgs): Promise<void> {
   const sourceStr = opts._[1];
@@ -46,12 +46,7 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
 
   const source = parseInstallSource(sourceStr);
   console.log(`${c('cyan', '[install]')} source: ${source.type} → ${source.ref}`);
-  if (source.type === 'npm' && !isRegistryOrTarballSource(source.ref)) {
-    console.warn(
-      `${c('yellow', '[install]')} "${source.ref}" is not a package name, a tarball, github:owner/repo or a git URL; ` +
-        'npm fetches it without running its scripts. The next major version refuses it.',
-    );
-  }
+  if (source.refusedByNextMajor) noticeNextMajor(sourceStr, source);
 
   // Create temp directory
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-install-'));
@@ -223,6 +218,21 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
       // ignore cleanup errors
     }
   }
+}
+
+/** Says how a source is fetched that the next major version refuses in the form it was given. */
+function noticeNextMajor(given: string, source: InstallSource): void {
+  let fetched = 'npm fetches it without running its scripts. The next major version refuses it.';
+  if (source.type === 'git') {
+    const ssh = sshRemoteOf(source.ref);
+    fetched = ssh
+      ? `it is cloned as ${source.ref}, over https; for SSH use ${ssh}. Use one of these forms: `
+      : `it is cloned as ${source.ref}. Use that form: `;
+    fetched += 'the next major version refuses the one given.';
+  }
+  console.warn(
+    `${c('yellow', '[install]')} "${given}" is not a package name, a tarball, github:owner/repo or a git URL; ${fetched}`,
+  );
 }
 
 /** Runtime packages: local-folder ones only once confirmed; declined, optional ones get the default range. */

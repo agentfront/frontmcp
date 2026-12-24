@@ -207,16 +207,59 @@ describe('runInstall', () => {
       expect(fetchFromNpm).not.toHaveBeenCalled();
     });
 
-    it('hands npm a source it reads as another git host, with a notice that the next major version refuses it', async () => {
+    it.each([
+      ['demo-app@git+https://example.com/acme/demo-app.git', 'git+https://example.com/acme/demo-app.git'],
+      ['demo-app@git@gitlab.com:acme/demo-app.git', 'git@gitlab.com:acme/demo-app.git'],
+    ])('clones %s, with a notice that names the form the next major version takes', async (source, ref) => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
       writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
 
-      await install({}, 'gitlab:acme/demo-app');
+      await install({}, source);
 
-      expect(fetchFromNpm).toHaveBeenCalledWith('gitlab:acme/demo-app', expect.any(String), undefined);
+      expect(fetchFromGit).toHaveBeenCalledWith(ref, expect.any(String));
+      expect(fetchFromNpm).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(
         expect.stringContaining(
-          '"gitlab:acme/demo-app" is not a package name, a tarball, github:owner/repo or a git URL; npm fetches it ' +
+          `"${source}" is not a package name, a tarball, github:owner/repo or a git URL; it is cloned as ${ref}. ` +
+            'Use that form: the next major version refuses the one given.',
+        ),
+      );
+    });
+
+    it.each([
+      ['gitlab:acme/demo-app', 'https://gitlab.com/acme/demo-app.git', 'git@gitlab.com:acme/demo-app.git'],
+      ['acme/demo-app#v1.2.0', 'github:acme/demo-app#v1.2.0', 'git@github.com:acme/demo-app.git#v1.2.0'],
+      ['sourcehut:~acme/demo-app', 'https://git.sr.ht/~acme/demo-app', 'git@git.sr.ht:~acme/demo-app'],
+      [
+        'demo-app@https://www.github.com/acme/demo-app',
+        'https://www.github.com/acme/demo-app',
+        'git@github.com:acme/demo-app.git',
+      ],
+    ])('clones %s over https, with a notice that also names its SSH remote', async (source, ref, ssh) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+      await install({}, source);
+
+      expect(fetchFromGit).toHaveBeenCalledWith(ref, expect.any(String));
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `it is cloned as ${ref}, over https; for SSH use ${ssh}. Use one of these forms: the next major version ` +
+            'refuses the one given.',
+        ),
+      );
+    });
+
+    it('hands npm a directory npm reads, with a notice that the next major version refuses it', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' }, { 'bundle.js': '1;' });
+
+      await install({}, 'file:../demo-app');
+
+      expect(fetchFromNpm).toHaveBeenCalledWith('file:../demo-app', expect.any(String), undefined);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          '"file:../demo-app" is not a package name, a tarball, github:owner/repo or a git URL; npm fetches it ' +
             'without running its scripts. The next major version refuses it.',
         ),
       );
