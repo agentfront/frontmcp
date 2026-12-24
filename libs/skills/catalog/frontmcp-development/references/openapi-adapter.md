@@ -557,6 +557,8 @@ merely contain dots or encoded dots (`v1.2`, `...`, `%2e%2e`, `..%2Fadmin`) are 
 
 Since 2.0 a value that starts with `;`, `.;` or `..;` is refused the same way (`… cannot start with ';', '.;' or '..;'`): give it
 without that start. For an API that takes matrix parameters, `style: matrix` in the document writes the `;id=` (`/;id=7`).
+A path with a `.` or `..` directly before such a parameter (`/f/.{id}`) isn't supported, since every value gives such a
+start (`/f/.;id=7`): leave the operation out with `generateOptions.excludeOperations`, and call it from a tool of your own.
 A `;` after anything else (`a;b`) is sent as `%3B`.
 
 A path value cannot contain a slash or a backslash (`Path parameter 'id' of operation '…' cannot contain '/' or '\'`,
