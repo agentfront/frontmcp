@@ -5712,3 +5712,26 @@ await client.callTool('codecall.resume', { runId, arguments: { id: 'o2', copies:
 ```
 
 **Automatic fix:** no
+
+## BC2-331: A person is asked about a call only when it can run with the answer
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+CodeCall asks a person about a call of a script only when that call can run once they approve. This is about a run that cannot pause: with `runs` or `runs.resume` off, with results over `runs.maxRecordBytes`, or of a caller without an owner (a client that is not signed in, on protocol 2026-07-28). When such a script calls read-only tools first, and then a call that needs an approval as it is made, nobody is asked: the answer is `denied`, and its `reason` names the calls that ran, so the agent sends the rest in a script of its own, whose call the person is asked about. In 1.x a client on protocol 2026-07-28 gets the question first, and `needs_approval` after the person approved. When the arguments of a call come from `Date` or `Math.random()`, the person is asked once, and the answer is `denied` and says to write the arguments out in the script; in 1.x they are asked again for each new value. Unchanged: a run that can pause, a call whose arguments the script writes out, which is asked about before the script runs, and an answer that waits for the Approval plugin. To change: an agent that follows the `reason` needs nothing. For scripts that read first and then make an approved call, leave `runs.resume` on and have clients sign in.
+
+**Before:**
+
+```typescript
+// 1.x, `runs: { resume: false }`: the person is asked, and the answer is `needs_approval` once they approve
+await callTool('orders.get', { id: 'o1' });
+return await callTool('orders.close', { id: 'o' + 1 });
+```
+
+**After:**
+
+```typescript
+// 2.0: that script is `denied`, and `orders.get` ran; the person is asked about the rest, sent on its own
+return await callTool('orders.close', { id: 'o' + 1 });
+```
+
+**Automatic fix:** no

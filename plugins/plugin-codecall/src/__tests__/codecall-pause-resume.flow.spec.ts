@@ -926,6 +926,21 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect(onElicitation).toHaveBeenCalledTimes(1);
     expect(called('orders.void')).toBe(1);
   });
+
+  it('asks a person once about a call with other arguments each time the script runs, when the run cannot pause', async () => {
+    const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
+    const config = serverConfig({ vm, runs: { resume: false, storage: { type: 'memory' } }, review: {} }, true);
+    const client = await open(config, `random-${runtime}`, { onElicitation });
+
+    const answer = await call<Answer & { reason?: string }>(client, 'codecall.execute', {
+      script: "return await callTool('orders.void', { id: String(Math.random()) });",
+    });
+
+    expect(answer.status).toBe('denied');
+    expect(answer.reason).toContain('write the arguments of the call out in the script');
+    expect(onElicitation).toHaveBeenCalledTimes(1);
+    expect(called('orders.void')).toBe(0);
+  });
 });
 
 describe('resuming on another instance that shares the storage', () => {

@@ -442,7 +442,7 @@ at that call, the calls that completed before it and beside it with their result
   the stop and its retry. Replayed calls are not counted again.
 - **When the run cannot pause** (no owner, `runs.resume` off, a call still running, results past
   `runs.maxRecordBytes`): the request goes out only from `codecall.execute`, and only when no call besides the one whose
-  request goes out reached a tool without `readOnlyHint` (a call beside it that asked too, after it entered its tool,
+  request goes out reached a tool with effects (a call beside it that asked too, after it entered its tool,
   counts), so the retry runs the script again and repeats only reads (it keeps the
   run id, so the calls ask under the same keys). Otherwise the run ends `tool_error`, saying to call the tool on its own
   with `codecall.invoke`, and the request does not go out.
@@ -628,12 +628,17 @@ script is sent again.
 
 A run that cannot pause (without `runs.resume`, without an owner, on a runtime that cannot replay, or when its record
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
-without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
+with effects has run (one without `readOnlyHint`, or with `destructiveHint`: sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
 finding (`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it
-in a script of their own. No approval is asked for, by elicitation either. When only tools with `readOnlyHint` ran,
-a person is asked on protocol 2026-07-28, where the client's retry runs the script again. On an earlier protocol the
-answer would come too late for the run, so nobody is asked: it waits for the Approval plugin (`needs_approval`), or is
-`denied` without it, saying which calls already ran.
+in a script of their own. No approval is asked for, by elicitation either. When only tools without effects ran,
+nobody is asked through elicitation either, since the script would stop at that call again: it waits for the Approval
+plugin (`needs_approval`), or is `denied` without it, saying which calls already ran, so the rest goes in a new script.
+On protocol 2026-07-28 a person is asked in one such case: a call beside the one to approve took too long to end. The
+client's retry runs the script again, and the approved call runs if the other one ends in time, else it is `denied`.
+
+When no call ran before it, a person is asked, and once they approve, the script runs again from its start. Their
+answer is for the call with the arguments they saw. A script that takes those from `Date` or `Math.random()` makes
+another call then: nobody is asked again, and the call is `denied`, with a reason that says to write its arguments out.
 
 ### Approvals
 
@@ -700,11 +705,11 @@ asked for once; when its tool then asks the client for input itself, a person wh
 refusal is an error result whose structured content is the same payload. Tools a client calls directly (listed in
 `codecall_opt_in` or `metadata_driven`, or with `visibleInListTools: true`) are not reviewed yet.
 
-With `runs` off (`runs: { enabled: false }`) there is nothing to resume, so on protocol 2026-07-28 a script runs again
-from its start with each answer. A script that makes other calls before one that needs approval as it is made (the
-review cannot read its arguments in the script, or a budget is used up), or several such calls, can then end
-`needs_approval` or `denied` although the person approved each, with an approved call made, also more than once: such a
-script needs a run that can pause. That takes `runs.enabled` and `runs.resume`, and an owner below
+With `runs` off (`runs: { enabled: false }`) there is nothing to resume, so a script runs again from its start with
+each answer. Of several calls that need approval as they are made (the review cannot read their arguments in the
+script, or a budget is used up), the first runs once it is approved, and nobody is asked about the next: the answer is
+`needs_changes` or `denied`, and names the calls that ran. A script with several such calls, or with other calls before
+one, needs a run that can pause. That takes `runs.enabled` and `runs.resume`, and an owner below
 `runs.maxRecordsPerOwner`.
 
 ### Several calls in one request
@@ -715,7 +720,7 @@ request, whether they are made at once or in turn, also when another tool calls 
 
 - Calls made at once ask together, in one answer. Calls made in turn ask one after the other, one round each.
 - Each question is asked once, also one a called tool asks itself, and each call runs once. A call a person approved
-  that finished in an earlier round, or a script in which a tool without `readOnlyHint` ran, is not asked about and does
+  that finished in an earlier round, or a script in which a tool with effects ran, is not asked about and does
   not run again: it answers what it answered then, unless the caller may no longer call one of the tools the script (or
   `codecall.invoke`) called. Those are the ones judged again, not the tools that such a tool called through CodeCall in
   its turn. The answer is kept in `review.storage` (or
@@ -738,7 +743,7 @@ request, whether they are made at once or in turn, also when another tool calls 
 - A `codecall.invoke` that needed no approval runs in every round, like the rest of the tool's code: make one whose tool
   has effects after the calls that ask.
 - The answer that asks the person waits up to 30 seconds for the CodeCall calls still running beside it. One that takes
-  longer goes on when a person approved it, or when it reached a tool without `readOnlyHint`: the next round waits for
+  longer goes on when a person approved it, or when it reached a tool with effects: the next round waits for
   it, up to 30 seconds more, before it starts any other CodeCall call, and gets what it answered. While it still runs
   then, the round runs nothing and answers `RUN_STILL_RUNNING`: the same request sent again later gets the answer and
   goes on. Any other one is stopped, and the next round runs it again. A CodeCall call the tool makes after that answer
@@ -817,12 +822,13 @@ async execute({ ids }: { ids: string[] }) {
 - **A stopped run pauses.** With `runs.resume`, a run a budget stopped, before the call or as its tool started, is kept
   [paused](#pause-and-resume) at that call where it can be: once a person approves it, the window resets or the store
   answers, `codecall.resume` runs it from that call, and the calls before it are answered from the record. The
-  findings say so. Where the run can't pause, an approved script runs again from the start, so once a tool without
-  `readOnlyHint` ran in the script, a call over a budget gets `needs_changes` (`approval-after-effects`), as review
-  answers, rather than an approval that would run that tool again. After read-only calls, the calls before the
-  approved one run and count again, and each that is over the limit asks for its own approval; an approval is bound to
-  its place, so an earlier identical call never spends it. On protocol 2026-07-28 a script with two calls over a budget
-  needs a run that can pause: without one it ends `needs_approval` after both were approved, and the first runs twice.
+  findings say so. Where the run can't pause, an approved script runs again from the start, so once a tool with
+  effects ran in the script, a call over a budget gets `needs_changes` (`approval-after-effects`), as review
+  answers, rather than an approval that would run that tool again. After read-only calls nobody is asked through
+  elicitation, as review answers. Once the Approval plugin grants the call, the script is sent again: the calls before
+  the approved one run and count again, and each that is over the limit needs its own approval; an approval is bound to
+  its place, so an earlier identical call never spends it. A script with two calls over a budget needs a run that can
+  pause: without one the first runs once it is approved, and nobody is asked about the second.
 - **The call that crosses a `recordsChanged` limit runs.** A call's records changed are known only once it ran, so the
   call that takes a caller past a `recordsChanged` limit runs, and the next one is stopped; calls that start together
   can each run before any of them reports. A `toolCalls` limit holds for calls that start together, in a `parallel()`

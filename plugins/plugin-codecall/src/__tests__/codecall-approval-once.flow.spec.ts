@@ -986,6 +986,89 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     expect(closed).toEqual(['u1']);
   });
 
+  it('asks again about a call with other arguments when the read beside it ends in time on the retry', async () => {
+    watchMs = 9000;
+    const server = await startServer({ review: { timeoutMs: 3000 } });
+    const script =
+      "return await parallel(['watch', 'close'], async (what) =>\n" +
+      "  what === 'watch'\n" +
+      "    ? await callTool('users.watch', {})\n" +
+      "    : await callTool('users.close', { id: 'u' + Date.now() }),\n" +
+      ');';
+    const first = await server.call('codecall.execute', { script });
+    expect(questionsOf(first)).toEqual([expect.stringContaining('users.close')]);
+    watchMs = 1;
+
+    const second = await server.call('codecall.execute', { script }, accepting(first));
+    expect(questionsOf(second)).toEqual([expect.stringContaining('users.close')]);
+    expect(closed).toEqual([]);
+    const third = await server.call('codecall.execute', { script }, accepting(second));
+
+    expect(third.structuredContent).toMatchObject({ status: 'ok' });
+    expect(closed).toHaveLength(1);
+  });
+
+  it('says that an approved call did not run when the read beside it was too slow again', async () => {
+    watchMs = 6000;
+    const server = await startServer({ review: { timeoutMs: 2000 } });
+    const script =
+      "return await parallel(['watch', 'u1'], async (id) =>\n" +
+      "  id === 'watch' ? await callTool('users.watch', {}) : await callTool('users.close', { id }),\n" +
+      ');';
+
+    const { rounds, answer } = await converse(server, 'codecall.execute', { script });
+
+    expect(rounds).toHaveLength(1);
+    expect(answer.structuredContent).toMatchObject({
+      status: 'denied',
+      reason: expect.stringMatching(
+        /did not end in time, so the approved one did not run\. "users\.watch" already ran/,
+      ),
+    });
+    expect(closed).toEqual([]);
+  });
+
+  describe.each([
+    ['without runs', { enabled: false }],
+    ['without runs.resume', { resume: false, storage: { type: 'memory' } }],
+  ] as Array<[string, CodeCallPluginOptionsInput['runs']]>)('%s', (_name, runs) => {
+    it('asks nobody about a call after a read, and says to send it in a script of its own', async () => {
+      watchMs = 1;
+      const server = await startServer({ review: {}, runs });
+      const close = "return await callTool('users.close', { id: 'u' + 1 });";
+
+      const both = await converse(server, 'codecall.execute', {
+        script: `await callTool('users.watch', {});\n${close}`,
+      });
+      expect(both.rounds).toEqual([]);
+      expect(both.answer.structuredContent).toMatchObject({
+        status: 'denied',
+        reason: expect.stringMatching(
+          /nobody was asked to approve it\. "users\.watch" already ran; send only the calls/,
+        ),
+      });
+      expect(closed).toEqual([]);
+
+      const alone = await converse(server, 'codecall.execute', { script: close });
+      expect(alone.rounds).toHaveLength(1);
+      expect(alone.answer.structuredContent).toMatchObject({ status: 'ok', result: { closed: 'u1' } });
+    });
+
+    it.each(['Date.now()', 'Math.random()'])('asks once about a call whose arguments come from %s', async (value) => {
+      const server = await startServer({ review: {}, runs });
+      const script = `return await callTool('users.close', { id: String(${value}) });`;
+
+      const { rounds, answer } = await converse(server, 'codecall.execute', { script });
+
+      expect(rounds).toHaveLength(1);
+      expect(answer.structuredContent).toMatchObject({
+        status: 'denied',
+        reason: expect.stringContaining('write the arguments of the call out in the script'),
+      });
+      expect(closed).toEqual([]);
+    });
+  });
+
   it('answers each script that asked, on a server that asks for no approvals', async () => {
     const server = await startServer({});
     const greet = (id: string) => scriptOf(`return await callTool('users.greet', { id: '${id}' });`);

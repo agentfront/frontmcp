@@ -92,14 +92,20 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
  * The call a run stopped before, when the run can pause there (see {@link stoppedAtOf}): every call of the run settled
  * (a `parallel()`'s calls beside it too), the calls before it are answered again as the script got them (none of them
  * another `needs_approval`), replaying the calls a resume answers from the record stays clear of Enclave's detectors,
- * and the run kept to the record it replays itself. Nothing the tool or its error says decides it.
+ * and the run kept to the record it replays itself. Nothing the tool or its error says decides it. With `onceSettled`,
+ * whether the run could pause there had each of its calls settled in time, as they may when the script runs again.
  */
-export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): CodeCallJournalEntry | undefined {
+export function pendingCallOf(
+  status: CodeCallRunStatus,
+  journal: RunJournal,
+  { onceSettled = false } = {},
+): CodeCallJournalEntry | undefined {
   const { replay } = journal;
   if (!replay?.keepsToRecord({ ended: true }) || !journal.replayable) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
-  const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
+  const isLeftOut = (entry: CodeCallJournalEntry) => onceSettled && entry.outcome === 'unfinished';
+  const beside = journal.entriesSoFar().filter((entry) => entry !== pending && !isLeftOut(entry));
   if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
   const { lastIndex, prefix } = replayExtentOf(journal, pending);
   return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;

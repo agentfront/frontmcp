@@ -133,7 +133,7 @@ export interface CodeCallRunContinuation {
  * earlier round of the request, after a person's approval or a call with effects; `running`, that it was still at work
  * when that round was answered, and `outcome` the id under which that round keeps how the run ended, which no other
  * round has. `round` names the round the retry starts, of a run that did not pause, and `until` the time (epoch ms) up
- * to which the round's answers count.
+ * to which the round's answers count; `asked` is the call, as `callKeyOf` names it, a person is asked to approve.
  */
 export interface CarriedRunContinuation extends CodeCallRunContinuation {
   ended?: true;
@@ -141,6 +141,7 @@ export interface CarriedRunContinuation extends CodeCallRunContinuation {
   outcome?: string;
   round?: string;
   until?: number;
+  asked?: string;
 }
 
 /** What one `codecall.execute` did, kept for its owner until `runs.ttlSeconds` runs out. */

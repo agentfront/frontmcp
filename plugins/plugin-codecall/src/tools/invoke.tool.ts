@@ -24,7 +24,7 @@ import {
   type ApprovalSubject,
 } from '../review/approval-elicitation';
 import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
-import { approvalsOf, createRunReview, reviewContextOf } from '../review/create-run-review';
+import { approvalsOf, createRunReview, isReadOnly, reviewContextOf } from '../review/create-run-review';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import { reviewResultOf, type CodeCallReviewResult } from '../review/review-result';
@@ -228,7 +228,7 @@ export default class InvokeTool extends ToolContext {
 
     // Aborted when the client cancels this call: the call of its tool stops with it
     const { signal } = this;
-    const hasEffects = decision.entry.metadata.annotations?.readOnlyHint !== true;
+    const hasEffects = !isReadOnly(decision.entry);
     const budgetedCall = budgets?.meter.startCall({ toolName, args: toolInput, callIndex: 0 });
     let enteredTool = false;
     let isGone = false;

@@ -240,7 +240,7 @@ anew; a request that cannot be linked answers with the paused `runId` to continu
 the signal. Each `codecall.execute` or `codecall.resume` call in one request carries its own continuation, and the
 retry gets what one answered whose run ended after a call with effects or an approval (below), or `RUN_ALREADY_ENDED`
 without `review` and `budgets`. A call that stopped for the client counts once against a budget. A run that cannot pause
-lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`) besides the
+lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`, or with `destructiveHint`) besides the
 one whose request goes out reached its tool, so the retry runs the script again and repeats only reads; otherwise it
 ends `tool_error`, whose message says to call the tool on its own with `codecall.invoke`, and the signal does not go
 out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a
@@ -413,8 +413,11 @@ effects, that was still running 30 seconds after another one asked. When it take
 nothing and gives `RUN_STILL_RUNNING`: send the same request again later. Arguments longer than 8192 characters are not
 asked about (`needs_approval` stays for the Approval plugin, else `denied`). The `denied` of a call that nobody approved
 names the tools that already ran in the script, unless the result has `paused`: then resume the run, or cancel it.
-An approved script runs again from the start, so a call that needs approval after a tool without `readOnlyHint` already ran in the script gets `needs_changes`
-(`approval-after-effects`): send that call in a script of its own, or run the earlier calls separately.
+An approved script runs again from the start, so a call that needs approval after a tool with effects (without `readOnlyHint`, or with `destructiveHint`) already ran in the script gets `needs_changes`
+(`approval-after-effects`): send that call in a script of its own, or run the earlier calls separately. Where the run
+cannot pause (`runs` or `runs.resume` off, a caller without an owner), nobody is asked about a call after read-only ones
+either, nor again about a call whose arguments change on each run (`Date`, `Math.random()`): the answer is `denied`
+(since 2.0, BC2-331), so send that call in a script of its own, with its arguments written out.
 `codecall.invoke` is reviewed the same way, as the one-call script it stands for. Tools a client calls directly (listed
 outside `codecall_only`) are not reviewed yet.
 
