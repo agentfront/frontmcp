@@ -37,6 +37,8 @@ export interface RunReviewOptions {
   scriptTools?: (script: ReviewedScript) => ScriptTools;
   /** The full name of the tool the call at `callIndex` runs; undefined for a call that reaches none. */
   toolOfCall?: (toolName: string, callIndex: number) => string | undefined;
+  /** Asked before the rules judge a script or a call: whether the call reaches its tool now, with its arguments. */
+  reaches?: (input: PreReviewInput) => Promise<boolean>;
   approvals: ReviewApprovals;
   /** How long one review hook may take, in ms; Enclave's default when unset. */
   timeoutMs?: number;
@@ -159,6 +161,8 @@ export class RunReview {
   private readonly pendingByCallIndex = new Map<number | undefined, PendingApproval>();
   /** The tools the script's names reached when the server's reviewers read it. */
   private reviewedTools?: ScriptTools;
+  /** The calls that reached no tool when the rules judged them, by their place in the run. */
+  private readonly unreached = new Set<number | undefined>();
 
   constructor(private readonly options: RunReviewOptions) {}
 
@@ -177,6 +181,14 @@ export class RunReview {
     return this.pendingByCallIndex.get(callIndex) ?? this.pendingApproval;
   }
 
+  /**
+   * Whether the call at `callIndex` (`codecall.invoke`'s, without one) reached no tool when the rules judged it, so none
+   * of them read the tool: the call does not run, also when it would reach the tool by now.
+   */
+  reachedNoTool(callIndex?: number): boolean {
+    return this.unreached.has(callIndex);
+  }
+
   /** Enclave's `review` option for the run. */
   get hooks(): ReviewOptions {
     const { timeoutMs } = this.options;
@@ -185,6 +197,9 @@ export class RunReview {
 
   readonly pre = async (input: PreReviewInput): Promise<ReviewDecision> => {
     if (input.phase === 'script') this.reviewedTools = this.options.scriptTools?.(input);
+    if (this.options.rules && (await this.options.reaches?.(input)) === false) {
+      this.unreached.add(input.phase === 'call' ? input.callIndex : undefined);
+    }
     const verdict = this.rulesVerdictOf(input);
     if (verdict?.refusal) return verdict.refusal;
     if (input.phase === 'call' && this.runsAnotherTool(input.toolName, input.callIndex)) {

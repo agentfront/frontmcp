@@ -19,6 +19,8 @@ export interface ReviewRulesContext {
   rules: CodeCallReviewRules;
   /** The tool for this name, or undefined when this caller's script may not call it; given a call's place, its tool. */
   toolOf(name: string, callIndex?: number): ReviewedTool | undefined;
+  /** Whether the tool was withheld from the caller before any call: `availability` refuses it, whatever a call reaches. */
+  isWithheld?(name: string, callIndex?: number): boolean;
   hasApprovalChannel: boolean;
 }
 
@@ -105,7 +107,7 @@ export class ReviewRules {
     if (isKeptValueCall(toolName)) return { approvalCalls: [] };
     // The tool this call runs, which may have been replaced since the script was reviewed
     this.tools.set(toolName, this.context.toolOf(toolName, callIndex));
-    const unavailable = this.unavailableFindings([{ toolName }]);
+    const unavailable = this.unavailableFindings([{ toolName }], callIndex);
     if (unavailable.length > 0) return this.denial(unavailable);
     const noChannel = this.noApprovalChannelFindings([{ toolName }]);
     if (noChannel.length > 0) return this.denial(noChannel);
@@ -137,10 +139,10 @@ export class ReviewRules {
     return this.context.rules.destructive && this.toolOf(toolName)?.annotations?.destructiveHint === true;
   }
 
-  private unavailableFindings(calls: readonly NamedCall[]): ReviewFinding[] {
+  private unavailableFindings(calls: readonly NamedCall[], callIndex?: number): ReviewFinding[] {
     if (!this.context.rules.availability) return [];
     return calls
-      .filter((call) => !this.toolOf(call.toolName))
+      .filter((call) => !this.toolOf(call.toolName) || this.context.isWithheld?.(call.toolName, callIndex) === true)
       .map((call) => ({
         rule: 'unavailable-tool',
         message: `Tool "${shownNameOf(call.toolName)}" is not available to this script`,

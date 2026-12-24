@@ -110,7 +110,7 @@ caller's authorities hide is answered as a name that reaches no tool, by `callTo
 `tools/call` answers it; where `authorities.scopeMapping` names the scopes that would let the caller call it, the refusal
 stays and names the tool. A tool whose rule reads its arguments is called by its name:
 `callTool('reports.publish', { id })`. With [`review`](#review) on, the `availability` rule denies it, since it judges a tool
-without the arguments of a call.
+without the arguments of a call; the other rules judge a call with its arguments.
 
 A tool name reaches the tool `tools/call` reaches by it: the tool with that exact name first, then one whose name
 differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`

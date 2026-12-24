@@ -1,6 +1,14 @@
 // file: libs/plugins/src/codecall/tools/invoke.tool.ts
 import type { CallToolResult } from '@frontmcp/protocol';
-import { failureOf, getCallSurface, passesThroughCallTool, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import {
+  failureOf,
+  getCallSurface,
+  passesThroughCallTool,
+  Tool,
+  ToolContext,
+  ToolNotFoundError,
+  type ToolEntry,
+} from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { budgetCallerOf, BudgetMeter, type BudgetCall, type BudgetVerdict } from '../budgets/budget-meter';
@@ -21,7 +29,7 @@ import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import { reviewResultOf, type CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
-import type { PendingApproval } from '../review/run-review';
+import type { PendingApproval, RunReview } from '../review/run-review';
 import { requestKeyOf, runScopeOf } from '../runs/run-continuation';
 import {
   asCodeCallDispatch,
@@ -119,6 +127,9 @@ function buildReviewResult(result: CodeCallReviewResult): CallToolResult {
   inputSchema: invokeToolInputSchema,
 })
 export default class InvokeTool extends ToolContext {
+  /** The review of the call, as it was last asked. */
+  private reviewed?: RunReview;
+
   async execute(input: InvokeToolInput): Promise<InvokeToolOutput> {
     const { tool: toolName } = input;
 
@@ -231,6 +242,7 @@ export default class InvokeTool extends ToolContext {
         ...budgetedCall?.dispatch,
         ...(signal && { signal }),
         beforeExecute: async () => {
+          if (this.reviewed?.reachedNoTool()) throw new ToolNotFoundError(toolName);
           await budgetedCall?.dispatch.beforeExecute();
           try {
             if (call.approved) call.checkAnswerIsKept();
@@ -306,6 +318,7 @@ export default class InvokeTool extends ToolContext {
           authInfo: this.authInfo,
           judge: () => judged,
           directCall: true,
+          directArguments: toolInput,
           approvalService: this.tryGet(ApprovalServiceViewToken),
           canElicit,
           granted: approvedByPerson,
@@ -315,6 +328,7 @@ export default class InvokeTool extends ToolContext {
         },
         sha256Hex(code),
       );
+      this.reviewed = runReview;
       const refusal = await reviewInvocation(runReview, code, reviewContextOf(this, surface));
       return { refusal, pending: runReview.pendingApproval };
     });

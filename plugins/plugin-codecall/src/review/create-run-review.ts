@@ -1,4 +1,4 @@
-import type { ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
+import type { PreReviewInput, ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
 import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
 import { getCallSurface, type ToolEntry } from '@frontmcp/sdk';
@@ -34,6 +34,8 @@ export interface RunReviewCaller {
   allowedTools?: ReadonlySet<string>;
   /** `codecall.invoke`, whose one call runs right after its review. */
   directCall?: boolean;
+  /** The arguments of that one call. */
+  directArguments?: Record<string, unknown>;
   /** The Approval plugin's `this.approval`, when the plugin is installed. */
   approvalService?: ApprovalServiceView;
   /** Whether the client can answer an elicitation that asks a person to approve. */
@@ -193,9 +195,25 @@ export async function createRunReview(
 ): Promise<RunReview> {
   const { options } = service;
   const withheld = await toolsWithheldFromCaller(caller.scope, caller.authInfo);
+  // The calls that reach their tool, although it was withheld before the script ran
+  const reaching = new Set<number | undefined>();
+  const isWithheld = (name: string, callIndex?: number): boolean => {
+    const access = caller.judge(name, callIndex);
+    return access.allowed && withheld.has(access.entry.fullName);
+  };
+  const reaches = async (input: PreReviewInput): Promise<boolean> => {
+    if (input.phase === 'script' && !caller.directArguments) return true;
+    const [name, args, callIndex] =
+      input.phase === 'call' ? [input.toolName, input.args, input.callIndex] : ['', caller.directArguments, undefined];
+    const access = caller.judge(name, callIndex);
+    if (!access.allowed || !withheld.has(access.entry.fullName)) return true;
+    if (await isOutOfReach(caller.scope, caller.authInfo, access.entry, args ?? {})) return false;
+    reaching.add(callIndex);
+    return true;
+  };
   const toolOf = (name: string, callIndex?: number): ReviewedTool | undefined => {
     const access = caller.judge(name, callIndex);
-    if (!access.allowed || withheld.has(access.entry.fullName)) return undefined;
+    if (!access.allowed || (isWithheld(name, callIndex) && !reaching.has(callIndex))) return undefined;
     if (caller.allowedTools && !caller.allowedTools.has(name)) return undefined;
     const { entry } = access;
     const { name: ownName, fullName, metadata } = entry;
@@ -214,7 +232,7 @@ export async function createRunReview(
   const rules =
     options.rules === false || caller.reviewersOnly
       ? undefined
-      : new ReviewRules({ rules: options.rules, toolOf, hasApprovalChannel });
+      : new ReviewRules({ rules: options.rules, toolOf, isWithheld, hasApprovalChannel });
   const approvals = approvalsOf(caller, scriptHash, service);
   return new RunReview({
     rules,
@@ -226,6 +244,7 @@ export async function createRunReview(
     reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller, isCallable)) : []),
     ...(service.hasReviewers && { scriptTools }),
     toolOfCall: (name, callIndex) => judgedTool(name, callIndex)?.fullName,
+    reaches,
     approvals,
     timeoutMs: options.timeoutMs,
   });
