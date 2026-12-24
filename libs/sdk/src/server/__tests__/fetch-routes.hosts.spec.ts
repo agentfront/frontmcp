@@ -235,6 +235,43 @@ describe('http.routes with fetch on every host (#1583)', () => {
     expect(JSON.parse(answer.body)).toEqual({ id: '42', url: `http://${HOST}/web/files/42?v=1` });
   });
 
+  onEachHost('gives the route a name with dots, or with a character its URL encodes', async (send) => {
+    const answers = [await send({ path: '/web/files/v1.2..notes' }), await send({ path: '/web/files/%22a%22' })];
+
+    expect(answers.map((answer) => JSON.parse(answer.body))).toEqual([
+      { id: 'v1.2..notes', url: `http://${HOST}/web/files/v1.2..notes` },
+      { id: '"a"', url: `http://${HOST}/web/files/%22a%22` },
+    ]);
+  });
+
+  const NODE_HOST_NAMES = HOST_NAMES.filter((name) => name !== 'the fetch handler');
+
+  it.each(NODE_HOST_NAMES)(
+    'on %s, gives the route its URL below a FRONTMCP_PUBLIC_URL with a path',
+    async (hostName) => {
+      const send = targets.find(([target]) => target === hostName)![1];
+      process.env['FRONTMCP_PUBLIC_URL'] = 'https://desk.test/api/';
+      try {
+        const answer = await send({ path: '/web/files/42?v=1' });
+
+        expect(JSON.parse(answer.body)).toEqual({ id: '42', url: 'https://desk.test/api/web/files/42?v=1' });
+      } finally {
+        delete process.env['FRONTMCP_PUBLIC_URL'];
+      }
+    },
+  );
+
+  it.each(NODE_HOST_NAMES)(
+    'on %s, answers 400 to a request line whose path is not the path of its URL',
+    async (hostName) => {
+      const send = targets.find(([target]) => target === hostName)![1];
+      const statuses: number[] = [];
+      for (const id of ['.', '%2e', 'a\\b', '"a"']) statuses.push((await send({ path: `/web/files/${id}` })).status);
+
+      expect(statuses).toEqual([400, 400, 400, 200]);
+    },
+  );
+
   onEachHost('keeps the Response type instead of the JSON default', async (send) => {
     const answer = await send({ path: '/web/text' });
 

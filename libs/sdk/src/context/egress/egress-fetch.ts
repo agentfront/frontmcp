@@ -83,7 +83,8 @@ function createEgressSend(policy: EgressPolicy): EgressSend {
   let pinningAgent: object | null | undefined;
   return async (input, init) => {
     const url = URL.parse(requestUrlOf(input));
-    if (!url || !isHttp(url)) return fetch(input, init);
+    // Only a page has a base for a relative URL; everywhere else fetch refuses one
+    if (!url) return fetch(input, init);
     assertHostAllowed(policy, url);
     const agent = 'dispatcher' in init ? null : (pinningAgent ??= nodePinningAgent(policy));
     if (!agent) return fetchCheckingEachHop(policy, input, init);
@@ -144,6 +145,10 @@ function loadUndici(): UndiciParts | undefined {
   }
 }
 
+/** What Node's fetch says of a redirect to a URL that is not http or https. */
+const REDIRECTED_TO_OTHER_SCHEME = 'URL scheme must be a HTTP(S) scheme';
+const HTTP_ONLY = 'it requests http and https URLs only';
+
 const connectionRefusals = new Map<string, EgressDeniedError>();
 
 function refused(hostname: string, reason: string): EgressDeniedError {
@@ -159,6 +164,9 @@ async function withEgressRefusal(response: Promise<Response>): Promise<Response>
   } catch (error) {
     const cause = (error as { cause?: { message?: unknown } }).cause;
     if (cause instanceof EgressDeniedError) throw cause;
+    if (cause?.message === REDIRECTED_TO_OTHER_SCHEME) {
+      throw new EgressDeniedError('a redirect to a URL of another scheme', HTTP_ONLY);
+    }
     // fetch rewraps an error from another realm (a test sandbox) as new Error(String(error))
     const rewrapped = typeof cause?.message === 'string' ? connectionRefusals.get(cause.message) : undefined;
     throw rewrapped ?? error;
@@ -229,8 +237,11 @@ function isStream(body: BodyInit | null | undefined): boolean {
   return body instanceof ReadableStream || (typeof body === 'object' && body !== null && Symbol.asyncIterator in body);
 }
 
+/** Throws unless the URL is http or https, the only schemes `this.fetch()` requests, and names a host that is not refused. */
 function assertHostAllowed(policy: EgressPolicy, url: URL): void {
-  if (!isHttp(url)) return;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new EgressDeniedError(`a ${url.protocol} URL`, HTTP_ONLY);
+  }
   const verdict = policy.hostVerdict(url.hostname);
   if (verdict.kind === 'refused') throw new EgressDeniedError(url.origin, verdict.reason);
 }
@@ -240,8 +251,8 @@ const UNPINNED =
   "request's own dispatcher, or a runtime without DNS); name the host in fetch.egress.allow";
 
 async function assertDestinationAllowed(policy: EgressPolicy, url: URL): Promise<void> {
-  if (!isHttp(url) || policy.hostVerdict(url.hostname).kind === 'allowed') return;
   assertHostAllowed(policy, url);
+  if (policy.hostVerdict(url.hostname).kind === 'allowed') return;
   if (policy.strict) throw new EgressDeniedError(url.origin, UNPINNED);
   const addresses = await resolvedAddresses(url.hostname);
   const refusal = addresses && policy.addressesRefusal(url.hostname, addresses);
@@ -255,12 +266,8 @@ async function resolvedAddresses(hostname: string): Promise<LookupAddress[] | un
   return dns.promises.lookup(hostname, { all: true }).catch(() => undefined);
 }
 
-function isHttp(url: URL): boolean {
-  return url.protocol === 'http:' || url.protocol === 'https:';
-}
-
-function requestUrlOf(input: RequestInfo | URL): string {
-  if (typeof input === 'string') return input;
-  if (input instanceof URL) return input.href;
-  return input.url;
+/** The URL `fetch` requests for a value: a Request's (of any `fetch` implementation), else the value as a string. */
+export function requestUrlOf(input: RequestInfo | URL): string {
+  const isRequest = input instanceof Request || Object.prototype.toString.call(input) === '[object Request]';
+  return isRequest ? (input as Request).url : String(input);
 }

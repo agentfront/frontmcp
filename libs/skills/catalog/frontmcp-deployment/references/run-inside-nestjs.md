@@ -71,6 +71,9 @@ MCP endpoint is `http://localhost:3000/mcp`.
 - Nest's guards, interceptors, pipes, exception filters, `app.use()` middleware, `app.enableCors()` and
   `app.setGlobalPrefix()` don't apply to FrontMCP's paths. Configure FrontMCP's own: `http.cors`,
   `http.securityHeaders`, `throttle`, `auth`, and `http.entryPath` for the prefix.
+- With `app.listen(3000, '127.0.0.1')` FrontMCP's paths answer `localhost`, `127.0.0.1` and `[::1]` only (since 2.0).
+  Behind a proxy on the same machine that passes the public name on, set `FRONTMCP_PUBLIC_URL` or `allowedHosts` (see
+  "DNS Rebinding Protection" in `configure-http`).
 - On Express, Nest's app adds `X-Powered-By: Express` before FrontMCP answers; turn it off with
   `app.getHttpAdapter().getInstance().disable('x-powered-by')`.
 - `app.close()` shuts the FrontMCP server down in `beforeApplicationShutdown`, before Nest closes the HTTP server: its

@@ -4,13 +4,15 @@
  * transport). The router addresses the Durable Object by the `mcp-session-id`
  * the client sends, so the session must refuse anyone but the caller that
  * opened it: another caller who presents its id is answered as an unknown
- * session (404), and the owner's session carries on.
+ * session (404), and the owner's session carries on. An object starts for the
+ * `initialize` of a caller the Worker's own flow admitted, and for no other request.
  */
 import 'reflect-metadata';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
-import { App, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
+import { DpopKey } from '@frontmcp/auth';
+import { App, createWebFetchHandler, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
 
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from '../session-host';
 
@@ -79,7 +81,12 @@ function durableState(): {
  * A Worker `env` whose Durable Object namespace keeps one real instance per session name, with
  * storage per name. `evict()` drops every instance, as Cloudflare does, and keeps their storage.
  */
-function workerEnv(served: FrontMcpInstance = instance): { SESSIONS: unknown; evict(): void } {
+function workerEnv(served: FrontMcpInstance = instance): {
+  SESSIONS: unknown;
+  scope: Scope;
+  objects: Map<string, unknown>;
+  evict(): void;
+} {
   const scope = served.getScopes()[0] as unknown as Scope;
   const SessionObject = createEdgeSessionDurableObject(
     async () => scope,
@@ -105,37 +112,41 @@ function workerEnv(served: FrontMcpInstance = instance): { SESSIONS: unknown; ev
         return object;
       },
     },
+    scope,
+    objects,
     evict: () => objects.clear(),
   };
   return env;
 }
 
+type WorkerEnv = ReturnType<typeof workerEnv>;
+
 async function send(
-  env: unknown,
+  env: WorkerEnv,
   token: string,
-  init: { method: 'GET' | 'POST' | 'DELETE'; sessionId?: string; body?: unknown },
+  init: { method: 'GET' | 'POST' | 'DELETE'; sessionId?: string; body?: unknown; headers?: Record<string, string> },
 ): Promise<Response> {
-  const router = createEdgeSessionRouter('SESSIONS');
+  const handler = createWebFetchHandler(env.scope, { sessionRouter: createEdgeSessionRouter('SESSIONS') });
   const headers: Record<string, string> = {
     authorization: `Bearer ${token}`,
     accept: init.method === 'GET' ? 'text/event-stream' : 'application/json, text/event-stream',
     'mcp-protocol-version': PROTOCOL,
+    ...init.headers,
   };
   if (init.sessionId) headers['mcp-session-id'] = init.sessionId;
   if (init.body !== undefined) headers['content-type'] = 'application/json';
-  const response = await router(
+  return handler(
     new Request('https://worker.example.com/', {
       method: init.method,
       headers,
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     }),
+    undefined,
     env,
   );
-  if (!response) throw new Error('the router did not route the request to a Durable Object');
-  return response;
 }
 
-async function openSession(env: unknown, token: string): Promise<string> {
+async function openSession(env: WorkerEnv, token: string): Promise<string> {
   const init = await send(env, token, {
     method: 'POST',
     body: {
@@ -159,6 +170,114 @@ async function openSession(env: unknown, token: string): Promise<string> {
 }
 
 const toolsList = { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} };
+
+const initializeAs = (name: string) => ({
+  jsonrpc: '2.0',
+  id: 1,
+  method: 'initialize',
+  params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name, version: '1.0.0' } },
+});
+
+describe('the Durable Object of a session', () => {
+  it('starts for an initialize, also one that names a session the server did not issue', async () => {
+    const env = workerEnv();
+    const sessionId = await openSession(env, await signToken('nour'));
+    expect([...env.objects.keys()]).toEqual([sessionId]);
+
+    const renewed = await send(env, await signToken('nour'), {
+      method: 'POST',
+      sessionId: 'an-older-session',
+      body: initializeAs('nour'),
+    });
+
+    expect(renewed.status).toBe(200);
+    expect([...env.objects.keys()]).toEqual([sessionId, renewed.headers.get('mcp-session-id')]);
+    await renewed.body?.cancel();
+  });
+
+  it('starts for no other request, which the Worker answers itself', async () => {
+    const env = workerEnv();
+    const nour = await signToken('nour');
+    const answers = [
+      await send(env, nour, { method: 'POST', sessionId: 'an-older-session', body: toolsList }),
+      await send(env, nour, { method: 'GET', sessionId: 'an-older-session' }),
+      await send(env, nour, { method: 'DELETE', sessionId: 'an-older-session' }),
+      await send(env, nour, { method: 'POST', body: toolsList }),
+      await send(env, 'no-token', { method: 'POST', body: initializeAs('nobody') }),
+    ];
+
+    expect(answers.map(({ status }) => status)).toEqual([404, 404, 404, 400, 401]);
+    expect(env.objects.size).toBe(0);
+  });
+
+  it('serves MCP 2026-07-28, which has no sessions, without one', async () => {
+    const env = workerEnv();
+    const answer = await send(env, await signToken('nour'), {
+      method: 'POST',
+      headers: { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/list' },
+      body: {
+        ...toolsList,
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': { name: 'nour', version: '1.0.0' },
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      },
+    });
+
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toContain('"ping"');
+    expect(env.objects.size).toBe(0);
+  });
+
+  it('takes a DPoP proof once, for the Worker and the objects together', async () => {
+    const dpopInstance = await FrontMcpInstance.createForGraph({
+      info: { name: 'edge-dpop-sessions', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+      auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks }, requireAudience: false, dpop: {} },
+    } as never);
+    const env = workerEnv(dpopInstance);
+    const key = await DpopKey.generate();
+    const token = await signToken('nour', { cnf: { jkt: key.thumbprint } });
+    const headers = {
+      authorization: `DPoP ${token}`,
+      dpop: await key.proof('POST', 'https://worker.example.com/', { accessToken: token }),
+    };
+
+    const opened = await send(env, token, { method: 'POST', headers, body: initializeAs('nour') });
+    const sentAgain = await send(env, token, { method: 'POST', headers, body: initializeAs('nour') });
+
+    expect([opened.status, sentAgain.status]).toEqual([200, 401]);
+    await opened.body?.cancel();
+    await dpopInstance.shutdown();
+  });
+});
+
+describe('throttle.global', () => {
+  it('counts the request that opens a session once, for the Worker and the object together', async () => {
+    const limited = await FrontMcpInstance.createForGraph({
+      info: { name: 'edge-limited-sessions', version: '1.0.0' },
+      apps: [DeskApp],
+      logging: { level: LogLevel.Off },
+      auth: { mode: 'transparent', provider: ISSUER, providerConfig: { jwks }, requireAudience: false },
+      throttle: { enabled: true, global: { maxRequests: 2, windowMs: 60_000, partitionBy: 'global' } },
+    } as never);
+    const env = workerEnv(limited);
+    const nour = await signToken('nour');
+    const statuses: number[] = [];
+    for (let request = 0; request < 3; request++) {
+      const opened = await send(env, nour, { method: 'POST', body: initializeAs('nour') });
+      statuses.push(opened.status);
+      await opened.body?.cancel();
+    }
+
+    expect(statuses).toEqual([200, 200, 429]);
+    await limited.shutdown();
+  });
+});
 
 describe('Durable Object session ownership', () => {
   it('refuses another caller who presents the session id, on POST, GET and DELETE', async () => {

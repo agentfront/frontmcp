@@ -107,6 +107,16 @@ describe('web-fetch peer address (GHSA-p3qf-fcwm-35x4)', () => {
       expect(await clientIpSeenBy(server.handler, { 'cf-connecting-ip': 'ip:unresolved' })).toBeNull();
     });
 
+    it('attributes the requests of a Worker that wrangler dev runs to the local machine', async () => {
+      const nodeEnv = process.env['NODE_ENV'];
+      process.env['NODE_ENV'] = 'development';
+      try {
+        expect(await clientIpSeenBy(server.handler, { 'cf-connecting-ip': '203.0.113.9' })).toBe('127.0.0.1');
+      } finally {
+        process.env['NODE_ENV'] = nodeEnv;
+      }
+    });
+
     it('attributes a request the Durable Object session host runs, which has no ctx', async () => {
       const scope = server.instance.getScopes()[0] as Scope;
       const durableObjectHandler: WebFetchHandler = async (request) =>

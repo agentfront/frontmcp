@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import * as tls from 'node:tls';
 
 import { EgressDeniedError } from '../../../errors';
-import { egressSendFor } from '../egress-fetch';
+import { egressCheckedSend, egressSendFor } from '../egress-fetch';
 
 const dns = jest.requireActual<typeof Dns>('node:dns');
 let ownDispatcher = false;
@@ -33,6 +33,7 @@ let firstChunkReceived: () => void = () => undefined;
 beforeAll(async () => {
   upstream = createServer((request, response) => {
     if (request.url === '/to-second') response.writeHead(302, { location: `http://second.test:${port}/ok` }).end();
+    else if (request.url === '/to-data') response.writeHead(302, { location: 'data:text/plain,x' }).end();
     else if (request.url === '/post-to-get') response.writeHead(302, { location: '/temporary' }).end();
     else if (request.url === '/temporary') response.writeHead(307, { location: '/ok' }).end();
     else if (request.url === '/upload') {
@@ -110,6 +111,13 @@ describe.each([
     expect(await response.text()).toBe(`ok GET second.test:${port}`);
   });
 
+  it('refuses a redirect to a URL that is not http or https', async () => {
+    await expect(egressSendFor({ allowPrivate: true })(`http://first.test:${port}/to-data`, {})).rejects.toMatchObject({
+      code: 'EGRESS_DENIED',
+      message: expect.stringContaining('it requests http and https URLs only'),
+    });
+  });
+
   it('refuses a host the allow list names when it resolves to an address a deny entry lists', async () => {
     await expect(
       egressSendFor({ allow: ['internal.test'], deny: ['127.0.0.0/8'] })(`http://internal.test:${port}/`, {}),
@@ -185,6 +193,25 @@ describe.each([
     await expect(
       egressSendFor({ allowPrivate: true, deny: ['127.0.0.0/8'] })(`http://internal.test:${port}/`, {}),
     ).rejects.toMatchObject({ code: 'EGRESS_DENIED', message: expect.stringContaining('fetch.egress.deny') });
+  });
+});
+
+describe('the scheme of a URL', () => {
+  const REFUSED = { code: 'EGRESS_DENIED', message: expect.stringContaining('http and https URLs only') };
+  const urls = ['data:text/plain,inline', 'blob:nodedata:0b0f', 'about:blank'];
+
+  it.each(urls)('is http or https, so %s is refused', async (url) => {
+    await expect(egressSendFor({ allowPrivate: true })(url, {})).rejects.toMatchObject(REFUSED);
+    await expect(egressSendFor({ allow: ['*.test'], strict: true })(url, {})).rejects.toMatchObject(REFUSED);
+  });
+
+  it('is checked for a send that pins its destination itself', async () => {
+    const send = jest.fn(async () => new Response('sent'));
+    const checked = egressCheckedSend({}, send);
+
+    expect(() => checked('data:text/plain,inline', {})).toThrow('http and https URLs only');
+    expect(await (await checked('https://files.test/', {})).text()).toBe('sent');
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
 

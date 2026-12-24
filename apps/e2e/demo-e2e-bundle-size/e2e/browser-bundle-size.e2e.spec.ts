@@ -242,8 +242,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,422 and +1,426: a call shows the confirmation code of a refusal its tool threw, with 1,024 bytes to spare
   // Then +3,225 and +3,225: the MCP SDK 2.6.0 (+3,217), which caps the validation issues of a list and hides extensions
   // only 2026-07-28 has from older sessions, and lazy-zod defers clone() (+8)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_521_773 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_528_973 },
+  // Then +954 and +958: which skill or remote template serves a `skill://` URI, with 1,024 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_522_727 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_529_931 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

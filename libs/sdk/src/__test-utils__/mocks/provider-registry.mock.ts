@@ -49,6 +49,7 @@ export function createMockScope() {
     resources: {
       getResources: jest.fn().mockReturnValue([]),
       findResourceForUri: jest.fn().mockReturnValue(undefined),
+      matchTemplatesByUri: jest.fn().mockReturnValue([]),
     },
     tools: {
       getTools: jest.fn().mockReturnValue([]),

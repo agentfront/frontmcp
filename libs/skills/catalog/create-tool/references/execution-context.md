@@ -107,6 +107,8 @@ this.fetch(url, {
 
 ### Egress: where `this.fetch` may connect (since 2.0)
 
+`this.fetch` requests `http:` and `https:` URLs; a URL of another scheme (`data:`, `blob:`) is refused with `EgressDeniedError`. Decode a `data:` URL in the tool, or read it with the runtime's own `fetch`.
+
 `this.fetch` refuses, with `EgressDeniedError` (`EGRESS_DENIED`), a loopback, private (RFC 1918, IPv6 unique local), carrier-grade NAT, link-local or cloud metadata destination, and the names `localhost`, `*.localhost` and the metadata service names. A host name is checked after DNS, every address of the answer, and on Node.js the connection goes to the addresses that were checked; each redirect hop is checked the same way. Set the rules in `@FrontMcp({ fetch: { egress } })`:
 
 ```typescript

@@ -605,11 +605,26 @@ describe('ExpressHostAdapter — derived host allow-list scope', () => {
   }
 
   it('does NOT derive an allow-list for a serverless handler', async () => {
-    // getHandler() without start() — the Vercel/Lambda shape.
+    // getHandler() without start() — the Vercel/Lambda shape, which a platform may call through a loopback server of its own.
+    process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'serverless';
+    resetRuntimeContext();
     const adapter = new ExpressHostAdapter();
     adapter.registerRoute('GET', '/', (_req, res) => res.status(200).json({ ok: true }));
 
-    expect(await get(adapter.getHandler(), 'myapp.vercel.app')).toBe(200);
+    try {
+      expect(await get(adapter.getHandler(), 'myapp.vercel.app')).toBe(200);
+    } finally {
+      delete process.env['FRONTMCP_DEPLOYMENT_MODE'];
+      resetRuntimeContext();
+    }
+  });
+
+  it("answers the loopback names when the application's own loopback server runs the handler", async () => {
+    const adapter = new ExpressHostAdapter();
+    adapter.registerRoute('GET', '/', (_req, res) => res.status(200).json({ ok: true }));
+
+    expect(await get(adapter.getHandler(), 'localhost:3000')).toBe(200);
+    expect(await get(adapter.getHandler(), 'notes.test')).toBe(403);
   });
 
   it('still honours an EXPLICIT allow-list for a serverless handler', async () => {

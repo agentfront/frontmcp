@@ -73,6 +73,15 @@ function isCloudflareWorkersRuntime(request: Request): boolean {
 }
 
 /**
+ * Whether `wrangler dev` runs this Worker. Nothing in a request tells it from a deployed one; the bundle does, into
+ * which wrangler writes the NODE_ENV of its shell, else `development` to run it locally and `production` to deploy it.
+ * `[vars]` hold for both, so this reads the literal a bundler replaces and not `getNodeEnv()`, which prefers `[vars]`.
+ */
+function isLocalWorker(): boolean {
+  return process.env['NODE_ENV'] === 'development';
+}
+
+/**
  * Peer addresses of requests that were re-buffered by the body limit. A rebuilt `Request` has no
  * connection context (Bun's `requestIP` looks the peer up from the original), so the address is
  * resolved before the swap and carried here.
@@ -84,9 +93,9 @@ function resolvePeerAddress(request: Request, ctx: FetchHandlerCtx | undefined):
   if (carriedPeerAddresses.has(request)) return carriedPeerAddresses.get(request);
   if (typeof ctx?.requestIP === 'function') return ctx.requestIP(request)?.address;
   if (typeof ctx?.remoteAddr?.hostname === 'string') return ctx.remoteAddr.hostname;
-  // Cloudflare's edge overwrites this header on every request into a Worker; elsewhere a caller wrote it.
-  if (isCloudflareWorkersRuntime(request)) return request.headers.get('cf-connecting-ip') ?? undefined;
-  return undefined;
+  if (!isCloudflareWorkersRuntime(request)) return undefined;
+  // Cloudflare's edge overwrites this header on every request into a deployed Worker; elsewhere a caller wrote it.
+  return isLocalWorker() ? '127.0.0.1' : (request.headers.get('cf-connecting-ip') ?? undefined);
 }
 
 /** The URL of a `Host` header's name and port, or undefined when it names none. */
@@ -104,14 +113,16 @@ export type WebFetchHandler = (request: Request, ctx?: FetchHandlerCtx, env?: un
 /**
  * Routes an MCP request to a stateful session host (a Cloudflare Durable Object)
  * instead of handling it statelessly. Receives the per-request `env` (for the DO
- * binding). Returns a `Response` when it routed the request, or `undefined` to
- * fall through to stateless handling (e.g. the binding isn't present).
+ * binding). Returns a `Response` when it routed the request, a transport for
+ * the `http:request` flow to hand the request to once it admitted the caller
+ * (see `openHostedSession`), or `undefined` to fall through to stateless
+ * handling (e.g. the binding isn't present).
  */
 export type WebFetchSessionRouter = (
   request: Request,
   env: unknown,
   ctx?: FetchHandlerCtx,
-) => Promise<Response | undefined>;
+) => Promise<Response | WebStandardMcpPair | undefined>;
 
 /**
  * CORS for the web-fetch adapter — the transport-level analog of the Express
@@ -262,9 +273,9 @@ function buildWebFetchHandler(
   //
   // A worker is reached under hostnames this process cannot enumerate, so a
   // configured `allowedHosts` / `allowedOrigins` is what applies there. A request
-  // whose peer the platform reports as loopback (Deno, Bun, `wrangler dev`) is a
-  // local server, which answers its loopback names only, as the Express host does
-  // for a loopback bind.
+  // whose peer the platform reports as loopback (Deno, Bun), and any request into
+  // a Worker that `wrangler dev` runs, is a local server's, which answers its
+  // loopback names only, as the Express host does for a loopback bind.
   const rebinding = httpConfig?.security?.dnsRebindingProtection;
   const rebindingOff = rebinding?.enabled === false;
   const configuredHostValidation =
@@ -480,19 +491,18 @@ function buildWebFetchHandler(
     // output. We render whatever normalized output the flow emits (a 401 from
     // the auth stage, the MCP response, etc.) to a Web `Response`.
     // Stateful sessions: offer the request to the Durable Object session router
-    // first. If it routed (returned a Response), use it; otherwise fall through
-    // to stateless handling. A browser opening the MCP URL needs no session of its own.
+    // first. If it routed (returned a Response), use it; otherwise run the flow
+    // here, on the router's transport or statelessly. A browser opening the MCP
+    // URL needs no session of its own.
     const opensLandingPage = isLandingPageRequest(scope, {
       method: request.method,
       path: url.pathname,
       accept: request.headers.get('accept'),
     });
-    if (options.sessionRouter && !opensLandingPage) {
-      const routed = await options.sessionRouter(request, env, ctx);
-      if (routed) return withCors(routed, request);
-    }
+    const routed = opensLandingPage ? undefined : await options.sessionRouter?.(request, env, ctx);
+    if (routed && !('transport' in routed)) return withCors(routed, request);
 
-    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env });
+    const rendered = await runHttpRequestFlowWeb(scope, request, { ctx, env, persistent: routed });
     // `next`/`handled`/no-output means no MCP handler claimed the request.
     return withCors(rendered ?? Response.json({ error: 'Not Found' }, { status: 404 }), request);
   };
@@ -623,15 +633,17 @@ async function enforceBodyLimit(
  * and the Durable Object session host (which passes its `persistent` transport
  * so the GET notification stream + server push work). Returns `undefined` when
  * the flow produced no response (`next`/`handled`) — the caller decides the
- * fallback (typically 404).
+ * fallback (typically 404). `isAdmitted` says that the host which handed the
+ * request on ran this flow for it: it is counted, and its DPoP proof claimed.
  */
 export async function runHttpRequestFlowWeb(
   scope: Scope,
   request: Request,
-  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair } = {},
+  opts: { ctx?: FetchHandlerCtx; env?: unknown; persistent?: WebStandardMcpPair; isAdmitted?: boolean } = {},
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
   const serverRequest = await toServerRequest(request, url, opts.ctx, opts.persistent, opts.env);
+  if (opts.isAdmitted) serverRequest[ServerRequestTokens.admitted] = true;
   let output: HttpOutput | undefined;
   try {
     // One request at a time in a browser build without AsyncContext (a no-op on Node and Workers).

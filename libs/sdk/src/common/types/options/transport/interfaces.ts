@@ -262,8 +262,8 @@ export interface TransportSessionsOptions {
    */
   idleTimeoutMs?: number | false;
   /**
-   * The most sessions one server holds. A new session past it releases the session unused the longest, and is
-   * answered 503 when every session has a request or stream open. `0` or `false` sets no limit.
+   * The most sessions one server holds. A new session past it releases the session unused the longest of the caller
+   * who holds the most, and is answered 503 when none of them can end. `0` or `false` sets no limit.
    * @default 10000
    */
   maxSessions?: number | false;

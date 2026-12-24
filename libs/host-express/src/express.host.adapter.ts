@@ -49,6 +49,8 @@ export class ExpressHostAdapter extends HostServerAdapter {
   private readonly listener = new HttpListener(() => this.createHttpServer(), 'Express');
   /** Active host-validation middleware, or undefined while nothing is enforced. */
   private hostValidation?: HostValidation;
+  /** The rules of a request another server hands to this app, until this host listens itself. */
+  private embeddedHostValidation?: HostValidation;
   /** Builds the derived allow-list, once this process commits to listening. */
   private deriveHostValidation?: DeriveHostValidation;
 
@@ -138,12 +140,13 @@ export class ExpressHostAdapter extends HostServerAdapter {
     const plan = planHostValidation(options);
     if (!plan) return;
     this.hostValidation = plan.initial;
+    this.embeddedHostValidation = plan.embedded;
     this.deriveHostValidation = plan.derive;
 
     // Installed unconditionally so it keeps its place ahead of the body parsers;
     // it is inert until a rule set exists.
     this.app.use(((req, res, next) => {
-      const validate = this.hostValidation;
+      const validate = this.embeddedHostValidation ?? this.hostValidation;
       if (!validate) return next();
       return validate(req as never, res as never, next);
     }) as express.RequestHandler);
@@ -158,6 +161,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
     bindAddress?: string,
     loopbackNames?: readonly string[],
   ): void {
+    this.embeddedHostValidation = undefined;
     if (!this.deriveHostValidation) return;
     this.hostValidation =
       this.deriveHostValidation(portOrSocketPath, bindAddress, loopbackNames) ?? this.hostValidation;
@@ -169,6 +173,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
    */
   adoptHostValidation(validate: HostValidation | undefined): void {
     this.hostValidation = validate;
+    this.embeddedHostValidation = undefined;
     this.deriveHostValidation = undefined;
   }
 

@@ -157,7 +157,11 @@ export type EventsCompat = 'auto' | 'sep-3415' | 'sketch';
 export interface EventsStoreOptions {
   redis?: RedisOptionsInput;
   sqlite?: SqliteOptionsInput & { path: string };
-  /** @default 'mcp:events:' */
+  /**
+   * The prefix of every key the store writes. An app with an endpoint of its own (`splitByApp`, `standalone`) adds a
+   * prefix of its own to it, so its events and subscriptions are its own.
+   * @default 'mcp:events:<hash of the server name>:'
+   */
   keyPrefix?: string;
 }
 

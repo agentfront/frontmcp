@@ -6,6 +6,7 @@
  * each session and the auth state every isolate shares.
  */
 import {
+  applyProductionThrottle,
   FrontMcpInstance,
   getServerlessConfig,
   type FetchHandlerCtx,
@@ -103,7 +104,9 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
   };
 
   const buildPrimaryScope = async (): Promise<Scope> => {
-    const instance = await FrontMcpInstance.createForGraph(resolveServerConfig());
+    const config = { ...resolveServerConfig() };
+    applyProductionThrottle(config);
+    const instance = await FrontMcpInstance.createForGraph(config);
     const scope = instance.getPrimaryScope() as Scope | undefined;
     if (!scope) throw new Error('createDecoratedWorker: the @FrontMcp config produced no scope.');
     await instance.emitProvidersReady();

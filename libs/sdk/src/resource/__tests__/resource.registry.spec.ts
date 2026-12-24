@@ -637,6 +637,7 @@ describe('a resource URI two remote apps share (#766)', () => {
       uri: 'config://shared',
       isTemplate: false,
       metadata: {},
+      record: {},
       owner: { kind: 'app', id },
     };
     const resources = {

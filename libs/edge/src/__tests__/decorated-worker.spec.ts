@@ -10,9 +10,11 @@ const buildPersistentWebStandardMcp = jest.fn();
 const runHttpRequestFlowWeb = jest.fn();
 
 jest.mock('@frontmcp/sdk', () => {
-  const { createDeferredServerBuild, describeConfigIssues, startupFailureResponse } =
+  const { applyProductionThrottle, createDeferredServerBuild, describeConfigIssues, startupFailureResponse } =
     jest.requireActual('@frontmcp/sdk');
   return {
+    applyProductionThrottle,
+    isHostedSessionId: (id: string) => id === 'session-1',
     FrontMcpInstance: {
       createFetchHandler: (...args: unknown[]) => createFetchHandler(...args),
       createForGraph: (...args: unknown[]) => createForGraph(...args),
