@@ -1,12 +1,15 @@
 // file: plugins/plugin-codecall/src/security/codecall-discovery-authorities.ts
 
 import {
+  authoritiesHiding,
   FrontMcpContextStorage,
   isEntryEnabled,
+  isToolRefusedTo,
   switchesOf,
   type FrontMcpContext,
   type SwitchedEntry,
   type SwitchesScope,
+  type ToolEntry,
 } from '@frontmcp/sdk';
 
 import { callNamesOf } from './codecall-tool-policy';
@@ -62,6 +65,21 @@ export async function isSwitchedOff(scope: unknown, tool: SwitchedEntry): Promis
   return !(await isEntryEnabled(switches, requestContextOf(scope)));
 }
 
+/**
+ * Whether a tool is switched off, or its `authorities` refuse this caller: a call with `args`, or, without them, one with
+ * any arguments.
+ */
+export async function isOutOfReach(
+  scope: unknown,
+  authInfo: unknown,
+  tool: ToolEntry,
+  args?: object,
+): Promise<boolean> {
+  if (await isSwitchedOff(scope, tool)) return true;
+  const judging = (scope ?? {}) as Parameters<typeof isToolRefusedTo>[0];
+  return isToolRefusedTo(judging, tool, { ...(authInfo ?? {}) }, args as Record<string, unknown> | undefined);
+}
+
 /** The names CodeCall calls the tools by whose `enabled` is off for this request, and their full names. */
 export async function toolsSwitchedOff(scope: unknown, context: FrontMcpContext | undefined): Promise<Set<string>> {
   const switchesScope = (scope ?? {}) as SwitchesScope & AuthoritiesScope;
@@ -93,6 +111,20 @@ export async function toolsWithheldFromCaller(scope: unknown, authInfo: unknown)
     toolsSwitchedOff(scope, requestContextOf(scope)),
   ]);
   return new Set([...byAuthorities, ...bySwitches]);
+}
+
+/**
+ * Why the tool's `authorities` hide it from this caller, also with these arguments, as `tools/call` judges it: CodeCall
+ * answers for it as for no such tool. Undefined where the caller may call it, or `authorities.scopeMapping` names the
+ * scopes that would let them, which the refused call says.
+ */
+export function hidingFromCaller(
+  caller: { scope: unknown; authInfo: unknown },
+  tool: ToolEntry,
+  args: Record<string, unknown> | undefined,
+): Promise<string | undefined> {
+  type Gate = Parameters<typeof authoritiesHiding>;
+  return authoritiesHiding(caller.scope as Gate[0], tool, (caller.authInfo ?? {}) as Gate[2], args ?? {});
 }
 
 /** The skills whose `authorities` let this caller discover them, read with `extra.user` as `user`, as skill listings do. */

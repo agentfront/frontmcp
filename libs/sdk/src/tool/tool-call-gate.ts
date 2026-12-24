@@ -66,8 +66,10 @@ function requestContextOf(scope: Scope, handlerCtx: unknown): FrontMcpContext | 
  * whose policy reads its arguments is still callable (listings cannot judge it), and a denial the caller can act on
  * (more scopes) keeps its `AUTHORITY_DENIED` answer. A tool with authorities but no engine to check them keeps its
  * configuration error.
+ *
+ * Exported for FrontMCP's own plugins: its signature can change in a minor release.
  */
-async function authoritiesHiding(
+export async function authoritiesHiding(
   scope: Scope,
   tool: ToolEntry,
   authInfo: AuthInfoLike,

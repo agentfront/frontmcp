@@ -1,7 +1,7 @@
-import type { ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
+import type { PreReviewInput, ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
 import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
-import type { ToolEntry } from '@frontmcp/sdk';
+import { getCallSurface, type ToolEntry } from '@frontmcp/sdk';
 
 import { DEFAULT_APPROVAL_MAX_AGE_SECONDS } from '../codecall.types';
 import type CodeCallConfig from '../providers/code-call.config';
@@ -10,11 +10,12 @@ import type { CodeCallJournalEntry } from '../runs/run-record.types';
 import {
   callNamesOf,
   checkCodeCallToolPolicy,
+  isOfferedToCaller,
   readCodeCallPolicyConfig,
   toCodeCallPolicyTool,
   type JudgeTool,
 } from '../security';
-import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { isOutOfReach, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
 import { ReviewRules, type ReviewedTool } from './review-rules';
@@ -33,6 +34,8 @@ export interface RunReviewCaller {
   allowedTools?: ReadonlySet<string>;
   /** `codecall.invoke`, whose one call runs right after its review. */
   directCall?: boolean;
+  /** The arguments of that one call. */
+  directArguments?: Record<string, unknown>;
   /** The Approval plugin's `this.approval`, when the plugin is installed. */
   approvalService?: ApprovalServiceView;
   /** Whether the client can answer an elicitation that asks a person to approve. */
@@ -77,12 +80,24 @@ function callableByScripts({ scope, config }: RunReviewCaller): (tool: ToolEntry
   return (tool) => checkCodeCallToolPolicy(toCodeCallPolicyTool(tool, undefined, scope), policyConfig).allowed;
 }
 
-/** The tools any script may call, as the server's reviewers read them: names and descriptions. */
-function reviewerToolsOf(caller: RunReviewCaller): ReviewerTool[] {
+/** The tools a script of this caller may call: the ones any script may, without those no call of the caller reaches. */
+async function callableByCaller(caller: RunReviewCaller): Promise<(tool: ToolEntry) => boolean> {
+  const { scope, authInfo } = caller;
+  const surface = getCallSurface();
+  const callable = new Set<ToolEntry>();
+  for (const tool of scope.tools.getTools(true).filter(callableByScripts(caller))) {
+    if (!isOfferedToCaller(tool.metadata.availableWhen, surface)) continue;
+    if (!(await isOutOfReach(scope, authInfo, tool))) callable.add(tool);
+  }
+  return (tool) => callable.has(tool);
+}
+
+/** The tools a script may call, as the server's reviewers read them: names and descriptions. */
+function reviewerToolsOf(caller: RunReviewCaller, isCallable: (tool: ToolEntry) => boolean): ReviewerTool[] {
   const callNameOf = callNamesOf(caller.scope);
   return caller.scope.tools
     .getTools(true)
-    .filter(callableByScripts(caller))
+    .filter(isCallable)
     .map((tool) => ({ name: callNameOf(tool), description: tool.metadata.description ?? '' }));
 }
 
@@ -122,9 +137,12 @@ export interface JournaledCall {
   args: unknown;
 }
 
-/** The entries of the run so far, without the one unfinished entry of `call`, the call that is starting. */
+/**
+ * The entries of the run so far, with the recorded calls a resumed run has not made again yet, and without the one
+ * unfinished entry of `call`, the call that is starting.
+ */
 function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): CodeCallJournalEntry[] {
-  const entries = [...(journal?.entriesSoFar() ?? [])];
+  const entries = [...(journal?.entriesSoFar() ?? []), ...(journal?.replay?.callsNotMade ?? [])];
   if (!call) return entries;
   const argumentsHash = argumentsHashOf(call.args);
   for (let index = entries.length - 1; index >= 0; index--) {
@@ -179,10 +197,26 @@ export async function createRunReview(
   scriptHash: string,
 ): Promise<RunReview> {
   const { options } = service;
-  const withheld = await toolsWithheldByAuthorities(caller.scope, caller.authInfo);
+  const withheld = await toolsWithheldFromCaller(caller.scope, caller.authInfo);
+  // The calls that reach their tool, although it was withheld before the script ran
+  const reaching = new Set<number | undefined>();
+  const isWithheld = (name: string, callIndex?: number): boolean => {
+    const access = caller.judge(name, callIndex);
+    return access.allowed && withheld.has(access.entry.fullName);
+  };
+  const reaches = async (input: PreReviewInput): Promise<boolean> => {
+    if (input.phase === 'script' && !caller.directArguments) return true;
+    const [name, args, callIndex] =
+      input.phase === 'call' ? [input.toolName, input.args, input.callIndex] : ['', caller.directArguments, undefined];
+    const access = caller.judge(name, callIndex);
+    if (!access.allowed || !withheld.has(access.entry.fullName)) return true;
+    if (await isOutOfReach(caller.scope, caller.authInfo, access.entry, args ?? {})) return false;
+    reaching.add(callIndex);
+    return true;
+  };
   const toolOf = (name: string, callIndex?: number): ReviewedTool | undefined => {
     const access = caller.judge(name, callIndex);
-    if (!access.allowed || withheld.has(access.entry.fullName)) return undefined;
+    if (!access.allowed || (isWithheld(name, callIndex) && !reaching.has(callIndex))) return undefined;
     if (caller.allowedTools && !caller.allowedTools.has(name)) return undefined;
     const { entry } = access;
     const { name: ownName, fullName, metadata } = entry;
@@ -192,15 +226,16 @@ export async function createRunReview(
     const access = caller.judge(name, callIndex);
     return access.allowed ? access.entry : undefined;
   };
+  const isCallable = service.hasReviewers ? await callableByCaller(caller) : () => false;
   const scriptTools = (script: ReviewedScript) =>
     caller.directCall
       ? invokedToolsOf(script, judgedTool, caller.scope)
-      : scriptToolsOf(script, caller.scope, callableByScripts(caller));
+      : scriptToolsOf(script, caller.scope, isCallable);
   const hasApprovalChannel = caller.approvalService !== undefined || caller.canElicit;
   const rules =
     options.rules === false || caller.reviewersOnly
       ? undefined
-      : new ReviewRules({ rules: options.rules, toolOf, hasApprovalChannel });
+      : new ReviewRules({ rules: options.rules, toolOf, isWithheld, hasApprovalChannel });
   const approvals = approvalsOf(caller, scriptHash, service);
   return new RunReview({
     rules,
@@ -209,9 +244,10 @@ export async function createRunReview(
     canPause: caller.canPause,
     spendsAtScriptReview: caller.directCall === true,
     replaysRecord: caller.journal?.replay?.replaysRun === true,
-    reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller)) : []),
+    reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller, isCallable)) : []),
     ...(service.hasReviewers && { scriptTools }),
     toolOfCall: (name, callIndex) => judgedTool(name, callIndex)?.fullName,
+    reaches,
     approvals,
     timeoutMs: options.timeoutMs,
   });

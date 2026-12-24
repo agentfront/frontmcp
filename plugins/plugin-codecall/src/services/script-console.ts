@@ -12,6 +12,12 @@ import type { FrontMcpLogger } from '@frontmcp/sdk';
 /** Script console lines one server writes a second, across all its scripts; the rest of that second's are dropped. */
 export const SCRIPT_CONSOLE_LINES_PER_SECOND = 50;
 
+/** Characters one run of a script writes with `mcpLog` and `mcpNotify`, data included; the sandbox gives `console` 1 MB too. */
+export const SCRIPT_LOG_MAX_CHARACTERS = 1024 * 1024;
+
+/** The last line of a run that reached {@link SCRIPT_LOG_MAX_CHARACTERS}. */
+export const SCRIPT_LOG_FULL = `Dropping the rest of what this script logs: more than ${SCRIPT_LOG_MAX_CHARACTERS} characters`;
+
 const WINDOW_MS = 1000;
 
 /** The logger level of each console method: `log` and `info` both write at info. */

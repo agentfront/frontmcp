@@ -152,14 +152,16 @@ sets `vm.allowConsole: true` explicitly; no preset turns it on. Then each `conso
 `debug` call is one line of the server's logger `CodeCall:script` (`log` and `info` at info level), within the sandbox's
 per-script limits (1000 calls, 1 MB; one more call fails the script) and at most 50 lines a second per server (the rest
 of that second's are dropped, with one warning). Without it, a script that refers to the global `console` is refused
-before it runs (a field named `console` is fine): log with `mcpLog(level, message)`. Up to 1.11.2 `vm.allowConsole` had
+before it runs (a field named `console` is fine): log with `mcpLog(level, message)`, at most 1 MB
+a run with `mcpNotify` (the rest is dropped, with one warning). Up to 1.11.2 `vm.allowConsole` had
 no effect. The `codecall.execute` description is written from the effective
 `vm` options (loops, `disabledBuiltins`/`disabledGlobals`, `timeoutMs`, the `maxToolCalls` tool-call cap), and
 `codecall.search`'s from `topK` and the `minRelevanceScore` default, `0.1` (up to 1.9.2 both named fixed values).
 `vm.disabledBuiltins` and `vm.disabledGlobals` refuse a script that refers to a listed global (`illegal_access`,
 `JSON is disabled by vm.disabledGlobals`); they add to what the sandbox already refuses (up to 1.9.2 they were
 ignored). A script that names `Reflect`, `Proxy` or `globalThis` is refused in every configuration, whatever these
-lists hold (`Reflect is not available in CodeCall scripts`). Every loop that runs more than 10,000 times ends with
+lists hold (`Reflect is not available in CodeCall scripts`). So is one where `<!--` is a comment or an operator depending
+on the rest of the script (`AMBIGUOUS_SYNTAX`): comments start with `//`; `<!--` in a string is fine. Every loop that runs more than 10,000 times ends with
 `Maximum iteration limit exceeded (10000). This limit prevents infinite loops.`
 
 `vm.maxToolCalls` caps the tool calls of one script (`callTool()`, namespace methods and `parallel()` calls alike), an
@@ -438,6 +440,7 @@ CodeCallPlugin.init({
 - Always withheld: `enabledInCodeCall: false` tools, hidden tools (`visibility: 'hidden'`), `visibility: 'internal'` tools, `codecall.*`, and any tool whose name, qualified name or requested spelling starts with `system.`, `internal.` (or their 1.x `system:`, `internal:`) or `__`.
 - An app tool named with `codecall.` is never called by CodeCall, and in `codecall_only` it is hidden like any other tool: set `codecall: { visibleInListTools: true }` on it to keep it listed and directly callable.
 - A tool for the MCP Apps page only (`_meta: { ui: { visibility: ['app'] } }`) is withheld in every mode, also with `enabledInCodeCall: true`: CodeCall's tools are the model's (`codecall.searchSkills` leaves it out of a skill's `tools` too). Use `visibility: ['model', 'app']` to offer it to both. In `codecall_only` a page-only tool needs `codecall: { visibleInListTools: true }`, so the page can call it.
+- A script's namespaces hold only the tools its caller is offered: not one the caller's `authorities`, its `enabled` or its `availableWhen` keeps from them. A tool their authorities hide is answered as an unknown one by `callTool()` and `codecall.invoke`, unless `authorities.scopeMapping` names scopes that would grant it. A tool whose rule reads its arguments is called by name: `callTool('reports.publish', { id })`; with `review` on, the `availability` rule denies it.
 - A name reaches the tool `tools/call` reaches by it: the exact name first, then the other spelling of `-` and `_`. Where tools of two apps share a name, search, `getTool` and describe name the one the bare name does not reach by its full name (`support.summary`): call it by that.
 - A call goes to the tool the policy, budgets and review decided about. When another tool would serve it (the tools changed meanwhile, or a hook of any stage switches the call: rewrites `state.input.name` or sets `state.tool`), it is refused with `Tool "…" not found`, which a script reads as the code `NOT_FOUND`. A script calls the other tool by its own name instead.
 - `tool.appId` names the owning app for the tools its adapters and plugins provide too, so `includeTools: (tool) => tool.appId !== 'admin'` withholds every tool of app `admin`.

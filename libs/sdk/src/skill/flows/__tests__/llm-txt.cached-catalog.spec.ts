@@ -113,6 +113,35 @@ describe('the cached /llm.txt and /llm_full.txt documents', () => {
     expect(body).not.toContain('quarter');
   });
 
+  it('/llm_full.txt is made again once the tool it prints takes another input, of two that share a name', async () => {
+    const other = toolNamed('report', 'week');
+    const catalog = { skills: [skillNamed('guide', 'text', ['report'])], tools: [toolNamed('report', 'month'), other] };
+    const scope = scopeWith(catalog, 'scope-shared-name');
+
+    expect(await bodyOf(LlmFullTxtFlow, scope)).toContain('month');
+
+    catalog.tools = [toolNamed('report', 'quarter'), other];
+    expect(await bodyOf(LlmFullTxtFlow, scope)).toContain('quarter');
+  });
+
+  it('/llm_full.txt is not kept when a tool is replaced while it is made', async () => {
+    const catalog = { skills: [skillNamed('guide', 'text', ['report'])], tools: [toolNamed('report', 'month')] };
+    const store = jest.spyOn(MemorySkillHttpCache.prototype, 'setLlmFullTxt');
+    const read = jest.spyOn(MemorySkillHttpCache.prototype, 'getLlmFullTxt').mockImplementationOnce(async () => {
+      catalog.tools = [toolNamed('report', 'quarter')];
+      return null;
+    });
+    const scope = scopeWith(catalog, 'scope-replaced');
+
+    expect(await bodyOf(LlmFullTxtFlow, scope)).toContain('quarter');
+    expect(store).not.toHaveBeenCalled();
+
+    expect(await bodyOf(LlmFullTxtFlow, scope)).toContain('quarter');
+    expect(store).toHaveBeenCalledTimes(1);
+    store.mockRestore();
+    read.mockRestore();
+  });
+
   it.each([
     ['/llm_full.txt', LlmFullTxtFlow, 'setLlmFullTxt'],
     ['/llm.txt', LlmTxtFlow, 'setLlmTxt'],

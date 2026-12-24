@@ -1,9 +1,17 @@
 // file: libs/plugins/src/codecall/tools/invoke.tool.ts
 import type { CallToolResult } from '@frontmcp/protocol';
-import { failureOf, getCallSurface, passesThroughCallTool, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import {
+  failureOf,
+  getCallSurface,
+  passesThroughCallTool,
+  Tool,
+  ToolContext,
+  ToolNotFoundError,
+  type ToolEntry,
+} from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
-import { budgetCallerOf, BudgetMeter, type BudgetVerdict } from '../budgets/budget-meter';
+import { budgetCallerOf, BudgetMeter, type BudgetCall, type BudgetVerdict } from '../budgets/budget-meter';
 import { CodeCallBudgetStoreToken } from '../budgets/budget-store';
 import CodeCallConfig from '../providers/code-call.config';
 import {
@@ -21,7 +29,7 @@ import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import { reviewResultOf, type CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
-import type { PendingApproval } from '../review/run-review';
+import type { PendingApproval, RunReview } from '../review/run-review';
 import { requestKeyOf, runScopeOf } from '../runs/run-continuation';
 import {
   asCodeCallDispatch,
@@ -31,6 +39,7 @@ import {
   isJudgedTool,
   type CodeCallToolAccess,
 } from '../security';
+import { hidingFromCaller, isOutOfReach } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import { requestCancelledError, untilCancelled } from '../utils/request-cancelled';
 import { reachedToolOf, toolNoLongerAllowed } from './allowed-tools';
@@ -118,6 +127,9 @@ function buildReviewResult(result: CodeCallReviewResult): CallToolResult {
   inputSchema: invokeToolInputSchema,
 })
 export default class InvokeTool extends ToolContext {
+  /** The review of the call, as it was last asked. */
+  private reviewed?: RunReview;
+
   async execute(input: InvokeToolInput): Promise<InvokeToolOutput> {
     const { tool: toolName } = input;
 
@@ -141,16 +153,23 @@ export default class InvokeTool extends ToolContext {
     const access = { directCall: true, surface: getCallSurface() };
     const config = this.get(CodeCallConfig);
     const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, config, toolName, access);
-    if (!decision.allowed) {
+    const refuse = (reason: string) => {
       // The real reason is audited server-side even though the response deliberately does not
       // carry it -- the generic message above is what keeps this from being an existence oracle.
-      audit?.logSecurityAccessDenied(executionId, toolName, decision.reason);
+      audit?.logSecurityAccessDenied(executionId, toolName, reason);
       return notAvailable(toolName);
-    }
+    };
+    if (!decision.allowed) return refuse(decision.reason);
 
     // This call is a run of the one-call script it stands for: a person's answers that come with the client's retry
     // are for this call only, once, and a later round of the request gets what the approved call answered
     const call = new CallInRequest(this, requestKeyOf('codecall.invoke', input), this.logger);
+    const hiding = await hidingFromCaller(this, decision.entry, input.input);
+    if (hiding !== undefined) {
+      call.release();
+      const refusal = refuse(hiding);
+      return call.carried?.ended ? alreadyMade(toolName) : refusal;
+    }
     const asksApprovals = this.tryGet(CodeCallApprovalLedgerToken) ?? this.tryGet(CodeCallBudgetStoreToken);
     if (!asksApprovals) call.release();
     const caller = { scope: this.scope, authInfo: this.authInfo, config, access };
@@ -223,6 +242,7 @@ export default class InvokeTool extends ToolContext {
         ...budgetedCall?.dispatch,
         ...(signal && { signal }),
         beforeExecute: async () => {
+          if (this.reviewed?.reachedNoTool()) throw new ToolNotFoundError(toolName);
           await budgetedCall?.dispatch.beforeExecute();
           try {
             if (call.approved) call.checkAnswerIsKept();
@@ -298,6 +318,7 @@ export default class InvokeTool extends ToolContext {
           authInfo: this.authInfo,
           judge: () => judged,
           directCall: true,
+          directArguments: toolInput,
           approvalService: this.tryGet(ApprovalServiceViewToken),
           canElicit,
           granted: approvedByPerson,
@@ -307,6 +328,7 @@ export default class InvokeTool extends ToolContext {
         },
         sha256Hex(code),
       );
+      this.reviewed = runReview;
       const refusal = await reviewInvocation(runReview, code, reviewContextOf(this, surface));
       return { refusal, pending: runReview.pendingApproval };
     });
@@ -316,7 +338,7 @@ export default class InvokeTool extends ToolContext {
   private budgetsFor(
     toolName: string,
     toolInput: Record<string, unknown>,
-    { fullName }: ToolEntry,
+    entry: ToolEntry,
     reviewService: CodeCallReviewService | undefined,
     call: CallInRequest,
   ): InvocationBudgets | undefined {
@@ -334,7 +356,8 @@ export default class InvokeTool extends ToolContext {
       grantedByPerson,
       onApproved: () => (call.approved = true),
       canApprove: approvalService !== undefined || clientCanElicit(this.scope, this.tryGetContext()),
-      toolOf: () => fullName,
+      toolOf: () => entry.fullName,
+      runsFor: async ({ args }: BudgetCall) => !(await isOutOfReach(this.scope, this.authInfo, entry, args ?? {})),
     };
     return { meter: new BudgetMeter(store, budgetCallerOf(this), approval, this.logger), grantedByPerson };
   }

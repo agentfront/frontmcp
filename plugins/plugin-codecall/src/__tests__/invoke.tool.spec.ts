@@ -38,6 +38,7 @@ jest.mock('@frontmcp/plugin-result-handles', () => ({ resultOwnerOf: () => ({}),
 
 // Mock the SDK - the mock class accepts any args to match ToolContext constructor
 jest.mock('@frontmcp/sdk', () => ({
+  authoritiesHiding: jest.requireActual('@frontmcp/sdk').authoritiesHiding,
   // Names are found, and tools for the app page only told apart, as the SDK does it
   lookupTool: jest.requireActual('@frontmcp/sdk').lookupTool,
   isAppOnlyTool: jest.requireActual('@frontmcp/sdk').isAppOnlyTool,

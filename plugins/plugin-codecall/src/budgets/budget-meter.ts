@@ -128,6 +128,8 @@ export interface BudgetApprovals {
   canPause?: (callIndex?: number) => boolean;
   /** The full name of the tool a call reaches; a call that reaches none gets its own refusal, never a budget's. */
   toolOf?: (call: BudgetCall) => string | undefined;
+  /** Whether the tool a call names would run for the caller; a call it would not run gets its own refusal too. */
+  runsFor?: (call: BudgetCall) => Promise<boolean>;
 }
 
 /** Gives a spent grant back. */
@@ -177,14 +179,27 @@ export class BudgetMeter {
 
   /** Early, to stop fast: allow, or a budget's answer when the call has no unspent grant over it. Spends nothing. */
   async check(call: BudgetCall): Promise<BudgetVerdict> {
-    const { toolOf } = this.approval;
+    const { toolOf, runsFor } = this.approval;
     if (isBlockedSelfReference(call.toolName) || (toolOf && toolOf(call) === undefined)) return { decision: ALLOW };
-    if (this.countLost) return this.unavailable(call, false);
+    const exceeded = await this.exceededNow();
+    // It asks the tool's own rules, so only about a call the budgets would stop
+    if (exceeded?.length !== 0 && runsFor && !(await runsFor(call))) return { decision: ALLOW };
     try {
-      return await this.verdictFor(call, await this.store.exceededOf(this.caller));
+      return exceeded ? await this.verdictFor(call, exceeded) : this.unavailable(call, false);
     } catch (error: unknown) {
       this.warn('codecall: could not check the budgets', error);
       return this.unavailable(call, false);
+    }
+  }
+
+  /** The budgets the caller is over, or undefined when that cannot be told. */
+  private async exceededNow(): Promise<ExceededBudget[] | undefined> {
+    if (this.countLost) return undefined;
+    try {
+      return await this.store.exceededOf(this.caller);
+    } catch (error: unknown) {
+      this.warn('codecall: could not check the budgets', error);
+      return undefined;
     }
   }
 

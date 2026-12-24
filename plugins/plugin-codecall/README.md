@@ -104,6 +104,14 @@ CodeCall's tools are the model's, so a tool for the MCP Apps page only (`_meta: 
 searched, described or called through CodeCall in any mode, also with `enabledInCodeCall: true`, and
 `codecall.searchSkills` leaves it out of a skill's `tools`. Name both to offer it to both: `visibility: ['model', 'app']`.
 
+A script gets the tools its caller is offered. A tool that the caller's `authorities`, its `enabled` or its
+`availableWhen` keeps from the caller is no method of a namespace, so `Object.keys(reports)` lists the others. A tool the
+caller's authorities hide is answered as a name that reaches no tool, by `callTool()` and by `codecall.invoke`, as
+`tools/call` answers it; where `authorities.scopeMapping` names the scopes that would let the caller call it, the refusal
+stays and names the tool. A tool whose rule reads its arguments is called by its name:
+`callTool('reports.publish', { id })`. With [`review`](#review) on, the `availability` rule denies it, since it judges a tool
+without the arguments of a call; the other rules judge a call with its arguments.
+
 A tool name reaches the tool `tools/call` reaches by it: the tool with that exact name first, then one whose name
 differs only in `-` and `_`. Where tools of two apps share a name, that name reaches one of them, and search, `getTool`
 and describe name the other by its full name, `<app>.<tool>`, which is also how a script calls it.
@@ -156,6 +164,12 @@ CodeCallPlugin.init({
 - **Script time and calls.** Under the default `secure` preset, a script times out after 3.5 seconds (`vm.timeoutMs`)
   and may call tools up to 5,000 times (`vm.maxToolCalls`). Loops are limited to `for…of`, and `for (…; …; …)` with
   `vm.allowLoops: true`. The other presets set other limits.
+- **Script log.** What one run of a script writes with `mcpLog(level, message, data)` and `mcpNotify(event, payload)`
+  is at most 1 MB (1,048,576 characters, with the data as JSON). The rest is dropped, from the server's log and the
+  result's `logs`, with one `warn` line that says so, and the script goes on.
+- **`<!--` in code.** JavaScript reads `<!--` as a comment or as operators, depending on the rest of the script. A
+  script that reads differently with a top-level `await` is refused with `illegal_access` (`AMBIGUOUS_SYNTAX`): write a
+  comment with `//`, and operators with spaces between them (`a < !--b`). `<!--` in a string or a comment is fine.
 - **`vm.maxSteps`, the old name of `vm.maxToolCalls`, is removed in 2.0 (BC2-184).** A config that sets it is refused
   when the plugin starts; `frontmcp upgrade` renames it. `vm.maxToolCalls` must be an integer from 1 to 100,000.
 - **Calls to one tool.** More than `vm.rapidEnumerationThreshold` calls (default 30) to one tool within about 2
@@ -287,8 +301,9 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   instance or another one sharing the storage, one runs the run and the other is told the run is not paused. The run is
   then kept `resuming` until the resumed run ends, and its claim lasts until the pause would have expired plus the
   script's timeout. A storage failure before the resumed run starts releases the claim and leaves the run paused, so
-  it can be resumed again, as does a resumed run that ends before any call (its script review failed or refused it,
-  or the runtime refused to replay it): the answer then has `paused` again. A resume that crashed after it started
+  it can be resumed again, as does a resumed run that ends before any call runs (its script review failed or refused
+  it, the runtime refused to replay it, or its script took another way than the record, for example because a tool it
+  looks for is off now): the answer then has `paused` again. A resume that crashed after it started
   leaves the run `resuming`: it is not run again. A storage without conditional writes (Cloudflare KV) cannot claim,
   and its resumes fail.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told
@@ -530,17 +545,18 @@ CodeCallPlugin.init({
 The built-in rules run in the server, from tool annotations and input schemas, with no model call. Only an explicit
 annotation counts: an unannotated tool is not destructive or open-world here, whatever MCP's defaults say.
 
-| Rule (`rules.*`)                   | Finds                                                                                                                   | Answer                                                 |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `inputSchema` (`true`)             | A literal argument of the wrong type or value (`limit: "20"` where a number is wanted), or the real arguments of a call | `needs_changes`, with the place and a suggestion       |
-| `availability` (`true`)            | A tool outside the CodeCall policy (`includeTools`, `mode`), the caller's authorities or the script's `allowedTools`    | `denied`                                               |
-| `destructive` (`true`)             | A tool with `destructiveHint: true`                                                                                     | `needs_approval`, or `denied` when nobody can approve  |
-| `readThenSend` (`'needs_changes'`) | A `readOnlyHint` tool's result flowing into an `openWorldHint` tool's arguments                                         | `needs_changes`, `'denied'`, or nothing with `false`   |
-| `fanOut` (`true`)                  | A call in a loop over a tool result with no bound below `vm.maxToolCalls`                                               | `needs_changes`; cut the items first (`.slice(0, 20)`) |
+| Rule (`rules.*`)                   | Finds                                                                                                                                                 | Answer                                                 |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `inputSchema` (`true`)             | A literal argument of the wrong type or value (`limit: "20"` where a number is wanted), or the real arguments of a call                               | `needs_changes`, with the place and a suggestion       |
+| `availability` (`true`)            | A tool outside the CodeCall policy (`includeTools`, `mode`), the caller's authorities, a tool that is off (`enabled`), or the script's `allowedTools` | `denied`                                               |
+| `destructive` (`true`)             | A tool with `destructiveHint: true`                                                                                                                   | `needs_approval`, or `denied` when nobody can approve  |
+| `readThenSend` (`'needs_changes'`) | A `readOnlyHint` tool's result flowing into an `openWorldHint` tool's arguments                                                                       | `needs_changes`, `'denied'`, or nothing with `false`   |
+| `fanOut` (`true`)                  | A call in a loop over a tool result with no bound below `vm.maxToolCalls`                                                                             | `needs_changes`; cut the items first (`.slice(0, 20)`) |
 
 `provider` and `reviewer` are Enclave's `providerReviewer` and `functionReviewer`. They review the script, with its
-static analysis, against `policy` (required with `provider`), and get the names and descriptions of the tools a script
-may call. The script, its comments and strings, and the tool descriptions reach them as untrusted data, never as
+static analysis, against `policy` (required with `provider`), and get the names and descriptions of the tools the
+caller's scripts can call: without the ones that are switched off, that `availableWhen` keeps from the caller, or that the
+caller's authorities refuse whatever the arguments. They are made once for each such list. The script, its comments and strings, and the tool descriptions reach them as untrusted data, never as
 instructions. The API key goes only into the provider request's `authorization` header; it is never logged and is
 never in a result. The rules answer first, then `reviewer`, then `provider`; the first answer that isn't `allow` is
 the review's.

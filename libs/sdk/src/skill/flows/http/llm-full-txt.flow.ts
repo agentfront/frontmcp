@@ -212,8 +212,8 @@ export default class LlmFullTxtFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // Store in cache
-    if (cache) {
+    // Store in cache, unless a tool was replaced since the digest was taken
+    if (cache && llmFullTxtDigest(loaded, toolRegistry) === digest) {
       await cache.setLlmFullTxt(toCachedDocument(content, digest));
     }
 
