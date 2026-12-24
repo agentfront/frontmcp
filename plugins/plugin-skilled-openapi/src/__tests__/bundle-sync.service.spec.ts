@@ -179,6 +179,26 @@ describe('BundleSyncService', () => {
     expect(store.current()?.generatedAt).toBe('2026-05-05T00:00:00Z');
   });
 
+  it('replaces a bundle of more than 32 MiB', async () => {
+    const registry = new FakeRegistry();
+    const sync = new BundleSyncService(
+      registry as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      fakeLogger,
+    );
+    const instructions = 'i'.repeat(256 * 1024);
+    const [skill] = buildBundle().skills;
+    const skills = Array.from({ length: 130 }, (_, index) => ({ ...skill, id: `invoices-${index}`, instructions }));
+
+    await sync.apply(buildBundle({ skills }));
+    const outcome = await sync.apply(buildBundle({ skills: skills.slice(1), version: '2' }));
+
+    expect(outcome).toMatchObject({ applied: true, bundleVersion: '2' });
+    expect(registry.unregistered).toContain('invoices-0');
+  });
+
   it('says in the log where a service moved to when the bundle keeps its version', async () => {
     const sync = new BundleSyncService(
       new FakeRegistry() as unknown as SkillRegistryInterface,
