@@ -1,7 +1,7 @@
 import { PEOPLE_SESSION_COOKIE, type PeopleSession } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
-import { getCookie, runSharedWork } from '@frontmcp/utils';
+import { captureRequest, getCookie, runSharedWork } from '@frontmcp/utils';
 
 import { mayReachApp } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
@@ -349,8 +349,9 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
       produce: async () => withWorkSpan('http', routeSpanName(route), () => context.handle()),
       subscribe: (listener) => {
         // The listener only says that something changed; the view it leads to runs in `inRequest`
-        const stops = sse.topics.map((topic) => runSharedWork(() => sse.store.subscribe(topic, listener)));
-        return () => stops.forEach((stop) => stop());
+        const shared = runSharedWork(captureRequest);
+        const stops = sse.topics.map((topic) => shared.run(() => sse.store.subscribe(topic, listener)));
+        return () => shared.run(() => stops.forEach((stop) => stop()));
       },
       coalesceMs: sse.coalesceMs,
       heartbeatMs: sse.heartbeatMs,

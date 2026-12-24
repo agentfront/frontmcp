@@ -132,11 +132,11 @@ class SalesChannel extends ChannelContext {
   }
 }
 
-/** A source of the route's own, which notes what it is asked to follow a topic in. */
+/** A source of the route's own, which notes what it is asked to follow a topic in, and to stop. */
 const orders: HttpRouteTopicSource = {
   subscribe: () => {
     seen['subscribe'] = bindings();
-    return () => undefined;
+    return () => void (seen['unsubscribe'] = bindings());
   },
 };
 
@@ -217,13 +217,13 @@ describe('platform bindings in shared work', () => {
     expect(seen).toEqual({ producer: { env: EU } });
   });
 
-  it("are there when a live route's own source is asked to follow a topic", async () => {
+  it("are there when a live route's own source is asked to follow a topic, and to stop", async () => {
     const handler = await FrontMcpInstance.createFetchHandler(DESK);
 
     const response = await handler(new Request('http://localhost/orders'), undefined, EU);
     await response.body?.cancel();
 
-    expect(seen).toEqual({ subscribe: { env: EU } });
+    expect(seen).toEqual({ subscribe: { env: EU }, unsubscribe: { env: EU } });
   });
 
   describe('of a request', () => {
