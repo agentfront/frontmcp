@@ -244,8 +244,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // only 2026-07-28 has from older sessions, and lazy-zod defers clone() (+8)
   // Then +954 and +958: which skill or remote template serves a `skill://` URI, with 1,024 bytes to spare
   // Then +2,923 and +2,921: the log writes an object as JSON does, and the skill documents list the tools of a caller
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_525_650 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_532_852 },
+  // Then +505 and +505: a sign-in keeps the claims of authenticate(), and the key a token is bound to
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_526_155 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_533_357 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
