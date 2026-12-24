@@ -15,7 +15,8 @@ type Answer = Awaited<ReturnType<Awaited<ReturnType<typeof FrontMcpInstance.crea
 interface Body {
   method?: string;
   mediaType: string;
-  schema?: object;
+  /** `null` for a media type that names no schema. */
+  schema?: object | null;
   encoding?: object;
   required?: boolean;
 }
@@ -38,7 +39,7 @@ describe('the body of a request', () => {
     options: Partial<OpenApiAdapterOptions> = {},
     parameters: object[] = [],
   ): Promise<{ answer: Answer; sent: ReceivedRequest }> {
-    const requestBody = { required, content: { [mediaType]: { schema, encoding } } };
+    const requestBody = { required, content: { [mediaType]: { ...(schema && { schema }), encoding } } };
     const spec = documentOf({ method, parameters, requestBody });
 
     @App({
@@ -93,6 +94,20 @@ describe('the body of a request', () => {
       '[1,2]',
     ],
     ['a text', { mediaType: 'text/plain', schema: { type: 'string' } }, { body: 'a b' }, 'text/plain', 'a b'],
+    [
+      'any JSON value for a type without a schema',
+      { mediaType: 'application/json', schema: null },
+      { body: { tags: ['x'] } },
+      'application/json',
+      '{"tags":["x"]}',
+    ],
+    [
+      'a form for a form type without a schema',
+      { mediaType: 'application/x-www-form-urlencoded', schema: null },
+      { body: { tags: ['x', 'y'] } },
+      'application/x-www-form-urlencoded',
+      'tags=x&tags=y',
+    ],
     [
       'a form',
       { mediaType: 'application/x-www-form-urlencoded' },
@@ -185,6 +200,14 @@ describe('the body of a request', () => {
     expect(form.getAll('title')).toEqual(['a "b"\r\nc']);
     expect(form.getAll('tags')).toEqual(['x', 'y']);
     expect(form.getAll('extra')).toEqual(['{"a":1}']);
+  });
+
+  it('is sent as multipart/form-data, one part for each item of a list', async () => {
+    const { sent } = await call({ mediaType: 'multipart/form-data' }, { tags: ['x', { a: 1 }], extra: { a: [1] } });
+    const form = await formOf(sent);
+
+    expect(form.getAll('tags')).toEqual(['x', '{"a":1}']);
+    expect(form.getAll('extra')).toEqual(['{"a":[1]}']);
   });
 
   it('is sent as bytes when it is binary', async () => {

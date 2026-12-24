@@ -985,7 +985,7 @@ Each request is built with `buildHttpRequest()` of [`mcp-from-openapi`](https://
 as the OpenAPI document describes it:
 
 - A parameter in the path, the query, a header or a cookie is sent by its `style` and `explode`, so it can be a list or
-  an object (`/orders/7,8`, `?filter[state]=open`). A parameter with `content` is sent in its media type.
+  an object (`/orders/7,8`, `?filter%5Bstate%5D=open`). A parameter with `content` is sent in its media type.
 - A body is sent in the media type its operation declares: JSON, `application/x-www-form-urlencoded`,
   `multipart/form-data`, or a text. For a range such as `*/*` that is JSON, or `text/plain` for a text.
   `maxRequestSize` counts the bytes that are sent.
@@ -1280,14 +1280,14 @@ The adapter automatically builds requests using the parameter mapper:
 - **Query parameters** → Query string (`?page=1&limit=10`), by each parameter's `style` and `explode`. By default
   (`form`, `explode: true`) an array repeats its key (`?ids=1&ids=2`) and an object sends each property as its own
   parameter. With `explode: false` the items are joined: by commas for `form`, spaces for `spaceDelimited`, pipes for
-  `pipeDelimited`. `deepObject` sends `?filter[status]=open`. A name or a value the API could read as another one is not
+  `pipeDelimited`. `deepObject` sends `?filter[status]=open`, with its brackets as `%5B` and `%5D`. A name or a value the API could read as another one is not
   sent (see below). Up to 1.11.0 every array was sent comma-joined and an object was refused.
 - **Header parameters** → HTTP headers. A header the HTTP client, a credential or a proxy sets (`Accept`,
   `Content-Type`, `Authorization`, `Host`, `X-Forwarded-*`, ...) is not an input; send it with `additionalHeaders`,
   `headersMapper` or a security scheme.
 - **Body parameters** → Request body (JSON). Each property of an object body is an input, except `readOnly` ones. A
   body that takes properties it doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`),
-  or whose properties are all `readOnly`, is one `body` input, sent as the request body.
+  whose properties are all `readOnly`, or whose media type names no schema, is one `body` input, sent as the request body.
 - **Parameters defined with `content`** (a media type instead of a `schema`) → the media type's schema; with a JSON
   media type the value is sent as its JSON text.
 - **Security** → Authentication headers (resolved from context)
