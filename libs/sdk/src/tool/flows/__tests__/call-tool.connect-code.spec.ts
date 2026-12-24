@@ -6,7 +6,7 @@
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
-import { base64urlDecode } from '@frontmcp/utils';
+import { base64urlDecode, base64urlEncode, signData } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -29,6 +29,15 @@ const FORM_ONLY = { elicitation: { form: {} } };
 
 let runs = 0;
 let connected = false;
+/** When the page of the tool's refusal expires, for a page whose link is signed; the pages above carry no link. */
+let pageExpiresAt: number | undefined;
+
+function pageOf(provider: Provider): { url: string; code: string } {
+  if (pageExpiresAt === undefined) return PAGES[provider];
+  const link = signData({ provider, exp: pageExpiresAt }, { secret: 'connect-code-test-secret-of-32-bytes' });
+  const url = `http://127.0.0.1/oauth/connect?token=${base64urlEncode(new TextEncoder().encode(link))}`;
+  return { ...PAGES[provider], url };
+}
 
 const inputSchema = {
   providers: z.array(z.enum(['crm', 'mail'])).default(['crm']),
@@ -43,7 +52,7 @@ class SyncContactsTool extends ToolContext {
     const refusal = new ToolCredentialsRequiredError({
       toolId: 'sync_contacts',
       providers,
-      confirmations: Object.fromEntries(providers.map((provider) => [provider, PAGES[provider]])),
+      confirmations: Object.fromEntries(providers.map((provider) => [provider, pageOf(provider)])),
     });
     if (viaFail) this.fail(refusal);
     throw refusal;
@@ -63,6 +72,7 @@ class DeskApp {}
 beforeEach(() => {
   runs = 0;
   connected = false;
+  pageExpiresAt = undefined;
 });
 
 const config = (): FrontMcpConfigInput => ({
@@ -202,6 +212,23 @@ describe('a tool that asks for a credential with a confirmation code, on 2026-07
 
       expect(runs).toBe(2);
       expect(JSON.stringify(again)).not.toContain('gives no link');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    ['runs the tool for a new link when less than a minute of the link is left', 50_000, 2],
+    ['gives the link again while it has longer left', 70_000, 1],
+  ])('%s, however old the question is', async (_case, left, expectedRuns) => {
+    pageExpiresAt = Date.now() + 120_000;
+    const asked = await call({});
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now + 120_000 - left);
+    try {
+      await call({}, retryOf(asked, { crm: 'accept' }));
+
+      expect(runs).toBe(expectedRuns);
     } finally {
       clock.mockRestore();
     }
