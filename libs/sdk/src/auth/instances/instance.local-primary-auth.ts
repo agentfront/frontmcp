@@ -3124,6 +3124,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     const callbackUrl = `${this.issuer}/oauth/provider/${id}/callback`;
     const scopes = options.scopes ?? ['openid'];
+    this.assertProviderAddress(id, 'issuer (auth.provider)', options.provider);
     const client = await this.resolveRemoteClient(options, id, callbackUrl, scopes);
     if (!client) {
       return;
@@ -3131,7 +3132,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     let discovered: RemoteProviderEndpoints | undefined;
     if (discoversRemoteEndpoints(cfg)) {
-      this.assertProviderAddress(id, 'issuer (auth.provider)', options.provider);
       discovered = await discoverRemoteProviderEndpoints(options.provider);
     }
 

@@ -14,3 +14,4 @@ export {
   type DpopRefusal,
   type VerifiedDpopProof,
 } from './dpop';
+export { checkTokenBinding, type TokenBindingCheck, type TokenBindingRefusal } from './token-binding';

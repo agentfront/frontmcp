@@ -1,10 +1,9 @@
 import {
+  checkTokenBinding,
   DPOP_SIGNING_ALGORITHMS,
-  DpopProofError,
   extractBearerToken,
-  tokenBindingOf,
-  verifyDpopProof,
   type DpopOptions,
+  type TokenBindingRefusal,
 } from '@frontmcp/auth';
 import { createStorage, parseAuthorizationCredentials, randomUUID, type RootStorage } from '@frontmcp/utils';
 
@@ -56,55 +55,22 @@ export function presentedTokenOf(request: ServerRequest): PresentedToken {
   };
 }
 
-/** Why a request may not use the access token it presents: the error of its 401, and what a DPoP challenge names. */
-export type TokenBindingRefusal =
-  | { error: 'invalid_token'; description: string }
-  | { error: 'invalid_dpop_proof'; description: string; algorithms: readonly string[] };
-
-/**
- * Whether a request may use the verified access token it presents: undefined when it may.
- *
- * A token bound to a key (`cnf.jkt`, RFC 9449 §6) is sender-constrained: it is accepted only with the `DPoP` scheme
- * and a proof by that key for this request (RFC 9449 §4.3, §7), never as a bearer token (§7.2), and only where
- * `auth.dpop` is set. A token presented with the `DPoP` scheme must be bound, and `auth.dpop.required` refuses every
- * token that is not. A token bound to anything else, such as a client certificate, is refused: nothing here checks it.
- */
-export async function tokenBindingRefusal(
+/** Whether a request may use the verified access token it presents: undefined when it may (`checkTokenBinding`). */
+export function tokenBindingRefusal(
   scope: ScopeEntry,
   request: ServerRequest,
-  { token, tokenScheme, dpopHeader }: PresentedToken,
+  presented: PresentedToken,
   claims: Record<string, unknown> | undefined,
 ): Promise<TokenBindingRefusal | undefined> {
-  const dpop = dpopOptionsOf(scope.auth?.options);
-  const binding = tokenBindingOf(claims);
-  const invalidToken = (description: string): TokenBindingRefusal => ({ error: 'invalid_token', description });
-
-  if (binding === 'unsupported') return invalidToken('The access token is bound to a key this server cannot check');
-  if (binding === undefined) {
-    if (tokenScheme === 'dpop') return invalidToken('The access token is not bound to a DPoP key');
-    return dpop?.required ? invalidToken('This server requires a DPoP-bound access token') : undefined;
-  }
-  if (tokenScheme !== 'dpop') return invalidToken('A DPoP-bound access token must be sent with the DPoP scheme');
-  if (!dpop) return invalidToken('This server does not accept DPoP-bound access tokens');
-
-  try {
-    if (!dpopHeader || dpopHeader.includes(',')) throw new DpopProofError('malformed');
-    await verifyDpopProof({
-      proof: dpopHeader,
-      method: request.method,
-      url: dpopRequestUrl(request),
-      accessToken: token,
-      expectedJkt: binding.jkt,
-      algorithms: dpop.algorithms,
-      maxAgeSeconds: dpop.proofMaxAgeSeconds,
-      claimOnce: async (key, ttlMs) =>
-        (await dpopClaimOnce(scope)(key, ttlMs)) || request[ServerRequestTokens.admitted] === true,
-    });
-    return undefined;
-  } catch (err) {
-    if (!(err instanceof DpopProofError)) throw err;
-    return { error: 'invalid_dpop_proof', description: err.message, algorithms: dpopAlgorithmsOf(dpop) };
-  }
+  return checkTokenBinding({
+    ...presented,
+    claims,
+    dpop: dpopOptionsOf(scope.auth?.options),
+    method: request.method,
+    url: () => dpopRequestUrl(request),
+    claimOnce: async (key, ttlMs) =>
+      (await dpopClaimOnce(scope)(key, ttlMs)) || request[ServerRequestTokens.admitted] === true,
+  });
 }
 
 const replayStores = new WeakMap<ScopeEntry, Promise<RootStorage>>();

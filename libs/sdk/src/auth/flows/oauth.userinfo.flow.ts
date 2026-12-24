@@ -18,7 +18,7 @@
  */
 import 'reflect-metadata';
 
-import { buildDpopChallenge, isUnverifiedEmail } from '@frontmcp/auth';
+import { buildDpopChallenge, isUnverifiedEmail, type TokenBindingRefusal } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import {
@@ -35,13 +35,7 @@ import {
   type FlowRunOptions,
 } from '../../common';
 import { WORKLOAD_TOKEN_REVOKED } from '../../common/utils/workload-owner.utils';
-import {
-  dpopAlgorithmsOf,
-  dpopOptionsOf,
-  presentedTokenOf,
-  tokenBindingRefusal,
-  type TokenBindingRefusal,
-} from '../dpop-binding';
+import { dpopAlgorithmsOf, dpopOptionsOf, presentedTokenOf, tokenBindingRefusal } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 const inputSchema = httpInputSchema;

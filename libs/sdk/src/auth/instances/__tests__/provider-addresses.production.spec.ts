@@ -89,7 +89,17 @@ describe('provider addresses in production', () => {
     [
       'remote mode without metadata',
       remote('http://idp.corp.example', { discoveryEnabled: false }),
-      `Provider "idp": the authorization endpoint http://idp.corp.example/authorize ${RULE}`,
+      `Provider "idp": the issuer (auth.provider) http://idp.corp.example ${RULE}`,
+    ],
+    [
+      'remote mode without metadata, whose endpoints are set',
+      remote('http://idp.corp.example', {
+        discoveryEnabled: false,
+        authEndpoint: 'https://idp.corp.example/authorize',
+        tokenEndpoint: 'https://idp.corp.example/token',
+        userInfoEndpoint: 'https://idp.corp.example/userinfo',
+      }),
+      `Provider "idp": the issuer (auth.provider) http://idp.corp.example ${RULE}`,
     ],
     ['transparent mode', transparent('http://idp.corp.example'), `auth.provider http://idp.corp.example ${RULE}`],
   ])('refuses http at startup for %s', async (_name, options, message) => {
