@@ -469,7 +469,48 @@ describe('FileSystemStorageAdapter', () => {
 
       expect(await adapter.get(key)).toBe('kept');
       expect(await adapter.keys()).toEqual([key]);
-      expect(await readdir(testDir)).toEqual([expect.stringMatching(/^sha256\./)]);
+      expect((await readdir(testDir)).filter((file) => !file.startsWith('sha256.'))).toEqual([]);
+
+      await adapter.set(key, 'new');
+      expect(await adapter.keys()).toEqual([key]);
+      await adapter.delete(key);
+      expect(await readdir(testDir)).toEqual([]);
+    });
+
+    it.each([
+      ['write', 'new'],
+      ['delete', null],
+    ])('leaves a long key alone that a store connected at the same time %ss at once', async (change, expected) => {
+      const key = 'Report'.repeat(30);
+      for (let round = 0; round < 25; round++) {
+        const baseDir = path.join(testDir, String(round));
+        await mkdir(baseDir);
+        await writeFile(path.join(baseDir, `${key}.json`), JSON.stringify({ value: 'old' }));
+        const [first, second] = [0, 1].map(() => new FileSystemStorageAdapter({ baseDir }));
+        await Promise.all([
+          first.connect(),
+          second.connect().then(async () => {
+            if (change === 'write') await second.set(key, 'new');
+            else await second.delete(key);
+          }),
+        ]);
+
+        expect(await first.get(key)).toBe(expected);
+        expect(await first.keys()).toEqual(expected === null ? [] : [key]);
+      }
+    });
+
+    it('finds and lists a long key when the store that renamed its file ended there', async () => {
+      await adapter.disconnect();
+      const key = 'Report'.repeat(30);
+      await writeFile(path.join(testDir, `${key}.json`), JSON.stringify({ value: 'kept' }));
+      const ended = new FileSystemStorageAdapter({ baseDir: testDir });
+      jest.spyOn(ended as never, 'writeEntry').mockRejectedValue(new Error('ended') as never);
+      await ended.connect();
+      await adapter.connect();
+
+      expect(await adapter.get(key)).toBe('kept');
+      expect(await adapter.keys()).toEqual([key]);
     });
 
     it.each([

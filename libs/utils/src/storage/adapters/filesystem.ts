@@ -71,6 +71,8 @@ const MAX_FILE_NAME_LENGTH = 255;
 const TEMP_SUFFIX_LENGTH = 21;
 /** Starts the name of a file named by the hash of its key. An encoded key has no '.'. */
 const HASHED_NAME_PREFIX = 'sha256.';
+/** Ends the name of the file next to one of an earlier version that holds the key its new name does not give. */
+const KEY_FILE_SUFFIX = '.key';
 
 /**
  * Filesystem-based storage adapter.
@@ -423,7 +425,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     const filePath = `${this.baseDir}/${filename}`;
     if (!this.isNamedByHash(filePath))
       return this.decodeKey(filename.slice(0, filename.length - this.extension.length));
-    const key = (await this.readEntry(filePath))?.key;
+    const key = (await this.readEntry(filePath))?.key ?? (await this.readEntry(`${filePath}${KEY_FILE_SUFFIX}`))?.key;
     return typeof key === 'string' && this.keyToPath(key) === filePath ? key : undefined;
   }
 
@@ -457,9 +459,13 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
       try {
         const key = this.decodeKey(name);
         const filePath = this.keyToPath(key);
+        // Before the value has its new name: from then on another process can change or delete it
+        if (this.isNamedByHash(filePath)) await this.atomicWrite(`${filePath}${KEY_FILE_SUFFIX}`, { key });
         // One process gets the file: for the others that connect at the same time it is gone
-        await rename(earlierPath, filePath);
-        if (this.isNamedByHash(filePath)) await this.addKeyTo(filePath, key, earlierPath);
+        await rename(earlierPath, filePath).catch(async (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT' && !(await fileExists(filePath))) await this.deleteKeyFile(filePath);
+          throw error;
+        });
       } catch (e) {
         const error = e as NodeJS.ErrnoException;
         // No code: not a name this store gives. ENOENT: another process that connects renamed the file
@@ -473,16 +479,9 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
     }
   }
 
-  /** Write the key into a renamed file whose name does not give it; when that fails, the file is `earlierPath` again. */
-  private async addKeyTo(filePath: string, key: string, earlierPath: string): Promise<void> {
-    try {
-      const entry = await this.readEntry(filePath);
-      // Another process that uses the store by now has changed or deleted it
-      if (entry && entry.key === undefined) await this.writeEntry(key, entry);
-    } catch (error) {
-      await rename(filePath, earlierPath).catch(() => undefined);
-      throw error;
-    }
+  /** Delete the file that holds the key of a file named by its hash, when it has one. */
+  private async deleteKeyFile(filePath: string): Promise<void> {
+    if (this.isNamedByHash(filePath)) await unlink(`${filePath}${KEY_FILE_SUFFIX}`).catch(() => undefined);
   }
 
   /**
@@ -534,6 +533,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
   private async deleteFile(filePath: string): Promise<boolean> {
     try {
       await unlink(filePath);
+      await this.deleteKeyFile(filePath);
       return true;
     } catch (e) {
       const error = e as NodeJS.ErrnoException;
@@ -554,7 +554,7 @@ export class FileSystemStorageAdapter extends BaseStorageAdapter {
    * Atomic write: write to temp file then rename.
    * This ensures we don't corrupt the file if write is interrupted.
    */
-  private async atomicWrite(filePath: string, entry: FileEntry): Promise<void> {
+  private async atomicWrite(filePath: string, entry: Partial<FileEntry>): Promise<void> {
     // Generate a random temp file name
     const tempSuffix = bytesToHex(randomBytes(8));
     const tempPath = `${filePath}.${tempSuffix}.tmp`;
