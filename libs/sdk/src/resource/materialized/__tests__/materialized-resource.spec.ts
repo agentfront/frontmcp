@@ -10,9 +10,11 @@ import {
   ToolContext,
   type FrontMcpConfigInput,
 } from '../../../common';
+import { FrontMcpContextStorage } from '../../../context';
 import { connect } from '../../../direct/connect';
 import { InvalidResourceStoreError } from '../../../errors';
 import { MAX_RESOURCE_SUBSCRIPTIONS } from '../../../notification/notification.service';
+import ResourceRegistry from '../../resource.registry';
 import { MATERIALIZED_META_KEY, MaterializedResourceContext } from '../materialized-resource.context';
 import { MaterializedResources } from '../materialized-resources';
 import { MAX_RESOURCE_KEY_PARAMS_LENGTH, resourceStore } from '../resource-store';
@@ -155,6 +157,34 @@ describe('a materialized resource template', () => {
       expect(users._meta?.[MATERIALIZED_META_KEY]).toEqual({ revision: 1, updatedAt: expect.any(String) });
       expect(orders.contents[0]).toEqual(expect.objectContaining({ text: '{"rows":0}' }));
     } finally {
+      await client.close();
+    }
+  });
+
+  it('is followed for its subscribers in no request, neither of the first one nor of who writes', async () => {
+    const client = await connect(tablesConfig());
+    try {
+      const updated: string[] = [];
+      const toldIn: Array<string | undefined> = [];
+      client.onResourceUpdated((uri) => updated.push(uri));
+      const storage = new FrontMcpContextStorage();
+      const { notifyContentChanged } = ResourceRegistry.prototype;
+      jest.spyOn(ResourceRegistry.prototype, 'notifyContentChanged').mockImplementation(function (
+        this: ResourceRegistry,
+        uri: string,
+      ) {
+        toldIn.push(storage.getStore()?.requestId);
+        notifyContentChanged.call(this, uri);
+      });
+      await client.subscribeResource('tables://invoices/stats');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      await tables.key({ table: 'invoices' }).set({ rows: 1 });
+      await until(() => updated.length === 1);
+
+      expect(toldIn).toEqual([undefined]);
+    } finally {
+      jest.restoreAllMocks();
       await client.close();
     }
   });

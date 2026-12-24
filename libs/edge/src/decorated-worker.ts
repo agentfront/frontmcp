@@ -13,7 +13,7 @@ import {
   type WebFetchHandler,
   type WebFetchSessionRouter,
 } from '@frontmcp/sdk';
-import { setWorkerBindings, type StorageAdapter } from '@frontmcp/utils';
+import { setWorkerBindings, startSharedWork, type StorageAdapter } from '@frontmcp/utils';
 
 import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from './auth-store';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
@@ -117,7 +117,9 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
   return {
     async fetch(request, env, ctx) {
       rememberEnv(env);
-      handlerPromise ??= FrontMcpInstance.createFetchHandler(resolveServerConfig(), { sessionRouter });
+      handlerPromise ??= startSharedWork(() =>
+        FrontMcpInstance.createFetchHandler(resolveServerConfig(), { sessionRouter }),
+      );
       const handler = await handlerPromise;
       return handler(request, ctx as FetchHandlerCtx | undefined, env);
     },

@@ -1,6 +1,6 @@
 import { providerAddressProblem } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
-import { base64Encode, readTextWithLimit } from '@frontmcp/utils';
+import { base64Encode, readTextWithLimit, startSharedWork } from '@frontmcp/utils';
 
 import { RemoteAuthError } from '../errors/remote.errors';
 import { DEFAULT_MAX_RESPONSE_BYTES } from '../transport/mcp-20260728/client/mcp-stateless.client';
@@ -87,7 +87,11 @@ export class RemoteOAuthTokenSource implements RemoteTokenSource {
     return response;
   }
 
-  private async requestToken(): Promise<CachedToken> {
+  private requestToken(): Promise<CachedToken> {
+    return startSharedWork(() => this.askForToken());
+  }
+
+  private async askForToken(): Promise<CachedToken> {
     this.endpoint ??= this.findTokenEndpoint().catch((error: unknown) => {
       this.endpoint = undefined;
       throw error;

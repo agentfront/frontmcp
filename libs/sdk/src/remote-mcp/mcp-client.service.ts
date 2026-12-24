@@ -15,7 +15,7 @@ import {
   type Tool,
   type Transport,
 } from '@frontmcp/protocol';
-import { sha256Hex } from '@frontmcp/utils';
+import { sha256Hex, startSharedWork } from '@frontmcp/utils';
 
 import { loadProtocolClient, type ProtocolClientModule } from '#protocol-client';
 
@@ -233,9 +233,14 @@ export class McpClientService {
   // ═══════════════════════════════════════════════════════════════════
 
   /**
-   * Connect to a remote MCP server
+   * Connect to a remote MCP server. Every caller shares the connection, its refreshes and its health checks, so it is
+   * opened outside the request that asks for it.
    */
-  async connect(request: McpConnectRequest): Promise<McpClientConnection> {
+  connect(request: McpConnectRequest): Promise<McpClientConnection> {
+    return startSharedWork(() => this.openConnection(request));
+  }
+
+  private async openConnection(request: McpConnectRequest): Promise<McpClientConnection> {
     const { appId, url } = request;
 
     this.logger.info(`Connecting to remote MCP server: ${appId} at ${remoteUrlForLog(url)}`);
@@ -1531,7 +1536,7 @@ export class McpClientService {
     const delay = this.options.autoReconnectDelayMs * Math.pow(2, attempts);
     this.logger.info(`Scheduling auto-reconnect for ${appId} in ${delay}ms (attempt ${attempts + 1})`);
 
-    const timer = setTimeout(async () => {
+    const reconnect = async () => {
       this.reconnectTimers.delete(appId);
       this.reconnectAttempts.set(appId, attempts + 1);
 
@@ -1549,7 +1554,9 @@ export class McpClientService {
         // Schedule next attempt
         this.scheduleAutoReconnect(appId);
       }
-    }, delay);
+    };
+    // Set by the call that found the connection broken, for everybody
+    const timer = setTimeout(() => startSharedWork(reconnect), delay);
 
     this.reconnectTimers.set(appId, timer);
   }

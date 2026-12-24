@@ -1,7 +1,7 @@
 import { PEOPLE_SESSION_COOKIE, type PeopleSession } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
-import { getCookie } from '@frontmcp/utils';
+import { captureRequest, getCookie, runSharedWork } from '@frontmcp/utils';
 
 import { mayReachApp } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
@@ -30,6 +30,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { countsUnauthenticatedByIp } from '../../common/utils/unauthenticated-throttle.utils';
+import { followUpRequest } from '../../context/request-owner';
 import { CrossOriginRequestError, InvalidHttpRouteResponseError, PersonNotSignedInError } from '../../errors';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
 import { anonymousCallerRefusal, isAnonymousAuthorization } from '../../server/custom-routes.helper';
@@ -350,8 +351,10 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
     const stream: SseRouteStream = new SseRouteStream({
       produce: async () => withWorkSpan('http', routeSpanName(route), () => context.handle()),
       subscribe: (listener) => {
-        const stops = sse.topics.map((topic) => sse.store.subscribe(topic, listener));
-        return () => stops.forEach((stop) => stop());
+        // The listener only says that something changed; the view it leads to runs in `inRequest`
+        const shared = runSharedWork(captureRequest);
+        const stops = sse.topics.map((topic) => shared.run(() => sse.store.subscribe(topic, listener)));
+        return () => shared.run(() => stops.forEach((stop) => stop()));
       },
       coalesceMs: sse.coalesceMs,
       heartbeatMs: sse.heartbeatMs,
@@ -359,6 +362,7 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
         this.scope.logger.warn(`SSE route ${route.method} ${route.path} failed to make its view`, error),
       onClose: () => table?.untrack(stream),
       authorized: this.streamAuthorized(route),
+      inRequest: followUpRequest(this.scope),
     });
     table?.track(stream);
     return {

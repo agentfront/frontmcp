@@ -1,3 +1,5 @@
+import { runSharedWork } from '@frontmcp/utils';
+
 import type { ResourceEntry } from '../../common/entries/resource.entry';
 import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import {
@@ -167,11 +169,14 @@ export class MaterializedResources {
       this.followed.delete(uri);
     }
     if (!key) return;
-    if (!this.connected.has(key.store)) {
-      this.connect(key.store).catch((error: unknown) =>
-        this.scope.logger.warn(`The store of materialized resource ${uri} could not open: ${messageOf(error)}`),
-      );
-    }
-    this.followed.set(uri, { key, unfollow: key.subscribe(() => this.scope.resources.notifyContentChanged(uri)) });
+    // For every subscriber of the URI, so not in the request of the one that came first
+    runSharedWork(() => {
+      if (!this.connected.has(key.store)) {
+        this.connect(key.store).catch((error: unknown) =>
+          this.scope.logger.warn(`The store of materialized resource ${uri} could not open: ${messageOf(error)}`),
+        );
+      }
+      this.followed.set(uri, { key, unfollow: key.subscribe(() => this.scope.resources.notifyContentChanged(uri)) });
+    });
   }
 }

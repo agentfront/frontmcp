@@ -9,6 +9,7 @@
  *   reading the counters of its topics only when another process wrote the file;
  * - `local` (no pub/sub and no data version): this process only.
  */
+import { runSharedWork } from '../async-context';
 import { randomBytes } from '../crypto';
 import type { NamespacedStorage, Unsubscribe } from './types';
 
@@ -35,7 +36,7 @@ export interface ChangeFeed {
   publish(topic: string, options?: PublishOptions): Promise<void>;
   /**
    * Call `listener` when `topic` changes, and when it may have changed unheard (after a pub/sub reconnect); returns
-   * the function that stops it.
+   * the function that stops it. It is called outside every request, whoever published or subscribed.
    */
   subscribe(topic: string, listener: () => void): () => void;
   /** Stop every listener and the polling; the storage stays connected. */
@@ -68,7 +69,8 @@ abstract class TopicFeed implements ChangeFeed {
     if (!topicListeners) {
       topicListeners = new Set();
       this.listeners.set(topic, topicListeners);
-      this.watch(topic);
+      // The topic's subscription and timers serve every later listener too
+      runSharedWork(() => this.watch(topic));
     }
     const subscribed = topicListeners;
     subscribed.add(listener);
@@ -92,16 +94,20 @@ abstract class TopicFeed implements ChangeFeed {
     if (this.closed || this.pending.has(topic) || !this.listeners.has(topic)) return;
     const timer = setTimeout(() => {
       this.pending.delete(topic);
-      for (const listener of [...(this.listeners.get(topic) ?? [])]) {
-        try {
-          listener();
-        } catch (error) {
-          this.options.onError?.(error);
-        }
-      }
+      runSharedWork(() => this.tell(topic));
     }, this.options.coalesceMs ?? DEFAULT_CHANGE_FEED_COALESCE_MS);
     timer.unref?.();
     this.pending.set(topic, timer);
+  }
+
+  private tell(topic: string): void {
+    for (const listener of [...(this.listeners.get(topic) ?? [])]) {
+      try {
+        listener();
+      } catch (error) {
+        this.options.onError?.(error);
+      }
+    }
   }
 }
 

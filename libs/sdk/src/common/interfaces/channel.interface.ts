@@ -133,7 +133,9 @@ export abstract class ChannelContext extends ExecutionContextBase<ChannelNotific
    *
    * Override this to set up WebSocket connections, API clients, polling loops,
    * or any persistent service connection. Use `pushIncoming()` to feed incoming
-   * messages into the notification pipeline.
+   * messages into the notification pipeline. The connection's own callback runs in the
+   * request that opened the connection, if one did (a tool that opened it again), so do
+   * not call `this.callTool()` there: call it in `onEvent()`.
    *
    * @example
    * ```typescript
@@ -162,7 +164,8 @@ export abstract class ChannelContext extends ExecutionContextBase<ChannelNotific
    * This triggers `onEvent()` → notification push to all capable Claude Code sessions.
    *
    * Use this inside `onConnect()` when you receive events from persistent connections
-   * (WebSocket messages, polling results, etc.).
+   * (WebSocket messages, polling results, etc.). Each event is handled in a new request
+   * that names nobody, with a trace of its own, whoever opened the connection.
    *
    * @param payload - The raw event payload to process through `onEvent()`
    */

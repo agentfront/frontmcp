@@ -86,6 +86,106 @@ describe.each(['node', 'browser', 'browser with AsyncContext'])('request stores 
     });
   });
 
+  it('keeps for shared work the part of a value that a store shares, with native async context', async () => {
+    const native = api.getAsyncContextMode() === 'native';
+    const sharedPart = ({ region }: { region?: string }) => (region ? { region } : undefined);
+    const request = api.createRequestStore<{ caller?: string; region?: string }>({ sharedPart });
+    const { caller } = stores();
+    const seen: unknown[] = [];
+    const work = async () => void seen.push(request.getStore(), caller.getStore());
+
+    await caller.run('reader', () =>
+      request.run({ caller: 'reader', region: 'eu' }, async () => {
+        await api.runSharedWork(work);
+        await api.startSharedWork(work);
+        api.runOutsideRequest(() => seen.push(request.getStore()));
+      }),
+    );
+    await request.run({ caller: 'reader' }, () => api.runSharedWork(work));
+
+    const shared = [native ? { region: 'eu' } : undefined, undefined];
+    expect(seen).toEqual([...shared, ...shared, undefined, undefined, undefined]);
+  });
+
+  it('runs shared work outside the request until it ends', async () => {
+    const { as, held } = stores();
+
+    await as('reader', async () => {
+      const seen = await api.runSharedWork(async () => {
+        const before = held();
+        await tick();
+        return [before, held()];
+      });
+      expect(seen).toEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+      ]);
+      expect(held()).toEqual(['reader', 'reader-session']);
+    });
+  });
+
+  it('starts shared work outside the request, which goes on beside it and can wait for it', async () => {
+    const { as, held } = stores();
+    const outside = [undefined, undefined];
+    const native = api.getAsyncContextMode() === 'native';
+
+    await api.runRequestExclusive(() =>
+      as('reader', async () => {
+        const shared = api.startSharedWork(async () => {
+          const before = held();
+          await tick();
+          return [before, held()];
+        });
+        expect(held()).toEqual(['reader', 'reader-session']);
+
+        // Without native async context, the work reads the running request after its first `await`
+        expect(await shared).toEqual([outside, native ? outside : ['reader', 'reader-session']]);
+        expect(held()).toEqual(['reader', 'reader-session']);
+      }),
+    );
+  });
+
+  it('lets shared work run a request of its own first, and the request that waits for it go on as itself', async () => {
+    const { as, caller, held } = stores();
+    const reader = ['reader', 'reader-session'];
+    const inService = async () => {
+      await tick();
+      return held();
+    };
+
+    await api.runRequestExclusive(() =>
+      as('reader', async () => {
+        expect(await api.startSharedWork(() => as('service', inService))).toEqual(['service', 'service-session']);
+        expect(held()).toEqual(reader);
+
+        // Sets one of the stores only, and goes on after that request
+        const work = async () => [await caller.run('service', inService), await inService()];
+        expect(await api.startSharedWork(work)).toEqual([
+          ['service', undefined],
+          [undefined, undefined],
+        ]);
+        expect(held()).toEqual(reader);
+
+        const failing = async () => {
+          await tick();
+          throw new Error('closed');
+        };
+        await expect(api.startSharedWork(() => as('service', failing))).rejects.toThrow('closed');
+        expect(held()).toEqual(reader);
+      }),
+    );
+    expect(held()).toEqual([undefined, undefined]);
+  });
+
+  it('hands on the failure of shared work, at once and later', async () => {
+    const closed = () => {
+      throw new Error('closed');
+    };
+
+    expect(() => api.startSharedWork(closed)).toThrow('closed');
+    await expect(api.startSharedWork(async () => closed())).rejects.toThrow('closed');
+  });
+
   it('enters a captured request again, from another request and from outside', async () => {
     const { as, held } = stores();
     const reader = as('reader', () => api.captureRequest());

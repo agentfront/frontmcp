@@ -9,6 +9,7 @@ import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { dpopAccessTokenHash, JWT_BEARER_GRANT_TYPE, WAG_GRANT_PROFILE } from '@frontmcp/auth';
 
 import type { RemoteWagAssertionRequest, RemoteWagAuthConfig } from '../../common/metadata/app.metadata';
+import { FrontMcpContextStorage } from '../../context';
 import { RemoteAuthError } from '../../errors';
 import { RemoteWagTokenSource } from '../remote-wag';
 
@@ -188,6 +189,30 @@ describe('RemoteWagTokenSource: the authorization server a grant is for', () => 
     expect(assertion).not.toHaveBeenCalled();
     expect(tokenRequests).toHaveLength(0);
     expect(asked.some((url) => url.startsWith('https://attacker.example'))).toBe(false);
+  });
+
+  it('is looked up once for all callers, in no request; the grant is asked for in the request of the call', async () => {
+    const storage = new FrontMcpContextStorage();
+    const requests: Record<string, Array<string | undefined>> = { metadata: [], grant: [] };
+    const note = (step: string) => requests[step].push(storage.getStore()?.sessionId);
+    const { fetchMock } = fakeNetwork();
+    const answer = fetchMock.getMockImplementation() as typeof fetch;
+    fetchMock.mockImplementation((input, init) => {
+      if (String(input).includes('/.well-known/')) note('metadata');
+      return answer(input, init);
+    });
+    const { source } = sourceOf({
+      assertion: jest.fn(async () => {
+        note('grant');
+        return 'wag';
+      }),
+    });
+
+    for (const sessionId of ['first', 'second']) {
+      await storage.run({ sessionId, scopeId: 'desk' }, () => call(source));
+    }
+
+    expect(requests).toEqual({ metadata: [undefined, undefined], grant: ['first'] });
   });
 
   it('with remoteAuth.issuer set to the named server, sends the grant there', async () => {

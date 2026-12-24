@@ -23,7 +23,7 @@ import {
   type LoggingLevel,
   type SubscriptionFilter,
 } from '@frontmcp/protocol';
-import { captureRequest } from '@frontmcp/utils';
+import { captureRequest, runEach } from '@frontmcp/utils';
 
 import {
   authInfoFromAuthorization,
@@ -418,6 +418,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     const listeningCaller = sessionCallerOf(listenerAuthInfo, this.scope.auth?.options);
     const listenerExpiresAt = listeningCaller.expiresAt;
     const mayRead = this.resourceReadCheck(listenerAuthInfo);
+    const inThisRequest = captureRequest();
     const requested: SubscriptionFilter = {
       ...parsedParams.data.notifications,
       resourceSubscriptions: await this.readableUris(parsedParams.data.notifications.resourceSubscriptions, mayRead),
@@ -455,7 +456,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       mayReceiveUpdate: (uri, watchedUri) =>
         listenerMayReceive(
           () => hasExpiredCaller({ caller: listeningCaller }),
-          () => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri),
+          () => inThisRequest.start(() => mayRead(this.scope.resources.findResourceForUri(uri) ? uri : watchedUri)),
         ),
       keepAliveMs: streamHeartbeatMs(this.scope.metadata.transport),
       endsAt: listenerExpiresAt === undefined ? undefined : listenerExpiresAt * 1000,
@@ -560,21 +561,16 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
 
   /**
    * Whether the caller of this request may subscribe to `uri`: the `resources:subscribe` flow's checks (availability,
-   * `enabled`, authorities), run in this request's context whenever it is called, as `resources/read` would run them.
+   * `enabled`, authorities), as `resources/read` would run them. Call it in this request.
    */
   private resourceReadCheck(authInfo: object): (uri: string) => Promise<boolean> {
-    const runInRequest = this.buildContextRunner();
     const ctx = { authInfo, surface: mcpRequestSurface(this.scope) };
-    return async (uri) => {
-      let allowed = false;
-      await runInRequest(async () => {
-        const request = { method: 'resources/subscribe' as const, params: { uri } };
-        allowed = await this.scope.runFlow('resources:subscribe', { request, ctx }).then(
-          () => true,
-          () => false,
-        );
-      });
-      return allowed;
+    return (uri) => {
+      const request = { method: 'resources/subscribe' as const, params: { uri } };
+      return this.scope.runFlow('resources:subscribe', { request, ctx }).then(
+        () => true,
+        () => false,
+      );
     };
   }
 
@@ -584,9 +580,12 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
     mayRead: (uri: string) => Promise<boolean>,
   ): Promise<string[] | undefined> {
     if (!uris) return undefined;
-    const unique = [...new Set(uris)];
-    const allowed = await Promise.all(unique.map(mayRead));
-    return unique.filter((_uri, index) => allowed[index]);
+    const unique = new Set(uris);
+    const readable = new Set<string>();
+    await runEach(unique, async (uri) => {
+      if (await mayRead(uri)) readable.add(uri);
+    });
+    return [...unique].filter((uri) => readable.has(uri));
   }
 
   /**

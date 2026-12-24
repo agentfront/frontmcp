@@ -46,7 +46,12 @@ import {
   parseCredentialName,
 } from './credential-connection';
 import { credentialFailureOf, logCredentialError } from './credential-failure';
-import { extractCredentialExpiry, isLiveCredential as isLive, sameCredential } from './credential-helpers';
+import {
+  askForCredential,
+  extractCredentialExpiry,
+  isLiveCredential as isLive,
+  sameCredential,
+} from './credential-helpers';
 import type { LazyCredentialLoader } from './credential-loaders/lazy-loader';
 import { withRedactedSerialization } from './credential-secrets';
 
@@ -980,13 +985,16 @@ export class AuthProvidersAccessorImpl implements AuthProvidersAccessor, Credent
     };
   }
 
-  /** Ask the credential source; an error it throws is replaced with `CredentialProviderFailedError` and logged. */
+  /**
+   * Ask the credential source, as a provider's factory is asked (outside the caller's request for a `global` provider);
+   * an error it throws is replaced with `CredentialProviderFailedError` and logged.
+   */
   private async askSource<T>(
     request: CredentialSourceRequest,
     ask: (request: CredentialSourceRequest) => Promise<T>,
   ): Promise<T> {
     try {
-      return await ask(request);
+      return await askForCredential(request.scope, () => ask(request));
     } catch (error) {
       throw credentialFailureOf(error, request.provider, 'source', this.logger);
     }

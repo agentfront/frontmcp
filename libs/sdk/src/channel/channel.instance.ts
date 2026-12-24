@@ -1,7 +1,7 @@
 // file: libs/sdk/src/channel/channel.instance.ts
 
 import { type Token } from '@frontmcp/di';
-import { createRequestStore, randomUUID } from '@frontmcp/utils';
+import { createRequestStore, randomUUID, runRequestExclusive, runSharedWork } from '@frontmcp/utils';
 
 import {
   ChannelContext,
@@ -16,6 +16,7 @@ import {
 } from '../common';
 import type { ChannelAudience, ChannelNotification } from '../common/metadata/channel.metadata';
 import { FRONTMCP_CONTEXT, FrontMcpContextStorage, type FrontMcpContext } from '../context';
+import { ownRequest } from '../context/request-owner';
 import { detachedRunContext } from '../job/job-context-providers';
 import { FlowContextProviders } from '../provider/flow-context-providers';
 import type ProviderRegistry from '../provider/provider.registry';
@@ -47,7 +48,7 @@ export class ChannelInstance extends ChannelEntry {
   private _replayBuffer: SentChannelNotification[] = [];
   /** Maximum replay buffer size */
   private readonly _maxReplayEvents: number;
-  /** The request context of the event `onEvent()` is handling, which `this.context` of the channel's contexts reads */
+  /** The request context of the event `onEvent()` is handling, for a channel context made for no event of its own */
   private readonly _eventContext = createRequestStore<FrontMcpContext>({ perObject: true });
 
   constructor(record: ChannelRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
@@ -95,18 +96,23 @@ export class ChannelInstance extends ChannelEntry {
     const logger = this._providers.get(FrontMcpLogger);
     const ctx = this.create({});
 
-    // Wire pushIncoming to route incoming service events through handleEvent
+    // Each message is handled in a new request that names nobody, whoever opened the connection it arrives over. The
+    // request is made in the message's turn: in a browser build, another one may be running until then.
     ctx._pushIncoming = (payload: unknown) => {
-      this.handleEvent(payload).catch((err) => {
-        logger.error(`Channel "${this.name}" service: pushIncoming failed`, { error: err });
-      });
+      runRequestExclusive(() => ownRequest(this.scope, { newTrace: true }).run(() => this.handleEvent(payload))).catch(
+        (err) => {
+          logger.error(`Channel "${this.name}" service: pushIncoming failed`, { error: err });
+        },
+      );
     };
 
     try {
       await ctx.onConnect();
       this._serviceContext = ctx;
       const { source } = this.metadata;
-      if (source.type === 'file-watcher') this._stopFileWatch = wireFileWatcherSource(this, ctx, source, logger);
+      if (source.type === 'file-watcher') {
+        this._stopFileWatch = runSharedWork(() => wireFileWatcherSource(this, ctx, source, logger));
+      }
       const sourceLabel = source.type === 'service' ? source.service : source.type;
       logger.info(`Channel "${this.name}" connected (${sourceLabel})`);
     } catch (err) {
@@ -152,12 +158,14 @@ export class ChannelInstance extends ChannelEntry {
 
   /**
    * Create a ChannelContext for handling an event.
+   *
+   * @param event - The request context of that event, which `this.context` is for as long as the context is used
    */
-  create(authInfo: Partial<Record<string, unknown>>): ChannelContext {
+  create(authInfo: Partial<Record<string, unknown>>, event?: FrontMcpContext): ChannelContext {
     const logger = this._providers.get(FrontMcpLogger);
     const ctorArgs: ChannelCtorArgs = {
       metadata: this.metadata,
-      providers: new ChannelProviders(this._providers, () => this._eventContext.getStore()),
+      providers: new ChannelProviders(this._providers, () => event ?? this._eventContext.getStore()),
       logger,
       authInfo,
     };
@@ -283,8 +291,9 @@ export class ChannelInstance extends ChannelEntry {
    */
   async handleEvent(payload: unknown, targetSessionId?: string): Promise<ChannelNotification | null> {
     try {
-      const ctx = this._serviceContext ?? this.create({});
-      const notification = await this.runInEventContext(() => ctx.onEvent(payload));
+      const notification = await this.runInEventContext((event) =>
+        (this._serviceContext ?? this.create({}, event)).onEvent(payload),
+      );
       if (notification) {
         await this.pushNotification(notification.content, notification.meta, targetSessionId, notification.audience);
       }
@@ -300,10 +309,10 @@ export class ChannelInstance extends ChannelEntry {
    * Run `onEvent()` in a request context of its own, so `this.context`, `this.fetch()` (trace headers),
    * `this.auth` and `this.callTool()` work there. An event raised inside a request (an app event a tool
    * emits, a job's completion) keeps that request's session, auth and trace, as its tool calls already
-   * did; any other event (a webhook, a service connector, a file watcher) gets a fresh anonymous context,
-   * shared by every tool it calls.
+   * did; any other event (a webhook, a service connector, a file watcher, one raised in shared work) gets a fresh
+   * anonymous context, shared by every tool it calls.
    */
-  private runInEventContext<T>(fn: () => Promise<T>): Promise<T> {
+  private runInEventContext<T>(fn: (event?: FrontMcpContext) => Promise<T>): Promise<T> {
     let storage: FrontMcpContextStorage;
     try {
       storage = this._providers.get(FrontMcpContextStorage);
@@ -312,9 +321,15 @@ export class ChannelInstance extends ChannelEntry {
       return fn();
     }
     const raising = storage.getStore();
-    const run = () => this._eventContext.run(storage.getStore() as FrontMcpContext, fn);
-    if (raising) return Promise.resolve(storage.runWithContext(detachedRunContext(raising), run));
-    return Promise.resolve(storage.run({ sessionId: `anon:${randomUUID()}`, scopeId: this.scope.id }, run));
+    const run = () => {
+      const event = storage.getStore() as FrontMcpContext;
+      return this._eventContext.run(event, () => fn(event));
+    };
+    if (raising && !raising.bindingsOnly) {
+      return Promise.resolve(storage.runWithContext(detachedRunContext(raising), run));
+    }
+    const nobody = { sessionId: `anon:${randomUUID()}`, scopeId: this.scope.id, platformEnv: raising?.platformEnv };
+    return Promise.resolve(storage.run(nobody, run));
   }
 
   /**
@@ -339,7 +354,8 @@ export class ChannelInstance extends ChannelEntry {
 
 /**
  * The providers of a channel's contexts: the channel's own, with `FRONTMCP_CONTEXT` resolved to the
- * request context of the event being handled, while `onEvent()` runs.
+ * request context of the event the channel context was made for. One made for no event, such as that of a
+ * service connection, has the context of the event being handled, while `onEvent()` runs.
  */
 class ChannelProviders extends FlowContextProviders {
   constructor(

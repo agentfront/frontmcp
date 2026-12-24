@@ -4,12 +4,12 @@
  */
 import 'reflect-metadata';
 
-import { globSync, readFileSync } from 'node:fs';
+import { globSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { EncryptedRedisVault, VaultEncryption } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
-import { captureRequest, runOutsideRequest } from '@frontmcp/utils';
+import { captureRequest, readFileSync, runOutsideRequest } from '@frontmcp/utils';
 
 import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
 import { getAgentCallChain, runAsAgent } from '../../agent/agent-call-chain';
@@ -66,11 +66,9 @@ class DeskApp {}
 /** The store of the event a channel handles, which its contexts read. */
 function channelEventStore(): StoreCase {
   let work: () => Promise<void> = async () => undefined;
-  let isSet = () => false;
 
   class DeskChannel extends ChannelContext {
     async onEvent(): Promise<ChannelNotification> {
-      isSet = () => this.tryGetContext() !== undefined;
       await work();
       return { content: 'handled' };
     }
@@ -90,12 +88,14 @@ function channelEventStore(): StoreCase {
     providers,
     { kind: 'app', id: 'desk', ref: DeskChannel } as unknown as EntryOwnerRef,
   );
+  // A context made for no event, as a service connection's: it finds the event only in the store
+  const service = channel.create({});
   return {
     enter: (fn) => {
       work = fn;
       return channel.handleEvent({});
     },
-    isSet: () => isSet(),
+    isSet: () => service.tryGetContext() !== undefined,
     close: () => channel.close(),
   };
 }

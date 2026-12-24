@@ -1,6 +1,15 @@
 // file: libs/sdk/src/skill/skill.instance.ts
 
-import { basename, dirname, fileExists, getCwd, pathJoin, pathResolve, readJSON } from '@frontmcp/utils';
+import {
+  basename,
+  dirname,
+  fileExists,
+  getCwd,
+  pathJoin,
+  pathResolve,
+  readJSON,
+  startSharedWork,
+} from '@frontmcp/utils';
 
 import {
   normalizeToolRef,
@@ -115,7 +124,7 @@ export class SkillInstance extends SkillEntry {
     if (this.cachedInstructions !== undefined) {
       return this.cachedInstructions;
     }
-    this.instructionsLoading ??= this.resolveInstructions().finally(() => {
+    this.instructionsLoading ??= startSharedWork(() => this.resolveInstructions()).finally(() => {
       this.instructionsLoading = undefined;
     });
     return this.instructionsLoading;
@@ -221,7 +230,7 @@ export class SkillInstance extends SkillEntry {
     if (this.cachedContent !== undefined) {
       return this.cachedContent;
     }
-    this.contentLoading ??= this.resolveContent().finally(() => {
+    this.contentLoading ??= startSharedWork(() => this.resolveContent()).finally(() => {
       this.contentLoading = undefined;
     });
     return this.contentLoading;

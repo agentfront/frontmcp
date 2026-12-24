@@ -5,6 +5,7 @@ import {
   type EventError,
   type EventOccurrence,
 } from '@frontmcp/protocol';
+import { runOutsideRequest, type RequestEntry } from '@frontmcp/utils';
 
 import {
   type EventCheckResult,
@@ -55,6 +56,8 @@ export interface EventStreamOptions {
   refusalError: (reason: string) => EventError;
   /** Ends the stream when the client cancels the request or disconnects. */
   signal: AbortSignal | undefined;
+  /** The reader's request, for the work after the stream opened. @default where a publish or a timer starts the work */
+  inRequest?: RequestEntry;
   logger: FrontMcpLogger;
 }
 
@@ -136,18 +139,36 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     }
     this.releaseDelivery();
     if (this.closed) return;
-    this.heartbeatTimer = setInterval(() => void this.beat(), heartbeatMs);
+    this.heartbeatTimer = setInterval(() => this.start(() => this.beat()), heartbeatMs);
     this.heartbeatTimer.unref?.();
   }
 
-  /** Deliver a published occurrence, when it is for this stream's reader and arguments, after those offered before. */
+  /**
+   * Deliver a published occurrence, when it is for this stream's reader and arguments, after those offered before.
+   * `match()` and `transform()` run in the reader's request, whoever publishes.
+   */
   offer(buffered: BufferedEvent): Promise<void> {
     this.delivering = this.delivering
-      .then(() => this.deliver(buffered))
+      .then(() => this.deliverOffered(buffered))
       .catch((error: unknown) =>
         this.options.logger.warn(`An event was not delivered on stream ${this.subscription.id}`, error),
       );
     return this.delivering;
+  }
+
+  /** Deliver in the reader's request, or in none for an event that has nothing to run for its reader. */
+  private deliverOffered(buffered: BufferedEvent): Promise<void> {
+    const { context, inRequest } = this.options;
+    const deliver = () => this.deliver(buffered);
+    if (!inRequest) return deliver();
+    return context.match || context.transform ? inRequest.run(deliver) : runOutsideRequest(deliver);
+  }
+
+  /** Start work nobody awaits, in the reader's request. */
+  private start(work: () => Promise<void>): void {
+    const { inRequest, logger } = this.options;
+    const started = inRequest ? inRequest.start(work) : work();
+    started.catch((error: unknown) => logger.warn(`Work of stream ${this.subscription.id} failed`, error));
   }
 
   /** End a refused reader's stream: queued events are dropped, then `terminated` with the reason and the final frame. */
@@ -292,12 +313,13 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** Call `check()` again after its interval, for as long as the stream is open. */
   private scheduleCheck(nextPollMs: number | undefined): void {
     if (this.closed) return;
-    this.checkTimer = setTimeout(() => void this.runCheck(), nextPollMs ?? this.options.checkIntervalMs);
+    this.checkTimer = setTimeout(() => this.start(() => this.runCheck()), nextPollMs ?? this.options.checkIntervalMs);
     this.checkTimer.unref?.();
   }
 
   /** One turn of the `check()` loop: deliver what it found, report a gap, and schedule the next turn. */
   private async runCheck(): Promise<void> {
+    if (this.closed) return;
     if (this.accessUnchecked || !(await this.ownerAllows())) {
       this.scheduleCheck(undefined);
       return;

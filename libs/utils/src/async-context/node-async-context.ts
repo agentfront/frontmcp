@@ -16,6 +16,14 @@ export async function runRequestExclusive<R>(fn: () => R | Promise<R>): Promise<
   return fn();
 }
 
+/**
+ * The turn a request holds now. Always undefined on Node, where requests take none.
+ * @internal
+ */
+export function heldTurn(): object | undefined {
+  return undefined;
+}
+
 /** Await something a request waits on from outside (a client's answer). A pass-through on Node. */
 export async function awaitOutsideRequest<T>(promise: PromiseLike<T>): Promise<T> {
   return promise;

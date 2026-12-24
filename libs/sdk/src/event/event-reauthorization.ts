@@ -1,17 +1,18 @@
-import {
-  evaluatedCaller,
-  IN_PROCESS_ISSUER,
-  isTransparentMode,
-  mayIssuerNameTenant,
-  normalizeIssuer,
-  type AuthOptions,
-} from '@frontmcp/auth';
+import { evaluatedCaller, mayIssuerNameTenant, type AuthOptions } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
+import { isFrontMcpError } from '@frontmcp/utils';
 
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { type EventEntry, type EventSubscriber, type ScopeEntry } from '../common';
 import { isWorkloadOwned, isWorkloadOwnerLive, WORKLOAD_ENTRY_DISABLED } from '../common/utils/workload-owner.utils';
-import { isPublicError } from '../errors';
+import { EventOwnerUnknownError, isCalledToolError, isPublicError } from '../errors';
+import {
+  ownerIssuerOf,
+  ownerRequestOf,
+  storedOwnerOf,
+  type EventOwnerRequest,
+  type OwnedSubscription,
+} from './event-owner';
 import { type EventSubscriptionRecord } from './subscription/event-subscription.store';
 
 /** What checking a subscriber again found: still allowed, refused, or not known because the check could not be made. */
@@ -28,8 +29,10 @@ export interface ReauthorizeSubscriberArgs {
   subscriber: EventSubscriber;
   /** The subscription's arguments, as its event's input schema parsed them. */
   arguments: Record<string, unknown>;
-  /** The auth the event's context is created with. @default the one {@link subscriberAuthInfo} rebuilds */
+  /** The auth the event's context and its rule are given. @default the one {@link subscriberAuthInfo} rebuilds */
   authInfo?: Partial<AuthInfo>;
+  /** Whether the check runs without the subscriber's own credentials, so an error that asks for some answers nothing. */
+  withoutCredentials?: boolean;
 }
 
 /**
@@ -39,32 +42,6 @@ export interface ReauthorizeSubscriberArgs {
  */
 export function isAuthorizeRefusal(error: unknown): boolean {
   return isPublicError(error);
-}
-
-/** The parts of a stored subscription that say who its owner is. */
-export type OwnedSubscription = Pick<EventSubscriptionRecord, 'subscriber' | 'owner'>;
-
-/** The parts of a scope's auth that say whether a token names a user of another issuer. */
-type SubscriberAuth = { options?: AuthOptions; issuer?: string } & Partial<
-  Pick<LocalPrimaryAuth, 'principalIssuerOf' | 'saysWhoseUser'>
->;
-
-/**
- * The issuer that named a stored subscription's owner, when it is not the server's own. A subscription stored without
- * `owner` says so by what its token named: its `iss` in transparent mode, else its claims. An in-process caller is the
- * server's own, and one without an `iss` too, where the server accepts no such token (`verifyIssuer: false` does).
- */
-function ownerIssuerOf(
-  scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
-  { owner, subscriber: { principalIssuer, iss, claims } }: OwnedSubscription,
-): string | undefined {
-  if (owner) return owner.principalIssuer;
-  if (principalIssuer !== undefined || iss === IN_PROCESS_ISSUER) return principalIssuer;
-  const auth = (scope.auth ?? {}) as SubscriberAuth;
-  if (auth.options === undefined || !isTransparentMode(auth.options)) return auth.principalIssuerOf?.(claims);
-  if (iss === undefined && auth.options.providerConfig?.verifyIssuer !== false) return undefined;
-  const issuer = normalizeIssuer(iss);
-  return issuer === normalizeIssuer(auth.issuer) ? undefined : issuer;
 }
 
 /** The subscriber of a stored subscription with the issuer that named them, also of one stored without it. */
@@ -86,22 +63,35 @@ export function mayKeepOwner(
   subscription: OwnedSubscription,
 ): boolean {
   const { owner, subscriber } = subscription;
-  const auth = (scope.auth ?? {}) as SubscriberAuth;
+  const auth = (scope.auth ?? {}) as Partial<Pick<LocalPrimaryAuth, 'saysWhoseUser'>>;
   const isNamed =
     owner !== undefined || isWorkloadOwned(subscriber) || auth.saysWhoseUser?.(subscriber.claims) !== false;
   return isNamed && mayKeepTenant(scope, subscription);
 }
 
-/** Whether the tenant stored with an owner is still theirs: another issuer than the server's names a listed one. */
+/** Whether every tenant stored with an owner is still theirs: another issuer than the server's names listed ones. */
 function mayKeepTenant(
   scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
   subscription: OwnedSubscription,
 ): boolean {
-  const { tenantId } = subscription.subscriber;
-  if (tenantId === undefined) return true;
   const issuer = ownerIssuerOf(scope, subscription);
-  const { options } = (scope.auth ?? {}) as SubscriberAuth;
-  return issuer === undefined || mayIssuerNameTenant(options, issuer, tenantId);
+  if (issuer === undefined) return true;
+  const { options } = (scope.auth ?? {}) as { options?: AuthOptions };
+  const tenants = [subscription.subscriber.tenantId, storedOwnerOf(scope, subscription)?.tenant];
+  return tenants.every((tenant) => tenant === undefined || mayIssuerNameTenant(options, issuer, tenant));
+}
+
+/** The codes of the public errors that say a request brought no credentials a tool or a remote server accepts. */
+const CREDENTIALS_ERROR_CODES: ReadonlySet<string> = new Set([
+  'REMOTE_AUTH_ERROR',
+  'AUTHORIZATION_REQUIRED',
+  'TOOL_CREDENTIALS_REQUIRED',
+]);
+
+/** Whether an error asks for credentials, also as what a tool called with `this.callTool()` failed with. */
+function asksForCredentials(error: unknown): boolean {
+  if (isCalledToolError(error)) return asksForCredentials(error.cause);
+  return isFrontMcpError(error) && CREDENTIALS_ERROR_CODES.has(error.code);
 }
 
 /** The auth of a stored subscriber, for a context its event's methods run on: its claims, subject and scopes, no token. */
@@ -125,10 +115,11 @@ async function checkAuthorities(args: ReauthorizeSubscriberArgs): Promise<EventR
   const contextBuilder = args.scope.authoritiesContextBuilder;
   const authorities = args.event.getAuthorities();
   if (!engine || !contextBuilder || !authorities) return { outcome: 'granted' };
-  const evaluationContext = contextBuilder.build({}, args.arguments);
-  const caller = evaluatedCaller(args.subscriber.sub, args.subscriber.principalIssuer);
-  const ownerContext = { ...evaluationContext, user: { ...evaluationContext.user, ...args.subscriber, ...caller } };
   try {
+    const authInfo = args.authInfo ?? subscriberAuthInfo(args.subscriber, args.scope);
+    const evaluationContext = contextBuilder.build(authInfo as never, args.arguments);
+    const caller = evaluatedCaller(args.subscriber.sub, args.subscriber.principalIssuer);
+    const ownerContext = { ...evaluationContext, user: { ...evaluationContext.user, ...args.subscriber, ...caller } };
     const result = await engine.evaluate(authorities, ownerContext);
     return result.granted ? { outcome: 'granted' } : { outcome: 'refused', reason: result.deniedBy ?? 'policy denied' };
   } catch (error) {
@@ -144,7 +135,8 @@ async function checkAuthorize(args: ReauthorizeSubscriberArgs): Promise<EventRea
     await context.authorize(args.arguments, args.subscriber);
     return { outcome: 'granted' };
   } catch (error) {
-    if (!isAuthorizeRefusal(error)) return { outcome: 'failed', error };
+    const isUnanswered = args.withoutCredentials === true && asksForCredentials(error);
+    if (isUnanswered || !isAuthorizeRefusal(error)) return { outcome: 'failed', error };
     return { outcome: 'refused', reason: (error as Error).message };
   }
 }
@@ -176,6 +168,40 @@ export async function reauthorizeSubscriber(args: ReauthorizeSubscriberArgs): Pr
   const byAuthorities = await checkAuthorities(args);
   if (byAuthorities.outcome !== 'granted') return byAuthorities;
   return checkAuthorize(args);
+}
+
+export interface ReauthorizeOwnerArgs {
+  scope: ScopeEntry;
+  record: Pick<EventSubscriptionRecord, 'id' | 'principalKey' | 'subscriber' | 'owner' | 'arguments'>;
+  /** The event whose `authorities` and `authorize()` are checked too; without it only a WAG owner's entry is. */
+  event: EventEntry | undefined;
+}
+
+/**
+ * Check the owner of a stored subscription again, in a request of theirs. The check fails for an owner the record does
+ * not name exactly; an owner with nothing to check is granted without a request.
+ */
+export async function reauthorizeOwner(
+  { scope, record, event }: ReauthorizeOwnerArgs,
+  requestOf: () => EventOwnerRequest | undefined = () => ownerRequestOf(scope, record),
+): Promise<EventReauthorization> {
+  const subscriber = namedSubscriber(scope, record);
+  if (!event && !isWorkloadOwned(subscriber)) return { outcome: 'granted' };
+  const owner = requestOf();
+  if (!owner) return { outcome: 'failed', error: new EventOwnerUnknownError(record.id) };
+  const { request, authInfo } = owner;
+  return request.run(() =>
+    event
+      ? reauthorizeSubscriber({
+          scope,
+          event,
+          subscriber,
+          arguments: record.arguments,
+          authInfo,
+          withoutCredentials: true,
+        })
+      : reauthorizeWorkloadOwner(scope, subscriber),
+  );
 }
 
 /** Whether an event has anything to check a subscriber against again. */

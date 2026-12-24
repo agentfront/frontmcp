@@ -1,4 +1,4 @@
-import { setWorkerBindings, workerBinding } from '@frontmcp/utils';
+import { createRequestStore, setWorkerBindings, workerBinding } from '@frontmcp/utils';
 
 import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from '../auth-store';
 import { createDecoratedWorker } from '../decorated-worker';
@@ -50,6 +50,23 @@ describe('createDecoratedWorker', () => {
     expect(createFetchHandler).toHaveBeenCalledTimes(1);
     expect(createFetchHandler).toHaveBeenCalledWith(serverConfig, { sessionRouter: undefined });
     expect(handler).toHaveBeenCalledWith(expect.any(Request), ctx, env);
+  });
+
+  it('builds the server outside the request a call reaches it from, and serves that call in it', async () => {
+    const request = createRequestStore<string>();
+    const ranIn: Array<string | undefined> = [];
+    createFetchHandler.mockImplementation(async () => {
+      ranIn.push(request.getStore());
+      return async () => {
+        ranIn.push(request.getStore());
+        return new Response('served');
+      };
+    });
+    const worker = createDecoratedWorker();
+
+    await request.run('first', () => worker.fetch(new Request('https://w.example.com/mcp')));
+
+    expect(ranIn).toEqual([undefined, 'first']);
   });
 
   it("records the request's env before the server is built, where the Cloudflare stores find their bindings", async () => {

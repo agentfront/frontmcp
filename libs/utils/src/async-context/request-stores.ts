@@ -5,6 +5,8 @@
  * - On a runtime without native async context (`getAsyncContextMode()` is `'serialized'`), call `run` and
  *   {@link runOutsideRequest} with the request's turn held, or outside any request. Work that no request awaits (a
  *   timer, a listener, a close callback) is entered with `start` or {@link startOutsideRequest}, which take a turn.
+ * - Work that every request shares runs with {@link runSharedWork}, called as `run` is, or is started with
+ *   {@link startSharedWork}, which needs no turn.
  * - Async work that no request awaits is started with {@link startOutsideRequest}, and its function returns the promise:
  *   the browser class keeps the stores unset until that promise settles.
  * - Only stores made with {@link createRequestStore} are touched: those of the application and of other libraries keep
@@ -19,6 +21,9 @@ type AnyStore = AsyncLocalStorage<unknown>;
 /** The stores made with {@link createRequestStore}. */
 const references = new Set<{ deref(): AnyStore | undefined }>();
 
+/** What shared work keeps of a store's value, for the stores that say so. */
+const sharedParts = new WeakMap<AnyStore, (value: unknown) => unknown>();
+
 /**
  * A store that belongs to one object, such as a connection. The object forgets it when it closes: a runtime without
  * `WeakRef` (Workers with an older compatibility date) keeps it until then.
@@ -31,13 +36,21 @@ export interface ObjectRequestStore<T> extends AsyncLocalStorage<T> {
 
 /**
  * An `AsyncLocalStorage` that belongs to the group the functions below work on. `perObject`: one per instance of a
- * class, not one per module.
+ * class, not one per module. `sharedPart`: what {@link runSharedWork} keeps of a request's value, since it belongs to the
+ * platform and not to a caller; without it, or when it returns undefined, nothing.
  * @internal
  */
 export function createRequestStore<T>(options: { perObject: true }): ObjectRequestStore<T>;
-export function createRequestStore<T>(options?: { perObject?: false }): AsyncLocalStorage<T>;
-export function createRequestStore<T>({ perObject = false }: { perObject?: boolean } = {}): AsyncLocalStorage<T> {
+export function createRequestStore<T>(options?: {
+  perObject?: false;
+  sharedPart?: (value: T) => T | undefined;
+}): AsyncLocalStorage<T>;
+export function createRequestStore<T>({
+  perObject = false,
+  sharedPart,
+}: { perObject?: boolean; sharedPart?: (value: T) => T | undefined } = {}): AsyncLocalStorage<T> {
   const store = new AsyncLocalStorage<T>();
+  if (sharedPart) sharedParts.set(store as AnyStore, (value) => sharedPart(value as T));
   const reference = perObject && typeof WeakRef === 'function' ? new WeakRef(store) : { deref: () => store };
   references.add(reference);
   return perObject ? Object.assign(store, { unregister: () => void references.delete(reference) }) : store;
@@ -62,6 +75,26 @@ function valueOf(store: AnyStore): unknown {
     if (error instanceof AsyncContextOverlapError) return REFUSED;
     throw error;
   }
+}
+
+/** The value of each known store that holds one. */
+function heldValues(): Map<AnyStore, unknown> {
+  const values = new Map<AnyStore, unknown>();
+  for (const store of knownStores()) {
+    const value = valueOf(store);
+    if (value !== undefined && value !== REFUSED) values.set(store, value);
+  }
+  return values;
+}
+
+/** The shared part of each known store that holds one. */
+function heldSharedParts(): Map<AnyStore, unknown> {
+  const values = new Map<AnyStore, unknown>();
+  for (const [store, value] of heldValues()) {
+    const part = sharedParts.get(store)?.(value);
+    if (part !== undefined) values.set(store, part);
+  }
+  return values;
 }
 
 /** Runs `fn` with every known store holding its value in `values`, and unset when it has none there. */
@@ -108,16 +141,38 @@ export function startOutsideRequest<R>(fn: () => R | Promise<R>): Promise<R> {
 }
 
 /**
+ * {@link runOutsideRequest} for work that every request shares: with native async context, it keeps each store's
+ * `sharedPart` ({@link createRequestStore}).
+ * @internal
+ */
+export function runSharedWork<R>(fn: () => R): R {
+  return enter(getAsyncContextMode() === 'native' ? heldSharedParts() : NOTHING, fn);
+}
+
+/**
+ * {@link runSharedWork} for async work, such as building a server on its first use; it returns the promise of `work`.
+ * It needs no turn, so a request can await it, or go on beside it: without native async context that request is left
+ * only until the first `await` of `work`, or until `work` ends when it is in a request of its own by then.
+ * @internal
+ */
+export function startSharedWork<T>(work: () => Promise<T>): Promise<T> {
+  let started!: Promise<T>;
+  // A store of the browser class stays set until the promise its function returns settles. So it returns none, unless
+  // the work runs inside a request it entered: stores have to be left in the reverse order they were entered in.
+  const left = runSharedWork((): Promise<T> | undefined => {
+    started = work();
+    return heldValues().size > 0 ? started : undefined;
+  });
+  return left ?? started;
+}
+
+/**
  * The request running now, with what every FrontMCP store holds, to enter it again later. Outside a request, the entry
  * runs its work outside every request.
  * @internal
  */
 export function captureRequest(): RequestEntry {
-  const values = new Map<AnyStore, unknown>();
-  for (const store of knownStores()) {
-    const value = valueOf(store);
-    if (value !== undefined && value !== REFUSED) values.set(store, value);
-  }
+  const values = heldValues();
   const run = <R>(fn: () => R): R => enter(values, fn);
   return { run, start: (fn) => runRequestExclusive(() => run(fn)) };
 }

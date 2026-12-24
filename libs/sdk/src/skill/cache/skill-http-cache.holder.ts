@@ -9,6 +9,8 @@
  * @module skill/cache/skill-http-cache.holder
  */
 
+import { startSharedWork } from '@frontmcp/utils';
+
 import type { FrontMcpLogger, ScopeEntry } from '../../common/index.js';
 import { createSkillHttpCache } from './skill-http-cache.factory.js';
 import { MemorySkillHttpCache, type SkillHttpCache } from './skill-http-cache.js';
@@ -33,7 +35,7 @@ export async function getSkillHttpCache(scope: ScopeEntry): Promise<SkillHttpCac
 
   let cache = caches.get(scope);
   if (!cache) {
-    cache = createCacheForScope(scope.metadata.id, cacheConfig, scope.logger);
+    cache = startSharedWork(() => createCacheForScope(scope.metadata.id, cacheConfig, scope.logger));
     caches.set(scope, cache);
     scope.onDispose(async () => {
       const kept = await caches.get(scope);

@@ -1,6 +1,6 @@
 // file: libs/sdk/src/notification/notification.service.ts
 
-import { principalIssuerOf, tenantOf, type AuthOptions } from '@frontmcp/auth';
+import { principalIssuerOf, tenantOf, type AuthOptions, type AuthPrincipal } from '@frontmcp/auth';
 import {
   ListRootsResultSchema,
   type AuthInfo,
@@ -14,6 +14,7 @@ import {
 import { awaitOutsideRequest } from '@frontmcp/utils';
 
 import { appGrantOf } from '../auth/authorized-apps.utils';
+import { decidedPrincipalOf } from '../auth/caller-identity';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
@@ -334,6 +335,8 @@ export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user
     signInIssuer?: string;
     /** The apps the caller's token may use (`authorized_apps`), when it is limited to some. */
     authorization?: { authorizedAppIds: string[] };
+    /** The caller's principal, when the server decided another than the claims name. */
+    principal?: AuthPrincipal;
   };
 };
 
@@ -347,11 +350,13 @@ export function sessionCallerOf(authInfo: Partial<AuthInfo>, authOptions?: AuthO
   const principalIssuer = principalIssuerOf(authInfo);
   const signInIssuer = authInfo.extra?.['signInIssuer'];
   const appGrant = appGrantOf(authOptions, authInfo);
+  const principal = decidedPrincipalOf(authInfo, { ...user });
   const extra = {
     ...(tenant !== undefined && { tenant }),
     ...(principalIssuer !== undefined && { principalIssuer }),
     ...(typeof signInIssuer === 'string' && { signInIssuer }),
     ...(appGrant && { authorization: { authorizedAppIds: [...appGrant] } }),
+    ...(principal !== undefined && { principal }),
   };
   return {
     clientId,
@@ -361,6 +366,12 @@ export function sessionCallerOf(authInfo: Partial<AuthInfo>, authOptions?: AuthO
     expiresAt: authInfo.expiresAt ?? user?.exp,
     ...(Object.keys(extra).length > 0 && { extra }),
   };
+}
+
+/** The auth info of a request that runs as a session's caller: what the session keeps, with the user in `extra` too. */
+export function callerAuthInfoOf(caller: SessionCaller | undefined): Partial<AuthInfo> {
+  if (!caller?.user) return { ...caller };
+  return { ...caller, extra: { ...caller.extra, user: caller.user } };
 }
 
 /** How many times an update checks a session's caller that requests keep replacing before it gives the update up. */

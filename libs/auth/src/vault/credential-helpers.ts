@@ -4,7 +4,7 @@
  * Shared utilities for credential handling.
  */
 
-import { canonicalJson } from '@frontmcp/utils';
+import { canonicalJson, startSharedWork } from '@frontmcp/utils';
 
 import type { Credential } from '../session';
 import type { CredentialFactoryContext, CredentialScope } from './auth-providers.types';
@@ -47,4 +47,9 @@ export function extractCredentialExpiry(credential: Credential): number | undefi
 /** What a provider's factory and refresh get of the request: nothing of the caller for a `global` provider. */
 export function factoryContextFor(scope: CredentialScope, context: CredentialFactoryContext): CredentialFactoryContext {
   return scope === 'global' ? { vault: context.vault } : context;
+}
+
+/** Asks a provider or the credential source: outside every request for a `global` credential, the server's own. */
+export function askForCredential<T>(scope: CredentialScope, ask: () => Promise<T>): Promise<T> {
+  return scope === 'global' ? startSharedWork(ask) : ask();
 }

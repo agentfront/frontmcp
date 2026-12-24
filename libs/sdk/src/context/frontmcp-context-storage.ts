@@ -19,7 +19,7 @@
  */
 
 import { type AuthInfo } from '@frontmcp/protocol';
-import { createRequestStore, randomUUID } from '@frontmcp/utils';
+import { createRequestStore, randomUUID, runOutsideRequest } from '@frontmcp/utils';
 
 import { Provider } from '../common/decorators';
 import { type ScopeEntry } from '../common/entries/scope.entry';
@@ -37,14 +37,16 @@ import { parseTraceContext } from './trace-context';
  * This is the ONLY place where the storage is created.
  * Access should be through DI, not through static imports.
  */
-const frontmcpContextStorage = createRequestStore<FrontMcpContext>();
+const frontmcpContextStorage = createRequestStore<FrontMcpContext>({
+  sharedPart: (context) => context.forSharedWork(),
+});
 
 /**
  * The bindings object (a Cloudflare Worker's `env`) of a request: `context`'s, else that of the
  * request the calling code runs in. `undefined` when the request carries none (Node, stdio, a
  * direct call given no `workerEnv`). Code built outside a flow's providers, such as a job run by
  * `execute_job`, still runs inside the request that started it, so it reads that request's
- * bindings (#678).
+ * bindings (#678). Work that every caller shares has those of the request that started it.
  */
 export function workerEnvOf(context: FrontMcpContext | undefined): Readonly<Record<string, unknown>> | undefined {
   const env = (context ?? frontmcpContextStorage.getStore())?.platformEnv;
@@ -54,6 +56,17 @@ export function workerEnvOf(context: FrontMcpContext | undefined): Readonly<Reco
 /** The client IP of the request the calling code runs in; undefined outside a request, or when no address is known. */
 export function requestClientIp(): string | undefined {
   return frontmcpContextStorage.getStore()?.metadata.clientIp;
+}
+
+/**
+ * Runs `fn`, which starts a request of its own, outside the request it is called in: that one's surface, running tool,
+ * skill session and agents do not count for the new one. Called outside a request, `fn` keeps what the caller set for
+ * it, such as a webhook's surface.
+ * @internal
+ */
+export function leaveRequest<R>(fn: () => R): R {
+  const context = frontmcpContextStorage.getStore();
+  return context && !context.bindingsOnly ? runOutsideRequest(fn) : fn();
 }
 
 /**

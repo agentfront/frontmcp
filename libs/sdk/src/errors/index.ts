@@ -275,6 +275,7 @@ export {
   EVENT_SUBSCRIBE_CONFLICT,
   EventPublishEndpointError,
   EventSubscriptionStoreError,
+  EventOwnerUnknownError,
   EventsNotEnabledError,
   EventNotRegisteredError,
   InvalidEventPublishError,

@@ -184,6 +184,12 @@ export interface FrontMcpContextArgs {
    */
   platformEnv?: unknown;
   /**
+   * Whether the context is no request, but holds `platformEnv` for work that every caller shares (see
+   * {@link FrontMcpContext.forSharedWork}).
+   * @internal
+   */
+  bindingsOnly?: boolean;
+  /**
    * The incoming HTTP request whose caller the server's auth has not admitted yet. Only the HTTP entry
    * points set it: any other context is the server process's own, and its caller is authorized.
    * @internal
@@ -204,6 +210,8 @@ export interface FollowUpTemplate {
   readonly sessionMetadata?: SessionIdPayload;
   /** The request asked for skills-only mode, which its later work stays in. */
   readonly skillsOnly: boolean;
+  /** The caller admitted for `args.unverifiedRequest` in one of the requests made from it, for those that follow. */
+  admitted?: Partial<AuthInfo>;
 }
 
 /**
@@ -356,6 +364,12 @@ export class FrontMcpContext {
    */
   readonly platformEnv: unknown;
 
+  /**
+   * Whether this is no request, but the bindings for shared work alone (see {@link FrontMcpContextArgs.bindingsOnly}).
+   * @internal
+   */
+  readonly bindingsOnly: boolean;
+
   // =====================
   // Auth (mutable, progressively populated)
   // =====================
@@ -366,6 +380,8 @@ export class FrontMcpContext {
   private _sessionMetadata?: SessionIdPayload;
   private _credentialMiddleware?: FetchCredentialApplier;
   private _unverifiedRequest?: Record<string, unknown>;
+  /** What this request was made from, when that has an unverified request. */
+  private _followUpOf?: FollowUpTemplate;
 
   // =====================
   // References (pointers)
@@ -405,6 +421,7 @@ export class FrontMcpContext {
     this._authInfo = args.authInfo ?? {};
     this._unverifiedRequest = args.unverifiedRequest;
     this.platformEnv = args.platformEnv;
+    this.bindingsOnly = args.bindingsOnly ?? false;
 
     // Configuration with defaults
     this.config = {
@@ -467,6 +484,18 @@ export class FrontMcpContext {
   recordAuthorization(authInfo: Partial<AuthInfo>): void {
     this.updateAuthInfo(authInfo);
     this._unverifiedRequest = undefined;
+  }
+
+  /**
+   * Record the caller the server's auth admitted for {@link unverifiedRequest}. The follow-up requests after this one
+   * start with that caller until its credentials expire: some, such as a DPoP proof, can be verified only once.
+   *
+   * @param authInfo - The auth info of the verified authorization
+   * @internal
+   */
+  admitCaller(authInfo: Partial<AuthInfo>): void {
+    this.recordAuthorization(authInfo);
+    if (this._followUpOf) this._followUpOf.admitted = authInfo;
   }
 
   /**
@@ -815,6 +844,24 @@ export class FrontMcpContext {
   }
 
   /**
+   * What work that every caller shares keeps of this request: the platform's bindings, which belong to the deployment,
+   * in a context that names nobody. Undefined for a request without bindings: such work has no context then, as at
+   * startup.
+   * @internal
+   */
+  forSharedWork(): FrontMcpContext | undefined {
+    if (this.bindingsOnly) return this;
+    if (this.platformEnv === undefined) return undefined;
+    return new FrontMcpContext({
+      sessionId: `anon:${randomUUID()}`,
+      scopeId: this.scopeId,
+      config: this.config,
+      platformEnv: this.platformEnv,
+      bindingsOnly: true,
+    });
+  }
+
+  /**
    * A new request made from `template`, with a request id of its own.
    * @internal
    */
@@ -825,6 +872,11 @@ export class FrontMcpContext {
     context._platformType = template.platformType;
     context._sessionMetadata = template.sessionMetadata;
     if (template.skillsOnly) context.set(SKILLS_ONLY_REQUEST, true);
+    if (template.args.unverifiedRequest) {
+      context._followUpOf = template;
+      const { admitted } = template;
+      if (admitted && (admitted.expiresAt ?? Infinity) * 1000 > Date.now()) context.recordAuthorization(admitted);
+    }
     return context;
   }
 

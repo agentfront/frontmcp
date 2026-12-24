@@ -1,6 +1,7 @@
 /**
  * `createChangeFeed()`: topics that tell their listeners they changed, in this process and in others.
  */
+import { createRequestStore } from '../../async-context';
 import { MemoryStorageAdapter } from '../adapters/memory';
 import {
   createChangeFeed,
@@ -21,6 +22,11 @@ function pollingStorage(): { storage: NamespacedStorage; otherProcessWrote(): vo
   Object.assign(adapter, { supportsPubSub: () => false, dataVersion: async () => version });
   return { adapter, storage: createRootStorage(adapter), otherProcessWrote: () => version++ };
 }
+
+/** Which request code runs in; `undefined` outside every request. */
+const request = createRequestStore<string>();
+/** Where the server runs, which work that every listener shares keeps from the request that starts it. */
+const region = createRequestStore<string>({ sharedPart: (name) => name });
 
 describe('createChangeFeed()', () => {
   const feeds: ChangeFeed[] = [];
@@ -45,6 +51,29 @@ describe('createChangeFeed()', () => {
     expect(open(createRootStorage(memory)).kind).toBe('pubsub');
     expect(open(pollingStorage().storage).kind).toBe('poll');
     expect(open(createRootStorage(local)).kind).toBe('local');
+    await memory.disconnect();
+  });
+
+  it('calls listeners outside the requests of who published and who subscribed', async () => {
+    jest.useRealTimers(); // a faked timer does not keep the request it was set in
+    const memory = new MemoryStorageAdapter({ enableSweeper: false });
+    await memory.connect();
+    const local = { supportsPubSub: () => false } as unknown as StorageAdapter;
+    const calledIn: Array<string | undefined> = [];
+
+    for (const feed of [open(createRootStorage(memory)), open(createRootStorage(local))]) {
+      const called = new Promise<void>((resolve) => {
+        const listener = () => {
+          calledIn.push(request.getStore());
+          resolve();
+        };
+        request.run('subscriber', () => feed.subscribe('board', listener));
+      });
+      await request.run('publisher', () => feed.publish('board'));
+      await called;
+    }
+
+    expect(calledIn).toEqual([undefined, undefined]);
     await memory.disconnect();
   });
 
@@ -92,6 +121,23 @@ describe('createChangeFeed()', () => {
       expect(adapter.publish).toHaveBeenCalledWith('lens:feed:board', '');
       expect(listener).toHaveBeenCalledTimes(1);
       expect(released).toEqual(['lens:feed:board']);
+    });
+
+    it('subscribes to a channel, which every listener of the topic shares, outside a request', async () => {
+      const subscribedIn: Array<string | undefined> = [];
+      const adapter = {
+        supportsPubSub: () => true,
+        subscribe: jest.fn(async () => {
+          subscribedIn.push(request.getStore(), region.getStore());
+          return async () => undefined;
+        }),
+      } as unknown as StorageAdapter;
+      const feed = open(createRootStorage(adapter));
+
+      region.run('eu', () => request.run('first', () => feed.subscribe('board', jest.fn())));
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(subscribedIn).toEqual([undefined, 'eu']);
     });
 
     it('reports a channel it could not leave', async () => {
@@ -171,6 +217,27 @@ describe('createChangeFeed()', () => {
       await jest.advanceTimersByTimeAsync(POLL_MS + COALESCE_MS);
 
       expect(listener).toHaveBeenCalledTimes(1);
+      await storage.disconnect();
+    });
+
+    it('polls, for every topic, outside the request of the first listener', async () => {
+      jest.useRealTimers(); // a faked timer does not keep the request it was set in
+      const polledIn: Array<string | undefined> = [];
+      const { storage, adapter } = pollingStorage();
+      let polledTwice: () => void = () => undefined;
+      const twice = new Promise<void>((resolve) => (polledTwice = resolve));
+      const dataVersion = async () => {
+        if (polledIn.push(request.getStore()) === 3) polledTwice();
+        return 1;
+      };
+      Object.assign(adapter, { dataVersion });
+      await storage.connect();
+      const feed = open(storage);
+
+      request.run('first', () => feed.subscribe('board', jest.fn()));
+      await twice;
+
+      expect(polledIn).toEqual([undefined, undefined, undefined]);
       await storage.disconnect();
     });
 
@@ -376,6 +443,20 @@ describe('createChangeFeed()', () => {
   });
 
   describe('in this process only', () => {
+    it('reports a failed listener outside the request that published, in the same region', async () => {
+      jest.useRealTimers(); // a faked timer does not keep the request it was set in
+      const local = { supportsPubSub: () => false } as unknown as StorageAdapter;
+      const reported = new Promise((resolve) => {
+        const feed = open(createRootStorage(local), () => resolve([request.getStore(), region.getStore()]));
+        feed.subscribe('board', () => {
+          throw new Error('listener failed');
+        });
+        void region.run('eu', () => request.run('publisher', () => feed.publish('board')));
+      });
+
+      expect(await reported).toEqual([undefined, 'eu']);
+    });
+
     it('tells the listeners of a publish, and keeps telling them when one throws', async () => {
       const onError = jest.fn();
       const feed = open(createRootStorage({ supportsPubSub: () => false } as unknown as StorageAdapter), onError);
