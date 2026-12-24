@@ -77,6 +77,7 @@ jest.mock('@frontmcp/sdk', () => ({
         getTools: jest.fn(() => []),
       },
       runFlow: jest.fn(() => Promise.resolve(null)),
+      runFlowForOutput: async (_flow: string, input: unknown) => input,
     };
     authInfo = undefined;
     logger = undefined;

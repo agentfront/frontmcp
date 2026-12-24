@@ -361,7 +361,8 @@ describe('createRunReview', () => {
     metadata: { description: 'Closes an account', annotations: { destructiveHint: true } },
     getInputJsonSchema: () => ({ type: 'object', properties: { id: { type: 'string' } } }),
   };
-  const scope = { tools: { getTools: () => [closeTool] } } as unknown as RunReviewCaller['scope'];
+  const runFlowForOutput = async (_flow: string, input: unknown) => input;
+  const scope = { tools: { getTools: () => [closeTool] }, runFlowForOutput } as unknown as RunReviewCaller['scope'];
   const closeInput: PreReviewInput = {
     phase: 'call',
     toolName: 'users.close',
@@ -457,7 +458,7 @@ describe('createRunReview', () => {
     });
     const entries = [summaryOf('billing'), summaryOf('support')];
     const tools = { getTools: () => entries };
-    const caller = callerWith({ scope: { tools } as unknown as RunReviewCaller['scope'] });
+    const caller = callerWith({ scope: { tools, runFlowForOutput } as unknown as RunReviewCaller['scope'] });
 
     const review = await createRunReview(service, caller, 'h');
     await review.pre({ phase: 'script', code: 'return 1;', analysis: closeInput.analysis });

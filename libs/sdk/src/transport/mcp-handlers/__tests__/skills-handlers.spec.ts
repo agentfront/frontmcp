@@ -83,7 +83,8 @@ describe('Skills MCP Handlers', () => {
       plan: Reflect.getMetadata(FrontMcpFlowTokens.plan, flow),
     }) as FlowMetadata<FlowName>;
 
-  // Create mock scope: the handlers' own flows run for real on the scope that runs them, others (`skills:filter`) are mocked
+  // Create mock scope: the handlers' own flows run for real on the scope that runs them, others (`skills:filter`) are
+  // mocked, and every tool is on (`tools:filter`)
   const createMockScope = () => ({
     logger: mockLogger,
     skills: mockSkillRegistry,
@@ -94,6 +95,7 @@ describe('Skills MCP Handlers', () => {
       },
     },
     async runFlowForOutput(this: object, name: string, input: unknown) {
+      if (name === 'tools:filter') return input;
       const handlerFlow = handlerFlows[name];
       if (!handlerFlow) return mockRunFlowForOutput(name, input);
       const FlowClass = handlerFlow.flow as unknown as new (...args: unknown[]) => unknown;

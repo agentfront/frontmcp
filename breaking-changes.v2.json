@@ -2410,6 +2410,17 @@
     "migration": "A skill that a client activates with `skills/load` (`activateSession: true`) is active for as long as the session lasts. In 2.0 a server with a session store (`redis`, `sqlite`, `transport.persistence`) keeps the active skills in the record of the session, so that every instance holds the session's `tools/call` to them, also after a restart. In 1.x the instance that answered `skills/load` keeps them in its memory. A task that runs in a worker process (`tasks.runner: 'cli'`) runs under the skills that were active when it was created; what the session activates later applies to its next calls. When the server cannot tell which skills are active, it runs no tool. While the session store cannot be read or written, `tools/call` on a server with skills, and `skills/load` with `activateSession: true`, fail with `SKILL_SESSION_UNKNOWN` (503, retryable), and the session goes on once the store answers. That holds for a session opened in process too when the host names its id (`session: { id }`). A session whose record is gone, or does not tell its active skills, ends: the requests that follow get `404`, and the client initializes a new session, in which no skill is active. A server with skills ends a session that 1.x stored in that way, and a server without skills one that has an active skill. While instances of 1.x and 2.0 share a store, a session that both serve ends too, so update all of them. Each `tools/call` of a stored session reads the record when the server has skills, and the `tool_called` event of a skill session counts its `callNumber` from the last change of the skills. Unchanged: a session without a store, one over stdio, and one opened in process under an id the server makes, which keep their active skills in memory, and a request without an MCP session, which activates none (`session.activated` is `false`). To change: a client initializes again when it gets `404`, and then activates its skill again. A class that implements `SessionStore` of `@frontmcp/auth` also needs `update(sessionId, change, ttlMs)`, which replaces a stored session in one step."
   },
   {
+    "id": "BC2-319",
+    "title": "CodeCall and a loaded skill name the tools whose feature flag is on for the caller",
+    "package": "@frontmcp/sdk, @frontmcp/plugin-codecall, @frontmcp/plugin-feature-flags",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: reports.forecast has `featureFlag: 'planning'`, which is off\nreturn Object.keys(reports); // ['read', 'forecast']",
+    "new": "// 2.0\nreturn Object.keys(reports); // ['read']",
+    "migration": "A tool whose `featureFlag` is off for the caller is left out of `tools/list` and refused by `tools/call`. In 2.0 `codecall.search`, `codecall.describe`, a script's `getTool()` and its namespaces leave it out too, with `review` on a call of it is denied as of a tool that is not available, and `skills/load`, `GET /skills/{id}` and `/llm_full.txt` report it as missing, without its schema, and `skills/search` as not available. A namespace whose tools are all left out is gone, and a script that names it is refused as a whole (`Unknown identifier`). In 1.x they name it, and the call is refused. They ask a new flow, `tools:filter`, which tools are on for the caller: it leaves out the tools whose `enabled` is off, `FeatureFlagPlugin` those whose flag is off, and a plugin of your own can hook it. Each search, description and script evaluates the flags of the tools, in one batch. `skills/search` gives `available: false` for each tool that `skills/load` reports as missing, whatever the reason. Unchanged: the call itself, which answers `FEATURE_FLAG_DISABLED`, and the answers of `codecall.search` and `codecall.describe`, which are kept for a minute per caller. To change: a plugin that hides tools from `tools/list` with its own `tools:list-tools` hook hides them from CodeCall and loaded skills with a `Did('filterTools')` hook on `tools:filter`."
+  },
+  {
     "id": "BC2-321",
     "title": "In a browser, a channel handles the event of a request after that request",
     "package": "@frontmcp/sdk",
@@ -2441,5 +2452,16 @@
     "old": "// 1.x: a hash of the list\nconst { _meta } = await client.listTools();",
     "new": "// 2.0: keyed with MCP_SESSION_SECRET. Send back the hash the server gave\nconst { _meta } = await client.listTools();\nawait client.callTool({ name, arguments: {}, _meta: { 'frontmcp/surface': _meta['frontmcp/surface'] } });",
     "migration": "`_meta['frontmcp/surface']` of `tools/list`, `resources/list`, `resources/templates/list` and `prompts/list` is a hash of the list. A client sends it back with a call, so the server knows which list the call was made from. In 2.0 the server keys it, with a key derived from `MCP_SESSION_SECRET`, and a client reads it from the list it was given. Instances with the same `MCP_SESSION_SECRET` give one list the same hash. A server without that secret uses a key of its own process: a call that sends back the hash another process gave, for a tool that is gone, hidden or off, is answered `STALE_TOOL_LIST`, and one for a listed tool runs. Unchanged: the format (16 hexadecimal characters), and calls that send no hash. To change: nothing for a client that sends back the hash it was given; one that kept a hash from before the update lists the tools again when it is told to. A test that expects a certain hash reads it from the list, or calls `surfaceHash()` of `@frontmcp/sdk` in the server's process. Set `MCP_SESSION_SECRET` on every instance behind a load balancer."
+  },
+  {
+    "id": "BC2-324",
+    "title": "CodeCall names an anonymous caller the tools `publicAccess` lists",
+    "package": "@frontmcp/sdk, @frontmcp/plugin-codecall",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// auth: { mode: 'public', publicAccess: { tools: ['reports.read', 'codecall.execute'] } }\n// 1.x: a script of an anonymous caller\nreturn Object.keys(reports); // ['read', 'close']",
+    "new": "// 2.0\nreturn Object.keys(reports); // ['read']",
+    "migration": "`publicAccess.tools` lists the tools an anonymous caller may see in `tools/list` and call. In 2.0 `codecall.search`, `codecall.describe`, a script's `getTool()` and its namespaces go by it too: they leave out the other tools, and with `review` on a call of one is denied as of a tool that is not available. A namespace whose tools are all left out is gone, and a script that names it is refused as a whole (`Unknown identifier`). In 1.x they name every tool, and the call of one that is not listed is refused. The flow `tools:filter` applies it, behind the hooks of its `filterTools` stage (BC2-319). Unchanged: a signed-in caller, a server without `publicAccess.tools`, and the call itself, which answers `PUBLIC_ACCESS_DENIED`. To change: list the tools that the scripts of anonymous callers use in `publicAccess.tools`, as their calls need already."
   }
 ]

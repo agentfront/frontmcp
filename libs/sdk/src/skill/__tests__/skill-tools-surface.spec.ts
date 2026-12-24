@@ -3,7 +3,7 @@ import 'reflect-metadata';
 import { z } from '@frontmcp/lazy-zod';
 
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, LogLevel, Skill, SkillContext, Tool, ToolContext } from '../../common';
+import { App, LogLevel, Skill, SkillContext, Tool, ToolContext, type ToolEntry } from '../../common';
 import { runOnSurface } from '../../context/call-surface';
 import { connect } from '../../direct';
 import type { DirectClient } from '../../direct/client.types';
@@ -291,6 +291,14 @@ describe('skillToolsForCaller warning', () => {
 
 describe('a tool name two apps register', () => {
   const loaded = () => ({ skill: { name: 'reports' }, availableTools: ['report'], missingTools: [], isComplete: true });
+  /** A scope whose `tools:filter` flow leaves out what is switched off. */
+  const scopeWith = (tools: { getTools(): unknown[] }) =>
+    ({
+      tools,
+      runFlowForOutput: async (_flow: string, input: { tools: ToolEntry[] }) => ({
+        tools: input.tools.filter((tool) => tool.metadata.enabled !== false),
+      }),
+    }) as unknown as Parameters<typeof skillToolsEnabledFor>[0];
 
   it('is judged by its first tool, the one a call by that name reaches', async () => {
     const tools = {
@@ -301,7 +309,7 @@ describe('a tool name two apps register', () => {
     };
 
     expect(skillToolsForCaller(loaded(), tools, undefined, 'mcp').availableTools).toEqual(['report']);
-    expect((await skillToolsEnabledFor({ tools }, loaded(), undefined)).availableTools).toEqual(['report']);
+    expect((await skillToolsEnabledFor(scopeWith(tools), loaded())).availableTools).toEqual(['report']);
   });
 
   it('is missing when its first tool is not public', () => {
@@ -337,6 +345,6 @@ describe('a tool name two apps register', () => {
       ],
     };
 
-    expect((await skillToolsEnabledFor({ tools }, loaded(), undefined)).missingTools).toEqual(['report']);
+    expect((await skillToolsEnabledFor(scopeWith(tools), loaded())).missingTools).toEqual(['report']);
   });
 });

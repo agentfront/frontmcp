@@ -17,10 +17,6 @@ jest.mock('@frontmcp/sdk', () => ({
   ToolNotFoundError: jest.requireActual('@frontmcp/sdk').ToolNotFoundError,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
-  // Every tool is on: these specs set no `enabled`.
-  FrontMcpContextStorage: class MockFrontMcpContextStorage {},
-  isEntryEnabled: async () => true,
-  switchesOf: () => undefined,
   Tool:
     (_config: unknown) =>
     <T>(target: T) =>
@@ -37,6 +33,7 @@ jest.mock('@frontmcp/sdk', () => ({
       tools: {
         getTools: jest.fn(() => []),
       },
+      runFlowForOutput: async (_flow: string, input: unknown) => input,
     };
 
     constructor(_args?: unknown) {

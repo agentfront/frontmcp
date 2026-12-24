@@ -329,7 +329,7 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
     const { skill, availableTools, missingTools, isComplete, warning } = await skillToolsOfferedTo(
       this.scope,
       loadResult,
-      { surface: SKILLS_HTTP_SURFACE, authInfo: this.httpAuthInfo(), context: this.tryGetContext() },
+      { surface: SKILLS_HTTP_SURFACE, authInfo: this.httpAuthInfo() },
     );
 
     // Resolve the backing entry the same way every skill surface does (requested id, then loaded content id); a
