@@ -2,6 +2,7 @@
  * @file health-check.ts
  * @description Health check mechanism for proactive monitoring of remote MCP connections
  */
+import { startSharedWork } from '@frontmcp/utils';
 
 export type HealthStatus = 'healthy' | 'degraded' | 'unhealthy' | 'unknown';
 
@@ -85,10 +86,11 @@ export class HealthChecker {
   }
 
   /**
-   * Perform a single health check, or join the one that is running
+   * Perform a single health check, or join the one that is running. It runs outside the request whose call asks for it:
+   * every caller shares its result.
    */
   check(): Promise<HealthCheckResult> {
-    this.running ??= this.runCheck().finally(() => {
+    this.running ??= startSharedWork(() => this.runCheck()).finally(() => {
       this.running = undefined;
     });
     return this.running;

@@ -549,7 +549,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     if (this.metadata.access !== 'authorized' || !request) return;
     const verified = await scope.runFlow('session:verify', { request, sessionless: true });
     if (verified?.kind === 'authorized') {
-      context.recordAuthorization(authInfoFromAuthorization(verified.authorization));
+      context.admitCaller(authInfoFromAuthorization(verified.authorization));
       return;
     }
     this.logger.verbose(`run: refused '${this.name}': its caller is not authorized`);

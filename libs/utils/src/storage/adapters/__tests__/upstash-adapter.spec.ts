@@ -4,6 +4,7 @@
  * Comprehensive tests for UpstashStorageAdapter with mocked @upstash/redis.
  */
 
+import { createRequestStore } from '../../../async-context';
 import { StorageConfigError, StorageConnectionError } from '../../errors';
 import { UpstashStorageAdapter } from '../upstash';
 
@@ -631,6 +632,27 @@ describe('UpstashStorageAdapter', () => {
 
         await expect(adapter.subscribe('channel', jest.fn())).rejects.toThrow('is not supported');
 
+        await adapter.disconnect();
+      });
+
+      it('polls a channel for every handler of it outside the request of the first', async () => {
+        jest.useRealTimers(); // a faked timer does not keep the request it was set in
+        const request = createRequestStore<string>();
+        const region = createRequestStore<string>({ sharedPart: (name) => name });
+        const adapter = new UpstashStorageAdapter({
+          url: 'https://my-redis.upstash.io',
+          token: 'my-token',
+          enablePubSub: true,
+        });
+        await adapter.connect();
+        mockUpstashClient.rpop.mockResolvedValueOnce('hello');
+
+        const calledIn = await new Promise((resolve) => {
+          const handler = () => resolve([request.getStore(), region.getStore()]);
+          void region.run('eu', () => request.run('first', () => adapter.subscribe('channel', handler)));
+        });
+
+        expect(calledIn).toEqual([undefined, 'eu']);
         await adapter.disconnect();
       });
 

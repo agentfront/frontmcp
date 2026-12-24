@@ -1,4 +1,4 @@
-import { getRuntimeContext } from '@frontmcp/utils';
+import { getRuntimeContext, runOutsideRequest, startOutsideRequest, type RequestEntry } from '@frontmcp/utils';
 
 import {
   type EventContext,
@@ -31,6 +31,8 @@ export interface PollLeaseRequest {
   leaseMs: number;
   /** The event's context, whose `onSubscribe` and `onUnsubscribe` the lease calls. */
   context: EventContext;
+  /** Enters a request of the caller, for the `onUnsubscribe` of a lease this poll starts. @default outside every request */
+  inRequest?: RequestEntry;
 }
 
 export interface EventPollLeasesOptions {
@@ -101,26 +103,32 @@ export class EventPollLeases {
     return listed;
   }
 
-  /** Renew the lease of a poll, or start it: a new lease calls the event's `onSubscribe` first. */
+  /**
+   * Renew the lease of a poll, or start it: a new lease calls the event's `onSubscribe` first. A lease that lapsed ends
+   * as `'expired'` before that, also when no sweep has found it yet.
+   */
   async renew(request: PollLeaseRequest): Promise<void> {
     const { subscription, leaseMs } = request;
     const now = Date.now();
-    this.sweepIfDue(now);
-    const lease = this.leases.get(subscription.id);
-    if (lease) {
-      lease.expiresAt = now + leaseMs;
-      return;
-    }
     const pending = this.starting.get(subscription.id);
-    if (pending) return pending;
-    const start = this.subscribe(request, now).finally(() => this.starting.delete(subscription.id));
+    const lease = this.leases.get(subscription.id);
+    if (pending || (lease && lease.expiresAt > now)) {
+      if (lease) lease.expiresAt = now + leaseMs;
+      this.sweepIfDue(now);
+      return pending;
+    }
+    // Taken from the sweep, which no poll waits for
+    this.leases.delete(subscription.id);
+    this.sweepIfDue(now);
+    const start = this.subscribe(request, now, lease).finally(() => this.starting.delete(subscription.id));
     this.starting.set(subscription.id, start);
     return start;
   }
 
-  /** Call the event's `onSubscribe`, then keep the lease. */
-  private async subscribe(request: PollLeaseRequest, now: number): Promise<void> {
-    const { subscription, context, leaseMs } = request;
+  /** End the lease that lapsed, if any, and call the event's `onSubscribe`; then keep the new lease. */
+  private async subscribe(request: PollLeaseRequest, now: number, lapsed?: PollLease): Promise<void> {
+    const { subscription, context, leaseMs, inRequest } = request;
+    if (lapsed) await this.end(lapsed, 'expired');
     await context.onSubscribe?.(request.arguments, subscription);
     this.leases.set(subscription.id, {
       subscription,
@@ -129,7 +137,8 @@ export class EventPollLeases {
       quotaKey: request.quotaKey ?? request.principalKey,
       expiresAt: now + leaseMs,
       end: async (reason) => {
-        await context.onUnsubscribe?.(request.arguments, subscription, reason);
+        const tell = async () => context.onUnsubscribe?.(request.arguments, subscription, reason);
+        await (inRequest ? inRequest.run(tell) : runOutsideRequest(tell));
       },
     });
   }
@@ -165,9 +174,13 @@ export class EventPollLeases {
     this.sweepInBackground(now);
   }
 
-  /** Run a sweep nobody waits for; its failure is logged. */
+  /** Run a sweep nobody waits for, outside the request that found it due; its failure is logged. */
   private sweepInBackground(now: number): void {
-    this.sweep(now).catch((error: unknown) => this.logger.warn('The poll lease sweep failed', error));
+    // Before the sweep has its turn, so nothing starts another meanwhile
+    this.lastSweepAt = now;
+    startOutsideRequest(() => this.sweep(now)).catch((error: unknown) =>
+      this.logger.warn('The poll lease sweep failed', error),
+    );
   }
 
   /** Tell the event a lease ended; a failure there is logged, never thrown. */

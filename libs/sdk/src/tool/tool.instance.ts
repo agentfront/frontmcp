@@ -23,6 +23,7 @@ import {
   type ToolOutputType,
   type ToolRecord,
 } from '../common';
+import { runningToolOf } from '../context/running-tool';
 import { extendOutputSchemaForElicitation } from '../elicitation/helpers';
 import { InvalidRegistryKindError } from '../errors';
 import { InternalMcpError, InvalidHookFlowError } from '../errors/mcp.error';
@@ -180,11 +181,17 @@ export class ToolInstance<
       progressToken,
       signal: ctx.signal,
     };
+    const context = this.construct(toolCtorArgs);
+    context._toolInternal = runningToolOf(this);
+    return context;
+  }
+
+  private construct(args: ToolCtorArgs<In>): ToolContext<InSchema, OutSchema, In, Out> {
     switch (this.record.kind) {
       case ToolKind.CLASS_TOKEN:
-        return new this.record.provide(toolCtorArgs) as ToolContext<InSchema, OutSchema, In, Out>;
+        return new this.record.provide(args) as ToolContext<InSchema, OutSchema, In, Out>;
       case ToolKind.FUNCTION:
-        return new FunctionToolContext<InSchema, OutSchema, In, Out>(this.record, toolCtorArgs);
+        return new FunctionToolContext<InSchema, OutSchema, In, Out>(this.record, args);
       default:
         // TypeScript exhaustive check - catches deprecated REMOTE or unknown kinds
         throw new InvalidRegistryKindError('tool', (this.record as { kind: string }).kind);

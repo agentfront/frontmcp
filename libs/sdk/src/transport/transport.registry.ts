@@ -1,6 +1,6 @@
 // server/transport/transport.registry.ts
 import type { SessionStore, StoredSession } from '@frontmcp/auth';
-import { getMachineId, sha256Hex } from '@frontmcp/utils';
+import { getMachineId, runSharedWork, sha256Hex, startSharedWork } from '@frontmcp/utils';
 
 import { createSessionStore, type SessionStoreFactoryOptions } from '../auth/session/session-store.factory';
 import { isDeploymentSessionId } from '../auth/session/utils/session-id.utils';
@@ -1520,12 +1520,15 @@ export class TransportService {
     return stale.length;
   }
 
-  /** Release a session's transport and forget it, as a DELETE of the session does. */
+  /**
+   * Release a session's transport and forget it, as a DELETE of the session does, but outside the request that needs the
+   * place: it is not the session's own.
+   */
   private async releaseSession(key: TransportKey): Promise<void> {
     const transporter = this.lookupLocal(key);
     this.sessionLives.delete(this.sessionLifeKey(key));
     try {
-      await transporter?.destroy();
+      await startSharedWork(async () => transporter?.destroy());
     } catch (error) {
       this.scope.logger.warn('[TransportService] Failed to release a session', {
         sessionId: key.sessionId.slice(0, 20),
@@ -1615,7 +1618,8 @@ export class TransportService {
       this.sessionIdleTimeoutMs === undefined
         ? MAX_SESSION_SWEEP_PERIOD_MS
         : Math.min(MAX_SESSION_SWEEP_PERIOD_MS, Math.max(SESSION_SWEEP_INTERVAL_MS, this.sessionIdleTimeoutMs / 2));
-    this.sessionSweepTimer = setInterval(() => void this.releaseStaleSessions().catch(() => undefined), period);
+    const sweep = () => void this.releaseStaleSessions().catch(() => undefined);
+    this.sessionSweepTimer = runSharedWork(() => setInterval(sweep, period));
     this.sessionSweepTimer.unref?.();
   }
 

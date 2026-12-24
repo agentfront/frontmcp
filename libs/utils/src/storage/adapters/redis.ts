@@ -6,6 +6,7 @@
  * opened, for browser compatibility.
  */
 
+import { runSharedWork } from '../../async-context';
 import { StorageConfigError, StorageConnectionError } from '../errors';
 import {
   deleteRedisKeys,
@@ -449,9 +450,9 @@ export class RedisStorageAdapter extends BaseStorageAdapter {
     this.ensureConnected();
     const prefixedChannel = this.prefixKey(channel);
 
-    // Create subscriber connection if needed
+    // Create subscriber connection if needed: every subscription shares it, so it belongs to no request
     if (!this.subscriber) {
-      await this.createSubscriber();
+      await runSharedWork(() => this.createSubscriber());
     }
 
     const subscriber = this.getConnectedSubscriber();

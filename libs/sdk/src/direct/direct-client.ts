@@ -20,11 +20,19 @@ import {
   type ReadResourceResult,
   type ServerCapabilities,
 } from '@frontmcp/protocol';
-import { fileExists, pathResolve, randomUUID, type ProviderToolNames } from '@frontmcp/utils';
+import {
+  captureRequest,
+  fileExists,
+  getAsyncContextMode,
+  pathResolve,
+  randomUUID,
+  type ProviderToolNames,
+} from '@frontmcp/utils';
 
 import { loadProtocolClient } from '#protocol-client';
 
 import { listAllPages } from '../common/utils/list-all-pages.utils';
+import { FrontMcpContextStorage } from '../context';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
 import { PublicMcpError, ToolCallError } from '../errors';
 import { EventsClient } from '../event-client';
@@ -82,6 +90,8 @@ import { authInfoForToken } from './token-auth-info';
 /** Any JSON-RPC result: the skills client checks what it reads itself. */
 const anyResultSchema = z.record(z.string(), z.unknown());
 
+type NotificationHandler = (notification: { method: string; params?: unknown }) => void;
+
 /**
  * DirectClient implementation that wraps an MCP client.
  *
@@ -108,11 +118,11 @@ export class DirectClientImpl implements DirectClient {
   // Elicitation handlers
   private elicitationHandler?: ElicitationHandler;
 
-  // Resource update handlers
-  private resourceUpdateHandlers: Set<(uri: string) => void> = new Set();
+  // Resource update handlers, each with the function that runs it in the request it was registered in
+  private resourceUpdateHandlers = new Map<(uri: string) => void, (uri: string) => void>();
 
-  // Generic notification handlers
-  private notificationHandlers: Set<(notification: { method: string; params?: unknown }) => void> = new Set();
+  // Generic notification handlers, kept the same way
+  private notificationHandlers = new Map<NotificationHandler, NotificationHandler>();
 
   // Scope reference for build-time operations (collectSkillAssets)
   private scopeRef?: Scope;
@@ -214,7 +224,7 @@ export class DirectClientImpl implements DirectClient {
       client.closeServer = close;
       client.scopeRef = scope;
       client.releaseScope = releaseScope;
-      client.elicitationHandler = options?.onElicitation;
+      client.elicitationHandler = options?.onElicitation && inRequestOfGiver(options.onElicitation);
 
       // Set up internal handlers for notifications and requests
       // Note: MCP SDK uses typed notification/request handlers with zod schemas
@@ -329,7 +339,7 @@ export class DirectClientImpl implements DirectClient {
     const result = await this.mcpClient.callTool(
       { name: toolName, arguments: args ?? {} },
       undefined,
-      options?.onProgress && { onprogress: options.onProgress },
+      options?.onProgress && { onprogress: inRequestOfGiver(options.onProgress) },
     );
     // An LLM platform's format has no place for isError, so a failed call rejects with the raw result
     if (result.isError && this.platform !== 'raw') throw new ToolCallError(toolName, result as CallToolResult);
@@ -551,7 +561,7 @@ export class DirectClientImpl implements DirectClient {
   // ─────────────────────────────────────────────────────────────────────────────
 
   onElicitation(handler: ElicitationHandler): () => void {
-    this.elicitationHandler = handler;
+    this.elicitationHandler = inRequestOfGiver(handler);
     return () => {
       this.elicitationHandler = undefined;
     };
@@ -582,14 +592,14 @@ export class DirectClientImpl implements DirectClient {
   }
 
   onResourceUpdated(handler: (uri: string) => void): () => void {
-    this.resourceUpdateHandlers.add(handler);
+    this.resourceUpdateHandlers.set(handler, inRequestOfGiver(handler));
     return () => {
       this.resourceUpdateHandlers.delete(handler);
     };
   }
 
-  onNotification(handler: (notification: { method: string; params?: unknown }) => void): () => void {
-    this.notificationHandlers.add(handler);
+  onNotification(handler: NotificationHandler): () => void {
+    this.notificationHandlers.set(handler, inRequestOfGiver(handler));
     return () => {
       this.notificationHandlers.delete(handler);
     };
@@ -750,6 +760,18 @@ export class DirectClientImpl implements DirectClient {
 
     return { entries };
   }
+}
+
+/**
+ * A callback that code in a request (a tool, for example) gives to the client, bound to that request: it answers for
+ * that code, not for the request whose message calls it. Given outside a request, or in work that every request shares,
+ * it stays as it is, and so it does without native async context, where the request running now may be another one.
+ */
+function inRequestOfGiver<A extends unknown[], R>(callback: (...args: A) => R): (...args: A) => R {
+  const giver = new FrontMcpContextStorage().getStore();
+  if (getAsyncContextMode() !== 'native' || !giver || giver.bindingsOnly) return callback;
+  const request = captureRequest();
+  return (...args) => request.run(() => callback(...args));
 }
 
 /** The question an `elicitation/create` request asks, with the id and expiry the in-process server sends in `_meta`. */

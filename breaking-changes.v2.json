@@ -1563,6 +1563,17 @@
     "migration": "In 1.x `parseCookies()` and `getCookie()` decode the name of every cookie, let the last of two cookies with one name count, and trim any white space around a name and a value. In 2.0 a name is taken as the browser sends it, and decoded only when it is spelled as `buildSetCookie()` writes it (`encodeURIComponent()`), so `my%20cart` still reads as `my cart`, and `my%2dcart` no longer as `my-cart`. A name that can't be decoded is kept as it is sent; 1.x leaves such a cookie out. Of two cookies with one name the first counts, as browsers send the one with the longest matching `Path` first (RFC 6265). Only spaces and tabs are trimmed. The framework reads its own cookies by the same rules. Unchanged: values are decoded, a cookie whose value can't be decoded is left out, and every cookie `buildSetCookie()` writes is read under its name. To change: nothing for cookies that `buildSetCookie()` writes, or whose names have only letters, digits, `-`, `_` and `.`. Read another cookie under the name the browser sends, and where two cookies share a name on different paths, set the one you want on the longer path, or give them two names."
   },
   {
+    "id": "BC2-235",
+    "title": "The rules of a workflow that an event starts run in a request of the event's role",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: the request context of the rule is that of the tool that emitted order.paid\ncustom: () => new FrontMcpContextStorage().getStore()?.authInfo.user?.sub === 'billing',",
+    "new": "// 2.0: it is one of event:order.paid, so the emitter says in the payload who they are\nthis.scope.channelEventBus?.emit('order.paid', { orderId, paidBy: this.auth.user.sub });",
+    "migration": "In 1.x the `permissions` (a `custom` function too) and the `inputSchema` of a workflow with `trigger: 'event'` are checked in the request that emitted the event, so code of theirs that reads the request context (`FrontMcpContextStorage`) finds the caller who emitted. In 2.0 they are checked in a request of the role `event:<event>`, in the emitter's trace, whoever emitted the event. Unchanged: the role `event:<event>` that `roles` and the argument of `custom` name (`authInfo.extra.workflowTrigger`), and whom the run and its jobs run as. To change: put what the workflow needs of the emitter into the event's payload, which is the run's input. Verify: the workflow still starts for its event."
+  },
+  {
     "id": "BC2-236",
     "title": "An OpenAPI body is sent in the media type of its operation",
     "package": "@frontmcp/adapters, @frontmcp/plugin-skilled-openapi",

@@ -1,3 +1,5 @@
+import { type RequestEntry } from '@frontmcp/utils';
+
 import { formatSseEvent, SseRouteStream } from '../sse-route.stream';
 
 const HEARTBEAT = ': keep-alive\n\n';
@@ -13,9 +15,26 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
+/** A request that runs what it is given when the test gives it the turn, as a browser build without AsyncContext does. */
+function requestInTurns(): { inRequest: RequestEntry; giveTurn: () => void } {
+  const waiting: Array<() => void> = [];
+  return {
+    inRequest: {
+      run: (fn) => fn(),
+      start: (fn) =>
+        new Promise((resolve, reject) => waiting.push(() => void (async () => fn())().then(resolve, reject))),
+    },
+    giveTurn: () => waiting.shift()?.(),
+  };
+}
+
 function createStream(
   produce: () => Promise<unknown>,
-  options: { onError?: (error: unknown) => void; authorized?: () => boolean | Promise<boolean> } = {},
+  options: {
+    onError?: (error: unknown) => void;
+    authorized?: () => boolean | Promise<boolean>;
+    inRequest?: RequestEntry;
+  } = {},
 ) {
   let publish: () => void = () => undefined;
   const unsubscribe = jest.fn();
@@ -31,6 +50,7 @@ function createStream(
     onError: options.onError ?? jest.fn(),
     onClose,
     authorized: options.authorized,
+    inRequest: options.inRequest,
   });
   return { stream, publish: () => publish(), unsubscribe, onClose };
 }
@@ -220,6 +240,103 @@ describe('SseRouteStream', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(await stream.next()).toEqual({ value: undefined, done: true });
+  });
+
+  describe('with the request of its reader', () => {
+    it('makes one view for the publishes that arrive while it waits for its turn', async () => {
+      const { inRequest, giveTurn } = requestInTurns();
+      const produce = jest.fn(async () => 'view');
+      const { stream, publish } = createStream(produce, { inRequest });
+
+      for (let i = 0; i < 3; i++) publish();
+      await jest.advanceTimersByTimeAsync(50);
+      expect(produce).not.toHaveBeenCalled();
+      giveTurn();
+      expect(await read(stream)).toBe('data: view\n\n');
+      await jest.advanceTimersByTimeAsync(50);
+      giveTurn();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(produce).toHaveBeenCalledTimes(1);
+      stream.close();
+    });
+
+    it('reports a view that fails in that request', async () => {
+      let isInside = false;
+      const inRequest: RequestEntry = {
+        run: (fn) => fn(),
+        start: async (fn) => {
+          isInside = true;
+          try {
+            return await fn();
+          } finally {
+            isInside = false;
+          }
+        },
+      };
+      const reported: Array<[unknown, boolean]> = [];
+      const onError = (error: unknown) => reported.push([error, isInside]);
+      const failure = new Error('board unavailable');
+
+      const { stream } = createStream(() => Promise.reject(failure), { inRequest, onError });
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(reported).toEqual([[failure, true]]);
+      stream.close();
+    });
+
+    it('reports a request that does not start, and asks for the next view again', async () => {
+      const failure = new Error('no request');
+      const start = jest
+        .fn()
+        .mockRejectedValueOnce(failure)
+        .mockImplementation((fn) => fn());
+      const onError = jest.fn();
+      const { stream, publish } = createStream(async () => 'view', {
+        inRequest: { run: (fn) => fn(), start },
+        onError,
+      });
+      await jest.advanceTimersByTimeAsync(0);
+
+      publish();
+      await jest.advanceTimersByTimeAsync(50);
+
+      expect(onError.mock.calls).toEqual([[failure]]);
+      expect(await read(stream)).toBe('data: view\n\n');
+      stream.close();
+    });
+
+    it('makes no view, and asks nothing, once the reader left while it waited for its turn', async () => {
+      const { inRequest, giveTurn } = requestInTurns();
+      const produce = jest.fn(async () => 'view');
+      const authorized = jest.fn(() => true);
+      const { stream } = createStream(produce, { inRequest, authorized });
+
+      stream.close();
+      giveTurn();
+      await jest.advanceTimersByTimeAsync(50);
+
+      expect(produce).not.toHaveBeenCalled();
+      expect(authorized).not.toHaveBeenCalled();
+    });
+
+    it('asks whether the reader is still authorized in that request, for a view and for a heartbeat', async () => {
+      const { inRequest, giveTurn } = requestInTurns();
+      const authorized = jest.fn(() => true);
+      const { stream } = createStream(async () => 'view', { inRequest, authorized });
+
+      expect(authorized).not.toHaveBeenCalled();
+      giveTurn();
+      expect(await read(stream)).toBe('data: view\n\n');
+      expect(authorized).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(15_000);
+      expect(authorized).toHaveBeenCalledTimes(1);
+      giveTurn();
+      expect(await read(stream)).toBe(HEARTBEAT);
+      expect(authorized).toHaveBeenCalledTimes(2);
+      stream.close();
+    });
   });
 
   it('is its own async iterator', () => {
