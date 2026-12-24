@@ -1,5 +1,13 @@
+import { Type } from '@sinclair/typebox';
+import { toStandardJsonSchema } from '@valibot/to-json-schema';
+import * as v from 'valibot';
+
 import { z } from '@frontmcp/lazy-zod';
 
+import { createMockOwner, createMockProviderRegistry } from '../../__test-utils__/mocks';
+import { normalizeToolFromEsmExport } from '../../app/instances/esm-normalize.utils';
+import { resolveEntrySchema } from '../../schema/entry-schema';
+import { createEsmToolInstance } from '../factories/esm-instance-factories';
 import {
   buildEsmPromptRecord,
   buildEsmResourceRecord,
@@ -8,8 +16,6 @@ import {
   type EsmResourceDefinition,
   type EsmToolDefinition,
 } from '../factories/esm-record-builders';
-
-type EsmToolMetadata = ReturnType<typeof buildEsmToolRecord>['metadata'] & { rawInputSchema?: unknown };
 
 describe('esm-record-builders', () => {
   describe('buildEsmToolRecord()', () => {
@@ -27,7 +33,7 @@ describe('esm-record-builders', () => {
       expect(record.metadata.name).toBe('echo');
       expect(record.metadata.id).toBe('echo');
       expect(record.metadata.description).toBe('Echoes input');
-      expect((record.metadata as EsmToolMetadata).rawInputSchema).toEqual(baseTool.inputSchema);
+      expect(resolveEntrySchema(record.metadata.inputSchema).jsonSchema('input')).toEqual(baseTool.inputSchema);
       expect(record.provide).toBeDefined();
     });
 
@@ -55,22 +61,42 @@ describe('esm-record-builders', () => {
       expect(record.provide.name).toBe('EsmTool_echo');
     });
 
-    it('routes JSON Schema to rawInputSchema', () => {
-      const jsonSchema = {
-        type: 'object',
-        properties: { text: { type: 'string' } },
-      };
-      const tool: EsmToolDefinition = {
-        name: 'json-tool',
-        inputSchema: jsonSchema,
-        execute: jest.fn(),
-      };
-      const record = buildEsmToolRecord(tool);
-      expect((record.metadata as EsmToolMetadata).rawInputSchema).toEqual(jsonSchema);
-      expect(record.metadata.inputSchema).toEqual({});
+    it('keeps the other metadata the tool declares, with the esm annotations added to its own', () => {
+      const declared = {
+        title: 'Echo',
+        tags: ['text'],
+        aliases: ['say'],
+        annotations: { readOnlyHint: true },
+        availableWhen: { surface: ['mcp'] },
+        timeout: { executeMs: 500 },
+      } satisfies Partial<EsmToolDefinition>;
+      const { metadata } = buildEsmToolRecord({ ...baseTool, ...declared });
+
+      expect(metadata).toMatchObject(declared);
+      expect(metadata.annotations).toEqual({
+        readOnlyHint: true,
+        'frontmcp:esm': true,
+        'frontmcp:esmTool': 'echo',
+      });
+      expect(metadata).not.toHaveProperty('execute');
     });
 
-    it('routes Zod raw shape to inputSchema (not rawInputSchema)', () => {
+    it('refuses metadata @Tool refuses, naming the tool and the field', () => {
+      const tool = { ...baseTool, visibility: 'secret' } as unknown as EsmToolDefinition;
+      expect(() => buildEsmToolRecord(tool, 'pkg')).toThrow(/"pkg\.echo" of a package: visibility: /);
+    });
+
+    it('reads a schema that is no object as @Tool does: a named output kind is kept, any other is refused', () => {
+      const build = (schemas: object) => {
+        const tool = normalizeToolFromEsmExport({ ...baseTool, ...schemas });
+        return tool && buildEsmToolRecord(tool).metadata;
+      };
+      expect(build({ outputSchema: 'image' })?.outputSchema).toBe('image');
+      expect(() => build({ outputSchema: 'picture' })).toThrow(/"echo" of a package: outputSchema/);
+      expect(() => build({ inputSchema: 'message' })).toThrow(/"echo" of a package: inputSchema/);
+    });
+
+    it('takes a Zod raw shape as it is', () => {
       const zodShape = {
         message: z.string(),
         count: z.number().optional(),
@@ -81,8 +107,7 @@ describe('esm-record-builders', () => {
         execute: jest.fn(),
       };
       const record = buildEsmToolRecord(tool);
-      expect(record.metadata.inputSchema).toEqual(zodShape);
-      expect((record.metadata as EsmToolMetadata).rawInputSchema).toBeUndefined();
+      expect(record.metadata.inputSchema).toBe(zodShape);
     });
 
     it('handles undefined inputSchema', () => {
@@ -92,7 +117,90 @@ describe('esm-record-builders', () => {
       };
       const record = buildEsmToolRecord(tool);
       expect(record.metadata.inputSchema).toEqual({});
-      expect((record.metadata as EsmToolMetadata).rawInputSchema).toBeUndefined();
+    });
+  });
+
+  describe('the inputSchema of a tool', () => {
+    const parse = (inputSchema: unknown, args: unknown) =>
+      resolveEntrySchema(
+        buildEsmToolRecord({ name: 'order', inputSchema: inputSchema as Record<string, unknown>, execute: jest.fn() })
+          .metadata.inputSchema,
+      ).zod.safeParseAsync(args);
+
+    it("fills in a JSON Schema's defaults, a required property's too", async () => {
+      const schema = {
+        type: 'object',
+        properties: { item: { type: 'string' }, count: { type: 'integer', default: 1 } },
+        required: ['item', 'count'],
+      };
+      expect(await parse(schema, { item: 'tea' })).toEqual({ success: true, data: { item: 'tea', count: 1 } });
+    });
+
+    it.each([
+      ['not', { properties: { item: { type: 'string', not: { enum: ['none'] } } } }, { item: 'none' }],
+      [
+        'if and then',
+        { properties: { gift: {}, note: {} }, if: { required: ['gift'] }, then: { required: ['note'] } },
+        { gift: true },
+      ],
+      ['dependentRequired', { properties: { gift: {}, note: {} }, dependentRequired: { gift: ['note'] } }, { gift: 1 }],
+      [
+        'a nested object without a type',
+        { properties: { to: { properties: { city: { type: 'string' } } } } },
+        { to: { city: 4 } },
+      ],
+    ])('checks the arguments against a JSON Schema with %s', async (_keyword, schema, refused) => {
+      const inputSchema = { type: 'object', ...schema };
+      expect((await parse(inputSchema, {})).success).toBe(true);
+      expect((await parse(inputSchema, refused)).success).toBe(false);
+    });
+
+    it('takes what a JSON Schema with a oneOf of required lists accepts', async () => {
+      const schema = {
+        type: 'object',
+        properties: { id: { type: 'string' }, name: { type: 'string' } },
+        oneOf: [{ required: ['id'] }, { required: ['name'] }],
+      };
+      expect(await parse(schema, { id: 'a' })).toEqual({ success: true, data: { id: 'a' } });
+      expect((await parse(schema, { id: 'a', name: 'b' })).success).toBe(false);
+      expect((await parse(schema, {})).success).toBe(false);
+    });
+
+    it('reads a JSON Schema of draft-07', async () => {
+      const schema = {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'object',
+        properties: { count: { type: 'integer', exclusiveMinimum: 0 } },
+      };
+      expect(await parse(schema, { count: 2 })).toEqual({ success: true, data: { count: 2 } });
+      expect((await parse(schema, { count: '2' })).success).toBe(false);
+    });
+
+    it('takes a z.object(), a Standard Schema and a TypeBox schema', async () => {
+      for (const schema of [
+        z.object({ count: z.number().default(1) }),
+        toStandardJsonSchema(v.object({ count: v.optional(v.number(), 1) })),
+        Type.Object({ count: Type.Number({ default: 1 }) }),
+      ]) {
+        expect(await parse(schema, {})).toEqual({ success: true, data: { count: 1 } });
+        expect((await parse(schema, { count: 'one' })).success).toBe(false);
+      }
+    });
+
+    it('stops the load of a tool whose JSON Schema cannot be compiled, or describes no object', async () => {
+      const load = (inputSchema: Record<string, unknown>) =>
+        createEsmToolInstance(
+          { name: 'order', inputSchema, execute: jest.fn() },
+          createMockProviderRegistry(),
+          createMockOwner(),
+        ).ready;
+
+      await expect(
+        load({ type: 'object', properties: { item: { type: 'string', pattern: '(?i)^tea' } } }),
+      ).rejects.toThrow(/Tool "order": its inputSchema/);
+      await expect(load({ properties: { item: { type: 'string' } } })).rejects.toThrow(
+        'its inputSchema must describe an object',
+      );
     });
   });
 
@@ -128,6 +236,16 @@ describe('esm-record-builders', () => {
       };
       const record = buildEsmResourceRecord(resource);
       expect(record.metadata.description).toBe('ESM resource: bare');
+    });
+
+    it('keeps the other metadata the resource declares, and refuses what @Resource refuses', () => {
+      const declared = { title: 'Status', availableWhen: { surface: ['mcp' as const] } };
+      const { metadata } = buildEsmResourceRecord({ ...baseResource, ...declared });
+      expect(metadata).toMatchObject(declared);
+      expect(metadata).not.toHaveProperty('read');
+
+      const untitled = { ...baseResource, title: 4 } as unknown as EsmResourceDefinition;
+      expect(() => buildEsmResourceRecord(untitled)).toThrow(/"status" of a package: title: /);
     });
 
     it('provide is a class with the correct name', () => {
@@ -174,6 +292,17 @@ describe('esm-record-builders', () => {
       const prompt: EsmPromptDefinition = { name: 'no-args', execute: jest.fn() };
       const record = buildEsmPromptRecord(prompt);
       expect(record.metadata.arguments).toEqual([]);
+    });
+
+    it('keeps the other metadata the prompt declares, and refuses what @Prompt refuses', () => {
+      const declared = { title: 'Greeting', argsSchema: { name: z.string() } };
+      const { metadata } = buildEsmPromptRecord({ ...basePrompt, ...declared, arguments: undefined });
+      expect(metadata).toMatchObject(declared);
+      expect(metadata.arguments).toBeUndefined();
+      expect(metadata).not.toHaveProperty('execute');
+
+      const untitled = { ...basePrompt, title: 4 } as unknown as EsmPromptDefinition;
+      expect(() => buildEsmPromptRecord(untitled)).toThrow(/"greeter" of a package: title: /);
     });
 
     it('provide is a class with the correct name', () => {

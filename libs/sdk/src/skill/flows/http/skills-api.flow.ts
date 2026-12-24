@@ -354,9 +354,9 @@ export default class SkillsApiFlow extends FlowBase<typeof name> {
       return;
     }
 
-    // Authority-gated skills are evaluated against the caller the server's auth verified
-    // (`auth: 'inherit'`); the api-key / bearer / public gates surface no claims, so there they
-    // are refused. A refused skill gets the nonexistent-skill answer, like one the listing hides.
+    // The caller is the one the server's auth verified (`auth: 'inherit'`). A skill of an app their token was not
+    // granted, or whose authorities refuse them, gets the nonexistent-skill answer, like one the listing hides. The
+    // api-key / bearer / public gates surface no claims, so an authority-gated skill is refused there.
     const [admitted] = await filterSkillsByAuthorities(this.scope, [skillEntry], this.httpAuthInfo());
     if (!admitted) {
       respondNotFound();

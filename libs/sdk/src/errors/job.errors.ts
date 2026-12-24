@@ -164,6 +164,24 @@ export class JobAlreadyExistsError extends PublicMcpError {
   }
 }
 
+/**
+ * `register_job` or `register_workflow` by a caller who keeps as many registered as one caller may, or by an anonymous
+ * one when all of them together do (`isShared`); nothing was registered.
+ */
+export class JobRegistrationLimitError extends PublicMcpError {
+  constructor(kind: 'job' | 'workflow', limit: number, isShared = false) {
+    super(
+      `${isShared ? 'Anonymous callers together keep' : 'A caller keeps'} at most ${limit} ${kind}s registered at runtime`,
+      'JOB_REGISTRATION_LIMIT',
+      429,
+      undefined,
+      isShared
+        ? { say: `Sign in to register the ${kind}, or register it later: the oldest one makes room after an hour` }
+        : { say: `Remove a ${kind} you no longer need, then register this one`, tool: `remove_${kind}` },
+    );
+  }
+}
+
 /** The run already ended, so there is nothing to cancel. */
 export class JobRunFinishedError extends PublicMcpError {
   constructor(runId: string, state: string) {

@@ -1,14 +1,5 @@
 // tools/flows/call-tool.flow.ts
-import {
-  AuthorityDeniedError,
-  credentialUserOwner,
-  grantTimesOfToken,
-  resolveRequiredScopes,
-  signInClaimsOf,
-  signIncrementalAuthTicket,
-  subjectIdIssuerOf,
-  subjectIdOriginOf,
-} from '@frontmcp/auth';
+import { AuthorityDeniedError, resolveRequiredScopes } from '@frontmcp/auth';
 import { ExecutionTimeoutError, withTimeout, type SemaphoreTicket } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema, CallToolResultSchema, type AuthInfo } from '@frontmcp/protocol';
@@ -34,9 +25,9 @@ import {
 } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
-import { getAuthorizedAppIds, incrementalTicketAudience } from '../../auth/authorized-apps.utils';
+import { appIdOfEntry, progressiveAuthUrl } from '../../auth/app-grant';
+import { getAuthorizedAppIds } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
-import { principalOfAuthInfo } from '../../auth/credential-principal.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
 import { connectCodePromptOf } from '../../auth/vault/auth-providers.connect';
 import { redactHandedOutCredentials, redactHandedOutCredentialsInError } from '../../auth/vault/credential-exposure';
@@ -123,7 +114,7 @@ import { isTaskRunContext } from '../../task/helpers/task-run-context';
 import { taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
-import { appOwnerIdOf, hookOwnerIdOf, isServerEntryOwner } from '../../utils/lineage.utils';
+import { hookOwnerIdOf } from '../../utils/lineage.utils';
 import { idempotencyOwner, resolveIdempotencyKey } from '../idempotency/idempotency-key';
 import { type IdempotencyClaim } from '../idempotency/idempotency-ledger';
 import {
@@ -1000,8 +991,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       // false and the request is denied with a progressive-auth challenge.
     }
 
-    // A server-level tool (`@FrontMcp({ tools })`) belongs to no app to authorize
-    const appId = !tool || isServerEntryOwner(tool.owner) ? undefined : this.grantingAppIdOf(tool);
+    // The server's own tools (`@FrontMcp({ tools })`, the job tools) and an agent's private ones have no app to authorize
+    const appId = tool && appIdOfEntry(this.scope, tool, this.scope.tools.lineageOf(tool));
     if (!appId) {
       this.logger.verbose('checkToolAuthorization:skip (no app owner)');
       return;
@@ -1016,7 +1007,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!isAppAuthorized) {
       // Get incremental auth configuration from scope's auth options
       const apps = this.scope.apps.getApps();
-      const app = apps.find((a) => a.metadata.id === appId);
+      const app = apps.find((a) => a.id === appId);
       const authOptions = this.scope.auth?.options;
 
       // Determine skippedAppBehavior:
@@ -1046,7 +1037,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       }
 
       // Require explicit authorization - build auth URL
-      const authUrl = this.buildProgressiveAuthUrl(appId, tool?.fullName || '', authInfo, claimAuthorizedApps);
+      const authUrl = progressiveAuthUrl(this.scope, appId, tool?.fullName || '', authInfo);
 
       // The scopes the tool asks of its auth providers, so the client knows what the authorization grants.
       const requiredScopes = normalizeToolAuthProviders(tool?.metadata?.authProviders).flatMap(
@@ -1063,100 +1054,6 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
 
     this.logger.verbose('checkToolAuthorization:done');
-  }
-
-  /** The app whose grant a tool needs: a plugin's or adapter's tool needs its app's, and none outside every app. */
-  private grantingAppIdOf(tool: CallToolEntry): string | undefined {
-    const { owner } = tool;
-    if (owner?.kind !== 'plugin' && owner?.kind !== 'adapter') return owner?.id;
-    return appOwnerIdOf(this.scope.tools.lineageOf(tool as ToolEntry) ?? [], owner);
-  }
-
-  /**
-   * Build the URL for progressive/incremental authorization.
-   *
-   * This is the ONE point in the request lifecycle where the caller's identity
-   * is both known and verified, so it is where the incremental-authorization
-   * ticket is minted (GHSA-2c4g-9c8x-6m8g). The ticket is what later authorizes
-   * `/oauth/authorize` to skip the login step; `app`/`tool` are carried purely
-   * for display and are re-read from the signed payload server-side.
-   *
-   * When no verified subject or signing secret is available the URL is emitted
-   * WITHOUT a ticket — the user then completes an ordinary login, which is the
-   * correct fail-closed outcome rather than a credential-free shortcut.
-   */
-  private buildProgressiveAuthUrl(
-    appId: string,
-    toolId: string,
-    authInfo: Partial<AuthInfo> | undefined,
-    priorAppIds: Set<string> | undefined,
-  ): string {
-    const baseUrl = this.scope.fullPath || '';
-    const url = new URL(`${baseUrl}/oauth/authorize`, 'http://placeholder.invalid');
-    url.searchParams.set('app', appId);
-    url.searchParams.set('tool', toolId);
-
-    const ticket = this.mintIncrementalTicket(appId, toolId, authInfo, priorAppIds);
-    if (ticket) {
-      url.searchParams.set('ticket', ticket);
-    } else {
-      this.logger.verbose('buildProgressiveAuthUrl: no incremental ticket minted — link requires a full login');
-    }
-
-    // `baseUrl` may be absolute or path-only; preserve whichever it was.
-    return baseUrl.startsWith('http') ? url.toString() : `${url.pathname}${url.search}`;
-  }
-
-  /**
-   * Mint a single-use, short-lived incremental-authorization ticket for the
-   * verified caller. Returns undefined when the scope has no local signing
-   * secret or the request has no verified subject.
-   */
-  private mintIncrementalTicket(
-    appId: string,
-    toolId: string,
-    authInfo: Partial<AuthInfo> | undefined,
-    priorAppIds: Set<string> | undefined,
-  ): string | undefined {
-    // The verified user sits at `extra.user` on the web/worker transport and at
-    // the top level on the Node one. Read both, or the ticket is silently
-    // omitted on the worker and every incremental link falls back to a full
-    // login.
-    const extraUser = (authInfo?.extra as { user?: { sub?: string; email?: string; name?: string } } | undefined)?.user;
-    const user = extraUser?.sub ? extraUser : authInfo?.user;
-    if (!user?.sub) return undefined;
-    const sub = user.sub;
-
-    const auth = this.scope.auth as { signingSecret?: string; userStoreIssuer?: string } | undefined;
-    const secret = auth?.signingSecret;
-    if (!secret) return undefined;
-    // Only a server with a signing secret verified this token with its own key, so its `sub_id` is its own claim.
-    const subjectIssuer = subjectIdIssuerOf(user as Record<string, unknown>);
-    const subjectOrigin = subjectIdOriginOf(user as Record<string, unknown>);
-    // The browser that signed this user in redeems the ticket without a sign-in; only the token's client presents it
-    const owner = credentialUserOwner(principalOfAuthInfo(sub, authInfo, auth.userStoreIssuer));
-    const principal = (authInfo?.extra as { principal?: { clientId?: unknown } } | undefined)?.principal;
-    const clientId = typeof principal?.clientId === 'string' && principal.clientId ? principal.clientId : undefined;
-    const grantTimes = grantTimesOfToken(user as Record<string, unknown>);
-
-    return signIncrementalAuthTicket(
-      {
-        sub,
-        ...(subjectIssuer !== undefined && { subjectIssuer }),
-        ...(subjectOrigin !== undefined && { subjectOrigin }),
-        owner,
-        ...(clientId !== undefined && { clientId }),
-        appId,
-        toolId,
-        audience: incrementalTicketAudience(this.scope),
-        ...(priorAppIds && priorAppIds.size > 0 ? { priorAppIds: [...priorAppIds] } : {}),
-        ...(typeof user.email === 'string' ? { email: user.email } : {}),
-        ...(typeof user.name === 'string' ? { name: user.name } : {}),
-        claims: signInClaimsOf(user as Record<string, unknown>),
-        ...(grantTimes && { grantTimes }),
-      },
-      secret,
-    );
   }
 
   /**

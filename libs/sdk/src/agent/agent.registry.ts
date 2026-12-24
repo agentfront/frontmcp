@@ -383,11 +383,11 @@ export default class AgentRegistry extends RegistryAbstract<AgentInstance, Agent
   /**
    * Get agents visible to a specific agent.
    *
-   * @param agentId - The ID of the agent that wants to see others
+   * @param viewer - The agent that wants to see others, or its ID
    * @returns Array of agents visible to the specified agent
    */
-  getVisibleAgentsFor(agentId: string): AgentInstance[] {
-    const agent = this.findById(agentId);
+  getVisibleAgentsFor(viewer: Pick<AgentInstance, 'canSeeSwarm' | 'metadata'> | string): AgentInstance[] {
+    const agent = typeof viewer === 'string' ? this.findById(viewer) : viewer;
     if (!agent) return [];
 
     const canSeeSwarm = agent.canSeeSwarm();
@@ -399,7 +399,7 @@ export default class AgentRegistry extends RegistryAbstract<AgentInstance, Agent
 
     return allAgents.filter((a) => {
       // Don't include self
-      if (a.id === agentId) return false;
+      if (a === agent) return false;
 
       // Must be visible to swarm
       if (!a.isVisibleToSwarm()) return false;

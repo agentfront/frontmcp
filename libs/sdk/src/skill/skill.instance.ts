@@ -163,16 +163,23 @@ export class SkillInstance extends SkillEntry {
     }
   }
 
+  /** Whether the `@Skill` class loads its text itself, with the providers of the app it is registered in. */
+  loadsOwnContent(): boolean {
+    return this.overrides('build') || this.overrides('loadInstructions');
+  }
+
+  private overrides(method: 'loadInstructions' | 'build'): boolean {
+    if (this.record.kind !== SkillKind.CLASS_TOKEN) return false;
+    const prototype = this.record.provide.prototype as Partial<SkillContext>;
+    return typeof prototype[method] === 'function' && prototype[method] !== SkillContext.prototype[method];
+  }
+
   /**
    * The `@Skill` class instance when it overrides `method`. Its `super.loadInstructions()` and
    * `super.build()` run this instance's own loading.
    */
   private overridingContext(method: 'loadInstructions' | 'build'): SkillContext | undefined {
-    if (this.record.kind !== SkillKind.CLASS_TOKEN) return undefined;
-    const prototype = this.record.provide.prototype as Partial<SkillContext>;
-    if (typeof prototype[method] !== 'function' || prototype[method] === SkillContext.prototype[method]) {
-      return undefined;
-    }
+    if (this.record.kind !== SkillKind.CLASS_TOKEN || !this.overrides(method)) return undefined;
     this.skillContext ??= new this.record.provide({
       metadata: this.metadata,
       providers: this.providersRef,

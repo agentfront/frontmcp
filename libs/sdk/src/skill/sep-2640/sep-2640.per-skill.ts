@@ -37,7 +37,7 @@ import { ResourceKind } from '../../common/records/resource.record';
 import type ResourceRegistry from '../../resource/resource.registry';
 import type { SkillRegistryInterface } from '../skill.registry';
 import { SKILL_MD_MIME_TYPE, SKILL_MD_PRIORITY } from './sep-2640.constants';
-import { findAndLoadSkillByPath, renderServedSkillMd } from './sep-2640.resource-helpers';
+import { assertSkillReadable, findAndLoadSkillByPath, renderServedSkillMd } from './sep-2640.resource-helpers';
 import { buildSkillUri } from './sep-2640.uri';
 
 /**
@@ -99,12 +99,14 @@ export function buildPerSkillResourceRecord(
   // without re-registering the resource.
   const handler = async (_uri: string, _params: unknown, ctx: ResourceContext): Promise<ReadResourceResult> => {
     const { loadResult, instance } = await findAndLoadSkillByPath(scope, skillPath);
+    const authInfo = ctx.getAuthInfo();
+    await assertSkillReadable(scope, instance, authInfo as Record<string, unknown>, uri);
     return {
       contents: [
         {
           uri,
           mimeType: SKILL_MD_MIME_TYPE,
-          text: await renderServedSkillMd(scope, instance, loadResult.skill, ctx.getAuthInfo()),
+          text: await renderServedSkillMd(scope, instance, loadResult.skill, authInfo),
         },
       ],
     };

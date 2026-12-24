@@ -50,8 +50,8 @@ function makeFlow(opts: {
   return flow;
 }
 
-const NOTES_TOOL = { name: 'create-note', fullName: 'notes:create-note', owner: { id: 'notes' } };
-const TASKS_TOOL = { name: 'create-task', fullName: 'tasks:create-task', owner: { id: 'tasks' } };
+const NOTES_TOOL = { name: 'create-note', fullName: 'notes:create-note', owner: { id: 'notes', kind: 'app' } };
+const TASKS_TOOL = { name: 'create-task', fullName: 'tasks:create-task', owner: { id: 'tasks', kind: 'app' } };
 const SERVER_TOOL = { name: 'ping', fullName: 'server:ping', owner: serverEntryOwner };
 const APPS = [
   { id: 'notes', name: 'Notes' },
@@ -286,18 +286,16 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     await expect(flow.checkToolAuthorization()).rejects.toBeInstanceOf(AuthorizationRequiredError);
   });
 
-  it("still gates a tool owned by a split app's scope that is named like the server-level owner", async () => {
-    const flow = makeFlow({
-      tool: {
-        name: 'channel-reply',
-        fullName: 'channel-reply',
-        owner: { id: serverEntryOwner.id, kind: 'scope', ref: Symbol('split scope') },
-      },
-      apps: [...APPS, { id: serverEntryOwner.id, name: 'Server' }],
-      incrementalAuth: { enabled: true },
-      authInfo: { extra: { user: { sub: 'u1', authorized_apps: ['notes'] } } },
-    });
-    await expect(flow.checkToolAuthorization()).rejects.toBeInstanceOf(AuthorizationRequiredError);
+  it('allows a tool a scope serves for itself, which belongs to no app: the job tools, and any of a split app', async () => {
+    for (const id of ['_jobs', serverEntryOwner.id]) {
+      const flow = makeFlow({
+        tool: { name: 'list_jobs', fullName: `${id}.list_jobs`, owner: { id, kind: 'scope', ref: Symbol('scope') } },
+        apps: [...APPS, { id: serverEntryOwner.id, name: 'Server' }],
+        incrementalAuth: { enabled: true },
+        authInfo: { extra: { user: { sub: 'u1', authorized_apps: ['notes'] } } },
+      });
+      await expect(flow.checkToolAuthorization()).resolves.toBeUndefined();
+    }
   });
 
   it("gates a tool a plugin contributes to an app by that app's grant, not by the plugin's name", async () => {

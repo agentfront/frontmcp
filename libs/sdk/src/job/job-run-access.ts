@@ -1,6 +1,7 @@
 import { isAnonymousSubject, tenantOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
+import { appIdOfEntry, isAppGranted } from '../auth/app-grant';
 import { type ScopeEntry } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type WorkflowEntry } from '../common/entries/workflow.entry';
@@ -8,10 +9,11 @@ import { type JobPermission } from '../common/metadata/job.metadata';
 import { resolveIssuer } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
 import { isWorkloadOwnerLive, workloadEntryOf, workloadOwnerOf } from '../common/utils/workload-owner.utils';
-import { WorkloadEntryDisabledError } from '../errors';
+import { JobRegistrationLimitError, WorkloadEntryDisabledError } from '../errors';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import type { JobExecutionManager } from './execution/job-execution.manager';
 import { JobPermissionGuard } from './job-permission.guard';
+import type { JobRegistryInterface } from './job.registry';
 import { type JobRunRecord, type WorkflowRunRecord } from './store/job-state.interface';
 
 /** The session that identifies a caller: none for the stateless transport's shared id, which every caller has. */
@@ -72,13 +74,15 @@ export async function assertWorkloadCallerLive(
   if (!(await isWorkloadOwnerLive(auth, workloadOwnerOf(authInfo)))) throw new WorkloadEntryDisabledError();
 }
 
-/** The stored owner of a run, as its WAG checks read it: its subject and its entry. */
-export type RunOwnerRef = Pick<JobRunRecord, 'ownerSub' | 'ownerWorkload'>;
+/** The stored owner of a run: its subject, issuer and tenant, and its WAG entry. */
+export type RunOwnerRef = Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant' | 'ownerWorkload'>;
 
 /** The owner of a stored run, as data its attempts and steps are checked against; never a credential. */
 export function runOwnerRefOf(record: RunOwnerRef): RunOwnerRef {
   return {
     ...(record.ownerSub !== undefined && { ownerSub: record.ownerSub }),
+    ...(record.ownerIss !== undefined && { ownerIss: record.ownerIss }),
+    ...(record.ownerTenant !== undefined && { ownerTenant: record.ownerTenant }),
     ...(record.ownerWorkload && { ownerWorkload: record.ownerWorkload }),
   };
 }
@@ -118,8 +122,9 @@ function holdsRunToken(record: JobRunRecord, runToken: string | undefined): bool
  * Whether the caller may read (`'read'`) or cancel (`'delete'`) a run. The caller who started it may: a
  * match on the owning issuer, subject and tenant, or on the session for a run without one (anonymous and public
  * servers), or the run token it got at start (`runToken`). Anyone else may only when the job or workflow declares `permissions` for that action and the
- * caller passes them, so a job with no such rule keeps its runs private (GHSA-58v2-gpcc-jmqv). A run another
- * scope started is not reachable here, even when the scopes share a store.
+ * caller passes them, so a job with no such rule keeps its runs private (GHSA-58v2-gpcc-jmqv). Without the run token,
+ * the caller's token must be granted the app of the job, or of each job of the workflow. A run another scope started is
+ * not reachable here, even when the scopes share a store.
  */
 export async function mayAccessRun(
   scope: ScopeEntry,
@@ -129,30 +134,32 @@ export async function mayAccessRun(
   runToken?: string,
 ): Promise<boolean> {
   if (record.scopeId !== undefined && record.scopeId !== scope.id) return false;
+  if (holdsRunToken(record, runToken)) return true;
+  const entry = entryOfRun(scope, record);
+  if (entry && ungrantedJobOf(scope, entry, scope.jobs, authInfo) !== undefined) return false;
   const builder = scope.authoritiesContextBuilder;
   if (record.ownerSub) {
     if (isSameOwner(record, runOwnerOf(authInfo, builder))) return true;
   } else if (callerSessionOf(record.sessionId) && record.sessionId === authInfo['sessionId']) {
     return true;
   }
-  if (holdsRunToken(record, runToken)) return true;
-  const permissions = permissionsOfRun(scope, record);
+  const permissions: JobPermission[] | undefined = entry?.metadata.permissions;
   if (!permissions?.some((rule) => rule.action === action)) return false;
   return JobPermissionGuard.check(permissions, action, authInfo, builder);
 }
 
 /**
- * Who registered a runtime job or workflow: their subject, issuer and tenant, with the entry of a WAG principal, or their
- * session for an anonymous caller.
+ * Who registered a runtime job or workflow: their subject, issuer and tenant, with the entry of a WAG principal, and the
+ * session of an anonymous caller that has a lasting one (a 2026-07-28 request is a new anonymous caller each time).
  */
 export function registrantOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
   builder: AuthoritiesContextBuilder | undefined,
 ): RuntimeEntryOwner {
   const owner = runOwnerOf(authInfo, builder);
-  if (owner.ownerSub) return { ...owner, ...runWorkloadOf(authInfo) };
+  if (!isAnonymousSubject(owner.ownerSub)) return { ...owner, ...runWorkloadOf(authInfo) };
   const sessionId = callerSessionOf(authInfo?.['sessionId']);
-  return sessionId ? { ownerSessionId: sessionId } : {};
+  return { ...owner, ...(sessionId && !isAnonymousSubject(sessionId) && { ownerSessionId: sessionId }) };
 }
 
 /** The owner fields a job or workflow registered at runtime carries. */
@@ -170,6 +177,12 @@ export function registrantRefOf(entry: JobEntry | WorkflowEntry): RunOwnerRef | 
   return runOwnerRefOf(entry.record as RuntimeEntryOwner);
 }
 
+/** Whether the caller registered the entry: the same subject, issuer and tenant, or the session of one without a subject. */
+function isRegistrant(owner: RuntimeEntryOwner, caller: RunOwnerRef, sessionId: unknown): boolean {
+  if (owner.ownerSub) return isSameOwner(owner, caller);
+  return callerSessionOf(owner.ownerSessionId) !== undefined && owner.ownerSessionId === sessionId;
+}
+
 /** Whether the caller may update or remove a runtime entry: its registrant, or a caller its declared rules admit. */
 export async function mayChangeRuntimeEntry(
   scope: ScopeEntry,
@@ -178,17 +191,116 @@ export async function mayChangeRuntimeEntry(
   authInfo: Partial<Record<string, unknown>>,
 ): Promise<boolean> {
   const builder = scope.authoritiesContextBuilder;
-  const { owner } = entry;
-  if (owner.ownerSub) {
-    if (isSameOwner(owner, runOwnerOf(authInfo, builder))) return true;
-  } else if (callerSessionOf(owner.ownerSessionId) && owner.ownerSessionId === authInfo['sessionId']) {
-    return true;
-  }
+  if (isRegistrant(entry.owner, runOwnerOf(authInfo, builder), authInfo['sessionId'])) return true;
   if (!entry.permissions?.some((rule) => rule.action === action)) return false;
   return JobPermissionGuard.check(entry.permissions, action, authInfo, builder);
 }
 
-function permissionsOfRun(scope: ScopeEntry, record: JobRunRecord | WorkflowRunRecord): JobPermission[] | undefined {
-  if ('workflowName' in record) return scope.workflows?.findByName(record.workflowName)?.metadata.permissions;
-  return scope.jobs?.findByName(record.jobName)?.metadata.permissions;
+/** The caller a use of a job or workflow is checked for. */
+export interface EntryCaller {
+  authInfo?: Partial<Record<string, unknown>>;
+  /** The stored owner of a detached run, which runs without its caller's auth. */
+  runOwner?: RunOwnerRef;
+  authoritiesContextBuilder?: AuthoritiesContextBuilder;
+}
+
+/**
+ * Whether the caller may list or run a job or workflow. Their token is granted the entry's app, they pass the entry's
+ * rules for each action, and an entry registered at runtime is its registrant's own: anyone else also needs `execute`
+ * rules it declares.
+ */
+export async function mayUseEntry(
+  scope: ScopeEntry,
+  entry: JobEntry | WorkflowEntry,
+  actions: readonly ('list' | 'create' | 'execute')[],
+  caller: EntryCaller,
+): Promise<boolean> {
+  if (!isAppGranted(scope, appIdOfEntry(scope, entry), caller.authInfo)) return false;
+  const permissions: JobPermission[] | undefined = entry.metadata.permissions;
+  if (!permissions?.some((rule) => rule.action === 'execute') && !isOwnOrShared(entry, caller)) return false;
+  for (const action of actions) {
+    const { authInfo, authoritiesContextBuilder } = caller;
+    if (!(await JobPermissionGuard.check(permissions, action, authInfo, authoritiesContextBuilder))) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether an entry is the caller's own, or nobody's: one declared in code or registered by the host. One registered by
+ * an anonymous caller no later request can be told to come from is every anonymous caller's.
+ */
+function isOwnOrShared(entry: JobEntry | WorkflowEntry, caller: EntryCaller): boolean {
+  if (!entry.isDynamic()) return true;
+  const owner = entry.record as RegisteredRecord;
+  const callerOwner = caller.runOwner ?? runOwnerOf(caller.authInfo, caller.authoritiesContextBuilder);
+  if (isRegistrant(owner, callerOwner, caller.authInfo?.['sessionId'])) return true;
+  if (!isAnonymousSubject(owner.ownerSub) || owner.ownerSessionId) return false;
+  return !isOfAnonymousCaller(owner) || isAnonymousSubject(callerOwner.ownerSub);
+}
+
+/** The record of an entry registered at runtime; one that the host registers may leave out who did and when. */
+type RegisteredRecord = RuntimeEntryOwner & { registeredBy?: string; registeredAt?: number };
+
+/** Whether an anonymous caller registered the entry, and not the host, which names no owner. */
+function isOfAnonymousCaller(owner: RegisteredRecord): boolean {
+  if (owner.ownerSub === undefined) return owner.registeredBy === ANONYMOUS_REGISTRANT;
+  return isAnonymousSubject(owner.ownerSub);
+}
+
+/** The `registeredBy` of an entry whose registrant has no subject. */
+export const ANONYMOUS_REGISTRANT = 'anonymous';
+
+/** How many jobs, and how many workflows, one caller keeps registered at runtime; anonymous callers share one count. */
+export const MAX_RUNTIME_ENTRIES_PER_CALLER = 100;
+
+/** How long an entry of an anonymous caller is kept when anonymous callers have no place left for a new one. */
+export const ANONYMOUS_ENTRY_KEPT_MS = 60 * 60_000;
+
+/**
+ * Throw `JobRegistrationLimitError` when the registrant has {@link MAX_RUNTIME_ENTRIES_PER_CALLER} of the entries.
+ * Anonymous callers share that count, and few of them can come back to remove an entry: their oldest one makes room once
+ * it is {@link ANONYMOUS_ENTRY_KEPT_MS} old.
+ */
+export function makeRoomToRegister(
+  entries: readonly (JobEntry | WorkflowEntry)[],
+  registry: { removeDynamic(id: string): boolean },
+  registrant: RuntimeEntryOwner,
+  kind: 'job' | 'workflow',
+): void {
+  const isAnonymous = isAnonymousSubject(registrant.ownerSub);
+  const own = entries.filter((entry) => {
+    if (!entry.isDynamic()) return false;
+    const owner = entry.record as RegisteredRecord;
+    return isAnonymous ? isOfAnonymousCaller(owner) : isSameOwner(owner, registrant);
+  });
+  if (own.length < MAX_RUNTIME_ENTRIES_PER_CALLER) return;
+  const ageOf = (entry: JobEntry | WorkflowEntry) =>
+    Date.now() - ((entry.record as RegisteredRecord).registeredAt ?? Date.now());
+  const oldest = own.reduce((a, b) => (ageOf(b) > ageOf(a) ? b : a));
+  if (!isAnonymous || ageOf(oldest) < ANONYMOUS_ENTRY_KEPT_MS) {
+    throw new JobRegistrationLimitError(kind, MAX_RUNTIME_ENTRIES_PER_CALLER, isAnonymous);
+  }
+  registry.removeDynamic(oldest.name);
+}
+
+/** The job or workflow of a stored run, while it is registered. */
+function entryOfRun(scope: ScopeEntry, record: JobRunRecord | WorkflowRunRecord): JobEntry | WorkflowEntry | undefined {
+  return 'workflowName' in record
+    ? scope.workflows?.findByName(record.workflowName)
+    : scope.jobs?.findByName(record.jobName);
+}
+
+/** The first job a run of the entry runs, itself or a workflow's step, whose app the caller's token was not granted. */
+export function ungrantedJobOf(
+  scope: ScopeEntry,
+  entry: JobEntry | WorkflowEntry,
+  jobs: Pick<JobRegistryInterface, 'findByName'> | undefined,
+  authInfo: Partial<Record<string, unknown>> | undefined,
+): string | undefined {
+  const { metadata } = entry;
+  const jobNames = 'steps' in metadata ? metadata.steps.map((step) => step.jobName) : [entry.name];
+  return jobNames.find((jobName) => {
+    const job = jobs?.findByName(jobName);
+    return job !== undefined && !isAppGranted(scope, appIdOfEntry(scope, job), authInfo);
+  });
 }

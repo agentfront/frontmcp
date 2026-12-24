@@ -1988,7 +1988,7 @@ const args = await prompt.parseArguments({ city: 'Paris', days: '3' }); // { cit
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x a resource template's parameters are the strings `matchUri()` takes from the URI, passed to `execute()` as they are, and `ResourceContext`'s `Params` must be `Record<string, string>` (#1841). In 2.0 `@ResourceTemplate` also takes `paramsSchema`: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object whose keys are the template's variables. `resources/read` validates the parameters with it before the context is created, and `execute()` gets the value it gives, so `z.coerce.number()` gives a number; invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`. A schema whose JSON Schema is not an object, or names a property the URI template has no variable for, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`). `@ResourceTemplate` checks `execute()`'s `params` against the schema, `resourceTemplate({ paramsSchema })` types its handler, and `Params` may be any `Record<string, any>` (`ResourceContext<{ id: number }>`). `ResourceEntry` gains the abstract `parseParams(params)`, which returns a Promise of the parameters `execute()` gets. What stays the same: a template without `paramsSchema` gets the strings as in 1.x. To change: a class that extends `ResourceEntry` itself implements `parseParams()` (return the parameters to keep 1.x behaviour). 1.x gives no notice.
+In 1.x a resource template's parameters are the strings `matchUri()` takes from the URI, passed to `execute()` as they are, and `ResourceContext`'s `Params` must be `Record<string, string>` (#1841). In 2.0 `@ResourceTemplate` also takes `paramsSchema`: a Zod raw shape or schema, any Standard Schema (Valibot, ArkType, ...), a TypeBox schema or a plain JSON Schema object, describing an object whose keys are the template's variables. `resources/read` validates the parameters with it before the context is created, and `execute()` gets the value it gives, so `z.coerce.number()` gives a number; invalid parameters answer `-32602` with `data.code: INVALID_INPUT` and each issue's `path` and `message`. The template's `authorities` see that value as their input, and `resources/subscribe` refuses the parameters `resources/read` refuses. A schema whose JSON Schema is not an object, or names a property the URI template has no variable for, stops startup with `EntrySchemaError` (`ENTRY_SCHEMA_INVALID`). `@ResourceTemplate` checks `execute()`'s `params` against the schema, `resourceTemplate({ paramsSchema })` types its handler, and `Params` may be any `Record<string, any>` (`ResourceContext<{ id: number }>`). `ResourceEntry` gains the abstract `parseParams(params)`, which returns a Promise of the parameters `execute()` gets. What stays the same: a template without `paramsSchema` gets the strings as in 1.x. To change: a class that extends `ResourceEntry` itself implements `parseParams()` (return the parameters to keep 1.x behaviour). 1.x gives no notice.
 
 **Before:**
 
@@ -3862,6 +3862,150 @@ In 1.x a caller of the scope's own issuer is kept under the subject alone, also 
 // 2.0: under the issuer of each app's sign-in and 'user-1'
 approvalUserId('user-1', { principalIssuer: CRM_IDP }); // the user of crm
 approvalUserId('user-1', { principalIssuer: ERP_IDP }); // the user of erp
+```
+
+**Automatic fix:** no
+
+## BC2-250: An agent's tools get parsed arguments without the tool flow, and its invoke tool runs that agent
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the own tools of an agent with `execution.useToolFlow: false` get the arguments as the model writes them. In 2.0 they get what the tool's `inputSchema` gives, as through the `tools:call-tool` flow: defaults filled in, transforms applied, keys it does not declare left out; the tool's `authorities` see that same value as their input. The model reads arguments the schema refuses as `Invalid tool input`, with the fields, and can call again. In 1.x, when two apps each have an agent with the same id, `<app>.invoke_<id>` of either app runs the agent registered last. In 2.0 each runs the agent of its own app, with that agent's hooks and the peers it sees (`swarm`). For a hook or code that runs the `agents:call-agent` flow itself: its input takes the agent to run as `agent`, and `gatedBy: 'tools:call-tool'` leaves the checks to the tool flow for that agent only. Unchanged: agents without `execution.useToolFlow: false`, agent ids that are used once, and that hooks, limits and plugins do not run for a tool an agent runs directly. To change: declare in the `inputSchema` every argument the tool reads, and give an agent an `id` of its own when you want one name for one agent.
+
+**Before:**
+
+```typescript
+// 1.x: the tool gets { city: ' Lisbon ' }
+@Tool({ name: 'forecast', inputSchema: { city: z.string().trim(), days: z.number().default(3) } })
+class ForecastTool extends ToolContext {}
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**After:**
+
+```typescript
+// 2.0: the same tool gets { city: 'Lisbon', days: 3 }
+@Tool({ name: 'forecast', inputSchema: { city: z.string().trim(), days: z.number().default(3) } })
+class ForecastTool extends ToolContext {}
+@Agent({ name: 'weather', tools: [ForecastTool], execution: { useToolFlow: false }, llm })
+class WeatherAgent extends AgentContext {}
+```
+
+**Automatic fix:** no
+
+## BC2-251: Plain-object entries of a package keep every field they declare, and their inputSchema is checked in full
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a tool that a package exports as a plain object (`App.esm()`, `Tool.esm()`, a package specifier string) is served with its `name`, `description`, `inputSchema`, `outputSchema` and `execute`, a resource with its `name`, `description`, `uri`, `mimeType` and `read`, and a prompt with its `name`, `description`, `arguments` and `execute`; other fields are dropped. In 2.0 every field `@Tool`, `@Resource` or `@Prompt` takes is kept and applies as on a decorated class: `authorities`, `enabled`, `availableWhen`, `title`, `annotations`, `aliases`, `rateLimit`, a prompt's `argsSchema`, and the fields of plugins (`approval`, `featureFlag`, `cache`). The server's startup checks count them too, so an `approval` without the approval plugin, or `authorities` on a server without `authorities`, stops the server. A field with a value the decorator refuses stops the load, with an error that names the entry and the field. In 1.x the arguments are checked against the part of a JSON Schema `inputSchema` that Zod can read. In 2.0 the whole schema is checked, `not`, `if`/`then` and `dependentRequired` included, before `authorities` that read `input.*` decide; a `z.object()`, a Zod shape of the package's own copy of Zod, a Standard Schema and a TypeBox schema work too. A JSON Schema without `type: 'object'` at its root, or one that cannot be compiled (a `pattern` that is no JavaScript regular expression), stops the load. When auto-update loads such a version, the loaded one keeps serving. Unchanged: decorated classes, a JSON Schema's `default`s, which are filled in, and a tool without an `inputSchema`, which gets no arguments. To change: read what the package declares before you upgrade, add the plugins and `authorities` its entries name, and leave out an entry that no longer loads with the app's `filter` until the package fixes it; a server that takes the whole package with a specifier string (`tools: ['@acme/tools@^1.0.0']`) names the tools to load instead, `Tool.esm('@acme/tools@^1.0.0', 'order')`, which reads no other entry.
+
+**Before:**
+
+```typescript
+// 1.x: served without its title, and an item 'none' reaches execute()
+export const tools = [
+  {
+    name: 'order',
+    title: 'Order an item',
+    inputSchema: { type: 'object', properties: { item: { type: 'string', not: { enum: ['none'] } } } },
+    execute: async ({ item }) => `ordered ${item}`,
+  },
+];
+```
+
+**After:**
+
+```typescript
+// 2.0: listed with its title, and { item: 'none' } answers "Invalid tool input"
+export const tools = [
+  {
+    name: 'order',
+    title: 'Order an item',
+    inputSchema: { type: 'object', properties: { item: { type: 'string', not: { enum: ['none'] } } } },
+    execute: async ({ item }) => `ordered ${item}`,
+  },
+];
+```
+
+**Automatic fix:** no
+
+## BC2-252: Two skills with one id stop the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In 1.x a server starts with two skills that have one id (the `name`, when a skill sets no `id`), and `skills/load`, the search and the files of either path answer with one of them. In 2.0 an id names one skill of the whole server, its apps and packages included: the server does not start and names both skills with their paths and apps, `registerSkillContent()` refuses the second one with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded, so the loaded version keeps serving. Unchanged: two skills may share a `name` at different paths when their ids differ, one skill may be registered by several apps (one class or `skill()` result, one folder that each reads with `skillDir()`, one package that each loads), and registering an id again with `registerSkillContent()` replaces the earlier content. To change: give one of the two an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Its `skill://` URI stays the same. A skill of a package you do not write, two versions of one package included, is left out with the filter of one app: `App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } })`.
+
+**Before:**
+
+```typescript
+// 1.x: both are served, and skill://help/runbook/SKILL.md answers with the text of the first
+@Skill({ name: 'runbook', skillPath: ['ops', 'runbook'], description: 'Runbook of operations', instructions: '# Ops' })
+class OpsRunbookSkill extends SkillContext {}
+@Skill({ name: 'runbook', skillPath: ['help', 'runbook'], description: 'Runbook of the desk', instructions: '# Desk' })
+class HelpRunbookSkill extends SkillContext {}
+```
+
+**After:**
+
+```typescript
+// 2.0: an id for one of them
+@Skill({
+  id: 'ops-runbook',
+  name: 'runbook',
+  skillPath: ['ops', 'runbook'],
+  description: 'Runbook of operations',
+  instructions: '# Ops',
+})
+class OpsRunbookSkill extends SkillContext {}
+@Skill({ name: 'runbook', skillPath: ['help', 'runbook'], description: 'Runbook of the desk', instructions: '# Desk' })
+class HelpRunbookSkill extends SkillContext {}
+```
+
+**Automatic fix:** no
+
+## BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x every caller is listed what another caller registered with `register_job` or `register_workflow` (`jobs.allowDynamicRegistration`) and runs it. In 2.0 such an entry is its registrant's own, as `update_*` and `remove_*` have it since 1.14: `list_jobs` and `list_workflows` leave it out for anyone else, and `execute_job`, `execute_workflow` and a workflow step that names it answer `JOB_NOT_AUTHORIZED`, as for an entry that does not exist. The registrant is a subject with its issuer and tenant, or the session of an anonymous caller; an entry of an anonymous caller without a session is every anonymous caller's. Another caller lists and runs an entry whose definition declares `execute` rules it passes. A caller keeps at most 100 jobs and 100 workflows registered, all anonymous callers together, and gets `JOB_REGISTRATION_LIMIT` past that; the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Unchanged: entries declared in code or registered by the host without an owner, and who may read or cancel a run. To change: declare a job or workflow several callers share with `@Job` or `@Workflow`, or register it from the host's code with `execute` rules.
+
+**Before:**
+
+```typescript
+// 1.x: one caller registers the workflow, and every caller is listed it and runs it
+const steps = [{ id: 'report', jobName: 'report' }];
+await client.callTool({ name: 'register_workflow', arguments: { name: 'nightly', steps } });
+```
+
+**After:**
+
+```typescript
+// 2.0: a workflow for every caller is declared
+@Workflow({ name: 'nightly', steps: [{ id: 'report', jobName: 'report' }] })
+class NightlyWorkflow {}
+```
+
+**Automatic fix:** no
+
+## BC2-254: The apps a token names in `authorized_apps` cover every kind of entry, not only tools and routes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+With `auth.incrementalAuth` on, 1.x asks for an app's grant before a tool or a bearer `@HttpRoute` of the app runs. In 2.0 the same rule applies to the app's resources (`resources/read` and `resources/subscribe`), prompts, completions, jobs, skills and events, and to the resources and prompts its agents export. `resources/read`, `resources/subscribe`, `prompts/get` and `skills/load` answer `AUTHORIZATION_REQUIRED` with the `authUrl` a tool call gives, a completion has no values, `execute_job` and a workflow step answer `JOB_NOT_AUTHORIZED`, a run of a job, or of a workflow with a step of the app, is read or cancelled as an unknown one unless the call gives its `runToken`, `channel-reply` answers as for an unknown channel, a skill is left out of the skill lists and search and its `SKILL.md` answers as an unknown resource, and an event answers `Forbidden`. `resources/list` and `prompts/list` still list every entry, as `tools/list` does. `skippedAppBehavior: 'anonymous'` admits an app with `auth: { mode: 'public' }`, as for tools. The job tools (`list_jobs`, `execute_job` and the others) and the tools of an agent belong to no app and need no grant of their own. A resource, prompt or skill that several apps have needs the grant of any one of them; a job or event that several apps declare with one class runs with the providers of the app that declares it last, and needs that app's grant. Unchanged: the tools and agents of an app, a server without `incrementalAuth`, callers without a token, and entries `@FrontMcp` declares outside every app. To change: request every app a client uses on `/oauth/authorize?…&apps=` (leave `apps` out for all), or follow the `authUrl` of the answer.
+
+**Before:**
+
+```typescript
+// 1.x: the client asks for the apps whose tools it calls
+const authorize = `${issuer}/oauth/authorize?${query}&apps=notes`;
+```
+
+**After:**
+
+```typescript
+// 2.0: it asks for every app it uses: here the tools of `notes` and the prompts of `payroll`
+const authorize = `${issuer}/oauth/authorize?${query}&apps=notes,payroll`;
 ```
 
 **Automatic fix:** no

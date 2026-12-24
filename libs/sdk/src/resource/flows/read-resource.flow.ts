@@ -8,6 +8,8 @@ import { escapeControlCharacters, randomBytes } from '@frontmcp/utils';
 import { fitResourceAnswer } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
+import { appIdOfEntry, assertAppGranted, grantedRegistration } from '../../auth/app-grant';
+import { argumentsOf, settledParse, type SettledParse } from '../../builtin/authorities/authorities-input';
 import { AUTHORITIES_NOT_CONFIGURED } from '../../builtin/authorities/authorities-not-configured';
 import {
   buildPartitionContext,
@@ -94,6 +96,7 @@ const plan = {
     'checkEnabled',
     'checkAppLoaded',
     'checkPublicAccess',
+    'checkAppGrant',
     'checkEntryAuthorities',
     'createResourceContext',
   ],
@@ -152,6 +155,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   }
 
   logger = this.scopeLogger.child('ReadResourceFlow');
+
+  /** The template parameters `checkEntryAuthorities` decided on: as taken from the URI, and their parse. */
+  private authorizedParams?: { sent: string; parsed: SettledParse };
 
   /** The URI the read asks for. */
   get uri(): string {
@@ -265,7 +271,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       throw this.notFound(uri);
     }
 
-    this.settleResource(match.instance, match.params);
+    const { resources } = this.scope;
+    const resource = grantedRegistration(this.scope, resources, match.instance, this.state.authInfo);
+    this.settleResource(resource, match.params);
     this.logger.verbose('findResource:done');
   }
 
@@ -395,6 +403,15 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     });
   }
 
+  /** Refuse a caller whose token was not granted the resource's app, as a call of one of its tools is refused. */
+  @Stage('checkAppGrant')
+  async checkAppGrant() {
+    const { resource, authInfo } = this.state;
+    if (!resource) return;
+    const appId = appIdOfEntry(this.scope, resource, this.scope.resources.lineageOf(resource));
+    assertAppGranted(this.scope, appId, resource.name, authInfo);
+  }
+
   /**
    * Check entry-level authorities (RBAC/ABAC/ReBAC) declared in resource metadata.
    * Hookable: developers can use Will/Did/Around on 'checkEntryAuthorities'.
@@ -406,13 +423,24 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const resource = this.state.resource;
     if (!resource) return;
 
-    const metadata = resource.metadata as unknown as Record<string, unknown>;
-    const authorities = metadata['authorities'];
-    if (!authorities) {
+    if (!(resource.metadata as unknown as Record<string, unknown>)['authorities']) {
       this.logger.verbose('checkEntryAuthorities:skip (no authorities)');
       return;
     }
 
+    // Rules on `input.*` decide on the parameters execute() gets: createResourceContext hands it this same parse, and
+    // ones the template's paramsSchema refuses fail there
+    const params = this.state.params ?? {};
+    const parsed = await settledParse(() => resource.parseParams(params));
+    this.authorizedParams = { sent: JSON.stringify(params), parsed };
+    await this.enforceAuthorities(resource, argumentsOf({ arguments: params }, parsed));
+    this.logger.verbose('checkEntryAuthorities:done');
+  }
+
+  /** Evaluate the resource's `authorities` on `input` (a template's parameters), and refuse the read when they deny it. */
+  private async enforceAuthorities(resource: ResourceEntry, input: Record<string, unknown>): Promise<void> {
+    const authorities = (resource.metadata as unknown as Record<string, unknown>)['authorities'];
+    if (!authorities) return;
     const engine = this.scope.authoritiesEngine;
     const ctxBuilder = this.scope.authoritiesContextBuilder;
     // A skill the caller may not use reads as an unknown one (SEP-2640), so its existence doesn't leak
@@ -426,8 +454,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     }
 
     const authInfo = (this.state.authInfo ?? {}) as Record<string, unknown>;
-    // A template's URI parameters are the input its authorities see, so a rule can compare one with the caller
-    const evalCtx = ctxBuilder.build(authInfo, this.state.params ?? {});
+    const evalCtx = ctxBuilder.build(authInfo, input);
     const result = await engine.evaluate(authorities as import('@frontmcp/auth').AuthoritiesMetadata, evalCtx);
 
     if (!result.granted && this.isServedSkillUri(this.uri)) throw this.notFound(this.uri);
@@ -450,7 +477,24 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
         requiredScopes,
       });
     }
-    this.logger.verbose('checkEntryAuthorities:done');
+  }
+
+  /**
+   * The parameters `execute()` gets: the parse `checkEntryAuthorities` decided on. Ones a hook changed since are parsed
+   * and decided on again.
+   */
+  private async parsedParamsFor(
+    resource: ResourceEntry,
+    params: Record<string, string>,
+  ): ReturnType<ResourceEntry['parseParams']> {
+    const authorized = this.authorizedParams;
+    if (authorized?.sent === JSON.stringify(params)) {
+      if ('error' in authorized.parsed) throw authorized.parsed.error;
+      return authorized.parsed.value as Awaited<ReturnType<ResourceEntry['parseParams']>>;
+    }
+    const parsed = await resource.parseParams(params);
+    if (authorized) await this.enforceAuthorities(resource, parsed);
+    return parsed;
   }
 
   @Stage('createResourceContext')
@@ -474,7 +518,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
         `req-${Date.now()}-${Buffer.from(randomBytes(16)).toString('hex')}`;
       const resourceViews = await resource.providers.buildViews(sessionKey, new Map(this.deps), this.scope.providers);
       const contextProviders = new FlowContextProviders(resource.providers, resourceViews.context);
-      const parsedParams = await resource.parseParams(params);
+      const parsedParams = await this.parsedParamsFor(resource, params);
       this.state.set('parsedParams', parsedParams);
       const context = resource.create(input.uri, parsedParams, { ...ctx, contextProviders });
       // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.

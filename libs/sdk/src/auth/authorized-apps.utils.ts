@@ -100,21 +100,44 @@ export function isIncrementalAuthEnabled(authOptions: AuthOptions | undefined): 
   return authOptions.incrementalAuth !== undefined && authOptions.incrementalAuth.enabled !== false;
 }
 
-/** What a tool call of an app the token was not granted falls back to: `incrementalAuth.skippedAppBehavior`. */
+/** The apps `extra.authorization` names, for a host that builds the authorization itself; undefined without one. */
+function sessionAppIds(authInfo: AuthorizedAppsAuthInfoLike | undefined): string[] | undefined {
+  const extra = authInfo?.extra as
+    { authorization?: { authorizedAppIds?: unknown; authorizedApps?: object } } | undefined;
+  if (!extra?.authorization) return undefined;
+  const { authorizedAppIds, authorizedApps } = extra.authorization;
+  return [...(asAppIdList(authorizedAppIds) ?? []), ...Object.keys(authorizedApps ?? {})];
+}
+
+/**
+ * The apps whose entries a verified caller may use; undefined when nothing limits them. A token without the
+ * `authorized_apps` claim, on a scope that mints one, is granted no app.
+ */
+export function appGrantOf(
+  authOptions: AuthOptions | undefined,
+  authInfo: AuthorizedAppsAuthInfoLike | undefined,
+): Set<string> | undefined {
+  const claimed = getAuthorizedAppIds(authInfo);
+  const session = sessionAppIds(authInfo);
+  if (claimed || session) return new Set([...(claimed ?? []), ...(session ?? [])]);
+  return isIncrementalAuthEnabled(authOptions) && authInfo?.token ? new Set() : undefined;
+}
+
+/** What an entry of an app the token was not granted falls back to: `incrementalAuth.skippedAppBehavior`. */
 function skippedAppBehaviorOf(authOptions: AuthOptions | undefined): 'anonymous' | 'require-auth' {
   if (!authOptions || !isOrchestratedMode(authOptions) || !authOptions.incrementalAuth) return 'anonymous';
   const { enabled, skippedAppBehavior } = authOptions.incrementalAuth;
   return enabled === false ? 'require-auth' : (skippedAppBehavior ?? 'anonymous');
 }
 
-/** Whether a verified caller may reach an app's bearer `@HttpRoute`s, by the rule a tool call of the app follows. */
+/** Whether a verified caller may use an app's entries and bearer `@HttpRoute`s, by the rule a tool call of the app follows. */
 export function mayReachApp(
   authOptions: AuthOptions | undefined,
   authInfo: AuthorizedAppsAuthInfoLike,
   app: GrantApp,
 ): boolean {
-  const granted = getAuthorizedAppIds(authInfo);
-  if (granted ? granted.has(grantAppId(app)) : !(isIncrementalAuthEnabled(authOptions) && authInfo.token)) return true;
+  const granted = appGrantOf(authOptions, authInfo);
+  if (!granted || granted.has(grantAppId(app))) return true;
   const appAuth = app.metadata.auth as { mode?: unknown } | undefined;
   return skippedAppBehaviorOf(authOptions) === 'anonymous' && appAuth?.mode === 'public';
 }

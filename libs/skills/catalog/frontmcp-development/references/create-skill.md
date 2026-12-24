@@ -190,7 +190,7 @@ The `build()` method returns a `SkillContent` object:
 
 ```typescript
 interface SkillContent {
-  id: string; // unique identifier (derived from name if not provided)
+  id: string; // names one skill of the server; the name when `@Skill` sets no `id`
   name: string;
   description: string;
   instructions: string; // resolved instruction text
@@ -409,6 +409,8 @@ class StandardsApp {}
 })
 class MyServer {}
 ```
+
+A skill's `id` (its `name`, when it sets none) names one skill of the whole server. Two skills may share a `name` at different paths (`skillPath: ['ops', 'runbook']` and `['help', 'runbook']`) when one of them sets an `id` of its own, in `@Skill` or in the frontmatter of its `SKILL.md`. Two skills with one id stop the server since 2.0, `registerSkillContent()` refuses the second with `INVALID_PARAMS`, and an auto-updated package version that brings one is not loaded. The same skill registered by two apps is one skill: one class or `skill()` result, one folder that each reads with `skillDir()`, or one package that each loads. Leave out a package's skill whose id is taken with that app's `filter: { exclude: { skills: ['runbook'] } }`.
 
 ## Installing a Project's `@Skill` on a User's Machine
 
@@ -635,7 +637,7 @@ class DevServer {}
 
 ### Structure
 
-- [ ] Skill has a unique kebab-case `name`
+- [ ] Skill has a kebab-case `name`, and an `id` of its own when another skill has that name
 - [ ] `description` is a single sentence explaining what the skill teaches
 - [ ] `instructions` field is set (inline string, file reference, or URL reference)
 - [ ] No tool references appear in the instructions (instruction-only skill)

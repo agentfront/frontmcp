@@ -78,7 +78,14 @@ export class EsmPackageVersion {
       const recordsOf = <R extends { metadata: { name: string } }>(
         kind: 'tools' | 'resources' | 'prompts',
         recordOf: (raw: unknown, namespace?: string) => R | undefined,
-      ): R[] => esmManifestRecords(manifest[kind], (raw) => recordOf(raw, target.namespace)).filter(included(kind));
+      ): R[] => {
+        // A plain object left out is never read: its metadata may be what the filter leaves it out for
+        const exported = (manifest[kind] ?? []).filter((raw) => {
+          const name = typeof raw === 'object' && raw !== null ? (raw as { name?: unknown }).name : undefined;
+          return typeof name !== 'string' || isPrimitiveIncluded(name, kind, target.filter);
+        });
+        return esmManifestRecords(exported, (raw) => recordOf(raw, target.namespace)).filter(included(kind));
+      };
 
       const toolRecords = recordsOf('tools', esmToolRecord);
       const [tools, resources, prompts] = await Promise.all([
