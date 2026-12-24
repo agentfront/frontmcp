@@ -2,7 +2,7 @@ import { Tool, ToolContext } from '@frontmcp/sdk';
 
 import { executeRequestKeyOf } from '../runs/run-continuation';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
-import { claimPausedRun, readPausedRun, runNotFoundError } from './paused-runs';
+import { claimPausedRun, readPausedRun, runNotFoundError, unpausedRunOf } from './paused-runs';
 import {
   cancelToolDescription,
   runIdToolInputSchema,
@@ -30,7 +30,7 @@ export default class CancelTool extends ToolContext {
     const run = await readPausedRun(runs, runId, this);
     await claimPausedRun(runs, run, this, 0);
     const endedAt = new Date().toISOString();
-    await runs.keep(this, { ...run, status: 'cancelled', endedAt, pause: undefined });
+    await runs.keep(this, { ...unpausedRunOf(run), status: 'cancelled', endedAt });
     await runs
       .unlink(this, executeRequestKeyOf(run.pause), { runId, pauseId: run.pause.id })
       .catch((error: unknown) => {

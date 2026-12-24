@@ -313,9 +313,11 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   `allow` is the answer, and the run stays paused.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
-  holds the script, the results and clock and random values of the calls before the paused one, and the approvals a
-  person gave that no call it keeps used, encrypted with the record, to run it again; the script's SHA-256 must be the
-  record's `scriptHash`. No other record keeps them.
+  holds the script, the results and clock and random values of the calls before the paused one, the arguments of those
+  to tools with `authorities`, and the approvals a person gave that no call it keeps used, encrypted with the record, to
+  run it again; the script's SHA-256 must be the record's `scriptHash`. No other run record keeps them, that of a
+  cancelled run neither. The answer kept for a repeated request has arguments too: see
+  [Several calls in one request](#several-calls-in-one-request).
 - **Its call-phase hooks.** A replayed call is not reviewed again and does not go through the budgets again: a call
   that reached its tool is allowed, and a refusal the script caught (`needs_changes`, `denied`) is given again. A
   `needs_approval` is never answered from a record. The paused call is asked live, with its corrected arguments. Before
@@ -689,8 +691,9 @@ request, whether they are made at once or in turn, also when another tool calls 
   not run again: it answers what it answered then, unless the caller may no longer call one of the tools the script (or
   `codecall.invoke`) called. Those are the ones judged again, not the tools that such a tool called through CodeCall in
   its turn. The answer is kept in `review.storage` (or
-  `budgets.storage`), encrypted for the caller under `MCP_CODECALL_SECRET` (or `MCP_SESSION_SECRET` /
-  `MCP_SERVER_SECRET`), which instances that share the store need to share too, and for as long as the approval counts.
+  `budgets.storage`), with the arguments of those calls to tools with `authorities`, which are judged with them, and
+  encrypted for the caller under `MCP_CODECALL_SECRET` (or `MCP_SESSION_SECRET` / `MCP_SERVER_SECRET`), which instances
+  that share the store need to share too, and for as long as the approval counts.
   The server warns when it starts if none of these is set and the store is not in memory.
 - At most `runs.maxRecordsPerOwner` requests of one owner wait for a person's answer or keep one of a call within 24
   hours, counted with the 24 hours before: windows are fixed, so a request counts for up to 48 hours. A request takes

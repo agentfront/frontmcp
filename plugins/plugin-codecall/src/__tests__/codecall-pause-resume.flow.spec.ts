@@ -462,6 +462,17 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     expect(await call(client, 'codecall.resume', { runId: cancelled.runId })).toMatchObject({
       error: { message: expect.stringContaining('was cancelled: it is not resumed') },
     });
+    const { record } = await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId: cancelled.runId });
+    expect(record).toMatchObject({ status: 'cancelled', startedAt: expect.any(String), endedAt: expect.any(String) });
+    expect(record.journal.map(({ tool, outcome }) => [tool, outcome])).toEqual([
+      ['orders.get', 'success'],
+      ['orders.note', 'success'],
+    ]);
+    for (const kept of [record, ...record.journal]) {
+      for (const replayed of ['pause', 'clock', 'random', 'outputs', 'result', 'arguments']) {
+        expect(kept).not.toHaveProperty(replayed);
+      }
+    }
 
     const now = Date.now();
     jest.spyOn(Date, 'now').mockReturnValue(now + 61_000);
