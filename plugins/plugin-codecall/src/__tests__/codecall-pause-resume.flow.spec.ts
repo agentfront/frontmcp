@@ -145,6 +145,20 @@ class ReadRunTool extends ToolContext {
   }
 }
 
+/** A tool with a rule over the arguments of a call: the regions the caller works on. */
+@Tool({
+  name: 'orders.move',
+  description: 'Moves an order to a region',
+  inputSchema: { id: z.string(), region: z.string() },
+  authorities: { attributes: { conditions: [{ path: 'input.region', op: 'in', value: ['eu', 'uk'] }] } },
+})
+class MoveOrderTool extends ToolContext {
+  async execute(args: { id: string; region: string }) {
+    calls.push({ tool: 'orders.move', args });
+    return { moved: args.region };
+  }
+}
+
 function serverConfig(options: CodeCallPluginOptionsInput, elicitation = false) {
   @App({
     id: 'shop',
@@ -159,6 +173,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, elicitation = false) 
       LookupOrderTool,
       PeekOrderTool,
       VoidOrderTool,
+      MoveOrderTool,
     ],
     plugins: [CodeCallPlugin.init({ mode: 'codecall_only', ...options })],
   })
@@ -168,6 +183,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, elicitation = false) 
     info: { name: 'codecall-pause-resume', version: '1.0.0' },
     apps: [ShopApp],
     logging: { level: LogLevel.Off },
+    authorities: {},
     ...(elicitation && { elicitation: { enabled: true } }),
   };
 }
@@ -314,6 +330,25 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
     expect(called('orders.refund')).toBe(1);
   });
 
+  it('resumes a run whose recorded and corrected calls went to a tool with a rule over their arguments', async () => {
+    const client = await open(serverConfig(options()), `rule-${runtime}`);
+    const script =
+      "const moved = await callTool('orders.move', { id: 'o1', region: 'eu' });\n" +
+      "const again = await callTool('orders.move', { id: 7, region: 'uk' });\n" +
+      "const refund = await callTool('orders.refund', { id: 'o1', cents: -1 });\n" +
+      'return [moved, again, refund];';
+
+    const first = await call(client, 'codecall:execute', { script });
+    expect(first).toMatchObject({ paused: { call: { position: 2, tool: 'orders.move' } } });
+    const { runId } = first;
+    const second = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', region: 'uk' } });
+    expect(second).toMatchObject({ paused: { call: { position: 3, tool: 'orders.refund' } } });
+    const done = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 5 } });
+
+    expect(done).toMatchObject({ status: 'ok', result: [{ moved: 'eu' }, { moved: 'uk' }, { refunded: 5 }] });
+    expect([called('orders.move'), called('orders.refund')]).toEqual([2, 1]);
+  });
+
   it('pauses again when the resumed call is refused again, keeping the first start and the corrected arguments', async () => {
     const client = await open(serverConfig(options()), `again-${runtime}`);
     const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
@@ -391,6 +426,12 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('pausing and resumi
       error: { message: expect.stringContaining('was not found') },
     });
     expect(await call(client, 'codecall:cancel', { runId: cancelled.runId })).toMatchObject({ status: 'cancelled' });
+    const { record } = await call<{ record: CodeCallRunRecord }>(client, 'runs.read', { runId: cancelled.runId });
+    expect(record.journal.map((entry) => [entry.tool, entry.outcome, entry.result])).toEqual([
+      ['orders.get', 'success', undefined],
+      ['orders.note', 'success', undefined],
+    ]);
+    expect(record).not.toHaveProperty('clock');
     expect(await call(client, 'codecall:resume', { runId: cancelled.runId })).toMatchObject({
       error: { message: expect.stringContaining('is not paused: it is cancelled') },
     });

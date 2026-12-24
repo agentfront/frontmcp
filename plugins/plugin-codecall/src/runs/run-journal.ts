@@ -51,10 +51,14 @@ export function journalToolNameOf(tool: string): string {
   return String(tool).slice(0, MAX_TOOL_NAME_CHARS);
 }
 
-/** Journal entries without what replaying them needs (results, errors, refusals): what a run that did not pause keeps. */
+/**
+ * Journal entries without what replaying them needs (results, arguments, errors, refusals): what a run that did not
+ * pause keeps.
+ */
 export function journalMetadataOf(entries: readonly CodeCallJournalEntry[]): CodeCallJournalEntry[] {
   return entries.map(
-    ({ result: _result, error: _error, decision: _decision, arrivedAtMs: _at, ...metadata }) => metadata,
+    ({ result: _result, arguments: _args, error: _error, decision: _decision, arrivedAtMs: _at, ...metadata }) =>
+      metadata,
   );
 }
 
@@ -96,9 +100,11 @@ export interface RunJournalObserver {
 export interface RunJournalOptions {
   /** Keep each call's result, or the error the script got, in its entry, for replaying the run (`runs.resume`). */
   keepResults?: boolean;
+  /** Whether a call of `tool` keeps its arguments with its result: a tool whose `authorities` may read them. */
+  keepsArgumentsOf?: (tool: string) => boolean;
   /** The replay of the run: what it answers from the run it replays, and the clock and random values it records. */
   replay?: RunReplay;
-  /** The most bytes of results and errors `keepResults` keeps; past it they are dropped, and the run cannot pause. */
+  /** The most bytes of results, arguments and errors `keepResults` keeps; past it they are dropped, and the run cannot pause. */
   maxResultBytes?: number;
   /** Keep each call's arguments and result beside its entry, never in it (`trace.values`). */
   keepValues?: boolean;
@@ -147,6 +153,7 @@ export class RunJournal {
     });
     this.unsettledStartTimes.set(entry, Date.now());
     if (this.options.keepValues && !keptValueCall.kind) this.values.set(entry, { arguments: args });
+    const keptArguments = keptValueCall.kind ? undefined : this.argumentsToKeep(tool, args, callIndex);
     this.options.observer?.callStarted(entry);
     this.notify();
     return {
@@ -155,7 +162,10 @@ export class RunJournal {
         const snapshot = toPlainJson(result);
         entry.outcome = 'success';
         entry.resultBytes = jsonBytes(snapshot);
-        if (this.keepsResult(entry.resultBytes)) entry.result = snapshot;
+        if (this.keepsResult(entry.resultBytes + (keptArguments ? jsonBytes(keptArguments) : 0))) {
+          entry.result = snapshot;
+          if (keptArguments) entry.arguments = keptArguments;
+        }
         const values = this.values.get(entry);
         if (values) values.result = snapshot;
         this.ended(entry);
@@ -254,6 +264,19 @@ export class RunJournal {
     return this.entries;
   }
 
+  /**
+   * The arguments the call runs with, where its entry keeps them: the corrected ones for the call a resume runs live, and
+   * those of the record for a call it answers from there.
+   */
+  private argumentsToKeep(tool: string, args: unknown, callIndex?: number): Record<string, unknown> | undefined {
+    const { keepResults, keepsArgumentsOf, replay } = this.options;
+    if (!keepResults) return undefined;
+    if (callIndex !== undefined && replay?.replays(callIndex)) return replay.recordedArgumentsOf(callIndex);
+    if (!keepsArgumentsOf?.(tool)) return undefined;
+    const ranWith = callIndex === undefined ? args : (replay?.argumentsFor(callIndex, args) ?? args);
+    return toPlainJson<Record<string, unknown>>(ranWith) ?? {};
+  }
+
   /** Whether a result, error or decision of `bytes` is kept: while `keepResults` is on and the kept ones fit. */
   private keepsResult(bytes: number): boolean {
     if (!this.options.keepResults || this.resultsDropped) return false;
@@ -263,6 +286,7 @@ export class RunJournal {
     this.resultsDropped = true;
     for (const entry of this.entries) {
       delete entry.result;
+      delete entry.arguments;
       delete entry.error;
       delete entry.decision;
     }

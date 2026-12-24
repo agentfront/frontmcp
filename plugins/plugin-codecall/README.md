@@ -246,8 +246,9 @@ runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
   have had an effect never pauses and is never retried.
   So a run pauses only when every one of its calls settled (a call still running, `unfinished`, may have had an
   effect that nothing recorded), the calls before the paused one are answered again as the script got them, and its
-  record fits whole in `runs.maxRecordBytes`; a run whose calls' results pass it stops keeping them as it runs. A run
-  that cannot pause answers as it did before.
+  record fits whole in `runs.maxRecordBytes`. The results of its calls count toward it, and so do the arguments kept
+  for tools with `authorities`; a run that passes it stops keeping both as it runs. Raise `runs.maxRecordBytes` for
+  scripts with large ones. A run that cannot pause answers as it did before.
 - **Clear of Enclave's detectors.** Enclave's rate limit (100 operations a second) and its sequence detectors (calls
   to one tool, a read then a send, within 5 to 30 seconds) read the real clock, and a replay answers its recorded calls
   at once. A paused record keeps when each call reached the host, and Enclave 2.21.1 and later judge the replayed calls
@@ -266,14 +267,15 @@ runs it, `cancelled`, or how it ended), and `codecall:cancel` ends a paused run.
   leaves the run `resuming`: it is not run again. A storage without conditional writes (Cloudflare KV) cannot claim,
   and its resumes fail.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told
-  it is not found. A resume checks again that the caller may call each tool whose result it replays, and every live
-  call goes through the policy, the review and the call flow as usual. Corrected `arguments` go to the server's
-  reviewers first (`reviewer`, `provider`), as the one-call script `codecall:invoke` would send them; anything but
-  `allow` is the answer, and the run stays paused.
+  it is not found. A resume checks again that the caller may call each tool whose result it replays, with the
+  arguments that call had, and every live call goes through the policy, the review and the call flow as usual.
+  Corrected `arguments` go to the server's reviewers first (`reviewer`, `provider`), as the one-call script
+  `codecall:invoke` would send them; anything but `allow` is the answer, and the run stays paused.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
-  holds the script, and the results and clock and random values of the calls before the paused one, encrypted with the
-  record, to run it again; the script's SHA-256 must be the record's `scriptHash`. No other record keeps them.
+  holds the script, the results and clock and random values of the calls before the paused one, and the arguments of
+  the ones to tools that have `authorities`, encrypted with the record, to run it again; the script's SHA-256 must be
+  the record's `scriptHash`. No other record keeps them.
 - **Its call-phase hooks.** A replayed call is not reviewed again and does not go through the budgets again: a call
   that reached its tool is allowed, and a refusal the script caught (`needs_changes`, `denied`) is given again. A
   `needs_approval` is never answered from a record. The paused call is asked live, with its corrected arguments.

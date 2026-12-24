@@ -11,7 +11,11 @@ import CodeCallReviewService from '../review/review.service';
 import type { CodeCallPausedRunRecord } from '../runs/run-record.store';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
-import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
+import {
+  isCallAllowed,
+  toolsSwitchedOffNow,
+  toolsWithheldByAuthorities,
+} from '../security/codecall-discovery-authorities';
 import EnclaveService from '../services/enclave.service';
 import type { CodeCallExecuteResult } from './execute.schema';
 import { CodeCallScriptTool } from './execute.tool';
@@ -97,17 +101,26 @@ export default class ResumeTool extends CodeCallScriptTool {
     return reviewInvocation(review, code, reviewContextOf(this, surface));
   }
 
-  /** A tool whose recorded result the run would replay that the caller may no longer call, as a live call would find. */
+  /**
+   * A tool whose recorded result the run would replay that the caller may no longer call, as a live call with the
+   * arguments of the recorded one would find. A record without them, of an earlier version, is judged without arguments.
+   */
   private async toolNoLongerAllowed(run: CodeCallPausedRunRecord): Promise<string | undefined> {
-    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
+    const withheld = await toolsWithheldByAuthorities(this.scope, this.authInfo);
+    const switchedOff = await toolsSwitchedOffNow(this.scope);
     const allowedTools = run.pause.allowedTools && new Set(run.pause.allowedTools);
     const surface = getCallSurface();
-    const replayedTools = run.journal
-      .filter((entry) => entry.outcome === 'success' && !isBlockedSelfReference(entry.tool))
-      .map((entry) => entry.tool);
-    return [...new Set(replayedTools)].find((name) => {
-      const access = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), name, { surface });
-      return !access.allowed || withheld.has(access.entry.fullName) || (allowedTools && !allowedTools.has(name));
-    });
+    for (const { outcome, tool, arguments: args } of run.journal) {
+      if (outcome !== 'success' || isBlockedSelfReference(tool)) continue;
+      const access = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), tool, { surface });
+      if (!access.allowed || (allowedTools && !allowedTools.has(tool))) return tool;
+      const { entry } = access;
+      if (switchedOff.has(entry.fullName)) return tool;
+      const allowed = args
+        ? await isCallAllowed(this.scope, this.authInfo, entry, args)
+        : !withheld.has(entry.fullName);
+      if (!allowed) return tool;
+    }
+    return undefined;
   }
 }

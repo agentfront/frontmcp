@@ -57,6 +57,11 @@ export interface CodeCallJournalEntry {
   resultBytes?: number;
   /** The result itself, kept only in the record of a run that can be replayed. */
   result?: unknown;
+  /**
+   * The arguments the call ran with, for a tool whose `authorities` may read them: a resume judges them again. Kept only
+   * with {@link result}.
+   */
+  arguments?: Record<string, unknown>;
   /** The error the script got for a failed call, kept only in the record of a run that can be replayed. */
   error?: CodeCallScriptError;
   /** The call-phase decision that refused the call (`phase: 'review'`), only with `runs.resume`. */

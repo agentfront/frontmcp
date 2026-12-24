@@ -122,6 +122,11 @@ export class RunReplay {
     return [...this.recorded.values()];
   }
 
+  /** The arguments the recorded call at `callIndex` ran with, when its record keeps them. */
+  recordedArgumentsOf(callIndex: number): Record<string, unknown> | undefined {
+    return this.recorded.get(callIndex)?.arguments;
+  }
+
   /** Whether the run made another call than the one it replays recorded. */
   get diverged(): boolean {
     return this.divergence !== undefined;

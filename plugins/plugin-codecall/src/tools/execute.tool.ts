@@ -180,9 +180,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
       threshold: rapidEnumerationThresholdOf(resolvedVm),
       overrides: resolvedVm.rapidEnumerationOverrides,
     };
+    const callerSurface = getCallSurface();
     const newJournal = (source: RunReplaySource | undefined) =>
       new RunJournal({
         keepResults,
+        keepsArgumentsOf: (tool) => {
+          const access = this.checkToolPolicy(tool, callerSurface);
+          return access.allowed && (access.entry.metadata as { authorities?: unknown }).authorities !== undefined;
+        },
         maxResultBytes: runs?.maxRecordBytes,
         keepValues: trace.values,
         observer: spans,
