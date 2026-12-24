@@ -360,7 +360,8 @@ plugin, else `denied`). On protocol 2026-07-28 the answer comes with the client'
 storage where requests reach more than one instance, and the same request sent again asks the person again. On Cloudflare
 KV, which has no conditional writes, each repeat at the same moment, or at another location before KV has spread the note
 (up to 60 seconds or more), can run the call again: for a call that must happen once use another storage, which the
-Approval plugin's grants need too, or an idempotent tool. `budgets.storage` needs another one too: KV cannot count. A
+Approval plugin's grants need too, or an idempotent tool. `budgets.storage` needs another one too: KV cannot count,
+so a `toolCalls` budget refuses every call there and the limit of a `recordsChanged` budget does not apply. A
 call whose arguments come from `Date` or `Math.random()` is another one on each retry: write the value into the script. An approved script runs again from the start, so a call that needs approval after a tool
 without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
 script of its own, or run the earlier calls separately. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a

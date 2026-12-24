@@ -683,8 +683,11 @@ async execute({ ids }: { ids: string[] }) {
   anonymous calls without a session share one count.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
-  memory each instance counts alone. Cloudflare KV cannot count: under a `toolCalls` budget every call is refused, so set
-  another `budgets.storage`. CodeCall's reserved names are never counted.
+  memory each instance counts alone. CodeCall's reserved names are never counted.
+- **Cloudflare KV cannot count.** Under a `toolCalls` budget there every call is refused. The limit of a `recordsChanged`
+  budget does not apply there: once a call reported records, the rest of its run is refused, and the next run starts
+  anew. The server warns about such a budget when it starts. Set a `budgets.storage` that can count: Redis, Vercel KV,
+  Upstash or SQLite, or memory for a single instance.
 - **A store that fails closes.** When the budgets can't be checked (the counts or an approval can't be read), the call
   is `denied` (`budget-unavailable`), and once a count couldn't be kept, or a refused call couldn't be taken back off
   the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names
