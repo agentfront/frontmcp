@@ -786,6 +786,48 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect(onElicitation).toHaveBeenCalledTimes(1);
     expect([called('orders.lookup'), called('orders.peek'), called('orders.void')]).toEqual([1, 1, 1]);
   });
+
+  it('asks nobody about an approval beside a call that outlasts the review timeout, since the run cannot go on', async () => {
+    let endRefund: () => void = () => undefined;
+    refundHeld = new Promise((resolve) => (endRefund = resolve));
+    const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
+    const review = { timeoutMs: 2000 };
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review }, true);
+    const client = await open(config, `slow-${runtime}`, { onElicitation });
+    const script =
+      "return await parallel(['o1', 'o2'], async (id) =>\n" +
+      "  id === 'o1' ? await callTool('orders.void', { id }) : await callTool('orders.refund', { id, cents: 5 }),\n" +
+      ');';
+
+    const answer = await call(client, 'codecall.execute', { script });
+    endRefund();
+    refundHeld = undefined;
+
+    expect(answer).toMatchObject({ status: 'needs_changes', findings: [{ rule: 'approval-after-effects' }] });
+    expect(answer).not.toHaveProperty('paused');
+    expect(onElicitation).not.toHaveBeenCalled();
+    expect([called('orders.void'), called('orders.refund')]).toEqual([0, 1]);
+  });
+
+  it('asks a person when nothing ran before the approval, and nobody after a read, when the run cannot pause', async () => {
+    const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
+    const config = serverConfig({ vm, runs: { resume: false, storage: { type: 'memory' } }, review: {} }, true);
+    const client = await open(config, `unpaused-${runtime}`, { onElicitation });
+    const theVoid = "return await callTool('orders.void', { id: 'o' + 1 });";
+
+    const alone = await call(client, 'codecall.execute', { script: theVoid });
+    expect(alone).toMatchObject({ status: 'ok', result: { voided: 'o1' } });
+    expect(onElicitation).toHaveBeenCalledTimes(1);
+
+    const script = `await callTool('orders.peek', { id: 'o1' });\n${theVoid}`;
+    const afterARead = await call<Answer & { reason?: string }>(client, 'codecall.execute', { script });
+    expect(afterARead.status).toBe('denied');
+    expect(afterARead.reason).toMatch(
+      /nobody was asked to approve it\. "orders\.peek" already ran; send only the calls/,
+    );
+    expect(onElicitation).toHaveBeenCalledTimes(1);
+    expect(called('orders.void')).toBe(1);
+  });
 });
 
 describe('resuming on another instance that shares the storage', () => {

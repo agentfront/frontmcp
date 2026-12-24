@@ -800,6 +800,12 @@ export abstract class CodeCallScriptTool extends ToolContext {
       if (!question) {
         return this.unaskedApproval(attempt, reason, pending.call && !subject.tool ? TOOL_GONE_REASON : undefined);
       }
+      const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
+      // An approval would not let this run go on; on 2026-07-28 the client's retry may run the script again
+      if (!next && this.inputExchange() === undefined) {
+        if (attempt.effectsSoFar().length > 0) break;
+        return this.unaskedApproval(attempt, reason, NOT_PAUSED_REASON);
+      }
       if (!(await this.call.mayAsk())) {
         if (!resumed && attempt.effectsSoFar().length === 0) throw keptAnswersLimitError();
         return this.unaskedApproval(attempt, reason, NOT_KEPT_REASON);
@@ -824,7 +830,6 @@ export abstract class CodeCallScriptTool extends ToolContext {
       }
       approvedByPerson.add(approvalId);
       this.timesApproved.set(approvalId, timesApproved + 1);
-      const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
       if (!next) break;
       replayed = next.source;
       for (const id of unspentApprovalsOf(attempt.approvals, replayed?.journal)) approvedByPerson.add(id);
