@@ -1,5 +1,5 @@
-// Answers a `measure` message over IPC with a full GC's live heap, the new space before and after that GC, RSS, and the
-// modules this process loaded (#948, #1623).
+// Answers a `measure` message over IPC with the live heap after two full GCs, the new space before and after the first,
+// RSS, and the modules this process loaded (#948, #1623).
 const { statSync } = require('node:fs');
 const v8 = require('node:v8');
 
@@ -25,8 +25,12 @@ function answerMeasureRequests() {
     // What the process committed itself: the full GC below promotes every young object and can grow new space
     const newSpaceBeforeGc = newSpaceSize();
     globalThis.gc();
-    const { heapUsed, rss } = process.memoryUsage();
-    process.send({ liveHeap: heapUsed, newSpace: newSpaceSize(), newSpaceBeforeGc, rss, ...loadedModules() });
+    const newSpace = newSpaceSize();
+    const { rss } = process.memoryUsage();
+    // One GC leaves up to 400 KB that the next one frees
+    globalThis.gc();
+    const { heapUsed } = process.memoryUsage();
+    process.send({ liveHeap: heapUsed, newSpace, newSpaceBeforeGc, rss, ...loadedModules() });
   });
 }
 
