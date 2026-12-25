@@ -50,7 +50,11 @@ import {
   InvalidHookFlowError,
   InvalidInputError,
 } from '../errors';
-import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
+import {
+  describeUnreachableEntryClassHooks,
+  leaveOutUnreachable,
+  unreachableHooksMessage,
+} from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import { normalizePrompt } from '../prompt/prompt.utils';
@@ -476,7 +480,11 @@ export class AgentInstance<
    * @throws InvalidHookFlowError If hooks are registered for non-agent flows
    */
   private async registerHooks(): Promise<void> {
-    const allHooks = normalizeHooksFromCls(this.record.provide);
+    const allHooks = leaveOutUnreachable(
+      normalizeHooksFromCls(this.record.provide),
+      { kind: 'Agent', provide: this.record.provide, join: agentClassHooksJoin, listFlows: ['agents:list-agents'] },
+      (message) => this.scope.logger.warn(message),
+    );
 
     // Separate valid and invalid hooks using the module-level constant
     const validHooks = allHooks.filter((hook) =>
@@ -504,7 +512,7 @@ export class AgentInstance<
 
     // Register valid hooks
     if (validHooks.length > 0) {
-      await this.hooks.registerHooks(true, ...validHooks);
+      await this.hooks.registerHooks(this.record.provide, ...validHooks);
     }
   }
 

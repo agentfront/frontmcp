@@ -1,6 +1,7 @@
-import { FrontMcpFlowHookTokens, type HookMetadata } from '../common';
-import { resolvePendingTC39HooksForClass } from '../common/decorators/hook.decorator';
-import { orderByConstraints } from '../hooks/hook-order';
+import { type HookMetadata } from '../common';
+import { hooksOfClass } from '../common/decorators/class-hooks';
+import { warnNotAFunction } from '../hooks/entry-class-hooks';
+import { hookOwnerName, orderByConstraints } from '../hooks/hook-order';
 
 export type StageEntry<C> = {
   /** `next` is passed only to an Around hook: it runs the rest of the stage. */
@@ -24,6 +25,20 @@ export type HookRunner = (
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 const CACHE: WeakMap<Function, StageMap<any>> = new WeakMap();
+
+/** The hooks {@link warnOnce} named, by class. */
+const NAMED: WeakMap<object, Set<string>> = new WeakMap();
+
+/** Warns about a hook on the first call that finds no function on its member: each call has a copy of the metadata. */
+function warnOnce(hook: HookMetadata): void {
+  const target = Object(hook.target);
+  const cls: object = hook.static ? target : target.constructor;
+  const named = NAMED.get(cls) ?? new Set();
+  const id = [hook.flow, hook.type, hook.stage, hook.method].join(' ');
+  if (named.has(id)) return;
+  NAMED.set(cls, named.add(id));
+  warnNotAFunction(hookOwnerName(hook), hook);
+}
 
 /** The `next` a stage body or a will/did hook gets: nothing wraps it. */
 const NO_NEXT = async () => undefined;
@@ -58,16 +73,7 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
     return cached;
   }
 
-  // Get existing metadata (from legacy decorators)
-  const existingMetas = (Reflect.getMetadata(FrontMcpFlowHookTokens.hooks, FlowClass) ?? []) as HookMetadata[];
-
-  // Resolve any pending TC39 decorator hooks
-  const tc39Metas = resolvePendingTC39HooksForClass(FlowClass);
-
-  // Combine both sources
-  const metas = [...existingMetas, ...tc39Metas];
-
-  const sorted = metas
+  const sorted = hooksOfClass(FlowClass)
     .map((m, i) => ({ m, i }))
     .sort((a, b) => (a.m.priority ?? 0) - (b.m.priority ?? 0) || a.i - b.i)
     .map((x) => x.m);
@@ -87,7 +93,9 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
         const skipHook = () => (m.type === 'around' ? next() : undefined);
         const target = m.static ? (FlowClass as any) : ctx;
         const impl =
-          typeof (m as any).method === 'function' ? (m as any).method : target?.[m.method as keyof typeof target];
+          typeof (m as any).method === 'function'
+            ? (m as any).method
+            : target?.[(m.key ?? m.method) as keyof typeof target];
 
         if (typeof impl !== 'function') return skipHook();
         if (m.filter && !(await m.filter(ctx))) return skipHook();
@@ -136,12 +144,17 @@ export function mergeHookMetasIntoStageMap<C>(
           console.warn(`[flow] Hook target is missing for method ${m.method}`);
           return skipHook();
         }
-        const impl =
+        const member: any =
           typeof (m as any).method === 'function'
             ? (m as any).method
-            : target?.[m.method as keyof typeof target].bind(target);
+            : target[(m.key ?? m.method) as keyof typeof target];
 
-        if (typeof impl !== 'function') return skipHook();
+        // The startup check sees no field of an entry class, and does not call a getter
+        if (m.warnOnly && typeof member !== 'function') {
+          warnOnce(m);
+          return skipHook();
+        }
+        const impl = member.bind(target);
         if (m.filter && !(await m.filter(ctx))) return skipHook();
 
         return runHook({ stage: resolved, target, metadata: m }, async () =>

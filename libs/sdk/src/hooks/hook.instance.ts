@@ -33,12 +33,12 @@ export class HookInstance<
   }
 
   async run(input: In, ctx: Ctx): Promise<void> {
-    const { target, method } = this.metadata;
+    const { target, method, key } = this.metadata;
     if (!target) {
       throw new HookTargetNotDefinedError(method);
     }
     this.logger.verbose('start');
-    await target[method](input, ctx);
+    await target[key ?? method](input, ctx);
     this.logger.verbose('done');
   }
 }

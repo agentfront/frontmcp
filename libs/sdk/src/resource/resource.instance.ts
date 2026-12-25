@@ -22,7 +22,11 @@ import {
 import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
 import { InvalidRegistryKindError } from '../errors';
 import { InvalidHookFlowError } from '../errors/mcp.error';
-import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
+import {
+  describeUnreachableEntryClassHooks,
+  leaveOutUnreachable,
+  unreachableHooksMessage,
+} from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
@@ -77,7 +81,16 @@ export class ResourceInstance<
     // Valid flows for resource hooks
     const validFlows = ['resources:read-resource', 'resources:list-resources', 'resources:list-resource-templates'];
 
-    const allHooks = normalizeHooksFromCls(this.record.provide);
+    const allHooks = leaveOutUnreachable(
+      normalizeHooksFromCls(this.record.provide),
+      {
+        kind: 'Resource',
+        provide: this.record.provide,
+        join: resourceClassHooksJoin,
+        listFlows: ['resources:list-resources', 'resources:list-resource-templates'],
+      },
+      (message) => this.scope.logger.warn(message),
+    );
 
     // Separate valid and invalid hooks
     const validHooks = allHooks.filter((hook) => validFlows.includes(hook.metadata.flow));
@@ -105,7 +118,7 @@ export class ResourceInstance<
 
     // Register valid hooks
     if (validHooks.length > 0) {
-      await this.hooks.registerHooks(true, ...validHooks);
+      await this.hooks.registerHooks(this.record.provide, ...validHooks);
     }
   }
 

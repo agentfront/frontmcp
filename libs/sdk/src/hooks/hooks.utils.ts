@@ -1,7 +1,6 @@
-import { getMetadata, isClass, type Token } from '@frontmcp/di';
+import { isClass, type Token } from '@frontmcp/di';
 
 import {
-  FrontMcpFlowHookTokens,
   HookKind,
   type EntryOwnerRef,
   type FlowName,
@@ -11,12 +10,29 @@ import {
   type HookRecord,
   type ProviderType,
 } from '../common';
-import { resolvePendingTC39HooksForClass } from '../common/decorators/hook.decorator';
+import { classesOf, hooksOfClass, hooksToRegister } from '../common/decorators/class-hooks';
 import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
+import { warnNotAFunction } from './entry-class-hooks';
 
+/** The hooks a class declares and inherits, with either kind of decorator. */
 export function collectHook(cls: Token): HookMetadata[] {
-  return (getMetadata(FrontMcpFlowHookTokens.hooks, cls) ?? []) as HookMetadata[];
+  return typeof cls === 'function' ? hooksOfClass(cls) : [];
+}
+
+/** The member a hook of `holder` runs. */
+function hookMemberOf(holder: object, { key, method }: HookMetadata): PropertyDescriptor | undefined {
+  for (let owner: object | null = holder; owner; owner = Object.getPrototypeOf(owner)) {
+    const member = Object.getOwnPropertyDescriptor(owner, key ?? method);
+    if (member) return member;
+  }
+  return undefined;
+}
+
+/** The class a static hook runs on: a function another decorator put in the place of `cls` can lack its static methods. */
+function staticTargetOf(cls: Function, { key, method }: HookMetadata): Function {
+  const mostDerivedFirst = classesOf(cls).reverse();
+  return mostDerivedFirst.find((holder) => (key ?? method) in holder) ?? cls;
 }
 
 /**
@@ -30,17 +46,23 @@ export function normalizeHooksFromCls(source: any): HookRecord[] {
   }
   const methodHolder = cls === source ? cls.prototype : source;
 
-  // Legacy decorators store hooks as metadata; TC39 decorators (tsx/esbuild) keep them pending.
-  const allHooks = [...collectHook(cls), ...resolvePendingTC39HooksForClass(cls)];
-
-  return allHooks.map((hook) => ({
-    kind: HookKind.METHOD_TOKEN,
-    provide: hook.static ? cls[hook.method] : methodHolder[hook.method],
-    metadata: {
-      ...hook,
-      target: hook.static ? cls : methodHolder,
-    },
-  }));
+  return hooksToRegister(cls).flatMap((hook) => {
+    const target = hook.static ? staticTargetOf(cls, hook) : methodHolder;
+    const member = hookMemberOf(target, hook);
+    // Read without calling a getter
+    const run: unknown = member?.value ?? member?.get;
+    // The prototype of an entry class has no fields: one shows on the instance of a call only
+    const isKnown = !!member || target !== cls.prototype;
+    if (hook.warnOnly && isKnown && typeof run !== 'function') {
+      warnNotAFunction(cls.name, hook);
+      return [];
+    }
+    return {
+      kind: HookKind.METHOD_TOKEN,
+      provide: run as HookRecord['provide'],
+      metadata: { ...hook, priority: hook.priority ?? 0, target },
+    };
+  });
 }
 
 /**
@@ -51,8 +73,9 @@ export function normalizeHooksFromCls(source: any): HookRecord[] {
  */
 export function normalizeHooksFromProviders(providers: ProviderRegistry, only?: ReadonlySet<Token>): HookRecord[] {
   const records: HookRecord[] = [];
-  for (const [token, instance] of providers.getAllSingletons()) {
-    if (only && !only.has(token)) continue;
+  const singletons = [...providers.getAllSingletons()].filter(([token]) => !only || only.has(token));
+  // One instance can be provided under several tokens
+  for (const instance of new Set(singletons.map(([, instance]) => instance))) {
     if (typeof instance === 'object' && instance !== null) records.push(...normalizeHooksFromCls(instance));
   }
   for (const { token, cls } of providers.getContextScopedClasses()) {

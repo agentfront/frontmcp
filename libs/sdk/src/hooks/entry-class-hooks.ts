@@ -1,6 +1,6 @@
 // file: libs/sdk/src/hooks/entry-class-hooks.ts
 
-import { type FlowName, type FlowPhase, type HookRecord } from '../common';
+import { type FlowName, type FlowPhase, type HookMetadata, type HookRecord } from '../common';
 
 /** A flow's plan: its stages by phase. */
 type EntryFlowPlan = Partial<Record<FlowPhase, readonly string[]>>;
@@ -81,6 +81,34 @@ export function describeUnreachableEntryClassHooks(
   return problems;
 }
 
+/** `hooks` without those that would never run and that startup only warns about (`warnOnly`): it names them once. */
+export function leaveOutUnreachable(
+  hooks: HookRecord[],
+  entry: { kind: string; provide: unknown; join: EntryClassHooksJoin; listFlows: readonly string[] },
+  warn: (message: string) => void,
+): HookRecord[] {
+  const { kind, provide, join, listFlows } = entry;
+  const problems: string[] = [];
+  const reachable = hooks.filter((hook) => {
+    const { flow, method, warnOnly } = hook.metadata;
+    if (!warnOnly) return true;
+    const found =
+      flow === join.flow || listFlows.includes(flow)
+        ? describeUnreachableEntryClassHooks([hook], join, listFlows)
+        : [`${method}() on ${flow}: that flow serves no ${kind.toLowerCase()}`];
+    problems.push(...found);
+    return found.length === 0;
+  });
+  if (problems.length > 0) {
+    const className = (provide as { name?: string } | undefined)?.name ?? 'Unknown';
+    warn(
+      `${unreachableHooksMessage(kind, className, problems)} ` +
+        'The server starts without these hooks; FrontMCP 2.0 does not start with them.',
+    );
+  }
+  return reachable;
+}
+
 /** The startup error for an entry class whose hooks would never run. */
 export function unreachableHooksMessage(kind: string, className: string, problems: readonly string[]): string {
   return (
@@ -88,5 +116,13 @@ export function unreachableHooksMessage(kind: string, className: string, problem
     `Hooks declared as instance methods on a ${kind.toLowerCase()} class run on the instance built for each call; ` +
     `static methods run without one, from the first stage of a call. ` +
     `Declare hooks for list flows on a provider or a plugin instead.`
+  );
+}
+
+/** The warning about a hook on a member that holds no function: a setter, or an inherited method a value overrides. */
+export function warnNotAFunction(className: string, { type, stage, flow, method }: HookMetadata): void {
+  console.warn(
+    `[hook] The hook ${className}.${method} (${type} '${String(stage)}' of '${flow}') never runs: ${method} is not a ` +
+      'method, nor a getter or a field that holds a function. FrontMCP 2.0 refuses this hook.',
   );
 }

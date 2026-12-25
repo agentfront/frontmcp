@@ -25,7 +25,11 @@ import {
 import { extendOutputSchemaForElicitation } from '../elicitation/helpers';
 import { InvalidRegistryKindError } from '../errors';
 import { InvalidHookFlowError } from '../errors/mcp.error';
-import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
+import {
+  describeUnreachableEntryClassHooks,
+  leaveOutUnreachable,
+  unreachableHooksMessage,
+} from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
@@ -86,7 +90,11 @@ export class ToolInstance<
     // Valid flows for tool hooks
     const validFlows = ['tools:call-tool', 'tools:list-tools'];
 
-    const allHooks = normalizeHooksFromCls(this.record.provide);
+    const allHooks = leaveOutUnreachable(
+      normalizeHooksFromCls(this.record.provide),
+      { kind: 'Tool', provide: this.record.provide, join: toolClassHooksJoin, listFlows: ['tools:list-tools'] },
+      (message) => this.scope.logger.warn(message),
+    );
 
     // Separate valid and invalid hooks
     const validHooks = allHooks.filter((hook) => validFlows.includes(hook.metadata.flow));
@@ -111,7 +119,7 @@ export class ToolInstance<
 
     // Register valid hooks
     if (validHooks.length > 0) {
-      await this.hooks.registerHooks(true, ...validHooks);
+      await this.hooks.registerHooks(this.record.provide, ...validHooks);
     }
     return Promise.resolve();
   }
