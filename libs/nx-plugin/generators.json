@@ -18,7 +18,7 @@
     "lib": {
       "factory": "./src/generators/lib/lib",
       "schema": "./src/generators/lib/schema.json",
-      "description": "Generate a shared library in libs/"
+      "description": "Generate a shared library in libs/, or a plugin or adapter package to publish"
     },
     "server": {
       "factory": "./src/generators/server/server",

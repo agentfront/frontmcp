@@ -123,6 +123,13 @@ export default [
     },
   },
   {
+    // The example of a package imports it by its published name, as its users do
+    files: ['**/examples/**/*.ts'],
+    rules: {
+      '@nx/enforce-module-boundaries': 'off',
+    },
+  },
+  {
     // Block direct imports of @frontmcp/protocol in consumer code
     files: ['apps/**/*.ts', 'apps/**/*.tsx'],
     rules: {
