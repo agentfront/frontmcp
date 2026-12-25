@@ -18,7 +18,6 @@ import {
   CredentialCache,
   credentialUserOwner,
   InMemoryAuthorizationVault,
-  isAnonymousSubject,
   isPublicMode,
   isQualifiedUser,
   LazyCredentialLoader,
@@ -48,6 +47,7 @@ import { defaultHttpPort, FrontMcpLogger, getPinnedPublicUrl, type ProviderType 
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import type ProviderRegistry from '../../provider/provider.registry';
+import { credentialUserOf } from '../credential-principal.utils';
 import { sessionScopeIdentity } from '../session-scope-identity';
 import {
   AUTH_PROVIDERS_CONNECT,
@@ -195,8 +195,7 @@ export function createAuthProvidersProviders(
       // the verified session, else the signed-in caller; an anonymous caller without a verified
       // session gets an id of its own that no other request has, so nothing is shared or kept.
       // Never `ctx.sessionId`, which under MCP 2026-07-28 is the `mcp-session-id` the client sent.
-      const user = ctx.authInfo?.user;
-      const signedIn = user && !isAnonymousSubject(user.sub) ? user : undefined;
+      const signedIn = credentialUserOf(ctx.authInfo);
       const principal = signedIn && principalOf(signedIn.sub, ctx, userStoreIssuer);
       const userKey = principal ? userKeyOf(principal) : undefined;
       // A `global` provider's factory gets none of this but `vault` (LazyCredentialLoader): its credential is the server's

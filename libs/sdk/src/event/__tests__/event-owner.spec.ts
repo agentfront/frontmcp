@@ -43,6 +43,7 @@ interface CallerParts {
   scopes?: string[];
   principalIssuer?: string;
   signInIssuer?: string;
+  userId?: string;
   tenant?: string;
   principal?: unknown;
 }
@@ -231,6 +232,15 @@ describe('the owner of a stored subscription', () => {
     const caller = callerOf({ sub: 'ada' }, { principalIssuer: PARTNER });
 
     expect(namesOf(ownerAuthInfoOf(localServer, storedOwnerOf(caller)))).toEqual(namesOf(caller));
+  });
+
+  it('is who a host named in process, by the issuer of its user and by the user beside it', () => {
+    const service = { iss: PARTNER, sub: 'service' };
+    for (const parts of [{ signInIssuer: PARTNER }, { userId: 'ada' }, { signInIssuer: PARTNER, userId: 'ada' }]) {
+      const caller = callerOf(service, parts);
+
+      expect(namesOf(ownerAuthInfoOf(localServer, storedOwnerOf(caller)))).toEqual(namesOf(caller));
+    }
   });
 
   it('stores the claims once when the subscriber has the same', () => {

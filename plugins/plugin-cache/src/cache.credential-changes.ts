@@ -1,6 +1,7 @@
 import type { CredentialChangeEvent, FrontMcpLogger } from '@frontmcp/sdk';
+import { trimTrailing } from '@frontmcp/utils';
 
-import { callerGenerationKey, callerIdentityOf, identitiesOfUser, type CallerSource } from './cache.keys';
+import { callerGenerationKey, identifyCaller, identitiesOfUser, type CallerSource } from './cache.keys';
 import type { CacheStoreInterface } from './cache.types';
 
 /**
@@ -23,7 +24,7 @@ export class CredentialChangeInvalidation {
     private readonly currentCaller: () => CallerSource | undefined,
     private readonly generationTtl: () => number | undefined,
     private readonly logger: FrontMcpLogger,
-    /** The issuers a user named without one may be kept under: the server's own, and direct calls'. */
+    /** The issuers a user named without one may be kept under: the server's own, direct calls' and a page's. */
     private readonly ownIssuers: () => readonly string[] = () => [],
   ) {}
 
@@ -37,14 +38,15 @@ export class CredentialChangeInvalidation {
   };
 
   /** Whether a call of this caller may read and store cache entries: no change of theirs waits for a renewal. */
-  async allows(callerIdentity: string | undefined): Promise<boolean> {
-    if (callerIdentity === undefined || !this.pending.has(callerGenerationKey(callerIdentity))) return true;
-    return this.renewPending();
+  async allows(...callerIdentities: readonly string[]): Promise<boolean> {
+    const waits = () => callerIdentities.some((identity) => this.pending.has(callerGenerationKey(identity)));
+    if (waits()) await this.renewPending();
+    return !waits();
   }
 
-  /** Renew every pending generation; true when none is left. */
-  private async renewPending(): Promise<boolean> {
-    if (this.pending.size === 0) return true;
+  /** Renew every pending generation. */
+  private async renewPending(): Promise<void> {
+    if (this.pending.size === 0) return;
     const renewing = [...this.pending];
     const generationKeys = renewing.map(([key]) => key);
     try {
@@ -52,40 +54,44 @@ export class CredentialChangeInvalidation {
       await this.store.renewGenerations(generationKeys, this.generationTtl());
       // A change that came while this renewal ran needs a renewal of its own
       for (const [key, change] of renewing) if (this.pending.get(key) === change) this.pending.delete(key);
-      return !generationKeys.some((key) => this.pending.has(key));
     } catch (error) {
       this.logger.warn(
         `CachePlugin could not invalidate the entries of ${generationKeys.length} caller(s) whose authProviders ` +
           `credentials changed, so it skips the cache for them until it can: ${error instanceof Error ? error.message : String(error)}`,
       );
-      return false;
     }
   }
 }
 
 /**
- * The identities whose entries a change invalidates: the identity the request making it is cached under, and the ones
- * of the user it names. `deleteUser()` runs outside the user's requests, so only the user it names counts.
+ * The identities whose entries a change invalidates: the one the caller of the request making it has, and the ones
+ * of the user and of the session it names, whose other callers have the session's credentials too. `deleteUser()` runs
+ * outside the user's requests, so only the user it names counts.
  */
 function identitiesOfChange(
   event: CredentialChangeEvent,
   caller: CallerSource | undefined,
   ownIssuers: readonly string[],
 ): string[] {
-  const requestIdentity = event.type === 'user-deleted' || !caller ? undefined : callerIdentityOf(caller);
+  const requester = event.type === 'user-deleted' || !caller ? undefined : identifyCaller(caller);
   const { user, sessionId } = event.caller;
-  const named = user ? identitiesOfNamedUser(user, ownIssuers) : sessionId ? [`session:${sessionId}`] : [];
-  return [...new Set([...(requestIdentity ? [requestIdentity] : []), ...named])];
+  const named = user ? identitiesOfNamedUser(user, ownIssuers) : [];
+  if (sessionId) named.push(`session:${sessionId}`);
+  return [...new Set([...(requester ? [requester.invalidatedWith[0]] : []), ...named])];
 }
 
 /**
- * The identities of a user a change names. One named by subject alone may have signed in with a token of the server's
- * own issuer, or through direct calls: their identities under each of those issuers count too.
+ * The identities of a user a change names. One of the server's own, named by subject alone or with one of its issuers,
+ * may have signed in with a token of that issuer, be one a host names without any, or make direct calls: their
+ * identities under each of these count.
  */
 function identitiesOfNamedUser(
   user: NonNullable<CredentialChangeEvent['caller']['user']>,
   ownIssuers: readonly string[],
 ): string[] {
-  if (user.issuer !== undefined || user.principalIssuer !== undefined) return identitiesOfUser(user);
-  return [identitiesOfUser(user), ...ownIssuers.map((issuer) => identitiesOfUser({ ...user, issuer }))].flat();
+  const { sub, tenantId } = user;
+  const named = user.issuer || user.principalIssuer;
+  const isOwn = named === undefined || ownIssuers.some((own) => trimTrailing(own, '/') === trimTrailing(named, '/'));
+  if (!isOwn) return identitiesOfUser(user);
+  return [undefined, ...ownIssuers].flatMap((issuer) => identitiesOfUser({ sub, tenantId, issuer }));
 }

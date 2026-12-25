@@ -1,5 +1,5 @@
 import { normalizeIssuer } from '../jwks/jwks.utils';
-import { IN_PROCESS_ISSUER } from '../session/utils/in-process-caller';
+import { FILLED_IN_ISSUERS } from '../session/utils/in-process-caller';
 
 /**
  * The issuer that named a caller's subject, from the `iss` of their token and two fields of `authInfo.extra`:
@@ -13,6 +13,6 @@ export function subjectIssuerOf(tokenIssuer: string, principalIssuer: unknown, s
     const isAnother = principalIssuer !== '' && normalizeIssuer(principalIssuer) !== normalizeIssuer(tokenIssuer);
     return isAnother ? principalIssuer : tokenIssuer;
   }
-  const isNamed = tokenIssuer !== '' && tokenIssuer !== IN_PROCESS_ISSUER;
+  const isNamed = tokenIssuer !== '' && !FILLED_IN_ISSUERS.includes(tokenIssuer);
   return !isNamed && typeof signInIssuer === 'string' && signInIssuer !== '' ? signInIssuer : tokenIssuer;
 }

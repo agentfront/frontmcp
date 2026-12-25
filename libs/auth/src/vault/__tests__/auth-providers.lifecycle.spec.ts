@@ -4,7 +4,7 @@ import { CredentialStorageError } from '../../errors/auth-internal.errors';
 import { credentialUserOwner } from '../../utils/credential-user-owner';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
 import { qualifiedUser } from '../../utils/user-store-owner';
-import type { CredentialChangeEvent } from '../auth-providers.types';
+import type { CredentialChangeEvent, CredentialSource } from '../auth-providers.types';
 import { AuthProvidersVault } from '../auth-providers.vault';
 
 const SECRET = 'sk-live-never-in-an-event';
@@ -13,11 +13,13 @@ const alice = { user: { sub: 'alice' }, sessionId: 'alice-session' };
 
 async function vaultWithChanges(
   storage = new MemoryStorageAdapter({ enableSweeper: false }),
+  source?: CredentialSource,
 ): Promise<{ vault: AuthProvidersVault; changes: CredentialChangeEvent[] }> {
   const changes: CredentialChangeEvent[] = [];
   await storage.connect();
   const vault = new AuthProvidersVault(storage, {
     pepper: 'lifecycle-spec',
+    source,
     onChange: (event) => void changes.push(event),
   });
   return { vault, changes };
@@ -106,6 +108,63 @@ describe('AuthProvidersVault deleteUser with the issuer of the sign-in', () => {
       await vault.getCredential('s1', 'crm', 'user', credentialUserOwner({ sub: 'alice', principalIssuer: SIGN_IN })),
     ).toEqual(bearer('own'));
     expect(await storage.keys('authproviders:user:*')).toEqual([]);
+  });
+});
+
+describe('AuthProvidersVault deleteUser of a user of another issuer', () => {
+  const spellings = ['https://partner.example.com', 'https://partner.example.com/'];
+
+  it.each(spellings.flatMap((kept) => spellings.map((given) => [kept, given])))(
+    'finds what the vault and a source keep under %s by %s, and reports it once',
+    async (kept, given) => {
+      const sourceKeeps = new Set([kept]);
+      const deleteUser = async ({ principalIssuer = '' }) => void sourceKeeps.delete(principalIssuer);
+      const { vault, changes } = await vaultWithChanges(undefined, { get: async () => null, deleteUser });
+      const owner = credentialUserOwner({ sub: 'alice', principalIssuer: kept });
+      await vault.storeCredential('s1', 'crm', bearer('partner'), 'user', owner);
+
+      expect(await vault.deleteUser({ sub: 'alice', principalIssuer: given })).toEqual(['crm']);
+
+      expect(await vault.getCredential('s1', 'crm', 'user', owner)).toBeNull();
+      expect([...sourceKeeps]).toEqual([]);
+      expect(changes.map(({ providers, caller }) => ({ providers, caller }))).toEqual([
+        { providers: ['crm'], caller: { user: { sub: 'alice', principalIssuer: given } } },
+      ]);
+    },
+  );
+
+  it.each(spellings)(
+    'deletes nothing in the vault when a source fails for %s, and can be called again',
+    async (failing) => {
+      const asked: Array<string | undefined> = [];
+      let isDown = true;
+      const deleteUser = async ({ principalIssuer }: { principalIssuer?: string }) => {
+        if (isDown && principalIssuer === failing) throw new Error('down');
+        asked.push(principalIssuer);
+      };
+      const { vault, changes } = await vaultWithChanges(undefined, { get: async () => null, deleteUser });
+      const [given] = spellings;
+      const owner = credentialUserOwner({ sub: 'alice', principalIssuer: given });
+      await vault.storeCredential('s1', 'crm', bearer('partner'), 'user', owner);
+
+      await expect(vault.deleteUser({ sub: 'alice', principalIssuer: given })).rejects.toThrow('down');
+      expect(await vault.getCredential('s1', 'crm', 'user', owner)).toEqual(bearer('partner'));
+      expect(changes).toEqual([]);
+
+      isDown = false;
+      asked.length = 0;
+      expect(await vault.deleteUser({ sub: 'alice', principalIssuer: given })).toEqual(['crm']);
+      expect(asked.sort()).toEqual(spellings);
+    },
+  );
+
+  it.each(['/', 'https://partner.example.com/tenant'])('keeps the user of a nameless issuer for %s', async (given) => {
+    const { vault } = await vaultWithChanges();
+    const owner = credentialUserOwner({ sub: 'alice', principalIssuer: '' });
+    await vault.storeCredential('s1', 'crm', bearer('nameless'), 'user', owner);
+
+    expect(await vault.deleteUser({ sub: 'alice', principalIssuer: given })).toEqual([]);
+    expect(await vault.getCredential('s1', 'crm', 'user', owner)).toEqual(bearer('nameless'));
   });
 });
 

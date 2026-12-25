@@ -109,12 +109,13 @@ describe('canDeliverNotifications', () => {
     expect(result).toBe(true);
   });
 
-  it('should call getClientCapabilities with the correct sessionId', () => {
+  it('should ask for the client of the request, in its session', () => {
     const scope = createMockScope(undefined);
+    const authInfo = { sessionId };
 
-    canDeliverNotifications(scope, sessionId);
+    canDeliverNotifications(scope, sessionId, authInfo);
 
-    expect(scope.notifications.getClientCapabilities).toHaveBeenCalledWith(sessionId);
+    expect(scope.notifications.getClientCapabilities).toHaveBeenCalledWith(sessionId, authInfo);
   });
 });
 

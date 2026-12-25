@@ -376,7 +376,10 @@ export interface ClientInfo {
  * Session options for connection.
  */
 export interface SessionOptions {
-  /** Session ID (auto-generated if not provided) */
+  /**
+   * Session ID (auto-generated if not provided). One caller per session id: what is kept for a session, approvals and
+   * credentials included, belongs to whoever uses it.
+   */
   id?: string;
   /** User information for auth context */
   user?: {

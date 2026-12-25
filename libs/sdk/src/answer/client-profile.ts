@@ -20,7 +20,7 @@ export interface ClientNameSources {
   context?: { clientInfo?: { name: string } };
   /** The session payload, where `initialize` recorded the client name. */
   authInfo?: { sessionId?: string; sessionIdPayload?: { clientName?: string } };
-  notifications?: { getClientInfo(sessionId: string): { name: string } | undefined };
+  notifications?: { getClientInfo(sessionId: string, authInfo?: object): { name: string } | undefined };
 }
 
 const SUMMARY_KEYS = 12;
@@ -62,7 +62,7 @@ export function callerClientName({ context, authInfo, notifications }: ClientNam
   return (
     context?.clientInfo?.name ??
     authInfo?.sessionIdPayload?.clientName ??
-    (sessionId ? notifications?.getClientInfo(sessionId)?.name : undefined)
+    (sessionId ? notifications?.getClientInfo(sessionId, authInfo)?.name : undefined)
   );
 }
 

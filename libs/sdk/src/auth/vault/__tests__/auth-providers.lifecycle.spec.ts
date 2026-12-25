@@ -81,7 +81,8 @@ const providers = [
   { ...connectedOnly('billing', 'global'), factory: async () => apiKey('billing-server-key') },
 ];
 
-const ISSUER = 'https://idp.example.com';
+/** The issuer of a user a host names without one. */
+const ISSUER = 'direct';
 
 function as(sub: string, sessionId = `${sub}-session`) {
   return { authContext: { sessionId, user: { sub, iss: ISSUER } } };

@@ -4,14 +4,18 @@
  * Tests for the MCP initialize request handler, specifically focusing on
  * session payload updates for clientName, clientVersion, supportsElicitation, and platformType.
  */
-import type { InitializeRequest } from '@frontmcp/protocol';
+import type { InitializeRequest, McpServer } from '@frontmcp/protocol';
 
 import { type SessionIdPayload } from '../../../common';
 import { UnsupportedClientVersionError } from '../../../errors';
+import { onConnection } from '../../../notification/request-connection';
 import { FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS } from '../../mcp-20260728/protocol-20260728.constants';
 // Import after mocking
 import initializeRequestHandler from '../initialize-request.handler';
 import { type McpHandlerOptions } from '../mcp-handlers.types';
+
+/** What a handler is given beside the request */
+type McpHandlerContext = Parameters<ReturnType<typeof initializeRequestHandler>['handler']>[1];
 
 // Mock dependencies before importing the handler
 const mockUpdateSessionPayload = jest.fn();
@@ -342,6 +346,7 @@ describe('initializeRequestHandler', () => {
       expect(mockNotifications.setClientCapabilities).toHaveBeenCalledWith(
         'test-session-id-123',
         expect.objectContaining({ extensions }),
+        undefined,
       );
     });
 
@@ -386,6 +391,7 @@ describe('initializeRequestHandler', () => {
           roots: { listChanged: true },
           sampling: {},
         }),
+        undefined,
       );
 
       // Should also persist capabilities to session store for recreation
@@ -407,10 +413,11 @@ describe('initializeRequestHandler', () => {
 
       await handler.handler(request, ctx as any);
 
-      expect(mockNotifications.setClientInfo).toHaveBeenCalledWith('test-session-id-123', {
-        name: 'TestApp',
-        version: '3.0.0',
-      });
+      expect(mockNotifications.setClientInfo).toHaveBeenCalledWith(
+        'test-session-id-123',
+        { name: 'TestApp', version: '3.0.0' },
+        undefined,
+      );
     });
 
     it('keeps no client details in the notification service for a session with no registered server', async () => {
@@ -435,6 +442,7 @@ describe('initializeRequestHandler', () => {
 
   describe('channel subscription', () => {
     const subscribeAllChannels = jest.fn();
+    beforeEach(() => subscribeAllChannels.mockClear());
     const runFlowForOutput = jest.fn().mockResolvedValue({ channels: [{ name: 'alerts' }, { name: 'chat' }] });
     const channelOptions: McpHandlerOptions = {
       ...handlerOptions,
@@ -453,7 +461,7 @@ describe('initializeRequestHandler', () => {
       await handler.handler(createRequest({ capabilities: { roots: { listChanged: true } } }), createContext() as any);
 
       expect(runFlowForOutput).toHaveBeenCalledWith('channels:list', {});
-      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat']);
+      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat'], undefined);
     });
 
     it('subscribes an HTTP session that declares claude/channel', async () => {
@@ -462,7 +470,23 @@ describe('initializeRequestHandler', () => {
 
       await handler.handler(createRequest({ capabilities }), createContext() as any);
 
-      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat']);
+      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat'], undefined);
+    });
+
+    it('keeps what a client declares from the connection that has its session once the client is gone', async () => {
+      const [gone, next] = [{ id: 'gone' }, { id: 'next' }];
+      mockNotifications.getRegisteredServer.mockReturnValue({ server: gone });
+      mockTransportService.updateStoredSessionCapabilities.mockImplementationOnce(async () => {
+        mockNotifications.getRegisteredServer.mockReturnValue({ server: next, stdio: true });
+      });
+      const handler = initializeRequestHandler(channelOptions);
+      const capabilities = { experimental: { 'claude/channel': {} } };
+
+      await handler.handler(createRequest({ capabilities }), createContext() as unknown as McpHandlerContext);
+
+      const clientInfo = { name: 'TestClient', version: '1.0.0' };
+      expect(mockNotifications.setClientInfo.mock.calls).toEqual([['test-session-id-123', clientInfo, gone]]);
+      expect(subscribeAllChannels.mock.calls).toEqual([['test-session-id-123', ['alerts', 'chat'], gone]]);
     });
 
     it('subscribes an HTTP session that declares no capability to nothing', async () => {
@@ -499,6 +523,29 @@ describe('initializeRequestHandler', () => {
           sampling: {},
         }),
       );
+    });
+
+    it('persists the capabilities of the connection that has the session, not of one that waits for it', async () => {
+      const [connection, waiting] = [{ id: 'desk' }, { id: 'tray' }];
+      mockNotifications.getRegisteredServer.mockReturnValue({ server: connection });
+      const handler = initializeRequestHandler(handlerOptions);
+      const request = createRequest({ capabilities: { sampling: {} } });
+      const contextOn = (server: object) => {
+        const { authInfo } = createContext();
+        const transport = onConnection({ setInitSessionPayload: jest.fn() }, server as McpServer);
+        return { authInfo: { ...authInfo, transport } } as unknown as McpHandlerContext;
+      };
+
+      await handler.handler(request, contextOn(waiting));
+      expect(mockTransportService.updateStoredSessionCapabilities).not.toHaveBeenCalled();
+      expect(mockNotifications.setClientCapabilities).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.anything(),
+        waiting,
+      );
+
+      await handler.handler(request, contextOn(connection));
+      expect(mockTransportService.updateStoredSessionCapabilities).toHaveBeenCalledTimes(1);
     });
 
     it('should persist elicitation capabilities to session store', async () => {

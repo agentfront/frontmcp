@@ -4,12 +4,16 @@
  */
 import { sha256Hex } from '@frontmcp/utils';
 
+import { idTextOf } from '../../authorities/authorities.context';
 import { scopesFromClaims } from '../../utils/token-scopes.utils';
 import { anonymousCallerClaims } from './auth-token.utils';
 import { detectPrincipal, type AuthPrincipal } from './principal';
 
 /** The `iss` of a caller an in-process client names without one. */
 export const IN_PROCESS_ISSUER = 'direct';
+
+/** The issuers in-process entry points name for a user whose own they are not told, the WebMCP plugin's last. */
+export const FILLED_IN_ISSUERS: readonly string[] = [IN_PROCESS_ISSUER, 'webmcp'];
 
 /** The caller an in-process client names: a token, user claims, scopes and extra auth fields, each optional. */
 export interface InProcessCaller {
@@ -46,7 +50,16 @@ export function anonymousScopesOf(options: object | undefined): string[] {
 }
 
 /**
- * The claims of the caller: the given user (issuer `direct`, subject `direct` when it names none), or the anonymous
+ * The subject of a user a client names without one: `direct`, with a hash of the token for a caller with nothing else to
+ * tell it by, since what is kept per user is kept by the subject.
+ */
+function subjectWithoutName({ token, extra }: InProcessCaller): string {
+  const isNamed = [extra?.['userId'], extra?.['sub']].some((id) => idTextOf(id) !== undefined);
+  return token && !isNamed ? `direct:${sha256Hex(token).slice(0, 32)}` : 'direct';
+}
+
+/**
+ * The claims of the caller: the given user (issuer `direct`, a subject of `direct` when it names none), or the anonymous
  * caller of the session (`anon:<id>`) with the server's anonymous scopes.
  */
 function callerClaims(
@@ -54,7 +67,8 @@ function callerClaims(
   caller: InProcessCaller | undefined,
   sessionId: string,
 ): { sub: string; [claim: string]: unknown } {
-  if (caller?.user) return { iss: IN_PROCESS_ISSUER, ...caller.user, sub: caller.user.sub ?? 'direct' };
+  if (caller?.user)
+    return { iss: IN_PROCESS_ISSUER, ...caller.user, sub: caller.user.sub ?? subjectWithoutName(caller) };
   const anonymousId = sha256Hex(sessionId).slice(0, 32);
   return anonymousCallerClaims({ issuer: IN_PROCESS_ISSUER, scopes: anonymousScopesOf(options) }, anonymousId);
 }

@@ -5,7 +5,7 @@ import { EmptyResultSchema, UnsubscribeRequestSchema } from '@frontmcp/protocol'
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { InvalidInputError, InvalidMethodError } from '../../errors';
-import { mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
+import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 
 const inputSchema = z.object({
   request: UnsubscribeRequestSchema,
@@ -92,7 +92,8 @@ export default class UnsubscribeResourceFlow extends FlowBase<typeof name> {
 
     // Per MCP spec, unsubscribe should succeed even if the resource doesn't exist
     // or the session wasn't subscribed. We just silently succeed.
-    const wasSubscribed = this.scope.notifications.unsubscribeResource(sessionId, uri);
+    const connection = mcpRequestConnection(this.input.ctx);
+    const wasSubscribed = this.scope.notifications.unsubscribeResource(sessionId, uri, connection);
 
     if (wasSubscribed) {
       this.logger.info(`unsubscribe: session unsubscribed from resource ${uri}`);

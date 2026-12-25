@@ -155,7 +155,8 @@ and `revokeApproval(...)`.
 A user's approvals belong to its `sub`. A user whose token comes from another issuer than the server's own (transparent
 mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`), or whose token from local or remote mode names
 another issuer in `sub_id`, is named by issuer and subject, and so is every user of a server whose apps sign users in in
-more than one way (the issuer is then the one of the app's sign-in, `authInfo.extra.signInIssuer`),
+more than one way (the issuer is then the one of the app's sign-in, `authInfo.extra.signInIssuer`) and every user a host
+names in process with the `iss` of another issuer,
 `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the same `sub`
 at two issuers is two users. That id is the `userId` of its records and of webhook and recheck requests. To grant
 through the store for such a user, pass `userId: approvalUserId(sub, { principalIssuer, tenant })`. An own-issuer `sub`

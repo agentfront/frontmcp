@@ -10,6 +10,7 @@ import {
   Tool,
   ToolContext,
   ToolHook,
+  type DirectAuthContext,
   type DirectMcpServer,
   type FlowCtxOf,
 } from '@frontmcp/sdk';
@@ -420,6 +421,37 @@ describe('WebMcpPlugin', () => {
 
       expect(asAlice).toContain('"sub":"alice"');
       expect(asBob).toContain('"sub":"bob"');
+    });
+
+    it.each([
+      ['a user', { user: { sub: 'alice' }, extra: { tenant: 'acme' } }, { user: { sub: 'bob' } }],
+      ['a token', { token: 'token-1' }, { token: 'token-2' }],
+      ['nobody', {}, { user: { sub: 'bob' } }],
+    ])('finds its session again when the function names %s again', async (_known, caller, other) => {
+      let current: DirectAuthContext = caller;
+      await start({ authContext: () => current });
+
+      const first = JSON.stringify(await modelContext.execute('whoami'));
+      current = other;
+      await modelContext.execute('whoami');
+      current = caller;
+
+      expect(first).toContain('webmcp:');
+      expect(JSON.stringify(await modelContext.execute('whoami'))).toBe(first);
+    });
+
+    it("has one session for a user of the server's own, named with its issuer or without one", async () => {
+      let user: DirectAuthContext['user'] = { sub: 'alice' };
+      await start({ authContext: () => ({ user }) });
+      const sessionOf = async () => {
+        const { session } = (await modelContext.execute('whoami')) as { session: string };
+        return session;
+      };
+
+      const first = await sessionOf();
+      user = { sub: 'alice', iss: (server.scope as unknown as { auth: { issuer: string } }).auth.issuer };
+
+      expect(await sessionOf()).toBe(first);
     });
   });
 

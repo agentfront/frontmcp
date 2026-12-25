@@ -1,10 +1,4 @@
-import {
-  isAnonymousSubject,
-  issuerTenantSubjectKey,
-  resolveIssuer,
-  STATELESS_SESSION_ID,
-  tenantOf,
-} from '@frontmcp/sdk';
+import { callerOf, isAnonymousSubject, issuerTenantSubjectKey, STATELESS_SESSION_ID } from '@frontmcp/sdk';
 
 /** The auth info fields Remember keys a caller by: the request's `authInfo`, as `this.getAuthInfo()` returns it. */
 export interface RememberAuthInfo {
@@ -14,24 +8,19 @@ export interface RememberAuthInfo {
   user?: unknown;
 }
 
-/** The caller's user id: `extra.userId`, else `extra.sub`, else the client id. */
+/** The caller's user id, as `callerOf()` names them. */
 export function userIdOf(authInfo: RememberAuthInfo | undefined): string | undefined {
-  return (
-    (authInfo?.extra?.['userId'] as string | undefined) ??
-    (authInfo?.extra?.['sub'] as string | undefined) ??
-    authInfo?.clientId ??
-    undefined
-  );
+  return callerOf(authInfo)?.sub;
 }
 
 /**
  * The identity user-scoped memory is keyed by: the user id with the token's issuer, since a subject is unique only
- * within its issuer, and with the caller's tenant when the server sets `auth.tenant`.
+ * within its issuer, and with the caller's tenant when the server sets `auth.tenant`. Every stored key names the issuer,
+ * the server's own included, so it is `issuer`, not the `keptIssuer` that approvals and credentials are kept under.
  */
 export function userIdentityOf(authInfo: RememberAuthInfo | undefined): string | undefined {
-  const userId = userIdOf(authInfo);
-  if (!userId) return undefined;
-  return issuerTenantSubjectKey(resolveIssuer(authInfo as Record<string, unknown>), tenantOf(authInfo), userId);
+  const caller = callerOf(authInfo);
+  return caller && issuerTenantSubjectKey(caller.issuer, caller.tenant, caller.sub);
 }
 
 /** The signed-in user's identity, or undefined for an anonymous caller. */
