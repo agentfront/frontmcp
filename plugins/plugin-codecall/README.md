@@ -683,7 +683,9 @@ async execute({ ids }: { ids: string[] }) {
   anonymous calls without a session share one count.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
-  memory each instance counts alone. CodeCall's reserved names are never counted.
+  memory each instance counts alone. A memory store with `maxEntries` drops its least recently used entries to make room,
+  budget counts and the notes of used grants and answers included (in `review.storage` too). CodeCall's reserved names are never
+  counted.
 - **Cloudflare KV cannot count.** Under a `toolCalls` budget there every call is refused. The limit of a `recordsChanged`
   budget does not apply there: once a call reported records, the rest of its run is refused, and the next run starts
   anew. The server warns about such a budget when it starts. Set a `budgets.storage` that can count: Redis, Vercel KV,
