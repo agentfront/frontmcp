@@ -1,8 +1,7 @@
 // file: libs/adapters/src/skills/bundle/bundle.types.ts
 
+import type { ParameterMapper } from '@frontmcp/adapter-openapi';
 import type { SkillAction } from '@frontmcp/sdk';
-
-import type { ParameterMapper } from '../../openapi';
 
 /** HTTP methods an operation can have. SSE and websockets are out of scope. */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD';
@@ -34,7 +33,7 @@ export interface ServiceDescriptor {
  * one of these.
  *
  * The descriptor is shaped so it can be projected onto an `McpOpenAPITool` for
- * reuse of `@frontmcp/adapters/openapi`'s `buildRequest` / `parseResponse`
+ * reuse of `@frontmcp/adapter-openapi`'s `buildRequest` / `parseResponse`
  * runtime helpers — the SaaS analyzer ships the `mapper` array so the plugin
  * doesn't need to re-derive parameter locations from a raw OpenAPI spec.
  */
@@ -58,7 +57,7 @@ export interface OperationDescriptor {
    * Parameter mapper produced by the SaaS analyzer at OpenAPI parse time —
    * tells the executor which input keys land in path / query / header / cookie /
    * body slots, in which style, and in which media type. Used as it is by
-   * `@frontmcp/adapters/openapi`'s buildRequest.
+   * `@frontmcp/adapter-openapi`'s buildRequest.
    */
   mapper: ParameterMapper[];
   /** AuthBinding key (`bundle.authBindings[ref]`). */

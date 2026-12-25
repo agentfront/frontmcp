@@ -1,4 +1,4 @@
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App } from '@frontmcp/sdk';
 
 // The spec is a file on disk: a path relative to the working directory, an absolute path or a file: URL.

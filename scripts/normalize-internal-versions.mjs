@@ -2,8 +2,8 @@
 /**
  * Normalize the version line of every publishable workspace package.
  *
- * Sets `version` on each `libs/<x>/package.json` and `plugins/<x>/package.json`
- * to a single target version, and rewrites every internal `@frontmcp/*` entry in
+ * Sets `version` on each `libs/<x>/package.json`, `plugins/<x>/package.json` and
+ * `adapters/<x>/package.json` to a single target version, and rewrites every internal `@frontmcp/*` entry in
  * `dependencies` / `devDependencies` / `peerDependencies` / `optionalDependencies`
  * to that same exact version.
  *
@@ -36,7 +36,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const SECTIONS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
-const WORKSPACE_DIRS = ['libs', 'plugins'];
+const WORKSPACE_DIRS = ['libs', 'plugins', 'adapters'];
 const INTERNAL_SCOPE = '@frontmcp/';
 
 const argv = process.argv.slice(2);

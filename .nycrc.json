@@ -1,6 +1,6 @@
 {
   "all": true,
-  "include": ["libs/*/src/**/*.ts"],
+  "include": ["libs/*/src/**/*.ts", "adapters/*/src/**/*.ts"],
   "exclude": [
     "**/*.test.ts",
     "**/*.spec.ts",

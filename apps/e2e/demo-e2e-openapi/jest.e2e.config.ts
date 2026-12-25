@@ -34,6 +34,7 @@ const config: Config.InitialOptions = {
   moduleNameMapper: {
     '^@frontmcp/testing$': '<rootDir>/../../../libs/testing/src/index.ts',
     '^@frontmcp/sdk$': '<rootDir>/../../../libs/sdk/src/index.ts',
+    '^@frontmcp/adapter-openapi$': '<rootDir>/../../../adapters/adapter-openapi/src/index.ts',
     '^@frontmcp/adapters$': '<rootDir>/../../../libs/adapters/src/index.ts',
   },
   coverageDirectory: '../../../coverage/e2e/demo-e2e-openapi',

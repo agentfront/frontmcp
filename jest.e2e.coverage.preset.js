@@ -11,6 +11,7 @@ module.exports = {
   coverageReporters: ['json'],
   collectCoverageFrom: [
     '<rootDir>/../../../libs/sdk/src/**/*.ts',
+    '<rootDir>/../../../adapters/adapter-openapi/src/**/*.ts',
     '<rootDir>/../../../libs/adapters/src/**/*.ts',
     '<rootDir>/../../../libs/plugins/src/**/*.ts',
     '<rootDir>/../../../libs/auth/src/**/*.ts',

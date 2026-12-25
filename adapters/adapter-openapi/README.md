@@ -1,56 +1,78 @@
-# OpenAPI Adapter for FrontMCP
+# @frontmcp/adapter-openapi
 
-Automatically generate MCP tools from any OpenAPI 3.0/3.1 specification. This adapter converts OpenAPI endpoints into
-FrontMCP tools with full type safety, authentication support, and automatic request building.
+The OpenAPI adapter for FrontMCP servers. `OpenapiAdapter` reads an OpenAPI 3 description of a REST API when the server starts and gives your app one tool per operation, so you can put an API you already have in front of a model without writing a tool for each endpoint.
 
-## Features
+[![npm](https://img.shields.io/npm/v/@frontmcp/adapter-openapi.svg)](https://www.npmjs.com/package/@frontmcp/adapter-openapi) [![License](https://img.shields.io/npm/l/@frontmcp/adapter-openapi.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
-✅ **Universal Compatibility** - Works with any OpenAPI spec found on the internet
+## Install
 
-✅ **12+ Authentication Types** - Bearer, Basic, Digest, API Keys, mTLS, HMAC, AWS Signature V4, OAuth2, and more
-
-✅ **Full Type Safety** - Automatic Zod schema generation from JSON Schema
-
-✅ **Smart Request Building** - Parameters and bodies are sent as the document describes them: every `style`, forms and
-multipart bodies included
-
-✅ **Security Resolution** - Framework-agnostic authentication from context
-
-✅ **Custom Mappers** - Transform headers and body based on session data
-
-✅ **Output Transforms** - Modify output schemas, add schema to descriptions, transform response data
-
-✅ **Production Ready** - Comprehensive error handling, validation, and security protections
-
-## Quick Start
-
-### From URL
-
-```typescript
-import { OpenapiAdapter } from '@frontmcp/adapters';
-
-const adapter = new OpenapiAdapter({
-  name: 'my-api',
-  url: 'https://api.example.com/openapi.json',
-  baseUrl: 'https://api.example.com',
-});
+```bash
+npm install @frontmcp/adapter-openapi @frontmcp/sdk
 ```
 
-### From Local Spec
+Use it in a FrontMCP app: it depends on `@frontmcp/sdk`, so keep the two at the same version. It needs Node.js 24 or later.
 
-```typescript
-import { OpenapiAdapter } from '@frontmcp/adapters';
+## Usage
 
-import spec from './openapi.json';
+List the result of `OpenapiAdapter.init()` in an app's `adapters`:
 
-const adapter = new OpenapiAdapter({
-  name: 'my-api',
-  spec: spec, // Accepts object, or OAS30 / OAS31 / OAS32 OpenAPIObject from openapi-spec
-  baseUrl: 'https://api.example.com',
-});
+```ts
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
+import { App } from '@frontmcp/sdk';
+
+@App({
+  id: 'petstore',
+  name: 'Pet Store',
+  adapters: [
+    OpenapiAdapter.init({
+      name: 'petstore',
+      url: 'https://petstore3.swagger.io/api/v3/openapi.json',
+      baseUrl: 'https://petstore3.swagger.io/api/v3',
+    }),
+  ],
+})
+export class PetStoreApp {}
 ```
 
-## Configuration
+Each tool checks its arguments against the operation's parameters and body schema before it sends the request.
+
+Parsing the spec, generating the tools and building the requests is done by [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi). A request follows the document: each parameter's `style` and `explode`, and the media type of the body (JSON, a form, `multipart/form-data`, text).
+
+### From `@frontmcp/adapters`
+
+[`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters) installs this package and re-exports it: `@frontmcp/adapters` and `@frontmcp/adapters/openapi` give the same `OpenapiAdapter`, not a copy of it. An app that imports it from there needs no change.
+
+`@frontmcp/adapter-openapi/output-schema` exports one function, `outputSchemaOf(tool)`, without the adapter: `@frontmcp/adapters/skills` uses it.
+
+## Options
+
+| Option                   | Default         | Description                                                                                                         |
+| ------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `name`                   | Required        | Names the adapter. It must be unique in the process, and prefixes a tool whose name clashes with another tool's.    |
+| `baseUrl`                | Required        | Where the API is. Every request goes there: the `servers` of the document are not used.                             |
+| `spec` or `url`          | Required        | The document as an object, or where to read it when the server starts: an `http:` or `https:` URL, or a local file. |
+| `loadOptions`            | See below       | How the document is loaded: validation, `$ref`s, headers, timeout, redirects and which hosts are allowed.           |
+| `generateOptions`        | See below       | Which operations become tools, their names and how large a schema can be.                                           |
+| `polling`                | Off             | `{ enabled: true }` reads the `url` again every `intervalMs` and rebuilds the tools when it changed.                |
+| `staticAuth`             | None            | One credential for every caller.                                                                                    |
+| `authProviderMapper`     | None            | A function per security scheme that returns the credential of the call.                                             |
+| `securityResolver`       | None            | A function that returns the credentials of a call to a tool.                                                        |
+| `securitySchemesInInput` | None            | The security schemes whose credential is an argument of the tool.                                                   |
+| `passthroughCallerToken` | `false`         | Sends the MCP client's own token to operations with an HTTP bearer scheme.                                          |
+| `additionalHeaders`      | None            | Headers sent with every request.                                                                                    |
+| `headersMapper`          | None            | Changes the headers of a request from the context of its call.                                                      |
+| `bodyMapper`             | None            | Changes the body of a request from the context of its call.                                                         |
+| `inputTransforms`        | None            | Takes arguments away from the model and fills them in on the server.                                                |
+| `toolTransforms`         | None            | Changes names, descriptions, annotations, tags and visibility of tools.                                             |
+| `schemaTransforms`       | None            | Changes input and output schemas.                                                                                   |
+| `descriptionMode`        | `'summaryOnly'` | Which texts of an operation make the tool's description.                                                            |
+| `outputSchema`           | `'definition'`  | `mode` puts the output schema in the tool's definition, in its description, or in both.                             |
+| `dataTransforms`         | None            | Changes the answer of the API before the tool returns it, and output schemas and descriptions.                      |
+| `requestTimeoutMs`       | `30000`         | How long one request to the API can take.                                                                           |
+| `maxRequestSize`         | 10 MB           | The largest request body, in bytes. A larger one is not sent.                                                       |
+| `maxResponseSize`        | 10 MB           | The largest answer, in bytes. Reading stops there and the call fails.                                               |
+| `allowPathSlashes`       | `false`         | Accepts a `/` in a path parameter and sends it as `%2F`.                                                            |
+| `logger`                 | The SDK's       | Where the adapter writes its log lines.                                                                             |
 
 ### Basic Options
 
@@ -94,7 +116,7 @@ const adapter = new OpenapiAdapter({
     followRedirects: false, // Follow spec-URL redirects (FrontMCP default: false — secure; each hop is re-validated on mcp-from-openapi >= 2.5.0)
     // SECURITY: external $ref resolution is DISABLED by default (SSRF). Opt in
     // and restrict via refResolution; allowInternalIPs / allowedHosts also gate
-    // the spec-URL fetch. See "Spec Loading & $ref SSRF" under Security Protections.
+    // the spec-URL fetch. See "Spec Loading & $ref SSRF" under Security.
     // refResolution: { allowedProtocols: ['http', 'https'], allowedHosts: ['schemas.example.com'] },
   },
 });
@@ -122,7 +144,7 @@ const adapter = new OpenapiAdapter({
 
     // Custom filter
     filterFn: (operation) => {
-      return operation.tags?.includes('public');
+      return operation.tags?.includes('public') ?? false;
     },
 
     // Response handling
@@ -146,6 +168,8 @@ const adapter = new OpenapiAdapter({
 ```
 
 ## Authentication
+
+The examples read claims of your own from `ctx.authInfo.user`, such as `githubToken`. In TypeScript its type names the standard claims only, so cast it to the type of your claims.
 
 ### Forwarding the Caller's Token (opt-in)
 
@@ -207,9 +231,9 @@ const adapter = new OpenapiAdapter({
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
-  headersMapper: (authInfo, headers) => {
+  headersMapper: (ctx, headers) => {
     // Add tenant ID from session to header
-    const tenantId = authInfo.user?.tenantId;
+    const tenantId = ctx.authInfo.user?.tenantId;
     if (tenantId) {
       headers.set('X-Tenant-ID', tenantId);
     }
@@ -228,12 +252,12 @@ const adapter = new OpenapiAdapter({
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
-  bodyMapper: (authInfo, body) => {
+  bodyMapper: (ctx, body) => {
     // Add user ID to all request bodies
     return {
       ...body,
-      userId: authInfo.user?.id,
-      createdBy: authInfo.user?.email,
+      userId: ctx.authInfo.user?.id,
+      createdBy: ctx.authInfo.user?.email,
     };
   },
 });
@@ -244,7 +268,7 @@ that is the whole body. What it returns is sent in that media type, so a mapper 
 a file as a `Blob`, a `File`, a `Uint8Array` or an `ArrayBuffer`, and several files of one field as a list of them:
 
 ```typescript
-bodyMapper: (authInfo, body) => ({ ...body, avatar: new File([bytes], 'avatar.png', { type: 'image/png' }) }),
+bodyMapper: (ctx, body) => ({ ...body, avatar: new File([bytes], 'avatar.png', { type: 'image/png' }) }),
 ```
 
 ### Multiple Auth Providers
@@ -264,16 +288,16 @@ const adapter = new OpenapiAdapter({
   // Map security schemes to auth extractors
   authProviderMapper: {
     // GitHub OAuth security scheme
-    GitHubAuth: (authInfo) => authInfo.user?.githubToken,
+    GitHubAuth: (ctx) => ctx.authInfo.user?.githubToken,
 
     // Google OAuth security scheme
-    GoogleAuth: (authInfo) => authInfo.user?.googleToken,
+    GoogleAuth: (ctx) => ctx.authInfo.user?.googleToken,
 
     // API Key security scheme
-    ApiKeyAuth: (authInfo) => authInfo.user?.apiKey,
+    ApiKeyAuth: (ctx) => ctx.authInfo.user?.apiKey,
 
     // Slack OAuth security scheme
-    SlackAuth: (authInfo) => authInfo.user?.slackToken,
+    SlackAuth: (ctx) => ctx.authInfo.user?.slackToken,
   },
 });
 ```
@@ -282,7 +306,7 @@ const adapter = new OpenapiAdapter({
 
 - Each tool uses security schemes defined in your OpenAPI spec
 - The adapter looks up the scheme name in `authProviderMapper`
-- It calls the corresponding extractor to get the token from `authInfo.user`
+- It calls the corresponding extractor to get the token from `ctx.authInfo.user`
 - Different tools automatically use different tokens based on their security requirements
 - **Note:** Empty string tokens throw a descriptive error. Return `undefined` if no token is available.
 
@@ -296,27 +320,27 @@ const adapter = new OpenapiAdapter({
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
-  securityResolver: (tool, authInfo) => {
+  securityResolver: (tool, ctx) => {
     // Route by tool name prefix
     if (tool.name.startsWith('github_')) {
       return {
-        jwt: authInfo.user?.githubToken,
+        jwt: ctx.authInfo.user?.githubToken,
       };
     }
 
     if (tool.name.startsWith('google_')) {
       return {
-        jwt: authInfo.user?.googleToken,
+        jwt: ctx.authInfo.user?.googleToken,
       };
     }
 
     if (tool.name.startsWith('stripe_')) {
       return {
-        apiKey: authInfo.user?.stripeApiKey,
+        apiKey: ctx.authInfo.user?.stripeApiKey,
       };
     }
 
-    // No credential for other tools. Don't return `authInfo.token`: it was issued for this
+    // No credential for other tools. Don't return `ctx.authInfo.token`: it was issued for this
     // MCP server, not for the API (token passthrough).
     return {};
   },
@@ -385,7 +409,7 @@ const adapter = new OpenapiAdapter({
 
   // Other schemes (ApiKeyAuth) resolved from context
   authProviderMapper: {
-    ApiKeyAuth: (authInfo) => authInfo.user?.apiKey,
+    ApiKeyAuth: (ctx) => ctx.authInfo.user?.apiKey,
   },
 });
 ```
@@ -419,6 +443,18 @@ The adapter resolves authentication in this order:
 
 `generateOptions.includeSecurityInInput` also takes a list of scheme names (`includeSecurityInInput: ['BearerAuth']`), which works the same way: the named schemes are in the input and their values are sent, and the others still need a credential source.
 
+## Several callers
+
+The tools are the same for every caller: they are made once from the document, and again when `polling` finds a change. The adapter keeps nothing of a call: no arguments, credentials or answers.
+
+Whose account a request uses depends on where its credential comes from:
+
+- `staticAuth` and `additionalHeaders` are the server's own. Every caller who can call the tool uses that account, a caller with no identity too.
+- `authProviderMapper`, `securityResolver`, `headersMapper`, `bodyMapper` and `inputTransforms` run for each call and get its context, so they can use the credential of `ctx.authInfo.user`.
+- `passthroughCallerToken: true` sends the token the caller signed in to your server with.
+
+When none of them has a credential for a caller, an operation that needs one fails with `Authentication required for tool '…'` and nothing is sent. An operation without a security scheme is sent for every caller.
+
 ## Real-World Examples
 
 ### Multi-Tenant SaaS API
@@ -430,8 +466,8 @@ const adapter = new OpenapiAdapter({
   baseUrl: 'https://api.saas.com',
 
   // Inject tenant context
-  headersMapper: (authInfo, headers) => {
-    const tenantId = authInfo.user?.organizationId;
+  headersMapper: (ctx, headers) => {
+    const tenantId = ctx.authInfo.user?.organizationId;
     if (tenantId) {
       headers.set('X-Organization-ID', tenantId);
     }
@@ -460,8 +496,8 @@ const adapter = new OpenapiAdapter({
     'X-GitHub-Api-Version': '2022-11-28',
   },
 
-  headersMapper: (authInfo, headers) => {
-    const githubToken = authInfo.user?.githubToken;
+  headersMapper: (ctx, headers) => {
+    const githubToken = ctx.authInfo.user?.githubToken;
     if (githubToken) {
       headers.set('Authorization', `Bearer ${githubToken}`);
     }
@@ -525,22 +561,22 @@ const adapter = new OpenapiAdapter({
   // Map each security scheme to the right auth provider
   authProviderMapper: {
     // GitHub tools use GitHub OAuth token
-    'GitHubOAuth': (authInfo) => authInfo.user?.integrations?.github?.token,
+    'GitHubOAuth': (ctx) => ctx.authInfo.user?.integrations?.github?.token,
 
     // Slack tools use Slack OAuth token
-    'SlackOAuth': (authInfo) => authInfo.user?.integrations?.slack?.token,
+    'SlackOAuth': (ctx) => ctx.authInfo.user?.integrations?.slack?.token,
 
     // Stripe tools use Stripe API key
-    'StripeAuth': (authInfo) => authInfo.user?.integrations?.stripe?.apiKey,
+    'StripeAuth': (ctx) => ctx.authInfo.user?.integrations?.stripe?.apiKey,
   },
 });
 ```
 
 **Result:**
 
-- `github_getRepos` tool → Uses GitHub token from `authInfo.user.integrations.github.token`
-- `slack_postMessage` tool → Uses Slack token from `authInfo.user.integrations.slack.token`
-- `stripe_getCustomers` tool → Uses Stripe key from `authInfo.user.integrations.stripe.apiKey`
+- `github_getRepos` tool → Uses GitHub token from `ctx.authInfo.user.integrations.github.token`
+- `slack_postMessage` tool → Uses Slack token from `ctx.authInfo.user.integrations.slack.token`
+- `stripe_getCustomers` tool → Uses Stripe key from `ctx.authInfo.user.integrations.stripe.apiKey`
 - Each tool automatically gets the correct authentication!
 
 ## Input Schema Transforms
@@ -565,7 +601,7 @@ const adapter = new OpenapiAdapter({
   inputTransforms: {
     // Global transforms applied to ALL tools
     global: [
-      { inputKey: 'X-Tenant-Id', inject: (ctx) => ctx.authInfo.user?.tenantId },
+      { inputKey: 'X-Tenant-Id', inject: ({ ctx }) => ctx.authInfo.user?.tenantId },
       { inputKey: 'X-Correlation-Id', inject: () => crypto.randomUUID() },
     ],
   },
@@ -581,8 +617,8 @@ const adapter = new OpenapiAdapter({
   spec: mySpec,
   inputTransforms: {
     perTool: {
-      createUser: [{ inputKey: 'createdBy', inject: (ctx) => ctx.authInfo.user?.email }],
-      updateUser: [{ inputKey: 'modifiedBy', inject: (ctx) => ctx.authInfo.user?.email }],
+      createUser: [{ inputKey: 'createdBy', inject: ({ ctx }) => ctx.authInfo.user?.email }],
+      updateUser: [{ inputKey: 'modifiedBy', inject: ({ ctx }) => ctx.authInfo.user?.email }],
     },
   },
 });
@@ -611,7 +647,7 @@ const adapter = new OpenapiAdapter({
 
 The `inject` function receives a context object with:
 
-- `authInfo` - Authentication info from the MCP session
+- `ctx` - The context of the call: `ctx.authInfo`, `ctx.sessionId`, `ctx.traceId`
 - `env` - Environment variables (`process.env`)
 - `tool` - The OpenAPI tool being executed (access metadata, name, etc.)
 
@@ -719,36 +755,37 @@ const adapter = new OpenapiAdapter({
   name: 'my-api',
   baseUrl: 'https://api.example.com',
   spec: mySpec,
-  dataTransforms: {
-    outputSchemaDescriptionMode: 'summary', // or 'jsonSchema', 'compact', 'none'
+  outputSchema: {
+    mode: 'both', // or 'definition' (default), 'description'
+    descriptionFormat: 'summary', // (default) or 'jsonSchema'
   },
 });
 ```
 
-| Mode           | Description                                         | Example Output                                   |
-| -------------- | --------------------------------------------------- | ------------------------------------------------ |
-| `'none'`       | Don't add output schema to description (default)    | Original description only                        |
-| `'jsonSchema'` | Append full JSON Schema as a code block             | `## Output Schema\n\`\`\`json\n{...}\n\`\`\``    |
-| `'summary'`    | Append human-readable summary with property details | `## Returns\n- **id**: string (required)\n- ...` |
-| `'compact'`    | Append compact one-line summary                     | `Returns: object { id, name, email }`            |
+| `mode`          | Where the output schema is                  |
+| --------------- | ------------------------------------------- |
+| `'definition'`  | In the tool's `outputSchema` only (default) |
+| `'description'` | In the description only                     |
+| `'both'`        | In both                                     |
+
+| `descriptionFormat` | What is added to the description                                          |
+| ------------------- | ------------------------------------------------------------------------- |
+| `'summary'`         | `## Returns` and a line per property: `- **id**: string (required) - ...` |
+| `'jsonSchema'`      | `## Output Schema` and the JSON Schema as a code block                    |
 
 #### Custom Schema Formatter
 
-Provide your own formatter for `'summary'` or `'compact'` modes:
+Write the text yourself. The function can be async:
 
 ```typescript
 const adapter = new OpenapiAdapter({
   name: 'my-api',
   baseUrl: 'https://api.example.com',
   spec: mySpec,
-  dataTransforms: {
-    outputSchemaDescriptionMode: 'summary',
-    formatOutputSchema: (schema, mode) => {
-      if (mode === 'summary') {
-        return `This endpoint returns a ${schema.type} with ${Object.keys(schema.properties || {}).length} properties.`;
-      }
-      return `${schema.type}`;
-    },
+  outputSchema: {
+    mode: 'both',
+    descriptionFormatter: (schema) =>
+      `\n\nReturns a ${schema.type} with ${Object.keys(schema.properties || {}).length} properties.`,
   },
 });
 ```
@@ -758,7 +795,7 @@ const adapter = new OpenapiAdapter({
 Transform the `McpOpenAPITool` definition before it's converted to a FrontMCP tool. Use this to modify the output
 schema, description, or remove the output schema entirely.
 
-#### Remove Output Schema and Add to Description
+#### Change the Description from the Schema
 
 ```typescript
 const adapter = new OpenapiAdapter({
@@ -768,9 +805,7 @@ const adapter = new OpenapiAdapter({
   dataTransforms: {
     preToolTransforms: {
       global: {
-        // Remove schema from tool definition
-        transformSchema: () => undefined,
-        // Add schema info to description instead
+        // Gets the schema after `transformSchema`
         transformDescription: (desc, schema) =>
           schema ? `${desc}\n\nReturns: ${JSON.stringify(schema, null, 2)}` : desc,
       },
@@ -954,9 +989,9 @@ Transforms are applied in this order:
 1. **descriptionMode** - Basic description generation from OpenAPI summary/description
 2. **toolTransforms** - Tool metadata modifications (annotations, tags, etc.)
 3. **inputTransforms** - Input schema modifications (hide/inject fields)
-4. **dataTransforms** - Output schema and response modifications
-   - `outputSchemaDescriptionMode` (built-in) runs first
-   - `preToolTransforms` run second (can override built-in)
+4. **outputSchema** and **dataTransforms** - Output schema and response modifications
+   - `outputSchema` runs first
+   - `preToolTransforms` run second, and get the description and the schema it left
    - `postToolTransforms` are stored and run at execution time
 
 ### Error Handling
@@ -1161,11 +1196,12 @@ The adapter uses logging for diagnostics and security analysis. The logger is ha
 When using the adapter within a FrontMCP app, the SDK automatically injects the logger before `fetch()` is called:
 
 ```typescript
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App } from '@frontmcp/sdk';
 
 @App({
   id: 'my-api',
+  name: 'My API',
   adapters: [
     OpenapiAdapter.init({
       name: 'my-api',
@@ -1343,9 +1379,15 @@ fetch(url, {
 });
 ```
 
-## Security Protections
+## Security
 
-The adapter includes defense-in-depth security protections:
+- **Addresses come from the options.** Requests go to `baseUrl`, which must be `http:` or `https:` and can be an internal address. Neither an argument nor the document's `servers` can change it, and a redirect of the API is not followed.
+- **The document is trusted.** Its names, descriptions and `x-frontmcp` extension become the tools a model reads. Use a document from someone you trust, or keep a copy as `spec`.
+- **Logged URLs hold no credential.** A request's URL is logged without its user name, password, query and fragment.
+- **Answers are data.** What the API returns reaches the model as it is, errors included. Use `dataTransforms` to leave out what a model should not read.
+- **Left to you:** who can call which tool, how often, and which of the caller's rights the API checks. With one credential for every caller, the API can't tell them apart.
+
+### Checks
 
 | Protection            | Description                                                                           |
 | --------------------- | ------------------------------------------------------------------------------------- |
@@ -1355,7 +1397,7 @@ The adapter includes defense-in-depth security protections:
 | Request Size Limits   | Content-Length validation with integer overflow protection (`isFinite()` check)       |
 | Query Param Collision | Detects conflicts between security and user input parameters                          |
 
-See [`openapi.executor.ts`](./openapi.executor.ts) for implementation details.
+See [`openapi.security.ts`](./src/openapi.security.ts), [`openapi.utils.ts`](./src/openapi.utils.ts) and [`openapi.tool.ts`](./src/openapi.tool.ts) for implementation details.
 
 ### Spec Loading & `$ref` SSRF (GHSA-65h7-9wrw-629c)
 
@@ -1492,8 +1534,8 @@ const adapter = new OpenapiAdapter({
   baseUrl: 'https://api.example.com',
 
   authProviderMapper: {
-    GitHubAuth: (authInfo) => authInfo.user?.githubToken,
-    SlackAuth: (authInfo) => authInfo.user?.slackToken,
+    GitHubAuth: (ctx) => ctx.authInfo.user?.githubToken,
+    SlackAuth: (ctx) => ctx.authInfo.user?.slackToken,
   },
 });
 ```
@@ -1549,6 +1591,24 @@ const adapter = new OpenapiAdapter({
 //       credentials may be logged or exposed.
 ```
 
+## Limits
+
+| Limit                                  | Default                                    | Option                                            |
+| -------------------------------------- | ------------------------------------------ | ------------------------------------------------- |
+| Time for a request                     | 30 seconds                                 | `requestTimeoutMs`                                |
+| Request body                           | 10 MB                                      | `maxRequestSize`                                  |
+| Answer                                 | 10 MB                                      | `maxResponseSize`                                 |
+| Time to download the document          | 30 seconds                                 | `loadOptions.timeout`                             |
+| Size of a downloaded document          | 10 MB                                      | None                                              |
+| Time for an `inputTransforms` function | 5 seconds                                  | None                                              |
+| Size of a tool's schema                | 25,000 nodes, then it is cut shallower     | `generateOptions.maxSchemaNodes`                  |
+| Polling                                | Every 60 seconds, 10 seconds for a request | `polling.intervalMs` and `polling.fetchTimeoutMs` |
+| A poll that fails                      | 3 more tries, after 1, 2 and 4 seconds     | `polling.retry`                                   |
+
+- There is no limit on the number of tools. Choose operations with `generateOptions`, or use [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi) for an API too large to list as tools.
+- A failed request is not sent again.
+- An answer is read to its end before the tool returns it. JSON (`application/json`) is parsed, and everything else is returned as text, binary data too.
+
 ## Best Practices
 
 ### 1. Use Environment Variables
@@ -1580,8 +1640,8 @@ generateOptions: {
 ### 3. Handle Multi-Tenant
 
 ```typescript
-headersMapper: (authInfo, headers) => {
-  const tenantId = authInfo.user?.organizationId;
+headersMapper: (ctx, headers) => {
+  const tenantId = ctx.authInfo.user?.organizationId;
   if (!tenantId) {
     throw new Error('Tenant ID required');
   }
@@ -1625,11 +1685,24 @@ headersMapper: (authInfo, headers) => {
 - Server URL from OpenAPI spec failed SSRF validation
 - Only `http://` and `https://` protocols are allowed
 
-## Links
+## Docs
 
-- [mcp-from-openapi](https://github.com/agentfront/mcp-from-openapi) - Core OpenAPI to MCP converter (external package)
-- [FrontMCP SDK](https://www.npmjs.com/package/@frontmcp/sdk) - FrontMCP core SDK
+- [OpenAPI adapter](https://frontmcp.dev/reference/adapters/openapi): every option, credentials, transforms and spec polling
+- [Wrapping an OpenAPI service](https://frontmcp.dev/learn/wrapping-an-openapi-service): a step-by-step guide
+- [Pet Store from OpenAPI](https://frontmcp.dev/examples/pet-store-from-openapi): a whole API wrapped and made fit for a model
+
+## Related packages
+
+- [`@frontmcp/sdk`](https://www.npmjs.com/package/@frontmcp/sdk): the framework the adapter plugs into.
+- [`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters): the meta-package that re-exports this one.
+- [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi): for an API too large to list as tools.
+- [`@frontmcp/testing`](https://www.npmjs.com/package/@frontmcp/testing): end-to-end tests for the tools an adapter generates.
+- [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi): the OpenAPI-to-MCP converter underneath.
+
+## Contributing
+
+Source: [`adapters/adapter-openapi`](https://github.com/agentfront/frontmcp/tree/main/adapters/adapter-openapi). Issues and pull requests are welcome; see [CONTRIBUTING.md](https://github.com/agentfront/frontmcp/blob/main/CONTRIBUTING.md).
 
 ## License
 
-MIT
+Apache-2.0. See [LICENSE](https://github.com/agentfront/frontmcp/blob/main/LICENSE).

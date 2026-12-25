@@ -149,7 +149,7 @@ library's hello world was run, and every fact links to its source and check date
 
 - [`frontmcp`](https://www.npmjs.com/package/frontmcp) — the CLI: `create`, `dev`, `build`, `test`
 - [`@frontmcp/testing`](https://www.npmjs.com/package/@frontmcp/testing) — end-to-end tests for a server
-- [`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters) — generate tools from an OpenAPI spec
+- [`@frontmcp/adapter-openapi`](https://www.npmjs.com/package/@frontmcp/adapter-openapi) — generate tools from an OpenAPI spec
 - [`@frontmcp/auth`](https://www.npmjs.com/package/@frontmcp/auth) — the authentication layer the SDK uses
 - Plugins: [`@frontmcp/plugin-cache`](https://www.npmjs.com/package/@frontmcp/plugin-cache),
   [`@frontmcp/plugin-remember`](https://www.npmjs.com/package/@frontmcp/plugin-remember),

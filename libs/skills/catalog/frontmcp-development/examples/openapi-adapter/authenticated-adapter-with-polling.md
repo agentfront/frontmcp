@@ -20,7 +20,7 @@ Demonstrates configuring authentication (API key and bearer token) and automatic
 
 ```typescript
 // src/server.ts
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp } from '@frontmcp/sdk';
 
 // Your code: returns a token issued for the upstream API (secrets manager, token exchange, ...)

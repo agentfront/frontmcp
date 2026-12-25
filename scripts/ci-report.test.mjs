@@ -184,6 +184,13 @@ describe('coverage section', () => {
     assert.equal(coverage.total.lines, 92.47);
   });
 
+  test('a package of adapters/* is a package of its own', () => {
+    const summary = readFixture('coverage-summary.json');
+    const file = Object.keys(summary).find((name) => name.includes('/libs/di/src/'));
+    summary[file.replace('/libs/di/src/', '/adapters/adapter-openapi/src/')] = summary[file];
+    assert.ok(Object.keys(summarizeCoverage(summary).packages).includes('adapter-openapi'));
+  });
+
   test('lines overall go to the comment; the tables go to the job summary', () => {
     const { block, summary } = renderCoverageSection({ coverage, baseline, context });
     assert.deepEqual([block.meta.lines, Number(block.meta.change.toFixed(2)), block.meta.regressions], [92.47, 0.4, 0]);

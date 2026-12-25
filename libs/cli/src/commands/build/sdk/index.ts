@@ -54,7 +54,7 @@ export async function buildSdk(opts: ParsedArgs): Promise<void> {
     sourcemap: true,
     external: [
       '@frontmcp/sdk', '@frontmcp/di', '@frontmcp/utils',
-      '@frontmcp/auth', '@frontmcp/adapters', '@frontmcp/lazy-zod',
+      '@frontmcp/auth', '@frontmcp/adapter-openapi', '@frontmcp/adapters', '@frontmcp/lazy-zod',
       'reflect-metadata', 'better-sqlite3', 'fsevents',
       // Keep user's dependencies external
       ...Object.keys(pkg.dependencies || {}),
