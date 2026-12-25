@@ -168,6 +168,19 @@ export function requestAnsweredError(): PublicMcpError {
 export const CANCEL_FIRST =
   'cancel this run with codecall.cancel before you send the calls that did not run in a new script';
 
+/** What a refused resume adds when the server could not note its arguments, and so would not know them again. */
+export const ARGUMENTS_NOT_NOTED =
+  'the server could not note its arguments: send them again only with the "position" of the call they are for';
+
+/** `error`, a refused resume's, with {@link ARGUMENTS_NOT_NOTED}; one without a public message is the store's. */
+export function argumentsNotNotedError(runId: string, error: unknown): PublicMcpError {
+  const { message, code, statusCode, remedy } =
+    error instanceof PublicMcpError
+      ? error
+      : new PublicMcpError(`Run "${runId}" could not be read: nothing was run`, 'RUN_LOOKUP_FAILED', 503);
+  return new PublicMcpError(`${message}, and ${ARGUMENTS_NOT_NOTED}`, code, statusCode, undefined, remedy);
+}
+
 /** Corrected arguments that would leave the paused run's record over `runs.maxRecordBytes`: the run stays as it was. */
 export function runCorrectionTooLargeError(runId: string): PublicMcpError {
   return new PublicMcpError(

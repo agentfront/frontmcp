@@ -286,16 +286,17 @@ script's `Date` and `Math.random()` values, and runs the paused call live, with 
 only (arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays paused). Corrected
 arguments go to `review.reviewer` and `review.provider` first; when they want an approval, the person is asked in the
 same request through elicitation, or the answer is `needs_approval` for the Approval plugin (resume the run without
-arguments once granted). The run keeps the arguments sent last until the call ran, whatever the reviewers answer. Send
-`position` with them, the `paused.call.position` of the answer: they go to that call only. Without `position`, arguments
-sent before are for the call they were first sent for, and new ones for the paused call. A resume for another call than
-the paused one runs nothing: the answer is `denied` with `paused`, and its reason says how to go on (since 2.0,
-BC2-330). `position` is needed for a later call with the same arguments as an earlier one, for new arguments in a retry
-whose `requestState` is missing or cannot be verified, for those of a resume that was refused or failed before the
-run took them (while another request was resuming it, for one), and for any new ones once that happened to two sets. A tool
-of yours that asks the client before it calls `codecall.resume` must send it. Arguments the record has no room for in
-`runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The answer is a
-`codecall.execute` result, which may pause again.
+arguments once granted). When the caller may not call the tool with them, nobody is asked, and the answer is `denied`.
+The run keeps the arguments sent last until the call ran, whatever the reviewers answer. Send `position` with them, the
+`paused.call.position` of the answer: they go to that call only. Without `position`, arguments sent before are for the
+call they were first sent for, and new ones for the paused call. A resume for another call than the paused one runs
+nothing: the answer is `denied` with `paused`, and its reason says how to go on (since 2.0, BC2-330). `position` is
+needed for a later call with the same arguments as an earlier one, for new arguments in a retry whose `requestState` is
+missing or cannot be verified, for those of a resume that was refused or failed before the run took them (while another
+request was resuming it, for one), and for any new ones once that happened to two sets. An answer that says the server
+could not note the arguments means that they need it too. A tool of yours that asks the client before it calls
+`codecall.resume` must send it. Arguments the record has no room for in `runs.maxRecordBytes` are refused with
+`RUN_CORRECTION_TOO_LARGE`, with `position` as well. The answer is a `codecall.execute` result, which may pause again.
 `codecall.status` reads a run, and `codecall.cancel` ends a paused one and removes the link of its request (a later
 resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
 `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that cancels the request of a

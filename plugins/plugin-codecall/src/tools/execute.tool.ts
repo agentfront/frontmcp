@@ -76,6 +76,7 @@ import {
   pausedRunOf,
   pendingCallOf,
   retrySourceOf,
+  sentArgumentsOf,
   type PausedRun,
 } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
@@ -725,7 +726,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     }
     const { pause, journal, clock, random, outputs, startedAt } = claim.run;
     const pending = { call: pause.call, arguments: correctedArguments };
-    const source = { journal, clock, random, outputs, pending, sentArguments: pause.sentArguments };
+    const source = { journal, clock, random, outputs, pending, sentArguments: sentArgumentsOf(pause) };
     return this.runAndKeep(
       { script: pause.script, allowedTools: pause.allowedTools },
       { startedAt, source, keepPaused, pause, link },
@@ -757,13 +758,24 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /**
    * The server's reviewers' answer to the corrected call, as the one-call script `codecall.invoke` would send: they judge
    * scripts, and the stored script does not hold these arguments. When they want a person's approval, a client that can
-   * ask is asked. Undefined when the call may run: they allow it, or none are configured, or it was not corrected.
+   * ask is asked. Nobody is asked about a call the caller may not make now: it is `denied`. Undefined when the call may
+   * run: they allow it, or none are configured, or it was not corrected.
    */
   private async reviewCorrection(run: CodeCallPausedRunRecord): Promise<CodeCallReviewResult | undefined> {
     const service = this.tryGet(CodeCallReviewService);
-    const correctedArguments = run.pause.arguments;
+    const { allowedTools, arguments: correctedArguments } = run.pause;
     if (!service?.hasReviewers || !correctedArguments) return undefined;
-    const code = invocationScriptOf(run.pause.call.tool, correctedArguments);
+    const { tool, position } = run.pause.call;
+    if (await toolNoLongerAllowed(this.resultsCaller(allowedTools), [{ tool, arguments: correctedArguments }])) {
+      return {
+        status: 'denied',
+        reason:
+          `This caller may not call "${tool}" with these arguments now; the run was not resumed: send other arguments ` +
+          `with codecall.resume, and "position": ${position}, or resume it once the call is allowed; otherwise ` +
+          CANCEL_FIRST,
+      };
+    }
+    const code = invocationScriptOf(tool, correctedArguments);
     const surface = getCallSurface();
     const config = this.get(CodeCallConfig);
     const canElicit = clientCanElicit(this.scope, this.tryGetContext());

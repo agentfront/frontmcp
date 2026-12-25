@@ -262,7 +262,7 @@ function needsReplayedCalls(journal: RunJournal, pending: CodeCallJournalEntry):
 
 /** The position of the call the corrected arguments `args` were sent for before; undefined when they were not. */
 export function sentForCallOf(pause: CodeCallRunPause, args: Record<string, unknown>): number | undefined {
-  return sentArgumentsOf(pause)[argumentsHashOf(args)];
+  return sentArgumentsOf(pause)?.[argumentsHashOf(args)];
 }
 
 /** `pause` with the corrected arguments `args` for its call. Those sent for another call before stay noted for that one. */
@@ -272,8 +272,8 @@ export function correctedPauseOf(pause: CodeCallRunPause, args: Record<string, u
 }
 
 /** What the run's resumes sent so far, with the arguments the pause keeps, which an earlier version did not note. */
-function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCallRunPause): Record<string, number> {
-  return { ...(kept && { [argumentsHashOf(kept)]: call.position }), ...sentArguments };
+export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCallRunPause) {
+  return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
 }
 
 /** What the agent is told about a paused run. */

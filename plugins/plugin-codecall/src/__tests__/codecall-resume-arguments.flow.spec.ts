@@ -24,7 +24,8 @@ import {
 
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallPluginOptionsInput, CodeCallVmRuntime } from '../codecall.types';
-import { CodeCallRunStore } from '../runs/run-record.store';
+import { argumentsHashOf } from '../runs/run-journal';
+import { CodeCallRunStore, type CodeCallRunInput } from '../runs/run-record.store';
 
 jest.setTimeout(60_000);
 
@@ -214,6 +215,10 @@ beforeEach(() => {
   signIns = new Map();
 });
 
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 /** A promise, and the function that resolves it. */
 function signal(): { sent: Promise<void>; send: () => void } {
   let send: () => void = () => undefined;
@@ -367,6 +372,89 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('the arguments of a
 
       expect(await resume(runId)).toMatchObject({ status: 'ok', result: 5 });
       clock.mockRestore();
+    });
+
+    it('are noted for their call when the run of an earlier version, which kept only them, pauses again', async () => {
+      await start();
+      const { runId } = await answerOf('codecall.execute', { script: twoCalls(-1) });
+      signIns.set('o1', 1);
+      await resume(runId, { arguments: FOR_FIRST, position: 1 });
+      const { readPaused, keep } = CodeCallRunStore.prototype;
+      jest.spyOn(CodeCallRunStore.prototype, 'readPaused').mockImplementation(async function (
+        this: CodeCallRunStore,
+        ...args: Parameters<typeof readPaused>
+      ) {
+        const run = await readPaused.apply(this, args);
+        return run && { ...run, pause: { ...run.pause, sentArguments: undefined } };
+      });
+      const kept: Array<CodeCallRunInput['pause']> = [];
+      jest.spyOn(CodeCallRunStore.prototype, 'keep').mockImplementation(async function (
+        this: CodeCallRunStore,
+        ...args: Parameters<typeof keep>
+      ) {
+        kept.push(args[1].pause);
+        return keep.apply(this, args);
+      });
+
+      expect(await resume(runId)).toMatchObject({ status: 'tool_error', paused: { call: { position: 2 } } });
+
+      expect(kept.at(-1)).toMatchObject({
+        call: { position: 2 },
+        sentArguments: { [argumentsHashOf(FOR_FIRST)]: 1 },
+      });
+    });
+
+    describe('when the server cannot note those of a refused resume', () => {
+      const HINT =
+        'the server could not note its arguments: send them again only with the "position" of the call they are for';
+      const failsToNote = (times: number) => {
+        const note = jest.spyOn(CodeCallRunStore.prototype, 'noteUnplaced');
+        for (let time = 0; time < times; time++) note.mockRejectedValueOnce(new Error('the store is down'));
+      };
+
+      it('the answer says that they need their position', async () => {
+        await start();
+        const { runId } = await answerOf('codecall.execute', { script: twoCalls() });
+        failsToNote(2);
+
+        const refused = await resume(runId, { arguments: FOR_SECOND, position: 2 });
+
+        expect(refused).toMatchObject(PAUSED_AT_FIRST);
+        expect(refused.reason).toContain(
+          `This codecall.resume is for call 2 of the run, and ${HINT}; the run is paused`,
+        );
+      });
+
+      it('so does the error of a run another request has, or whose record the store does not give', async () => {
+        await start();
+        const { runId } = await answerOf('codecall.execute', { script: twoCalls() });
+        const claim = jest.spyOn(CodeCallRunStore.prototype, 'claim').mockResolvedValueOnce(undefined);
+        failsToNote(2);
+        const others = (await client.callTool('codecall.resume', { runId, arguments: FOR_FIRST })) as CallToolResult;
+        claim.mockRejectedValueOnce(new Error('the store is down'));
+        failsToNote(2);
+        const down = (await client.callTool('codecall.resume', { runId, arguments: FOR_FIRST })) as CallToolResult;
+
+        expect(others).toMatchObject(NOT_PAUSED);
+        expect(others.content).toEqual([
+          { type: 'text', text: expect.stringMatching(`is being resumed .*, and ${HINT}`) },
+        ]);
+        expect(down).toMatchObject({ isError: true, _meta: { code: 'RUN_LOOKUP_FAILED' } });
+        expect(down.content).toEqual([{ type: 'text', text: expect.stringContaining(`nothing was run, and ${HINT}`) }]);
+        expect(await resume(runId, { arguments: FOR_FIRST, position: 1 })).toMatchObject({ result: [5, 100] });
+      });
+
+      it('the answer does not when a second attempt notes them', async () => {
+        await start();
+        const { runId } = await answerOf('codecall.execute', { script: twoCalls() });
+        failsToNote(1);
+
+        const refused = await resume(runId, { arguments: FOR_SECOND, position: 2 });
+
+        expect(refused.reason).toContain('This codecall.resume is for call 2 of the run; the run is paused');
+        const again = await resume(runId, { arguments: FOR_SECOND });
+        expect(again.reason).toContain('This request may repeat an earlier one that was refused');
+      });
     });
   });
 

@@ -29,6 +29,7 @@ const TOKEN = 'sk-resume-approval-0001';
 
 /** The calls that reached their tool, in turn. */
 let calls: string[] = [];
+let refundsAreOn = true;
 
 @Tool({ name: 'orders.note', description: 'Adds a note to an order', inputSchema: { id: z.string() } })
 class NoteOrderTool extends ToolContext {
@@ -42,6 +43,8 @@ class NoteOrderTool extends ToolContext {
   name: 'orders.refund',
   description: 'Refunds part of an order',
   inputSchema: { id: z.string(), cents: z.number().int().positive() },
+  enabled: { get: () => refundsAreOn, subscribe: () => () => undefined },
+  authorities: { attributes: { conditions: [{ path: 'input.id', op: 'neq', value: 'o9' }] } },
 })
 class RefundOrderTool extends ToolContext {
   async execute({ id, cents }: { id: string; cents: number }) {
@@ -87,7 +90,8 @@ function configOf(runtime: CodeCallVmRuntime, elicitation = true) {
     mode: 'codecall_only',
     vm: { preset: 'secure', runtime },
     runs: { storage: { type: 'memory' } },
-    review: { reviewer, policy: 'Refunds' },
+    // A tool whose rule reads the arguments is not one a script is known to have
+    review: { reviewer, policy: 'Refunds', rules: { availability: false } },
   });
   @App({ id: 'shop', name: 'Shop', tools: [NoteOrderTool, RefundOrderTool, VoidOrderTool], plugins: [plugin] })
   class ShopApp {}
@@ -95,12 +99,24 @@ function configOf(runtime: CodeCallVmRuntime, elicitation = true) {
     info: { name: 'codecall-resume-approval', version: '1.0.0' },
     apps: [ShopApp],
     logging: { level: LogLevel.Off },
+    authorities: {},
     ...(elicitation && { elicitation: { enabled: true } }),
   };
 }
 
+/** The answer to a corrected refund the caller may not make: nobody is asked, and nothing ran. */
+const MAY_NOT_REFUND = {
+  status: 'denied',
+  reason:
+    'This caller may not call "orders.refund" with these arguments now; the run was not resumed: send other arguments ' +
+    'with codecall.resume, and "position": 2, or resume it once the call is allowed; otherwise cancel this run with ' +
+    'codecall.cancel before you send the calls that did not run in a new script',
+  paused: { call: { position: 2, tool: 'orders.refund' } },
+};
+
 beforeEach(() => {
   calls = [];
+  refundsAreOn = true;
 });
 
 describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected arguments to approve, on %s', (runtime) => {
@@ -162,6 +178,29 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
       expect(denied).toMatchObject({ status: 'denied', paused: { call: { tool: 'orders.refund' } } });
       expect(denied.reason).toContain('it cannot be shown to a person in full here');
       expect([questions, calls]).toEqual([[], ['note o1']]);
+    });
+
+    it('asks nobody about a call whose tool is switched off, and makes it once the tool is back on', async () => {
+      const runId = await pausedRun([true]);
+      refundsAreOn = false;
+
+      expect(await answerOf('codecall.resume', { runId, arguments: CORRECTED })).toMatchObject(MAY_NOT_REFUND);
+      expect([questions, calls]).toEqual([[], ['note o1']]);
+
+      refundsAreOn = true;
+      expect(await answerOf('codecall.resume', { runId })).toMatchObject({ status: 'ok', result: 5 });
+      expect([questions.length, calls]).toEqual([1, ['note o1', 'refund o1 5']]);
+    });
+
+    it('asks nobody about arguments a rule of the tool refuses, and takes others', async () => {
+      const runId = await pausedRun([true]);
+
+      const refused = await answerOf('codecall.resume', { runId, arguments: { id: 'o9', cents: 5 } });
+
+      expect(refused).toMatchObject(MAY_NOT_REFUND);
+      expect([questions, calls]).toEqual([[], ['note o1']]);
+      expect(await answerOf('codecall.resume', { runId, arguments: CORRECTED })).toMatchObject({ status: 'ok' });
+      expect([questions.length, calls]).toEqual([1, ['note o1', 'refund o1 5']]);
     });
 
     it('says why nobody can be asked on a server without elicitation, though the client supports it', async () => {
@@ -265,6 +304,20 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
         reason: 'A person reads each refund; the person did not approve it',
         paused: { call: { position: 2, tool: 'orders.refund' } },
       });
+      expect(calls).toEqual(['note o1']);
+    });
+
+    it('asks nobody about a call whose tool is switched off, before the person answers or after', async () => {
+      const args = { runId: await pausedRun(SCRIPT), arguments: CORRECTED };
+      const asked = await send('codecall.resume', args);
+      refundsAreOn = false;
+
+      const again = await send('codecall.resume', args);
+      const answered = await send('codecall.resume', args, answering(asked, true));
+
+      expect([questionsOf(again), questionsOf(answered)]).toEqual([[], []]);
+      expect(again.structuredContent).toMatchObject(MAY_NOT_REFUND);
+      expect(answered.structuredContent).toMatchObject(MAY_NOT_REFUND);
       expect(calls).toEqual(['note o1']);
     });
 

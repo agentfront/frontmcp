@@ -8,7 +8,15 @@ import type { CodeCallPausedRunRecord, CodeCallRunStore } from '../runs/run-reco
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import type { CodeCallExecuteResult } from './execute.schema';
 import { CodeCallScriptTool } from './execute.tool';
-import { CANCEL_FIRST, keepCorrection, readPausedRun, runAlreadyContinuedError, runNotFoundError } from './paused-runs';
+import {
+  ARGUMENTS_NOT_NOTED,
+  argumentsNotNotedError,
+  CANCEL_FIRST,
+  keepCorrection,
+  readPausedRun,
+  runAlreadyContinuedError,
+  runNotFoundError,
+} from './paused-runs';
 import {
   resumeToolDescription,
   resumeToolInputSchema,
@@ -65,18 +73,18 @@ export default class ResumeTool extends CodeCallScriptTool {
         // A verified retry goes on: its arguments went to the call they were for, or the pause keeps them
         if (carried) return { run };
         const why = await this.whyNotForPausedCall(runs, input, sentFor);
-        if (why) return notResumedAnswer(run, why);
+        if (why) {
+          const isKnown = isNoted || (await this.noteUnplaced(runs, runId, sentArguments));
+          return notResumedAnswer(run, isKnown ? why : `${why}, and ${ARGUMENTS_NOT_NOTED}`);
+        }
       }
       if (!sentArguments) return { run };
-      const corrected = await keepCorrection(runs, run, this, sentArguments);
-      isNoted = true;
-      return { run: corrected, sentArguments };
+      return { run: await keepCorrection(runs, run, this, sentArguments), sentArguments };
     } catch (error: unknown) {
       // Nothing resumes a run that is gone
       isNoted ||= error instanceof PublicMcpError && ['RUN_NOT_FOUND', 'RUN_CANCELLED'].includes(error.code);
-      throw error;
-    } finally {
-      if (sentArguments && !isNoted) await this.noteUnplaced(runs, runId, sentArguments);
+      if (isNoted || (await this.noteUnplaced(runs, runId, sentArguments))) throw error;
+      throw argumentsNotNotedError(runId, error);
     }
   }
 
@@ -101,18 +109,18 @@ export default class ResumeTool extends CodeCallScriptTool {
     return undefined;
   }
 
-  private async noteUnplaced(
-    runs: CodeCallRunStore,
-    runId: string,
-    sentArguments: Record<string, unknown>,
-  ): Promise<void> {
+  /** Notes the arguments of a refused resume; false when the store failed twice, and the answer is to say so. */
+  private async noteUnplaced(runs: CodeCallRunStore, runId: string, sentArguments: unknown): Promise<boolean> {
     const { lifetimeSeconds } = this.get(CodeCallConfig).getAll().runs.pause;
+    const note = () => runs.noteUnplaced(runId, this, argumentsHashOf(sentArguments), lifetimeSeconds);
     try {
-      await runs.noteUnplaced(runId, this, argumentsHashOf(sentArguments), lifetimeSeconds);
+      await note().catch(note);
+      return true;
     } catch (error: unknown) {
       this.logger?.warn('codecall: could not note the arguments of a resume that was refused', {
         error: error instanceof Error ? error.message : String(error),
       });
+      return false;
     }
   }
 }

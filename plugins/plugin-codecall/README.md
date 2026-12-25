@@ -317,23 +317,25 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   second time.
 - **Corrected arguments.** They go to the server's reviewers first (`reviewer`, `provider`), as the one-call script
   `codecall.invoke` would send them. When the reviewers want a person's approval, the person is asked in the same
-  request where the server and the client support [elicitation](#approvals). With the Approval plugin and no
-  elicitation the answer is `needs_approval`: once it is granted, resume the run without `arguments`. Any answer of the
-  reviewers but `allow`, a review that fails, and a person who does not approve, leave the run paused. The run keeps
-  the corrected arguments through all of these: a later resume without `arguments` sends them to the reviewers again,
-  and never makes the call as the script had it.
+  request where the server and the client support [elicitation](#approvals). With the Approval plugin and no elicitation
+  the answer is `needs_approval`: once it is granted, resume the run without `arguments`. When the caller may not call
+  the tool with them, no reviewer and no person is asked, and the answer is `denied`. Any answer of the reviewers but
+  `allow`, a review that fails, and a person who does not approve, leave the run paused. The run keeps the corrected
+  arguments through all of these: a later resume without `arguments` sends them to the reviewers again, and never makes
+  the call as the script had it.
 - **The call they are for.** Corrected arguments are for one call. With `position` it is the call at that position.
-  Without it, arguments the run was sent before are for the call they were first sent for, and new ones for the call
-  the run is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with
+  Without it, arguments the run was sent before are for the call they were first sent for, and new ones for the call the
+  run is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with
   `paused`, its `reason` names both calls and says how to go on, and the run stays paused. So a `codecall.resume` with
   `position` is safe to send again: once its call ran, it runs nothing. A later call that needs the same arguments as an
   earlier one needs its `position`, and so do new arguments when it cannot be told which call they are for: in a retry
   whose `requestState` is missing or cannot be verified, and when a resume with them was refused or failed before the
   run took them, for example while another request was resuming it. Once that happened to two different sets, any new
-  arguments need it. Send it as well from a tool of yours that asks the client before it calls `codecall.resume`:
-  another request may resume the run meanwhile, and only `position` says which call the tool's arguments are for. A
-  `codecall.resume` that stopped at a later call for the client goes on in its retry with a verified `requestState`, and
-  that call runs with the arguments it has.
+  arguments need it. When the server could not note the arguments of a refused resume, the answer says so: send them
+  again only with `position`. Send it as well from a tool of yours that asks the client before it calls
+  `codecall.resume`: another request may resume the run meanwhile, and only `position` says which call the tool's
+  arguments are for. A `codecall.resume` that stopped at a later call for the client goes on in its retry with a
+  verified `requestState`, and that call runs with the arguments it has.
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has. When a resumed run stops again and its record has no room, it is not paused, as with
