@@ -10,7 +10,7 @@ import {
   type HookRecord,
   type ProviderType,
 } from '../common';
-import { classesOf, hooksOfClass } from '../common/decorators/class-hooks';
+import { hooksOfClass, staticTargetOf } from '../common/decorators/class-hooks';
 import { InvalidHookFlowError } from '../errors/mcp.error';
 import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
@@ -28,12 +28,6 @@ function hookMemberOf(holder: object, { key, method }: HookMetadata): PropertyDe
     if (member) return member;
   }
   return undefined;
-}
-
-/** The class a static hook runs on: a function another decorator put in the place of `cls` can lack its static methods. */
-function staticTargetOf(cls: Function, { key, method }: HookMetadata): Function {
-  const mostDerivedFirst = classesOf(cls).reverse();
-  return mostDerivedFirst.find((holder) => (key ?? method) in holder) ?? cls;
 }
 
 /**

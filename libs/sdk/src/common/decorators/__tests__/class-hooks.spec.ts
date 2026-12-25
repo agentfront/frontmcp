@@ -276,6 +276,36 @@ it.each(FIXTURE_COMPILERS)(
   },
 );
 
+it.each(FIXTURE_COMPILERS)(
+  'runs a static step of a flow class on the class, where another decorator returns a function in its place (%s)',
+  async (compiler) => {
+    const { Steps, Own } = load(
+      compiler,
+      `const replaced = (cls: any, _context?: unknown): any => {
+        const make: any = function (...args: unknown[]) { return Reflect.construct(cls, args, make); };
+        make.prototype = Object.create(cls.prototype, { constructor: { value: make } });
+        return make;
+      };
+      @replaced export class Steps {
+        static label() { return 'steps'; }
+        @ToolHook.Will('execute') static check(this: any, ctx: any) { ctx.ran = this.label(); }
+      }
+      export class Own extends (Steps as any) {
+        static label() { return 'own'; }
+        static check(this: any, ctx: any) { ctx.ran = this.label(); }
+      }`,
+    );
+    const ranBy = async (cls: Class) => {
+      const flow = new cls();
+      await collectFlowHookMap(cls)['willExecute'][0].method(flow);
+      return flow['ran'];
+    };
+
+    expect(await ranBy(Steps)).toBe('steps');
+    expect(await ranBy(Own)).toBe('own');
+  },
+);
+
 describe('a hook on a setter', () => {
   const SETTER = `const hook = ToolHook.Will('execute') as any;
     export class Setter { @hook set check(_value: unknown) {} }`;

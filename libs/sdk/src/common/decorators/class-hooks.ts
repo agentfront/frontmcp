@@ -92,6 +92,12 @@ export function classesOf(ctor: Function): Function[] {
   return classes;
 }
 
+/** The class a static hook runs on: a function another decorator put in the place of `cls` can lack its static methods. */
+export function staticTargetOf(cls: Function, { key, method }: HookMetadata): Function {
+  const mostDerivedFirst = classesOf(cls).reverse();
+  return mostDerivedFirst.find((holder) => (key ?? method) in holder) ?? cls;
+}
+
 /**
  * The hooks a class declares and those it inherits, the base class's first, whichever kind of decorator each class was
  * compiled with. A method that is overridden without a decorator stays the hook its base class made of it. One the

@@ -1,5 +1,5 @@
 import { type HookMetadata } from '../common';
-import { hooksOfClass } from '../common/decorators/class-hooks';
+import { hooksOfClass, staticTargetOf } from '../common/decorators/class-hooks';
 import { InvalidHookFlowError } from '../errors/mcp.error';
 import { notAFunctionMessage } from '../hooks/entry-class-hooks';
 import { hookOwnerName, orderByConstraints } from '../hooks/hook-order';
@@ -83,7 +83,7 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
       _order: order++,
       method: async (ctx: any, next = NO_NEXT) => {
         const skipHook = () => (m.type === 'around' ? next() : undefined);
-        const target = m.static ? (FlowClass as any) : ctx;
+        const target = m.static ? (staticTargetOf(FlowClass, m) as any) : ctx;
         const impl =
           typeof (m as any).method === 'function'
             ? (m as any).method
@@ -94,9 +94,9 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
         if (m.filter && !(await m.filter(ctx))) return skipHook();
 
         if (m.type === 'around') {
-          return m.static ? impl.call(FlowClass, ctx, next) : impl.call(ctx, ctx, next);
+          return impl.call(target, ctx, next);
         } else {
-          return m.static ? impl.call(FlowClass, ctx) : impl.call(ctx, ctx);
+          return impl.call(target, ctx);
         }
       },
     };
