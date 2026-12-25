@@ -437,6 +437,8 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
         if (access.outcome === 'failed') throw access.error;
         if (access.outcome === 'refused') return false;
       }
+      // Another connection may have the session since the check, with a caller of its own
+      if (this.scope.notifications.getRegisteredServer(session.sessionId) !== session) return false;
       const isThisSession = (registered: RegisteredServer) => registered.sessionId === session.sessionId;
       this.scope.notifications.sendCustomNotification(CHANNEL_NOTIFICATION_METHOD, message, isThisSession);
       return true;

@@ -537,6 +537,24 @@ describe('events:publish to Claude Code sessions', () => {
       expect(messagesOf(toAda)).toHaveLength(1);
     });
 
+    it('sends an event to no client over a network that takes the session over while its caller is checked', async () => {
+      const [toDesk, toWeb] = [jest.fn(), jest.fn()];
+      const [desk, web] = [toDesk, toWeb].map((notification) => ({ notification }) as never);
+      scope.notifications.enterSession('ada-session', desk, ada);
+      scope.notifications.setClientCapabilities('ada-session', DECLARES_CHANNELS, desk);
+      vaultAuthorize.mockImplementationOnce(async () => {
+        scope.notifications.registerServer('ada-session', web);
+        scope.notifications.setClientCapabilities('ada-session', DECLARES_CHANNELS);
+        scope.notifications.setCaller('ada-session', callerNamed('ada', ['guest']));
+      });
+
+      await publisherOf(scope).publish(vaultOpened, { vaultId: 'v-1' });
+
+      expect(vaultAuthorize).toHaveBeenCalledTimes(1);
+      expect([toDesk, toWeb].map(messagesOf)).toEqual([[], []]);
+      scope.notifications.leaveSession('ada-session', desk);
+    });
+
     it('leaves out a session whose access could not be checked, and still sends to the others', async () => {
       const toBob = connect(scope, 'bob-session', { declaresChannels: true, caller: bob });
       const toAda = connect(scope, 'ada-session', { declaresChannels: true, caller: ada });

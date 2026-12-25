@@ -205,15 +205,13 @@ export async function createInMemoryServer(
         authInfo: {
           ...currentAuthInfo,
           sessionId,
-          // What the call sends goes to this connection, also while another one has the session
+          // What the call sends and declares is this connection's, also while another one has the session
           transport: onConnection(elicitTransportOf(sessionId), mcpServer),
         },
         // The flow registry puts these in the request context it creates for the call (#706)
         ...(options?.workerEnv !== undefined ? { platformEnv: options.workerEnv } : {}),
         // Its own request with its own caller, also when the client calls while another request runs
         ownRequest: true,
-        // What the client subscribes to is this connection's, also while another one has the session
-        connection: mcpServer,
       };
       // One request at a time in a browser build without AsyncContext, so overlapping requests
       // never read each other's request context (a no-op on Node). What the handler does without a flow of its

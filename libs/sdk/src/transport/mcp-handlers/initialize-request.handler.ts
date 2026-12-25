@@ -17,7 +17,7 @@ import {
 import { type SdkAuthInfo } from '../../server/server.types';
 import { INITIALIZE_PROTOCOL_VERSIONS } from '../mcp-20260728/protocol-20260728.constants';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
-import { inProcessConnectionOf } from './mcp-surface';
+import { mcpRequestConnection } from './mcp-surface';
 
 /**
  * Persist initialization data to the session cache and transport adapter.
@@ -76,7 +76,7 @@ export default function initializeRequestHandler({
       const sessionId = ctx.authInfo?.sessionId;
       const session = sessionId ? scope.notifications.getRegisteredServer(sessionId) : undefined;
       // The connection that declares itself: the one that has the session after an `await` may be another client's
-      const connection = inProcessConnectionOf(ctx) ?? session?.server;
+      const connection = mcpRequestConnection(ctx) ?? session?.server;
 
       let detectedPlatform: ReturnType<typeof detectPlatformFromCapabilities> = undefined;
 
