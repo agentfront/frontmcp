@@ -753,6 +753,22 @@ plugins/
 - `context-extension.ts` — `declare module '@frontmcp/sdk' { interface ExecutionContextBase { readonly myProp: T } }`
 - `plugin.ts` — The `@Plugin()` decorated class. Lists `providers`, `exports`, `contextExtensions`, `tools`
 
+## Nx Generator
+
+```bash
+nx generate @frontmcp/nx:plugin my-plugin --project=my-app
+```
+
+Creates a `DynamicPlugin` subclass in `src/plugins/my-plugin.plugin.ts`.
+
+For a plugin you publish as its own npm package:
+
+```bash
+nx generate @frontmcp/nx:lib my-plugin --libType=plugin --publishable --importPath=frontmcp-plugin-my-plugin
+```
+
+This also writes a spec, a `package.json`, a `README.md` with fixed sections and `examples/basic`, a small server that uses the plugin, with a spec of its own.
+
 ## Common Patterns
 
 | Pattern                        | Correct                                                                                              | Incorrect                                                             | Why                                                                                                |
