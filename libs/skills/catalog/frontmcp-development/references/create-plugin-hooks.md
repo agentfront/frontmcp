@@ -103,7 +103,7 @@ These stages shape only a client's answer, not the one a tool gets from `this.ca
 
 ### Where a Hook Can Be Declared
 
-- On a method, a `static` one included, and on a getter or a field that holds a function. A flow cannot call a `#private` method: a hook decorator on one logs a warning, and the hook does not run. TypeScript's `private` keyword is fine. A hook on a setter, or on a method that a plain value overrides, stops the server at startup (`InvalidHookFlowError`).
+- On a method, a `static` one included, and on a getter or a field that holds a function. A flow cannot call a `#private` method: a hook decorator on one logs a warning, and the hook does not run. TypeScript's `private` keyword is fine. A hook on a setter, or on a method that a plain value overrides, stops the server at startup (`InvalidHookFlowError`; with standard decorators, one on a setter is refused where the class is defined, with `InvalidDecoratorMetadataError`).
 - On a base class. A class has the hooks of its base classes, which run before its own at equal priority: a check that has to run before one of them needs a lower `priority`. An overridden method stays the hook its base class made of it. To give it another `priority`, declare it as the same hook (flow, type and stage) again: it is one hook and runs once, in the base class's place among the hooks of that priority. With another `filter` or `appliesTo`, or without a `priority`, `before` or `after` of the base class (`priority: 0` and `before: []` drop it), the class has both hooks, so a subclass cannot narrow a check of its base class: where both match a call, the method runs twice.
 
 ## Hook Order

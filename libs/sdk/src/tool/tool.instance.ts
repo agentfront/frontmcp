@@ -9,6 +9,7 @@ import {
   ToolEntry,
   ToolKind,
   type EntryOwnerRef,
+  type HookRecord,
   type OutputParseOptions,
   type ParsedToolResult,
   type SafeTransformResult,
@@ -58,6 +59,8 @@ export class ToolInstance<
   readonly scope: ScopeEntry;
   /** The hook registry for this tool's scope (captured at construction) */
   readonly hooks: HookRegistry;
+  /** What this entry registered of its class's hooks */
+  classHooks: readonly HookRecord[] = [];
 
   constructor(record: ToolRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
     super(record);
@@ -114,6 +117,7 @@ export class ToolInstance<
 
     // Register valid hooks
     if (validHooks.length > 0) {
+      this.classHooks = validHooks;
       await this.hooks.registerHooks(this.record.provide, ...validHooks);
     }
 

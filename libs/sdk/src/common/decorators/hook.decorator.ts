@@ -95,6 +95,13 @@ function make(flow: FlowName, type: HookStageType) {
         declareLegacyHook(meta.static ? target : target.constructor, meta);
         return undefined;
       }
+      if (standard.kind === 'setter') {
+        throw new InvalidDecoratorMetadataError(
+          `${type}('${stage}')`,
+          meta.method,
+          'a setter returns no function to run: declare the hook on a method, or on the getter',
+        );
+      }
       if (standard.private) {
         console.warn(
           `[hook] ${type}('${stage}') on ${meta.method} never runs: a flow cannot call a #private method. ` +

@@ -399,6 +399,67 @@ describe('calls to a lazy app', () => {
     );
   });
 
+  it('keeps the hooks of a tool class it shares with an app that loaded while the refused one was imported', async () => {
+    const ran: string[] = [];
+
+    @Tool({ name: 'wipe', description: 'Wipe a record', inputSchema: {} })
+    class WipeTool extends ToolContext {
+      @(FlowHooksOf('tools:call-tool').Will('execute'))
+      check() {
+        ran.push('check');
+      }
+
+      async execute() {
+        ran.push('wipe');
+        return 'wiped';
+      }
+    }
+
+    @Tool({ name: 'other', description: 'Another tool', inputSchema: {} })
+    class OtherTool extends ToolContext {
+      async execute() {
+        return 'other';
+      }
+    }
+
+    @Skill({ name: 'howto', description: 'How to', instructions: 'Wipe it' })
+    class HowToSkill {}
+
+    @App({ id: 'alpha', name: 'Alpha', tools: [WipeTool, OtherTool] })
+    class AlphaApp {}
+
+    @App({ id: 'alpha', name: 'Alpha', tools: [WipeTool, OtherTool], skills: [HowToSkill] })
+    class RefusedAlphaApp {}
+
+    @App({ id: 'beta', name: 'Beta', tools: [WipeTool] })
+    class BetaApp {}
+
+    let importAlpha: (app: unknown) => void = () => undefined;
+    const alphaImport = new Promise<unknown>((resolve) => (importAlpha = resolve));
+    const server = (lazyAlpha: () => Promise<unknown>, extra: Partial<FrontMcpConfigInput> = {}) =>
+      ({
+        ...lazyServer(lazyAlpha, extra),
+        apps: [
+          { id: 'alpha', name: 'Alpha', lazy: lazyAlpha },
+          { id: 'beta', name: 'Beta', lazy: async () => BetaApp },
+        ],
+      }) as FrontMcpConfigInput;
+    const shared = await buildManifest(server(async () => AlphaApp));
+    const client = await connect(server(() => alphaImport, { manifest: shared }));
+    clients.push(client);
+    const tools = (await client.listTools()) as Array<{ name: string }>;
+    const wipeOfBeta = tools.find(({ name }) => name.includes('beta'))?.name ?? '';
+
+    const refused = client.callTool('other', {});
+    await client.callTool(wipeOfBeta, {});
+    importAlpha(RefusedAlphaApp);
+    expect(textOf(await refused)).toContain('LAZY_APP_LOAD_FAILED');
+    ran.length = 0;
+    await client.callTool(wipeOfBeta, {});
+
+    expect(ran).toEqual(['check', 'wipe']);
+  });
+
   it('does not start an app whose import resolves after the server shut down', async () => {
     const lifecycle: string[] = [];
 

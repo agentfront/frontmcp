@@ -89,7 +89,8 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
             ? (m as any).method
             : target?.[(m.key ?? m.method) as keyof typeof target];
 
-        if (typeof impl !== 'function') return skipHook();
+        // What a field or a getter of the flow class holds shows on the flow's instance only
+        if (typeof impl !== 'function') throw new InvalidHookFlowError(notAFunctionMessage(FlowClass.name, m));
         if (m.filter && !(await m.filter(ctx))) return skipHook();
 
         if (m.type === 'around') {

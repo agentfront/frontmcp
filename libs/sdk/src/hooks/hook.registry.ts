@@ -86,6 +86,9 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
   /** Historical records by class (kept if you still want access to raw records) */
   recordsByCls: Map<Token, HookRecord[]> = new Map();
 
+  /** Every hook, in registration order. Hooks on one method share its token, and `instances` keeps the last of them */
+  private readonly registered = new Set<HookEntry>();
+
   /** Fast O(1) indexes of *instances*, in the order a stage runs them: lowest priority first, then registration order */
   private hooksByFlow: Map<FlowName, HookEntry[]> = new Map();
   private hooksByFlowStage: Map<FlowName, Map<string, HookEntry[]>> = new Map();
@@ -181,6 +184,7 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     const providers = this.providers; // nearest token provider registry
     const instance = new HookInstance(this.scope, providers, rec, token);
     this.instances.set(token, instance);
+    this.registered.add(instance);
 
     // Keep raw records grouped by class (if needed elsewhere)
     const cls = rec.metadata.target;
@@ -225,10 +229,9 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
   removeHooks(hooks: Iterable<HookEntry>): void {
     const removed = new Set(hooks);
     if (removed.size === 0) return;
-    const removedTokens = new Set<Token>();
+    for (const hook of removed) this.registered.delete(hook);
     for (const [token, entry] of this.instances) {
       if (!removed.has(entry)) continue;
-      removedTokens.add(token);
       this.instances.delete(token);
       this.defs.delete(token);
       this.tokens.delete(token);
@@ -251,10 +254,11 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     }
     prune(this.hooksByFlow);
     for (const stages of this.hooksByFlowStage.values()) prune(stages);
+    const removedMetadata = new Set<unknown>([...removed].map((hook) => hook.metadata));
     for (const [cls, records] of this.recordsByCls) {
       this.recordsByCls.set(
         cls,
-        records.filter((record) => !removedTokens.has(record.provide)),
+        records.filter((record) => !removedMetadata.has(record.metadata)),
       );
     }
   }
@@ -328,9 +332,16 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     return registrations.reduce((most, hooks) => (hooks.length > most.length ? hooks : most), []);
   }
 
-  /** All hooks (instances, unordered) */
+  /** The hooks a call gets from each entry class for `flow`: one registration of the class, as {@link getClsHooks}. */
+  getEntryHooks(flow: FlowName): HookEntry[][] {
+    return [...this.registrationsByCls.keys()]
+      .map((cls) => this.getClsHooks(cls, flow))
+      .filter((hooks) => hooks.length > 0);
+  }
+
+  /** All hooks, in registration order: each registration, also when several are on one method. */
   getHooks(): HookEntry[] {
-    return [...this.instances.values()];
+    return [...this.registered];
   }
 
   /** Hooks for a given *flow*, in run order. */

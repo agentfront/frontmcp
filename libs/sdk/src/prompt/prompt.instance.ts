@@ -8,6 +8,7 @@ import {
   PromptEntry,
   PromptKind,
   type EntryOwnerRef,
+  type HookRecord,
   type ParsedPromptResult,
   type PromptCtorArgs,
   type PromptFunctionTokenRecord,
@@ -36,6 +37,8 @@ export class PromptInstance extends PromptEntry {
   private readonly _providers: ProviderRegistry;
   readonly scope: ScopeEntry;
   readonly hooks: HookRegistry;
+  /** What this entry registered of its class's hooks */
+  classHooks: readonly HookRecord[] = [];
 
   constructor(record: PromptRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
     super(record, undefined, withSchemaArguments(record.metadata));
@@ -70,6 +73,7 @@ export class PromptInstance extends PromptEntry {
     }
 
     if (hooks.length > 0) {
+      this.classHooks = hooks;
       await this.hooks.registerHooks(this.record.provide, ...hooks);
     }
   }

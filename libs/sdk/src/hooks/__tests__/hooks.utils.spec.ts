@@ -7,6 +7,7 @@ import { ProviderScope, type HookContextRun, type HookMetadata } from '../../com
 import { HookKind, type HookRecord } from '../../common/records';
 import { ToolHook } from '../../index';
 import ProviderRegistry from '../../provider/provider.registry';
+import { hookRunsOf } from '../hook-order';
 import HookRegistry, { UNKNOWN_ENTRY_OWNER } from '../hook.registry';
 import { bindContextHookTargets, normalizeHooksFromProviders, serverProviderHooks } from '../hooks.utils';
 
@@ -193,6 +194,19 @@ describe('HookRegistry order', () => {
     expect(methods(registry.getClsHooks(EntryClass, 'tools:call-tool'))).toEqual(['early', 'late']);
   });
 
+  it('gives the order check the hooks of an entry class once, however often the class is registered', async () => {
+    const registry = hookRegistry();
+    class EntryClass {}
+    const onEntry = (method: string) => record(method, 0, { target: EntryClass.prototype as HookMetadata['target'] });
+    await registry.registerHooks(false, record('shared', 0));
+    for (let i = 0; i < 3; i++) await registry.registerHooks(EntryClass, onEntry('first'), onEntry('second'));
+
+    const runs = hookRunsOf(registry).map((run) => run.map((hook) => hook.method));
+
+    expect(runs).toEqual([['shared'], ['shared', 'first', 'second']]);
+    expect(registry.getHooks()).toHaveLength(7);
+  });
+
   it('removes hooks from every index, keeping the others in order', async () => {
     const registry = hookRegistry();
     class EntryClass {}
@@ -212,6 +226,31 @@ describe('HookRegistry order', () => {
     expect(methods(registry.getClsHooks(EntryClass))).toEqual(['kept']);
     const recordedMethods = [...registry.recordsByCls.values()].flat().map((rec) => rec.metadata.method);
     expect(recordedMethods.sort()).toEqual(['a', 'c', 'kept']);
+  });
+
+  it('lists and removes each hook of its own, also where several are on one method', async () => {
+    const registry = hookRegistry();
+    const first = record('both', 0);
+    const second = { ...first, metadata: { ...first.metadata, type: 'did' as const } };
+    const onFields = ['one', 'two'].map((field) => ({
+      ...record(field, 0),
+      provide: undefined as unknown as HookType,
+    }));
+    await registry.registerHooks(false, first, second, ...onFields);
+
+    expect(methods(registry.getHooks())).toEqual(['both', 'both', 'one', 'two']);
+
+    registry.removeHooks(registry.getHooks().filter((hook) => hook.metadata.type === 'did'));
+    expect(registry.getHooks().map((hook) => `${hook.metadata.type} ${hook.metadata.method}`)).toEqual([
+      'will both',
+      'will one',
+      'will two',
+    ]);
+    expect([...registry.recordsByCls.values()].flat()).toEqual([first, ...onFields]);
+
+    registry.removeHooks(registry.getHooks());
+    expect(registry.getHooks()).toEqual([]);
+    expect(registry.getFlowHooks('tools:call-tool')).toEqual([]);
   });
 
   it('serves inherited hooks in priority order, after its own hooks of the same priority', async () => {

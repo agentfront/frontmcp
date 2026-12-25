@@ -18,6 +18,7 @@ import {
   type AppType,
   type EntryOwnerRef,
   type HookEntry,
+  type HookRecord,
   type LazyAppRecordMetadata,
   type ListChangedKind,
   type LocalAppMetadata,
@@ -36,7 +37,6 @@ import { workerMetadataOf } from '../../common/metadata/worker.resolved';
 import { LazyAppConfigurationError, LazyAppLoadError } from '../../errors/lazy-app.errors';
 import { UnenforcedMetadataError } from '../../errors/plugin.errors';
 import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
-import { hookClassOf } from '../../hooks/hook.registry';
 import { manifestPromptOf, manifestResourceOf, manifestToolOf, ownersOf } from '../../manifest/build-server-manifest';
 import {
   SERVER_MANIFEST_FILE,
@@ -227,15 +227,19 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   /** The hooks `app`'s initialization registered: those the app owns, and those its entries' classes declare. */
   private hooksRegisteredBy(app: AppLocalInstance, hooksBefore: ReadonlySet<HookEntry>): HookEntry[] {
     const registries = [app.tools, app.resources, app.prompts] as Array<
-      { listAllInstances(): ReadonlyArray<{ record: { provide: unknown } }> } | undefined
+      { listAllInstances(): ReadonlyArray<{ classHooks?: readonly HookRecord[] }> } | undefined
     >;
-    const entryClasses = new Set(
-      registries.flatMap((registry) => registry?.listAllInstances().map((entry) => entry.record.provide) ?? []),
+    const ofEntries = new Set<unknown>(
+      registries.flatMap(
+        (registry) =>
+          registry?.listAllInstances().flatMap(({ classHooks = [] }) => classHooks.map(({ metadata }) => metadata)) ??
+          [],
+      ),
     );
     return this.scope.hooks.getHooks().filter((hook) => {
       if (hooksBefore.has(hook)) return false;
       const owner = hook.metadata.owner;
-      return owner ? owner.kind === 'app' && owner.id === this.id : entryClasses.has(hookClassOf(hook));
+      return owner ? owner.kind === 'app' && owner.id === this.id : ofEntries.has(hook.metadata);
     });
   }
 

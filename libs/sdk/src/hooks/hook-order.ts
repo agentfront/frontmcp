@@ -162,20 +162,14 @@ function byStage(hooks: Iterable<HookMetadata>): HookMetadata[][] {
  * The sets of a registry's hooks one run can sort together: per flow, the hooks every run of it can get (an
  * inherited registry's included), alone and with the hooks of each entry class, which join only the runs for it.
  */
-export function hookRunsOf(registry: Pick<HookRegistry, 'getHooks' | 'getFlowHooksForOwner'>): HookMetadata[][] {
-  const hooks = registry.getHooks();
+export function hookRunsOf(
+  registry: Pick<HookRegistry, 'getHooks' | 'getFlowHooksForOwner' | 'getEntryHooks'>,
+): HookMetadata[][] {
   const runs: HookMetadata[][] = [];
-  for (const flow of new Set(hooks.map((hook) => hook.metadata.flow))) {
-    const flowHooks = registry.getFlowHooksForOwner(flow);
-    const servedByFlow = new Set<unknown>(flowHooks);
-    const entryHooks = new Map<unknown, HookMetadata[]>();
-    for (const hook of hooks) {
-      if (hook.metadata.flow !== flow || servedByFlow.has(hook)) continue;
-      const cls = declaringClassOf(hook.metadata);
-      entryHooks.set(cls, [...(entryHooks.get(cls) ?? []), hook.metadata]);
-    }
-    const shared = flowHooks.map((hook) => hook.metadata);
-    runs.push(shared, ...[...entryHooks.values()].map((own) => [...shared, ...own]));
+  for (const flow of new Set(registry.getHooks().map((hook) => hook.metadata.flow))) {
+    const shared = registry.getFlowHooksForOwner(flow).map((hook) => hook.metadata);
+    const entryHooks = registry.getEntryHooks(flow).map((hooks) => hooks.map((hook) => hook.metadata));
+    runs.push(shared, ...entryHooks.map((own) => [...shared, ...own]));
   }
   return runs;
 }

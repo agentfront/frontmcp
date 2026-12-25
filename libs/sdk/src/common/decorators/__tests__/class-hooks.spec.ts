@@ -6,10 +6,13 @@ import {
   STANDARD_DECORATOR_COMPILERS,
   type FixtureCompiler,
 } from '../../../__test-utils__/helpers/compiled-fixture.helpers';
+import { collectFlowHookMap } from '../../../flows/flow.stages';
 import { normalizeHooksFromCls } from '../../../hooks/hooks.utils';
 import * as sdk from '../../../index';
 import type { HookMetadata } from '../../metadata';
 import { hooksOfClass } from '../class-hooks';
+
+const LEGACY_DECORATOR_COMPILERS = FIXTURE_COMPILERS.filter((name) => !STANDARD_DECORATOR_COMPILERS.includes(name));
 
 type Class = new () => Record<PropertyKey, unknown>;
 
@@ -244,19 +247,60 @@ describe.each(FIXTURE_COMPILERS)('the hooks of a class compiled by %s', (compile
 });
 
 it.each(FIXTURE_COMPILERS)('refuses a hook on a member that holds no function (%s)', (compiler) => {
-  const { Setter, Value } = load(
+  const { Value } = load(
     compiler,
     `const hook = ToolHook.Will('execute') as any;
-    export class Setter { @hook set check(_value: unknown) {} }
     class Base { @hook check() {} }
     export class Value extends (Base as any) { check = 'none'; }`,
   );
 
-  for (const source of [new Setter(), Setter, new Value()]) {
-    expect(() => normalizeHooksFromCls(source)).toThrow(
-      /^The hook (Setter|Value)\.check \(will 'execute' of 'tools:call-tool'\) would never run: check is not a method/,
+  expect(() => normalizeHooksFromCls(new Value())).toThrow(
+    /^The hook Value\.check \(will 'execute' of 'tools:call-tool'\) would never run: check is not a method/,
+  );
+});
+
+it.each(FIXTURE_COMPILERS)(
+  'refuses a step of a flow class that holds no function when it is to run (%s)',
+  async (compiler) => {
+    const { Steps } = load(
+      compiler,
+      `class Base { @(ToolHook.Around('execute') as any) check() {} }
+    export class Steps extends (Base as any) { check = 'none'; }`,
     );
-  }
+    const next = jest.fn();
+
+    await expect(collectFlowHookMap(Steps)['aroundExecute'][0].method(new Steps(), next)).rejects.toThrow(
+      /^The hook Steps\.check \(around 'execute' of 'tools:call-tool'\) would never run: check is not a method/,
+    );
+    expect(next).not.toHaveBeenCalled();
+  },
+);
+
+describe('a hook on a setter', () => {
+  const SETTER = `const hook = ToolHook.Will('execute') as any;
+    export class Setter { @hook set check(_value: unknown) {} }`;
+
+  it.each(STANDARD_DECORATOR_COMPILERS)(
+    'is refused where the class is defined, also beside a getter (%s)',
+    (compiler) => {
+      const besideGetter = SETTER.replace('@hook set', 'get check(): any { return () => undefined; } @hook set');
+
+      for (const source of [SETTER, besideGetter]) {
+        expect(() => load(compiler, source)).toThrow(
+          `@will('execute') invalid metadata for "check": a setter returns no function to run: ` +
+            'declare the hook on a method, or on the getter',
+        );
+      }
+    },
+  );
+
+  it.each(LEGACY_DECORATOR_COMPILERS)('is refused where the class is registered (%s)', (compiler) => {
+    const { Setter } = load(compiler, SETTER);
+
+    for (const source of [new Setter(), Setter]) {
+      expect(() => normalizeHooksFromCls(source)).toThrow(/^The hook Setter\.check .* would never run/);
+    }
+  });
 });
 
 it('gives a class compiled by one compiler the hooks of a base class compiled by another', () => {
