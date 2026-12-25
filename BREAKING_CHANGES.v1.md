@@ -2092,3 +2092,53 @@ class UsagePlugin {
 ```
 
 **Automatic fix:** no
+
+## BC-095: 1.15.10: work for one caller runs in a request of its own
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+Work the server does for one caller while no call of theirs is open, such as a live view or the check of a webhook subscription, runs in a request of its own that names this caller. Work that every caller shares runs outside all requests. What a host notices, by the feature it uses:
+
+- **Workflows with `trigger: 'event'`:** the `permissions` (a `custom` function too) and the `inputSchema` are checked in a request of the role `event:<event>`, in the emitter's trace, whoever emitted the event. A rule that reads the emitter from the request context (`FrontMcpContextStorage`) does not match there: the workflow does not start, and a warning names the event, the workflow and the reason. Put what the workflow needs of the emitter into the event's payload, which is the run's input. Unchanged: the role `event:<event>` that `roles` and the argument of `custom` name (`authInfo.extra.workflowTrigger`), and whom the run and its jobs run as. FrontMCP 2.0 does the same (BC2-235).
+- **Webhook subscriptions:** after `events/subscribe`, `authorize()`, `match()` and `transform()` run in a request of the subscription's owner, without a token, session or headers. A call to a remote app with `remoteAuth` mode `forward`, or `mapped` with a mapper that has no credentials without the token, fails there with `RemoteAuthError`. When `authorize()` fails for this reason, the subscription stays, and gets no event until a check succeeds. Decide by the owner's claims, or give the event credentials of the server's own.
+- **Webhook subscriptions stored by 1.15.7 or earlier**, where a provider may name the users (local mode with `providers`, remote mode with `additionalIssuers` or `verifyIssuer: false`): they get no event that needs their owner until the client's next `events/subscribe`, and the server logs a warning. Have these clients subscribe again.
+- **Live views (`@HttpRoute({ sse })`):** each view runs in a request of the stream's reader, with the reader's caller, session and headers. A tool that a view calls does not see what a hook or the route stored with `this.context.set()` on the request that opened the stream: pass it as an argument, or store it in a hook of `tools:call-tool`.
+- **Work that every caller shares:** a computed resource, the `factory` and `refresh` of a `global` credential, the connection to a remote app, and a server that a tool builds find no caller in the request context. Read what they need from the configuration, the environment or a secret manager. Do not choose a `global` credential by the caller's fields its `factory` gets: FrontMCP 2.0 leaves them out (BC2-071).
+- **`@frontmcp/plugin-cache`:** a call that names another caller than its request skips the cache, unless every caller shares the entry. `this.callTool()` never makes one. Clear the cache once after the upgrade if events or live routes call cached tools.
+
+The release notes of 1.15.10 list the smaller points: requests a tool sends to its own process, late calls, browser builds without `AsyncContext`, and traces.
+
+**Before:**
+
+```typescript
+@Workflow({
+  name: 'ship-order',
+  trigger: 'event',
+  event: 'order.paid',
+  // up to 1.15.9: the request context of the rule is that of the tool that emitted order.paid
+  permissions: [
+    { action: 'execute', custom: () => new FrontMcpContextStorage().getStore()?.authInfo.user?.sub === 'billing' },
+  ],
+  steps,
+})
+class ShipOrder {}
+```
+
+**After:**
+
+```typescript
+@Workflow({
+  name: 'ship-order',
+  trigger: 'event',
+  event: 'order.paid',
+  // 1.15.10: it is one of event:order.paid, so the rule names that role
+  permissions: [{ action: 'execute', roles: ['event:order.paid'] }],
+  steps,
+})
+class ShipOrder {}
+
+// in the tool that emits: the payload says who the emitter is
+this.scope.channelEventBus?.emit('order.paid', { orderId, paidBy: this.auth.user.sub });
+```
+
+**Automatic fix:** no
