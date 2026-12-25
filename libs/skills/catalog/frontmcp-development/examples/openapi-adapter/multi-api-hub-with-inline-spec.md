@@ -20,7 +20,7 @@ Demonstrates registering multiple OpenAPI adapters from different APIs in a sing
 
 ```typescript
 // src/server.ts
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp } from '@frontmcp/sdk';
 
 @App({
