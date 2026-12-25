@@ -95,6 +95,18 @@ export interface HookMetadata<Name extends FlowName = FlowName, Stage = string, 
   stage: Stage;
   target: Token | null; // null for TC39 decorators until resolved at execution time
   method: string;
+  /**
+   * Set by the SDK for a method named by a symbol: the name to read it by, which `method` only describes.
+   *
+   * @internal
+   */
+  key?: symbol;
+  /**
+   * Set by the SDK: the startup checks warn about this hook instead of stopping the server, as those of 2.0 do.
+   *
+   * @internal
+   */
+  warnOnly?: true;
   static?: boolean;
   owner?: EntryOwnerRef;
   /** Set by the SDK: the `name` of the plugin that registered the hook, which `before` and `after` can name. */

@@ -24,6 +24,7 @@ interface HookSpec {
   type?: HookMetadata['type'];
   stage?: string;
   flowStep?: boolean;
+  warnOnly?: true;
 }
 
 function hookOf(spec: HookSpec): HookMetadata {
@@ -37,6 +38,7 @@ function hookOf(spec: HookSpec): HookMetadata {
     priority: spec.priority ?? 0,
     before: spec.before,
     after: spec.after,
+    warnOnly: spec.warnOnly,
   };
 }
 
@@ -201,6 +203,56 @@ describe('before / after within a stage', () => {
         'setup-gate.run → feature-gate.run → setup-gate.run. Remove one of these constraints.',
     );
   });
+
+  describe('in a cycle with a hook startup only warns about', () => {
+    const plugin = (name: string, more: Partial<HookSpec> = {}): HookSpec => ({
+      target: new (class {})(),
+      pluginName: name,
+      ...more,
+    });
+
+    it('leaves out what another hook asks of it first', () => {
+      expect(
+        runOrder(plugin('audit', { before: ['gate'] }), plugin('gate', { before: ['audit'], warnOnly: true })),
+      ).toEqual(['gate.run', 'audit.run']);
+    });
+
+    it('leaves out its after next, and its before last', () => {
+      expect(
+        runOrder(
+          plugin('last'),
+          plugin('first', { before: ['last'] }),
+          plugin('gate', { before: ['first'], after: ['last'], warnOnly: true }),
+        ),
+      ).toEqual(['gate.run', 'first.run', 'last.run']);
+      expect(
+        runOrder(
+          plugin('one', { before: ['two'], warnOnly: true }),
+          plugin('two', { before: ['one'], warnOnly: true, priority: -1 }),
+        ),
+      ).toEqual(['two.run', 'one.run']);
+    });
+
+    it('keeps the constraints of a hook that is not in the cycle', () => {
+      expect(
+        runOrder(
+          plugin('cache'),
+          plugin('gate', { before: ['cache'], warnOnly: true }),
+          plugin('one', { before: ['two'], warnOnly: true }),
+          plugin('two', { before: ['one'] }),
+        ),
+      ).toEqual(['gate.run', 'cache.run', 'one.run', 'two.run']);
+    });
+  });
+
+  it('keeps the constraints of the hooks startup only warns about where there is no cycle', () => {
+    expect(
+      runOrder(
+        { target: new AuditPlugin(), pluginName: 'audit' },
+        { target: new FeatureGatePlugin(), pluginName: 'feature-gate', before: ['audit'], warnOnly: true },
+      ),
+    ).toEqual(['feature-gate.run', 'audit.run']);
+  });
 });
 
 describe('checkHookOrder', () => {
@@ -211,6 +263,25 @@ describe('checkHookOrder', () => {
     ];
 
     expect(() => checkHookOrder([hooks], () => undefined)).toThrow(HookOrderCycleError);
+  });
+
+  it('warns once about a cycle that needs a hook startup only warns about', () => {
+    const setup = { target: new SetupGatePlugin(), pluginName: 'setup-gate', after: ['feature-gate'] };
+    const feature = { target: new FeatureGatePlugin(), pluginName: 'feature-gate', after: ['setup-gate'] };
+    const audit = { target: new AuditPlugin(), pluginName: 'audit', warnOnly: true } as const;
+    const warnings: string[] = [];
+    const warn = (message: string) => warnings.push(message);
+    const cycle = [hookOf(setup), hookOf({ ...feature, warnOnly: true })];
+
+    checkHookOrder([cycle, cycle], warn);
+
+    expect(warnings).toEqual([
+      "The before/after options of the will hooks on 'execute' of 'tools:call-tool' form a cycle: " +
+        'setup-gate.run → feature-gate.run → setup-gate.run. Remove one of these constraints. The server starts ' +
+        "without 'feature-gate.run before setup-gate.run', so on this stage feature-gate.run runs after " +
+        'setup-gate.run. FrontMCP 2.0 does not start with this cycle.',
+    ]);
+    expect(() => checkHookOrder([[hookOf(setup), hookOf(feature), hookOf(audit)]], warn)).toThrow(HookOrderCycleError);
   });
 
   it('relates only the hooks of the same flow, stage and type', () => {

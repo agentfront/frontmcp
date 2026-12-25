@@ -572,7 +572,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     const hookOwnerId = await (FlowClass as typeof FlowBase).resolveHookOwnerId?.(input, scope);
     // The entry class's `static` hooks need no instance, so they join from the first stage (#701).
     const entryClass = await (FlowClass as typeof FlowBase).resolveHookEntryClass?.(input, scope);
-    const entryStaticHooks = entryClass ? staticHooksFor(this.hooks.getClsHooks(entryClass), name) : [];
+    const entryStaticHooks = entryClass ? staticHooksFor(this.hooks.getClsHooks(entryClass, name), name) : [];
 
     // A hook declared on a CONTEXT-scoped provider runs on this run's instance of that provider.
     const bindRun = { sessionKey, contextProviders: mergedDeps, contextSource: this.globalProviders };
@@ -644,7 +644,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     const retargetEntryHooks = async (ownerId: string | undefined, nextEntryClass: Token | undefined) => {
       if (ownerId === entryTarget.ownerId && nextEntryClass === entryTarget.entryClass) return;
       entryTarget = { ownerId, entryClass: nextEntryClass };
-      const nextStaticHooks = nextEntryClass ? staticHooksFor(this.hooks.getClsHooks(nextEntryClass), name) : [];
+      const nextStaticHooks = nextEntryClass ? staticHooksFor(this.hooks.getClsHooks(nextEntryClass, name), name) : [];
       const nextOwnerHooks: readonly HookEntry[] = this.hooks.getFlowHooksForOwner(name, ownerId) ?? [];
       const nextHooks = [...nextOwnerHooks, ...nextStaticHooks];
       const leaving = new Set(entryHooks.filter((hook) => !nextHooks.includes(hook)).map((hook) => hook.metadata));
@@ -1051,9 +1051,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     ownerId: string | undefined,
     entryClass: Token | undefined,
   ): void {
-    const entryHooks = entryClass
-      ? this.hooks.getClsHooks(entryClass).filter((hook) => hook.metadata.flow === this.name)
-      : [];
+    const entryHooks = entryClass ? this.hooks.getClsHooks(entryClass, this.name) : [];
     const entryKey = entryHooks.length > 0 ? entryClass : undefined;
     const loggedEntries = logged.get(ownerId) ?? new Set<Token | undefined>();
     if (loggedEntries.has(entryKey)) return;

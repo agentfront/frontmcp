@@ -98,6 +98,24 @@ function serverScopedPluginsOf(plugins: readonly PluginType[]): string[] {
   });
 }
 
+function whyHooksCannotBeLazy(hooks: readonly HookEntry[]): string[] {
+  return hooks.flatMap((hook) => {
+    const label = hookLabelOf(hook);
+    if (!ENTRY_CALL_FLOWS.has(hook.metadata.flow)) {
+      return [`the hook ${label} is on ${hook.metadata.flow}, which runs it for every app`];
+    }
+    return hook.metadata.appliesTo === 'all-apps' ? [`the hook ${label} applies to all apps`] : [];
+  });
+}
+
+/** A warning for each hook of a loaded lazy app that would make another app eager, and is `warnOnly`. */
+export function lazyHookWarnings(appId: string, hooks: readonly HookEntry[]): string[] {
+  return whyHooksCannotBeLazy(hooks.filter((hook) => hook.metadata.warnOnly)).map(
+    (reason) =>
+      `App "${appId}": ${reason}, once this lazy app is imported. FrontMCP 2.0 refuses it: make the app eager.`,
+  );
+}
+
 /** Why a loaded app cannot be lazy: what only startup sets up, or what only its code can list; empty when it can. */
 export function whyLoadedAppCannotBeLazy(entries: LoadedEntries): string[] {
   const names = (list: readonly { readonly name: string }[]) => list.map(({ name }) => `"${name}"`).join(', ');
@@ -108,14 +126,7 @@ export function whyLoadedAppCannotBeLazy(entries: LoadedEntries): string[] {
   if (entries.workers.length > 0) {
     reasons.push(`it has workers (${names(entries.workers)}), which start with the server`);
   }
-  for (const hook of entries.hooks) {
-    const label = hookLabelOf(hook);
-    if (!ENTRY_CALL_FLOWS.has(hook.metadata.flow)) {
-      reasons.push(`the hook ${label} is on ${hook.metadata.flow}, which runs it for every app`);
-    } else if (hook.metadata.appliesTo === 'all-apps') {
-      reasons.push(`the hook ${label} applies to all apps`);
-    }
-  }
+  reasons.push(...whyHooksCannotBeLazy(entries.hooks.filter((hook) => !hook.metadata.warnOnly)));
 
   const facts = (
     label: string,

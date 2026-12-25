@@ -17,7 +17,11 @@ import {
   type ScopeEntry,
 } from '../common';
 import { InvalidHookFlowError, InvalidRegistryKindError, MissingPromptArgumentError } from '../errors';
-import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
+import {
+  describeUnreachableEntryClassHooks,
+  leaveOutUnreachable,
+  unreachableHooksMessage,
+} from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
@@ -42,9 +46,14 @@ export class PromptInstance extends PromptEntry {
   }
 
   protected async initialize(): Promise<void> {
-    // Register hooks for prompts:get-prompt, prompts:list-prompts flows
-    const hooks = normalizeHooksFromCls(this.record.provide).filter(
-      (hook) => hook.metadata.flow === 'prompts:get-prompt' || hook.metadata.flow === 'prompts:list-prompts',
+    // Hooks on another flow than the two of prompts are left out, with a warning
+    const validFlows = ['prompts:get-prompt', 'prompts:list-prompts'];
+    const hooks = leaveOutUnreachable(
+      normalizeHooksFromCls(this.record.provide).map((hook) =>
+        validFlows.includes(hook.metadata.flow) ? hook : { ...hook, metadata: { ...hook.metadata, warnOnly: true } },
+      ),
+      { kind: 'Prompt', provide: this.record.provide, join: promptClassHooksJoin, listFlows: ['prompts:list-prompts'] },
+      (message) => this.scope.logger.warn(message),
     );
 
     // Fail fast on hooks that would never run on this class (#678)
@@ -55,7 +64,7 @@ export class PromptInstance extends PromptEntry {
     }
 
     if (hooks.length > 0) {
-      await this.hooks.registerHooks(true, ...hooks);
+      await this.hooks.registerHooks(this.record.provide, ...hooks);
     }
   }
 

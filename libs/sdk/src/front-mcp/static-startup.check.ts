@@ -39,7 +39,6 @@ import {
   type HookMetadata,
   type PluginRecord,
 } from '../common';
-import { peekPendingTC39HooksForClass } from '../common/decorators/hook.decorator';
 import {
   describeMetadataEnforcer,
   getEnforcedMetadataKeys,
@@ -124,7 +123,7 @@ function pluginClassOf(record: PluginRecord): Function | undefined {
 function pluginHooksOf(record: PluginRecord): HookMetadata[] | undefined {
   const pluginClass = pluginClassOf(record);
   if (!pluginClass) return undefined;
-  return [...collectHook(pluginClass), ...peekPendingTC39HooksForClass(pluginClass)];
+  return collectHook(pluginClass);
 }
 
 /** The keys a plugin list enforces, nested plugins included. */

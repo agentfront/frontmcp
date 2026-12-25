@@ -12,6 +12,8 @@ export default [
             '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
             // The esbuild configs run at build time, so their imports aren't runtime dependencies.
             '{projectRoot}/esbuild.*.js',
+            // Only specs load the test helpers
+            '{projectRoot}/src/__test-utils__/**',
           ],
           // LangChain packages are used in agent/adapters but nx checker doesn't trace through internal imports
           ignoredDependencies: [

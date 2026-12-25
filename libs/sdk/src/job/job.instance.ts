@@ -18,7 +18,11 @@ import { JobContext, type JobCtorArgs } from '../common/interfaces/job.interface
 import { JobKind, type JobFunctionTokenRecord, type JobRecord } from '../common/records/job.record';
 import { DynamicJobDirectExecutionError, InvalidRegistryKindError, ProviderNotAvailableError } from '../errors';
 import { InvalidHookFlowError, InvalidOutputError } from '../errors/mcp.error';
-import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
+import {
+  describeUnreachableEntryClassHooks,
+  leaveOutUnreachable,
+  unreachableHooksMessage,
+} from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
@@ -62,7 +66,11 @@ export class JobInstance<
 
     // A job class's hooks run on its attempts' `jobs:execute-job` flow (#700); hooks for any other flow
     // would never run on it, so they fail startup, as they do on a tool class.
-    const allHooks = normalizeHooksFromCls(this.record.provide);
+    const allHooks = leaveOutUnreachable(
+      normalizeHooksFromCls(this.record.provide),
+      { kind: 'Job', provide: this.record.provide, join: jobClassHooksJoin, listFlows: [] },
+      (message) => this.scope.logger.warn(message),
+    );
     if (allHooks.length === 0) return;
     const className = (this.record.provide as { name?: string } | undefined)?.name ?? this.name;
 
@@ -81,7 +89,7 @@ export class JobInstance<
       throw new InvalidHookFlowError(unreachableHooksMessage('Job', className, unreachable));
     }
 
-    await this.hooks.registerHooks(true, ...allHooks);
+    await this.hooks.registerHooks(this.record.provide, ...allHooks);
   }
 
   getMetadata() {

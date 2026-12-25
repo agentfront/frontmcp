@@ -34,7 +34,7 @@ import {
   ToolHook,
   type FrontMcpConfigInput,
 } from '../../index';
-import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../entry-class-hooks';
+import { describeUnreachableEntryClassHooks, leaveOutUnreachable, unreachableHooksMessage } from '../entry-class-hooks';
 
 function hook(
   flow: string,
@@ -125,6 +125,42 @@ describe('describeUnreachableEntryClassHooks', () => {
   });
 });
 
+describe('leaveOutUnreachable', () => {
+  const entry = { kind: 'Tool', provide: class MyTool {}, join, listFlows: ['tools:list-tools'] };
+  const warnOnly = (record: HookRecord): HookRecord => ({
+    ...record,
+    metadata: { ...record.metadata, warnOnly: true },
+  });
+
+  it('leaves out the hooks that startup only warns about and that can never run, with one warning', () => {
+    const kept = [warnOnly(hook(join.flow, 'will', 'execute')), hook(join.flow, 'will', 'parseInput', 'refused')];
+    const warnings: string[] = [];
+
+    const hooks = leaveOutUnreachable(
+      [
+        warnOnly(hook(join.flow, 'will', 'parseInput', 'early')),
+        ...kept,
+        warnOnly(hook('tools:list-tools', 'did', 'findTools', 'list')),
+        warnOnly(hook('jobs:execute-job', 'will', 'execute', 'job')),
+      ],
+      entry,
+      (message) => warnings.push(message),
+    );
+
+    expect(hooks).toEqual(kept);
+    expect(warnings).toEqual([expect.stringMatching(/^Tool "MyTool" declares hooks that would never run: early\(\)/)]);
+    expect(warnings[0]).toContain('list()');
+    expect(warnings[0]).toContain('job() on jobs:execute-job: that flow serves no tool');
+    expect(warnings[0]).not.toContain('refused()');
+  });
+
+  it('says nothing where every hook can run', () => {
+    const warn = jest.fn();
+    leaveOutUnreachable([warnOnly(hook(join.flow, 'will', 'execute'))], entry, warn);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
 const PromptHook = FlowHooksOf('prompts:get-prompt');
 const ListPromptsHook = FlowHooksOf('prompts:list-prompts');
 
@@ -156,6 +192,27 @@ describe('entry class hooks that would never run fail at startup', () => {
 
     await expect(startWith(EarlyApp)).rejects.toThrow(
       /Tool "EarlyTool" declares hooks that would never run: audit\(\) \(will 'checkToolAuthorization'/,
+    );
+  });
+
+  it('rejects a hook a tool class inherits', async () => {
+    abstract class AuditedTool extends ToolContext {
+      @ToolHook.Will('checkToolAuthorization')
+      audit() {
+        // never reached: no instance exists yet
+      }
+    }
+    @Tool({ name: 'inheriting_tool', inputSchema: {} })
+    class InheritingTool extends AuditedTool {
+      async execute() {
+        return {};
+      }
+    }
+    @App({ id: 'inheriting', name: 'Inheriting', tools: [InheritingTool] })
+    class InheritingApp {}
+
+    await expect(startWith(InheritingApp)).rejects.toThrow(
+      /Tool "InheritingTool" declares hooks that would never run: audit\(\) \(will 'checkToolAuthorization'/,
     );
   });
 
@@ -326,5 +383,47 @@ describe('entry class hooks that would never run fail at startup', () => {
     }
 
     expect(ran).toEqual(['did:createToolCallContext', 'will:execute', 'resource:will:execute']);
+  });
+
+  it('runs the hooks of a tool class once for a call, also when two apps of a server have the tool', async () => {
+    const ran: string[] = [];
+
+    @Tool({ name: 'shared_tool', inputSchema: {} })
+    class SharedTool extends ToolContext {
+      @ToolHook.Will('parseInput')
+      static early() {
+        ran.push('early');
+      }
+
+      @ToolHook.Will('execute')
+      before() {
+        ran.push('before');
+      }
+
+      async execute() {
+        return {};
+      }
+    }
+    @App({ id: 'one', name: 'One', tools: [SharedTool] })
+    class One {}
+    @App({ id: 'two', name: 'Two', tools: [SharedTool] })
+    class Two {}
+
+    const server = await FrontMcpInstance.createDirect({
+      info: { name: 'entry-class-hooks', version: '1.0.0' },
+      apps: [One, Two],
+      logging: { level: LogLevel.Off },
+    });
+    try {
+      const { tools } = await server.listTools();
+      expect(tools).toHaveLength(2);
+      for (const { name } of tools) {
+        ran.length = 0;
+        await server.callTool(name, {});
+        expect(ran).toEqual(['early', 'before']);
+      }
+    } finally {
+      await server.dispose();
+    }
   });
 });

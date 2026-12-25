@@ -2026,3 +2026,29 @@ useApiClient({ baseUrl, operations, allowPathSlashes: true });
 ```
 
 **Automatic fix:** no
+
+## BC-094: 1.15.10: a hook runs once per call in each app and server its class is installed in
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The hooks that a plugin, a provider or an entry class declares or inherits run once for a call, in each app and each server the class is installed in. The hooks of a base class run first, at equal `priority`: a check that has to run before one of them needs a lower `priority`. A subclass that declares an inherited hook again has one hook, in the base class's place among the hooks of its `priority`. It has both hooks where it gives the hook another `filter` or `appliesTo`, or leaves out a `priority`, `before` or `after` of the base class: it cannot narrow a check of its base class. A hook of an entry class that can never run, and `before` and `after` options that form a cycle, stop the server at startup (`InvalidHookFlowError`, `HookOrderCycleError`) or log a warning: the warning names the hook and says what the server does. FrontMCP 2.0 does not start with either. After a refused start, start the server in a new process: a second start in the same one can log the warning instead. A hook decorator on a `#private` method logs a warning, as a flow cannot call that method. A hook on a setter, or on a method that a plain value overrides, logs a warning or fails the calls. To change: where a hook counts, records or bills, check how often such a hook runs; fix the hook a message or a warning names; and declare a hook on a method without `#`.
+
+**Before:**
+
+```typescript
+@Plugin({ name: 'usage' })
+class UsagePlugin {
+  @ToolHook.Did('execute') #count() {} // 1.15.10 logs a warning: a flow cannot call it
+}
+```
+
+**After:**
+
+```typescript
+@Plugin({ name: 'usage' })
+class UsagePlugin {
+  @ToolHook.Did('execute') count() {} // once for each call
+}
+```
+
+**Automatic fix:** no

@@ -125,8 +125,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +123 and +123: the warning about an unused top-level sqlite counts the signed requests kept in it
   // Then +6,538 and +6,560: the work of a caller in a request that names them (live views, event and webhook checks,
   // nested requests, a late callTool()), and shared work outside every request, plus 1,024 bytes of room
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_412_593 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_419_803 },
+  // Then +5,418 and +5,410: one list of a class's hooks for legacy and standard decorators, and before/after options that
+  // form a cycle relaxed step by step, with a warning
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_418_011 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_425_213 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

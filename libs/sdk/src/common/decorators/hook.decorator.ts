@@ -8,50 +8,39 @@
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
 import { hookOptionsSchema, type FlowName, type HookMetadata, type HookOptions, type HookStageType } from '../metadata';
 import { FrontMcpFlowHookTokens } from '../tokens';
-import { isTC39MethodContext, PendingMetadataRegistry, type TC39MethodContext } from './decorator-utils';
+import {
+  declareHookOnMethod,
+  declareLegacyHook,
+  declareStandardHook,
+  hooksOnMethod,
+  ownStandardHooksOf,
+} from './class-hooks';
+import { isTC39MemberContext } from './decorator-utils';
 
-/**
- * Pending metadata registry for TC39 decorators
- * Stores hook metadata keyed by method function until class is processed
- */
-const pendingHookRegistry = new PendingMetadataRegistry<HookMetadata>();
-
-/**
- * Register hook metadata on a class constructor
- */
-function registerHookOnClass(ctor: Function, meta: HookMetadata): void {
-  const arr = Reflect.getMetadata(FrontMcpFlowHookTokens.hooks, ctor) ?? [];
-  arr.push(meta);
-  Reflect.defineMetadata(FrontMcpFlowHookTokens.hooks, arr, ctor);
-}
-
-/**
- * Resolve all pending TC39 hooks for a class by scanning its prototype
- * This is called by collectFlowHookMap during flow registration
- */
+/** The hooks standard (TC39) decorators declare on a class itself. */
 export function resolvePendingTC39HooksForClass(ctor: Function): HookMetadata[] {
-  return pendingHookRegistry.resolveForClass(ctor);
+  return ownStandardHooksOf(ctor);
 }
 
-/** The pending TC39 hooks of a class, left pending for the flow registration that resolves them. */
+/** The same as {@link resolvePendingTC39HooksForClass}. */
 export function peekPendingTC39HooksForClass(ctor: Function): HookMetadata[] {
-  return pendingHookRegistry.resolveForClass(ctor, false);
+  return ownStandardHooksOf(ctor);
 }
 
 /**
- * Store a pending hook for TC39 mode
+ * Declare a hook on a method without a decorator
  * @internal
  */
 export function registerPendingTC39Hook(method: Function, meta: HookMetadata): void {
-  pendingHookRegistry.store(method, meta);
+  declareHookOnMethod(method, meta);
 }
 
 /**
- * Get and clear pending hooks for a method (TC39 mode)
+ * The hooks standard decorators declare on a method
  * @internal
  */
 export function consumePendingTC39Hooks(method: Function): HookMetadata[] {
-  return pendingHookRegistry.consume(method);
+  return hooksOnMethod(method);
 }
 
 /** The method a Stage, Will, Did or Finally hook decorates: the runner calls it with the flow (`FlowCtxOf<Name>`). */
@@ -84,59 +73,37 @@ function make(flow: FlowName, type: HookStageType) {
   return function <Ctx, T extends string, Method>(stage: T, opts: HookOptions<Ctx> = {}): FlowHookDecorator<Method> {
     assertHookOptions(type, stage, opts);
     return (target: any, keyOrContext: any, _desc?: PropertyDescriptor): any => {
-      const { priority = 0, filter, ...rest } = opts;
+      const { filter, ...rest } = opts;
+      const standard = isTC39MemberContext(keyOrContext) ? keyOrContext : undefined;
+      const name: string | symbol = standard ? standard.name : keyOrContext;
 
-      // Detect TC39 Stage 3 decorators vs legacy TypeScript decorators
-      if (isTC39MethodContext(keyOrContext)) {
-        // TC39 Stage 3 decorator style
-        const context = keyOrContext as TC39MethodContext;
-        const methodName = String(context.name);
-        const isStatic = context.static;
-        const method = target; // In TC39, target is the method function itself
+      const meta: HookMetadata = {
+        ...rest,
+        [FrontMcpFlowHookTokens.type]: true,
+        flow,
+        type,
+        stage,
+        method: String(name),
+        ...(typeof name === 'symbol' ? { key: name } : {}),
+        filter,
+        // A standard decorator has no class yet: the registration sets the target
+        target: standard ? null : target,
+        static: standard ? standard.static : typeof target === 'function',
+      };
 
-        const meta: HookMetadata = {
-          ...rest,
-          [FrontMcpFlowHookTokens.type]: true,
-          flow: flow,
-          type: type,
-          stage: stage,
-          method: methodName,
-          priority: priority,
-          filter: filter,
-          target: null, // Will be resolved at execution time
-          static: isStatic,
-        };
-
-        // Store as pending - resolved when collectFlowHookMap processes the class
-        pendingHookRegistry.store(method, meta);
-
-        // Return the original method unchanged
-        return target;
-      } else {
-        // Legacy TypeScript decorator style
-        const key = keyOrContext;
-        const methodName = String(key);
-        const isStatic = typeof target === 'function';
-        const ctor = isStatic ? target : target.constructor;
-
-        const meta: HookMetadata = {
-          ...rest,
-          [FrontMcpFlowHookTokens.type]: true,
-          flow: flow,
-          type: type,
-          stage: stage,
-          method: methodName,
-          priority: priority,
-          filter: filter,
-          target: target,
-          static: isStatic,
-        };
-
-        // Register immediately on the class
-        registerHookOnClass(ctor, meta);
-
+      if (!standard) {
+        declareLegacyHook(meta.static ? target : target.constructor, meta);
         return undefined;
       }
+      if (standard.private) {
+        console.warn(
+          `[hook] ${type}('${stage}') on ${meta.method} never runs: a flow cannot call a #private method. ` +
+            `Declare the method without '#'.`,
+        );
+        return undefined;
+      }
+      declareStandardHook(target, standard, meta);
+      return undefined;
     };
   };
 }

@@ -57,6 +57,7 @@ import ToolRegistry from '../../tool/tool.registry';
 import { appIdOf, normalizeApp } from '../app.utils';
 import {
   lateGuardWarnings,
+  lazyHookWarnings,
   whyAppCannotBeLazy,
   whyListedAppCannotBeLazy,
   whyLoadedAppCannotBeLazy,
@@ -221,7 +222,9 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       workers,
     });
     if (reasons.length > 0) throw cannotBeLazy(this.id, reasons);
-    for (const warning of lateGuardWarnings(this.id, hooks)) this.scope.logger.warn(warning);
+    for (const warning of [...lateGuardWarnings(this.id, hooks), ...lazyHookWarnings(this.id, hooks)]) {
+      this.scope.logger.warn(warning);
+    }
   }
 
   /** The hooks `app`'s initialization registered: those the app owns, and those its entries' classes declare. */
