@@ -101,6 +101,18 @@ export function callerOf(authInfo: object | undefined): CallerName | undefined {
   return { sub, ...namingOf(authInfo), ...(named === undefined && { isClientId: true }) };
 }
 
+/**
+ * Whether the claims of an auth info are those of its caller. A user a host names beside them is another one when the
+ * subject differs, and when the claims name another issuer than the host does.
+ */
+export function claimsNameCaller(authInfo: object | undefined): boolean {
+  const { sub, iss } = userOf(authInfo) ?? {};
+  const caller = callerOf(authInfo);
+  if (!caller || idTextOf(sub) !== caller.sub) return false;
+  if (hostSubjectOf(authInfo) === undefined || !isNonEmpty(iss) || FILLED_IN_ISSUERS.includes(iss)) return true;
+  return normalizeIssuer(iss) === normalizeIssuer(caller.issuer);
+}
+
 /** The auth info a host writes for a caller: its ids are typed as text, whatever the host gives at run time. */
 export interface HostAuthInfo {
   clientId?: string;

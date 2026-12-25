@@ -63,7 +63,7 @@ describe.each(['class_report', 'function_report'])('the %s tool', (toolName) => 
     await client.callTool(toolName, { id: 'n1' });
 
     expect(logMessages.mock.calls).toEqual([
-      [expect.any(String), 'info', toolName, { message: 'saving n1' }, expect.any(Number)],
+      [expect.any(String), 'info', toolName, { message: 'saving n1' }, expect.any(Number), expect.anything()],
     ]);
   });
 

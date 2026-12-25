@@ -12,6 +12,7 @@ import {
   type SampleResult,
 } from '../../elicitation/helpers';
 import type { AIPlatformType, ClientInfo, McpLoggingLevel } from '../../notification';
+import { requestConnectionOf } from '../../notification/request-connection';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type ToolInputType, type ToolMetadata, type ToolOutputType } from '../metadata';
 import { type ToolEsmTargetRecord, type ToolRemoteRecord } from '../records/tool.record';
@@ -222,6 +223,7 @@ export abstract class ToolContext<
       this.toolName,
       data,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 
@@ -276,6 +278,7 @@ export abstract class ToolContext<
       total,
       message,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 

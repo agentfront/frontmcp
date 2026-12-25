@@ -265,8 +265,8 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
 - A `user` provider's credential is kept for the signed-in user, a `session` one for the verified session. A `global`
   provider, an unknown name, or a caller the credential can't be kept for throws `CredentialChangeRefusedError`.
 - On account deletion, `this.get(AUTH_PROVIDERS_VAULT).deleteUser({ sub, issuer?, tenantId?, principalIssuer? })`
-  (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss` and
-  the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
+  (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss`
+  exactly as it is and the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
   `additionalIssuers`, or whom a host names in process with the `iss` of another issuer (`authContext`,
   `setAuthInfo()`), pass it as `principalIssuer`: their credentials are kept under it. A
   user whose token has no `iss` has `principalIssuer: ''`.

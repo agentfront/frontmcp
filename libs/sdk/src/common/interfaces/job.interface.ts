@@ -1,6 +1,7 @@
 import { type FrontMcpFetchInit } from '@frontmcp/auth';
 import { type FuncType, type Type } from '@frontmcp/di';
 
+import { requestConnectionOf } from '../../notification/request-connection';
 import { type CallSurface } from '../availability';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type ToolInputType, type ToolOutputType } from '../metadata';
@@ -140,6 +141,7 @@ export abstract class JobContext<
       total,
       msg,
       target.requestId,
+      requestConnectionOf(this.authInfo),
     );
     return sent || recorded;
   }

@@ -14,6 +14,7 @@ import {
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { AuthInvalidInputError, CredentialStorageError } from '../errors/auth-internal.errors';
+import { normalizeIssuer } from '../jwks/jwks.utils';
 import type { AppCredential, Credential } from '../session';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../utils/issuer-subject-key';
 import { qualifiedUser, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
@@ -96,6 +97,12 @@ export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: 
   }
   if (principalIssuer === undefined) return sub;
   return qualifiedUser(sub, isNameless ? `:${sub}` : issuerSubjectKey(principalIssuer, sub));
+}
+
+/** A user as their credentials are kept: under an issuer without a slash at its end. */
+function withIssuerAsKept(user: CredentialPrincipal): CredentialPrincipal {
+  if (user.principalIssuer === undefined) return user;
+  return { ...user, principalIssuer: normalizeIssuer(user.principalIssuer) };
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */
@@ -279,13 +286,14 @@ export class AuthProvidersVault {
    * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`; a
    * `source` with `deleteUser` deletes theirs first
    *
-   * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`.
+   * @param user - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`.
    * `principalIssuer` is the issuer of a token from another issuer than the server's own, or the `iss` a host names a user
    * with in process; `''` for a token without an `iss`. Only this user's credentials are deleted, not those of the same
    * subject at another issuer
    * @returns The providers whose credential was deleted
    */
-  async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
+  async deleteUser(user: CredentialPrincipal): Promise<string[]> {
+    const principal = withIssuerAsKept(user);
     await this.source?.deleteUser?.(principal);
     const vaultKey = this.buildVaultKey('', 'user', credentialUserOwner(principal));
     await this.markChange(vaultKey);
