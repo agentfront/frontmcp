@@ -18,7 +18,7 @@ Or add it to a workspace you have:
 npx nx add @frontmcp/nx
 ```
 
-`nx` 22 or later is a peer dependency. `nx add` runs the plugin's `init` generator, which adds `@frontmcp/sdk`, `frontmcp`, `reflect-metadata`, `zod` and `tslib` to `dependencies` and `@frontmcp/testing`, Jest and SWC (the compiler `frontmcp test` uses) to `devDependencies`, and makes the `build`, `build-exec` and `test` executors cacheable in `nx.json`. If you installed the package with `npm install -D @frontmcp/nx` instead, run `npx nx g @frontmcp/nx:init`. Every executor runs the `frontmcp` CLI in the workspace's `node_modules`, never `npx`, so the workspace needs the `frontmcp` package. Node.js 24 or later.
+`nx` 23 or later is a peer dependency. `nx add` runs the plugin's `init` generator, which adds `@frontmcp/sdk`, `frontmcp`, `reflect-metadata`, `zod` and `tslib` to `dependencies` and `@frontmcp/testing`, Jest and SWC (the compiler `frontmcp test` uses) to `devDependencies`, and makes the `build`, `build-exec` and `test` executors cacheable in `nx.json`. If you installed the package with `npm install -D @frontmcp/nx` instead, run `npx nx g @frontmcp/nx:init`. Every executor runs the `frontmcp` CLI in the workspace's `node_modules`, never `npx`, so the workspace needs the `frontmcp` package. Node.js 24 or later.
 
 ## Usage
 
