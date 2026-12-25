@@ -1,7 +1,7 @@
 {
   "name": "@frontmcp/adapters",
   "version": "1.15.9",
-  "description": "FrontMCP adapters: turn an OpenAPI spec into MCP tools (OpenapiAdapter)",
+  "description": "Meta-package that installs and re-exports the FrontMCP adapters (OpenapiAdapter), and has the skill bundle tools of Skilled OpenAPI",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/adapters/openapi",
   "license": "Apache-2.0",
@@ -70,12 +70,12 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
+    "@frontmcp/adapter-openapi": "1.15.9",
     "@frontmcp/auth": "1.15.9",
     "@frontmcp/di": "1.15.9",
     "@frontmcp/sdk": "1.15.9",
     "@frontmcp/utils": "1.15.9",
-    "mcp-from-openapi": "2.11.3",
-    "openapi-spec": "^1.0.0"
+    "mcp-from-openapi": "2.11.3"
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "1.15.9"

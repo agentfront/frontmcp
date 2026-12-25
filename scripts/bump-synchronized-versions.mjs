@@ -37,8 +37,9 @@ async function getSynchronizedLibs() {
 }
 
 function packageJsonPath(projectName) {
-  const pluginPath = path.join(process.cwd(), 'plugins', projectName, 'package.json');
-  return existsSync(pluginPath) ? pluginPath : path.join(process.cwd(), 'libs', projectName, 'package.json');
+  const dir =
+    ['plugins', 'adapters'].find((name) => existsSync(path.join(name, projectName, 'package.json'))) ?? 'libs';
+  return path.join(process.cwd(), dir, projectName, 'package.json');
 }
 
 async function updateLibVersion(libName, newVersion) {

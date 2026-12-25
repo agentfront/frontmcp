@@ -1,0 +1,20 @@
+import { App, Tool, ToolContext, z } from '@frontmcp/sdk';
+
+import { <%= className %>Plugin } from '<%= importPath %>';
+
+@Tool({
+  name: 'hello',
+  description: 'Say hello to someone',
+  inputSchema: { name: z.string().describe('Name to greet') },
+  outputSchema: { message: z.string() },
+})
+export class HelloTool extends ToolContext {
+  // TODO: use what the plugin adds
+  async execute(input: { name: string }) {
+    return { message: `Hello, ${input.name}!` };
+  }
+}
+
+// TODO: set the options people usually need
+@App({ id: 'example', name: 'Example', plugins: [<%= className %>Plugin.init({})], tools: [HelloTool] })
+export class ExampleApp {}

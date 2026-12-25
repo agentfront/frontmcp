@@ -100,21 +100,22 @@ Install `frontmcp` (CLI) and `@frontmcp/sdk`. The rest is pulled in for you, or 
 <summary><b>Core and extensions</b></summary>
 <br>
 
-| Package                                             | What it does                                                    |
-| --------------------------------------------------- | --------------------------------------------------------------- |
-| [`frontmcp`](libs/cli)                              | CLI: `create`, `init`, `dev`, `build`, `test`, `inspector`      |
-| [`@frontmcp/sdk`](libs/sdk)                         | Core framework: decorators, DI, flows, transport, MCP protocol  |
-| [`@frontmcp/auth`](libs/auth)                       | OAuth, JWKS, DCR/CIMD, sessions, credential vault               |
-| [`@frontmcp/testing`](libs/testing)                 | E2E test framework with fixtures and matchers                   |
-| [`@frontmcp/adapters`](libs/adapters)               | Generate tools from an OpenAPI spec                             |
-| [`@frontmcp/skills`](libs/skills)                   | Curated `SKILL.md` catalog for scaffolding and `skills install` |
-| [`@frontmcp/guard`](libs/guard)                     | Rate limits, concurrency and policy guards                      |
-| [`@frontmcp/observability`](libs/observability)     | Structured logging, metrics and tracing                         |
-| [`@frontmcp/react`](libs/react)                     | React hooks and client for a FrontMCP server                    |
-| [`@frontmcp/ui`](libs/ui) / [`uipack`](libs/uipack) | Widgets, SSR renderers, MCP Bridge, themes                      |
-| [`@frontmcp/edge`](libs/edge)                       | Run a server on Cloudflare Workers / V8 isolates                |
-| [`@frontmcp/storage-sqlite`](libs/storage-sqlite)   | SQLite session, task and elicitation stores                     |
-| [`@frontmcp/nx`](libs/nx-plugin)                    | Nx generators and executors                                     |
+| Package                                                 | What it does                                                    |
+| ------------------------------------------------------- | --------------------------------------------------------------- |
+| [`frontmcp`](libs/cli)                                  | CLI: `create`, `init`, `dev`, `build`, `test`, `inspector`      |
+| [`@frontmcp/sdk`](libs/sdk)                             | Core framework: decorators, DI, flows, transport, MCP protocol  |
+| [`@frontmcp/auth`](libs/auth)                           | OAuth, JWKS, DCR/CIMD, sessions, credential vault               |
+| [`@frontmcp/testing`](libs/testing)                     | E2E test framework with fixtures and matchers                   |
+| [`@frontmcp/adapter-openapi`](adapters/adapter-openapi) | Generate tools from an OpenAPI spec                             |
+| [`@frontmcp/adapters`](libs/adapters)                   | Meta-package that re-exports the adapters                       |
+| [`@frontmcp/skills`](libs/skills)                       | Curated `SKILL.md` catalog for scaffolding and `skills install` |
+| [`@frontmcp/guard`](libs/guard)                         | Rate limits, concurrency and policy guards                      |
+| [`@frontmcp/observability`](libs/observability)         | Structured logging, metrics and tracing                         |
+| [`@frontmcp/react`](libs/react)                         | React hooks and client for a FrontMCP server                    |
+| [`@frontmcp/ui`](libs/ui) / [`uipack`](libs/uipack)     | Widgets, SSR renderers, MCP Bridge, themes                      |
+| [`@frontmcp/edge`](libs/edge)                           | Run a server on Cloudflare Workers / V8 isolates                |
+| [`@frontmcp/storage-sqlite`](libs/storage-sqlite)       | SQLite session, task and elicitation stores                     |
+| [`@frontmcp/nx`](libs/nx-plugin)                        | Nx generators and executors                                     |
 
 Internal, published so the above resolve: [`protocol`](libs/protocol), [`di`](libs/di), [`utils`](libs/utils), [`lazy-zod`](libs/lazy-zod).
 

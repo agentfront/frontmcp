@@ -33,7 +33,7 @@ The OpenAPI adapter converts OpenAPI 3.x specifications into MCP tools — one t
 ## Quick Start
 
 ```typescript
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp } from '@frontmcp/sdk';
 
 @App({
@@ -55,6 +55,10 @@ class MyApp {}
 class MyServer {}
 // Generated tools: petstore:addPet, petstore:getPetById, petstore:deletePet, etc.
 ```
+
+The package is `@frontmcp/adapter-openapi`. `@frontmcp/adapters`, the meta-package, re-exports it, so an app that
+imports `OpenapiAdapter` from `@frontmcp/adapters` or `@frontmcp/adapters/openapi` gets the same class and needs no
+change.
 
 Each OpenAPI operation becomes a tool named `<adapter-name>:<operationId>`. A call is checked against the
 operation's schema before any request goes out: a value outside an `enum` or a missing required field fails with
@@ -678,7 +682,7 @@ A header value with a control character, a character above `U+00FF`, or a space 
 `INVALID_HEADER_VALUE`. A header or cookie parameter named like a credential the call has fails the call, and so does a
 cookie parameter named like a cookie in a credential for the header `Cookie`.
 
-`buildRequest(tool, input, security, baseUrl, options?)` of `@frontmcp/adapters` builds the same request in your own code
+`buildRequest(tool, input, security, baseUrl, options?)` of `@frontmcp/adapter-openapi` builds the same request in your own code
 and returns `{ url, method, headers, body, rawBody }`: `body` is ready for `fetch`, and `rawBody` is the value it was
 written from.
 
@@ -726,7 +730,7 @@ Every `mcp-from-openapi` load option reaches the loader; up to 1.9.1 `overlays` 
 
 ### Configuration
 
-- [ ] `@frontmcp/adapters` package is installed
+- [ ] `@frontmcp/adapter-openapi` (or `@frontmcp/adapters`, which re-exports it) is installed
 - [ ] `OpenapiAdapter.init()` is in the `adapters` array of `@App`
 - [ ] Adapter has a unique `name` for tool namespacing
 - [ ] `url` points to a valid, reachable OpenAPI JSON/YAML endpoint (or `spec` is inline)
@@ -757,7 +761,7 @@ Every `mcp-from-openapi` load option reaches the loader; up to 1.9.1 `overlays` 
 | Spec URL / $ref to internal host blocked                     | Target is loopback/private, or a DNS name resolving to one (SSRF guard)  | Use `refResolution.allowInternalIPs: true` only in trusted/local environments                             |
 | Polling never updates from an internal/localhost spec server | The poll re-fetch is SSRF-guarded and blocks internal targets by default | Set `loadOptions.refResolution.allowInternalIPs: true` (trusted/local only)                               |
 | Spec URL redirect not followed                               | `followRedirects` defaults to `false`                                    | Set `loadOptions.followRedirects: true` (each hop is re-validated on `mcp-from-openapi` ≥ 2.5.0)          |
-| TypeScript error importing adapter                           | Wrong import path                                                        | Import from `@frontmcp/adapters`                                                                          |
+| TypeScript error importing adapter                           | Wrong import path                                                        | Import from `@frontmcp/adapter-openapi` or `@frontmcp/adapters`                                           |
 
 ## Examples
 

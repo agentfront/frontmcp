@@ -92,7 +92,7 @@ function selectOperations(document: OpenAPIDocument, operationIds?: string[]): O
  *
  * @example
  * ```typescript
- * import { forceJwtSecurity } from '@frontmcp/adapters/openapi';
+ * import { forceJwtSecurity } from '@frontmcp/adapter-openapi';
  *
  * // Force Bearer auth on all operations
  * const securedSpec = forceJwtSecurity(originalSpec);

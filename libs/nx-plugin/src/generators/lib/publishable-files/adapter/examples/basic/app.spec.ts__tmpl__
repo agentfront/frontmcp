@@ -1,0 +1,26 @@
+import { FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
+
+import { ExampleApp } from './app';
+
+describe('the basic example', () => {
+  let server: DirectMcpServer;
+
+  beforeAll(async () => {
+    // The example's app on a server in this process, without a port
+    server = await FrontMcpInstance.createDirect({
+      info: { name: '<%= fileName %>-example', version: '0.0.1' },
+      apps: [ExampleApp],
+      logging: { level: LogLevel.Off },
+    });
+  });
+
+  afterAll(async () => {
+    await server.dispose();
+  });
+
+  it('lists the tools the adapter returns: none yet', async () => {
+    const { tools } = await server.listTools();
+
+    expect(tools.map((tool) => tool.name)).toEqual([]);
+  });
+});

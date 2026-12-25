@@ -19,7 +19,7 @@ An adapter that namespaces generated tools to avoid collisions and includes prop
 
 ```typescript
 // src/adapters/graphql-api.adapter.ts
-import { DynamicAdapter, type FrontMcpAdapterResponse } from '@frontmcp/sdk';
+import { Adapter, DynamicAdapter, tool, type FrontMcpAdapterResponse } from '@frontmcp/sdk';
 
 interface GraphqlAdapterOptions {
   endpoint: string;
@@ -27,8 +27,14 @@ interface GraphqlAdapterOptions {
   namespace?: string;
 }
 
-class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
-  declare __options_brand: GraphqlAdapterOptions;
+@Adapter({ name: 'graphql-api', description: 'One tool for each query of a GraphQL API' })
+export class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
+  options: { name: string } & GraphqlAdapterOptions;
+
+  constructor(options: { name: string } & GraphqlAdapterOptions) {
+    super();
+    this.options = options;
+  }
 
   async fetch(): Promise<FrontMcpAdapterResponse> {
     const namespace = this.options.namespace ?? this.options.name;
@@ -36,6 +42,7 @@ class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
     // Fetch schema from GraphQL introspection
     const res = await globalThis.fetch(this.options.endpoint, {
       method: 'POST',
+      redirect: 'error', // the address comes from the host only
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.options.apiKey}`,
@@ -43,6 +50,7 @@ class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
       body: JSON.stringify({
         query: '{ __schema { queryType { fields { name description } } } }',
       }),
+      signal: AbortSignal.timeout(10_000), // the server waits for fetch() when it starts
     });
 
     if (!res.ok) {
@@ -58,26 +66,28 @@ class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
 
     // Namespace tools to prevent collisions across adapters
     return {
-      tools: fields.map((field: { name: string; description: string }) => ({
-        name: `${namespace}.${field.name}`,
-        description: field.description || `Query ${field.name} from GraphQL API`,
-        inputSchema: {},
-        execute: async (input: Record<string, unknown>) => {
-          return this.executeQuery(field.name, input);
-        },
-      })),
+      tools: fields.map((field: { name: string; description?: string }) =>
+        tool({
+          name: `${namespace}.${field.name}`,
+          description: field.description || `Query ${field.name} from GraphQL API`,
+          inputSchema: {},
+        })(() => this.executeQuery(field.name)),
+      ),
     };
   }
 
-  private async executeQuery(queryName: string, variables: Record<string, unknown>) {
+  private async executeQuery(queryName: string) {
     const res = await globalThis.fetch(this.options.endpoint, {
       method: 'POST',
+      redirect: 'error', // the address comes from the host only
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.options.apiKey}`,
       },
-      body: JSON.stringify({ query: `{ ${queryName} }`, variables }),
+      body: JSON.stringify({ query: `{ ${queryName} }` }),
+      signal: AbortSignal.timeout(10_000),
     });
+    if (!res.ok) throw new Error(`GraphQL query ${queryName} failed: HTTP ${res.status}`);
     return res.json();
   }
 }
@@ -85,7 +95,11 @@ class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
 
 ```typescript
 // src/server.ts
+import 'reflect-metadata';
+
 import { App, FrontMcp } from '@frontmcp/sdk';
+
+import { GraphqlApiAdapter } from './adapters/graphql-api.adapter';
 
 @App({
   name: 'DataApp',
@@ -109,7 +123,7 @@ class DataApp {}
   info: { name: 'data-server', version: '1.0.0' },
   apps: [DataApp],
 })
-class DataServer {}
+export default class DataServer {}
 ```
 
 ## What This Demonstrates

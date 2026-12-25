@@ -32,46 +32,60 @@ Build adapters that automatically generate MCP tools, resources, and prompts fro
 ## Step 1: Extend DynamicAdapter
 
 ```typescript
-import { DynamicAdapter, type FrontMcpAdapterResponse } from '@frontmcp/sdk';
+import { Adapter, DynamicAdapter, tool, z, type FrontMcpAdapterResponse } from '@frontmcp/sdk';
 
 interface MyAdapterOptions {
   endpoint: string;
   apiKey: string;
 }
 
-class MyApiAdapter extends DynamicAdapter<MyAdapterOptions> {
-  declare __options_brand: MyAdapterOptions;
+interface Operation {
+  name: string;
+  description: string;
+  params: Record<string, 'string' | 'number' | 'boolean'>;
+}
+
+@Adapter({ name: 'my-api', description: 'One tool for each operation of my API' })
+export class MyApiAdapter extends DynamicAdapter<MyAdapterOptions> {
+  options: { name: string } & MyAdapterOptions;
+
+  constructor(options: { name: string } & MyAdapterOptions) {
+    super();
+    this.options = options;
+  }
 
   async fetch(): Promise<FrontMcpAdapterResponse> {
-    // Fetch definitions from external source
-    const res = await globalThis.fetch(this.options.endpoint, {
-      headers: { Authorization: `Bearer ${this.options.apiKey}` },
-    });
-    const schema = await res.json();
+    // Fetch the definitions from the external source, once, when the server starts
+    const { operations } = (await this.request('/schema')) as { operations: Operation[] };
 
-    // Convert to MCP tool definitions
+    // tool() makes a tool the server can register; a plain object is refused at startup
     return {
-      tools: schema.operations.map((op: { name: string; description: string; params: Record<string, unknown> }) => ({
-        name: op.name,
-        description: op.description,
-        inputSchema: this.convertParams(op.params),
-        execute: async (input: Record<string, unknown>) => {
-          return this.callApi(op.name, input);
-        },
-      })),
-      resources: [],
-      prompts: [],
+      tools: operations.map((op) =>
+        tool({
+          name: `${this.options.name}.${op.name}`,
+          description: op.description,
+          inputSchema: this.convertParams(op.params),
+        })((input) => this.request(`/operations/${encodeURIComponent(op.name)}`, input)),
+      ),
     };
   }
 
-  private convertParams(params: Record<string, unknown>) {
-    // Convert external param definitions to Zod schemas
-    // ...
+  /** The external parameter types as a Zod shape. */
+  private convertParams(params: Operation['params']): Record<string, z.ZodType> {
+    const types = { string: z.string(), number: z.number(), boolean: z.boolean() };
+    return Object.fromEntries(Object.entries(params).map(([name, type]) => [name, types[type]]));
   }
 
-  private async callApi(operation: string, input: Record<string, unknown>) {
-    // Call the external API
-    // ...
+  private async request(path: string, body?: unknown): Promise<unknown> {
+    const res = await fetch(`${this.options.endpoint}${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: `Bearer ${this.options.apiKey}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: 'error', // the address comes from the host only
+      signal: AbortSignal.timeout(10_000), // the server waits for fetch() when it starts
+    });
+    if (!res.ok) throw new Error(`${this.options.name}: ${path} answered HTTP ${res.status}`);
+    return res.json();
   }
 }
 ```
@@ -84,7 +98,7 @@ class MyApiAdapter extends DynamicAdapter<MyAdapterOptions> {
   adapters: [
     MyApiAdapter.init({
       name: 'my-api',
-      endpoint: 'https://api.example.com/schema',
+      endpoint: 'https://api.example.com',
       apiKey: process.env.API_KEY!,
     }),
   ],
@@ -100,11 +114,13 @@ The `fetch()` method returns tools, resources, and prompts to register:
 
 ```typescript
 interface FrontMcpAdapterResponse {
-  tools?: AdapterToolDefinition[];
-  resources?: AdapterResourceDefinition[];
-  prompts?: AdapterPromptDefinition[];
+  tools?: ToolType[];
+  resources?: ResourceType[];
+  prompts?: PromptType[];
 }
 ```
+
+Each entry is what `@App` takes in its own `tools`, `resources` and `prompts`: a decorated class, or what `tool()`, `resource()` or `prompt()` returns. A plain `{ name, description, inputSchema, execute }` object fails startup with an `InvalidEntityError`.
 
 ## Static init()
 
@@ -144,20 +160,20 @@ Creates a `DynamicAdapter` subclass in `src/adapters/my-adapter.adapter.ts`.
 
 ## Common Patterns
 
-| Pattern                 | Correct                                                       | Incorrect                                              | Why                                                                             |
-| ----------------------- | ------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Adapter registration    | `MyAdapter.init({ name: 'my-api', ... })` in `adapters` array | `new MyAdapter({ ... })` directly                      | `init()` returns the proper provider entry for DI wiring                        |
-| Options branding        | `declare __options_brand: MyAdapterOptions;` in adapter class | Omitting the brand declaration                         | Brand ensures TypeScript infers the correct options type for `init()`           |
-| Fetch return type       | Return `{ tools: [...], resources: [...], prompts: [...] }`   | Returning raw API response without conversion          | `fetch()` must return `FrontMcpAdapterResponse` with MCP-compatible definitions |
-| Tool naming             | Namespace tools: `name: 'my-api.operation-name'`              | Flat names without namespace: `name: 'operation-name'` | Namespacing prevents collisions; MCP tool names allow only `A-Z a-z 0-9 _ - .`  |
-| Error handling in fetch | Throw descriptive errors with endpoint info                   | Silently returning empty arrays on failure             | Adapter errors should surface at startup so misconfigurations are caught early  |
+| Pattern                 | Correct                                                                              | Incorrect                                              | Why                                                                                |
+| ----------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| Adapter registration    | `MyAdapter.init({ name: 'my-api', ... })` in `adapters` array                        | `new MyAdapter({ ... })` directly                      | `init()` returns the proper provider entry for DI wiring                           |
+| Options                 | Declare `options: { name: string } & MyAdapterOptions` and set it in the constructor | Omitting the constructor                               | `options` is abstract in `DynamicAdapter`: without it, `this.options` is undefined |
+| Fetch return type       | `tools: [tool({ name, description, inputSchema })(handler)]`                         | `tools: [{ name, description, inputSchema, execute }]` | A plain object is no tool: startup fails with an `InvalidEntityError`              |
+| Tool naming             | Namespace tools: `name: 'my-api.operation-name'`                                     | Flat names without namespace: `name: 'operation-name'` | Namespacing prevents collisions; MCP tool names allow only `A-Z a-z 0-9 _ - .`     |
+| Error handling in fetch | Throw descriptive errors with endpoint info                                          | Silently returning empty arrays on failure             | Adapter errors should surface at startup so misconfigurations are caught early     |
 
 ## Verification Checklist
 
 ### Configuration
 
 - [ ] Adapter class extends `DynamicAdapter<TOptions>`
-- [ ] `__options_brand` is declared with the correct options type
+- [ ] `options` is declared as `{ name: string } & TOptions` and set in the constructor
 - [ ] `fetch()` method is implemented and returns `FrontMcpAdapterResponse`
 - [ ] Adapter is registered via `.init()` in the `adapters` array of `@App`
 
@@ -170,13 +186,13 @@ Creates a `DynamicAdapter` subclass in `src/adapters/my-adapter.adapter.ts`.
 
 ## Troubleshooting
 
-| Problem                                    | Cause                                                       | Solution                                                                         |
-| ------------------------------------------ | ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| No tools appear after adapter registration | `fetch()` returns empty `tools` array                       | Verify external source is reachable and response is parsed correctly             |
-| TypeScript error on `.init()` options      | Missing `__options_brand` declaration                       | Add `declare __options_brand: MyAdapterOptions;` to the adapter class            |
-| Tool input validation fails                | `inputSchema` conversion does not produce valid Zod schemas | Verify `convertParams` produces `z.object()` shapes matching the external schema |
-| Duplicate tool name error                  | Multiple adapters produce tools with the same name          | Use unique `name` parameter in `init()` to namespace tools                       |
-| Adapter not found at runtime               | Registered in wrong `@App` or not in `adapters` array       | Ensure `.init()` result is in the `adapters` array of the correct `@App`         |
+| Problem                                    | Cause                                                 | Solution                                                                                                       |
+| ------------------------------------------ | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| No tools appear after adapter registration | `fetch()` returns empty `tools` array                 | Verify external source is reachable and response is parsed correctly                                           |
+| `Invalid tool` error at startup            | `fetch()` returns plain objects as tools              | Build each one with `tool({ ... })(handler)`                                                                   |
+| Tool input validation fails                | `inputSchema` does not match the external parameters  | Check that `convertParams` returns a Zod shape, such as `{ id: z.string() }`, that matches the external schema |
+| Duplicate tool name error                  | Multiple adapters produce tools with the same name    | Use unique `name` parameter in `init()` to namespace tools                                                     |
+| Adapter not found at runtime               | Registered in wrong `@App` or not in `adapters` array | Ensure `.init()` result is in the `adapters` array of the correct `@App`                                       |
 
 ## Examples
 

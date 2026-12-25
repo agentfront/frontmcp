@@ -1,0 +1,13 @@
+import 'reflect-metadata';
+
+import { FrontMcp } from '@frontmcp/sdk';
+
+import { ExampleApp } from './app';
+
+// Run it from the package's folder: npx frontmcp dev --entry examples/basic/server.ts
+@FrontMcp({
+  info: { name: '<%= fileName %>-example', version: '0.0.1' },
+  apps: [ExampleApp],
+  auth: { mode: 'public' },
+})
+export default class Server {}

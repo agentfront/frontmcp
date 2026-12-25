@@ -18,6 +18,8 @@ for project in "${PUBLISHABLE_PROJECTS[@]}"; do
     DIST_PATH="libs/$project/dist"
   elif [ -d "plugins/$project/dist" ]; then
     DIST_PATH="plugins/$project/dist"
+  elif [ -d "adapters/$project/dist" ]; then
+    DIST_PATH="adapters/$project/dist"
   else
     echo "Warning: No dist folder found for $project"
     continue

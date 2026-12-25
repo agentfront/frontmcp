@@ -8,13 +8,13 @@ app; the documentation is at [frontmcp.dev](https://frontmcp.dev). The project f
 - Report reproducible bugs, missing docs, or regression risks via GitHub issues.
 - Improve the skills catalog (`libs/skills/catalog`) or the demo app in `apps/demo`.
 - Fix bugs or add features inside the packages under `libs/*`.
-- Build adapters/plugins/examples that showcase how the SDK should be used.
+- Write a plugin or an adapter: see [Plugins and Adapters](#plugins-and-adapters).
 
 If you are unsure whether a change fits, open an issue first so we can discuss the scope.
 
 ## Prerequisites and Tooling
 
-- Node.js **>= 22** and npm **>= 10** (see README installation section).
+- Node.js **>= 24** and npm **>= 10** (see README installation section).
 - Yarn (this workspace enables Corepack and sets `"packageManager": "yarn"` in `nx.json`). Run `corepack enable` once if
   needed.
 - Nx CLI (`yarn nx --help`) powers builds, lint, tests, and type-checking.
@@ -31,14 +31,15 @@ yarn install
 
 ## Workspace Layout
 
-This is an Nx monorepo. Each folder under `libs/*` is an independently built package (for example `libs/sdk`,
-`libs/cli`, `libs/plugins`, `libs/adapters`). The demo and any showcase apps live under `apps/*`. Project-specific tasks
-are declared in each `project.json`.
+This is an Nx monorepo. Each folder under `libs/*`, `plugins/*` and `adapters/*` is an independently built
+package (for example `libs/sdk`, `plugins/plugin-cache`, `adapters/adapter-openapi`). `libs/plugins` and `libs/adapters`
+are meta-packages that re-export them. The demo and any showcase apps live under `apps/*`. Project-specific tasks are
+declared in each `project.json`.
 
 Helpful references:
 
 - `README.md` for a high-level overview and quickstart.
-- `CHANGELOG.md` for release notes—update it when user-facing behavior changes.
+- [GitHub Releases](https://github.com/agentfront/frontmcp/releases) for the release notes, which are written from the pull requests.
 - [frontmcp.dev](https://frontmcp.dev) for the documentation, which lives in a separate repository.
 
 ## Day-to-Day Commands
@@ -86,6 +87,20 @@ transport/session/auth flows, also try the Inspector (`npx frontmcp inspector`) 
 - Demo updates should remain scoped and easy to understand; prefer creating a new sample app/tool over overloading
   existing ones.
 
+## Plugins and Adapters
+
+A plugin adds a feature to the tools a server has. An adapter makes tools from another source, such as an OpenAPI
+document. Before you write one, check that you need it:
+
+- A service that already has an MCP server is connected with `App.remote(...)`, and an API with an OpenAPI document
+  with the OpenAPI adapter. Neither needs a new package.
+- An adapter for one service is best as your own npm package, for example `frontmcp-adapter-<service>`.
+- This repository holds the official packages, for protocols, formats and features many servers need. Open an issue
+  first for a new one.
+
+[Plugins and adapters](./docs/contributing/plugins-and-adapters.md) has the rest: what each one is, the generator, and
+the checklist for a package.
+
 ## Pull Request Checklist
 
 1. Open/mention an issue for significant changes.
@@ -95,7 +110,8 @@ transport/session/auth flows, also try the Inspector (`npx frontmcp inspector`) 
    - `yarn nx run-many -t lint,test`
    - `yarn nx run-many -t build`
    - `npx frontmcp doctor` and try Inspector if your change affects runtime behavior.
-5. Update `CHANGELOG.md` and fill in the PR template's "User-facing change" section when the change is user-facing.
+5. Fill in the PR template's "User-facing change" section when the change is user-facing: the release notes are written
+   from the description.
 6. Include screenshots or logs when the change affects dev tooling or Inspector UX.
 
 Maintainers handle publishing; do not run manual `npm publish` steps.

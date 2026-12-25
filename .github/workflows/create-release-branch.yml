@@ -156,7 +156,7 @@ jobs:
           set -euo pipefail
 
           # The normalize + nx release version steps above rewrite every internal
-          # @frontmcp/* version pin across libs/*/package.json and plugins/*/package.json.
+          # @frontmcp/* version pin across libs/*, plugins/* and adapters/* (package.json).
           # Yarn stores those exact pins in yarn.lock (workspace peerDependencies are
           # recorded verbatim), so the lockfile is now stale. Commit it as-is and the
           # first push to the new release branch runs `yarn install --immutable`
@@ -175,7 +175,7 @@ jobs:
           DATE=$(date -u +%Y-%m-%d)
 
           # Update [Unreleased] markers in all CHANGELOG.md files (no-op if marker absent)
-          for f in CHANGELOG.md libs/*/CHANGELOG.md plugins/*/CHANGELOG.md; do
+          for f in CHANGELOG.md libs/*/CHANGELOG.md plugins/*/CHANGELOG.md adapters/*/CHANGELOG.md; do
             [ -f "$f" ] || continue
             if grep -q '## \[Unreleased\]' "$f"; then
               sed -i "s/## \[Unreleased\]/## [${VERSION}] - ${DATE}/" "$f"

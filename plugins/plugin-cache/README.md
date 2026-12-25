@@ -50,6 +50,9 @@ A cached answer skips `execute()`, and its result carries `_meta.cache: 'hit'`. 
 argument, and `plugins: [CachePlugin]`, mean `type: 'memory'` with the defaults. On `@FrontMcp({ plugins })`, the
 plugin caches every app's tools.
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-cache/examples/basic) is a small
+server you can run, with two cached tools and a test.
+
 ## `cache` on `@Tool`
 
 A tool is cached when it has `cache`, or its name matches `toolPatterns`. Nothing else is cached.

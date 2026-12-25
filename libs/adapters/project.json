@@ -28,6 +28,8 @@
             ".js": ".js"
           },
           "external": [
+            "@frontmcp/adapter-openapi",
+            "@frontmcp/adapter-openapi/*",
             "@frontmcp/auth",
             "@frontmcp/lazy-zod",
             "@frontmcp/utils",
@@ -39,7 +41,6 @@
             "@modelcontextprotocol/node",
             "@modelcontextprotocol/server",
             "@modelcontextprotocol/server/*",
-            "openapi-spec",
             "mcp-from-openapi",
             "jose",
             "zod"
@@ -68,6 +69,8 @@
             ".js": ".mjs"
           },
           "external": [
+            "@frontmcp/adapter-openapi",
+            "@frontmcp/adapter-openapi/*",
             "@frontmcp/auth",
             "@frontmcp/lazy-zod",
             "@frontmcp/utils",
@@ -79,7 +82,6 @@
             "@modelcontextprotocol/node",
             "@modelcontextprotocol/server",
             "@modelcontextprotocol/server/*",
-            "openapi-spec",
             "mcp-from-openapi",
             "jose",
             "zod"

@@ -7,10 +7,10 @@ function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-/** Package name to its dist directory, for every package under libs/ and plugins/. */
+/** Package name to its dist directory, for every package under libs/, plugins/ and adapters/. */
 export function workspaceDistDirs(workspaceRoot) {
   const distDirs = new Map();
-  for (const group of ['libs', 'plugins']) {
+  for (const group of ['libs', 'plugins', 'adapters']) {
     for (const entry of readdirSync(path.join(workspaceRoot, group))) {
       const manifest = path.join(workspaceRoot, group, entry, 'package.json');
       if (existsSync(manifest)) distDirs.set(readJson(manifest).name, path.join(workspaceRoot, group, entry, 'dist'));
