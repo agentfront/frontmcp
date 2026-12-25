@@ -6,11 +6,13 @@ import {
   type FlowName,
   type FlowStagesOf,
   type HookEntry,
+  type HookMetadata,
   type HookRecord,
   type HookType,
   type ScopeEntry,
   type Token,
 } from '../common';
+import { isSameHookPoint } from '../common/decorators/class-hooks';
 import { UnsupportedHookOwnerKindError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
@@ -59,14 +61,22 @@ export function hookClassOf(hook: HookEntry): unknown {
   return (target as object).constructor;
 }
 
-/** Two registrations of the same hook method of the same class (e.g. one plugin installed on two apps). */
+/** The place a hook's options give it on its stage. JSON has no infinite numbers, so `priority` is in it as text. */
+const placeOf = ({ priority = 0, before = [], after = [] }: HookMetadata) =>
+  JSON.stringify([String(priority), before, after]);
+
+/**
+ * Two registrations of one hook of the same class (e.g. one plugin installed on two apps). A class can have two hooks on
+ * one member for one flow, type and stage: they are the same where they run for the same calls, in the same place.
+ */
 function isSameHook(a: HookEntry, b: HookEntry): boolean {
   const cls = hookClassOf(a);
   return (
     cls !== undefined &&
     cls === hookClassOf(b) &&
-    a.metadata.flow === b.metadata.flow &&
-    a.metadata.method === b.metadata.method
+    isSameHookPoint(a.metadata, b.metadata) &&
+    a.metadata.filter === b.metadata.filter &&
+    placeOf(a.metadata) === placeOf(b.metadata)
   );
 }
 
@@ -77,9 +87,11 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
   recordsByCls: Map<Token, HookRecord[]> = new Map();
 
   /** Fast O(1) indexes of *instances*, in the order a stage runs them: lowest priority first, then registration order */
-  private entriesByCls: Map<Token, HookEntry[]> = new Map();
   private hooksByFlow: Map<FlowName, HookEntry[]> = new Map();
   private hooksByFlowStage: Map<FlowName, Map<string, HookEntry[]>> = new Map();
+
+  /** The hooks of each entry class, a list per registration: a tool class of two apps is registered twice */
+  private registrationsByCls: Map<Token, HookEntry[][]> = new Map();
 
   /** The registry whose flow hooks this one serves too (see {@link inheritFrom}). */
   private inherited?: { registry: HookRegistry; ownerId: string };
@@ -147,9 +159,10 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     return v;
   }
 
-  private indexByClass(cls: Token, entry: HookEntry) {
-    const list = this.upsert(this.entriesByCls, cls, () => []);
-    this.insertSorted(list, entry);
+  private indexByClass(cls: Token, entry: HookEntry, registration: HookEntry[]) {
+    const registrations = this.upsert(this.registrationsByCls, cls, () => []);
+    if (!registrations.includes(registration)) registrations.push(registration);
+    this.insertSorted(registration, entry);
   }
 
   private indexByFlow(flow: FlowName, entry: HookEntry) {
@@ -163,7 +176,7 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     this.insertSorted(list, entry);
   }
 
-  private initializeOne(embedded: boolean, token: Token) {
+  private initializeOne(embedded: boolean | Token, token: Token, registration: HookEntry[]) {
     const rec = this.defs.get(token)!;
     const providers = this.providers; // nearest token provider registry
     const instance = new HookInstance(this.scope, providers, rec, token);
@@ -182,7 +195,8 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     const { flow, stage, target } = rec.metadata;
 
     if (embedded && target) {
-      this.indexByClass(rec.metadata.static ? target : target.constructor, entry);
+      const declaring = rec.metadata.static ? target : target.constructor;
+      this.indexByClass(embedded === true ? declaring : embedded, entry, registration);
     } else if (!embedded) {
       this.indexByFlowStage(flow, String(stage), entry);
       this.indexByFlow(flow, entry);
@@ -191,13 +205,18 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     return instance.ready;
   }
 
-  registerHooks(embedded: boolean, ...records: HookRecord[]) {
+  /**
+   * Register `records`: the hooks of an entry class, or with `false` those of a plugin or a provider. `embedded` is the
+   * class {@link getClsHooks} gets them by, or `true` for the class that declares each.
+   */
+  registerHooks(embedded: boolean | Token, ...records: HookRecord[]) {
     const readyArr: Promise<void>[] = [];
+    const registration: HookEntry[] = [];
     for (const record of records) {
       this.defs.set(record.provide, record);
       this.tokens.add(record.provide);
       this.graph.set(record.provide, new Set());
-      readyArr.push(this.initializeOne(embedded, record.provide));
+      readyArr.push(this.initializeOne(embedded, record.provide, registration));
     }
     return Promise.all(readyArr);
   }
@@ -223,7 +242,13 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
         );
       }
     };
-    prune(this.entriesByCls);
+    for (const [cls, registrations] of this.registrationsByCls) {
+      const left = registrations.map((hooks) => hooks.filter((hook) => !removed.has(hook)));
+      this.registrationsByCls.set(
+        cls,
+        left.filter((hooks) => hooks.length > 0),
+      );
+    }
     prune(this.hooksByFlow);
     for (const stages of this.hooksByFlowStage.values()) prune(stages);
     for (const [cls, records] of this.recordsByCls) {
@@ -291,9 +316,16 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     );
   }
 
-  /** Hooks defined on a given *class* (metadata.target), in run order. */
-  getClsHooks(token: Token): HookEntry[] {
-    return this.entriesByCls.get(token) ?? [];
+  /**
+   * The hooks an entry's *class* declares, for `flow` or for every flow, in run order: each once, also when several apps
+   * have an entry of the class.
+   */
+  getClsHooks(token: Token, flow?: FlowName): HookEntry[] {
+    // The registrations of a class have the same hooks for a flow, except one that `removeHooks()` took some of
+    const registrations = (this.registrationsByCls.get(token) ?? []).map((hooks) =>
+      hooks.filter((hook) => flow === undefined || hook.metadata.flow === flow),
+    );
+    return registrations.reduce((most, hooks) => (hooks.length > most.length ? hooks : most), []);
   }
 
   /** All hooks (instances, unordered) */

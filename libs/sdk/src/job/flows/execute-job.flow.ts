@@ -308,7 +308,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
     await jobContext.loadAuthContext();
     this.throwIfAborted();
 
-    this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(job.record.provide), jobContext));
+    this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(job.record.provide, name), jobContext));
     this.state.set('jobContext', jobContext);
     ctx.run?.keepCleanup?.((reason) => this.cleanupOnce(reason));
   }

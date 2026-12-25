@@ -54,6 +54,14 @@ describe('normalizeHooksFromProviders', () => {
     providers.dispose();
   });
 
+  it('gives a hook that is declared without a priority the priority 0', async () => {
+    const providers = new ProviderRegistry([GlobalAudit]);
+    await providers.ready;
+
+    expect(normalizeHooksFromProviders(providers).map((record) => record.metadata.priority)).toEqual([0]);
+    providers.dispose();
+  });
+
   it('keeps only the given tokens', async () => {
     const providers = new ProviderRegistry([ContextAudit, GlobalAudit]);
     await providers.ready;
@@ -175,9 +183,14 @@ describe('HookRegistry order', () => {
     class EntryClass {}
     const onEntry = (method: string, priority: number) =>
       record(method, priority, { target: EntryClass.prototype as HookMetadata['target'] });
-    await registry.registerHooks(true, onEntry('late', 5), onEntry('early', -5));
+    const onList = {
+      ...onEntry('list', 0),
+      metadata: { ...onEntry('list', 0).metadata, flow: 'tools:list-tools' as const },
+    };
+    await registry.registerHooks(EntryClass, onEntry('late', 5), onList, onEntry('early', -5));
 
-    expect(methods(registry.getClsHooks(EntryClass))).toEqual(['early', 'late']);
+    expect(methods(registry.getClsHooks(EntryClass))).toEqual(['early', 'list', 'late']);
+    expect(methods(registry.getClsHooks(EntryClass, 'tools:call-tool'))).toEqual(['early', 'late']);
   });
 
   it('removes hooks from every index, keeping the others in order', async () => {
@@ -185,7 +198,7 @@ describe('HookRegistry order', () => {
     class EntryClass {}
     const onEntry = (method: string) => record(method, 0, { target: EntryClass.prototype as HookMetadata['target'] });
     await registry.registerHooks(false, record('a', 0), record('b', 1), record('c', 2));
-    await registry.registerHooks(true, onEntry('kept'), onEntry('dropped'));
+    await registry.registerHooks(EntryClass, onEntry('kept'), onEntry('dropped'));
     const dropped = registry
       .getHooks()
       .filter((hook) => hook.metadata.method === 'b' || hook.metadata.method === 'dropped');

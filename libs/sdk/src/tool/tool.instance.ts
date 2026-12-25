@@ -114,7 +114,7 @@ export class ToolInstance<
 
     // Register valid hooks
     if (validHooks.length > 0) {
-      await this.hooks.registerHooks(true, ...validHooks);
+      await this.hooks.registerHooks(this.record.provide, ...validHooks);
     }
 
     // A schema with no JSON Schema to list, or arguments that are not an object, stop startup here

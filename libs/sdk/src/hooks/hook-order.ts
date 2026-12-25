@@ -35,7 +35,7 @@ function namesHook(target: string, hook: HookMetadata): boolean {
 /** The same hook, or another instance of it (one plugin installed twice): a constraint never relates the two. */
 function isSameHook(a: HookMetadata, b: HookMetadata): boolean {
   const cls = declaringClassOf(a);
-  return a === b || (cls !== undefined && cls === declaringClassOf(b) && a.method === b.method);
+  return a === b || (cls !== undefined && cls === declaringClassOf(b) && a.method === b.method && a.key === b.key);
 }
 
 function hasConstraints(hook: HookMetadata): boolean {

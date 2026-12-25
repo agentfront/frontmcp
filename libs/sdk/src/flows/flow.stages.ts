@@ -1,6 +1,8 @@
-import { FrontMcpFlowHookTokens, type HookMetadata } from '../common';
-import { resolvePendingTC39HooksForClass } from '../common/decorators/hook.decorator';
-import { orderByConstraints } from '../hooks/hook-order';
+import { type HookMetadata } from '../common';
+import { hooksOfClass } from '../common/decorators/class-hooks';
+import { InvalidHookFlowError } from '../errors/mcp.error';
+import { notAFunctionMessage } from '../hooks/entry-class-hooks';
+import { hookOwnerName, orderByConstraints } from '../hooks/hook-order';
 
 export type StageEntry<C> = {
   /** `next` is passed only to an Around hook: it runs the rest of the stage. */
@@ -63,16 +65,7 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
     return cached;
   }
 
-  // Get existing metadata (from legacy decorators)
-  const existingMetas = (Reflect.getMetadata(FrontMcpFlowHookTokens.hooks, FlowClass) ?? []) as HookMetadata[];
-
-  // Resolve any pending TC39 decorator hooks
-  const tc39Metas = resolvePendingTC39HooksForClass(FlowClass);
-
-  // Combine both sources
-  const metas = [...existingMetas, ...tc39Metas];
-
-  const sorted = metas
+  const sorted = hooksOfClass(FlowClass)
     .map((m, i) => ({ m, i }))
     .sort((a, b) => (a.m.priority ?? 0) - (b.m.priority ?? 0) || a.i - b.i)
     .map((x) => x.m);
@@ -92,7 +85,9 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
         const skipHook = () => (m.type === 'around' ? next() : undefined);
         const target = m.static ? (FlowClass as any) : ctx;
         const impl =
-          typeof (m as any).method === 'function' ? (m as any).method : target?.[m.method as keyof typeof target];
+          typeof (m as any).method === 'function'
+            ? (m as any).method
+            : target?.[(m.key ?? m.method) as keyof typeof target];
 
         if (typeof impl !== 'function') return skipHook();
         if (m.filter && !(await m.filter(ctx))) return skipHook();
@@ -141,12 +136,13 @@ export function mergeHookMetasIntoStageMap<C>(
           console.warn(`[flow] Hook target is missing for method ${m.method}`);
           return skipHook();
         }
-        const impl =
+        const impl: unknown =
           typeof (m as any).method === 'function'
             ? (m as any).method
-            : target?.[m.method as keyof typeof target].bind(target);
+            : target[(m.key ?? m.method) as keyof typeof target];
 
-        if (typeof impl !== 'function') return skipHook();
+        // The startup check sees no field of an entry class, and does not call a getter
+        if (typeof impl !== 'function') throw new InvalidHookFlowError(notAFunctionMessage(hookOwnerName(m), m));
 
         return runHook(
           { stage: resolved, target, metadata: m },

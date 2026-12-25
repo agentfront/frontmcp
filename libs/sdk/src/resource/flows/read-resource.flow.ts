@@ -516,7 +516,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
       const context = resource.create(input.uri, parsedParams, { ...ctx, contextProviders });
       // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.
       await context.loadAuthContext();
-      this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(resource.record.provide), context));
+      this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(resource.record.provide, name), context));
       context.mark('createResourceContext');
       this.state.set('resourceContext', context);
       this.logger.verbose('createResourceContext:done');

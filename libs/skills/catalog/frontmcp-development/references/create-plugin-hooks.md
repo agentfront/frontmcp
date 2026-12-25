@@ -101,6 +101,11 @@ Each answer the flow sends, the tool's from `finalize` or a hook's `ctx.respond(
 
 These stages shape only a client's answer, not the one a tool gets from `this.callTool()`; a hook on them checks the same with `ctx.isClientCall()`. A `Will('fitAnswer')` hook that answers with `ctx.respond(result)` replaces the answer before the budget fits it, as `@frontmcp/plugin-result-handles` does to fold a large answer (see `result-handles-plugin`).
 
+### Where a Hook Can Be Declared
+
+- On a method, a `static` one included, and on a getter or a field that holds a function. A flow cannot call a `#private` method: a hook decorator on one logs a warning, and the hook does not run. TypeScript's `private` keyword is fine. A hook on a setter, or on a method that a plain value overrides, stops the server at startup (`InvalidHookFlowError`).
+- On a base class. A class has the hooks of its base classes, which run before its own at equal priority: a check that has to run before one of them needs a lower `priority`. An overridden method stays the hook its base class made of it. To give it another `priority`, declare it as the same hook (flow, type and stage) again: it is one hook and runs once, in the base class's place among the hooks of that priority. With another `filter` or `appliesTo`, or without a `priority`, `before` or `after` of the base class (`priority: 0` and `before: []` drop it), the class has both hooks, so a subclass cannot narrow a check of its base class: where both match a call, the method runs twice.
+
 ## Hook Order
 
 Hooks on one stage run in `priority` order, **lowest first**; the default is `0`, and a higher number does not run earlier. A stage runs its `@Will` hooks, then its steps (the flow's own step and the `@Stage` hooks) wrapped by its `@Around` hooks, then its `@Did` hooks, then its `@Finally` hooks, each list in `priority` order.

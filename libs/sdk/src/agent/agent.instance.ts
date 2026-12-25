@@ -530,7 +530,7 @@ export class AgentInstance<
 
     // Register valid hooks
     if (validHooks.length > 0) {
-      await this.hooks.registerHooks(true, ...validHooks);
+      await this.hooks.registerHooks(this.record.provide, ...validHooks);
     }
   }
 
