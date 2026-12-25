@@ -17,6 +17,7 @@ import {
 } from '@frontmcp/protocol';
 import { getAsyncContextMode, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
+import { withHostIssuer } from '../auth/session-scope-identity';
 import {
   FlowControl,
   type EventPublisher,
@@ -54,17 +55,17 @@ function buildAuthInfo(
   authContext: DirectAuthContext | undefined,
   defaultSessionId: string,
 ): DirectAuthInfo {
-  const sessionId = authContext?.sessionId ?? callerSessionId(authContext, defaultSessionId);
-  return directAuthInfo(scope, authContext, sessionId);
+  const caller = authContext && withHostIssuer(scope, authContext);
+  return directAuthInfo(scope, caller, authContext?.sessionId ?? callerSessionId(caller, defaultSessionId));
 }
 
 /**
  * Calls without an explicit sessionId share a session only with calls from the same caller,
  * so one caller's session-scoped state is never visible to another.
  */
-function callerSessionId(authContext: DirectAuthContext | undefined, defaultSessionId?: string): string {
+function callerSessionId(caller: DirectAuthContext | undefined, defaultSessionId?: string): string {
   const baseSessionId = defaultSessionId ?? newInProcessSessionId('direct');
-  const callerKey = inProcessCallerKey(authContext);
+  const callerKey = inProcessCallerKey(caller);
   return callerKey === undefined ? baseSessionId : `${baseSessionId}:${sha256Hex(callerKey)}`;
 }
 

@@ -1,3 +1,5 @@
+import { type McpServer } from '@frontmcp/protocol';
+
 import { type CallSurface } from '../../common/availability';
 
 /**
@@ -28,4 +30,9 @@ export function withMcpSurface<Ctx extends object>(
 export function mcpRequestSessionId(ctx: unknown): string | undefined {
   const sessionId = (ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
   return typeof sessionId === 'string' && sessionId ? sessionId : undefined;
+}
+
+/** The connection an in-process request came on: a host may give several connections one session id. */
+export function inProcessConnectionOf(ctx: unknown): McpServer | undefined {
+  return (ctx as { connection?: McpServer } | undefined)?.connection;
 }

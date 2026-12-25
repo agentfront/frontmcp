@@ -36,12 +36,19 @@ export interface DirectAuthContext {
   token?: string;
   /** The OAuth scopes the caller holds (`this.auth.scopes`, `requiredScopes`) */
   scopes?: string[];
-  /** User claims (extracted from token); those of `extra.user` count when there are none, and without either the caller is anonymous */
+  /**
+   * User claims (extracted from token); those of `extra.user` count when there are none. Without either the caller is
+   * anonymous to `this.auth` and to authority rules, also when `extra.userId` or `extra.sub` names whose the kept state is.
+   */
   user?: {
     sub?: string;
     [key: string]: unknown;
   };
-  /** Fields merged into `authInfo.extra` (for example `tenant`), over the ones FrontMCP sets */
+  /**
+   * Fields merged into `authInfo.extra`, over the ones FrontMCP sets. `tenant` is the caller's tenant. `userId`, else
+   * `sub`, names the user before `user.sub` does, for all that is kept per user (approvals, credentials, cached answers)
+   * and for the caller's session.
+   */
   extra?: Record<string, unknown>;
 }
 

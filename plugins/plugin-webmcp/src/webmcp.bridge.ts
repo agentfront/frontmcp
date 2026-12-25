@@ -362,15 +362,15 @@ export class WebMcpBridge {
   }
 
   /**
-   * The session of a caller that `authContext` gives no session id: one of its own, told apart by issuer, tenant and
-   * subject, or by the token of a caller without one, or by the tenant of one with nothing else. The page's own is
-   * nobody's.
+   * The session of a caller that `authContext` gives no session id: one of its own, told apart by issuer (one that is
+   * not the server's own), tenant and subject, or by the token of a caller without one, or by the tenant of one with
+   * nothing else. The page's own is nobody's.
    */
-  private sessionIdOf(iss: string, authContext?: DirectAuthContext): string {
+  private sessionIdOf(authContext?: DirectAuthContext): string {
     const token = authContext?.token;
-    const sub = callerOf(authContext)?.sub;
+    const { sub, keptIssuer = null } = callerOf(authContext) ?? {};
     const tenant = tenantOf(authContext) ?? null;
-    const caller = sub ? [iss, tenant, sub] : token ? [token] : tenant === null ? undefined : [null, tenant];
+    const caller = sub ? [keptIssuer, tenant, sub] : token ? [token] : tenant === null ? undefined : [null, tenant];
     return caller ? `${this.sessionId}:${sha256Hex(JSON.stringify(caller))}` : this.sessionId;
   }
 
@@ -393,7 +393,7 @@ export class WebMcpBridge {
     const named = typeof user?.sub === 'string' ? user.sub : undefined;
     const signedIn = named !== undefined;
     const iss = typeof user?.['iss'] === 'string' ? (user['iss'] as string) : 'webmcp';
-    const sessionId = authContext?.sessionId ?? this.sessionIdOf(iss, authContext);
+    const sessionId = authContext?.sessionId ?? this.sessionIdOf(authContext);
     const sub = named ?? this.anonymousSubjectOf(sessionId);
     return {
       sessionId,

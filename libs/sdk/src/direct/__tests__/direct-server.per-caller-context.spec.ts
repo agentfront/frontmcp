@@ -128,6 +128,12 @@ describe('DirectMcpServer implicit session per caller', () => {
     expect(withoutIssuer).toBe(withDirectIssuer);
   });
 
+  it("keys a user of the server's own the same with its issuer and without one", async () => {
+    const { issuer } = (server.scope as unknown as { auth: { issuer: string } }).auth;
+
+    expect(await sessionOf({ user: { sub: 'alice', iss: issuer } })).toBe(await sessionOf({ user: { sub: 'alice' } }));
+  });
+
   it('runs a call as the user of `extra` when there is no `user`, with a number as its text', async () => {
     const answerTo = async (authContext: DirectAuthContext) =>
       (await server.callTool('session_of_caller', {}, { authContext })).structuredContent;

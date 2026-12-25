@@ -2,7 +2,7 @@ import { isAnonymousSubject, issuerTenantSubjectKey, tenantOf } from '@frontmcp/
 import { sha256Hex } from '@frontmcp/utils';
 
 import { IDEMPOTENCY_KEY_META, MAX_IDEMPOTENCY_KEY_LENGTH } from '../../common/metadata/idempotency.metadata';
-import { callerOf, FILLED_IN_ISSUERS, isFilledInSubject } from '../../common/utils/issuer-subject.utils';
+import { callerOf, FILLED_IN_ISSUERS, isFilledInCaller } from '../../common/utils/issuer-subject.utils';
 import { InvalidRequestParamsError } from '../../errors';
 
 /** Printable ASCII, no spaces: what an `Idempotency-Key` header takes, and safe to log. */
@@ -63,14 +63,15 @@ export function idempotencyOwner(
   const { authInfo, verifiedSessionId } = context ?? {};
   const caller = callerOf(authInfo);
   const token = nonEmptyString(authInfo?.token);
-  if (caller && !isAnonymousSubject(caller.sub) && !isFilledInSubject(caller.sub)) {
+  const isFilledIn = isFilledInCaller(authInfo);
+  if (caller && !isAnonymousSubject(caller.sub) && !isFilledIn) {
     const owner = `user:${issuerTenantSubjectKey(caller.issuer, caller.tenant, caller.sub)}`;
     return token && caller.isClientId ? withToken(owner, token) : owner;
   }
   if (!nonEmptyString(verifiedSessionId)) return undefined;
   const session = `session:${verifiedSessionId}`;
   // An anonymous caller of a verified request has its session alone: its token may be another on each request
-  const isVerified = caller?.issuer && !FILLED_IN_ISSUERS.includes(caller.issuer) && !isFilledInSubject(caller.sub);
+  const isVerified = caller?.issuer && !FILLED_IN_ISSUERS.includes(caller.issuer) && !isFilledIn;
   if (isVerified) return session;
   const tenant = tenantOf(authInfo);
   const owner = tenant === undefined ? session : `${session}:tenant:${encodeURIComponent(tenant)}`;

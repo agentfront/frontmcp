@@ -69,6 +69,18 @@ describe('idempotency keys', () => {
     expect(idempotencyOwner({ authInfo: { ...filledIn, token: 'token-1' }, verifiedSessionId })).toBe(owners[3]);
   });
 
+  it('knows a user a host names `direct` in `extra` as that user', () => {
+    const filledIn = { user: { sub: 'direct', iss: 'direct' }, clientId: 'direct' };
+    const [userId, sub] = [{ userId: 'direct' }, { sub: 'direct' }].map((extra) => ({
+      authInfo: { ...filledIn, extra },
+      verifiedSessionId: 's-1',
+    }));
+
+    expect(idempotencyOwner(userId)).toMatch(/^user:/);
+    expect(idempotencyOwner(sub)).toBe(idempotencyOwner(userId));
+    expect(idempotencyOwner({ ...userId, verifiedSessionId: 's-2' })).toBe(idempotencyOwner(userId));
+  });
+
   it('knows the anonymous caller of a verified request by the session, with any token', () => {
     const user = { sub: 'anon:42', iss: 'https://mcp.example' };
 

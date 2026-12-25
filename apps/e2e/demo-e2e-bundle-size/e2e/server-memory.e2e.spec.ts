@@ -39,7 +39,8 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then +250 KB: V8's table of the SDK bundle's top-level names doubled (+131 KB), and one rule for the apps a token names
 // Then +59 KB: each caller's work in a request of its own, and shared work outside every request
 // Then +36 KB: every registered hook listed, and the hooks each entry registered
-const LIVE_HEAP_MAX_BYTES = 25_275_000;
+// Then +25 KB: one rule for who a caller named in process is, and the connections that share a session id
+const LIVE_HEAP_MAX_BYTES = 25_300_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -79,7 +80,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +200 KB: V8's table of the SDK bundle's top-level names doubled (+131 KB), and one rule for the apps a token names
 // Then +36 KB: each caller's work in a request of its own, and shared work outside every request
 // Then +54 KB: the key prefix from the server's name, with headroom: Linux CI measured 13 KB above the budget before
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_650_000;
+// Then +18 KB: one rule for who a caller named in process is, and the connections that share a session id
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_668_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

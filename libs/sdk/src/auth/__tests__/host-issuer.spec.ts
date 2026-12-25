@@ -9,7 +9,7 @@ const PARTNER = 'https://partner.example.com';
 const PROVIDER = 'https://idp.example.com';
 const scope = { auth: { issuer: OWN, ownSubjectIssuer: () => PROVIDER } };
 
-const named = (iss: string | undefined, extra?: object) =>
+const named = (iss: string | undefined, extra?: Record<string, unknown>) =>
   withHostIssuer(scope, { user: { sub: 'ada', ...(iss && { iss }) }, ...(extra && { extra }) }) as {
     extra?: { signInIssuer?: string };
   };

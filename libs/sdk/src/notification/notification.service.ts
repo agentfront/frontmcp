@@ -329,10 +329,19 @@ interface SessionConnection {
   channelNames?: Set<string>;
 }
 
-/** A connection that waited for a session, with what was declared under the session's id and not by itself before. */
+/**
+ * A connection that waited for a session, with what was declared under the session's id and not by itself before. The
+ * platform bindings, the roots and the resource subscriptions of the connection before it are none of its own.
+ */
 function inheritedFrom(session: SessionConnection | undefined, own: SessionConnection): SessionConnection {
+  const { registered } = own;
   return {
-    registered: { ...session?.registered, ...own.registered, caller: own.registered.caller },
+    registered: {
+      ...registered,
+      clientCapabilities: registered.clientCapabilities ?? session?.registered.clientCapabilities,
+      clientInfo: registered.clientInfo ?? session?.registered.clientInfo,
+      platformType: registered.platformType ?? session?.registered.platformType,
+    },
     logLevel: own.logLevel ?? session?.logLevel,
     channelNames: own.channelNames ?? session?.channelNames,
   };
@@ -451,6 +460,8 @@ export interface RegisteredServer {
   server: McpServer;
   /** Timestamp when the server was registered */
   registeredAt: number;
+  /** True for a connection a host opened in process, which leaves the session to a client over a network */
+  isInProcess?: boolean;
   /** True for the process's stdio connection: Claude Code, which spawns it, declares no `claude/channel` capability */
   stdio?: boolean;
   /** The caller of the session's latest request, without its token: an event pushed to the session is checked against it */
@@ -459,6 +470,8 @@ export interface RegisteredServer {
   pushes?: Promise<void>;
   /** The platform bindings (`this.workerEnv`) of the session's latest subscribing request: an update is checked with them */
   platformEnv?: unknown;
+  /** The URIs of the resources whose updates the connection's client subscribed to */
+  resourceUris?: Set<string>;
   /** Client capabilities from the initialize request */
   clientCapabilities?: ClientCapabilities;
   /** Client info (name/version) from the initialize request */
@@ -499,8 +512,6 @@ export class NotificationService {
   /** The in-process connections whose session another connection has, in the order they came. */
   private readonly waitingConnections: SessionConnection[] = [];
   private readonly unsubscribers: Array<() => void> = [];
-  /** Maps session ID to set of subscribed resource URIs */
-  private readonly subscriptions = new Map<string, Set<string>>();
   /** Maps session ID to set of subscribed channel names */
   private readonly channelSubscriptions = new Map<string, Set<string>>();
   /** Maps session ID to minimum log level for that session */
@@ -578,17 +589,20 @@ export class NotificationService {
 
   /**
    * Register an MCP server instance for receiving notifications.
-   * Call this when a transport connection is established.
+   * Call this when a transport connection is established. A session that an in-process connection has goes to this
+   * one, a client over a network, and that connection waits for it as the first.
    *
    * @param sessionId - Unique session identifier
    * @param server - The MCP server instance
    * @param connection - `stdio: true` for the process's stdio connection
    */
   registerServer(sessionId: string, server: McpServer, connection: { stdio?: boolean } = {}): void {
-    if (this.servers.has(sessionId)) {
+    const holder = this.sessionConnection(sessionId);
+    if (holder && !holder.registered.isInProcess) {
       this.logger.warn(`Server already registered for session: ${sessionId.slice(0, 20)}...`);
       return;
     }
+    if (holder) this.waitingConnections.unshift(holder);
 
     const registered: RegisteredServer = { sessionId, server, registeredAt: Date.now() };
     if (connection.stdio) registered.stdio = true;
@@ -600,19 +614,18 @@ export class NotificationService {
   /**
    * Unregister an MCP server instance.
    * Call this when a transport connection is closed.
-   * Also cleans up any resource subscriptions for this session.
+   * Also cleans up any resource subscriptions for this session. An in-process connection that waits for the session has
+   * it from then on.
    *
    * @param sessionId - The session identifier to unregister
    * @returns true if the server was registered and is now unregistered, false if not found
    */
   unregisterServer(sessionId: string): boolean {
+    const session = this.sessionConnection(sessionId);
     const deleted = this.servers.delete(sessionId);
 
     // Clean up resource subscriptions for this session
-    const sessionSubs = this.subscriptions.get(sessionId);
-    const subCount = sessionSubs?.size ?? 0;
-    for (const uri of sessionSubs ?? []) this.scope.resources.unwatchUri(uri);
-    this.subscriptions.delete(sessionId);
+    const subCount = this.endSubscriptions(session?.registered);
 
     // Clean up channel subscriptions for this session
     const channelSubCount = this.channelSubscriptions.get(sessionId)?.size ?? 0;
@@ -628,7 +641,18 @@ export class NotificationService {
         }, cleaned ${subCount} resource sub(s), ${channelSubCount} channel sub(s)${hadLogLevel ? ', removed log level' : ''})`,
       );
     }
+    const next = this.takeWaiting(sessionId);
+    if (next) this.registerConnection(inheritedFrom(session, next));
     return deleted;
+  }
+
+  /** End the resource subscriptions of a connection, and give how many it had. */
+  private endSubscriptions(registered: RegisteredServer | undefined): number {
+    const uris = registered?.resourceUris;
+    if (!uris) return 0;
+    for (const uri of uris) this.scope.resources.unwatchUri(uri);
+    delete registered.resourceUris;
+    return uris.size;
   }
 
   /**
@@ -636,7 +660,7 @@ export class NotificationService {
    * a host gives the same id waits, and has the session once the connection before it left.
    */
   enterSession(sessionId: string, server: McpServer, caller: SessionCaller): void {
-    this.placeConnection({ registered: { sessionId, server, registeredAt: Date.now(), caller } });
+    this.placeConnection({ registered: { sessionId, server, registeredAt: Date.now(), caller, isInProcess: true } });
   }
 
   /**
@@ -668,25 +692,36 @@ export class NotificationService {
     if (channelNames) this.channelSubscriptions.set(registered.sessionId, new Set(channelNames));
   }
 
+  /** The connection that has a session, with what was declared under the session's id. */
+  private sessionConnection(sessionId: string): SessionConnection | undefined {
+    const registered = this.servers.get(sessionId);
+    if (!registered) return undefined;
+    const channelNames = this.channelSubscriptions.get(sessionId);
+    return { registered, logLevel: this.logLevels.get(sessionId), channelNames };
+  }
+
   /**
-   * Take a connection out of its session, with what its client declared; undefined for one that is not in it. The next
-   * one that waits for the session goes on with it: what was declared and subscribed under the id is the session's.
+   * Take a connection out of its session, with what its client declared; undefined for one that is not in it. Its
+   * resource subscriptions end. The next one that waits for the session goes on with what was declared under the id.
    */
   private takeConnection(sessionId: string, server: McpServer): SessionConnection | undefined {
-    const registered = this.servers.get(sessionId);
-    const session = registered && {
-      registered,
-      logLevel: this.logLevels.get(sessionId),
-      channelNames: this.channelSubscriptions.get(sessionId),
-    };
-    if (registered?.server !== server) {
-      const own = this.takeWaiting(sessionId, server);
-      return own && inheritedFrom(session, own);
+    const session = this.sessionConnection(sessionId);
+    if (session?.registered.server === server) {
+      this.unregisterServer(sessionId);
+      return session;
     }
-    const next = this.takeWaiting(sessionId);
-    if (next) this.registerConnection(inheritedFrom(session, next));
-    else this.unregisterServer(sessionId);
-    return session;
+    const own = this.takeWaiting(sessionId, server);
+    this.endSubscriptions(own?.registered);
+    return own && inheritedFrom(session, own);
+  }
+
+  /** The connection that has a session, or the one of `server`, which may wait for it. */
+  private registeredFor(sessionId: string, server?: McpServer): RegisteredServer | undefined {
+    const registered = this.servers.get(sessionId);
+    if (server === undefined || registered?.server === server) return registered;
+    return this.waitingConnections.find(
+      (one) => one.registered.server === server && one.registered.sessionId === sessionId,
+    )?.registered;
   }
 
   /** The connection that waits for a session, the first one unless `server` names it; it waits no more. */
@@ -710,8 +745,9 @@ export class NotificationService {
    * @returns true if the session was registered and is now terminated
    */
   terminateSession(sessionId: string): boolean {
-    // First unregister the server (cleans up subscriptions, log levels, etc.)
-    const wasRegistered = this.unregisterServer(sessionId);
+    // First unregister the server (cleans up subscriptions, log levels, etc.), and each connection that has it next
+    let wasRegistered = false;
+    while (this.unregisterServer(sessionId)) wasRegistered = true;
 
     // Cleanup SESSION-scoped providers to prevent memory leak
     // This is critical: without cleanup, terminated session providers remain cached forever
@@ -896,31 +932,26 @@ export class NotificationService {
    * @param sessionId - The session to subscribe
    * @param uri - The resource URI to subscribe to
    * @param platformEnv - The subscribing request's platform bindings, which each update's access check runs with
+   * @param server - The connection the client subscribes on, when another one may have the session (in process)
    * @returns true if this is a new subscription, false if already subscribed
    * @throws InvalidInputError when the session already holds {@link MAX_RESOURCE_SUBSCRIPTIONS} other subscriptions
    */
-  subscribeResource(sessionId: string, uri: string, platformEnv?: unknown): boolean {
-    const held = this.subscriptions.get(sessionId);
+  subscribeResource(sessionId: string, uri: string, platformEnv?: unknown, server?: McpServer): boolean {
+    const registered = this.registeredFor(sessionId, server);
+    const held = registered?.resourceUris;
     if (held && held.size >= MAX_RESOURCE_SUBSCRIPTIONS && !held.has(uri)) {
       throw new InvalidInputError(
         `A session holds at most ${MAX_RESOURCE_SUBSCRIPTIONS} resource subscriptions: unsubscribe from one first`,
       );
     }
-    const registered = this.servers.get(sessionId);
     if (!registered) {
       this.logger.warn(`Cannot subscribe unregistered session ${sessionId.slice(0, 20)}... to resource ${uri}`);
       return false;
     }
     if (platformEnv !== undefined) registered.platformEnv = platformEnv;
 
-    let sessionSubs = this.subscriptions.get(sessionId);
-    if (!sessionSubs) {
-      sessionSubs = new Set();
-      this.subscriptions.set(sessionId, sessionSubs);
-    }
-
-    const isNew = !sessionSubs.has(uri);
-    sessionSubs.add(uri);
+    const isNew = !held?.has(uri);
+    (registered.resourceUris ??= new Set()).add(uri);
 
     if (isNew) {
       this.scope.resources.watchUri(uri);
@@ -935,20 +966,11 @@ export class NotificationService {
    *
    * @param sessionId - The session to unsubscribe
    * @param uri - The resource URI to unsubscribe from
+   * @param server - The connection the client unsubscribes on, when another one may have the session (in process)
    * @returns true if the subscription was removed, false if not subscribed
    */
-  unsubscribeResource(sessionId: string, uri: string): boolean {
-    const sessionSubs = this.subscriptions.get(sessionId);
-    if (!sessionSubs) {
-      return false;
-    }
-
-    const wasSubscribed = sessionSubs.delete(uri);
-
-    // Clean up empty subscription sets
-    if (sessionSubs.size === 0) {
-      this.subscriptions.delete(sessionId);
-    }
+  unsubscribeResource(sessionId: string, uri: string, server?: McpServer): boolean {
+    const wasSubscribed = this.registeredFor(sessionId, server)?.resourceUris?.delete(uri) ?? false;
 
     if (wasSubscribed) {
       this.scope.resources.unwatchUri(uri);
@@ -966,7 +988,7 @@ export class NotificationService {
    * @returns true if subscribed
    */
   isSubscribed(sessionId: string, uri: string): boolean {
-    return this.subscriptions.get(sessionId)?.has(uri) ?? false;
+    return this.servers.get(sessionId)?.resourceUris?.has(uri) ?? false;
   }
 
   /**
@@ -977,8 +999,8 @@ export class NotificationService {
    */
   getSubscribersForResource(uri: string): string[] {
     const subscribers: string[] = [];
-    for (const [sessionId, uris] of this.subscriptions) {
-      if (uris.has(uri)) {
+    for (const [sessionId, { resourceUris }] of this.servers) {
+      if (resourceUris?.has(uri)) {
         subscribers.push(sessionId);
       }
     }
@@ -1327,11 +1349,7 @@ export class NotificationService {
    * @returns true if the session was found
    */
   setCaller(sessionId: string, caller: SessionCaller, server?: McpServer): boolean {
-    const session = this.servers.get(sessionId);
-    const registered =
-      server === undefined || session?.server === server
-        ? session
-        : this.waitingConnections.find((one) => one.registered.server === server)?.registered;
+    const registered = this.registeredFor(sessionId, server);
     if (!registered) return false;
     registered.caller = caller;
     return true;
@@ -1524,11 +1542,11 @@ export class NotificationService {
     this.unsubscribers.length = 0;
 
     // Clear server registrations, resource subscriptions, log levels, and terminated sessions
+    for (const registered of this.servers.values()) this.endSubscriptions(registered);
+    for (const { registered } of this.waitingConnections) this.endSubscriptions(registered);
     this.servers.clear();
-    for (const uris of this.subscriptions.values()) {
-      for (const uri of uris) this.scope.resources.unwatchUri(uri);
-    }
-    this.subscriptions.clear();
+    this.waitingConnections.length = 0;
+    this.channelSubscriptions.clear();
     this.logLevels.clear();
     this.terminatedSessions.clear();
     this.endedSessions.clear();
@@ -1626,8 +1644,8 @@ export class NotificationService {
           error instanceof Error ? error.message : 'Unknown error'
         }`,
       );
-      // Optionally unregister dead sessions
-      this.unregisterServer(sessionId);
+      // The connection is dead: another one that waits for the session has it from then on
+      this.leaveSession(sessionId, server);
     }
   }
 
