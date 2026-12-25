@@ -8,6 +8,7 @@ import {
   PromptEntry,
   PromptKind,
   type EntryOwnerRef,
+  type HookRecord,
   type ParsedPromptResult,
   type PromptCtorArgs,
   type PromptFunctionTokenRecord,
@@ -36,6 +37,8 @@ export class PromptInstance extends PromptEntry {
   private readonly _providers: ProviderRegistry;
   readonly scope: ScopeEntry;
   readonly hooks: HookRegistry;
+  /** What this entry registered of its class's hooks */
+  classHooks: readonly HookRecord[] = [];
 
   constructor(record: PromptRecord, providers: ProviderRegistry, owner: EntryOwnerRef) {
     super(record, undefined, withSchemaArguments(record.metadata));
@@ -50,20 +53,28 @@ export class PromptInstance extends PromptEntry {
   }
 
   protected async initialize(): Promise<void> {
-    // Register hooks for prompts:get-prompt, prompts:list-prompts flows
-    const hooks = normalizeHooksFromCls(this.record.provide).filter(
-      (hook) => hook.metadata.flow === 'prompts:get-prompt' || hook.metadata.flow === 'prompts:list-prompts',
-    );
+    const validFlows = ['prompts:get-prompt', 'prompts:list-prompts'];
+    const hooks = normalizeHooksFromCls(this.record.provide);
+    const className = (this.record.provide as { name?: string } | undefined)?.name ?? this.name;
+
+    // Fail fast on hooks of other flows, as the other entry classes do
+    const invalidHooks = hooks.filter((hook) => !validFlows.includes(hook.metadata.flow));
+    if (invalidHooks.length > 0) {
+      throw new InvalidHookFlowError(
+        `Prompt "${className}" has hooks for unsupported flows: ${invalidHooks.map((h) => h.metadata.flow).join(', ')}. ` +
+          `Only prompt flows (${validFlows.join(', ')}) are supported on prompt classes.`,
+      );
+    }
 
     // Fail fast on hooks that would never run on this class (#678)
     const unreachable = describeUnreachableEntryClassHooks(hooks, promptClassHooksJoin, ['prompts:list-prompts']);
     if (unreachable.length > 0) {
-      const className = (this.record.provide as { name?: string } | undefined)?.name ?? this.name;
       throw new InvalidHookFlowError(unreachableHooksMessage('Prompt', className, unreachable));
     }
 
     if (hooks.length > 0) {
-      await this.hooks.registerHooks(true, ...hooks);
+      this.classHooks = hooks;
+      await this.hooks.registerHooks(this.record.provide, ...hooks);
     }
   }
 

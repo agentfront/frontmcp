@@ -306,10 +306,16 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
   const method = body['method'] as string;
   const taskPrincipal = transportPrincipal ?? resolveTaskPrincipal(authInfo, isAnonymous);
   const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
-  const cacheScope = resolveCacheScope(isAnonymous, isShapedPerCaller(scope, method));
   const serverInfo = scope.metadata.info as Implementation;
+  const isShaped = isShapedPerCaller(scope, method);
   const decorate = (raw: Record<string, unknown>): Record<string, unknown> =>
-    decorateResult(orderListResult(method, raw), { method, serverInfo, cacheScope, traceContext });
+    decorateResult(orderListResult(method, raw), {
+      method,
+      serverInfo,
+      // Read again once the answer is built: a call may load a lazy app, whose hooks then shape its answer
+      cacheScope: resolveCacheScope(isAnonymous, isShaped || isShapedPerCaller(scope, method)),
+      traceContext,
+    });
 
   if ((MCP_20260728_REMOVED_METHODS as readonly string[]).includes(method)) {
     return {

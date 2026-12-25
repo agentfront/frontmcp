@@ -38,7 +38,8 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then +30 KB: whom a session counts for, and the hosts an embedded listener answers under
 // Then +250 KB: V8's table of the SDK bundle's top-level names doubled (+131 KB), and one rule for the apps a token names
 // Then +59 KB: each caller's work in a request of its own, and shared work outside every request
-const LIVE_HEAP_MAX_BYTES = 25_239_000;
+// Then +36 KB: every registered hook listed, and the hooks each entry registered
+const LIVE_HEAP_MAX_BYTES = 25_275_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
