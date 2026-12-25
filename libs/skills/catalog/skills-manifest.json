@@ -1830,8 +1830,8 @@
               "tags": ["development", "adapter", "api"],
               "features": [
                 "Extending `DynamicAdapter<TOptions>` with a typed options interface",
-                "Declaring `__options_brand` for proper TypeScript inference on `init()`",
-                "Implementing `fetch()` to return `FrontMcpAdapterResponse` with tools, resources, and prompts",
+                "Declaring `options` and setting it in the constructor, as `DynamicAdapter` requires",
+                "Implementing `fetch()` to return `FrontMcpAdapterResponse`, with each tool built by `tool()`",
                 "Registering the adapter via the static `init()` method in the `adapters` array"
               ]
             },
