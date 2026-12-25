@@ -10,11 +10,12 @@ const IN_PROCESS_ISSUER = 'direct';
 export const FILLED_IN_ISSUERS: readonly string[] = [IN_PROCESS_ISSUER, 'webmcp'];
 
 /**
- * Whether a subject is the one an in-process entry point fills in for a caller a host names without any: with a hash for
- * each such caller it tells apart, without one for the others.
+ * Whether the subject of an auth info is the one an in-process entry point fills in for a caller a host names without
+ * any: with a hash for each such caller it tells apart, without one for the others.
  */
-export function isFilledInSubject(subject: string): boolean {
-  return /^(direct|anon:webmcp)(:[0-9a-f]{32})?$/.test(subject);
+export function isFilledInCaller(authInfo: object | undefined): boolean {
+  if (hostSubjectOf(authInfo) !== undefined) return false;
+  return /^(direct|anon:webmcp)(:[0-9a-f]{32})?$/.test(callerOf(authInfo)?.sub ?? '');
 }
 
 /**
@@ -82,12 +83,19 @@ export function callerOf(authInfo: object | undefined): CallerName | undefined {
   return { sub, ...namingOf(authInfo), ...(named === undefined && { isClientId: true }) };
 }
 
+/** The auth info a host writes for a caller: its ids are typed as text, whatever the host gives at run time. */
+export interface HostAuthInfo {
+  clientId?: string;
+  user?: { sub?: string };
+  extra?: Record<string, unknown>;
+}
+
 /**
  * An auth info with its user where every part of the server reads them: as `user`, also when a host gives `extra.user`
- * alone, with the subject and the client id as text, also when it gives numbers.
+ * alone, with the subject and the client id as the text they are typed as, also when it gives numbers.
  */
-export function withPlainUser<Info extends object>(authInfo: Info): Info {
-  const { user: given, clientId } = authInfo as { user?: unknown; clientId?: unknown };
+export function withPlainUser<Info extends HostAuthInfo>(authInfo: Info): Info {
+  const { user: given, clientId } = authInfo;
   const user = userOf(authInfo);
   const [sub, client] = [user?.['sub'], clientId].map((id) => idTextOf(id) ?? id);
   if (user === given && sub === user?.['sub'] && client === clientId) return authInfo;
@@ -112,12 +120,13 @@ export function hostSubjectOf(authInfo: object | undefined): string | undefined 
 }
 
 /**
- * What tells the callers a host names in-process apart: who they are ({@link callerOf}), else their token, else their
- * tenant; undefined for nobody. A session id holds its hash, never the key.
+ * What tells the callers a host names in-process apart: who they are ({@link callerOf}), a user of the server's own
+ * with its `iss` or without one, else their token, else their tenant; undefined for nobody. It takes the auth info
+ * `withHostIssuer()` gives. A session id holds its hash, never the key.
  */
 export function inProcessCallerKey(authInfo: object | undefined): string | undefined {
   const caller = callerOf(authInfo);
-  if (caller) return JSON.stringify([caller.issuer || IN_PROCESS_ISSUER, caller.tenant ?? null, caller.sub]);
+  if (caller) return JSON.stringify([caller.keptIssuer ?? null, caller.tenant ?? null, caller.sub]);
   const token = asRecord(authInfo)?.['token'];
   if (isNonEmpty(token)) return JSON.stringify([token]);
   const tenant = tenantOf(authInfo);

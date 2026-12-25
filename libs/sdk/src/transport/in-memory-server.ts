@@ -59,6 +59,7 @@ export interface InMemoryServerResult {
    * session (state, credentials, approvals, tasks) and the resource subscriptions stay with the caller before. The first
    * caller named has the connection's session, and every caller finds its session again when set again. A new token of the
    * same subject keeps the session. Name the `user`: a caller known by the token alone is another one with each new token.
+   * After `terminateSession()`, open a new connection.
    */
   setAuthInfo: (authInfo: Partial<AuthInfo>) => void;
   /** Disconnect the in-memory server */
@@ -208,6 +209,8 @@ export async function createInMemoryServer(
         ...(options?.workerEnv !== undefined ? { platformEnv: options.workerEnv } : {}),
         // Its own request with its own caller, also when the client calls while another request runs
         ownRequest: true,
+        // What the client subscribes to is this connection's, also while another one has the session
+        connection: mcpServer,
       };
       // One request at a time in a browser build without AsyncContext, so overlapping requests
       // never read each other's request context (a no-op on Node). What the handler does without a flow of its

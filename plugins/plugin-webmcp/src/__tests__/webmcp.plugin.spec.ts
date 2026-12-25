@@ -439,6 +439,20 @@ describe('WebMcpPlugin', () => {
       expect(first).toContain('webmcp:');
       expect(JSON.stringify(await modelContext.execute('whoami'))).toBe(first);
     });
+
+    it("has one session for a user of the server's own, named with its issuer or without one", async () => {
+      let user: DirectAuthContext['user'] = { sub: 'alice' };
+      await start({ authContext: () => ({ user }) });
+      const sessionOf = async () => {
+        const { session } = (await modelContext.execute('whoami')) as { session: string };
+        return session;
+      };
+
+      const first = await sessionOf();
+      user = { sub: 'alice', iss: (server.scope as unknown as { auth: { issuer: string } }).auth.issuer };
+
+      expect(await sessionOf()).toBe(first);
+    });
   });
 
   describe('where WebMCP is unavailable', () => {

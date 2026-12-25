@@ -56,6 +56,14 @@ describe('setAuthInfo of an in-process client', () => {
     expect(await whoAmI()).toEqual({ sub: 'ada', sessionId: 'desk-session' });
   });
 
+  it("keeps the session of a user of the server's own, named with its issuer or without one", async () => {
+    server.setAuthInfo({ user: { sub: 'bob' } as never });
+    const { sessionId } = await whoAmI();
+    server.setAuthInfo({ user: { sub: 'bob', iss: scope.auth.issuer } });
+
+    expect(await whoAmI()).toEqual({ sub: 'bob', sessionId });
+  });
+
   it('serves another caller, and the caller before in its session once it is set again', async () => {
     server.setAuthInfo(signedIn('bob'));
     expect((await whoAmI()).sub).toBe('bob');

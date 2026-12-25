@@ -47,7 +47,8 @@ export interface CallerIdentity {
    * The identities whose invalidation drops the caller's entries, the first one being what an invalidation of this
    * caller renews: for a user a host names, the user in every session, as where their client id is their own, and for a
    * caller without an id, the identity.
-   * A change to credentials may name the session alone, so an entry kept under more than the session has it too.
+   * A change to credentials may name the session alone, so an entry kept under more than the session has it too, or the
+   * user alone, so an entry of a direct caller known by its token has the subject filled in for it.
    */
   invalidatedWith: readonly [string, ...string[]];
   /** Whether the identity holds what a host gives a caller in process, such as a token, beside or without an id. */
@@ -90,21 +91,23 @@ export function identifyCaller({ authInfo, verifiedSessionId }: CallerSource): C
 
   const isIdentified = hasId(clientId, user);
   const tokenAlone = isIdentified ? undefined : tokenIdentityOf({ authInfo });
-  if (tokenAlone !== undefined) return session && given({ session, tenant, token: tokenAlone }, session);
+  // A direct caller known by its token has credentials under the subject filled in for it, so the entries go with them
+  const filledIn = isAnonymousSubject(user?.sub) ? undefined : identityOf('client', user?.sub);
+  if (tokenAlone !== undefined) return session && given({ session, tenant, token: tokenAlone }, [session, filledIn]);
   const client = isAnonymousSubject(clientId) ? undefined : clientId;
   if (!isAnonymousSubject(user?.sub) && user?.sub !== client) {
     if (session === undefined) return undefined;
     const parts = { session, client, user: identityOf('user', user?.sub), token: tokenIdentityOf({ authInfo }) };
     // Invalidated by the name the user has where the client id is their own
-    return given(parts, session, identityOf('client', user?.sub));
+    return given(parts, [session], identityOf('client', user?.sub));
   }
   if (client !== undefined) {
     const token = client === user?.sub ? undefined : tokenIdentityOf({ authInfo });
     const named = identityOf('client', client);
-    return token === undefined ? known(named) : given({ client: named, token }, session);
+    return token === undefined ? known(named) : given({ client: named, token }, [session]);
   }
   if (session === undefined) return undefined;
-  return isIdentified || tenant === undefined ? known(session) : given({ session, tenant }, session);
+  return isIdentified || tenant === undefined ? known(session) : given({ session, tenant }, [session]);
 }
 
 /** The identity a caller's entries are kept under (see {@link identifyCaller}). */
@@ -116,9 +119,14 @@ function known(identity: string): CallerIdentity {
   return { identity, invalidatedWith: [identity], isGivenByHost: false };
 }
 
-function given(parts: Record<string, string | undefined>, session: string | undefined, user?: string): CallerIdentity {
+function given(
+  parts: Record<string, string | undefined>,
+  others: ReadonlyArray<string | undefined>,
+  user?: string,
+): CallerIdentity {
   const identity = JSON.stringify(parts);
-  return { identity, invalidatedWith: [user ?? identity, ...(session ? [session] : [])], isGivenByHost: true };
+  const names = others.filter((name): name is string => name !== undefined);
+  return { identity, invalidatedWith: [user ?? identity, ...names], isGivenByHost: true };
 }
 
 /**

@@ -3,7 +3,7 @@
  * is the same as before. The other cases say how the key names a user of another issuer, and one a host names in
  * process.
  */
-import { callerIdentityOf, identifyCaller } from '../cache.keys';
+import { callerIdentityOf, identifyCaller, identitiesOfUser } from '../cache.keys';
 
 const ISSUER = 'https://login.example.com';
 
@@ -63,6 +63,15 @@ describe('cache caller identity of a caller a host names in process', () => {
 
     expect(identityOf({ userId: 'alice', sub: 'bob' })).toBe('user:alice');
     expect(identityOf({ sub: 'alice' })).toBe('user:alice');
+  });
+
+  it('is dropped with the subject a direct caller known by its token has', () => {
+    const user = { sub: `direct:${'0123456789abcdef'.repeat(2)}`, iss: 'direct' };
+    const direct = identifyCaller({ authInfo: { token: 'token-1', user, clientId: user.sub }, verifiedSessionId });
+
+    const [identity, ...others] = direct?.invalidatedWith ?? [];
+    expect(identity).toBe(direct?.identity);
+    expect(others).toEqual([`session:${verifiedSessionId}`, identitiesOfUser({ sub: user.sub, issuer: user.iss })[1]]);
   });
 
   it('leaves the identity of a caller over HTTP as it was', () => {

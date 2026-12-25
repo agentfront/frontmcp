@@ -172,9 +172,9 @@ a connected client, or with `setAuthInfo()` of an in-memory server. What it give
 | an `anon:…` id as `user.sub`, with an `iss` of the host's own                                        | every such caller of the session, whichever `token` they have; with `setAuthInfo()` or in a connected client, the token | no                       |
 | a tenant alone (`extra.tenant`)                                                                      | the tenant                                                                                                              | in direct calls          |
 
-Give every user a `sub`, as text: a number counts as none, and an `anon:…` one names nobody. A direct caller known by a
-token alone shares no entries with other sessions, so another process on the same Redis, or the same one after a
-restart, starts with none, as a new token does.
+Give every user a `sub`; a number is its text, and an `anon:…` one names nobody. A direct caller known by a token alone
+shares no entries with other sessions, so another process on the same Redis, or the same one after a restart, starts
+with none, as a new token does.
 
 ## Options
 

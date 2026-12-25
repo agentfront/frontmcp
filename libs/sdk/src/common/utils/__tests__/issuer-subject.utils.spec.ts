@@ -3,7 +3,7 @@ import {
   callerOf,
   filledInSubjectOf,
   inProcessCallerKey,
-  isFilledInSubject,
+  isFilledInCaller,
   issuerSubjectKey,
   issuerTenantSubjectKey,
   resolveIssuer,
@@ -147,9 +147,19 @@ describe('callerOf', () => {
 
   it('fills in no other subjects than these', () => {
     const hash = '0123456789abcdef'.repeat(2);
+    const isFilledIn = (sub: string) => isFilledInCaller({ user: { sub }, clientId: sub });
 
-    expect(['direct', `direct:${hash}`, 'anon:webmcp', `anon:webmcp:${hash}`].every(isFilledInSubject)).toBe(true);
-    expect(['anon:1', 'anon:webmcp2', 'direct:u', 'u'].some(isFilledInSubject)).toBe(false);
+    expect(['direct', `direct:${hash}`, 'anon:webmcp', `anon:webmcp:${hash}`].every(isFilledIn)).toBe(true);
+    expect(['anon:1', 'anon:webmcp2', 'direct:u', 'u'].some(isFilledIn)).toBe(false);
+  });
+
+  it('knows a user a host names `direct` in `extra` as that user', () => {
+    const filledIn = { user: { sub: 'direct' }, clientId: 'direct' };
+
+    expect(isFilledInCaller({ ...filledIn, extra: { userId: 'direct' } })).toBe(false);
+    expect(isFilledInCaller({ ...filledIn, extra: { sub: 'direct' } })).toBe(false);
+    expect(isFilledInCaller({ ...filledIn, extra: { userId: '' } })).toBe(true);
+    expect(isFilledInCaller(undefined)).toBe(false);
   });
 
   it('fills in a subject for each token of callers that nothing else names', () => {
@@ -169,6 +179,7 @@ describe('withPlainUser', () => {
   });
 
   it('has the subject and the client id as text', () => {
+    // @ts-expect-error an id is typed as text; a host without types may give a number
     expect(withPlainUser({ user: { sub: 7, name: 'U' }, clientId: 8 })).toEqual({
       user: { sub: '7', name: 'U' },
       clientId: '8',
@@ -186,20 +197,23 @@ describe('withPlainUser', () => {
 describe('inProcessCallerKey', () => {
   const user = { iss: 'https://a.example', sub: 'u' };
 
-  it('names the issuer, the tenant and the subject of a caller', () => {
-    expect(inProcessCallerKey({ user, extra: { tenant: 'acme' } })).toBe('["https://a.example","acme","u"]');
-    expect(inProcessCallerKey({ user })).toBe('["https://a.example",null,"u"]');
-    expect(inProcessCallerKey({ extra: { user }, clientId: 'other' })).toBe('["https://a.example",null,"u"]');
+  it('names the tenant, the subject, and an issuer that is not the server’s own', () => {
+    const extra = { signInIssuer: 'https://a.example' };
+
+    expect(inProcessCallerKey({ user, extra: { ...extra, tenant: 'acme' } })).toBe('["https://a.example","acme","u"]');
+    expect(inProcessCallerKey({ user, extra })).toBe('["https://a.example",null,"u"]');
+    expect(inProcessCallerKey({ extra: { ...extra, user }, clientId: 'other' })).toBe('["https://a.example",null,"u"]');
   });
 
-  it("names a caller without an issuer as the server's own, whatever token it sends", () => {
-    expect(inProcessCallerKey({ user: { sub: 'u' }, token: 't-1' })).toBe('["direct",null,"u"]');
-    expect(inProcessCallerKey({ clientId: 'u', token: 't-2' })).toBe('["direct",null,"u"]');
+  it('names a user of the server’s own once, with its issuer or without one, whatever token it sends', () => {
+    expect(inProcessCallerKey({ user, token: 't-1' })).toBe('[null,null,"u"]');
+    expect(inProcessCallerKey({ user: { sub: 'u' }, token: 't-2' })).toBe('[null,null,"u"]');
+    expect(inProcessCallerKey({ clientId: 'u', token: 't-3' })).toBe('[null,null,"u"]');
   });
 
   it('names the user of `extra` first, as approvals and Remember do', () => {
-    expect(inProcessCallerKey({ user, extra: { userId: 'u-1', sub: 'u-2' } })).toBe('["https://a.example",null,"u-1"]');
-    expect(inProcessCallerKey({ extra: { sub: 'u-2' }, clientId: 'app' })).toBe('["direct",null,"u-2"]');
+    expect(inProcessCallerKey({ user, extra: { userId: 'u-1', sub: 'u-2' } })).toBe('[null,null,"u-1"]');
+    expect(inProcessCallerKey({ extra: { sub: 'u-2' }, clientId: 'app' })).toBe('[null,null,"u-2"]');
   });
 
   it('is the token of a caller without a subject, else the tenant, and undefined for nobody', () => {

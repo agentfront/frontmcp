@@ -40,7 +40,11 @@ export interface DirectAuthContext {
     sub?: string;
     [key: string]: unknown;
   };
-  /** Additional auth info (claims, scopes, etc.) */
+  /**
+   * Additional auth info (claims, scopes, etc.), as `authInfo.extra`. `tenant` is the caller's tenant. `userId`, else
+   * `sub`, names the user before `user.sub` does, for all that is kept per user (approvals, credentials, cached results)
+   * and for the caller's session.
+   */
   extra?: Record<string, unknown>;
 }
 

@@ -7,13 +7,15 @@ describe('NotificationService.moveSession', () => {
   let service: NotificationService;
   let notification: jest.Mock;
   let server: Parameters<NotificationService['registerServer']>[1];
+  let watched: { watchUri: jest.Mock; unwatchUri: jest.Mock };
 
   beforeEach(() => {
     const listeners = { subscribe: jest.fn().mockReturnValue(() => undefined) };
+    watched = { watchUri: jest.fn(), unwatchUri: jest.fn() };
     service = new NotificationService({
       logger: { ...logger, child: () => logger },
       providers: { cleanupSession: jest.fn() },
-      resources: { ...listeners, watchUri: jest.fn(), unwatchUri: jest.fn() },
+      resources: { ...listeners, ...watched },
       tools: listeners,
       prompts: listeners,
     } as never);
@@ -76,6 +78,70 @@ describe('NotificationService.moveSession', () => {
     expect(service.sendLogMessageToSession('first', 'debug', 'import', 'saving')).toBe(true);
     service.leaveSession('first', other);
     expect(service.getRegisteredServer('first')).toBeUndefined();
+  });
+
+  it('keeps the resource subscriptions and the platform bindings of two connections with one id apart', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.enterSession('first', other, { scopes: [] });
+    service.subscribeResource('first', 'desk://notes', { DB: 'first' }, server);
+    service.subscribeResource('first', 'desk://plans', undefined, other);
+    expect(service.getSubscribersForResource('desk://plans')).toEqual([]);
+    expect(service.unsubscribeResource('first', 'desk://notes', other)).toBe(false);
+
+    service.leaveSession('first', server);
+
+    expect(service.getSubscribersForResource('desk://notes')).toEqual([]);
+    expect(service.getSubscribersForResource('desk://plans')).toEqual(['first']);
+    expect(service.getRegisteredServer('first')?.platformEnv).toBeUndefined();
+    expect(service.subscribeResource('first', 'desk://late', undefined, server)).toBe(false);
+    service.leaveSession('first', other);
+    expect(watched.unwatchUri.mock.calls).toEqual(watched.watchUri.mock.calls);
+  });
+
+  it('gives a session to its client over a network before the connections that have its id', () => {
+    const [desk, tray] = [1, 2].map(() => ({ notification: jest.fn(), request: jest.fn() }) as never);
+    service.enterSession('first', desk, { clientId: 'bob', scopes: [] });
+    service.enterSession('first', tray, { scopes: [] });
+    service.unregisterServer('first');
+    expect(service.getRegisteredServer('first')?.server).toBe(desk);
+
+    service.registerServer('first', server);
+    service.setCaller('first', { clientId: 'ada', scopes: [] });
+    service.subscribeResource('first', 'desk://notes', { DB: 'first' });
+    expect(service.getRegisteredServer('first')).toMatchObject({ server, caller: { clientId: 'ada' } });
+
+    service.unregisterServer('first');
+    expect(service.getRegisteredServer('first')).toMatchObject({ server: desk, caller: { clientId: 'bob' } });
+    expect(service.getRegisteredServer('first')?.platformEnv).toBeUndefined();
+    expect(service.getSubscribersForResource('desk://notes')).toEqual([]);
+    service.leaveSession('first', desk);
+    expect(service.getRegisteredServer('first')?.server).toBe(tray);
+  });
+
+  it('gives a session that is unregistered to the connection that waits for it, and ends a terminated one for all', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.enterSession('first', other, { scopes: [] });
+    service.enterSession('first', { notification: jest.fn(), request: jest.fn() } as never, { scopes: [] });
+
+    expect(service.unregisterServer('first')).toBe(true);
+    expect(service.getRegisteredServer('first')?.server).toBe(other);
+
+    expect(service.terminateSession('first')).toBe(true);
+    expect(service.getRegisteredServer('first')).toBeUndefined();
+    expect(service.terminateSession('first')).toBe(false);
+  });
+
+  it('forgets the connections that wait when the service ends', async () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.enterSession('first', other, { scopes: [] });
+    service.subscribeResource('first', 'desk://notes', undefined, other);
+
+    await service.destroy();
+    service.leaveSession('first', server);
+
+    expect(service.serverCount).toBe(0);
+    expect(service.setCaller('first', { scopes: [] }, other)).toBe(false);
+    expect(watched.unwatchUri).toHaveBeenCalledWith('desk://notes');
   });
 
   it('keeps what a connection declared while another one has its session', () => {

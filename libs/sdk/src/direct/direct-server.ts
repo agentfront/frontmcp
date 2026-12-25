@@ -58,9 +58,9 @@ function buildAuthInfo(
   }
 
   // Build minimal auth info - flows handle missing fields gracefully
-  const sessionId = authContext?.sessionId ?? callerSessionId(authContext, defaultSessionId);
-  // UserClaim requires both 'iss' (issuer) and 'sub' (subject)
   const caller = authContext && withHostIssuer(scope, authContext);
+  const sessionId = authContext?.sessionId ?? callerSessionId(caller, defaultSessionId);
+  // UserClaim requires both 'iss' (issuer) and 'sub' (subject)
   const user = { iss: 'direct', ...caller?.user, sub: caller?.user?.sub ?? filledInSubjectOf(caller) };
   const clientId = user.sub;
 
@@ -85,9 +85,9 @@ function buildAuthInfo(
  * Calls without an explicit sessionId share a session only with calls from the same caller (issuer, tenant and subject),
  * so one caller's session-scoped state is never visible to another.
  */
-function callerSessionId(authContext: DirectAuthContext | undefined, defaultSessionId?: string): string {
+function callerSessionId(caller: DirectAuthContext | undefined, defaultSessionId?: string): string {
   const baseSessionId = defaultSessionId ?? `direct:${randomUUID()}`;
-  const callerKey = inProcessCallerKey(authContext);
+  const callerKey = inProcessCallerKey(caller);
   return callerKey ? `${baseSessionId}:${sha256Hex(callerKey)}` : baseSessionId;
 }
 

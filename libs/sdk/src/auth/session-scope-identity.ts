@@ -10,6 +10,7 @@ import {
   hostSubjectOf,
   namingOf,
   withPlainUser,
+  type HostAuthInfo,
 } from '../common/utils/issuer-subject.utils';
 import { type FrontMcpContext } from '../context/frontmcp-context';
 import { principalIssuerOf } from './caller-identity';
@@ -68,9 +69,9 @@ interface HostedScope {
  * Exported for the official plugins that run flows for such a caller. It is no API to build on: it may change or go in
  * any release.
  */
-export function withHostIssuer<Info extends object>(scope: HostedScope, given: Info): Info {
+export function withHostIssuer<Info extends HostAuthInfo>(scope: HostedScope, given: Info): Info {
   const authInfo = withPlainUser(given);
-  const { extra } = authInfo as { extra?: object };
+  const { extra } = authInfo;
   const { sub, issuer = '' } = callerOf(authInfo) ?? {};
   const isDecided = extra !== undefined && 'principalIssuer' in extra;
   if (isDecided || isAnonymousSubject(sub) || FILLED_IN_ISSUERS.includes(issuer)) return authInfo;

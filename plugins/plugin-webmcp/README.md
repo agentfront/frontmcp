@@ -60,9 +60,9 @@ Without `authContext`, every call comes from an anonymous caller, so a tool that
 agents too. To let agents act as the person using the page, pass that user, for example
 `authContext: () => ({ user: { sub: userId, roles: ['agent'] } })`.
 
-Each caller has a session of its own on the page, told apart by issuer (`user.iss`), tenant (`extra.tenant`) and
-subject (`extra.userId`, else `extra.sub`, else `user.sub`), and finds it again when `authContext` names it again. A
-caller without a subject is told apart by the `token`, else the tenant, so a new token starts a new session: name the
+Each caller has a session of its own on the page, told apart by issuer (a `user.iss` that is not the server's own),
+tenant (`extra.tenant`) and subject (`extra.userId`, else `extra.sub`, else `user.sub`), and finds it again when
+`authContext` names it again. A caller without a subject is told apart by the `token`, else the tenant, so a new token starts a new session: name the
 user to keep it. Such a caller is anonymous, as `anon:webmcp:<hash>`. Callers given a `user` without a `sub`, and no
 `token` or tenant, count as one. A page that names its user later starts their session then: what it kept before stays
 with the page's own. A `sessionId` you give is used as it is. One caller per session id: what is kept for a session, approvals and

@@ -22,7 +22,7 @@ import { type ExecutionContextBase } from '../common/interfaces/execution-contex
 import {
   FILLED_IN_ISSUERS,
   hostSubjectOf,
-  isFilledInSubject,
+  isFilledInCaller,
   resolveIssuer,
 } from '../common/utils/issuer-subject.utils';
 import { FrontMcpContext } from './frontmcp-context';
@@ -182,8 +182,7 @@ function pageUserOf(authInfo: Partial<AuthInfo>): { subject?: string; issuer: st
 
 /** Whether an auth info names an anonymous caller, or has only the subject `direct` an in-process entry point fills in. */
 function isSignedOut(authInfo: Partial<AuthInfo>): boolean {
-  const subject = subjectOf(authInfo);
-  return subject === ANONYMOUS || (subject !== undefined && isFilledInSubject(subject));
+  return subjectOf(authInfo) === ANONYMOUS || isFilledInCaller(authInfo);
 }
 
 /**
