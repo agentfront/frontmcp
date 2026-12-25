@@ -1,9 +1,14 @@
 /**
  * Corrected arguments of a `codecall.resume` that the server's reviewer wants a person to approve, on both runtimes: a
  * client that can ask its user is asked, on protocol 2026-07-28 and before it, and the corrected call then runs once.
- * Until then, and after a no, the run stays paused and the answer says so.
+ * Until then, and after a no, the run stays paused and the answer says so. An answer is about the call with the
+ * arguments it had when the person was asked.
  */
 import 'reflect-metadata';
+
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { MCP_20260728_META, PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 import {
@@ -18,6 +23,7 @@ import {
   type ConnectOptions,
   type DirectClient,
 } from '@frontmcp/sdk';
+import type { StorageConfig } from '@frontmcp/utils';
 
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallVmRuntime } from '../codecall.types';
@@ -79,19 +85,31 @@ const SCRIPT =
   "await callTool('orders.note', { id: 'o1' });\n" +
   "const { refunded } = await callTool('orders.refund', { id: 'o1', cents: -1 });\nreturn refunded;";
 const CORRECTED = { id: 'o1', cents: 5 };
+/** A refund nobody has to read. */
+const ONE_CENT = { id: 'o1', cents: 1 };
+
+/** What the next review of a call nobody has to read waits for, once it began. */
+let heldReview: { began: () => void; mayEnd: Promise<void> } | undefined;
 
 /** The server, whose reviewer allows every script but a refund on its own: a person is to read that one. */
-function configOf(runtime: CodeCallVmRuntime, elicitation = true) {
-  const reviewer = ({ code }: { code: string }) =>
-    code.startsWith('return await callTool("orders.refund"')
-      ? { decision: 'needs_approval' as const, reason: 'A person reads each refund' }
-      : { decision: 'allow' as const };
+function configOf(runtime: CodeCallVmRuntime, elicitation = true, storage: StorageConfig = { type: 'memory' }) {
+  const reviewer = async ({ code }: { code: string }) => {
+    if (!code.startsWith('return await callTool("orders.')) return { decision: 'allow' as const };
+    if (code.includes('"cents":') && !code.includes('"cents":1,')) {
+      return { decision: 'needs_approval' as const, reason: 'A person reads each refund' };
+    }
+    const held = heldReview;
+    heldReview = undefined;
+    held?.began();
+    await held?.mayEnd;
+    return { decision: 'allow' as const };
+  };
   const plugin = CodeCallPlugin.init({
     mode: 'codecall_only',
     vm: { preset: 'secure', runtime },
-    runs: { storage: { type: 'memory' } },
+    runs: { storage },
     // A tool whose rule reads the arguments is not one a script is known to have
-    review: { reviewer, policy: 'Refunds', rules: { availability: false } },
+    review: { reviewer, policy: 'Refunds', storage, rules: { availability: false } },
   });
   @App({ id: 'shop', name: 'Shop', tools: [NoteOrderTool, RefundOrderTool, VoidOrderTool], plugins: [plugin] })
   class ShopApp {}
@@ -117,6 +135,7 @@ const MAY_NOT_REFUND = {
 beforeEach(() => {
   calls = [];
   refundsAreOn = true;
+  heldReview = undefined;
 });
 
 describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected arguments to approve, on %s', (runtime) => {
@@ -218,17 +237,23 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
     interface Round {
       inputRequests?: Record<string, { params: { message: string } }>;
       requestState?: string;
+      isError?: boolean;
       structuredContent?: Answer;
     }
-    let send: (name: string, args: Record<string, unknown>, retry?: object) => Promise<Round>;
+    type Send = (name: string, args: Record<string, unknown>, retry?: object) => Promise<Round>;
+    let send: Send;
 
     beforeEach(async () => {
+      send = await serve();
+    });
+
+    async function serve(storage?: StorageConfig): Promise<Send> {
       const instance = await FrontMcpInstance.createForGraph({
-        ...configOf(runtime),
+        ...configOf(runtime, true, storage),
         auth: { mode: 'static', tokens: [TOKEN] },
       });
       const handler = createWebFetchHandler(instance.getScopes()[0] as Parameters<typeof createWebFetchHandler>[0]);
-      send = async (name, args, retry) => {
+      return async (name, args, retry) => {
         const _meta = {
           [MCP_20260728_META.protocolVersion]: PROTOCOL_2026_07_28,
           [MCP_20260728_META.clientInfo]: { name: 'spec-client', version: '1.0.0' },
@@ -257,7 +282,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
         if (!result) throw new Error(JSON.stringify(error));
         return result;
       };
-    });
+    }
 
     const questionsOf = ({ inputRequests = {} }: Round) =>
       Object.values(inputRequests).map(({ params }) => params.message.split('\n')[0]);
@@ -335,6 +360,189 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
 
       expect(ended.structuredContent).toMatchObject({ status: 'ok', result: { voided: 'o5' } });
       expect(calls).toEqual(['note o1', 'refund o1 5', 'void o5']);
+    });
+
+    describe('when another resume corrects the call before the answer comes', () => {
+      /** The answer to a question about arguments the call no longer has. */
+      const ABOUT_OTHERS = {
+        status: 'denied',
+        reason: expect.stringMatching(
+          /^The call has other arguments now than in the question this request answers; the run is paused before call 2, "orders\.refund"\. It was not resumed, and nothing ran now\. Send codecall\.resume with "position": 2 /,
+        ),
+        paused: { call: { position: 2 } },
+      };
+
+      /** A run whose person was asked, by a resume without arguments, about the refund as an earlier one corrected it. */
+      const askedRun = async () => {
+        const runId = await pausedRun(SCRIPT);
+        await send('codecall.resume', { runId, arguments: CORRECTED });
+        return { runId, asked: await send('codecall.resume', { runId }) };
+      };
+      /** Sends `args` with `through`, a resume that is still at its review when this returns, and `end` lets go on. */
+      const correcting = async (args: Record<string, unknown>, through = send) => {
+        let end: () => void = () => undefined;
+        const mayEnd = new Promise<void>((resolve) => (end = resolve));
+        let began: () => void = () => undefined;
+        const underReview = new Promise<void>((resolve) => (began = resolve));
+        heldReview = { began, mayEnd };
+        const resumed = through('codecall.resume', args);
+        await Promise.race([underReview, resumed]);
+        return () => {
+          end();
+          return resumed;
+        };
+      };
+
+      it.each([
+        ['without a position', {}],
+        ['with one', { position: 2 }],
+      ])('runs nothing, and the other resume goes on, %s', async (_case, position) => {
+        const { runId, asked } = await askedRun();
+        expect(questionsOf(asked)).toEqual(['A person reads each refund']);
+        const goesOn = await correcting({ runId, arguments: ONE_CENT, ...position });
+
+        const answered = await send('codecall.resume', { runId }, answering(asked, true));
+
+        expect(answered.structuredContent).toMatchObject({ runId, ...ABOUT_OTHERS });
+        expect(calls).toEqual(['note o1']);
+        expect((await goesOn()).structuredContent).toMatchObject({ status: 'ok', result: 1 });
+        expect(calls).toEqual(['note o1', 'refund o1 1']);
+      });
+
+      it('runs nothing on another instance that shares the storage either', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'codecall-resume-approval-'));
+        const storage: StorageConfig = { type: 'sqlite', sqlite: { path: join(dir, 'runs.sqlite') } };
+        const other = await serve(storage);
+        send = await serve(storage);
+        const { runId, asked } = await askedRun();
+        const goesOn = await correcting({ runId, arguments: ONE_CENT }, other);
+
+        const answered = await send('codecall.resume', { runId }, answering(asked, true));
+
+        expect(answered.structuredContent).toMatchObject({ runId, ...ABOUT_OTHERS });
+        expect((await goesOn()).structuredContent).toMatchObject({ status: 'ok', result: 1 });
+        expect(calls).toEqual(['note o1', 'refund o1 1']);
+        rmSync(dir, { recursive: true, force: true });
+      });
+
+      it('runs nothing, and the person answers about the other arguments, when those need an approval too', async () => {
+        const { runId, asked } = await askedRun();
+        const others = { runId, arguments: { id: 'o1', cents: 6 } };
+        const askedAgain = await send('codecall.resume', others);
+
+        const answered = await send('codecall.resume', { runId }, answering(asked, true));
+        expect([questionsOf(answered), answered.structuredContent]).toEqual([
+          [],
+          expect.objectContaining({ ...ABOUT_OTHERS, paused: expect.anything() }),
+        ]);
+        expect(calls).toEqual(['note o1']);
+        const resumed = await send('codecall.resume', others, answering(askedAgain, true));
+
+        expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 6 });
+        expect(calls).toEqual(['note o1', 'refund o1 6']);
+      });
+
+      it('makes the call once when both have the same arguments', async () => {
+        const { runId, asked } = await askedRun();
+        const same = { runId, arguments: CORRECTED };
+        const askedAgain = await send('codecall.resume', same);
+
+        const resumed = await send('codecall.resume', { runId }, answering(asked, true));
+
+        expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 5 });
+        expect(await send('codecall.resume', same, answering(askedAgain, true))).toMatchObject({ isError: true });
+        expect(calls).toEqual(['note o1', 'refund o1 5']);
+      });
+
+      it('makes the call with the arguments the answering request sends itself, which are those of the question', async () => {
+        const args = { runId: await pausedRun(SCRIPT), arguments: CORRECTED };
+        const asked = await send('codecall.resume', args);
+        const goesOn = await correcting({ ...args, arguments: ONE_CENT });
+
+        const resumed = await send('codecall.resume', args, answering(asked, true));
+
+        expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 5 });
+        expect(await goesOn()).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
+        expect(calls).toEqual(['note o1', 'refund o1 5']);
+      });
+
+      it('runs nothing more once the other resume made the call', async () => {
+        const { runId, asked } = await askedRun();
+        await send('codecall.resume', { runId, arguments: ONE_CENT });
+
+        const answered = await send('codecall.resume', { runId }, answering(asked, true));
+
+        expect(answered).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
+        expect(calls).toEqual(['note o1', 'refund o1 1']);
+      });
+
+      describe.each([
+        ['has expired', ({ requestState }: Round) => ({ requestState }), 11 * 60_000],
+        ['is missing', () => ({}), 0],
+        ['is not valid', ({ requestState }: Round) => ({ requestState: `x${requestState}` }), 0],
+      ])('and the requestState %s', (_state, stateOf, laterMs) => {
+        const NOT_KNOWN = expect.stringMatching(
+          /^This request repeats an earlier one, but its requestState is missing or could not be verified, so it is not known which arguments of the call its answers are about; the run is paused before call (1|2), .* or without arguments to make it with those it has/,
+        );
+        /** The request sent again with the person's yes to `asked`, as late as this state is. */
+        const answeredLate = async (name: string, args: Record<string, unknown>, asked: Round) => {
+          const later = Date.now() + laterMs;
+          const clock = jest.spyOn(Date, 'now').mockImplementation(() => later);
+          const { inputResponses } = answering(asked, true);
+          return send(name, args, { inputResponses, ...stateOf(asked) }).finally(() => clock.mockRestore());
+        };
+
+        it.each([
+          ['without a position', {}],
+          ['with one', { position: 2 }],
+        ])('runs nothing, and asks again on the next resume, %s', async (_case, position) => {
+          const { runId } = await askedRun();
+          const args = { runId, ...position };
+
+          const answered = await answeredLate('codecall.resume', args, await send('codecall.resume', args));
+
+          const paused = { call: { position: 2 } };
+          expect(answered.structuredContent).toMatchObject({ status: 'denied', runId, reason: NOT_KNOWN, paused });
+          expect(calls).toEqual(['note o1']);
+          const askedAgain = await send('codecall.resume', args);
+          expect(questionsOf(askedAgain)).toEqual(['A person reads each refund']);
+          const resumed = await send('codecall.resume', args, answering(askedAgain, true));
+          expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 5 });
+        });
+
+        it('runs nothing for an answer to a codecall.execute whose call was corrected', async () => {
+          const execute = { script: "return await callTool('orders.void', { id: 'o' + 1 });" };
+          const asked = await send('codecall.execute', execute);
+          const [, runId] = Object.keys(asked.inputRequests ?? {})[0].split('/');
+          const goesOn = await correcting({ runId, arguments: { id: 'o2' } });
+
+          const answered = await answeredLate('codecall.execute', execute, asked);
+
+          const paused = { call: { position: 1 } };
+          expect(answered.structuredContent).toMatchObject({ status: 'denied', runId, reason: NOT_KNOWN, paused });
+          expect(questionsOf(await goesOn())).toEqual([expect.stringContaining('orders.void')]);
+          expect(calls).toEqual([]);
+        });
+      });
+
+      it('runs nothing for an answer to a codecall.execute either', async () => {
+        const execute = { script: "return await callTool('orders.void', { id: 'o' + 1 });" };
+        const asked = await send('codecall.execute', execute);
+        expect(questionsOf(asked)).toEqual([expect.stringContaining('orders.void')]);
+        // A question names its run: codecall/<runId>/<position>/...
+        const [, runId] = Object.keys(asked.inputRequests ?? {})[0].split('/');
+        const goesOn = await correcting({ runId, arguments: { id: 'o2' } });
+
+        const answered = await send('codecall.execute', execute, answering(asked, true));
+
+        expect(answered.structuredContent).toMatchObject({
+          status: 'denied',
+          reason: expect.stringContaining('other arguments now than in the question this request answers'),
+          paused: { call: { position: 1, tool: 'orders.void' } },
+        });
+        expect(questionsOf(await goesOn())).toEqual([expect.stringContaining('orders.void')]);
+        expect(calls).toEqual([]);
+      });
     });
   });
 });

@@ -134,8 +134,11 @@ export interface CodeCallRunContinuation {
  * when that round was answered, and `outcome` the id under which that round keeps how the run ended, which no other
  * round has. `round` names the round the retry starts, of a run that did not pause, and `until` the time (epoch ms) up
  * to which the round's answers count; `asked` is the call, as `callKeyOf` names it, a person is asked to approve.
+ * `argumentsHash` is that of the corrected arguments the pause had for its call when the client was asked: the answers
+ * are about the call with those.
  */
 export interface CarriedRunContinuation extends CodeCallRunContinuation {
+  argumentsHash?: string;
   ended?: true;
   running?: true;
   outcome?: string;

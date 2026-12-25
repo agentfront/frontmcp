@@ -14,12 +14,15 @@ import {
   createWebFetchHandler,
   FrontMcpInstance,
   LogLevel,
+  LogTransport,
+  LogTransportInterface,
   Tool,
   ToolContext,
   ToolCredentialsRequiredError,
   z,
   type CallToolResult,
   type DirectClient,
+  type LogRecord,
 } from '@frontmcp/sdk';
 
 import CodeCallPlugin from '../codecall.plugin';
@@ -144,6 +147,16 @@ class GrantApprovalTool extends ToolContext {
   }
 }
 
+/** What the server warned of, with what it says about it. */
+let warnings: Array<Pick<LogRecord, 'message' | 'args'>> = [];
+
+@LogTransport({ name: 'Warnings', description: 'Keeps the warnings of the server' })
+class Warnings extends LogTransportInterface {
+  log({ message, args }: LogRecord): void {
+    warnings.push({ message, args });
+  }
+}
+
 /** The server; `review` gets the Approval plugin, and no questions to the client. */
 function configOf(
   runtime: CodeCallVmRuntime,
@@ -171,7 +184,7 @@ function configOf(
   return {
     info: { name: 'codecall-resume-arguments', version: '1.0.0' },
     apps: [ShopApp],
-    logging: { level: LogLevel.Off },
+    logging: { level: LogLevel.Warn, enableConsole: false, transports: [Warnings] },
     ...(!review && { elicitation: { enabled: true } }),
   };
 }
@@ -213,6 +226,7 @@ const TOO_LARGE = { isError: true, _meta: { code: 'RUN_CORRECTION_TOO_LARGE' } }
 
 beforeEach(() => {
   signIns = new Map();
+  warnings = [];
 });
 
 afterEach(() => {
@@ -442,6 +456,36 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('the arguments of a
         expect(down).toMatchObject({ isError: true, _meta: { code: 'RUN_LOOKUP_FAILED' } });
         expect(down.content).toEqual([{ type: 'text', text: expect.stringContaining(`nothing was run, and ${HINT}`) }]);
         expect(await resume(runId, { arguments: FOR_FIRST, position: 1 })).toMatchObject({ result: [5, 100] });
+      });
+
+      it('the log says what failed, without the arguments', async () => {
+        await start();
+        const { runId } = await answerOf('codecall.execute', { script: twoCalls() });
+        const readPaused = jest.spyOn(CodeCallRunStore.prototype, 'readPaused');
+        readPaused.mockRejectedValueOnce(new Error('no answer to the read'));
+        failsToNote(2);
+
+        await resume(runId, { arguments: { id: 'a-long-order-id', copies: 5 } });
+
+        const logged = JSON.stringify(warnings);
+        expect(logged).toContain('codecall: could not read the run of a resume that was refused');
+        expect(logged).toContain('no answer to the read');
+        expect(logged).toContain('codecall: could not note the arguments of a resume that was refused');
+        expect(logged).toContain('the store is down');
+        expect(logged).not.toContain('a-long-order-id');
+      });
+
+      it('the error of a run that has ended says so, and asks for nothing', async () => {
+        await start();
+        const { runId } = await answerOf('codecall.execute', { script: twoCalls() });
+        await resume(runId, { arguments: FOR_FIRST });
+        failsToNote(2);
+
+        const ended = (await client.callTool('codecall.resume', { runId, arguments: FOR_SECOND })) as CallToolResult;
+
+        expect(ended).toMatchObject(NOT_PAUSED);
+        const text = `Run "${runId}" is not paused: it is ok. It has ended, and nothing resumes it`;
+        expect(ended.content).toEqual([{ type: 'text', text }]);
       });
 
       it('the answer does not when a second attempt notes them', async () => {

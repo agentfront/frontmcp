@@ -1,13 +1,17 @@
 import { PublicMcpError } from '@frontmcp/sdk';
 
 import { journalMetadataOf } from '../runs/run-journal';
-import { correctedPauseOf } from '../runs/run-pause';
+import { correctedPauseOf, pausedAnswerOf } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunCaller, CodeCallRunStore } from '../runs/run-record.store';
 import type { CodeCallRunRecord } from '../runs/run-record.types';
+import type { CodeCallExecuteResult } from './execute.schema';
+
+/** The error for a run that is over for this caller: no resume of it makes a call any more. */
+export class RunIsOverError extends PublicMcpError {}
 
 /** A run the caller cannot read: it expired, was never kept, or is another caller's. */
 export function runNotFoundError(runId: string): PublicMcpError {
-  return new PublicMcpError(
+  return new RunIsOverError(
     `Run "${runId}" was not found: it expired, was never kept, or belongs to another caller`,
     'RUN_NOT_FOUND',
     404,
@@ -19,9 +23,18 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
+/** A run that ended with `status`. */
+function runEndedError(runId: string, status: string): PublicMcpError {
+  return new RunIsOverError(
+    `Run "${runId}" is not paused: it is ${status}. It has ended, and nothing resumes it`,
+    'RUN_NOT_PAUSED',
+    409,
+  );
+}
+
 /** A run that `codecall.cancel`, or cancelling the request that ran it, ended: it is never resumed or continued. */
 export function runCancelledError(runId: string): PublicMcpError {
-  return new PublicMcpError(
+  return new RunIsOverError(
     `Run "${runId}" was cancelled: it is not resumed, and nothing runs again`,
     'RUN_CANCELLED',
     410,
@@ -33,7 +46,7 @@ export function runCancelledError(runId: string): PublicMcpError {
  * call with effects ran before it, so running the script again repeats reads only.
  */
 export function runStoppedForClientError(runId: string, status: string): PublicMcpError {
-  return new PublicMcpError(
+  return new RunIsOverError(
     `Run "${runId}" is not paused: it ended as ${status} because the client was asked for something (input, ` +
       'credentials or an approval), ' +
       'and the run could not be kept paused to wait for it. No call with effects ran before the stop, so running the ' +
@@ -164,6 +177,10 @@ export function requestAnsweredError(): PublicMcpError {
   );
 }
 
+/** Why it is not known what a request that repeats an earlier one was asked, or came to. */
+export const UNVERIFIED_RETRY =
+  'This request repeats an earlier one, but its requestState is missing or could not be verified';
+
 /** What to do instead of a resume: were the run resumed later, it would make the paused call of a new script again. */
 export const CANCEL_FIRST =
   'cancel this run with codecall.cancel before you send the calls that did not run in a new script';
@@ -179,6 +196,20 @@ export function argumentsNotNotedError(runId: string, error: unknown): PublicMcp
       ? error
       : new PublicMcpError(`Run "${runId}" could not be read: nothing was run`, 'RUN_LOOKUP_FAILED', 503);
   return new PublicMcpError(`${message}, and ${ARGUMENTS_NOT_NOTED}`, code, statusCode, undefined, remedy);
+}
+
+/** The answer to a request that is not, or may not be, for the call the run is paused before as it is: nothing runs. */
+export function notResumedAnswer({ runId, pause }: CodeCallPausedRunRecord, why: string): CodeCallExecuteResult {
+  const { position, tool } = pause.call;
+  return {
+    status: 'denied',
+    reason:
+      `${why}; the run is paused before call ${position}, "${tool}". It was not resumed, and nothing ran now. Send ` +
+      `codecall.resume with "position": ${position} and the arguments for that call, or without arguments to make it ` +
+      `with those it has; otherwise ${CANCEL_FIRST}`,
+    runId,
+    paused: pausedAnswerOf(pause),
+  };
 }
 
 /** Corrected arguments that would leave the paused run's record over `runs.maxRecordBytes`: the run stays as it was. */
@@ -213,7 +244,8 @@ export async function readPausedRun(
   if (!record || record.status === 'paused') throw runNotFoundError(runId);
   if (record.status === 'cancelled') throw runCancelledError(runId);
   if (record.stoppedForClient) throw runStoppedForClientError(runId, record.status);
-  throw runNotPausedError(runId, record.status);
+  if (record.status === 'resuming') throw runNotPausedError(runId, record.status);
+  throw runEndedError(runId, record.status);
 }
 
 /**

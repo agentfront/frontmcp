@@ -8,8 +8,8 @@ import { ResultHandleStore } from '@frontmcp/plugin-result-handles';
 import { createStorage, sha256Hex } from '@frontmcp/utils';
 
 import { continuationOf, requestKeyOf } from '../runs/run-continuation';
-import { RunJournal } from '../runs/run-journal';
-import { clientPausedRunOf, clientPendingCallOf } from '../runs/run-pause';
+import { argumentsHashOf, RunJournal } from '../runs/run-journal';
+import { clientPausedRunOf, clientPendingCallOf, continuationAt } from '../runs/run-pause';
 import { CodeCallRunStore, type CodeCallRunCaller, type CodeCallRunInput } from '../runs/run-record.store';
 import { RunReplay } from '../runs/run-replay';
 
@@ -107,6 +107,20 @@ describe('continuationOf', () => {
   it('reads a run id, with a pause id when it has one', () => {
     expect(continuationOf(JSON.stringify({ runId, pauseId }))).toEqual({ runId, pauseId });
     expect(continuationOf(JSON.stringify({ runId }))).toEqual({ runId });
+  });
+
+  it('reads what the retry of a run paused with corrected arguments carries of them, as a hash', () => {
+    const call = { position: 1, tool: 'orders.refund', argumentsHash: argumentsHashOf({}) };
+    const pause = { id: pauseId, call, answer: 'tool_error' as const, expiresAt: '2030-01-01T00:00:00Z', ...SCRIPT };
+    const asked = continuationAt(runId, { ...pause, arguments: { id: 'o1' } });
+
+    expect(continuationOf(JSON.stringify(asked))).toEqual({
+      runId,
+      pauseId,
+      argumentsHash: argumentsHashOf({ id: 'o1' }),
+    });
+    expect(continuationAt(runId, pause)).toEqual({ runId, pauseId });
+    expect(continuationOf(JSON.stringify({ runId, pauseId, argumentsHash: 7 }))).toEqual({ runId, pauseId });
   });
 
   it('reads the mark of a run that ended, only without a pause id', () => {

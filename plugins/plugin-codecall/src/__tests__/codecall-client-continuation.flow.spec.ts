@@ -682,7 +682,9 @@ describe('CodeCall: limits on a run a client signal stopped (2026-07-28)', () =>
     const [key] = Object.keys(asked.result?.inputRequests ?? {});
     const runId = key.split('/')[1];
 
-    const resumed = await call(handler, token, 'codecall.resume', { runId });
+    const note = jest.spyOn(CodeCallRunStore.prototype, 'noteUnplaced').mockRejectedValue(new Error('store is down'));
+    const resumed = await call(handler, token, 'codecall.resume', { runId, arguments: {} });
+    note.mockRestore();
     const answered = await call(
       handler,
       token,
@@ -692,7 +694,8 @@ describe('CodeCall: limits on a run a client signal stopped (2026-07-28)', () =>
     );
 
     expect(codeOf(resumed)).toBe('RUN_NOT_PAUSED');
-    expect(JSON.stringify(resumed.result)).toContain('repeats only reads');
+    // The run has ended, so the answer says nothing of the arguments
+    expect(JSON.stringify(resumed.result)).toMatch(/repeats only reads\.(\\n|")/);
     expect(answered.result?.structuredContent).toMatchObject({ status: 'ok', runId, result: { confirmed: true } });
     expect(ran).toEqual(['orders.export', 'orders.export', 'deploy.confirm']);
   });

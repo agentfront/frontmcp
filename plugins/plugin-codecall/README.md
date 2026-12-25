@@ -319,10 +319,10 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   `codecall.invoke` would send them. When the reviewers want a person's approval, the person is asked in the same
   request where the server and the client support [elicitation](#approvals). With the Approval plugin and no elicitation
   the answer is `needs_approval`: once it is granted, resume the run without `arguments`. When the caller may not call
-  the tool with them, no reviewer and no person is asked, and the answer is `denied`. Any answer of the reviewers but
-  `allow`, a review that fails, and a person who does not approve, leave the run paused. The run keeps the corrected
-  arguments through all of these: a later resume without `arguments` sends them to the reviewers again, and never makes
-  the call as the script had it.
+  the tool with them, no reviewer and no person is asked: the answer is `denied`, or, on a server without reviewers,
+  `tool_error`, since the call then fails as it runs. Any answer of the reviewers but `allow`, a review that fails, and
+  a person who does not approve, leave the run paused. The run keeps the corrected arguments through all of these: a
+  later resume without `arguments` sends them to the reviewers again, and never makes the call as the script had it.
 - **The call they are for.** Corrected arguments are for one call. With `position` it is the call at that position.
   Without it, arguments the run was sent before are for the call they were first sent for, and new ones for the call the
   run is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with
@@ -335,7 +335,8 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   again only with `position`. Send it as well from a tool of yours that asks the client before it calls
   `codecall.resume`: another request may resume the run meanwhile, and only `position` says which call the tool's
   arguments are for. A `codecall.resume` that stopped at a later call for the client goes on in its retry with a
-  verified `requestState`, and that call runs with the arguments it has.
+  verified `requestState`, and that call runs with the arguments it had when the client was asked, or not at all (see [A
+  request to the client](#a-request-to-the-client)).
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has. When a resumed run stops again and its record has no room, it is not paused, as with
@@ -408,18 +409,20 @@ at that call, the calls that completed before it and beside it with their result
 
 - **The retry continues the run.** On 2026-07-28 the `input_required` result's `requestState` carries the run and its
   pause (signed and bound to the caller and the request), so the client's retry, with its answers, continues it. On
-  2025-11-25 there is nothing to carry: the same `codecall.execute` (same script and `allowedTools`) from the same
-  owner continues the run while it waits, for example after the user connected the account the `-32042` page or the
-  `isError` result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it
-  `paused`. The calls that completed answer from the record and never run again; the stopped call runs again, from its
-  start, with the same idempotency key, then the rest of the script. A tool that calls `codecall.execute` or
-  `codecall.resume` more than once in one request gets each call's own continuation back; a call whose run already
-  answered in that request, after a person approved it or a call with effects, does not run again on the retry, which
-  gets what it answered (see [Several calls in one request](#several-calls-in-one-request)), or `RUN_ALREADY_ENDED`
-  without `review` and `budgets`, whose storage keeps that. When the request cannot be
-  linked to the pause (the store failed) and the request carries no continuation, the run answers with its `runId`
-  and `paused` instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the
-  script again.
+  2025-11-25 there is nothing to carry: the same `codecall.execute` (same script and `allowedTools`) from the same owner
+  continues the run while it waits, for example after the user connected the account the `-32042` page or the `isError`
+  result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it `paused`. What
+  the client answers is about the call as it was asked: when a `codecall.resume` gave the call other arguments since, a
+  retry on 2026-07-28 that sends none itself runs nothing, and answers `denied` with `paused`. So does such a retry
+  whose `requestState` expired, is missing or cannot be verified, once a `codecall.resume` gave the call arguments:
+  resume the run, and the client is asked again. The calls that completed answer from the record and never run again;
+  the stopped call runs again, from its start, with the same idempotency key, then the rest of the script. A tool that
+  calls `codecall.execute` or `codecall.resume` more than once in one request gets each call's own continuation back; a
+  call whose run already answered in that request, after a person approved it or a call with effects, does not run again
+  on the retry, which gets what it answered (see [Several calls in one request](#several-calls-in-one-request)), or
+  `RUN_ALREADY_ENDED` without `review` and `budgets`, whose storage keeps that. When the request cannot be linked to the
+  pause (the store failed) and the request carries no continuation, the run answers with its `runId` and `paused`
+  instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the script again.
 - **Each call asks under its own keys.** A call's requests for input are keyed by the run and the call's position
   (`codecall/<runId>/<position>/elicitation-1`), and CodeCall's own question about a person's approval by the run and
   the approval it asks for (`codecall/<runId>/<position>/approval/<the hash in approval.id>/elicitation-1`): two calls

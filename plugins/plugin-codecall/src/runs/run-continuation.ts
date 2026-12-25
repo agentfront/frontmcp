@@ -108,15 +108,15 @@ export function carryRun(exchange: CarryingExchange, name: string, continuation:
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * A continuation as stored or carried (`{"runId","pauseId"}`, `{"runId","round","until"}`, with `"asked"` when a person
- * is asked to approve a call, or `{"runId","ended":true,"outcome"}`, with `"running":true` when it was still at work), or
- * undefined for anything else.
+ * A continuation as stored or carried (`{"runId","pauseId"}`, with `"argumentsHash"` when the pause has corrected
+ * arguments, `{"runId","round","until"}`, with `"asked"` when a person is asked to approve a call, or
+ * `{"runId","ended":true,"outcome"}`, with `"running":true` when it was still at work), or undefined for anything else.
  */
 export function continuationOf(text: string | undefined): CarriedRunContinuation | undefined {
   if (!text) return undefined;
   try {
     const continuation = JSON.parse(text) as Record<string, unknown>;
-    const { runId, pauseId, ended, running, outcome, round, until, asked } = continuation;
+    const { runId, pauseId, argumentsHash, ended, running, outcome, round, until, asked } = continuation;
     if (typeof runId !== 'string' || !RUN_ID.test(runId)) return undefined;
     if (pauseId !== undefined && (typeof pauseId !== 'string' || !RUN_ID.test(pauseId))) return undefined;
     if (ended !== undefined && (ended !== true || pauseId !== undefined)) return undefined;
@@ -125,7 +125,7 @@ export function continuationOf(text: string | undefined): CarriedRunContinuation
       return undefined;
     return {
       runId,
-      ...(pauseId !== undefined && { pauseId }),
+      ...(pauseId !== undefined && { pauseId, ...(typeof argumentsHash === 'string' && { argumentsHash }) }),
       ...(ended === true && { ended, ...(running === true && { running }), ...(outcome !== undefined && { outcome }) }),
       ...(round !== undefined && { round, until: until as number, ...(typeof asked === 'string' && { asked }) }),
     };

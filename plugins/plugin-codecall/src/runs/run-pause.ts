@@ -3,7 +3,12 @@ import { randomUUID } from '@frontmcp/utils';
 import type { CodeCallRunsOptions } from '../codecall.types';
 import { argumentsHashOf, reachedTool, type RunJournal } from './run-journal';
 import type { CodeCallRunInput } from './run-record.store';
-import type { CodeCallJournalEntry, CodeCallRunPause, CodeCallRunStatus } from './run-record.types';
+import type {
+  CarriedRunContinuation,
+  CodeCallJournalEntry,
+  CodeCallRunPause,
+  CodeCallRunStatus,
+} from './run-record.types';
 import { isReplayable, type RunReplay, type RunReplayPending, type RunReplaySource } from './run-replay';
 
 /** What the agent is told about a paused run, besides its `runId`. */
@@ -274,6 +279,11 @@ export function correctedPauseOf(pause: CodeCallRunPause, args: Record<string, u
 /** What the run's resumes sent so far, with the arguments the pause keeps, which an earlier version did not note. */
 export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCallRunPause) {
   return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
+}
+
+/** What the client's retry carries of a run paused at `pause`: the answers it brings are about the call as it is now. */
+export function continuationAt(runId: string, { id, arguments: kept }: CodeCallRunPause): CarriedRunContinuation {
+  return { runId, pauseId: id, ...(kept && { argumentsHash: argumentsHashOf(kept) }) };
 }
 
 /** What the agent is told about a paused run. */

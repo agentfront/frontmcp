@@ -71,6 +71,7 @@ import {
 import { argumentsHashOf, callKeyOf, journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
 import {
   clientPausedRunOf,
+  continuationAt,
   pausableSoFar,
   pausedAnswerOf,
   pausedRunOf,
@@ -128,6 +129,7 @@ import {
   claimPausedRun,
   keptAnswersLimitError,
   NOT_KEPT_REASON,
+  notResumedAnswer,
   readPausedRun,
   requestAnsweredError,
   runAlreadyContinuedError,
@@ -137,6 +139,7 @@ import {
   runNeedsReplayedCallsError,
   runNotFoundError,
   runNotPausedError,
+  UNVERIFIED_RETRY,
 } from './paused-runs';
 
 /** A paused run that `codecall.resume`, or a client's retry, runs again: its first start, and what it replays. */
@@ -486,7 +489,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         keptAtPause = true;
         const continuation = { runId: this.scriptRunId, pauseId: resumed.pause.id };
         // The next round goes on from the same pause, unless this one says otherwise
-        this.call.next = continuation;
+        this.call.next = continuationAt(this.scriptRunId, resumed.pause);
         if (attempt.result === CANCELLED_RESULT) throw requestCancelledError();
         if (attempt.stoppedFor !== undefined) {
           const ttlSeconds = Math.ceil((Date.parse(resumed.pause.expiresAt) - Date.now()) / 1000);
@@ -530,7 +533,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
               (await this.linkRequest(runs, continuation, paused.ttlSeconds)) ||
               this.continuationGoesOut(attempt.stoppedFor)
             ) {
-              this.call.next = continuation;
+              this.call.next = continuationAt(runId, pause);
               throw attempt.stoppedFor;
             }
             this.call.used = true;
@@ -663,10 +666,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /**
    * Continues a paused run, once: claims its pause (one request wins, on any instance sharing the store), runs its
    * script again with the calls before the paused one answered from its journal, and runs the paused call live, with
-   * the corrected arguments its pause keeps: `sentArguments` are those this request sent. The caller must own the run and
-   * may still call every tool whose result it replays; the run's own checks and review apply to the rest. A run they
-   * refuse stays paused, and the answer says so. `link` is the request linked to the pause, which stays linked while the
-   * run is continued, so the same request meanwhile is refused rather than run anew.
+   * the corrected arguments its pause keeps: `sentArguments` are those this request sent. The caller must own the run
+   * and may still call every tool whose result it replays; the run's own checks and review apply to the rest. A run
+   * they refuse stays paused, and the answer says so; so does one whose call has, or may have, other arguments by now
+   * than when the client was asked what this request answers. `link` is the request linked to the pause, which stays
+   * linked while the run is continued, so the same request meanwhile is refused rather than run anew.
    */
   protected async continuePausedRun(
     run: CodeCallPausedRunRecord,
@@ -675,6 +679,15 @@ export abstract class CodeCallScriptTool extends ToolContext {
   ): Promise<CodeCallExecuteResult> {
     const runs = this.get(CodeCallRunStoreToken);
     const { runId } = run;
+    const { carried } = this.call;
+    if (carried?.pauseId && carried.argumentsHash !== continuationAt(runId, run.pause).argumentsHash) {
+      return notResumedAnswer(run, 'The call has other arguments now than in the question this request answers');
+    }
+    // Which arguments the question was about is not known then, and the pause may have got others since
+    if (run.pause.arguments && !sentArguments && this.isUnverifiedRetry()) {
+      const unknown = 'it is not known which arguments of the call its answers are about';
+      return notResumedAnswer(run, `${UNVERIFIED_RETRY}, so ${unknown}`);
+    }
     if (run.pause.needsReplayedCalls && !(await this.get(EnclaveService).replaysCallTimes())) {
       throw runNeedsReplayedCallsError(runId);
     }
@@ -831,7 +844,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       return deniedFor('the person did not approve it');
     } catch (error: unknown) {
       // The client's retry brings the answer, and goes on from this pause
-      if (isInputRequired(error)) this.call.next = { runId: run.runId, pauseId: run.pause.id };
+      if (isInputRequired(error)) this.call.next = continuationAt(run.runId, run.pause);
       throw error;
     }
   }

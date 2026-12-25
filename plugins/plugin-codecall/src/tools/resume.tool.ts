@@ -3,7 +3,7 @@ import { PublicMcpError, Tool } from '@frontmcp/sdk';
 import CodeCallConfig from '../providers/code-call.config';
 import { requestKeyOf } from '../runs/run-continuation';
 import { argumentsHashOf } from '../runs/run-journal';
-import { pausedAnswerOf, sentForCallOf } from '../runs/run-pause';
+import { sentForCallOf } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunStore } from '../runs/run-record.store';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import type { CodeCallExecuteResult } from './execute.schema';
@@ -11,11 +11,13 @@ import { CodeCallScriptTool } from './execute.tool';
 import {
   ARGUMENTS_NOT_NOTED,
   argumentsNotNotedError,
-  CANCEL_FIRST,
   keepCorrection,
+  notResumedAnswer,
   readPausedRun,
   runAlreadyContinuedError,
+  RunIsOverError,
   runNotFoundError,
+  UNVERIFIED_RETRY,
 } from './paused-runs';
 import {
   resumeToolDescription,
@@ -81,9 +83,10 @@ export default class ResumeTool extends CodeCallScriptTool {
       if (!sentArguments) return { run };
       return { run: await keepCorrection(runs, run, this, sentArguments), sentArguments };
     } catch (error: unknown) {
-      // Nothing resumes a run that is gone
-      isNoted ||= error instanceof PublicMcpError && ['RUN_NOT_FOUND', 'RUN_CANCELLED'].includes(error.code);
+      isNoted ||= error instanceof RunIsOverError;
       if (isNoted || (await this.noteUnplaced(runs, runId, sentArguments))) throw error;
+      // The answer does not say what failed there
+      if (!(error instanceof PublicMcpError)) this.logFailure('read the run of a resume that was refused', error);
       throw argumentsNotNotedError(runId, error);
     }
   }
@@ -101,7 +104,7 @@ export default class ResumeTool extends CodeCallScriptTool {
     if (!sentArguments) return undefined;
     const unknown = 'so it is not known which call its arguments are for';
     if (this.isUnverifiedRetry()) {
-      return `This request repeats an earlier one, but its requestState is missing or could not be verified, ${unknown}`;
+      return `${UNVERIFIED_RETRY}, ${unknown}`;
     }
     if (await runs.mayBeUnplaced(runId, this, argumentsHashOf(sentArguments))) {
       return `This request may repeat an earlier one that was refused, ${unknown}`;
@@ -117,11 +120,13 @@ export default class ResumeTool extends CodeCallScriptTool {
       await note().catch(note);
       return true;
     } catch (error: unknown) {
-      this.logger?.warn('codecall: could not note the arguments of a resume that was refused', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      this.logFailure('note the arguments of a resume that was refused', error);
       return false;
     }
+  }
+
+  private logFailure(what: string, error: unknown): void {
+    this.logger?.warn(`codecall: could not ${what}`, { error: error instanceof Error ? error.message : String(error) });
   }
 }
 
@@ -129,18 +134,4 @@ export default class ResumeTool extends CodeCallScriptTool {
 interface PlacedResume {
   run: CodeCallPausedRunRecord;
   sentArguments?: Record<string, unknown>;
-}
-
-/** The answer to a resume that is not, or may not be, for the call the run is paused before: nothing runs. */
-function notResumedAnswer({ runId, pause }: CodeCallPausedRunRecord, why: string): CodeCallExecuteResult {
-  const { position, tool } = pause.call;
-  return {
-    status: 'denied',
-    reason:
-      `${why}; the run is paused before call ${position}, "${tool}". It was not resumed, and nothing ran now. Send ` +
-      `codecall.resume with "position": ${position} and the arguments for that call, or without arguments to make it ` +
-      `with those it has; otherwise ${CANCEL_FIRST}`,
-    runId,
-    paused: pausedAnswerOf(pause),
-  };
 }
