@@ -59,6 +59,9 @@ class MyServer {}
 Each OpenAPI operation becomes a tool named `<adapter-name>:<operationId>`. A call is checked against the
 operation's schema before any request goes out: a value outside an `enum` or a missing required field fails with
 `Invalid arguments for tool '<name>': <field>: <problem>` (up to 1.9.1 such arguments were sent as given).
+A mistake in the document (`type: int`, `enum: []`, a pattern that JavaScript can't read) is left out of the tool, the
+rest of the schema is checked, and a warning at startup names its place in the document: `[OpenAPI Adapter: petstore] The spec has
+mistakes in its schemas, so a tool can take a value that only the API refuses (/paths/~1pets/get/parameters/0/schema/type)`.
 `format` is not enforced (an annotation in JSON Schema 2020-12), a `oneOf` passes when any branch matches, and a
 credential argument (`securitySchemesInInput`) may be left out when the server supplies the credential. A required
 parameter with a spec `default` that the model leaves out is sent with that default (up to 1.9.2 the call failed with
@@ -69,7 +72,8 @@ A header the HTTP client, a credential or a proxy sets (`Accept`, `Content-Type`
 a `readOnly` property. Each property of an object body is an input of its own, but a body that takes properties it
 doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`), whose properties are all
 `readOnly`, or whose media type names no schema, is one `body` input, sent as the request body. A parameter defined with `content` (a media type instead of
-a `schema`) takes the media type's schema, and with a JSON media type its value is sent as its JSON text. An operation
+a `schema`) takes the media type's schema, and with a JSON media type its value is sent as its JSON text. An optional
+body that takes only `{}` is no input. An operation
 whose security can't be satisfied (every requirement names a scheme that isn't defined or can't be sent) makes no tool.
 Up to 1.12.2 those headers and `readOnly` properties were inputs, an open object body was split into the properties it
 names, and a `content` parameter was a string the model wrote as JSON.

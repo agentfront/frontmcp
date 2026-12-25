@@ -1220,6 +1220,14 @@ The tool's output schema lists the API's answer under `data`, built from the ope
 one passes. `writeOnly` properties are left out. Up to 1.11.0 a description-only response was listed as
 `{ "type": "null" }`, which every JSON answer failed, and the union was a `oneOf`.
 
+A mistake in a schema of the document (`type: int`, `enum: []`, a pattern that JavaScript can't read) is left out of the
+tool, and the rest of the schema is checked. A schema `$ref` that leads to nothing takes any value. A warning at startup names
+their places in the document, to correct them there:
+
+```text
+[OpenAPI Adapter: billing] The spec has mistakes in its schemas, so a tool can take a value that only the API refuses (/paths/~1refunds/post/parameters/0/schema/type)
+```
+
 ### 3. Request Building
 
 The adapter automatically builds requests using the parameter mapper:
@@ -1238,13 +1246,14 @@ The adapter automatically builds requests using the parameter mapper:
 - **Body parameters** → Request body (JSON). Each property of an object body is an input, except `readOnly` ones. A
   body that takes properties it doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`),
   whose properties are all `readOnly`, or whose media type names no schema, is one `body` input, sent as the request body.
+  An optional body that takes only `{}` is no input.
 - **Parameters defined with `content`** (a media type instead of a `schema`) → the media type's schema; with a JSON
   media type the value is sent as its JSON text.
 - **Security** → Authentication headers (resolved from context)
 
 Up to 1.12.2 those headers and `readOnly` properties were inputs, an open object body was split into the properties it
 names, so the others could not be sent, and a `content` parameter was a string the model wrote as JSON. Up to 1.15.9 a
-body without a schema was no input.
+body without a schema was no input, and an optional body that takes only `{}` was the input `body`.
 
 ### 4. Authentication Resolution
 
