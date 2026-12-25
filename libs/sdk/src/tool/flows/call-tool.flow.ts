@@ -852,7 +852,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Emit the initial `working` status notification on the same SSE stream as
     // the CreateTaskResult response so clients that don't maintain a long-lived
     // GET stream still observe the task coming to life. Best-effort per spec.
-    notifier.sendStatus(record);
+    notifier.sendStatus(record, registry.connectionOf(record, authInfo));
 
     // Delegate execution to the configured runner (in-process for long-lived
     // Node servers, CLI-spawned child for `__cliMode`). The runner handles

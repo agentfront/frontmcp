@@ -9,12 +9,15 @@ import { join } from 'node:path';
 
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 
+import { startAgain } from './restart';
 import { signInWithApiKey } from './sign-in';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-local-auth/src/main.auth-providers.ts';
 const JWT_SECRET = 'auth-providers-e2e-jwt-secret-32-bytes-min';
 const VAULT_SECRET = 'auth-providers-e2e-vault-secret-32-bytes';
 const MCP_SESSION_SECRET = 'auth-providers-e2e-session-secret-32-bytes';
+/** Outside the ports a system gives to outgoing connections, so nothing takes it between two starts. */
+const PORT = 23593;
 
 describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStorage', () => {
   let directory: string;
@@ -27,7 +30,7 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
     rmSync(directory, { recursive: true, force: true });
   });
 
-  function startServer(instanceName: string, sqlitePath: string, extraEnv: Record<string, string>, port?: number) {
+  function startServer(instanceName: string, sqlitePath: string, extraEnv: Record<string, string>, port = PORT) {
     return TestServer.start({
       command: `npx tsx ${SERVER_ENTRY}`,
       project: 'demo-e2e-local-auth',
@@ -60,7 +63,6 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
   /** The GitHub token a user gets from a server, then from a second server started on the same port and file. */
   async function githubTokensAcrossARestart(sqlitePath: string, extraEnv: Record<string, string> = {}) {
     const first = await startServer('first', sqlitePath, extraEnv);
-    const port = first.info.port;
     let accessToken: string;
     let beforeRestart: unknown;
     try {
@@ -74,7 +76,7 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
       await first.stop();
     }
 
-    const second = await startServer('second', sqlitePath, extraEnv, port);
+    const second = await startAgain(first, (port) => startServer('second', sqlitePath, extraEnv, port));
     try {
       return { beforeRestart, afterRestart: await githubTokenOf(second.info.baseUrl, accessToken) };
     } finally {
@@ -85,7 +87,6 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
   it('revokes, in one call, a credential written before VAULT_SECRET changed to a new secret', async () => {
     const sqlitePath = join(directory, 'rotated-secret.sqlite');
     const first = await startServer('first', sqlitePath, {});
-    const port = first.info.port;
     let accessToken: string;
     try {
       accessToken = await signInWithApiKey(first.info.baseUrl, {
@@ -98,12 +99,8 @@ describe('authProvidersVault on a local-mode server with a SQLite auth.tokenStor
       await first.stop();
     }
 
-    const rotated = await startServer(
-      'rotated',
-      sqlitePath,
-      { VAULT_SECRET: `${VAULT_SECRET}-next`, VAULT_SECRET_PREVIOUS: VAULT_SECRET, GITHUB_ON_REVOKE: '1' },
-      port,
-    );
+    const env = { VAULT_SECRET: `${VAULT_SECRET}-next`, VAULT_SECRET_PREVIOUS: VAULT_SECRET, GITHUB_ON_REVOKE: '1' };
+    const rotated = await startAgain(first, (port) => startServer('rotated', sqlitePath, env, port));
     try {
       const client = await McpTestClient.create({
         baseUrl: rotated.info.baseUrl,

@@ -9,6 +9,8 @@
  * @module task/helpers/task-notifier
  */
 
+import type { McpServer } from '@frontmcp/protocol';
+
 import type { FrontMcpLogger } from '../../common';
 import type { NotificationService } from '../../notification/notification.service';
 import { toWireShape, type TaskRecord } from '../task.types';
@@ -19,7 +21,8 @@ export class TaskNotifier {
     private readonly logger?: FrontMcpLogger,
   ) {}
 
-  sendStatus(record: TaskRecord): void {
+  /** @param connection - The connection the task was started on (`TaskRegistry.connectionOf()`): nobody else gets it */
+  sendStatus(record: TaskRecord, connection?: McpServer): void {
     const params = {
       ...toWireShape(record),
     };
@@ -28,6 +31,7 @@ export class TaskNotifier {
         record.sessionId,
         'notifications/tasks/status',
         params as Record<string, unknown>,
+        connection,
       );
     } catch (err) {
       // Notifications are best-effort per spec; log and continue.

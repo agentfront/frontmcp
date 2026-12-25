@@ -64,9 +64,20 @@ describe('Remember user memory and the issuer of the token', () => {
     await expect(as('1001', 'https://login.example.com').get('draft')).resolves.toBe('text');
   });
 
-  it('keys the user memory of a token without an issuer by its subject alone', async () => {
+  it('keys the user memory of a user a host names without an issuer by the subject alone', async () => {
     await as('1001', undefined, 's-1').set('theme', 'dark', { scope: 'user' });
 
     expect(await store.keys('remember:v2:user:*')).toEqual(['remember:v2:user:1001:theme']);
+  });
+
+  it('finds the user memory of a token without an issuer again in another session', async () => {
+    const ofToken = (session: string) => {
+      const context = contextOf('1001', undefined, session);
+      Object.assign(context.authInfo?.extra ?? {}, { principalIssuer: '' });
+      return new RememberAccessor(store, context, config);
+    };
+    await ofToken('s-1').set('theme', 'dark', { scope: 'user' });
+
+    await expect(ofToken('s-2').get('theme', { scope: 'user' })).resolves.toBe('dark');
   });
 });

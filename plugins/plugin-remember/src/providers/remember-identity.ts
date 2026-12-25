@@ -20,7 +20,18 @@ export function userIdOf(authInfo: RememberAuthInfo | undefined): string | undef
  */
 export function userIdentityOf(authInfo: RememberAuthInfo | undefined): string | undefined {
   const caller = callerOf(authInfo);
-  return caller && issuerTenantSubjectKey(caller.issuer, caller.tenant, caller.sub);
+  if (!caller) return undefined;
+  return userIdentity(caller.sub, caller.keptIssuer === '' ? '' : caller.issuer || undefined, caller.tenant);
+}
+
+/**
+ * The identity of a user by id, issuer and tenant. A token without an `iss` has an issuer without a name (`''`): its
+ * users are `:<id>`, or `..<tenant>:<id>` with a tenant, and not those no issuer names (undefined), who are `<id>`.
+ */
+export function userIdentity(userId: string, issuer: string | undefined, tenant: string | undefined): string {
+  const identity = issuerTenantSubjectKey(issuer ?? '', tenant, userId);
+  if (issuer !== '') return identity;
+  return tenant === undefined ? `:${identity}` : `.${identity}`;
 }
 
 /** The signed-in user's identity, or undefined for an anonymous caller. */

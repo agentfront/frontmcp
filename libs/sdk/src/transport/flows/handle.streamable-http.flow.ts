@@ -877,14 +877,17 @@ export default class HandleStreamableHttpFlow extends FlowBase<typeof name> {
           // so its call is on that client's surface, as the client's own `tools/call` is.
           // The widget that makes the call is already on screen and wants the data only, so the
           // flow's applyUI stage does not render the tool's page into this result (#681).
-          const run = async (signal?: AbortSignal) => {
+          const run = async (signal?: AbortSignal, callTransport?: object) => {
             const ctx = {
               // The caller the widget's session belongs to, as the transport adapter builds it for `tools/call`
-              authInfo: sessionAuthInfoFromAuthorization(
-                authorization,
-                { id: session.id, payload: session.payload },
-                sessionIdPresentedBy(request),
-              ),
+              authInfo: {
+                ...sessionAuthInfoFromAuthorization(
+                  authorization,
+                  { id: session.id, payload: session.payload },
+                  sessionIdPresentedBy(request),
+                ),
+                ...(callTransport && { transport: callTransport }),
+              },
               surface: mcpRequestSurface(this.scope),
               _skipUI: true,
               ...(signal ? { signal } : {}),

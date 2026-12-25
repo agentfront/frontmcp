@@ -22,6 +22,7 @@ import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
 import { generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
 
 import { browserFetch } from './browser-fetch';
+import { startAgain } from './restart';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-local-auth/src/main.secure-store.ts';
 
@@ -165,20 +166,19 @@ describe('LOCAL-mode session secure-secret store E2E (#470)', () => {
   });
 
   describe('sqlite backing (persistent, user-scoped)', () => {
-    // Use a fixed PORT so the SECOND server (after restart) binds the same port,
-    // keeping baseUrl/issuer stable so the same per-account sub is minted.
-    const PORT = '53590';
+    // Outside the ports a system gives to outgoing connections, so nothing takes it between the two starts. The second
+    // server has the port of the first, which keeps baseUrl/issuer stable so the same per-account sub is minted.
+    const PORT = 23590;
     const sqlitePath = join(tmpdir(), `frontmcp-secure-store-e2e-${process.pid}-${Date.now()}.sqlite`);
 
-    function startServer(): Promise<TestServer> {
+    function startServer(port = PORT): Promise<TestServer> {
       return TestServer.start({
         command: `npx tsx ${SERVER_ENTRY}`,
         project: 'demo-e2e-local-auth',
-        port: Number(PORT),
+        port,
         startupTimeout: 60000,
         debug: process.env['DEBUG'] === '1',
         env: {
-          PORT,
           SECURE_STORE_BACKING: 'sqlite',
           SECURE_STORE_SQLITE_PATH: sqlitePath,
           JWT_SECRET,
@@ -209,7 +209,7 @@ describe('LOCAL-mode session secure-secret store E2E (#470)', () => {
       // Session 2 on a FRESH process (in-memory state gone): the secret survives
       // ONLY because it was persisted to the sqlite file. Same JWT/VAULT secret +
       // same per-account sub means the same namespace + decryption key.
-      const server2 = await startServer();
+      const server2 = await startAgain(server1, startServer);
       try {
         await withSession(server2.info.baseUrl, async (client) => {
           const getRes = (await client.tools.call('secret', { op: 'get', key: 'persist.key' })).json<SecretOutput>();
@@ -226,17 +226,17 @@ describe('LOCAL-mode session secure-secret store E2E (#470)', () => {
 
   describe('sqlite backing with an empty VAULT_SECRET', () => {
     // VAULT_SECRET set but empty counts as unset: the keys come from JWT_SECRET, as with no VAULT_SECRET at all.
-    const PORT = '53592';
+    const PORT = 23592;
     const sqlitePath = join(tmpdir(), `frontmcp-secure-store-empty-vault-${process.pid}-${Date.now()}.sqlite`);
 
-    function startServer(vaultSecret: Record<string, string>): Promise<TestServer> {
+    function startServer(vaultSecret: Record<string, string>, port = PORT): Promise<TestServer> {
       return TestServer.start({
         command: `npx tsx ${SERVER_ENTRY}`,
         project: 'demo-e2e-local-auth',
-        port: Number(PORT),
+        port,
         startupTimeout: 60000,
         debug: process.env['DEBUG'] === '1',
-        env: { PORT, SECURE_STORE_BACKING: 'sqlite', SECURE_STORE_SQLITE_PATH: sqlitePath, JWT_SECRET, ...vaultSecret },
+        env: { SECURE_STORE_BACKING: 'sqlite', SECURE_STORE_SQLITE_PATH: sqlitePath, JWT_SECRET, ...vaultSecret },
       });
     }
 
@@ -260,7 +260,7 @@ describe('LOCAL-mode session secure-secret store E2E (#470)', () => {
           await server1.stop();
         }
 
-        const server2 = await startServer({});
+        const server2 = await startAgain(server1, (port) => startServer({}, port));
         try {
           await withSession(server2.info.baseUrl, async (client) => {
             const getRes = (
@@ -282,10 +282,9 @@ describe('LOCAL-mode session secure-secret store E2E (#470)', () => {
       const outcome = await TestServer.start({
         command: `npx tsx ${SERVER_ENTRY}`,
         project: 'demo-e2e-local-auth',
-        port: 53591,
         startupTimeout: 60000,
         debug: process.env['DEBUG'] === '1',
-        env: { PORT: '53591', SECURE_STORE_BACKING: 'sqlite', SECURE_STORE_SQLITE_PATH: '', JWT_SECRET, VAULT_SECRET },
+        env: { SECURE_STORE_BACKING: 'sqlite', SECURE_STORE_SQLITE_PATH: '', JWT_SECRET, VAULT_SECRET },
       }).then(
         async (server) => {
           await server.stop();

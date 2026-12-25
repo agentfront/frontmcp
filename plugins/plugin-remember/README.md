@@ -161,7 +161,9 @@ conversation-sized state a `ttl`.
   stored in the `session`, `user` and `tool` scopes, in every session, for account deletion and privacy requests.
   User memory is keyed by the token's `iss` and the caller's tenant (`auth.tenant`) as well as the user id, so pass
   the same `issuer` and `tenant` the user's tokens carry: with a user id alone it finds nothing of a user whose tokens
-  name an issuer, and resolves to 0. In-process callers (`create()`, `connect()`) have the issuer `direct`. Inside a
+  name an issuer, and resolves to 0. For tokens without an `iss`, pass `issuer: ''`. Erasure takes an issuer with a slash
+  at its end or without; memory is kept under the `iss` as the token has it, so a host that names users in process gives
+  the same. In-process callers (`create()`, `connect()`) have the issuer `direct`. Inside a
   request, `eraseOwner({ authInfo: this.getAuthInfo() })` keys the caller exactly as the accessor does.
   `{ sessionId }` erases one session. `this.remember.forgetAll()` does the same for the caller. `global` values belong
   to no one and stay.

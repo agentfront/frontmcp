@@ -134,8 +134,8 @@ export function ownerRequestOf(scope: ScopeEntry, record: OwnedSubscription): Ev
   return authInfo && { authInfo, request: ownRequest(scope, { authInfo }) };
 }
 
-/** An owner key: the encoded tenant it is behind, if any, then `<issuer>#<sub>` or `<sub>`. */
-const OWNER_KEY = /^(?:tenant-principal:([^:]+):)?principal:(.+)$/s;
+/** An owner key ({@link principalKeyOf}): the encoded tenant it is behind, if any, then `<issuer>#<sub>` or `<sub>`. */
+const OWNER_KEY = /^(?:issuerless-)?(?:tenant-principal:([^:]+):)?principal:(.+)$/s;
 
 /** The parts of a server's auth that say who named the owner of a subscription. */
 type OwnerAuth = IssuerSource &

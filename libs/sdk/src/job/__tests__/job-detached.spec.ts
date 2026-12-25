@@ -560,6 +560,22 @@ describe('detached run limits', () => {
     expect(started).toHaveLength(2);
   });
 
+  it('counts the runs of one caller together, whether their issuer ends with a slash or not', async () => {
+    const server = await open();
+    const starter = starterWith(server, { maxRuns: 10, maxRunsPerCaller: 1 }, []);
+    const job = jobOf(server, 'count_job');
+    const signedInAt = (iss: string) => ({ ...authOf('alice'), authInfo: { user: { sub: 'alice', iss } } });
+
+    await starter.executeJob(job, { to: 1 }, signedInAt('https://127.0.0.1:9443/'));
+
+    await expect(starter.executeJob(job, { to: 1 }, signedInAt('https://127.0.0.1:9443'))).rejects.toMatchObject({
+      code: 'JOB_RUNNER_BUSY',
+    });
+    await expect(starter.executeJob(job, { to: 1 }, signedInAt('https://127.0.0.1:9444'))).resolves.toMatchObject({
+      state: 'pending',
+    });
+  });
+
   it('gives a run its place back once it ended', async () => {
     const server = await open();
     const started: string[] = [];

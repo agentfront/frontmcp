@@ -18,6 +18,7 @@ const config = (overrides: Partial<RememberPluginOptions> = {}): RememberPluginO
 interface Caller {
   sub?: string;
   session?: string;
+  /** The issuer of the token: '' for a token without an `iss`, undefined for a user a host names without one. */
   iss?: string;
   tenant?: string;
 }
@@ -28,7 +29,7 @@ function authInfoOf({ sub, session, iss, tenant }: Caller) {
     sessionId: session,
     clientId: sub ?? 'anon:x',
     ...(user && { user }),
-    extra: { ...(sub && { sub, user }), ...(tenant && { tenant }) },
+    extra: { ...(sub && { sub, user }), ...(tenant && { tenant }), ...(iss === '' && { principalIssuer: '' }) },
   };
 }
 
@@ -71,6 +72,42 @@ describe('Remember eraseOwner() with issuer and tenant identities', () => {
     await expect(otherAlice.get('theme', { scope: 'user' })).resolves.toBe('dark');
     await expect(otherAlice.get('draft')).resolves.toBe('a');
   });
+
+  it('erases a user by the issuer with a slash at its end or without, however the tokens write it', async () => {
+    const [slash, bare] = ['https://idp.example.com/', 'https://idp.example.com'];
+    for (const [iss, issuer] of [
+      [slash, bare],
+      [bare, slash],
+      [slash, slash],
+    ]) {
+      const alice = await storeAll({ sub: 'alice', session: 's-a', iss });
+      const other = await storeAll({ sub: 'alice', session: 's-b', iss: 'https://other.example.com' });
+
+      await expect(eraser.eraseOwner({ userId: 'alice', issuer })).resolves.toBe(3);
+
+      expect([await alice.get('theme', { scope: 'user' }), await other.get('theme', { scope: 'user' })]).toEqual([
+        undefined,
+        'dark',
+      ]);
+    }
+  });
+
+  it.each([undefined, 'acme'])(
+    "erases a user whose tokens have no issuer by the issuer '' (tenant: %s)",
+    async (tenant) => {
+      const nameless = await storeAll({ sub: 'alice', session: 's-a', iss: '', tenant });
+      const named = await storeAll({ sub: 'alice', session: 's-b', tenant });
+      const themes = async () => [
+        await nameless.get('theme', { scope: 'user' }),
+        await named.get('theme', { scope: 'user' }),
+      ];
+
+      await expect(eraser.eraseOwner({ userId: 'alice', issuer: '', tenant })).resolves.toBe(3);
+      expect(await themes()).toEqual([undefined, 'dark']);
+      await expect(eraser.eraseOwner({ userId: 'alice', tenant })).resolves.toBe(3);
+      expect(await themes()).toEqual([undefined, undefined]);
+    },
+  );
 
   it('erases a user of a tenant by userId, issuer and tenant', async () => {
     const alice = await storeAll({ sub: 'alice', session: 's-a', iss: 'https://idp.example.com', tenant: 'acme' });

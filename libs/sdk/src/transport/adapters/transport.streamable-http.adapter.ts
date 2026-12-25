@@ -5,6 +5,7 @@ import { type ServerResponse } from '../../common';
 import { type ElicitOptions, type ElicitResult } from '../../elicitation';
 import { ElicitationTimeoutError, InternalMcpError } from '../../errors';
 import { sessionIdHash } from '../../logger/session-id-hash';
+import { onConnection, requestConnectionOf } from '../../notification/request-connection';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
 import { createSessionScopedEventStore } from '../event-stores/session-scoped.event-store';
 import { streamHeartbeatMs } from '../stream-keep-alive';
@@ -157,12 +158,19 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     }
   }
 
-  /** Run a widget's `ui/callServerTool` call: its signal aborts as the one of a `tools/call` with this request id does. */
-  async runWidgetCall<T>(requestId: RequestId, call: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  /**
+   * Run a widget's `ui/callServerTool` call: its signal aborts as the one of a `tools/call` with this request id does.
+   * The `transport` for its auth info only says which connection it came on, as a widget's call asks no question.
+   */
+  async runWidgetCall<T>(
+    requestId: RequestId,
+    call: (signal: AbortSignal, transport?: object) => Promise<T>,
+  ): Promise<T> {
     const controller = new AbortController();
+    const connection = requestConnectionOf({ transport: this });
     this.widgetCalls.set(controller, requestId);
     try {
-      return await call(controller.signal);
+      return await call(controller.signal, connection && onConnection({}, connection));
     } finally {
       this.widgetCalls.delete(controller);
     }
