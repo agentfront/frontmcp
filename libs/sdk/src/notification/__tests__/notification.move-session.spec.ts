@@ -212,6 +212,31 @@ describe('NotificationService.moveSession', () => {
     expect(service.getChannelSubscriptions('second')).toEqual(chosen);
   });
 
+  it('leaves what the client before it declared with the session, and what it declares itself is all it has', () => {
+    const [desk, tray] = [1, 2].map(() => ({ notification: jest.fn(), request: jest.fn() }) as never);
+    const declared = (sessionId: string) => [
+      service.getClientCapabilities(sessionId),
+      service.getClientInfo(sessionId)?.name,
+      service.getPlatformType(sessionId),
+    ];
+    service.setClientCapabilities('first', { sampling: {} });
+    service.setClientInfo('first', { name: 'claude-desktop', version: '1.0.0' });
+    const found = declared('first');
+    service.enterSession('first', desk, { scopes: [] });
+    service.enterSession('first', tray, { scopes: [] });
+    service.unregisterServer('first', server);
+    expect(declared('first')).toEqual(found);
+
+    service.moveSession('first', 'second', desk);
+    expect(declared('second')).toEqual([undefined, undefined, 'unknown']);
+    expect(declared('first')).toEqual(found);
+
+    service.setClientCapabilities('first', { elicitation: {} }, tray);
+    expect(declared('first')).toEqual([{ elicitation: {} }, undefined, 'unknown']);
+    service.moveSession('first', 'third', tray);
+    expect(declared('third')).toEqual([{ elicitation: {} }, undefined, 'unknown']);
+  });
+
   it('keeps the choice of no channel once a session follows none any more', () => {
     const desk = { notification: jest.fn(), request: jest.fn() } as never;
     service.enterSession('second', desk, { scopes: [] });
@@ -334,9 +359,9 @@ describe('NotificationService.moveSession', () => {
     expect(settings('first')).toEqual(['debug', ['orders']]);
     service.subscribeChannel('first', 'refunds');
 
-    // A client over a network takes the session back, and leaves it again
+    // A client over a network takes the session back, with what it chose itself, and leaves it again
     service.registerServer('first', server);
-    expect(settings('first')).toEqual(['debug', ['orders', 'refunds']]);
+    expect(settings('first')).toEqual(['debug', ['orders']]);
     service.unregisterServer('first', server);
     service.moveSession('first', 'second', other);
     expect(settings('second')).toEqual([undefined, ['refunds']]);
@@ -344,6 +369,19 @@ describe('NotificationService.moveSession', () => {
     service.setLogLevel('second', 'error');
     service.moveSession('second', 'third', other);
     expect(settings('third')).toEqual(['error', ['refunds']]);
+  });
+
+  it('gives a client over a network neither the channels nor the log level a connection in process chose', () => {
+    const desk = { notification: jest.fn(), request: jest.fn() } as never;
+    service.enterSession('desk', desk, { scopes: [] });
+    service.setLogLevel('desk', 'debug', desk);
+    service.subscribeAllChannels('desk', ['refunds'], desk);
+
+    service.registerServer('desk', server);
+    expect([service.getLogLevel('desk'), service.getChannelSubscriptions('desk')]).toEqual([undefined, []]);
+
+    service.unregisterServer('desk', server);
+    expect([service.getLogLevel('desk'), service.getChannelSubscriptions('desk')]).toEqual(['debug', ['refunds']]);
   });
 
   it('sends what a request sends to the connection it came on, by the log level of its client', () => {

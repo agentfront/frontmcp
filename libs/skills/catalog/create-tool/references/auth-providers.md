@@ -341,7 +341,8 @@ const nangoSource: CredentialSource = {
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does, once for each way to write a
   `principalIssuer`, without and with a slash at its end, so it resolves for a user the source keeps nothing for. When
   it fails for the way the call did not name, that is logged, and thrown only when a credential is known to be kept under
-  it. Without `deleteUser()` only the vault changes.
+  it. A call that threw can be made again: the source is then asked for both once more. Without `deleteUser()` only the
+  vault changes.
 - One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Rotating the vault secret

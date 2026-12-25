@@ -340,13 +340,14 @@ interface SessionConnection {
  */
 function inheritedFrom(session: SessionConnection | undefined, own: SessionConnection): SessionConnection {
   const { registered } = own;
+  const { clientCapabilities, clientInfo, platformType } = session?.registered ?? {};
+  const isDeclared = registered.clientCapabilities !== undefined || registered.clientInfo !== undefined;
   return {
     registered: {
       ...registered,
-      clientCapabilities: registered.clientCapabilities ?? session?.registered.clientCapabilities,
-      clientInfo: registered.clientInfo ?? session?.registered.clientInfo,
-      platformType: registered.platformType ?? session?.registered.platformType,
+      ...(!isDeclared && { clientCapabilities, clientInfo, platformType }),
       inherited: {
+        client: !isDeclared,
         logLevel: own.logLevel ? undefined : session?.logLevel,
         channelNames: own.channelNames ? undefined : session?.channelNames,
       },
@@ -356,9 +357,17 @@ function inheritedFrom(session: SessionConnection | undefined, own: SessionConne
   };
 }
 
+/** Drop what a client declared of itself. */
+function forgetClient(registered: RegisteredServer): void {
+  delete registered.clientCapabilities;
+  delete registered.clientInfo;
+  delete registered.platformType;
+}
+
 /** A connection that leaves its session for another one, or to wait for it, with what its own client declared. */
 function withoutInherited({ registered, logLevel, channelNames }: SessionConnection): SessionConnection {
   const { inherited, ...own } = registered;
+  if (inherited?.client) forgetClient(own);
   const found = inherited?.channelNames;
   const ownNames = found && [...(channelNames ?? [])].filter((name) => !found.has(name));
   return {
@@ -501,8 +510,8 @@ export interface RegisteredServer {
   cachedRoots?: Root[];
   /** Timestamp when roots were last fetched */
   rootsFetchedAt?: number;
-  /** What the connection before it declared, which stays with the session when this one leaves it */
-  inherited?: Omit<SessionConnection, 'registered'>;
+  /** What the connection before it declared (`client`: of itself), which stays with the session when this one leaves it */
+  inherited?: Omit<SessionConnection, 'registered'> & { client?: boolean };
 }
 
 /**
@@ -639,11 +648,16 @@ export class NotificationService {
       this.logger.warn(`Server already registered for session: ${sessionId.slice(0, 20)}...`);
       return;
     }
-    if (holder) this.waitingConnections.unshift(withoutInherited(holder));
-
     const registered: RegisteredServer = { sessionId, server, registeredAt: Date.now() };
     if (connection.stdio) registered.stdio = true;
-    this.servers.set(sessionId, registered);
+    if (holder) {
+      this.waitingConnections.unshift(withoutInherited(holder));
+      this.logLevels.delete(sessionId);
+      this.channelSubscriptions.delete(sessionId);
+    }
+    // The client goes on with what the connection in process found in the session, not with what that one chose
+    const { logLevel, channelNames } = holder?.registered.inherited ?? {};
+    this.registerConnection({ registered, logLevel, channelNames });
 
     this.logger.verbose(`Registered server for session: ${sessionId.slice(0, 20)}... (total: ${this.servers.size})`);
   }
@@ -771,6 +785,21 @@ export class NotificationService {
     const registered = this.servers.get(sessionId);
     if (server === undefined || registered?.server === server) return registered;
     return this.waitingConnectionOf(sessionId, server)?.registered;
+  }
+
+  /** The connection whose client declares itself: that takes the place of all it found from the one before it. */
+  private declaringFor(sessionId: string, server: McpServer | undefined): RegisteredServer | undefined {
+    const registered = this.registeredFor(sessionId, server);
+    if (registered?.inherited?.client) {
+      forgetClient(registered);
+      delete registered.inherited.client;
+    }
+    return registered;
+  }
+
+  /** Every connection, also one that waits for a session another one has. */
+  private connections(): RegisteredServer[] {
+    return [...this.servers.values(), ...this.waitingConnections.map(({ registered }) => registered)];
   }
 
   /** The connection of `server` while it waits for a session that another one has; undefined when it does not wait. */
@@ -947,8 +976,9 @@ export class NotificationService {
 
     this.logger.verbose(`Broadcasting ${method} to ${this.servers.size} server(s)`);
 
-    for (const [sessionId, registered] of this.servers) {
-      if (!hasExpiredCaller(registered)) this.sendNotificationToServer(registered.server, sessionId, method, params);
+    for (const registered of this.connections()) {
+      if (hasExpiredCaller(registered)) continue;
+      this.sendNotificationToServer(registered.server, registered.sessionId, method, params);
     }
   }
 
@@ -1099,11 +1129,12 @@ export class NotificationService {
    * Send a resource update notification to subscribed sessions only.
    * Per MCP 2025-11-25 spec, only sessions that have subscribed to this
    * resource via `resources/subscribe` will receive the notification, and only while their caller may still read it.
+   * A connection in process gets it also while another one has its session.
    *
    * @param uri - The resource URI that was updated
    */
   notifyResourceUpdated(uri: string): void {
-    const subscribers = this.getSubscribersForResource(uri);
+    const subscribers = this.connections().filter(({ resourceUris }) => resourceUris?.has(uri));
 
     if (subscribers.length === 0) {
       this.logger.verbose(`No subscribers for resource ${uri}, skipping notification`);
@@ -1112,24 +1143,24 @@ export class NotificationService {
 
     this.logger.verbose(`Notifying ${subscribers.length} subscriber(s) of resource update: ${uri}`);
 
-    for (const sessionId of subscribers) {
-      void this.notifyIfStillReadable(sessionId, uri);
+    for (const registered of subscribers) {
+      void this.notifyIfStillReadable(registered, uri);
     }
   }
 
-  /** Tell a subscribed session of an update when `resources:subscribe` still admits its latest, unexpired caller. */
-  private async notifyIfStillReadable(sessionId: string, uri: string): Promise<void> {
-    const registered = this.servers.get(sessionId);
-    if (!registered || hasExpiredCaller(registered)) return;
+  /** Tell a subscribed connection of an update when `resources:subscribe` still admits its latest, unexpired caller. */
+  private async notifyIfStillReadable(registered: RegisteredServer, uri: string): Promise<void> {
+    if (hasExpiredCaller(registered)) return;
+    const { sessionId, server } = registered;
     const { callerMayStillRead } = await import('./resource-update-access.js');
     let checkedCaller = registered.caller;
     // The check is async: a request meanwhile may replace the caller, which is then checked in its turn
     for (let attempt = 0; attempt < MAX_CALLER_RECHECKS; attempt++) {
       const mayRead = await callerMayStillRead(this.scope, registered, checkedCaller, uri);
-      const current = this.servers.get(sessionId);
-      if (current !== registered || !this.isSubscribed(sessionId, uri) || hasExpiredCaller(current)) return;
+      const current = this.registeredFor(sessionId, server);
+      if (!current?.resourceUris?.has(uri) || hasExpiredCaller(current)) return;
       if (isSameCaller(current.caller, checkedCaller)) {
-        if (mayRead) this.sendNotificationToSession(sessionId, 'notifications/resources/updated', { uri });
+        if (mayRead) this.sendNotificationToServer(server, sessionId, 'notifications/resources/updated', { uri });
         return;
       }
       checkedCaller = current.caller;
@@ -1453,7 +1484,7 @@ export class NotificationService {
    * @returns true if the session was found and capabilities were set
    */
   setClientCapabilities(sessionId: string, capabilities: ClientCapabilities, server?: McpServer): boolean {
-    const registered = this.registeredFor(sessionId, server);
+    const registered = this.declaringFor(sessionId, server);
     if (!registered) {
       this.logger.warn(`Cannot set client capabilities for unregistered session: ${sessionId.slice(0, 20)}...`);
       return false;
@@ -1508,7 +1539,7 @@ export class NotificationService {
    * @returns The detected platform type, or undefined if the session was not found
    */
   setClientInfo(sessionId: string, clientInfo: ClientInfo, server?: McpServer): AIPlatformType | undefined {
-    const registered = this.registeredFor(sessionId, server);
+    const registered = this.declaringFor(sessionId, server);
     if (!registered) {
       this.logger.warn(`Cannot set client info for unregistered session: ${sessionId.slice(0, 20)}...`);
       return undefined;

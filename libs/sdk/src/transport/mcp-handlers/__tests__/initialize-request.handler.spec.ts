@@ -438,6 +438,7 @@ describe('initializeRequestHandler', () => {
 
   describe('channel subscription', () => {
     const subscribeAllChannels = jest.fn();
+    beforeEach(() => subscribeAllChannels.mockClear());
     const runFlowForOutput = jest.fn().mockResolvedValue({ channels: [{ name: 'alerts' }, { name: 'chat' }] });
     const channelOptions: McpHandlerOptions = {
       ...handlerOptions,
@@ -466,6 +467,22 @@ describe('initializeRequestHandler', () => {
       await handler.handler(createRequest({ capabilities }), createContext() as any);
 
       expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat'], undefined);
+    });
+
+    it('keeps what a client declares from the connection that has its session once the client is gone', async () => {
+      const [gone, next] = [{ id: 'gone' }, { id: 'next' }];
+      mockNotifications.getRegisteredServer.mockReturnValue({ server: gone });
+      mockTransportService.updateStoredSessionCapabilities.mockImplementationOnce(async () => {
+        mockNotifications.getRegisteredServer.mockReturnValue({ server: next, stdio: true });
+      });
+      const handler = initializeRequestHandler(channelOptions);
+      const capabilities = { experimental: { 'claude/channel': {} } };
+
+      await handler.handler(createRequest({ capabilities }), createContext() as any);
+
+      const clientInfo = { name: 'TestClient', version: '1.0.0' };
+      expect(mockNotifications.setClientInfo.mock.calls).toEqual([['test-session-id-123', clientInfo, gone]]);
+      expect(subscribeAllChannels.mock.calls).toEqual([['test-session-id-123', ['alerts', 'chat'], gone]]);
     });
 
     it('subscribes an HTTP session that declares no capability to nothing', async () => {

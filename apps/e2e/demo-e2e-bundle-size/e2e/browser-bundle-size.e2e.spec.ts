@@ -127,10 +127,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // nested requests, a late callTool()), and shared work outside every request, plus 1,024 bytes of room
   // Then +5,418 and +5,410: one list of a class's hooks for legacy and standard decorators, and before/after options that
   // form a cycle relaxed step by step, with a warning
-  // Then +4,372 and +4,732: one rule for who a caller named in process is, a session for each of them, and the
+  // Then +4,897 and +5,257: one rule for who a caller named in process is, a session for each of them, and the
   // registrations of connections with one session id, plus 1,024 bytes of room
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_422_383 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_429_945 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_422_908 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_430_470 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -170,8 +170,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +37: the incrementalAuth.requireSignIn option key
 // Then +9,127: the work of a caller in a request that names them, shared work outside every request, and the module
 // that names a session's caller, which the chunk shares with the sign-in code, plus 1,024 bytes of room
-// Then +4,072: one rule for who a caller named in process is, and a session for each of them, plus 1,024 bytes of room
-const VITE_INITIAL_CHUNK_MAX_BYTES = 827_899;
+// Then +4,594: one rule for who a caller named in process is, and a session for each of them, plus 1,024 bytes of room
+const VITE_INITIAL_CHUNK_MAX_BYTES = 828_421;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
