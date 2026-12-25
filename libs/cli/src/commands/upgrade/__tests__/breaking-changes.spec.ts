@@ -171,7 +171,7 @@ describe('breaking-changes catalog', () => {
       'BC-091',
     ]);
     expect(entriesBetween(entries, '1.15.0', '1.15.9')).toEqual([]);
-    expect(entriesBetween(entries, '1.15.9', '1.15.10').map((entry) => entry.id)).toEqual(['BC-092']);
+    expect(entriesBetween(entries, '1.15.9', '1.15.10').map((entry) => entry.id)).toEqual(['BC-092', 'BC-094']);
   });
 
   it('links each entry to the anchor GitHub gives its heading', () => {
@@ -215,7 +215,11 @@ describe('breaking-changes catalog', () => {
 
       expect(oneIds.length).toBeGreaterThan(0);
       expect(ids).toEqual([...oneIds, ...twoIds]);
-      expect(entriesBetween(catalog, '1.15.2', '2.0.0').map((entry) => entry.id)).toEqual(['BC-092', ...twoIds]);
+      expect(entriesBetween(catalog, '1.15.2', '2.0.0').map((entry) => entry.id)).toEqual([
+        'BC-092',
+        'BC-094',
+        ...twoIds,
+      ]);
       expect(entriesBetween(catalog, '1.15.10', '2.0.0').map((entry) => entry.id)).toEqual(twoIds);
       expect(entriesBetween(catalog, '1.15.10', '2.0.0-rc.1').map((entry) => entry.id)).toEqual(twoIds);
     });

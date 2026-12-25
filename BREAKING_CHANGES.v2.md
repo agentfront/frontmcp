@@ -13,7 +13,7 @@ option is changed in 2.0 alone. The 1.15 `future` flags `builtInHost`, `reserved
 the 1.15.9 flag `strictRequestHost`, become the 2.0 behaviour, and the 2.0 config no longer accepts them: a key under `future` logs one warning naming its
 entry.
 
-Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-092` in
+Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-094` in
 `BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
 link to their entry's anchor. An entry with **Status: planned** (`"status": "planned"` in the JSON) is a stub: it names
 the change, its issue, and the 1.x notice or opt-in where there is one; the change's own pull request writes the full
@@ -5764,6 +5764,32 @@ CodeCallPlugin.init({
     storage: { type: 'cloudflare-d1' },
   },
 });
+```
+
+**Automatic fix:** no
+
+## BC2-335: A hook runs once per call in each app and server its class is installed in
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+The hooks that a plugin, a provider or an entry class declares or inherits run once for a call, in each app and each server the class is installed in. The hooks of a base class run first, at equal `priority`: a check that has to run before one of them needs a lower `priority`. A subclass that declares an inherited hook again has one hook, in the base class's place among the hooks of its `priority`. It has both hooks where it gives the hook another `filter` or `appliesTo`, or leaves out a `priority`, `before` or `after` of the base class: it cannot narrow a check of its base class. A hook of an entry class that can never run, inherited or not, stops the server at startup (`InvalidHookFlowError`), one on a prompt class for a flow of another entry type included. So does a hook on a setter, or on a method that a plain value overrides; where only a call shows it, the call fails with the same error. So do `before` and `after` options that form a cycle (`HookOrderCycleError`). The build refuses a lazy app whose plugin declares or inherits a hook that runs for every app, such as one on `http:request` (`LazyAppConfigurationError`). Each message names the hook. A hook decorator on a `#private` method logs a warning, as a flow cannot call that method. To change: where a hook counts, records or bills, check how often such a hook runs; fix or move the hook a message names, or make the lazy app eager; and declare a hook on a method without `#`.
+
+**Before:**
+
+```typescript
+@Plugin({ name: 'usage' })
+class UsagePlugin {
+  @ToolHook.Did('execute') #count() {} // 2.0 logs a warning: a flow cannot call it
+}
+```
+
+**After:**
+
+```typescript
+@Plugin({ name: 'usage' })
+class UsagePlugin {
+  @ToolHook.Did('execute') count() {} // once for each call
+}
 ```
 
 **Automatic fix:** no
