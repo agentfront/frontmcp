@@ -167,13 +167,14 @@ export class CliTaskRunner implements TaskRunner {
 
   /**
    * Fails the run of `record` once its worker ended, unless the worker wrote an outcome or paused the task: one that
-   * waits for the client's input needs no worker, and once it got the input, another worker runs it. The write itself
-   * checks that the task runs, so it holds also when the store cannot be read now.
+   * waits for the client's input needs no worker, and once it got the input, another worker runs it. The write
+   * checks that the task runs too, so it holds also when the store cannot be read now.
    */
   private async failUnended(record: TaskRecord): Promise<void> {
     const pausesOf = ({ askedInputs = [] }: TaskRecord) => askedInputs.length;
     const current = await this.deps.store.get(record.taskId, record.sessionId).catch(() => undefined);
-    if (current && pausesOf(current) !== pausesOf(record)) return;
+    // One that waits may get its input, and another worker, before the write
+    if (current && (current.status !== 'working' || pausesOf(current) !== pausesOf(record))) return;
     await this.markFailed(record, new Error('the worker ended without an outcome'), { ifStatus: ['working'] });
   }
 
