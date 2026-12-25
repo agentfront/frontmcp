@@ -55,8 +55,14 @@ export function runOwnerOf(
 ): Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'> {
   const sub = hostSubjectOf(authInfo) ?? resolvePrincipal(authInfo, builder).sub;
   if (!sub) return {};
-  const { issuer: iss, tenant } = namingOf(authInfo);
-  return { ownerSub: sub, ...(iss && { ownerIss: iss }), ...(tenant !== undefined && { ownerTenant: tenant }) };
+  const { issuer, keptIssuer, tenant } = namingOf(authInfo);
+  // '' for a token without an `iss`, whose issuer has no name; none for a user no issuer names
+  const ownerIss = issuer || keptIssuer;
+  return {
+    ownerSub: sub,
+    ...(ownerIss !== undefined && { ownerIss }),
+    ...(tenant !== undefined && { ownerTenant: tenant }),
+  };
 }
 
 /** Whether a stored owner is this caller: the same subject, issuer and tenant (none matches only none). */

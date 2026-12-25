@@ -279,6 +279,7 @@ export {
   deriveTypedUser,
   anonymousCallerClaims,
   anonymousScopesOf,
+  FILLED_IN_ISSUERS,
   IN_PROCESS_ISSUER,
   inProcessAuthInfo,
   extractBearerToken,

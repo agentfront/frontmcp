@@ -209,7 +209,11 @@ describe('breaking-changes catalog', () => {
       'BC-091',
     ]);
     expect(entriesBetween(entries, '1.15.0', '1.15.9')).toEqual([]);
-    expect(entriesBetween(entries, '1.15.9', '1.15.10').map((entry) => entry.id)).toEqual(['BC-092', 'BC-093', 'BC-094']);
+    expect(entriesBetween(entries, '1.15.9', '1.15.10').map((entry) => entry.id)).toEqual([
+      'BC-092',
+      'BC-093',
+      'BC-094',
+    ]);
   });
 
   it('links each entry to the anchor GitHub gives its heading', () => {

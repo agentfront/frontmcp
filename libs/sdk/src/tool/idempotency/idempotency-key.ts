@@ -65,19 +65,21 @@ export function idempotencyOwner(
   const token = nonEmptyString(authInfo?.token);
   const isFilledIn = isFilledInCaller(authInfo);
   if (caller && !isAnonymousSubject(caller.sub) && !isFilledIn) {
-    const owner = `user:${issuerTenantSubjectKey(caller.issuer, caller.tenant, caller.sub)}`;
-    return token && caller.isClientId ? withToken(owner, token) : owner;
+    const tokenHash = token && caller.isClientId ? sha256Hex(token) : undefined;
+    // A token without an `iss` has an issuer without a name, which a user no issuer names has not
+    if (caller.keptIssuer === '') return ownerOf('user', '', caller.tenant, caller.sub, tokenHash);
+    const user = issuerTenantSubjectKey(caller.issuer, caller.tenant, caller.sub);
+    return tokenHash ? ownerOf('user', user, tokenHash) : `user:${user}`;
   }
   if (!nonEmptyString(verifiedSessionId)) return undefined;
-  const session = `session:${verifiedSessionId}`;
   // An anonymous caller of a verified request has its session alone: its token may be another on each request
   const isVerified = caller?.issuer && !FILLED_IN_ISSUERS.includes(caller.issuer) && !isFilledIn;
-  if (isVerified) return session;
   const tenant = tenantOf(authInfo);
-  const owner = tenant === undefined ? session : `${session}:tenant:${encodeURIComponent(tenant)}`;
-  return token ? withToken(owner, token) : owner;
+  if (isVerified || (tenant === undefined && !token)) return `session:${verifiedSessionId}`;
+  return ownerOf('session', verifiedSessionId, token && sha256Hex(token), tenant);
 }
 
-function withToken(owner: string, token: string): string {
-  return `${owner}:token:${sha256Hex(token)}`;
+/** An owner of several parts, in a form that tells each of them apart, also from an owner of one. */
+function ownerOf(...parts: Array<string | undefined>): string {
+  return JSON.stringify(parts.map((part) => part ?? null));
 }

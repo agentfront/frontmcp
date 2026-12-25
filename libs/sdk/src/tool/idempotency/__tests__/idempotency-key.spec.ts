@@ -1,3 +1,5 @@
+import { sha256Hex } from '@frontmcp/utils';
+
 import { InvalidRequestParamsError } from '../../../errors';
 import { idempotencyOwner, requestIdempotencyKey, resolveIdempotencyKey, taskIdempotencyKey } from '../idempotency-key';
 import { idempotencyStorageConfig } from '../idempotency-store';
@@ -67,6 +69,22 @@ describe('idempotency keys', () => {
     // A subject an entry point fills in names no one
     const filledIn = { user: { sub: 'direct', iss: 'direct' }, clientId: 'direct' };
     expect(idempotencyOwner({ authInfo: { ...filledIn, token: 'token-1' }, verifiedSessionId })).toBe(owners[3]);
+  });
+
+  it('tells an owner of several parts from one whose session or client id is spelled like them', () => {
+    const token = 'token-1';
+    const ownersOf = (...callers: Array<[string, object]>) =>
+      callers.map(([verifiedSessionId, authInfo]) => idempotencyOwner({ authInfo, verifiedSessionId }));
+    const owners = ownersOf(
+      ['s-1', { extra: { tenant: 'acme' } }],
+      ['s-1:tenant:acme', {}],
+      ['s-1', { token }],
+      [`s-1:token:${sha256Hex(token)}`, {}],
+      ['s-1', { clientId: 'desk', token }],
+      ['s-1', { clientId: `desk:token:${sha256Hex(token)}` }],
+    );
+
+    expect(new Set(owners).size).toBe(owners.length);
   });
 
   it('knows a user a host names `direct` in `extra` as that user', () => {

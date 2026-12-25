@@ -12,6 +12,9 @@ import { detectPrincipal, type AuthPrincipal } from './principal';
 /** The `iss` of a caller an in-process client names without one. */
 export const IN_PROCESS_ISSUER = 'direct';
 
+/** The issuers in-process entry points name for a user whose own they are not told, the WebMCP plugin's last. */
+export const FILLED_IN_ISSUERS: readonly string[] = [IN_PROCESS_ISSUER, 'webmcp'];
+
 /** The caller an in-process client names: a token, user claims, scopes and extra auth fields, each optional. */
 export interface InProcessCaller {
   token?: string;

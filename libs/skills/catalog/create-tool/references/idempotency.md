@@ -104,8 +104,9 @@ For a call with a key, the first call claims it and runs. Then:
   another way does not find it, and a call that is sent again then runs again. In a release candidate of 2.0 a stored
   answer was kept by the `extra.userId`, else the `extra.sub`, else the `clientId`, else the session. A caller named by
   one of the first two finds it again. It is not found for another caller of an in-memory server whose `clientId` is
-  missing or is not the `user.sub`, nor for a caller a host names in process only by a `token`, a tenant, `extra.user`
-  or a number. Let stored answers expire (their `ttl`) before such an update, and never run two versions on one store.
+  missing or is not the `user.sub`, nor for a user whose token has no `iss`, nor for a caller a host names in process
+  only by a `token`, a tenant, `extra.user` or a number. Let stored answers expire (their `ttl`) before such an update,
+  and never run two versions on one store.
 - Arguments are compared by their canonical JSON (key order does not matter).
 - The stored result is the answer the first call got, checked by the `outputSchema` once: the first caller and every
   repeat get the same value, also from a schema whose transform gives a new value on each check. A tool with a `ui`

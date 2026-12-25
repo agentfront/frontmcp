@@ -58,8 +58,9 @@ export interface InMemoryServerResult {
    * Set the auth info of the calls that start after it: await the calls of the caller before, since one that was sent
    * and has not started yet runs as the new caller. A caller of another issuer, tenant or subject (without a subject, of
    * another token) goes on in a session of its own: the tasks, subscriptions and session state of the caller before stay
-   * with that caller, who finds the tasks and the state again when set again. A new token of the same subject keeps the
-   * session. Name the `user`: a caller known by the token alone is another one with each new token.
+   * with that caller, who finds the tasks and the state again when set again, while the client subscribes to resources
+   * again. A new token of the same subject keeps the session. Name the `user`: a caller known by the token alone
+   * is another one with each new token.
    * After `terminateSession()`, open a new connection.
    */
   setAuthInfo: (authInfo: Partial<AuthInfo>) => void;

@@ -27,6 +27,26 @@ describe('withHostIssuer', () => {
     }
   });
 
+  it.each([undefined, ''])('keeps that issuer when the host gives signInIssuer as %j', (signInIssuer) => {
+    expect(named(PARTNER, { signInIssuer }).extra).toEqual({ signInIssuer: PARTNER });
+  });
+
+  it('keeps a user a host names beside a service with the signInIssuer it gives', () => {
+    const service = { user: { sub: 'service', iss: OWN }, extra: { userId: 'ada', signInIssuer: `${PARTNER}/` } };
+
+    expect(withHostIssuer(scope, service).extra).toEqual({ userId: 'ada', signInIssuer: PARTNER });
+    expect(named(PARTNER, { signInIssuer: PROVIDER }).extra).toEqual({ signInIssuer: PARTNER });
+  });
+
+  it('leaves out a signInIssuer beside claims that name a user of the server itself', () => {
+    for (const signInIssuer of [PARTNER, OWN]) {
+      const { extra } = named(OWN, { signInIssuer, tenant: 'acme' });
+      expect(extra).toEqual({ tenant: 'acme' });
+    }
+    expect(named(undefined, { signInIssuer: PARTNER }).extra).toEqual({ signInIssuer: PARTNER });
+    expect(named('webmcp', { signInIssuer: `${PARTNER}/` }).extra).toEqual({ signInIssuer: PARTNER });
+  });
+
   it.each([undefined, OWN, `${OWN}/`, PROVIDER, 'direct', 'webmcp'])(
     "leaves the server's own user named by %s",
     (iss) => {
@@ -58,6 +78,11 @@ describe('credentialUserOf', () => {
   it('is the user of the token, with their claims, or the one a host names beside them, without', () => {
     expect(credentialUserOf({ user } as never)).toEqual(user);
     expect(credentialUserOf({ user, extra: { userId: 'ada' } } as never)).toEqual({ sub: 'ada' });
+  });
+
+  it('has the claims of a user whose subject is a number, with the subject as text', () => {
+    expect(credentialUserOf({ user: { ...user, sub: 7 } } as never)).toEqual({ ...user, sub: '7' });
+    expect(credentialUserOf({ user: { ...user, sub: 7 }, extra: { userId: '7' } } as never)?.email).toBe(user.email);
   });
 
   it('is nobody for an anonymous caller, and for a client id alone', () => {

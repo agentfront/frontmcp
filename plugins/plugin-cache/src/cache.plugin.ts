@@ -172,8 +172,8 @@ function hasCredentialVault(scope: ScopeEntry): boolean {
 }
 
 /**
- * The issuers a caller named by subject alone may have: the server's own, and for direct calls `direct`, or the scope's
- * sign-in on a server with several.
+ * The issuers a caller named by subject alone may have: the server's own, `webmcp` on a page, and for direct calls
+ * `direct`, or the scope's sign-in on a server with several.
  */
 function ownIssuersOf(scope: ScopeEntry): string[] {
   let issuer: unknown;
@@ -183,7 +183,7 @@ function ownIssuersOf(scope: ScopeEntry): string[] {
     issuer = undefined;
   }
   const named = [issuer, scope.signInIssuer].filter((name): name is string => typeof name === 'string' && name !== '');
-  return [...new Set([...named, 'direct'])];
+  return [...new Set([...named, 'direct', 'webmcp'])];
 }
 
 /**

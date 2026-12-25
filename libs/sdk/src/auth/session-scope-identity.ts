@@ -10,6 +10,7 @@ import {
   FILLED_IN_ISSUERS,
   hostSubjectOf,
   namingOf,
+  resolveIssuer,
   withPlainUser,
   type HostAuthInfo,
 } from '../common/utils/issuer-subject.utils';
@@ -68,7 +69,8 @@ interface HostedScope {
  * The auth info of a caller a host names in process, with its user in one place ({@link withPlainUser}). A user it names
  * with an `iss` that is not the scope's own is not the one the scope knows by the same subject, as a caller with
  * `extra.principalIssuer` is not: what is kept per user is kept with that issuer, as `extra.signInIssuer`. Authority
- * rules read `principalIssuer` alone, so they see the subject the host gave. Auth info made for a request (it has
+ * rules read `principalIssuer` alone, so they see the subject the host gave. An `extra.signInIssuer` the host gives
+ * counts where the claims do not name the subject (`issuerOfSubject()`). Auth info made for a request (it has
  * `principalIssuer`, if only as undefined) keeps the issuer it has.
  *
  * Exported for the official plugins that run flows for such a caller. It is no API to build on: it may change or go in
@@ -82,5 +84,9 @@ export function withHostIssuer<Info extends HostAuthInfo>(scope: HostedScope, gi
   if (isDecided || isAnonymousSubject(sub) || FILLED_IN_ISSUERS.includes(issuer)) return authInfo;
   const signInIssuer = normalizeIssuer(issuer);
   const own = [scope.auth?.issuer, scope.auth?.ownSubjectIssuer?.(), scope.signInIssuer].map(normalizeIssuer);
-  return ['', ...own].includes(signInIssuer) ? authInfo : { ...authInfo, extra: { signInIssuer, ...extra } };
+  if (!['', ...own].includes(signInIssuer)) return { ...authInfo, extra: { ...extra, signInIssuer } };
+  // An issuer the host gives beside claims that name the user, one of the scope's own, does not count
+  const isNamedByClaims = hostSubjectOf(authInfo) === undefined && resolveIssuer({ user: authInfo.user }) === issuer;
+  if (!extra?.['signInIssuer'] || !isNamedByClaims) return authInfo;
+  return { ...authInfo, extra: { ...extra, signInIssuer: scope.signInIssuer } };
 }

@@ -1,6 +1,6 @@
-import { idTextOf, IN_PROCESS_ISSUER, principalIssuerOf, subjectIssuerOf, tenantOf } from '@frontmcp/auth';
+import { idTextOf, principalIssuerOf, subjectIssuerOf, tenantOf } from '@frontmcp/auth';
 
-export { issuerSubjectKey, issuerTenantSubjectKey, subjectIssuerOf } from '@frontmcp/auth';
+export { FILLED_IN_ISSUERS, issuerSubjectKey, issuerTenantSubjectKey, subjectIssuerOf } from '@frontmcp/auth';
 
 /**
  * Whether the subject of an auth info is the one an in-process entry point fills in for a caller a host names without
@@ -11,14 +11,19 @@ export function isFilledInCaller(authInfo: object | undefined): boolean {
   return /^(direct|anon:webmcp)(:[0-9a-f]{32})?$/.test(callerOf(authInfo)?.sub ?? '');
 }
 
-/** The issuers in-process entry points name for a user whose own they are not told, the WebMCP plugin's last. */
-export const FILLED_IN_ISSUERS: readonly string[] = [IN_PROCESS_ISSUER, 'webmcp'];
-
 /** The issuer that named the caller's subject (see {@link subjectIssuerOf}), or '' when the token names none. */
 export function resolveIssuer(authInfo: Partial<Record<string, unknown>> | undefined): string {
-  const issuer = userOf(authInfo)?.['iss'];
-  const { principalIssuer, signInIssuer } = asRecord(authInfo?.['extra']) ?? {};
-  return subjectIssuerOf(typeof issuer === 'string' ? issuer : '', principalIssuer, signInIssuer);
+  return issuerOfSubject(authInfo, userOf(authInfo)?.['iss']);
+}
+
+/**
+ * The issuer that named the caller's subject, given the `iss` of the claims, or '' when none did. The claims beside a
+ * subject a host names are those of another, such as a service: `extra.signInIssuer`, if any, names that subject.
+ */
+export function issuerOfSubject(authInfo: object | undefined, claimsIssuer: unknown): string {
+  const { principalIssuer, signInIssuer } = asRecord(asRecord(authInfo)?.['extra']) ?? {};
+  const named = principalIssuer ?? (hostSubjectOf(authInfo) === undefined ? undefined : signInIssuer);
+  return subjectIssuerOf(typeof claimsIssuer === 'string' ? claimsIssuer : '', named, signInIssuer);
 }
 
 /**
@@ -101,16 +106,17 @@ export function hostSubjectOf(authInfo: object | undefined): string | undefined 
 
 /**
  * What tells the callers a host names in-process apart: who they are ({@link callerOf}), a user of the server's own
- * with its `iss` or without one, else their token, else their tenant; undefined for nobody. It takes the auth info
+ * with its `iss` or without one, else their token and their tenant; undefined for nobody. It takes the auth info
  * `withHostIssuer()` gives. A session id holds its hash, never the key.
  */
 export function inProcessCallerKey(authInfo: object | undefined): string | undefined {
   const caller = callerOf(authInfo);
   if (caller) return JSON.stringify([caller.keptIssuer ?? null, caller.tenant ?? null, caller.sub]);
-  const token = asRecord(authInfo)?.['token'];
-  if (isNonEmpty(token)) return JSON.stringify([token]);
+  const given = asRecord(authInfo)?.['token'];
+  const token = isNonEmpty(given) ? given : undefined;
   const tenant = tenantOf(authInfo);
-  return tenant === undefined ? undefined : JSON.stringify([null, tenant]);
+  if (tenant !== undefined) return JSON.stringify([token ?? null, tenant]);
+  return token && JSON.stringify([token]);
 }
 
 function isNonEmpty(value: unknown): value is string {

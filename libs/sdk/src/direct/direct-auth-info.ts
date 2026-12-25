@@ -19,13 +19,13 @@ export function directAuthInfo(scope: Scope, caller: DirectCaller | undefined, s
   const named = caller && withHostIssuer(scope, caller);
   const info = inProcessAuthInfo(scope.auth?.options, named, sessionId);
   const user = info.user as AuthorizationAuthInfo['user'];
-  const signInIssuer = isAnonymousSubject(user.sub) ? undefined : scope.signInIssuer;
+  const signInIssuer = (info.extra['signInIssuer'] as string | undefined) || scope.signInIssuer;
   return {
     ...info,
     user,
     extra: {
-      ...(signInIssuer !== undefined && { signInIssuer }),
       ...info.extra,
+      ...(signInIssuer !== undefined && !isAnonymousSubject(user.sub) && { signInIssuer }),
       user: (info.extra.user as AuthorizationAuthInfo['user']) ?? user,
     },
     sessionId,

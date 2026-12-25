@@ -6,7 +6,7 @@ import {
   tenantOf,
   type FrontMcpContext,
 } from '@frontmcp/sdk';
-import { NAMESPACED_NAME_SEPARATOR, namespacedName, sha256Hex } from '@frontmcp/utils';
+import { NAMESPACED_NAME_SEPARATOR, namespacedName, sha256Hex, trimTrailing } from '@frontmcp/utils';
 
 import { CachePluginConfigurationError } from './cache.errors';
 import type { CacheInvalidation } from './cache.types';
@@ -72,7 +72,7 @@ export interface CallerIdentity {
  * - a user beside the `clientId` of their application, or without one: the entry belongs to that user with that client
  *   and token, in the session, since a subject whose issuer the host need not name can't share entries between sessions
  * - a `clientId` without a user: it names the application, so the entry belongs to it with that token
- * - no id: the entry belongs to the token, else the tenant, in the session, which two connections may have in common
+ * - no id: the entry belongs to the token and the tenant, in the session, which two connections may have in common
  */
 export function identifyCaller({ authInfo, verifiedSessionId }: CallerSource): CallerIdentity | undefined {
   const issuer = verifiedIssuerOf(authInfo);
@@ -349,7 +349,7 @@ export function identitiesOfUser(user: {
   tenantId?: string;
   principalIssuer?: string;
 }): string[] {
-  const issuer = user.issuer ?? (user.principalIssuer || undefined);
+  const issuer = user.issuer || user.principalIssuer;
   return [
     subjectIdentity('user', user.sub, issuer, user.tenantId),
     subjectIdentity('client', user.sub, issuer, user.tenantId),
@@ -367,19 +367,23 @@ function tagGenerationKey(tag: string): string {
 /**
  * The issuer that named the caller's subject (see `subjectIssuerOf`), or undefined when the token names none. It is the
  * issuer `callerOf()` names, but kept entries are keyed by the `iss` of `authInfo.claims` too, which `callerOf()` leaves
- * out, as they are by the client id a user has beside them.
+ * out, as they are by the client id a user has beside them. The claims beside a user a host names in `extra` name another,
+ * so `extra.signInIssuer`, if any, is that user's.
  */
 function verifiedIssuerOf(authInfo: unknown): string | undefined {
   const info = authInfo as Partial<Record<string, unknown>> | undefined;
-  const { principalIssuer, signInIssuer, user } = (info?.['extra'] ?? {}) as Record<string, unknown>;
+  const { principalIssuer, signInIssuer, user, userId, sub } = (info?.['extra'] ?? {}) as Record<string, unknown>;
   const tokenIssuer = resolvePrincipal(info).claims['iss'] ?? (user as { iss?: unknown } | undefined)?.iss;
-  const issuer = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', principalIssuer, signInIssuer);
-  return issuer.length > 0 ? issuer : undefined;
+  const named = principalIssuer ?? (callerOf({ extra: { userId, sub } }) && signInIssuer);
+  const issuer = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', named, signInIssuer);
+  // '' is the issuer of a token without an `iss`, which has no name; a user no issuer names has none
+  return issuer || (principalIssuer === '' ? '' : undefined);
 }
 
 /**
  * A signed-in caller's identity: `<kind>:<subject>`, paired with the issuer of its token when the token names one,
- * since a subject is unique only within its issuer, and with its tenant when the server sets `auth.tenant`.
+ * since a subject is unique only within its issuer, and with its tenant when the server sets `auth.tenant`. The issuer is
+ * the same with a trailing slash and without one, as for approvals and credentials.
  */
 function subjectIdentity(
   kind: 'user' | 'client',
@@ -388,6 +392,8 @@ function subjectIdentity(
   tenant: string | undefined,
 ): string {
   const identity = `${kind}:${subject}`;
-  if (tenant !== undefined) return JSON.stringify({ issuer: issuer ?? '', tenant, identity });
-  return issuer === undefined ? identity : JSON.stringify([issuer, identity]);
+  const name = issuer && trimTrailing(issuer, '/');
+  // With a tenant a user no issuer names has '' there, so an issuer without a name is null
+  if (tenant !== undefined) return JSON.stringify({ issuer: name === '' ? null : (name ?? ''), tenant, identity });
+  return name === undefined ? identity : JSON.stringify([name, identity]);
 }

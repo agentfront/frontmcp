@@ -342,6 +342,7 @@ describe('initializeRequestHandler', () => {
       expect(mockNotifications.setClientCapabilities).toHaveBeenCalledWith(
         'test-session-id-123',
         expect.objectContaining({ extensions }),
+        undefined,
       );
     });
 
@@ -386,6 +387,7 @@ describe('initializeRequestHandler', () => {
           roots: { listChanged: true },
           sampling: {},
         }),
+        undefined,
       );
 
       // Should also persist capabilities to session store for recreation
@@ -407,10 +409,11 @@ describe('initializeRequestHandler', () => {
 
       await handler.handler(request, ctx as any);
 
-      expect(mockNotifications.setClientInfo).toHaveBeenCalledWith('test-session-id-123', {
-        name: 'TestApp',
-        version: '3.0.0',
-      });
+      expect(mockNotifications.setClientInfo).toHaveBeenCalledWith(
+        'test-session-id-123',
+        { name: 'TestApp', version: '3.0.0' },
+        undefined,
+      );
     });
 
     it('keeps no client details in the notification service for a session with no registered server', async () => {
@@ -453,7 +456,7 @@ describe('initializeRequestHandler', () => {
       await handler.handler(createRequest({ capabilities: { roots: { listChanged: true } } }), createContext() as any);
 
       expect(runFlowForOutput).toHaveBeenCalledWith('channels:list', {});
-      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat']);
+      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat'], undefined);
     });
 
     it('subscribes an HTTP session that declares claude/channel', async () => {
@@ -462,7 +465,7 @@ describe('initializeRequestHandler', () => {
 
       await handler.handler(createRequest({ capabilities }), createContext() as any);
 
-      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat']);
+      expect(subscribeAllChannels).toHaveBeenCalledWith('test-session-id-123', ['alerts', 'chat'], undefined);
     });
 
     it('subscribes an HTTP session that declares no capability to nothing', async () => {
@@ -499,6 +502,24 @@ describe('initializeRequestHandler', () => {
           sampling: {},
         }),
       );
+    });
+
+    it('persists the capabilities of the connection that has the session, not of one that waits for it', async () => {
+      const [connection, waiting] = [{ id: 'desk' }, { id: 'tray' }];
+      mockNotifications.getRegisteredServer.mockReturnValue({ server: connection });
+      const handler = initializeRequestHandler(handlerOptions);
+      const request = createRequest({ capabilities: { sampling: {} } });
+
+      await handler.handler(request, { ...createContext(), connection: waiting } as any);
+      expect(mockTransportService.updateStoredSessionCapabilities).not.toHaveBeenCalled();
+      expect(mockNotifications.setClientCapabilities).toHaveBeenLastCalledWith(
+        expect.any(String),
+        expect.anything(),
+        waiting,
+      );
+
+      await handler.handler(request, { ...createContext(), connection } as any);
+      expect(mockTransportService.updateStoredSessionCapabilities).toHaveBeenCalledTimes(1);
     });
 
     it('should persist elicitation capabilities to session store', async () => {
