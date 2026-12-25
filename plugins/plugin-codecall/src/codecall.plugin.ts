@@ -145,6 +145,17 @@ function keptValueStoreProvider(keep: CodeCallKeepOptions): ProviderType {
   });
 }
 
+/** Says so when `recordsChanged` budgets are in a storage that cannot add to a count: their limits are never reached. */
+function warnWithoutCounts({ storage, limits }: CodeCallBudgetsOptions, logger: FrontMcpLogger): void {
+  const names = limits.filter((budget) => budget.counts === 'recordsChanged').map((budget) => budget.name);
+  if (storage.type !== 'cloudflare-kv' || names.length === 0) return;
+  logger.warn(
+    'codecall: budgets.storage is Cloudflare KV, which cannot count, so the limits of these recordsChanged budgets do ' +
+      `not apply: ${names.join(', ')}. Set a storage that can count: 'redis', 'vercel-kv', 'upstash' or 'sqlite', or ` +
+      "'memory' for a single instance.",
+  );
+}
+
 /** The store of budget counts, opened when the server starts and closed when it stops. */
 function budgetStoreProvider(budgets: CodeCallBudgetsOptions): ProviderType {
   const { storage, namespace, limits } = budgets;
@@ -152,8 +163,13 @@ function budgetStoreProvider(budgets: CodeCallBudgetsOptions): ProviderType {
     name: 'codecall:budgets',
     provide: CodeCallBudgetStoreToken,
     scope: ProviderScope.GLOBAL,
-    inject: () => [] as const,
-    useFactory: async () => new CodeCallBudgetStore((await createStorage(storage)).namespace(namespace), limits),
+    inject: () => [FrontMcpLogger] as const,
+    useFactory: async (logger: FrontMcpLogger) => {
+      const counts = (await createStorage(storage)).namespace(namespace);
+      // Without its binding a Cloudflare KV storage can fall back to memory, which counts
+      if (!(counts.root instanceof MemoryStorageAdapter)) warnWithoutCounts(budgets, logger);
+      return new CodeCallBudgetStore(counts, limits);
+    },
   });
 }
 

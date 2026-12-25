@@ -49,7 +49,8 @@ export async function reviewInvocation(
     const reason = 'reason' in decision ? decision.reason : undefined;
     return reviewResultOf({ status, reason, findings }, review.pendingApproval);
   } catch (error: unknown) {
-    return reviewResultOf({ status: 'review_failed', reason: failureReasonOf(error) });
+    const goesOnFrom = review.resumes ? 'pause' : undefined;
+    return reviewResultOf({ status: 'review_failed', reason: failureReasonOf(error) }, undefined, goesOnFrom);
   } finally {
     clearTimeout(timer);
   }

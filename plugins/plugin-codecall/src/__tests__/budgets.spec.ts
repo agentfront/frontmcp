@@ -66,6 +66,7 @@ function approvalsWith(states: Record<string, ApprovalRecordView['state']>, gran
     return state ? [{ state, scope: 'session', grantedAt, metadata: { maxCalls: 10 } }] : [];
   };
   return new ReviewApprovals({
+    fullNameOf: (name) => name,
     scriptHash: 'script-hash',
     policyVersion: 'policy',
     maxAgeMs: MAX_AGE_MS,

@@ -6,7 +6,7 @@ const runIdSchema = z.string().length(36).describe('The runId of a codecall:exec
 
 export const resumeToolDescription = `Resume a run whose codecall:execute result has "paused": it stopped before a call that did not run.
 The calls that ran (before it, and beside it in a parallel()) get their recorded results without running again; the paused call runs now, then the rest of the script.
-Fix the cause first: a person approves it, or send corrected "arguments" for that call only.
+Fix the cause first: a person approves it, or send corrected "arguments" for that call only, with its "position" (paused.call.position).
 The answer is a codecall:execute result, which may pause again. A run resumes once; after "expiresAt" it is not found.`;
 
 /** A codecall:execute result, listed loosely: the description says so, and execute's outputSchema lists it. */
@@ -18,7 +18,15 @@ export const resumeToolInputSchema = {
     .record(z.string(), z.unknown())
     .optional()
     .describe(
-      'Corrected arguments for the call the run paused before; every other call keeps its own. A run paused at that call again keeps the ones sent last',
+      'Corrected arguments for the call the run paused before; every other call keeps its own. The run keeps the ones sent last until that call ran. Send "position" with them',
+    ),
+  position: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'The paused.call.position this resume is for: when the run is paused before another call, nothing runs. Without it, arguments sent before are taken for the call they were first sent for',
     ),
 };
 

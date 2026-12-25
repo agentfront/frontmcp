@@ -1,4 +1,4 @@
-import type { ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
+import type { PreReviewInput, ReviewContext, ReviewerTool } from '@enclave-vm/core/worker';
 
 import type { resultOwnerOf } from '@frontmcp/plugin-result-handles';
 import type { ToolEntry } from '@frontmcp/sdk';
@@ -13,12 +13,12 @@ import {
   readCodeCallPolicyConfig,
   toCodeCallPolicyTool,
 } from '../security';
-import { toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
+import { isCallAllowed, toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
-import { ReviewRules, type ReviewedTool } from './review-rules';
+import { NO_APPROVAL_OF_ARGUMENTS, ReviewRules, type ApprovalCall, type ReviewedTool } from './review-rules';
 import type CodeCallReviewService from './review.service';
-import { RunReview } from './run-review';
+import { RunReview, type DestructiveCall } from './run-review';
 
 /** Who a run is reviewed for, and what they may reach. */
 export interface RunReviewCaller {
@@ -30,6 +30,8 @@ export interface RunReviewCaller {
   allowedTools?: ReadonlySet<string>;
   /** `codecall:invoke`: the `directCalls` options apply too. */
   directCall?: boolean;
+  /** The one call `codecall:invoke` makes, which is reviewed as a script. */
+  invoked?: ApprovalCall;
   /** The Approval plugin's `this.approval`, when the plugin is installed. */
   approvalService?: ApprovalServiceView;
   /** Whether the client can answer an elicitation that asks a person to approve. */
@@ -75,9 +77,19 @@ function reviewerToolsOf(caller: RunReviewCaller): ReviewerTool[] {
     .map((tool) => ({ name: tool.name, description: tool.metadata.description ?? '' }));
 }
 
+/** Whose calls, and by which options, a name reaches a tool for. */
+type ReachingCaller = Pick<RunReviewCaller, 'scope' | 'config' | 'surface' | 'directCall'>;
+
+/** The tool a name reaches for the caller now; undefined when the policy withholds it, or there is none. */
+function reachedToolOf({ scope, config, surface, directCall }: ReachingCaller, name: string): ToolEntry | undefined {
+  const access = checkCodeCallToolAccess<ToolEntry>(scope, config, name, { surface, directCall });
+  return access.allowed ? access.entry : undefined;
+}
+
 /** The approvals people granted this caller for this script, which the review and the budgets read. */
 export function approvalsOf(
-  caller: Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId'>,
+  caller: ReachingCaller &
+    Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId'>,
   scriptHash: string,
   service?: CodeCallReviewService,
 ): ReviewApprovals {
@@ -88,18 +100,15 @@ export function approvalsOf(
     service: caller.approvalService,
     approvalContext: approvalContextOf(caller.authInfo),
     granted: caller.granted,
+    fullNameOf: (toolName) => reachedToolOf(caller, toolName)?.fullName,
     ledger: caller.approvalLedger,
     runId: caller.runId,
   });
 }
 
-/** Whether the tool a script names is marked read-only, so running it again repeats no effect. */
-function isReadOnlyTool(caller: RunReviewCaller, name: string): boolean {
-  const access = checkCodeCallToolAccess<ToolEntry>(caller.scope, caller.config, name, {
-    surface: caller.surface,
-    directCall: caller.directCall,
-  });
-  return access.allowed && access.entry.metadata.annotations?.readOnlyHint === true;
+/** Whether a tool is marked read-only and not destructive, so running it again repeats no effect. */
+function onlyReads(annotations: ReviewedTool['annotations']): boolean {
+  return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
 }
 
 /** A call as the journal recorded it: its tool and its arguments. */
@@ -108,9 +117,12 @@ export interface JournaledCall {
   args: unknown;
 }
 
-/** The entries of the run so far, without the one unfinished entry of `call`, the call that is starting. */
+/**
+ * The entries of the run so far, with the recorded calls a resumed run has not made again yet, and without the one
+ * unfinished entry of `call`, the call that is starting.
+ */
 function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): CodeCallJournalEntry[] {
-  const entries = [...(journal?.entriesSoFar() ?? [])];
+  const entries = [...(journal?.entriesSoFar() ?? []), ...(journal?.callsNotMade ?? [])];
   if (!call) return entries;
   const argumentsHash = argumentsHashOf(call.args);
   for (let index = entries.length - 1; index >= 0; index--) {
@@ -124,12 +136,12 @@ function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): C
 }
 
 /**
- * The tools without `readOnlyHint` whose calls reached the tool in the run so far, in the order they first ran; given
- * the call that is starting, its own entry is left out.
+ * The tools that do not only read (see {@link onlyReads}) whose calls reached the tool in the run so far, in the order
+ * they first ran; given the call that is starting, its own entry is left out.
  */
 export function effectsSoFarOf(
   caller: RunReviewCaller,
-  isReadOnly = (name: string) => isReadOnlyTool(caller, name),
+  isReadOnly = (name: string) => onlyReads(reachedToolOf(caller, name)?.metadata.annotations),
 ): (starting?: JournaledCall) => string[] {
   return (starting) => {
     const ranTools = entriesBefore(caller.journal, starting)
@@ -147,30 +159,41 @@ export async function createRunReview(
 ): Promise<RunReview> {
   const { options } = service;
   const withheld = await toolsWithheldByAuthorities(caller.scope, caller.authInfo);
+  const entryOf = (name: string): ToolEntry | undefined => {
+    return (caller.allowedTools?.has(name) ?? true) ? reachedToolOf(caller, name) : undefined;
+  };
   const toolOf = (name: string): ReviewedTool | undefined => {
-    const access = checkCodeCallToolAccess<ToolEntry>(caller.scope, caller.config, name, {
-      surface: caller.surface,
-      directCall: caller.directCall,
-    });
-    if (!access.allowed || withheld.has(access.entry.fullName)) return undefined;
-    if (caller.allowedTools && !caller.allowedTools.has(name)) return undefined;
-    const { entry } = access;
+    const entry = entryOf(name);
+    if (!entry || withheld.has(entry.fullName)) return undefined;
     return { name: entry.name, annotations: entry.metadata.annotations, inputSchema: entry.getInputJsonSchema() };
+  };
+  const destructiveCallOf = async (input: PreReviewInput): Promise<DestructiveCall | undefined> => {
+    const call = input.phase === 'call' ? { toolName: input.toolName, args: input.args } : caller.invoked;
+    if (!call) return undefined;
+    const entry = entryOf(call.toolName);
+    // The name reaches no tool, so there is nothing to approve
+    if (!entry) return { call, allowed: false };
+    if (entry.metadata.annotations?.destructiveHint !== true) return undefined;
+    return { call, allowed: await isCallAllowed(caller.scope, caller.authInfo, entry, call.args) };
   };
   const hasApprovalChannel = caller.approvalService !== undefined || caller.canElicit;
   const rules =
     options.rules === false || caller.reviewersOnly
       ? undefined
       : new ReviewRules({ rules: options.rules, toolOf, hasApprovalChannel });
+  // The `destructive` rule judges a call with its arguments
+  const judgesAtCall = options.rules !== false && options.rules.destructive && !options.rules.availability;
   const approvals = approvalsOf(caller, scriptHash, service);
-  const effectsSoFar = effectsSoFarOf(caller, (name) => toolOf(name)?.annotations?.readOnlyHint === true);
+  const effectsSoFar = effectsSoFarOf(caller, (name) => onlyReads(toolOf(name)?.annotations));
   return new RunReview({
     rules,
     hasApprovalChannel,
     effectsSoFar,
     canPause: caller.canPause,
     spendsAtScriptReview: caller.directCall === true,
-    replaysRecord: caller.journal?.replay?.replaysRun === true,
+    replaysRecord: caller.reviewersOnly === true || caller.journal?.replay?.replaysRun === true,
+    ...(caller.reviewersOnly && { noApprovalReason: NO_APPROVAL_OF_ARGUMENTS }),
+    ...(judgesAtCall && { destructiveCallOf }),
     reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller)) : []),
     approvals,
     timeoutMs: options.timeoutMs,

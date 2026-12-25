@@ -1,5 +1,6 @@
 import { Tool, ToolContext } from '@frontmcp/sdk';
 
+import { journalMetadataOf } from '../runs/run-journal';
 import { CodeCallRunStoreToken } from '../runs/run-record.types';
 import { claimPausedRun, readPausedRun, runNotFoundError } from './paused-runs';
 import {
@@ -26,7 +27,9 @@ export default class CancelTool extends ToolContext {
     const run = await readPausedRun(runs, runId, this);
     await claimPausedRun(runs, run, this, 0);
     const endedAt = new Date().toISOString();
-    await runs.keep(this, { ...run, status: 'cancelled', endedAt, pause: undefined });
+    const journal = journalMetadataOf(run.journal);
+    const cancelled = { ...run, status: 'cancelled' as const, endedAt, journal, pause: undefined };
+    await runs.keep(this, { ...cancelled, clock: undefined, random: undefined, outputs: undefined });
     return { runId, status: 'cancelled', startedAt: run.startedAt, endedAt, calls: run.journal.length };
   }
 }

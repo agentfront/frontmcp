@@ -6,6 +6,7 @@ import {
   toMcpError,
   Tool,
   ToolContext,
+  ToolNotFoundError,
   type McpError,
   type ToolEntry,
 } from '@frontmcp/sdk';
@@ -30,9 +31,15 @@ import CodeCallConfig, { extractionThresholdOf, rapidEnumerationThresholdOf } fr
 import {
   approvalAnswerSchema,
   approvalQuestionOf,
+  ApprovalQuestions,
+  CHANGED_REASON,
   clientCanElicit,
+  isAnsweredByRetry,
   MAX_APPROVALS_ASKED,
+  NOT_ASKED_ON_RESUME_REASON,
+  NOT_PAUSED_REASON,
   NOT_SHOWN_REASON,
+  usedAnswersOf,
   type ApprovalSubject,
 } from '../review/approval-elicitation';
 import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
@@ -78,6 +85,7 @@ import {
   type CodeCallExecuteResult,
   type ExecuteToolInput,
 } from './execute.schema';
+import { CANCEL_FIRST } from './paused-runs';
 
 /** A paused run that `codecall:resume` runs again: its first start, and what it replays. */
 export interface ResumedRun {
@@ -155,6 +163,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /** The id of this call's run: its record's, and what each call's idempotency key is derived from. */
   protected scriptRunId: string = randomUUID();
 
+  /** Whether the tool goes on with a paused run. */
+  protected readonly resumesRun: boolean = false;
+
   /**
    * Resolve the server-side CodeCall policy for a tool name (GHSA-6w3j-82v5-6qrr).
    *
@@ -178,9 +189,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
       threshold: rapidEnumerationThresholdOf(resolvedVm),
       overrides: resolvedVm.rapidEnumerationOverrides,
     };
+    const callerSurface = getCallSurface();
     const newJournal = (source: RunReplaySource | undefined) =>
       new RunJournal({
         keepResults,
+        keepsArgumentsOf: (tool) => {
+          const access = this.checkToolPolicy(tool, callerSurface);
+          return access.allowed && (access.entry.metadata as { authorities?: unknown }).authorities !== undefined;
+        },
         maxResultBytes: runs?.maxRecordBytes,
         keepValues: trace.values,
         observer: spans,
@@ -195,7 +211,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const { result: ended, journal, review, budgets } = attempt;
       const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
-        return { ...ended, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
+        const howToGoOn = `the run was not resumed: codecall:resume it once the review allows it, or ${CANCEL_FIRST}`;
+        const denied = ended.status === 'denied' && { reason: `${ended.reason}; ${howToGoOn}` };
+        return { ...ended, ...denied, runId: this.scriptRunId, paused: pausedAnswerOf(resumed.pause) };
       }
       const runOf = (answer: CodeCallExecuteResult): CodeCallRunInput => ({
         scriptHash,
@@ -231,8 +249,9 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
   /**
    * Runs the script, and each time a person approves, through elicitation, the call it stopped at, resumes it from that
-   * call, replaying the attempt that stopped (or runs it again from `source` when it could not pause there). Without
-   * `review` or `budgets`, or without a client that can ask, it runs once.
+   * call, replaying the attempt that stopped (or runs it again from `source` when it could not pause there). Nobody is
+   * asked about a run that would not go on with the answer. Without `review` or `budgets`, or without a client that can
+   * ask, it runs once.
    */
   private async runApproved(
     input: ExecuteToolInput,
@@ -244,6 +263,12 @@ export abstract class CodeCallScriptTool extends ToolContext {
     const approvedByPerson = new Set<string>();
     const approvesCalls = reviewService !== undefined || this.tryGet(CodeCallBudgetStoreToken) !== undefined;
     const canElicit = approvesCalls && clientCanElicit(this.scope, this.tryGetContext());
+    const questions = new ApprovalQuestions(
+      () => this.tryGetContext(),
+      (question) => this.elicit(question, approvalAnswerSchema),
+      usedAnswersOf(this),
+      this.logger,
+    );
     let replayed = source;
     let callsBefore = 0;
     let attempt: ReviewedAttempt = await this.attemptRun(
@@ -257,21 +282,24 @@ export abstract class CodeCallScriptTool extends ToolContext {
     for (let asked = 0; canElicit && asked < MAX_APPROVALS_ASKED; asked++) {
       const pending = pendingApprovalOf(attempt);
       if (attempt.result.status !== 'needs_approval' || !pending) break;
-      const question = approvalQuestionOf(
-        attempt.result.reason,
-        pending,
-        this.approvalSubjectOf(pending, input.script),
-      );
-      if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
-      const answer = await this.elicit(question, approvalAnswerSchema);
-      if (answer.status !== 'accept' || answer.content?.approve !== true) {
-        return {
-          ...attempt,
-          result: { status: 'denied', reason: `${attempt.result.reason}; the person did not approve it` },
-        };
-      }
-      approvedByPerson.add(pending.reference.id);
       const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
+      if (!this.goesOnWithAnswer(attempt, next !== undefined, source)) {
+        const unpaused = unpausedResultOf(attempt.result, pending, attempt.effectsSoFar());
+        if (unpaused === attempt.result) {
+          const isResumeByRetry = source !== undefined && isAnsweredByRetry(this.tryGetContext());
+          const unasked = isResumeByRetry ? NOT_ASKED_ON_RESUME_REASON : NOT_PAUSED_REASON;
+          return this.unaskedApproval(attempt, attempt.result.reason, unasked);
+        }
+        // The Approval plugin can still approve the call of a run that is kept paused
+        return this.tryGet(ApprovalServiceViewToken) ? attempt : { ...attempt, result: unpaused };
+      }
+      const subject = this.approvalSubjectOf(pending, input.script);
+      const question = approvalQuestionOf(attempt.result.reason, pending, subject);
+      if (!question) return this.unaskedApproval(attempt, attempt.result.reason);
+      const refusal = await questions.refusalOf(question, pending, subject);
+      if (refusal === CHANGED_REASON) return this.unaskedApproval(attempt, attempt.result.reason, refusal);
+      if (refusal) return { ...attempt, result: { status: 'denied', reason: `${attempt.result.reason}; ${refusal}` } };
+      approvedByPerson.add(pending.reference.id);
       if (!next) break;
       replayed = next.source;
       callsBefore += attempt.journal.close().length;
@@ -288,17 +316,30 @@ export abstract class CodeCallScriptTool extends ToolContext {
     return attempt;
   }
 
+  /**
+   * Whether the run that stopped goes on once a person answered: in this request, when it `canRetry` there. On protocol
+   * 2026-07-28 the answer comes with the client's retry, which runs a new run's script from its start: so only while no
+   * tool with effects ran or started and the record keeps every result, for the retry to go on past the call, and never
+   * for a run `source` resumes, whose pause this request claimed.
+   */
+  private goesOnWithAnswer(attempt: ReviewedAttempt, canRetry: boolean, source: RunReplaySource | undefined): boolean {
+    if (!isAnsweredByRetry(this.tryGetContext())) return canRetry;
+    if (source !== undefined || attempt.effectsSoFar().length > 0) return false;
+    return canRetry || attempt.journal.replayable;
+  }
+
   /** What a question about `pending` shows: the call's tool as the server resolves it, and the script. */
   private approvalSubjectOf(pending: PendingApproval, script: string): ApprovalSubject {
     const access = pending.call && this.checkToolPolicy(pending.call.toolName, getCallSurface());
     if (!access?.allowed) return { script };
-    return { script, tool: { name: access.entry.name, inputSchema: access.entry.getInputJsonSchema?.() ?? null } };
+    const { name, fullName } = access.entry;
+    return { script, tool: { name, fullName, inputSchema: access.entry.getInputJsonSchema?.() ?? null } };
   }
 
   /** A stopped run nobody can be asked about: it waits for the Approval plugin where that is installed, else `denied`. */
-  private unaskedApproval(attempt: ReviewedAttempt, reason: string): ReviewedAttempt {
+  private unaskedApproval(attempt: ReviewedAttempt, reason: string, unasked = NOT_SHOWN_REASON): ReviewedAttempt {
     if (this.tryGet(ApprovalServiceViewToken)) return attempt;
-    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${NOT_SHOWN_REASON}` } };
+    return { ...attempt, result: { status: 'denied', reason: `${reason}; ${unasked}` } };
   }
 
   private async attemptRun(
@@ -512,6 +553,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
               ...budgetedCall?.dispatch,
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
+                if (review?.refusedAtReview(call?.callIndex)) throw new ToolNotFoundError(name);
                 await budgetedCall?.dispatch.beforeExecute();
                 enteredTool = true;
               },
@@ -685,7 +727,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
         audit?.logExecutionFailure(executionId, script, durationMs, `review: ${reviewOutcome.status}`);
         const pending =
           budgets?.pendingApprovalAt(reviewOutcome.callIndex) ?? review?.pendingApprovalAt(reviewOutcome.callIndex);
-        return reviewResultOf(reviewOutcome, pending);
+        const goesOnFrom = this.resumesRun ? 'pause' : 'approval';
+        return reviewResultOf(reviewOutcome, pending, journal.replay?.replaysRun ? goesOnFrom : undefined);
       }
 
       // Map execution result to CodeCall result

@@ -7,6 +7,7 @@ import {
   type FrontMcpContext,
   type SwitchedEntry,
   type SwitchesScope,
+  type ToolEntry,
 } from '@frontmcp/sdk';
 
 /**
@@ -18,25 +19,39 @@ import {
 /** The part of a scope that evaluates `authorities`, and lists its tools. */
 interface AuthoritiesScope {
   authoritiesEngine?: { evaluate(authorities: unknown, context: unknown): Promise<{ granted: boolean }> };
-  authoritiesContextBuilder?: { build(authInfo: Record<string, unknown>): unknown };
+  authoritiesContextBuilder?: { build(authInfo: Record<string, unknown>, input?: Record<string, unknown>): unknown };
   tools?: { getTools?(includeHidden?: boolean): ReadonlyArray<{ name: string; fullName: string; metadata?: unknown }> };
 }
 
-/** Whether an entry's `authorities` let the caller discover it; true when it declares none. */
+/** Whether an entry's `authorities` let the caller discover it, or call it with `input`; true when it declares none. */
 async function isDiscoverable(
   scope: AuthoritiesScope,
   metadata: unknown,
   authInfo: Record<string, unknown>,
+  input?: Record<string, unknown>,
 ): Promise<boolean> {
   const authorities = (metadata as { authorities?: unknown } | undefined)?.authorities;
   const engine = scope.authoritiesEngine;
   const contextBuilder = scope.authoritiesContextBuilder;
   if (!authorities || !engine || !contextBuilder) return true;
   try {
-    return (await engine.evaluate(authorities, contextBuilder.build(authInfo))).granted;
+    return (await engine.evaluate(authorities, contextBuilder.build(authInfo, input))).granted;
   } catch {
     return false;
   }
+}
+
+/** Whether a tool's `authorities` let this caller call it with `args`, read as the call flow reads them: as parsed, else as sent. */
+export function isCallAllowed(scope: unknown, authInfo: unknown, tool: ToolEntry, args: unknown): Promise<boolean> {
+  const sent = (args ?? {}) as Record<string, unknown>;
+  let input = sent;
+  try {
+    input = tool.parseInput({ name: tool.name, arguments: sent }) ?? sent;
+  } catch {
+    // The call flow judges them as sent, then refuses them
+  }
+  const callerAuthInfo = (authInfo ?? {}) as Record<string, unknown>;
+  return isDiscoverable((scope ?? {}) as AuthoritiesScope, tool.metadata, callerAuthInfo, input);
 }
 
 /** The names and full names of the scope's tools whose `authorities` withhold them from this caller. */
@@ -76,11 +91,16 @@ function requestContextOf(scope: unknown): FrontMcpContext | undefined {
   }
 }
 
+/** The names and full names of the scope's tools whose `enabled` is off for the request the scope serves now. */
+export function toolsSwitchedOffNow(scope: unknown): Promise<Set<string>> {
+  return toolsSwitchedOff(scope, requestContextOf(scope));
+}
+
 /** The tools CodeCall's discovery withholds from this caller: by their `authorities`, or an `enabled` that is off. */
 export async function toolsWithheldFromCaller(scope: unknown, authInfo: unknown): Promise<Set<string>> {
   const [byAuthorities, bySwitches] = await Promise.all([
     toolsWithheldByAuthorities(scope, authInfo),
-    toolsSwitchedOff(scope, requestContextOf(scope)),
+    toolsSwitchedOffNow(scope),
   ]);
   return new Set([...byAuthorities, ...bySwitches]);
 }

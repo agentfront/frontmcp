@@ -83,6 +83,16 @@ describe('ReviewRules on a script', () => {
     ).toEqual([]);
   });
 
+  it('asks for approval of a destructive call judged on its own, or denies it when nobody can approve', () => {
+    const call = { toolName: 'users.close', args: { id: 'u1' } };
+
+    expect(rulesWith().reviewDestructiveCall(call)).toEqual({ approvalCalls: [call] });
+    expect(rulesWith({}, false).reviewDestructiveCall(call).refusal).toMatchObject({
+      decision: 'denied',
+      findings: [{ rule: 'destructive-tool', toolName: 'users.close' }],
+    });
+  });
+
   it('leaves destructive tools to run without approval when the rule is off', () => {
     const rules = rulesWith({ destructive: false }, false);
 
@@ -180,14 +190,14 @@ describe('ReviewRules on a call', () => {
     expect(rulesWith().reviewCall('users.list', { limit: 1 })).toEqual({ approvalCalls: [] });
   });
 
-  it('asks the tool lookup once per name', () => {
+  it('looks a tool up once per call', () => {
     const toolOf = jest.fn((name: string) => TOOLS[name]);
     const rules = new ReviewRules({ rules: codeCallReviewRulesSchema.parse({}), toolOf, hasApprovalChannel: true });
 
     rules.reviewCall('users.list', {});
     rules.reviewCall('users.list', {});
 
-    expect(toolOf).toHaveBeenCalledTimes(1);
+    expect(toolOf.mock.calls).toEqual([['users.list'], ['users.list']]);
   });
 });
 

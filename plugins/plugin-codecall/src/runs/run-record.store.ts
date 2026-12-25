@@ -35,11 +35,17 @@ export interface CodeCallRunKeepOptions {
 /** The record of a run that is paused and can be resumed. */
 export type CodeCallPausedRunRecord = CodeCallRunRecord & { pause: CodeCallRunPause };
 
-/** The claim key of one pause, from its sealed handle; an owner with a caller uses a tag no older claim has. */
+/**
+ * The claim key of one pause, or of the run's note `unplaced`, from its sealed handle; an owner with a caller uses a
+ * tag no older claim has.
+ */
 function claimKeyOf(handle: string, owner: ResultOwner, pauseId: string): string {
   const tag = owner.caller === undefined ? 'codecall-run-claim' : 'codecall-caller-run-claim';
   return sha256Hex(canonicalJson([tag, handle, owner.session ?? null, owner.caller ?? null, pauseId]));
 }
+
+/** What {@link CodeCallRunStore.noteUnplaced} keeps once it was given two sets of arguments. */
+const ANY_ARGUMENTS = '*';
 
 const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -134,6 +140,33 @@ export class CodeCallRunStore implements OnShutdown {
   /** Releases the claim `token` holds, before its resumed run started; a claim another resume holds stays. */
   async release(runId: string, caller: CodeCallRunCaller, pauseId: string, token: string): Promise<void> {
     await this.options.claims?.deleteIfEquals(claimKeyOf(this.handleOf(runId), resultOwnerOf(caller), pauseId), token);
+  }
+
+  /**
+   * Notes that a resume brought arguments of this hash, and no pause of the run notes the call they were for: the resume
+   * was refused. The run has one such note, of the first arguments by their hash and from the second on of any.
+   */
+  async noteUnplaced(
+    runId: string,
+    caller: CodeCallRunCaller,
+    argumentsHash: string,
+    ttlSeconds: number,
+  ): Promise<void> {
+    const { claims } = this.options;
+    if (!claims) return;
+    const key = this.unplacedKeyOf(runId, caller);
+    await claims.set(key, argumentsHash, { ifNotExists: true, ttlSeconds });
+    if ((await claims.get(key)) !== argumentsHash) await claims.set(key, ANY_ARGUMENTS, { ttlSeconds });
+  }
+
+  /** Whether arguments of this hash may be some that {@link noteUnplaced} noted. */
+  async mayBeUnplaced(runId: string, caller: CodeCallRunCaller, argumentsHash: string): Promise<boolean> {
+    const noted = await this.options.claims?.get(this.unplacedKeyOf(runId, caller));
+    return noted === argumentsHash || noted === ANY_ARGUMENTS;
+  }
+
+  private unplacedKeyOf(runId: string, caller: CodeCallRunCaller): string {
+    return claimKeyOf(this.handleOf(runId), resultOwnerOf(caller), 'unplaced');
   }
 
   /**

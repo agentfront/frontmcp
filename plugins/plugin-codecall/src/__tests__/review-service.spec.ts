@@ -164,7 +164,13 @@ describe('reviewInvocation', () => {
   function runReviewWith(pre: RunReview['pre'], timeoutMs?: number): RunReview {
     const review = new RunReview({
       reviewers: async () => [],
-      approvals: new ReviewApprovals({ scriptHash: 'h', policyVersion: 'v', maxAgeMs: 1, granted: new Set() }),
+      approvals: new ReviewApprovals({
+        fullNameOf: (name) => name,
+        scriptHash: 'h',
+        policyVersion: 'v',
+        maxAgeMs: 1,
+        granted: new Set(),
+      }),
       hasApprovalChannel: true,
       timeoutMs,
     });

@@ -1,6 +1,13 @@
 // file: libs/plugins/src/codecall/tools/invoke.tool.ts
 import type { CallToolResult } from '@frontmcp/protocol';
-import { getCallSurface, Tool, ToolContext, type ToolEntry } from '@frontmcp/sdk';
+import {
+  getCallSurface,
+  InputRequiredSignal,
+  Tool,
+  ToolContext,
+  ToolNotFoundError,
+  type ToolEntry,
+} from '@frontmcp/sdk';
 import { randomUUID, sha256Hex } from '@frontmcp/utils';
 
 import { budgetCallerOf, BudgetMeter, type BudgetVerdict } from '../budgets/budget-meter';
@@ -9,9 +16,11 @@ import CodeCallConfig from '../providers/code-call.config';
 import {
   approvalAnswerSchema,
   approvalQuestionOf,
+  ApprovalQuestions,
   clientCanElicit,
   MAX_APPROVALS_ASKED,
   NOT_SHOWN_REASON,
+  usedAnswersOf,
   type ApprovalSubject,
 } from '../review/approval-elicitation';
 import { CodeCallApprovalLedgerToken } from '../review/approval-ledger';
@@ -20,8 +29,13 @@ import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import { reviewResultOf, type CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
-import type { PendingApproval } from '../review/run-review';
-import { asCodeCallDispatch, checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
+import type { PendingApproval, RunReview } from '../review/run-review';
+import {
+  asCodeCallDispatch,
+  checkCodeCallToolAccess,
+  isBlockedSelfReference,
+  type CodeCallToolAccess,
+} from '../security';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import {
   invokeToolDescription,
@@ -92,6 +106,11 @@ function buildReviewResult(result: CodeCallReviewResult): CallToolResult {
   inputSchema: invokeToolInputSchema,
 })
 export default class InvokeTool extends ToolContext {
+  /** The last review of the call. */
+  private reviewed?: RunReview;
+  /** Asks a person for what the budgets and the review of the call wait for. */
+  private questions?: ApprovalQuestions;
+
   async execute(input: InvokeToolInput): Promise<InvokeToolOutput> {
     const { tool: toolName, input: toolInput } = input;
 
@@ -114,10 +133,7 @@ export default class InvokeTool extends ToolContext {
     // tool into an existence oracle for the tools the policy hides from codecall:search.
     // CodeCall acts for the client that called this tool: that call's surface applies to the target.
     const surface = getCallSurface();
-    const decision = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), toolName, {
-      directCall: true,
-      surface,
-    });
+    const decision = this.checkAccess(toolName, surface);
     if (!decision.allowed) {
       // The real reason is audited server-side even though the response deliberately does not
       // carry it -- the generic message above is what keeps this from being an existence oracle.
@@ -126,18 +142,24 @@ export default class InvokeTool extends ToolContext {
     }
 
     const reviewService = this.tryGet(CodeCallReviewService);
-    const subject: ApprovalSubject = {
-      script: invocationScriptOf(toolName, toolInput),
-      tool: { name: decision.entry.name, inputSchema: decision.entry.getInputJsonSchema?.() ?? null },
+    // Each question shows the tool the name reaches then
+    const subjectNow = (): ApprovalSubject => {
+      const script = invocationScriptOf(toolName, toolInput);
+      const access = this.checkAccess(toolName, surface);
+      if (!access.allowed) return { script };
+      const { name, fullName } = access.entry;
+      return { script, tool: { name, fullName, inputSchema: access.entry.getInputJsonSchema?.() ?? null } };
     };
     const budgets = this.budgetsFor(toolName, toolInput, reviewService);
-    const budgetRefusal = budgets && (await this.budgetRefusal(budgets, toolName, toolInput, subject));
+    const budgetRefusal = budgets && (await this.budgetRefusal(budgets, toolName, toolInput, subjectNow));
     if (budgetRefusal) {
       audit?.logSecurityAccessDenied(executionId, toolName, `budget: ${budgetRefusal.status}`);
       return buildReviewResult(budgetRefusal);
     }
 
-    const refusal = reviewService ? await this.review(reviewService, toolName, toolInput, surface, subject) : undefined;
+    const refusal = reviewService
+      ? await this.review(reviewService, toolName, toolInput, surface, subjectNow)
+      : undefined;
     if (refusal) {
       audit?.logSecurityAccessDenied(executionId, toolName, `review: ${refusal.status}`);
       return buildReviewResult(refusal);
@@ -160,12 +182,17 @@ export default class InvokeTool extends ToolContext {
       authInfo: this.authInfo,
       surface,
       ...budgetedCall?.dispatch,
+      ...(this.reviewed?.refusedAtReview() && {
+        beforeExecute: () => Promise.reject(new ToolNotFoundError(toolName)),
+      }),
     });
 
     // runFlow returns CallToolResult directly - no transformation needed
     const result = await this.scope
       .runFlow('tools:call-tool', { request, ctx })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        // The tool asks the client itself: its retry makes the call again, with the approvals it has
+        if (this.questions && error instanceof InputRequiredSignal) await this.questions.giveBack();
         if (!budgetedCall?.refusal) throw error;
         return undefined;
       })
@@ -188,6 +215,14 @@ export default class InvokeTool extends ToolContext {
     return result;
   }
 
+  /** Whether the caller may invoke the tool the name reaches now, and that tool. */
+  private checkAccess(toolName: string, surface: string | undefined): CodeCallToolAccess<ToolEntry> {
+    return checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), toolName, {
+      directCall: true,
+      surface,
+    });
+  }
+
   /**
    * The server's review of the call, as of the one-call script it stands for: the same rules, reviewers and
    * approvals as `codecall:execute`. A client that can answer is asked once to approve a destructive call.
@@ -197,13 +232,13 @@ export default class InvokeTool extends ToolContext {
     toolName: string,
     toolInput: Record<string, unknown>,
     surface: string | undefined,
-    subject: ApprovalSubject,
+    subjectNow: () => ApprovalSubject,
   ): Promise<CodeCallReviewResult | undefined> {
     const code = invocationScriptOf(toolName, toolInput);
     const canElicit = clientCanElicit(this.scope, this.tryGetContext());
     const approvedByPerson = new Set<string>();
     const runId = randomUUID();
-    return this.askingApproval(approvedByPerson, subject, async () => {
+    return this.askingApproval(approvedByPerson, subjectNow, async () => {
       const runReview = await createRunReview(
         reviewService,
         {
@@ -212,6 +247,7 @@ export default class InvokeTool extends ToolContext {
           authInfo: this.authInfo,
           surface,
           directCall: true,
+          invoked: { toolName, args: toolInput },
           approvalService: this.tryGet(ApprovalServiceViewToken),
           canElicit,
           granted: approvedByPerson,
@@ -220,6 +256,7 @@ export default class InvokeTool extends ToolContext {
         },
         sha256Hex(code),
       );
+      this.reviewed = runReview;
       const refusal = await reviewInvocation(runReview, code, reviewContextOf(this, surface));
       return { refusal, pending: runReview.pendingApproval };
     });
@@ -238,7 +275,15 @@ export default class InvokeTool extends ToolContext {
     const scriptHash = sha256Hex(invocationScriptOf(toolName, toolInput));
     const approval = {
       approvals: approvalsOf(
-        { authInfo: this.authInfo, approvalService, granted: grantedByPerson },
+        {
+          scope: this.scope,
+          config: this.get(CodeCallConfig),
+          surface: getCallSurface(),
+          directCall: true,
+          authInfo: this.authInfo,
+          approvalService,
+          granted: grantedByPerson,
+        },
         scriptHash,
         reviewService,
       ),
@@ -253,9 +298,9 @@ export default class InvokeTool extends ToolContext {
     { meter, grantedByPerson }: InvocationBudgets,
     toolName: string,
     toolInput: Record<string, unknown>,
-    subject: ApprovalSubject,
+    subjectNow: () => ApprovalSubject,
   ): Promise<CodeCallReviewResult | undefined> {
-    return this.askingApproval(grantedByPerson, subject, async () => {
+    return this.askingApproval(grantedByPerson, subjectNow, async () => {
       const verdict = await meter.check({ toolName, args: toolInput, callIndex: 0 });
       return { refusal: refusalOf(verdict), pending: verdict.pending };
     });
@@ -264,23 +309,28 @@ export default class InvokeTool extends ToolContext {
   /** What `decide` answers, asking a client that can answer to approve each approval it waits for, until a decline. */
   private async askingApproval(
     approvedByPerson: Set<string>,
-    subject: ApprovalSubject,
+    subjectNow: () => ApprovalSubject,
     decide: () => Promise<InvocationDecision>,
   ): Promise<CodeCallReviewResult | undefined> {
     const canElicit = clientCanElicit(this.scope, this.tryGetContext());
+    const questions = (this.questions ??= new ApprovalQuestions(
+      () => this.tryGetContext(),
+      (question) => this.elicit(question, approvalAnswerSchema),
+      usedAnswersOf(this),
+      this.logger,
+    ));
     let decided = await decide();
     for (let asked = 0; canElicit && asked < MAX_APPROVALS_ASKED; asked++) {
       const { refusal, pending } = decided;
       if (refusal?.status !== 'needs_approval' || !pending) break;
+      const subject = subjectNow();
       const question = approvalQuestionOf(refusal.reason, pending, subject);
       if (!question) {
         if (this.tryGet(ApprovalServiceViewToken)) return refusal;
         return { status: 'denied', reason: `${refusal.reason}; ${NOT_SHOWN_REASON}` };
       }
-      const answer = await this.elicit(question, approvalAnswerSchema);
-      if (answer.status !== 'accept' || answer.content?.approve !== true) {
-        return { status: 'denied', reason: `${refusal.reason}; the person did not approve it` };
-      }
+      const unapproved = await questions.refusalOf(question, pending, subject);
+      if (unapproved) return { status: 'denied', reason: `${refusal.reason}; ${unapproved}` };
       approvedByPerson.add(pending.reference.id);
       decided = await decide();
     }

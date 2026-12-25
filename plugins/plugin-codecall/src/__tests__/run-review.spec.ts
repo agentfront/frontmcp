@@ -17,6 +17,7 @@ const CLOSE = {
 
 function approvalsWith(service?: ApprovalServiceView, granted: string[] = []): ReviewApprovals {
   return new ReviewApprovals({
+    fullNameOf: (name) => name,
     scriptHash: 'h',
     policyVersion: 'v',
     maxAgeMs: 60_000,

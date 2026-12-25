@@ -286,6 +286,27 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
       expect([ran('orders.void', 'o2'), ran('orders.void', 'o4')]).toEqual([1, 1]);
     });
 
+    it('runs each call once when a branch makes two calls in turn beside two that need approval', async () => {
+      const client = await open(reviewed(), `in-turn-${runtime}`);
+      const script =
+        "return await parallel(['o1', 'o2', 'o3'], async (id) => {\n" +
+        "  if (id !== 'o1') return await callTool('orders.void', { id });\n" +
+        "  await callTool('orders.note', { id });\n" +
+        "  return await callTool('orders.note', { id: 'o5' });\n" +
+        '});';
+
+      let answer = await call(client, 'codecall:execute', { script });
+      for (let approvals = 0; approvals < 2; approvals++) {
+        expect(answer).toMatchObject({ status: 'needs_approval', paused: { call: { tool: 'orders.void' } } });
+        await call(client, 'approvals.grant', { id: answer.approval?.id as string });
+        answer = await call(client, 'codecall:resume', { runId: answer.runId });
+      }
+
+      expect(answer).toMatchObject({ status: 'ok', result: [{ noted: 'o5' }, { voided: 'o2' }, { voided: 'o3' }] });
+      expect(['o1', 'o5'].map((id) => ran('orders.note', id))).toEqual([1, 1]);
+      expect(['o2', 'o3'].map((id) => ran('orders.void', id))).toEqual([1, 1]);
+    });
+
     it('answers denied when a person refused the approval, without running the call or its siblings again', async () => {
       const client = await open(reviewed(), `denied-${runtime}`);
       const paused = await call(client, 'codecall:execute', { script: fiveCalls(['o3']) });

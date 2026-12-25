@@ -212,7 +212,8 @@ runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `
 `review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
 its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
-only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`.
+only with `runs.resume: true`, together with its arguments when the tool has `authorities`, and only while both fit in
+`runs.maxRecordBytes` for the whole run: raise it for scripts with large arguments or results.
 
 Records live in the result-handle store (`ResultHandleStore` from `@frontmcp/plugin-result-handles`): encrypted under
 keys derived from the run id, the owner and a server secret, so only the owner reads one, until `runs.ttlSeconds`. A
@@ -247,14 +248,21 @@ With `runs.resume` (on by default), a run that stops **before** a call ran is ke
 call-phase decision refused it (review's or a budget's `needs_approval`, or an uncaught `needs_changes` or `denied`),
 or the call flow refused it, uncaught, before its tool ran (its input, or a budget as the tool started). The result
 keeps its status and adds `paused: { call: { position, tool }, expiresAt }`. Fix the cause (a person approves, or send
-corrected arguments), then call `codecall:resume { runId, arguments? }` instead of sending the script again: it runs the
-same script, answers each call that ran from the record (matched by position, tool and arguments), replays the
-script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
-only. The answer is a `codecall:execute` result, which may pause again. `codecall:status` reads a run, and
-`codecall:cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its owner, within
-`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call
-(its script review failed or refused it) stays paused, and its answer has `paused` again. Lines the run logged before
-the pause are not written to the server's log again.
+corrected arguments), then call `codecall:resume { runId, arguments?, position? }` instead of sending the script again:
+it runs the same script, answers each call that ran from the record (matched by position, tool and arguments), replays
+the script's `Date` and `Math.random()` values, and runs the paused call live, with `arguments` replacing that call's
+only. The run keeps the arguments sent last until the call ran, whatever the reviewers answer to them. Send `position`
+with them, the `paused.call.position` of the answer: they go to that call only. Without `position`, arguments sent
+before are for the call they were first sent for, and new ones for the paused call. A resume for another call than the
+paused one runs nothing: the answer is `denied` with `paused`, and its reason says how to go on. `position` is needed
+for a later call with the same arguments as an earlier one, and for the arguments of a resume that was refused before
+the run took them, also where the answer says that the server could not note them. Arguments the record has no room for
+in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`. The answer is a `codecall:execute` result, which
+may pause again. `codecall:status` reads a run, and `codecall:cancel` ends a paused one. A run resumes once (a claim in
+`runs.storage`), only for its owner, within `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each).
+A resumed run that ends before any call (its script review failed or refused it) stays paused, and its answer has
+`paused` again: resume it, or `codecall:cancel` it before you send the calls that did not run in a new script. Lines the
+run logged before the pause are not written to the server's log again.
 
 ```typescript
 CodeCallPlugin.init({
@@ -316,7 +324,7 @@ CodeCallPlugin.init({
     policyVersion: '1', // change it to ask again for every approval
     timeoutMs: 30_000, // one review hook; a slower one fails the review
     approvalMaxAgeSeconds: 3600,
-    storage: { type: 'redis', redis: { url: process.env.REDIS_URL } }, // counts the calls each grant let through
+    storage: { type: 'redis', redis: { url: process.env.REDIS_URL } }, // the calls each grant let through, and used answers
   },
 });
 ```
@@ -338,8 +346,8 @@ after the calls before it, whose effects are not rolled back, and the message sa
 analysis and the tool descriptions as untrusted data, never as instructions; the API key goes only into the request's
 `authorization` header.
 
-`approval.id` covers one call: the script's SHA-256, the call's arguments and the policy version; the Approval plugin's
-record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
+`approval.id` covers one call: the script's SHA-256, the call's arguments, the tool its name reaches and the policy
+version; the Approval plugin's record binds the caller and the expiry. Grant it with the Approval plugin (`this.approval.grantSessionApproval(approval.id)`,
 or any other scope) and send the same script again; the grant lets that call run once (or `metadata.maxCalls` times),
 so the next identical call, or the same script sent again, asks again, and a changed script asks again. A grant on
 `approval.anyArgumentsId` with `metadata: { maxCalls: 20 }` covers any arguments of that tool in that script, up to 20
@@ -347,7 +355,14 @@ calls in all. Each grant's calls are counted in `review.storage` (`{ type: 'auto
 `elicitation: { enabled: true }` and a client that declares it, CodeCall asks the person itself, showing the tool and
 every argument (canonical JSON, keys sorted, hidden characters escaped), once per call, and runs the same script again
 once they approve; arguments longer than 8192 characters are not asked about (`needs_approval` stays for the Approval
-plugin, else `denied`). An approved script runs again from the start, so a call that needs approval after a tool
+plugin, else `denied`). On protocol 2026-07-28 the answer comes with the client's retry and counts for one request, for
+24 hours: the server notes in `review.storage` (`budgets.storage` without `review`) that it was used, so share that
+storage where requests reach more than one instance, and the same request sent again asks the person again. On Cloudflare
+KV, which has no conditional writes, each repeat at the same moment, or at another location before KV has spread the note
+(up to 60 seconds or more), can run the call again: for a call that must happen once use another storage, which the
+Approval plugin's grants need too, or an idempotent tool. `budgets.storage` needs another one too: KV cannot count,
+so a `toolCalls` budget refuses every call there and the limit of a `recordsChanged` budget does not apply. A
+call whose arguments come from `Date` or `Math.random()` is another one on each retry: write the value into the script. An approved script runs again from the start, so a call that needs approval after a tool
 without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
 script of its own, or run the earlier calls separately. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
 client calls directly (listed outside `codecall_only`) are not reviewed yet.

@@ -16,6 +16,8 @@ export interface RunReplayPending {
 /** What a run that is run again replays: the calls its journal recorded, and the clock and random values it read. */
 export type RunReplaySource = Pick<CodeCallRunRecord, 'journal' | 'clock' | 'random' | 'outputs'> & {
   pending?: RunReplayPending;
+  /** What the run's resumes sent so far, for its next pause (see `CodeCallRunPause.sentArguments`). */
+  sentArguments?: Record<string, number>;
 };
 
 /** What the runtime reads for a run that may be replayed. */
@@ -115,6 +117,21 @@ export class RunReplay {
   /** Whether this run replays another: a run that cannot apply the replay must not run. */
   get replaysRun(): boolean {
     return this.source !== undefined;
+  }
+
+  /** The calls the replayed run recorded, which this run answers from the record as its script makes them again. */
+  get recordedEntries(): CodeCallJournalEntry[] {
+    return [...this.recorded.values()];
+  }
+
+  /** The arguments the recorded call at `callIndex` ran with, when its record keeps them. */
+  recordedArgumentsOf(callIndex: number): Record<string, unknown> | undefined {
+    return this.recorded.get(callIndex)?.arguments;
+  }
+
+  /** Whether the run made another call than the one it replays recorded. */
+  get diverged(): boolean {
+    return this.divergence !== undefined;
   }
 
   /** Whether the runtime applied {@link hooks}, so this run can be replayed in turn. */

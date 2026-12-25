@@ -165,6 +165,25 @@ describe('MrtrExchange — elicitation', () => {
   });
 });
 
+describe('MrtrExchange — the answers it has', () => {
+  it('lists their keys, and asks anew for one it forgot, in the next rounds too', () => {
+    const yes = { action: 'accept', content: { confirmed: true } };
+    const ex = exchange({
+      clientCapabilities: ELICITATION_CAPABLE,
+      carriedResponses: { 'elicitation-1': yes },
+      inputResponses: { deploy: yes },
+    });
+    expect(ex.answerKeys()).toEqual(['elicitation-1', 'deploy']);
+
+    ex.forgetAnswer('deploy');
+
+    expect(ex.answerKeys()).toEqual(['elicitation-1']);
+    const signal = capture(() => ex.resolveElicitation(PENDING, 'deploy'));
+    expect(Object.keys(signal.inputRequests)).toEqual(['deploy']);
+    expect(decodeRequestState(signal.requestState, BINDING)).toEqual({ ok: true, responses: { 'elicitation-1': yes } });
+  });
+});
+
 describe('MrtrExchange — a named elicitation', () => {
   it('asks under the name it is given', () => {
     const signal = capture(() =>

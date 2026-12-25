@@ -9,11 +9,14 @@ export interface RunStopsJournal {
   changed(): Promise<void>;
   /** How many calls reached the host so far. */
   arrivals(): number;
+  /** How many calls the run answers from a record, until it made all of them again; then, and without a record, 0. */
+  replaying?(): number;
 }
 
 /**
  * How many turns of the event loop pass with nothing running and no new call before the run counts as settled:
- * Enclave hands the script one result a turn, in call order, and a result can start another call.
+ * Enclave hands the script one result a turn, in call order, and a result can start another call. A run that answers
+ * calls from a record has their results all at once, so a call one of them starts can come that many turns later.
  */
 const QUIET_TURNS = 3;
 
@@ -125,7 +128,7 @@ export class RunStops {
       if (now !== arrivals || this.busy()) {
         arrivals = now;
         quietTurns = 0;
-      } else if (++quietTurns >= QUIET_TURNS) {
+      } else if (++quietTurns >= QUIET_TURNS + (this.journal.replaying?.() ?? 0)) {
         break;
       }
     }

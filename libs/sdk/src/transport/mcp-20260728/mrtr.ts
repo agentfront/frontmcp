@@ -143,6 +143,16 @@ export class MrtrExchange {
     this.binding = params.binding;
   }
 
+  /** The keys of the answers this request has, from this round and the ones before. */
+  answerKeys(): string[] {
+    return Object.keys(this.responses);
+  }
+
+  /** Forgets an answer, in this round and the next ones: when its question is asked again, the client answers anew. */
+  forgetAnswer(key: string): void {
+    delete this.responses[key];
+  }
+
   /** True when the client declared the capability a given request kind needs. */
   supports(kind: MrtrRequestKind): boolean {
     const declared = this.clientCapabilities[CAPABILITY_FOR_KIND[kind].capability];

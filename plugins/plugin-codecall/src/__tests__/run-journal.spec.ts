@@ -2,7 +2,8 @@ import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { createToolCallError, SelfReferenceError, TOOL_CALL_ERROR_CODES } from '../errors';
 import { markReachedTool } from '../runs/call-stage';
-import { jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
+import { journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
+import type { CodeCallJournalEntry } from '../runs/run-record.types';
 import { RunReplay } from '../runs/run-replay';
 
 describe('RunJournal', () => {
@@ -61,6 +62,55 @@ describe('RunJournal', () => {
     const [array, none] = journal.close();
     expect(array.argumentsHash).toBe(sha256Hex('[null]'));
     expect(none.argumentsHash).toBe(sha256Hex('null'));
+  });
+
+  describe('with the arguments of some tools kept', () => {
+    const keepsArgumentsOf = (tool: string) => tool === 'users.move';
+
+    it('keeps them with the result of a call that succeeded, and leaves them out of the metadata', () => {
+      const journal = new RunJournal({ keepResults: true, keepsArgumentsOf });
+      const args = { id: 1, team: 'core' };
+      journal.begin('users.move', args).succeed({ moved: 1 });
+      args.team = 'other';
+      journal.begin('users.move', undefined).succeed({ moved: 0 });
+      journal.begin('users.move', { id: 2 }).fail(createToolCallError(TOOL_CALL_ERROR_CODES.EXECUTION, 'users.move'));
+      journal.begin('users.get', { id: 1 }).succeed({ id: 1 });
+
+      const entries = journal.close();
+      expect(entries.map((entry) => entry.arguments)).toEqual([{ id: 1, team: 'core' }, {}, undefined, undefined]);
+      expect(journalMetadataOf(entries).some((entry) => 'arguments' in entry || 'result' in entry)).toBe(false);
+    });
+
+    it('keeps none without results, and counts them against the most bytes it keeps', () => {
+      const withoutResults = new RunJournal({ keepsArgumentsOf });
+      withoutResults.begin('users.move', { id: 1 }).succeed({ moved: 1 });
+      expect(withoutResults.close()[0]).not.toHaveProperty('arguments');
+
+      const full = new RunJournal({ keepResults: true, keepsArgumentsOf, maxResultBytes: 60 });
+      full.begin('users.move', { id: 1 }).succeed({ moved: 1 });
+      full.begin('users.move', { id: 2, note: 'n'.repeat(60) }).succeed({ moved: 2 });
+      expect(full.close().map(({ result, arguments: args }) => [result, args])).toEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+      ]);
+    });
+
+    it('keeps the corrected arguments of a resumed call, and those of the record for a call it answers from there', () => {
+      const source = (journal: CodeCallJournalEntry[], position: number, corrected?: Record<string, unknown>) => ({
+        journal,
+        pending: { call: { position, tool: 'users.move', argumentsHash: '' }, arguments: corrected },
+      });
+      const resumedFrom = (replay: RunReplay) => new RunJournal({ keepResults: true, keepsArgumentsOf, replay });
+
+      const second = resumedFrom(new RunReplay(source([], 1, { id: 1, team: 'infra' })));
+      second.begin('users.move', { id: 1, team: 'core' }, 0).succeed({ moved: 1 });
+      const [moved] = second.close();
+      expect(moved.arguments).toEqual({ id: 1, team: 'infra' });
+
+      const third = resumedFrom(new RunReplay(source([moved], 2)));
+      third.begin('users.move', { id: 1, team: 'core' }, 0).succeed({ moved: 1 });
+      expect(third.close()[0].arguments).toEqual({ id: 1, team: 'infra' });
+    });
   });
 
   it.each([

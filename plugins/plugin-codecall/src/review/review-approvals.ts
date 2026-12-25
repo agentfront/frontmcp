@@ -24,8 +24,8 @@ export interface ApprovalServiceView {
 export const ApprovalServiceViewToken = Symbol.for('plugin:approval:service') as Reference<ApprovalServiceView>;
 
 /**
- * What a person approves. `id` covers this script, this call's arguments and the review policy version; the
- * Approval plugin's record binds the caller and the expiry. A grant of it lets one call run, or the grant's
+ * What a person approves. `id` covers this script, the tool the call reaches, its arguments and the review policy
+ * version; the Approval plugin's record binds the caller and the expiry. A grant of it lets one call run, or the grant's
  * `metadata.maxCalls` calls. `anyArgumentsId` covers any arguments of this tool in this script, for the grant's
  * `metadata.maxCalls` calls. Without a tool, `id` covers one run of the whole script.
  */
@@ -55,6 +55,8 @@ export interface ReviewApprovalsOptions {
   approvalContext?: { type: string; identifier: string };
   /** Approval ids a person approved during this request, through elicitation; a call's is spent by the call it lets run. */
   granted: Set<string>;
+  /** The full name of the tool a script's name reaches now, which is the one an approval is for. */
+  fullNameOf: (toolName: string) => string | undefined;
   /** What the Approval plugin's grants let through; without it, none of them counts. */
   ledger?: CodeCallApprovalLedger;
   /** The run the approvals are for, which holds a grant of its whole script for itself and its resumes. */
@@ -86,11 +88,12 @@ export class ReviewApprovals {
     const { scriptHash, policyVersion } = this.options;
     if (!call) return { id: approvalIdOf({ scriptHash, policyVersion }) };
     const argumentsHash = argumentsHashOf(call.args);
+    const tool = this.calledToolOf(call.toolName);
     return {
-      id: approvalIdOf({ scriptHash, policyVersion, toolName: call.toolName, argumentsHash }),
+      id: approvalIdOf({ scriptHash, policyVersion, ...tool, argumentsHash }),
       toolName: call.toolName,
       argumentsHash,
-      anyArgumentsId: approvalIdOf({ scriptHash, policyVersion, toolName: call.toolName }),
+      anyArgumentsId: approvalIdOf({ scriptHash, policyVersion, ...tool }),
     };
   }
 
@@ -103,7 +106,7 @@ export class ReviewApprovals {
     const subject: Record<string, string> = {
       scriptHash: this.options.scriptHash,
       budget,
-      toolName: call.toolName,
+      ...this.calledToolOf(call.toolName),
       argumentsHash,
     };
     if (call.callIndex !== undefined) subject['callIndex'] = String(call.callIndex);
@@ -130,6 +133,12 @@ export class ReviewApprovals {
     const records = await this.recordsOf(reference.id);
     if (records.some((record) => record.state === DENIED)) return DENIED;
     return records.filter((record) => record.state === APPROVED).map((record) => this.grantOf(reference.id, record));
+  }
+
+  /** What an approval names a call's tool by: the name the script calls it, and the tool that name reaches now. */
+  private calledToolOf(toolName: string): Record<string, string> {
+    const fullName = this.options.fullNameOf(toolName);
+    return { toolName, ...(fullName !== undefined && { fullName }) };
   }
 
   private grantedInRequest(reference: CodeCallApprovalReference, consume: boolean): boolean {

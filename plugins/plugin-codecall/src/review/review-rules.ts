@@ -49,12 +49,25 @@ const MAX_TOOL_NAME_CHARS = 128;
 export const NO_APPROVAL_CHANNEL =
   'nobody can approve it here: the server has no Approval plugin, and the client does not support elicitation';
 
+/** What a `denied` adds when the reviewers want a person to approve a resume's arguments. */
+export const NO_APPROVAL_OF_ARGUMENTS =
+  "nobody can approve a resume's arguments here: only the Approval plugin can, and the server does not have it";
+
 function locationOf(call: { location?: ScriptLocation } | undefined): Pick<ReviewFinding, 'location'> {
   return call?.location ? { location: { line: call.location.line, column: call.location.column } } : {};
 }
 
 function shownNameOf(toolName: string): string {
   return toolName.slice(0, MAX_TOOL_NAME_CHARS);
+}
+
+function destructiveFinding(call: NamedCall): ReviewFinding {
+  return {
+    rule: 'destructive-tool',
+    message: `Tool "${call.toolName}" is destructive and needs a person's approval, but ${NO_APPROVAL_CHANNEL}`,
+    toolName: call.toolName,
+    ...locationOf(call),
+  };
 }
 
 function needsChanges(findings: ReviewFinding[]): RulesVerdict {
@@ -99,6 +112,8 @@ export class ReviewRules {
   /** The rules over one call, with the arguments it really has; a `keep` or `recall` reaches no tool. */
   reviewCall(toolName: string, args: unknown): RulesVerdict {
     if (isKeptValueCall(toolName)) return { approvalCalls: [] };
+    // The tool as it is at this call
+    this.tools.set(toolName, this.context.toolOf(toolName));
     const unavailable = this.unavailableFindings([{ toolName }]);
     if (unavailable.length > 0) return this.denial(unavailable);
     const noChannel = this.noApprovalChannelFindings([{ toolName }]);
@@ -107,6 +122,12 @@ export class ReviewRules {
     const changes = this.inputFindings(toolName, argumentRecord, true);
     if (changes.length > 0) return needsChanges(changes);
     return { approvalCalls: this.isDestructive(toolName) ? [{ toolName, args }] : [] };
+  }
+
+  /** The `destructive` rule over a call of a destructive tool, judged with its arguments. */
+  reviewDestructiveCall(call: ApprovalCall): RulesVerdict {
+    if (!this.context.hasApprovalChannel) return this.denial([destructiveFinding(call)]);
+    return { approvalCalls: [call] };
   }
 
   private toolOf(name: string): ReviewedTool | undefined {
@@ -141,14 +162,7 @@ export class ReviewRules {
 
   private noApprovalChannelFindings(calls: readonly NamedCall[]): ReviewFinding[] {
     if (this.context.hasApprovalChannel) return [];
-    return calls
-      .filter((call) => this.isDestructive(call.toolName))
-      .map((call) => ({
-        rule: 'destructive-tool',
-        message: `Tool "${call.toolName}" is destructive and needs a person's approval, but ${NO_APPROVAL_CHANNEL}`,
-        toolName: call.toolName,
-        ...locationOf(call),
-      }));
+    return calls.filter((call) => this.isDestructive(call.toolName)).map(destructiveFinding);
   }
 
   private inputFindings(

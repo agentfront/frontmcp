@@ -87,6 +87,35 @@ describe('CodeCallPlugin', () => {
       );
     });
 
+    it('warns at its start about each recordsChanged budget in Cloudflare KV, and names the storages that count', async () => {
+      const window = { limit: 10, windowSeconds: 3600 };
+      const calls = { name: 'calls-per-hour', counts: 'toolCalls' as const, ...window };
+      const records = ['records-per-hour', 'records-per-day'].map((name) => ({
+        name,
+        counts: 'recordsChanged' as const,
+        ...window,
+      }));
+      const namespace = { get: async () => null, put: async () => undefined, delete: async () => undefined };
+      const cloudflareKv = { namespace: { ...namespace, list: async () => ({ keys: [], list_complete: true }) } };
+      const kv = { type: 'cloudflare-kv' as const, cloudflareKv };
+      const warningsOf = async (budgets: CodeCallPluginOptionsInput['budgets']) => {
+        const warnings: string[] = [];
+        const provider = CodeCallPlugin.dynamicProviders({ budgets }).find(({ name }) => name === 'codecall:budgets');
+        await (provider as FactoryProvider).useFactory({ warn: (text: string) => void warnings.push(text) } as never);
+        return warnings;
+      };
+
+      const [warning, ...others] = await warningsOf({ limits: [calls, ...records], storage: kv });
+
+      expect(others).toEqual([]);
+      expect(warning).toContain(': records-per-hour, records-per-day.');
+      for (const type of ['redis', 'vercel-kv', 'upstash', 'sqlite', 'memory']) expect(warning).toContain(`'${type}'`);
+      expect(await warningsOf({ limits: [calls], storage: kv })).toEqual([]);
+      expect(await warningsOf({ limits: records, storage: { type: 'memory' } })).toEqual([]);
+      // Outside a Worker the binding is missing, and the store falls back to memory
+      expect(await warningsOf({ limits: records, storage: { type: 'cloudflare-kv', fallback: 'memory' } })).toEqual([]);
+    });
+
     it('names a review.storage on Redis among the stores a browser refuses, and registers the approvals store', () => {
       const review = { storage: { type: 'redis' as const, redis: { url: 'redis://127.0.0.1:6379' } } };
 

@@ -31,11 +31,18 @@ export interface RunReviewOptions {
   rules?: ReviewRules;
   /** The server's reviewers, asked after the rules allow a script; loaded when first asked. */
   reviewers: () => Promise<readonly CodeCallPreReviewer[]>;
+  /**
+   * A call of the script, or the one of a `codecall:invoke`, judged with its arguments, when it is of a destructive tool
+   * or reaches none.
+   */
+  destructiveCallOf?: (input: PreReviewInput) => Promise<DestructiveCall | undefined>;
   approvals: ReviewApprovals;
   /** How long one review hook may take, in ms; Enclave's default when unset. */
   timeoutMs?: number;
   /** Whether a person can approve: the Approval plugin is installed, or the client can answer an elicitation. */
   hasApprovalChannel: boolean;
+  /** Why nobody can approve without an approval channel, where that is not what the server and the client support. */
+  noApprovalReason?: string;
   /** The tools that are not read-only and have already run in this run, in the order they first ran. */
   effectsSoFar?: () => readonly string[];
   /** Whether the run can pause at the call asked about now: an approval then resumes it from that call. */
@@ -134,6 +141,12 @@ export function reviewOutcomeOf(
   };
 }
 
+/** A call of a destructive tool, or of a name that reaches no tool, and whether the caller may make it as it is. */
+export interface DestructiveCall {
+  call: ApprovalCall;
+  allowed: boolean;
+}
+
 /** The approval a `needs_approval` refers to, with the call it covers when a rule asked for it. */
 export interface PendingApproval {
   reference: CodeCallApprovalReference;
@@ -146,12 +159,19 @@ export class RunReview {
   pendingApproval?: PendingApproval;
   /** The approval each call that needs one waits for, by its place in the run: a `parallel()` may ask for several. */
   private readonly pendingByCallIndex = new Map<number | undefined, PendingApproval>();
+  /** The calls the caller could not make when they were reviewed, by their place in the run. */
+  private readonly notAllowed = new Set<number | undefined>();
 
   constructor(private readonly options: RunReviewOptions) {}
 
   /** How long one review hook may take, in ms. */
   get timeoutMs(): number {
     return this.options.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
+  }
+
+  /** Whether the run goes on from an earlier one, whose calls ran. */
+  get resumes(): boolean {
+    return this.options.replaysRecord === true;
   }
 
   /** The approvals this run's calls wait for. */
@@ -164,6 +184,14 @@ export class RunReview {
     return this.pendingByCallIndex.get(callIndex) ?? this.pendingApproval;
   }
 
+  /**
+   * Whether the caller could not make the call at `callIndex` (`codecall:invoke`'s, without one) when it was reviewed: it
+   * reached no tool, or a destructive one the caller's authorities refuse it with. Such a call does not run.
+   */
+  refusedAtReview(callIndex?: number): boolean {
+    return this.notAllowed.has(callIndex);
+  }
+
   /** Enclave's `review` option for the run. */
   get hooks(): ReviewOptions {
     const { timeoutMs } = this.options;
@@ -171,7 +199,7 @@ export class RunReview {
   }
 
   readonly pre = async (input: PreReviewInput): Promise<ReviewDecision> => {
-    const verdict = this.rulesVerdictOf(input);
+    const verdict = await this.rulesVerdictOf(input);
     if (verdict?.refusal) return verdict.refusal;
     const asksApprovals = input.phase === 'call' || !this.options.replaysRecord;
     const callIndex = input.phase === 'call' ? input.callIndex : undefined;
@@ -195,11 +223,16 @@ export class RunReview {
     return ALLOW;
   };
 
-  private rulesVerdictOf(input: PreReviewInput): RulesVerdict | undefined {
-    const { rules } = this.options;
+  private async rulesVerdictOf(input: PreReviewInput): Promise<RulesVerdict | undefined> {
+    const { rules, destructiveCallOf } = this.options;
     if (!rules) return undefined;
-    if (input.phase === 'script') return rules.reviewScript(input.analysis);
-    return rules.reviewCall(input.toolName, input.args);
+    const verdict =
+      input.phase === 'script' ? rules.reviewScript(input.analysis) : rules.reviewCall(input.toolName, input.args);
+    if (!destructiveCallOf || verdict.refusal || verdict.approvalCalls.length > 0) return verdict;
+    const destructive = await destructiveCallOf(input);
+    if (destructive?.allowed) return rules.reviewDestructiveCall(destructive.call);
+    if (destructive) this.notAllowed.add(input.phase === 'call' ? input.callIndex : undefined);
+    return verdict;
   }
 
   private approvalOfCall(
@@ -232,7 +265,11 @@ export class RunReview {
       return { ...request, decision: 'denied', reason: `${request.reason}; a person refused the approval` };
     }
     if (!this.options.hasApprovalChannel) {
-      return { ...request, decision: 'denied', reason: `${request.reason}; ${NO_APPROVAL_CHANNEL}` };
+      return {
+        ...request,
+        decision: 'denied',
+        reason: `${request.reason}; ${this.options.noApprovalReason ?? NO_APPROVAL_CHANNEL}`,
+      };
     }
     const repeated = consume && pending.call ? (this.options.effectsSoFar?.() ?? []) : [];
     if (pending.call && repeated.length > 0 && !this.options.canPause?.()) {

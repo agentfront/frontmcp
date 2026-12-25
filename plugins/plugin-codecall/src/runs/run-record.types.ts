@@ -57,6 +57,11 @@ export interface CodeCallJournalEntry {
   resultBytes?: number;
   /** The result itself, kept only in the record of a run that can be replayed. */
   result?: unknown;
+  /**
+   * The arguments the call ran with, for a tool whose `authorities` may read them: a resume judges them again. Kept only
+   * with {@link result}.
+   */
+  arguments?: Record<string, unknown>;
   /** The error the script got for a failed call, kept only in the record of a run that can be replayed. */
   error?: CodeCallScriptError;
   /** The call-phase decision that refused the call (`phase: 'review'`), only with `runs.resume`. */
@@ -88,8 +93,13 @@ export interface CodeCallRunPause {
   script: string;
   /** The script's own `allowedTools`, which narrow the resumed run too. */
   allowedTools?: string[];
-  /** The corrected arguments a resume sent for the paused call, when the run paused at that same call again. */
+  /** The corrected arguments a resume sent last for the paused call, which a later resume runs it with. */
   arguments?: Record<string, unknown>;
+  /**
+   * The position of the call that the corrected arguments of each `codecall:resume` of the run were first sent for, by
+   * their SHA-256 (hex). Sent again without a `position`, they are taken for that call, never for another one.
+   */
+  sentArguments?: Record<string, number>;
   /** Its replay needs an Enclave that judges replayed calls by their recorded times (2.21.1 and later). */
   needsReplayedCalls?: boolean;
 }

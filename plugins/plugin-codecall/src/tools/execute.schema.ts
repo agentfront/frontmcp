@@ -57,8 +57,9 @@ const BUDGET_PAUSED_LINE = ' With "paused", codecall:resume the run instead, onc
 const PAUSED_LINE =
   '\nPAUSED: a result with "paused" stopped before that call, which did not run. Calls before or beside it in a ' +
   'parallel() that completed ran once, and resume answers them from the record; other refused calls are asked again. ' +
-  'Fix the cause (approval, or corrected arguments), then codecall:resume { runId, arguments? } instead of sending ' +
-  'the script again; codecall:cancel drops the run.';
+  'Fix the cause (approval, or corrected arguments), then codecall:resume { runId, arguments?, position? } instead of ' +
+  'sending the script again, with paused.call.position as the position of corrected arguments; codecall:cancel drops ' +
+  'the run.';
 
 /**
  * The `codecall:execute` description for the server's resolved `vm` options, whether its `review` is on, how long
@@ -276,7 +277,7 @@ export const codeCallDeniedResultSchema = z.object({
   ...runFields,
 });
 
-/** The review itself failed: the same script can be sent again. */
+/** The review itself failed: the message says what ran, and how to go on. */
 export const codeCallReviewFailedResultSchema = z.object({
   status: z.literal('review_failed'),
   error: z.object({ message: z.string() }),

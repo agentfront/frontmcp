@@ -1,7 +1,7 @@
 import { randomUUID } from '@frontmcp/utils';
 
 import type { CodeCallRunsOptions } from '../codecall.types';
-import { reachedTool, type RunJournal } from './run-journal';
+import { argumentsHashOf, reachedTool, type RunJournal } from './run-journal';
 import type { CodeCallRunInput } from './run-record.store';
 import type { CodeCallJournalEntry, CodeCallRunPause, CodeCallRunStatus } from './run-record.types';
 import { isReplayable, type RunReplay, type RunReplayPending, type RunReplaySource } from './run-replay';
@@ -91,12 +91,13 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
 /**
  * The call a run stopped before, when the run can pause there (see {@link stoppedAtOf}): every call of the run settled
  * (a `parallel()`'s calls beside it too), the calls before it are answered again as the script got them (none of them
- * another `needs_approval`), and replaying the calls a resume answers from the record stays clear of Enclave's
- * detectors. Nothing the tool or its error says decides it.
+ * another `needs_approval`), replaying the calls a resume answers from the record stays clear of Enclave's detectors,
+ * and a run that replays another made every call that one recorded, so its own record holds them too. Nothing the tool
+ * or its error says decides it.
  */
 export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): CodeCallJournalEntry | undefined {
   const { replay } = journal;
-  if (!replay || !journal.replayable) return undefined;
+  if (!replay || !journal.replayable || replay.diverged || journal.callsNotMade.length > 0) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
@@ -137,6 +138,7 @@ export function resumeSourceOf(
     journal: kept.map((entry) => ({ ...entry, arrivedAtMs: arrivalOf(entry.position) })),
     ...journal.replay?.readsBefore(lastIndex),
     pending: { call, ...(corrected && { arguments: corrected }) },
+    ...(previous?.sentArguments && { sentArguments: previous.sentArguments }),
   };
 }
 
@@ -178,7 +180,8 @@ export function pausedRunOf(
     Date.parse(run.startedAt) + limits.lifetimeSeconds * 1000,
   );
   if (!(expiresAt > now)) return undefined;
-  const { journal: entries, clock, random, outputs, pending: resumed } = resumeSourceOf(journal, pending, previous);
+  const source = resumeSourceOf(journal, pending, previous);
+  const { journal: entries, clock, random, outputs, pending: resumed, sentArguments } = source;
   const pause: CodeCallRunPause = {
     id: randomUUID(),
     call: resumed.call,
@@ -187,6 +190,7 @@ export function pausedRunOf(
     script: script.script,
     ...(script.allowedTools && { allowedTools: script.allowedTools }),
     ...(resumed.arguments && { arguments: resumed.arguments }),
+    ...(sentArguments && { sentArguments }),
     ...(needsReplayedCalls(journal, pending) && { needsReplayedCalls: true }),
   };
   return {
@@ -199,6 +203,22 @@ export function pausedRunOf(
 function needsReplayedCalls(journal: RunJournal, pending: CodeCallJournalEntry): boolean {
   const { lastIndex, prefix } = replayExtentOf(journal, pending);
   return journal.replay?.needsCallTimes(lastIndex, prefix) === true;
+}
+
+/** The position of the call the corrected arguments `args` were sent for before; undefined when they were not. */
+export function sentForCallOf(pause: CodeCallRunPause, args: Record<string, unknown>): number | undefined {
+  return sentArgumentsOf(pause)?.[argumentsHashOf(args)];
+}
+
+/** `pause` with the corrected arguments `args` for its call. Those sent for another call before stay noted for that one. */
+export function correctedPauseOf(pause: CodeCallRunPause, args: Record<string, unknown>): CodeCallRunPause {
+  const sentArguments = { [argumentsHashOf(args)]: pause.call.position, ...sentArgumentsOf(pause) };
+  return { ...pause, arguments: args, sentArguments };
+}
+
+/** What the run's resumes sent so far, with the arguments the pause keeps, which an earlier version did not note. */
+export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCallRunPause) {
+  return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
 }
 
 /** What the agent is told about a paused run. */

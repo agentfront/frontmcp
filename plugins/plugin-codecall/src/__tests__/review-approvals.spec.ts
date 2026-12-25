@@ -35,6 +35,7 @@ function approvalsWith(
   runId = 'run-1',
 ) {
   return new ReviewApprovals({
+    fullNameOf: (name) => name,
     scriptHash: 'a'.repeat(64),
     policyVersion: 'v1',
     maxAgeMs: HOUR_MS,
@@ -63,6 +64,7 @@ describe('ReviewApprovals', () => {
     expect(approvals.referenceFor({ ...CALL, args: { id: 'u2' } }).anyArgumentsId).toBe(reference.anyArgumentsId);
     expect(approvals.referenceFor()).toEqual({ id: expect.stringMatching(/^codecall:approval:/) });
     const otherPolicy = new ReviewApprovals({
+      fullNameOf: (name) => name,
       scriptHash: 'a'.repeat(64),
       policyVersion: 'v2',
       maxAgeMs: HOUR_MS,
@@ -82,6 +84,7 @@ describe('ReviewApprovals', () => {
     const reference = approvalsWith().referenceFor(CALL);
     const granted = new Set([reference.id]);
     const approvals = new ReviewApprovals({
+      fullNameOf: (name) => name,
       scriptHash: 'a'.repeat(64),
       policyVersion: 'v1',
       maxAgeMs: HOUR_MS,
@@ -201,6 +204,7 @@ describe('ReviewApprovals', () => {
   it('counts no grant of the Approval plugin without a ledger', async () => {
     const reference = approvalsWith().referenceFor(CALL);
     const approvals = new ReviewApprovals({
+      fullNameOf: (name) => name,
       scriptHash: 'a'.repeat(64),
       policyVersion: 'v1',
       maxAgeMs: HOUR_MS,

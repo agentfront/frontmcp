@@ -2,6 +2,7 @@ import type { OnShutdown, Reference } from '@frontmcp/sdk';
 import { randomUUID, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
 import type { CodeCallBudget } from '../codecall.types';
+import { UsedAnswers } from '../review/used-answers';
 
 /** A budget the caller reached the limit of, and the seconds until its window ends. */
 export interface ExceededBudget {
@@ -18,11 +19,16 @@ export interface CallReservation {
 
 /** Each caller's counts in shared storage: one key per budget, caller and fixed window, kept for at least the window. */
 export class CodeCallBudgetStore implements OnShutdown {
+  /** The answers people gave through elicitation that a request used, on a server without `review`. */
+  readonly answers: UsedAnswers;
+
   constructor(
     private readonly storage: NamespacedStorage,
     readonly budgets: readonly CodeCallBudget[],
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.answers = new UsedAnswers(storage);
+  }
 
   /** The budgets the caller reached in their windows. */
   async exceededOf(caller: string): Promise<ExceededBudget[]> {
