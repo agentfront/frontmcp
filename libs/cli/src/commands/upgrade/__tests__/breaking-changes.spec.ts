@@ -213,6 +213,7 @@ describe('breaking-changes catalog', () => {
       'BC-092',
       'BC-093',
       'BC-094',
+      'BC-095',
     ]);
   });
 
@@ -261,6 +262,7 @@ describe('breaking-changes catalog', () => {
         'BC-092',
         'BC-093',
         'BC-094',
+        'BC-095',
         ...twoIds,
       ]);
       expect(entriesBetween(catalog, '1.15.10', '2.0.0').map((entry) => entry.id)).toEqual(twoIds);
