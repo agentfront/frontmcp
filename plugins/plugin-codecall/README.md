@@ -413,27 +413,29 @@ at that call, the calls that completed before it and beside it with their result
   continues the run while it waits, for example after the user connected the account the `-32042` page or the `isError`
   result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it `paused`. What
   the client answers is about the call as it was asked: when a `codecall.resume` gave the call other arguments since, a
-  retry on 2026-07-28 runs nothing, and answers `denied` with `paused`, also when it sends the arguments the client was
-  asked about. So does a retry whose `requestState` expired, is missing or cannot be verified, once a `codecall.resume`
-  gave the call arguments: resume the run, and the client is asked again. Such a retry of a `codecall.resume` that sends
-  `arguments` is a new resume instead. A resume that is still checked when another one gives the call other arguments
-  runs nothing either, with the same answer. The calls that completed answer from the record and never run again; the
-  stopped call runs again, from its start, with the same idempotency key, then the rest of the script. A tool that calls
-  `codecall.execute` or `codecall.resume` more than once in one request gets each call's own continuation back; a call
-  whose run already answered in that request, after a person approved it or a call with effects, does not run again on
-  the retry, which gets what it answered (see [Several calls in one request](#several-calls-in-one-request)), or
-  `RUN_ALREADY_ENDED` without `review` and `budgets`, whose storage keeps that. When the request cannot be linked to the
-  pause (the store failed) and the request carries no continuation, the run answers with its `runId` and `paused`
-  instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the script again.
+  retry on 2026-07-28 runs nothing, also when it sends the arguments the client was asked about, and answers `denied`
+  with `paused`, or `RUN_NOT_PAUSED` once the run went on. So does a retry whose `requestState` expired, is missing or
+  cannot be verified, once a `codecall.resume` gave the call arguments: resume the run, and the client is asked again.
+  Such a retry of a `codecall.resume` that sends `arguments` is a new resume instead. A resume that is still checked
+  when another one gives the call other arguments runs nothing either, with the same answer. The calls that completed
+  answer from the record and never run again; the stopped call runs again, from its start, with the same idempotency
+  key, then the rest of the script. A tool that calls `codecall.execute` or `codecall.resume` more than once in one
+  request gets each call's own continuation back; a call whose run already answered in that request, after a person
+  approved it or a call with effects, does not run again on the retry, which gets what it answered (see [Several calls
+  in one request](#several-calls-in-one-request)), or `RUN_ALREADY_ENDED` without `review` and `budgets`, whose storage
+  keeps that. When the request cannot be linked to the pause (the store failed) and the request carries no continuation,
+  the run answers with its `runId` and `paused` instead of the request, saying to continue it with `codecall.resume`, so
+  the retry does not run the script again.
 - **Each call asks under its own keys.** A call's requests for input are keyed by the run and the call's position
-  (`codecall/<runId>/<position>/elicitation-1`), and CodeCall's own question about a person's approval by the run and
-  the approval it asks for (`codecall/<runId>/<position>/approval/<the hash in approval.id>/elicitation-1`): two calls
-  of a `parallel()` that ask at once get one question each, and each gets its own answer, whatever order they ask in on
-  the retry. Every call that asked runs again on the retry; none is answered from the record. When the script runs again
-  from its start, a call that asked keeps the position it asked at, also when the script makes its calls in another
-  order. What the tool of a `codecall.invoke` asks keeps the keys it has without CodeCall (`elicitation-1`), and what a
-  tool asks that another tool calls with `this.callTool()`, `codecall.invoke` too, is keyed by that call
-  (`tool:<name>:<n>/elicitation-1`).
+  (`codecall/<runId>/<position>/elicitation-1`), and once a `codecall.resume` corrected its arguments, by their hash too
+  (`codecall/<runId>/<position>/<hash>/elicitation-1`): the client is asked again when the call gets others. CodeCall's
+  own question about a person's approval is keyed by the run and the approval it asks for
+  (`codecall/<runId>/<position>/approval/<the hash in approval.id>/elicitation-1`). Two calls of a `parallel()` that ask
+  at once get one question each, and each gets its own answer, whatever order they ask in on the retry. Every call that
+  asked runs again on the retry; none is answered from the record. When the script runs again from its start, a call
+  that asked keeps the position it asked at, also when the script makes its calls in another order. What the tool of a
+  `codecall.invoke` asks keeps the keys it has without CodeCall (`elicitation-1`), and what a tool asks that another
+  tool calls with `this.callTool()`, `codecall.invoke` too, is keyed by that call (`tool:<name>:<n>/elicitation-1`).
 - **Once.** The retry claims the pause as a resume does: of two retries, on this instance or another one sharing the
   storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired or already
   went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), one whose run `codecall.cancel` ended gets `RUN_CANCELLED`,

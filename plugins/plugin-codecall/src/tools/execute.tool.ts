@@ -1055,13 +1055,16 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /**
    * The input scope of a call of the script: the run and the call's position. A script that runs again from its start
    * may make its calls in another order, so a call that asked before keeps the position it asked at, and another call
-   * that comes there gets one of its own.
+   * that comes there gets one of its own. A call with corrected arguments has their hash in it too: it may get others
+   * before it runs, and the client's answers are about those the tool asked with, whatever the retry says of them.
    */
   private inputScopeOf(name: string, args: unknown, place: number | undefined, journal: RunJournal): string {
     const prefix = `${runScopeOf(this.scriptRunId)}/`;
     const since = journal.replay?.firstLiveCall;
     const scope = this.inputExchange()?.callScope?.({ prefix, name, args, place, since, exact: true });
-    return scope ?? `${prefix}${place ?? 'call'}`;
+    const own = scope ?? `${prefix}${place ?? 'call'}`;
+    const isCorrected = place !== undefined && journal.replay?.isCorrected(place - 1);
+    return isCorrected ? `${own}/${argumentsHashOf(args)}` : own;
   }
 
   /** `keep` and `recall` for this caller, while `keep.enabled` is true. */

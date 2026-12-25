@@ -258,6 +258,11 @@ export class RunReplay {
     return point.at - this.startedAt;
   }
 
+  /** Whether the call at `callIndex` runs with the agent's corrected arguments. */
+  isCorrected(callIndex: number): boolean {
+    return this.pendingAt(callIndex) && this.source?.pending?.arguments !== undefined;
+  }
+
   /** The arguments the call at `callIndex` runs with: the agent's corrected ones for the pending call. */
   argumentsFor<T>(callIndex: number, args: T): T | Record<string, unknown> {
     return (this.pendingAt(callIndex) && this.source?.pending?.arguments) || args;

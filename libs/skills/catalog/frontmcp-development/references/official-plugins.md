@@ -230,9 +230,10 @@ the signal goes out unchanged. The client's retry continues it: on protocol 2026
 `codecall.execute` (same script and `allowedTools`) from the same owner continues it while it waits, as does
 `codecall.resume` with its `runId`. The completed calls answer from the record and never run again; the stopped call
 runs again with the same idempotency key, then the rest of the script. Each call asks the client under keys of its own
-(`codecall/<runId>/<position>/elicitation-1`, for `codecall.invoke` its place in the request), so two calls of a
-`parallel()`, or two invokes of one request, never swap answers, and CodeCall's own
-question about a person's approval is kept and continued the same way. Of two retries, on any instance sharing the
+(`codecall/<runId>/<position>/elicitation-1`, with the hash of corrected arguments after the position, for
+`codecall.invoke` its place in the request), so two calls of a `parallel()`, or two invokes of one request, never swap
+answers, and CodeCall's own question about a person's approval is kept and continued the same way. Of two retries, on
+any instance sharing the
 store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a run that expired or already went on is
 refused, a retry of a run `codecall.cancel` ended gets `RUN_CANCELLED`, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
 may run, and a store that cannot read the link refuses it as retryable (`RUN_LOOKUP_FAILED`) rather than running it
@@ -297,7 +298,8 @@ failed before the run took them (while another request was resuming it, for one)
 happened to two sets. An answer that says the server could not note the arguments means that they need it too. On
 protocol 2026-07-28 a retry with a person's answer makes the call only with the arguments they were asked about: when
 another resume gave it others since, or its `requestState` expired, is missing or cannot be verified, it answers
-`denied` with `paused`, and a new resume asks again. A tool of yours that asks the client before it calls
+`denied` with `paused` (`RUN_NOT_PAUSED` once the run went on), and a new resume asks again. A question of the call's
+tool is asked again when the call gets other arguments. A tool of yours that asks the client before it calls
 `codecall.resume` must send it. Arguments the record has no room for in `runs.maxRecordBytes` are refused with
 `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The answer is a `codecall.execute` result, which may pause again.
 `codecall.status` reads a run, and `codecall.cancel` ends a paused one and removes the link of its request (a later
