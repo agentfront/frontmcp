@@ -16,11 +16,9 @@ npm install @frontmcp/plugin-approval @frontmcp/sdk
 ```
 
 Requires Node.js 24 or later. Keep `@frontmcp/sdk` on the same version as this package. Approvals
-are kept in memory unless you configure `storage`. Redis support (`ioredis`) is included; for other stores, install
-their client yourself:
-
-- `@upstash/redis`, an optional peer dependency, for `storage: { type: 'upstash' }`.
-- `@upstash/redis` for `storage: { type: 'upstash' }`.
+are kept in memory unless you configure `storage`. Redis support (`ioredis`) is included. For
+`storage: { type: 'upstash' }`, install `@upstash/redis` too, and for `storage: { type: 'sqlite' }`,
+`@frontmcp/storage-sqlite`.
 
 This plugin isn't part of the [`@frontmcp/plugins`](https://www.npmjs.com/package/@frontmcp/plugins) meta-package.
 
@@ -78,12 +76,12 @@ class HelpDeskApp {}
 export default class Server {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-approval/examples/basic) is a small
+server you can run, with these two tools and a test.
+
 - **Tool ids are `<app id>.<tool name>`**, like `help-desk.delete_ticket`. Granting `'delete_ticket'` records an
   approval nothing checks.
-- **Approvals belong to the caller**, so use the plugin with signed-in users. An anonymous caller can get a new
-  identity on every request, and an approval granted to them then never applies to their next call.
-- **Don't let the model approve its own calls.** A tool that grants without asking a person makes the gate protect
-  nothing. Grant after a form the user answers, as above, or from a caller with more rights.
+- **Approvals belong to the caller**, so use the plugin with signed-in users: see [Several callers](#several-callers).
 - **A field needs its plugin.** A server where a tool has `approval` and no `ApprovalPlugin` reaches it doesn't start:
   it fails with `UnenforcedMetadataError`.
 - `ApprovalPlugin.init()` with no argument, and `plugins: [ApprovalPlugin]`, use the defaults.
@@ -152,18 +150,6 @@ To grant or revoke for someone other than the caller, like a lead approving a te
 `this.get(ApprovalStoreToken)` returns it, with `grantApproval({ toolId, scope, userId?, sessionId?, ttlMs?, grantedBy?, ... })`
 and `revokeApproval(...)`.
 
-A user's approvals belong to its `sub`. A user whose token comes from another issuer than the server's own (transparent
-mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`), or whose token from local or remote mode names
-another issuer in `sub_id`, is named by issuer and subject, and so is every user of a server whose apps sign users in in
-more than one way (the issuer is then the one of the app's sign-in, `authInfo.extra.signInIssuer`) and every user a host
-names in process with the `iss` of another issuer,
-`issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the same `sub`
-at two issuers is two users. That id is the `userId` of its records and of webhook and recheck requests. To grant
-through the store for such a user, pass `userId: approvalUserId(sub, { principalIssuer, tenant })`. An own-issuer `sub`
-that itself starts with `principal:`, `issuer-principal:` or `tenant-principal:` is named `principal:<sub>`.
-The store keeps the records of such ids under a `caller:` key part (a call without a session has the session id
-`stateless-caller:<id>`), so no record kept before the upgrade for a `sub` spelled like one of these ids is read for it.
-
 ## Scopes
 
 `ApprovalScope` is a string enum:
@@ -176,9 +162,6 @@ The store keeps the records of such ids under a `caller:` key part (a call witho
 | `CONTEXT_SPECIFIC` | `'context_specific'` | Approves only for calls in that context, which `authInfo.extra.approvalContext` carries. |
 | `TOOL_SPECIFIC`    | `'tool_specific'`    | A label. Nothing in the plugin grants it.                                                |
 
-Under MCP protocol 2026-07-28, clients have no sessions, so a session approval is kept per user and lasts until it's
-revoked or expires. Grant time-limited approvals when that matters.
-
 ## Options
 
 ```ts
@@ -189,7 +172,7 @@ ApprovalPlugin.init({
 
 | Option                   | Default            | Description                                                                                                                                                                                                                                                                                                |
 | ------------------------ | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage`                | `{ type: 'auto' }` | Where approvals are kept: `'memory'`, `'redis'`, `'upstash'`, `'cloudflare-kv'` or `'auto'`. `'auto'` picks Upstash or Redis from their environment variables, and memory otherwise.                                                                                                                       |
+| `storage`                | `{ type: 'auto' }` | Where approvals are kept: `'memory'`, `'redis'`, `'upstash'`, `'sqlite'`, `'cloudflare-kv'`, `'cloudflare-d1'`, `'cloudflare-durable-object'` or `'auto'`. `'auto'` picks Upstash or Redis from their environment variables, and memory otherwise.                                                         |
 | `storageInstance`        |                    | A storage you made with `createStorage()` from `@frontmcp/utils`. Wins over `storage`.                                                                                                                                                                                                                     |
 | `namespace`              | `'approval'`       | The prefix of the plugin's keys.                                                                                                                                                                                                                                                                           |
 | `cleanupIntervalSeconds` | `60`               | How often expired approvals are deleted. `0` turns it off.                                                                                                                                                                                                                                                 |
@@ -211,6 +194,39 @@ ApprovalPlugin.init({
 In a browser build (`create()` in a web page, WebMCP), `storage: { type: 'redis' }` or `{ type: 'sqlite' }` throws
 `BrowserStoreUnavailableError` from `init()`, naming `storage: { type: 'memory' }`: a page has no TCP socket and no
 file. `{ type: 'auto' }` picks memory there.
+
+## Several callers
+
+The plugin keeps every approval and denial with who gave it, those revoked in the last 24 hours, and in webhook mode the
+requests that wait for a decision. Each record belongs to a session, a user or both:
+
+| The caller of a request                                           | Finds the approvals of                                     |
+| ----------------------------------------------------------------- | ---------------------------------------------------------- |
+| A signed-in user, in a session                                    | that session, and the user in every session                |
+| A signed-in user without a session (MCP 2026-07-28 clients)       | the user: session approvals are kept per user here         |
+| An anonymous caller, in a session                                 | that session                                               |
+| A caller with neither, such as an anonymous MCP 2026-07-28 client | none: an approval granted to them applies to no later call |
+
+Without sessions, a session approval lasts until it is revoked or expires. Grant time-limited approvals when that
+matters.
+
+`this.approval` reads, grants and revokes for the caller of the request only: another caller's records never come back
+from `queryApprovals()`. The store behind `ApprovalStoreToken` has no such limit. It reads and changes the records of
+everyone, so check who asks before you use it.
+
+### User ids
+
+A user's approvals belong to its `sub`. A user whose token comes from another issuer than the server's own (transparent
+mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`), or whose token from local or remote mode names
+another issuer in `sub_id`, is named by issuer and subject, and so is every user of a server whose apps sign users in in
+more than one way (the issuer is then the one of the app's sign-in, `authInfo.extra.signInIssuer`) and every user a host
+names in process with the `iss` of another issuer,
+`issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the same `sub`
+at two issuers is two users. That id is the `userId` of its records and of webhook and recheck requests. To grant
+through the store for such a user, pass `userId: approvalUserId(sub, { principalIssuer, tenant })`. An own-issuer `sub`
+that itself starts with `principal:`, `issuer-principal:` or `tenant-principal:` is named `principal:<sub>`.
+The store keeps the records of such ids under a `caller:` key part (a call without a session has the session id
+`stateless-caller:<id>`), so no record kept before the upgrade for a `sub` spelled like one of these ids is read for it.
 
 ## Audit trail
 
@@ -275,13 +291,13 @@ ApprovalPlugin.init({
 });
 ```
 
-| Option                 | Default                | Description                                                                                                                                      |
-| ---------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `webhook.url`          |                        | Where requests are POSTed. `https://`; `http://localhost`, `127.0.0.1` or `[::1]` only when `NODE_ENV` isn't `production`. No credentials in it. |
-| `webhook.secret`       |                        | Signs each request and verifies each callback. Required with `url`. A `whsec_` secret (Standard Webhooks) is base64 after the prefix.            |
-| `webhook.includeJwt`   | `false`                | Adds the caller's access token to the request as `jwt`. Set it only when the approval system must act as the caller.                             |
-| `webhook.challengeTtl` | `300`                  | Seconds a request waits for its decision, and a denial without `ttlMs` lasts.                                                                    |
-| `webhook.callbackPath` | `'/approval/callback'` | The path the server takes decisions on (`POST`).                                                                                                 |
+| Option                 | Default                | Description                                                                                                                                                                        |
+| ---------------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webhook.url`          |                        | Where requests are POSTed. `https://`; `http://localhost`, `127.0.0.1` or `[::1]` only when `NODE_ENV` is `development` or `test`, or with `FRONTMCP_DEV=1`. No credentials in it. |
+| `webhook.secret`       |                        | Signs each request and verifies each callback. Required with `url`. A `whsec_` secret (Standard Webhooks) is base64 after the prefix.                                              |
+| `webhook.includeJwt`   | `false`                | Adds the caller's access token to the request as `jwt`. Set it only when the approval system must act as the caller.                                                               |
+| `webhook.challengeTtl` | `300`                  | Seconds a request waits for its decision, and a denial without `ttlMs` lasts.                                                                                                      |
+| `webhook.callbackPath` | `'/approval/callback'` | The path the server takes decisions on (`POST`).                                                                                                                                   |
 
 The request, sent once per caller and tool until it is decided or `challengeTtl` passes:
 
@@ -290,7 +306,7 @@ The request, sent once per caller and tool until it is decided or `challengeTtl`
   "type": "approval.requested",
   "codeChallenge": "…",
   "codeVerifier": "…",
-  "toolId": "ops:delete_ticket",
+  "toolId": "ops.delete_ticket",
   "toolName": "delete_ticket",
   "category": "delete",
   "riskLevel": "high",
@@ -389,6 +405,49 @@ without `recheck.url`; a URL that isn't `https://` (or loopback outside producti
 `interval` or `maxAttempts` out of range; and a `callbackPath` that isn't a plain path, that the server reserves (the
 MCP endpoint, `/oauth/*`, `/.well-known/*`), or that another `ApprovalPlugin` serves. Up to 1.11.2 these options were
 accepted and ignored.
+
+## Security
+
+- **The check runs before the tool, and before a cached answer**, whether a client or another tool makes the call. An
+  agent's own tools need the plugin on the agent. A recorded denial refuses the call, whatever approvals there are.
+- **Don't let the model approve its own calls.** `this.approval` grants without asking anybody, so a tool that calls it
+  for whoever asks makes the check protect nothing. Grant after a form the user answers, as in [Usage](#usage), or from
+  a caller with more rights.
+- **An approval is for a tool, not for its arguments.** It lets the caller run the tool with any arguments until it
+  expires or is revoked, and a request to your approval system doesn't hold the arguments. Limit it with `maxTtlMs`, or
+  with `alwaysPrompt` for one call per approval.
+- **The storage is trusted.** Records are plain JSON with the session and user ids in them, and they aren't signed, so
+  whoever can write to the storage can approve. Use one that nothing else writes to, with its password from the
+  environment.
+- **Your approval system is trusted.** What it decides is recorded, as far as the tool's `allowedScopes` and `maxTtlMs`
+  allow, and `grantedBy` is kept as it says. Its URL comes from the options, a redirect isn't followed, and it gets the
+  caller's access token only with `webhook.includeJwt` or `recheck.auth: 'jwt'`.
+- **The callback route is open to the network.** A decision counts only with a signature of `webhook.secret` and the
+  secret `codeVerifier` of a waiting request. The server's IP filter and global rate limit apply to the route.
+- **Left to you:** signing users in, who may grant for somebody else, and keeping the [audit trail](#audit-trail), which
+  is off by default.
+
+## Limits
+
+| Limit                                       | Default             | Option                                        |
+| ------------------------------------------- | ------------------- | --------------------------------------------- |
+| How long an approval lasts                  | Until it is revoked | `maxTtlMs` of the tool, or `ttlMs` of a grant |
+| How long a revoked approval can be read     | 24 hours            | None                                          |
+| How often expired records are deleted       | Every 60 seconds    | `cleanupIntervalSeconds`                      |
+| Delegations a delegated approval may name   | 3                   | `maxDelegationDepth`                          |
+| Wait for a webhook decision                 | 300 seconds         | `webhook.challengeTtl`                        |
+| Polls of one call                           | 5, 2 seconds apart  | `recheck.maxAttempts` and `recheck.interval`  |
+| Time for one request to the approval system | 10 seconds          | None                                          |
+| Answer of the approval system               | 64 KB               | None                                          |
+| Body of a callback                          | 16 KB               | None                                          |
+
+- The number of records has no limit, and the end of a session deletes none. Set `maxTtlMs` on your tools so that old
+  approvals go away. The cleanup reads every record each time it runs.
+- With `storage: { type: 'memory' }`, and with `'auto'` when it finds no Redis or Upstash, a restart loses every approval
+  and denial, and each server instance has its own.
+- `alwaysPrompt` needs a storage that deletes a key only while it holds a given value. Cloudflare KV can't: there a call
+  of such a tool fails with `ApprovalConfigurationError`.
+- Only tools and agents take `approval`. Resources and prompts have no check.
 
 ## Docs
 

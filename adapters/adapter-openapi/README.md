@@ -34,6 +34,9 @@ import { App } from '@frontmcp/sdk';
 export class PetStoreApp {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/adapters/adapter-openapi/examples/basic) is a small
+server you can run, with an API of its own, a key from the environment, and a test.
+
 Each tool checks its arguments against the operation's parameters and body schema before it sends the request.
 
 Parsing the spec, generating the tools and building the requests is done by [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi). A request follows the document: each parameter's `style` and `explode`, and the media type of the body (JSON, a form, `multipart/form-data`, text).

@@ -2,7 +2,8 @@
 
 A FrontMCP add-on that shows a server's apps, tools, resources and prompts in a browser, as a graph. Use it while
 you build a server, to see what it serves. It has two parts: `DashboardApp`, which you add to `apps` and which
-serves the dashboard, and `DashboardPlugin`, which sets its options. It runs on FrontMCP's Node HTTP server.
+serves the dashboard, and `DashboardPlugin`, which sets its options. It runs on FrontMCP's Node HTTP server and in
+`FrontMcpInstance.createFetchHandler()`.
 
 [![npm](https://img.shields.io/npm/v/@frontmcp/plugin-dashboard.svg)](https://www.npmjs.com/package/@frontmcp/plugin-dashboard) [![License](https://img.shields.io/npm/l/@frontmcp/plugin-dashboard.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 
@@ -33,33 +34,74 @@ class HelpDeskApp {}
 export default class Server {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-dashboard/examples/basic) is a small
+server you can run, with the token from the environment, and a test.
+
 Then open `/dashboard` on the server's port (`PORT`, else 3000), with the token as `Authorization: Bearer <token>` or
 `?token=<token>`. The page then sets a cookie that its own requests send.
 
 - **`GET /dashboard`** answers with an HTML page that loads React, React Flow and dagre from `esm.sh`, so the browser
   needs internet access.
-- **`/dashboard`** is also an MCP endpoint of its own, with three tools that describe the whole server:
-  `dashboard.graph`, `dashboard.list-tools` and `dashboard.list-resources`. They aren't listed at the server's main
-  endpoint. The page reads from them.
+- **`/dashboard`** is also an MCP endpoint of its own. The page reads its tool `dashboard.graph`, which describes the
+  whole server: its apps, tools, resources and prompts. The endpoint's tools aren't listed at the server's main endpoint.
 - **`DashboardPlugin.init()` alone serves nothing.** `DashboardApp` serves the dashboard, with the default options
   when there's no plugin.
-- **It's off in production.** Unless you set `enabled`, the dashboard is on when `NODE_ENV` isn't `production`, and
-  answers `404` when it is. To use it in production, set `enabled: true` with `auth`.
+- **It's off in production.** Unless you set `enabled`, the dashboard is on only when `NODE_ENV` is `development` or
+  `test`, or `FRONTMCP_DEV` is `1`, and answers `404` otherwise. To use it in production, set `enabled: true` with `auth`.
 
 ## Options
 
-| Option                       | Default                               | Description                                                                                                                                                     |
-| ---------------------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`                    | On, unless `NODE_ENV` is `production` | Serve the dashboard.                                                                                                                                            |
-| `basePath`                   | `'/dashboard'`                        | Where the page is served.                                                                                                                                       |
-| `auth.enabled`, `auth.token` | Off                                   | Require the token for the page and the MCP endpoint, and answer `401` without it. `enabled` without `token` makes `init()` throw.                               |
-| `cdn`                        | `esm.sh` URLs                         | Where the page loads its libraries from: `entrypoint`, `react`, `reactDom`, `reactDomClient`, `reactJsxRuntime`, `reactRouter`, `xyflow`, `dagre`, `xyflowCss`. |
+| Option                       | Default                     | Description                                                                                                                                                     |
+| ---------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`                    | On in development, else off | Serve the dashboard.                                                                                                                                            |
+| `basePath`                   | `'/dashboard'`              | Where the page is served. The MCP endpoint stays at `/dashboard`.                                                                                               |
+| `auth.enabled`, `auth.token` | Off                         | Require the token for the page and the MCP endpoint, and answer `401` without it. `enabled` without `token` makes `init()` throw.                               |
+| `cdn`                        | `esm.sh` URLs               | Where the page loads its libraries from: `entrypoint`, `react`, `reactDom`, `reactDomClient`, `reactJsxRuntime`, `reactRouter`, `xyflow`, `dagre`, `xyflowCss`. |
 
 The dashboard's MCP endpoint applies the server's own authentication first, then the dashboard's `auth`. On a server
 with its own authentication, send the dashboard token in the `x-frontmcp-dashboard-token` header.
 
 Dashboard options apply to the whole process: a second `DashboardPlugin.init()` with a different `auth` throws, and
 one with other differences replaces the first for every server, with a warning.
+
+## Several callers
+
+The dashboard keeps nothing about a caller. It keeps the server's graph for 5 seconds, and gives the same graph to
+everyone it lets in: the name and description of every app, tool, resource and prompt, and with `includeSchemas` the
+schemas. That includes hidden entries, and entries the caller may not use.
+
+Who is let in depends on the server and on `auth`:
+
+| Server                    | Without `auth`                    | With `auth`                                     |
+| ------------------------- | --------------------------------- | ----------------------------------------------- |
+| Public                    | Everyone who can reach the server | Everyone with the token                         |
+| With a sign-in of its own | Every signed-in caller            | Every signed-in caller who also sends the token |
+
+The token stands for no user: the dashboard can't tell two of its holders apart. A caller with no identity gets the
+graph of a public server, with the token when `auth` is on.
+
+## Security
+
+- **The token protects the page, the MCP endpoint and its tools.** The page takes it as `Authorization: Bearer` or as
+  `?token=`, and the MCP endpoint as `Authorization: Bearer` or `x-frontmcp-dashboard-token`. A URL ends up in browser
+  history and access logs, so prefer a header.
+- **The page's cookie holds a value derived from the token**, not the token. It is `HttpOnly` and `SameSite=Strict`, and
+  `Secure` over HTTPS. It works until you change the token.
+- **Without `auth`, the server decides alone.** That is meant for your own machine. When you turn the dashboard on
+  outside development without `auth`, the server logs a warning at startup.
+- **The page runs the scripts that `cdn` names**, by default from `esm.sh`, and doesn't check their content. Point `cdn`
+  at copies you host when that matters.
+- **Left to you:** HTTPS, a long random token that comes from the environment, and who gets it.
+
+## Limits
+
+- One set of options per process, for every server in it.
+- The graph can be 5 seconds old. A call of `dashboard.graph` with `refresh: true` reads it again.
+- `dashboard.graph` answers with the whole graph at once, without pages. A large server gets a large answer.
+- The page needs the browser to reach the `cdn` URLs.
+- The page sends the dashboard's cookie, and no credential of the server's own sign-in. On a server with a sign-in, read
+  the graph with an MCP client instead.
+- It shows what the server has, not what it does: no calls, logs or metrics.
 
 ## Docs
 
