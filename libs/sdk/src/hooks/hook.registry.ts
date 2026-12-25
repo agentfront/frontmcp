@@ -53,6 +53,9 @@ function appliesToOwner(hook: HookEntry, ownerId: string): boolean {
   }
 }
 
+/** What the checks of a scope's hooks read from its registry. */
+export type HookRegistryView = Pick<HookRegistry, 'getHooks' | 'getFlowHooksForOwner' | 'getEntryHooks'>;
+
 /** The class that declared a hook: instances of one plugin class installed in several places share it. */
 export function hookClassOf(hook: HookEntry): unknown {
   const { target } = hook.metadata;
@@ -95,6 +98,9 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
 
   /** The hooks of each entry class, a list per registration: a tool class of two apps is registered twice */
   private registrationsByCls: Map<Token, HookEntry[][]> = new Map();
+
+  /** The apps that are loading (see {@link holdHooksOf}), an object per load. */
+  private readonly loads = new Set<{ readonly appId: string }>();
 
   /** The registry whose flow hooks this one serves too (see {@link inheritFrom}). */
   private inherited?: { registry: HookRegistry; ownerId: string };
@@ -225,6 +231,40 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     return Promise.all(readyArr);
   }
 
+  /**
+   * Hold the flow hooks app `appId` owns while it loads after startup, until the returned function is called: no request
+   * runs them, and no other app counts on them, before the app passed its checks.
+   */
+  holdHooksOf(appId: string): () => void {
+    const load = { appId };
+    this.loads.add(load);
+    return () => {
+      this.loads.delete(load);
+    };
+  }
+
+  /** Whether an app other than `appId` is loading, whose hooks are held. */
+  isLoadingBeside(appId: string): boolean {
+    return [...this.loads].some((load) => load.appId !== appId);
+  }
+
+  /** This registry with the held hooks of app `appId` too, or of every app: what the checks of a loading app read. */
+  withHeldHooks(appId?: string): HookRegistryView {
+    const isShown = (owner: string) => appId === undefined || owner === appId;
+    return {
+      getHooks: () => this.getHooks(),
+      getEntryHooks: (flow) => this.getEntryHooks(flow),
+      getFlowHooksForOwner: (flow, ownerId) => this.flowHooksForOwner(flow, ownerId, isShown),
+    };
+  }
+
+  /** `hooks` without those held, except of the apps `isShown` names. */
+  private withoutHeld(hooks: HookEntry[], isShown?: (appId: string) => boolean): HookEntry[] {
+    if (this.loads.size === 0) return hooks;
+    const held = new Set([...this.loads].map(({ appId }) => appId).filter((appId) => !isShown?.(appId)));
+    return hooks.filter(({ metadata: { owner } }) => owner?.kind !== 'app' || !held.has(owner.id));
+  }
+
   /** Unregister `hooks`, so no flow runs them again: what an app that failed to load had registered. */
   removeHooks(hooks: Iterable<HookEntry>): void {
     const removed = new Set(hooks);
@@ -278,7 +318,15 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     flow: Name,
     ownerId?: string,
   ): HookEntry<FlowInputOf<Name>, Name, FlowStagesOf<Name>, FlowCtxOf<Name>>[] {
-    const own = this.getOwnFlowHooksForOwner(flow, ownerId);
+    return this.flowHooksForOwner(flow, ownerId);
+  }
+
+  private flowHooksForOwner<Name extends FlowName>(
+    flow: Name,
+    ownerId?: string,
+    isShown?: (appId: string) => boolean,
+  ): HookEntry<FlowInputOf<Name>, Name, FlowStagesOf<Name>, FlowCtxOf<Name>>[] {
+    const own = this.getOwnFlowHooksForOwner(flow, ownerId, isShown);
     if (!this.inherited) return own;
 
     // A call for a name no entry has runs no app's hooks, here or in the parent
@@ -297,8 +345,14 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
   private getOwnFlowHooksForOwner<Name extends FlowName>(
     flow: Name,
     ownerId?: string,
+    isShown?: (appId: string) => boolean,
   ): HookEntry<FlowInputOf<Name>, Name, FlowStagesOf<Name>, FlowCtxOf<Name>>[] {
-    const allHooks = this.getFlowHooks(flow);
+    const allHooks = this.withoutHeld(this.hooksByFlow.get(flow) ?? [], isShown) as HookEntry<
+      FlowInputOf<Name>,
+      Name,
+      FlowStagesOf<Name>,
+      FlowCtxOf<Name>
+    >[];
     if (!ownerId) {
       return allHooks;
     }
@@ -339,16 +393,16 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
       .filter((hooks) => hooks.length > 0);
   }
 
-  /** All hooks, in registration order: each registration, also when several are on one method. */
+  /** All hooks, in registration order: each registration, also when several are on one method, and held hooks. */
   getHooks(): HookEntry[] {
     return [...this.registered];
   }
 
-  /** Hooks for a given *flow*, in run order. */
+  /** Hooks for a given *flow*, in run order, without those of an app that is loading. */
   getFlowHooks<Name extends FlowName>(
     flow: Name,
   ): HookEntry<FlowInputOf<Name>, Name, FlowStagesOf<Name>, FlowCtxOf<Name>>[] {
-    return (this.hooksByFlow.get(flow) ?? []) as HookEntry<
+    return this.withoutHeld(this.hooksByFlow.get(flow) ?? []) as HookEntry<
       FlowInputOf<Name>,
       Name,
       FlowStagesOf<Name>,
@@ -362,7 +416,7 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     stage: FlowStagesOf<Name> | string,
   ): HookEntry<FlowInputOf<Name>, Name, FlowStagesOf<Name>, FlowCtxOf<Name>>[] {
     const byStage = this.hooksByFlowStage.get(flow);
-    return (byStage?.get(String(stage)) ?? []) as HookEntry<
+    return this.withoutHeld(byStage?.get(String(stage)) ?? []) as HookEntry<
       FlowInputOf<Name>,
       Name,
       FlowStagesOf<Name>,

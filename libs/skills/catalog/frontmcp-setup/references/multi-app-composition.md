@@ -261,8 +261,11 @@ now on.` with the remedy to run `frontmcp build` again, and clients get `list_ch
 loaded`, with a remedy), the server keeps serving, and the next call imports the app again; the log has the cause.
   What the failed attempt set up is undone first: the hooks it registered are removed and its providers get
   `onShutdown()`. A failure the app's code must fix (`LazyAppConfigurationError`, such as `cannot be lazy`, or
-  `UnenforcedMetadataError`) is not retried: every call gets it, with the remedy to fix the app and restart. An import
-  that finishes after the server began shutting down does not start the app.
+  `UnenforcedMetadataError`) is not retried: every call gets it, with the remedy to fix the app and restart. Only an
+  `UnenforcedMetadataError` while another lazy app was loading is: the next call imports the app again, since the other
+  app's plugin may enforce the metadata by then. An import that finishes after the server began shutting down does not
+  start the app.
+- **Its hooks start with it**: they run for no call, and enforce nothing for another app, until the app is loaded.
 - **Where the manifest comes from**: `@FrontMcp({ manifest })`, a path (relative to the file that declares the
   server) or the manifest object itself (what a Worker or browser build imports); else `frontmcp.manifest.json` next
   to the entry script, where `frontmcp build` writes it. With none, development (`NODE_ENV` other than `production`)

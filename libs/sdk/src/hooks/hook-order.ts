@@ -2,7 +2,7 @@
 
 import type { HookMetadata } from '../common';
 import { HookOrderCycleError } from '../errors';
-import type HookRegistry from './hook.registry';
+import type { HookRegistryView } from './hook.registry';
 
 /** The class that declares a hook: a static hook's target is the class, an instance hook's an instance or prototype. */
 function declaringClassOf(hook: HookMetadata): unknown {
@@ -162,9 +162,7 @@ function byStage(hooks: Iterable<HookMetadata>): HookMetadata[][] {
  * The sets of a registry's hooks one run can sort together: per flow, the hooks every run of it can get (an
  * inherited registry's included), alone and with the hooks of each entry class, which join only the runs for it.
  */
-export function hookRunsOf(
-  registry: Pick<HookRegistry, 'getHooks' | 'getFlowHooksForOwner' | 'getEntryHooks'>,
-): HookMetadata[][] {
+export function hookRunsOf(registry: HookRegistryView): HookMetadata[][] {
   const runs: HookMetadata[][] = [];
   for (const flow of new Set(registry.getHooks().map((hook) => hook.metadata.flow))) {
     const shared = registry.getFlowHooksForOwner(flow).map((hook) => hook.metadata);

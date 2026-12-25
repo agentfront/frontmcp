@@ -228,6 +228,74 @@ describe('HookRegistry order', () => {
     expect(recordedMethods.sort()).toEqual(['a', 'c', 'kept']);
   });
 
+  describe('while an app loads after startup', () => {
+    const ownedBy = (id: string) => ({ owner: { kind: 'app' as const, id, ref: Symbol(id) } });
+
+    async function withTwoLoading() {
+      const registry = hookRegistry();
+      const release = { desk: registry.holdHooksOf('desk'), shop: registry.holdHooksOf('shop') };
+      await registry.registerHooks(
+        false,
+        record('server', 0),
+        record('desk', 1, { ...ownedBy('desk'), appliesTo: 'all-apps' }),
+        record('shop', 2, { ...ownedBy('shop'), appliesTo: 'uncovered-apps' }),
+      );
+      return { registry, release };
+    }
+
+    it('gives its hooks to no flow until it is loaded', async () => {
+      const { registry, release } = await withTwoLoading();
+      const served = () => [
+        methods(registry.getFlowHooks('tools:call-tool')),
+        methods(registry.getFlowStageHooks('tools:call-tool', 'execute')),
+        methods(registry.getFlowHooksForOwner('tools:call-tool', 'bank')),
+        methods(registry.getFlowHooksForOwner('tools:call-tool', 'desk')),
+      ];
+
+      expect(served()).toEqual(Array(4).fill(['server']));
+      expect(methods(registry.getHooks())).toEqual(['server', 'desk', 'shop']);
+      release.desk();
+      expect(served()).toEqual(Array(4).fill(['server', 'desk']));
+      release.shop();
+      expect(served()).toEqual(Array(4).fill(['server', 'desk', 'shop']));
+    });
+
+    it('shows them to the checks: those of one app, or of every app', async () => {
+      const { registry, release } = await withTwoLoading();
+      const shown = (appId?: string) =>
+        methods(registry.withHeldHooks(appId).getFlowHooksForOwner('tools:call-tool', 'bank'));
+
+      expect(shown('desk')).toEqual(['server', 'desk']);
+      expect(shown('shop')).toEqual(['server', 'shop']);
+      expect(shown()).toEqual(['server', 'desk', 'shop']);
+      expect(hookRunsOf(registry.withHeldHooks()).map((run) => run.map((hook) => hook.method))).toEqual([
+        ['server', 'desk', 'shop'],
+      ]);
+      release.desk();
+      expect(shown('shop')).toEqual(['server', 'desk', 'shop']);
+    });
+
+    it('knows whether another app is loading beside it', async () => {
+      const { registry, release } = await withTwoLoading();
+
+      expect(registry.isLoadingBeside('desk')).toBe(true);
+      release.shop();
+      expect(registry.isLoadingBeside('desk')).toBe(false);
+      expect(registry.isLoadingBeside('shop')).toBe(true);
+    });
+
+    it('holds them until each load of the app ended', async () => {
+      const { registry, release } = await withTwoLoading();
+      const releaseSecond = registry.holdHooksOf('desk');
+
+      release.desk();
+      release.desk();
+      expect(methods(registry.getFlowHooks('tools:call-tool'))).toEqual(['server']);
+      releaseSecond();
+      expect(methods(registry.getFlowHooks('tools:call-tool'))).toEqual(['server', 'desk']);
+    });
+  });
+
   it('lists and removes each hook of its own, also where several are on one method', async () => {
     const registry = hookRegistry();
     const first = record('both', 0);

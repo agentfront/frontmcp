@@ -164,7 +164,9 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   private async importApp(): Promise<void> {
     const scope = this.scope;
     const hooksBefore = new Set(scope.hooks.getHooks());
+    const releaseHooks = scope.hooks.holdHooksOf(this.id);
     let app: AppLocalInstance | undefined;
+    let besideAnother = false;
     try {
       const record = normalizeApp(appClassOf(await this.metadata.lazy(), this.id));
       const imported = record.metadata as LocalAppMetadata;
@@ -183,6 +185,7 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       const recorded = recordedListsOfApp(app);
       if (!isManifestMode(scope.metadata)) this.applySwitch(app);
       if (this.listed) {
+        besideAnother = scope.hooks.isLoadingBeside(this.id);
         await scope.checkLateApp(app);
         await app.providers.runReadyHooks(scope.logger);
       }
@@ -190,13 +193,17 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       this.useLoaded(app, imported, recorded);
     } catch (error) {
       if (app) await this.discard(app, hooksBefore);
-      this.retryable = !(error instanceof LazyAppConfigurationError || error instanceof UnenforcedMetadataError);
+      // The hooks of an app that was loading beside this one may enforce the metadata once that app is loaded
+      const isUnenforced = error instanceof UnenforcedMetadataError;
+      this.retryable = !(error instanceof LazyAppConfigurationError || (isUnenforced && !besideAnother));
       if (!this.retryable) this.failure = error;
       if (this.listed && !scope.isDisposed) {
         const next = this.retryable ? 'the next call imports it again' : 'restart the server once it is fixed';
         scope.logger.error(`App "${this.id}" could not be loaded (${next}): ${messageOf(error)}`);
       }
       throw error;
+    } finally {
+      releaseHooks();
     }
   }
 
