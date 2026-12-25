@@ -246,7 +246,7 @@ jobs:
         run: npx nx run-many -t build --parallel 5
 
       - name: Check the published JavaScript is ASCII-only
-        run: node scripts/escape-non-ascii.mjs --check libs/*/dist plugins/*/dist
+        run: node scripts/escape-non-ascii.mjs --check libs/*/dist plugins/*/dist adapters/*/dist
 
       - name: Save Nx cache
         if: always()
@@ -259,6 +259,7 @@ jobs:
           path: |
             libs/*/dist
             plugins/*/dist
+            adapters/*/dist
             dist/
           retention-days: 1
 
@@ -747,7 +748,7 @@ jobs:
           fi
           # Every project the seven suites depend on in the Nx graph (`nx graph`), their apps, Playwright configs, Nx task
           # defaults, manifests; plugin-dashboard too, which the renderer showcase can load without a graph edge
-          pw_paths='^(libs/(ui|uipack|react|sdk|protocol|utils|di|auth|lazy-zod|guard|adapters|host-express|observability|storage-sqlite|testing)/|plugins/plugin-(dashboard|webmcp|skilled-openapi|approval|cache|codecall|remember|result-handles)/|apps/e2e/demo-e2e-(renderer-showcase|react|webmcp|esm|guard|skilled-openapi|uipack|bundle-size)/|\.github/workflows/push\.yml$|nx\.json$)|playwright|(^|/)package\.json$|^yarn\.lock$'
+          pw_paths='^(libs/(ui|uipack|react|sdk|protocol|utils|di|auth|lazy-zod|guard|adapters|host-express|observability|storage-sqlite|testing)/|plugins/plugin-(dashboard|webmcp|skilled-openapi|approval|cache|codecall|remember|result-handles)/|adapters/adapter-openapi/|apps/e2e/demo-e2e-(renderer-showcase|react|webmcp|esm|guard|skilled-openapi|uipack|bundle-size)/|\.github/workflows/push\.yml$|nx\.json$)|playwright|(^|/)package\.json$|^yarn\.lock$'
           # Read into a variable first: under pipefail, grep -q closing the pipe early would fail the git diff
           changed_files="$(git diff --name-only "$base" HEAD)"
           if grep -qE "$pw_paths" <<<"$changed_files"; then
@@ -926,12 +927,13 @@ jobs:
         # silently lower them when new code lands.
         run: npx nyc check-coverage --temp-dir=coverage/merged --statements 60 --branches 49 --functions 58 --lines 60
 
-      # libs/* and plugins/* (.nycrc.json has libs/* only); also after a failed threshold, as the merge writes first
+      # libs/*, plugins/* and adapters/* (.nycrc.json has no plugins/*); also after a failed threshold, as the merge writes first
       - name: Summarize coverage for the CI report
         if: ${{ !cancelled() && steps.merge.outcome != 'skipped' }}
         run: >-
           npx nyc report --temp-dir=coverage/merged --report-dir=dist/ci-report/coverage --reporter=json-summary
-          --include='libs/*/src/**/*.ts' --include='plugins/*/src/**/*.ts' --no-check-coverage
+          --include='libs/*/src/**/*.ts' --include='plugins/*/src/**/*.ts' --include='adapters/*/src/**/*.ts'
+          --no-check-coverage
 
       - name: Download the main baseline
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
