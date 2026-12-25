@@ -1,12 +1,11 @@
 import {
+  callerOf,
   getRunningTool,
   isAnonymousSubject,
   issuerTenantSubjectKey,
   Provider,
   ProviderScope,
-  resolveIssuer,
   STATELESS_SESSION_ID,
-  tenantOf,
   type FrontMcpContext,
   type FrontMcpLogger,
 } from '@frontmcp/sdk';
@@ -285,14 +284,7 @@ export class RememberAccessor {
    * Get the user ID from context (if available).
    */
   get userId(): string | undefined {
-    // Try to get userId from various auth info fields
-    const authInfo = this.ctx.authInfo;
-    return (
-      (authInfo?.extra?.['userId'] as string | undefined) ??
-      (authInfo?.extra?.['sub'] as string | undefined) ??
-      authInfo?.clientId ??
-      undefined
-    );
+    return callerOf(this.ctx.authInfo)?.sub;
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -305,10 +297,9 @@ export class RememberAccessor {
    * server sets `auth.tenant`.
    */
   private get userIdentity(): string | undefined {
-    const userId = this.userId;
-    if (!userId) return undefined;
-    const authInfo = this.ctx.authInfo as Partial<Record<string, unknown>> | undefined;
-    return issuerTenantSubjectKey(resolveIssuer(authInfo), tenantOf(this.ctx.authInfo), userId);
+    const caller = callerOf(this.ctx.authInfo);
+    // Every stored key names the issuer, the server's own included, so not the `keptIssuer` of approvals and credentials
+    return caller && issuerTenantSubjectKey(caller.issuer, caller.tenant, caller.sub);
   }
 
   /**

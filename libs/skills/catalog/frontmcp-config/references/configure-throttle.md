@@ -232,7 +232,7 @@ is what takes callers out of it.
 - **`'global'`** — Single shared counter for all clients. Use for global capacity limits.
 - **`'ip'`** — Separate counter per client IP. Use for per-client rate limiting.
 - **`'session'`** — Separate counter per MCP session the server verified; a `mcp-session-id` it does not accept is ignored. Use for per-session fairness. A request without a verified session (every MCP 2026-07-28 request, stateless HTTP, or a rejected session id) falls back to the signed-in user; anonymous callers share one `anonymous` counter. A `throttle.global` partitioned by session, user or a function is checked right after authentication; one partitioned by `'ip'` or `'global'` is checked before it.
-- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters. Anonymous callers fall back to the session, as above.
+- **`'userId'`** — Separate counter per signed-in user. A user of another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`, or a provider in local mode) is counted by issuer and subject, so the same `sub` at two issuers has two counters. The user is the `clientId` of the auth info: over HTTP, in direct calls and on a WebMCP page that is the user's `sub`; with `setAuthInfo()` of an in-memory server it is what the host gives, so users given the ID of one application share a counter. Anonymous callers fall back to the session, as above.
 
 ## Distributed Rate Limiting
 

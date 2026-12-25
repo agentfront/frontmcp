@@ -267,7 +267,8 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
 - On account deletion, `this.get(AUTH_PROVIDERS_VAULT).deleteUser({ sub, issuer?, tenantId?, principalIssuer? })`
   (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss` and
   the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
-  `additionalIssuers`, pass it as `principalIssuer`: their credentials are kept under it.
+  `additionalIssuers`, or whom a host names in process with the `iss` of another issuer (`authContext`,
+  `setAuthInfo()`), pass it as `principalIssuer`: their credentials are kept under it.
 - Each change is reported to `this.get(CREDENTIAL_CHANGES).on(listener)` (from `@frontmcp/sdk`) as
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
   credential.

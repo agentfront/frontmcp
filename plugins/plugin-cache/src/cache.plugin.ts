@@ -31,8 +31,8 @@ import { CachePluginConfigurationError } from './cache.errors';
 import {
   appOfTool,
   callerGenerationKey,
-  callerIdentityOf,
   generationKeysOfCall,
+  identifyCaller,
   keyByValue,
   stableValue,
   tokenIdentityOf,
@@ -406,7 +406,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   /** The calls whose read a pending credential change refused. */
   private readonly refusedReads = new WeakSet<object>();
   /** The generation of each call's caller before the call read its credentials. */
-  private readonly callerGenerations = new WeakMap<object, string | null>();
+  private readonly callerGenerations = new WeakMap<object, (string | null)[]>();
   private readonly singleFlight: SingleFlight | undefined;
 
   constructor(options: CachePluginOptions = CachePlugin.defaultOptions) {
@@ -594,9 +594,9 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     if (!tool || !toolContext || typeof cache !== 'object' || cache.invalidates === undefined) return;
     const source = {
       // As `this.cache.invalidate()` in the tool does, when the call names another caller than its request
-      callerIdentity: callerIdentityOf(
+      callerIdentity: identifyCaller(
         namesOtherCaller(toolContext) ? requestOf(toolContext) : callerSourceOf(toolContext),
-      ),
+      )?.invalidatedWith[0],
       callingApp: appOfTool(tool.fullName, tool.name),
       validatedInputs: validatedInputsOf(this.get(ScopeEntry)),
     };
@@ -657,8 +657,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     if (this.refusedReads.has(toolContext)) return false;
     const invalidation = this.get(CacheCredentialChangesToken);
     if (!(invalidation instanceof CredentialChangeInvalidation)) return true;
-    const identity = callerIdentityOf(callerSourceOf(toolContext));
-    const allowed = (await invalidation.allows(identity)) && (await this.callerUnchanged(toolContext, identity));
+    const identities = identifyCaller(callerSourceOf(toolContext))?.invalidatedWith ?? [];
+    const allowed = (await invalidation.allows(...identities)) && (await this.callerUnchanged(toolContext, identities));
     if (!allowed && at === 'read') this.refusedReads.add(toolContext);
     return allowed;
   }
@@ -673,14 +673,13 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const invalidation = this.get(CacheCredentialChangesToken);
     if (!tool || !toolContext || !(invalidation instanceof CredentialChangeInvalidation)) return;
     if (this.shouldBypassCache(flowCtx) || !this.cachesTool(tool, toolContext.metadata.cache)) return;
-    const identity = callerIdentityOf(callerSourceOf(toolContext));
+    const identities = identifyCaller(callerSourceOf(toolContext))?.invalidatedWith;
     const store = this.get(CacheStoreToken);
-    if (identity === undefined || !store.readGenerations) return;
+    if (identities === undefined || !store.readGenerations) return;
     try {
       // A renewal still pending for the caller is tried first, so the generation noted is the one it gives
-      await invalidation.allows(identity);
-      const [generation] = await store.readGenerations([callerGenerationKey(identity)]);
-      this.callerGenerations.set(toolContext, generation ?? null);
+      await invalidation.allows(...identities);
+      this.callerGenerations.set(toolContext, await store.readGenerations(identities.map(callerGenerationKey)));
     } catch (error) {
       // Without the generation, the call can't tell a credential change from none: it neither reads nor stores
       this.refusedReads.add(toolContext);
@@ -694,12 +693,12 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
   }
 
   /** Whether the caller's generation is the one noted before the call read its credentials. */
-  private async callerUnchanged(toolContext: object, identity: string | undefined): Promise<boolean> {
-    if (identity === undefined || !this.callerGenerations.has(toolContext)) return true;
+  private async callerUnchanged(toolContext: object, identities: readonly string[]): Promise<boolean> {
+    const noted = this.callerGenerations.get(toolContext);
+    if (noted === undefined) return true;
     const store = this.get(CacheStoreToken);
     try {
-      const [current] = (await store.readGenerations?.([callerGenerationKey(identity)])) ?? [null];
-      return (current ?? null) === this.callerGenerations.get(toolContext);
+      return sameGenerations(noted, await store.readGenerations?.(identities.map(callerGenerationKey)));
     } catch {
       return false;
     }
@@ -732,8 +731,8 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const partition = (typeof cache === 'object' ? cache.partition : undefined) ?? this.options.partition;
     const shared = this.options.keyByIdentity === false && partition !== 'token';
     if (!shared && namesOtherCaller(toolContext)) return undefined;
-    const callerIdentity = shared ? undefined : callerIdentityOf(caller);
-    const identity = partition === 'token' ? tokenIdentityOf(caller) : shared ? 'shared' : callerIdentity;
+    const identified = shared ? undefined : identifyCaller(caller);
+    const identity = partition === 'token' ? tokenIdentityOf(caller) : shared ? 'shared' : identified?.identity;
     if (identity === undefined) return undefined;
     // One caller can have several tokens: the tool finds that of its request, whichever the call names
     if (partition === 'token' && (tokenIdentityOf(requestOf(toolContext)) ?? identity) !== identity) return undefined;
@@ -743,7 +742,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     const { input } = toolContext;
     // Off, a lookup reads nothing more than in 1.15.0
     const generationKeys = this.options.invalidation
-      ? generationKeysOfEntry(tool, input, callerIdentity, cache)
+      ? generationKeysOfEntry(tool, input, identified?.invalidatedWith ?? [], cache)
       : undefined;
     if (generationKeys && this.unrenewedGenerations.size > 0) {
       await this.renewGenerations([...this.unrenewedGenerations.keys()]);
@@ -827,11 +826,11 @@ interface CallKey {
 function generationKeysOfEntry(
   tool: { name: string; fullName: string },
   input: unknown,
-  identity: string | undefined,
+  callers: readonly string[],
   cache: CachePluginToolOptions | true | undefined,
 ): string[] {
   const tags = typeof cache === 'object' ? resolveFromInput(cache.tags, input) : [];
-  return generationKeysOfCall({ toolName: tool.name, toolFullName: tool.fullName, input, identity, tags });
+  return generationKeysOfCall({ toolName: tool.name, toolFullName: tool.fullName, input, callers, tags });
 }
 
 /**
@@ -911,9 +910,18 @@ function requestOf(toolContext: unknown): CallerSource {
   return (toolContext as { tryGetContext?: () => CallerSource | undefined }).tryGetContext?.() ?? {};
 }
 
-/** Whether a tool call names another caller than the request it runs in. */
+/**
+ * Whether a tool call names another caller than the request it runs in. Two callers a host tells apart by a token, a
+ * tenant or a client id alone name nobody `isOtherCaller` could compare, so an entry of such a caller needs a request of
+ * exactly theirs.
+ */
 function namesOtherCaller(toolContext: unknown): boolean {
-  return isOtherCaller((toolContext as CallerSource).authInfo, requestOf(toolContext).authInfo);
+  const { authInfo } = toolContext as CallerSource;
+  const request = requestOf(toolContext);
+  if (authInfo === undefined || request.authInfo === undefined) return false;
+  if (isOtherCaller(authInfo, request.authInfo)) return true;
+  const [called, requesting] = [callerSourceOf(toolContext), request].map(identifyCaller);
+  return Boolean(called?.isGivenByHost || requesting?.isGivenByHost) && called?.identity !== requesting?.identity;
 }
 
 /** A metadata list given as is, or as a function of the call's input. */

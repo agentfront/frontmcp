@@ -1,12 +1,21 @@
-import { isAnonymousSubject, resolvePrincipal, subjectIssuerOf, tenantOf } from '@frontmcp/sdk';
+import {
+  callerOf,
+  isAnonymousSubject,
+  resolvePrincipal,
+  subjectIssuerOf,
+  tenantOf,
+  type FrontMcpContext,
+} from '@frontmcp/sdk';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { CachePluginConfigurationError } from './cache.errors';
 import type { CacheInvalidation } from './cache.types';
 
+type CallerUser = FrontMcpContext['authInfo']['user'];
+
 /** What a caller's identity is read from: the call's auth info, and the request's verified session. */
 export interface CallerSource {
-  authInfo?: { extra?: Record<string, unknown>; clientId?: string; token?: string };
+  authInfo?: { extra?: Record<string, unknown>; clientId?: string; token?: string; user?: CallerUser };
   verifiedSessionId?: string;
 }
 
@@ -17,8 +26,8 @@ export interface CachedCall {
   /** The tool's name with its app's id: `<app id>:<tool name>`. */
   toolFullName: string;
   input: unknown;
-  /** The caller the entry belongs to, or undefined for an entry every caller shares. */
-  identity: string | undefined;
+  /** The identities whose invalidation drops the entry ({@link CallerIdentity.invalidatedWith}); none for a shared one. */
+  callers: readonly string[];
   tags: readonly string[];
 }
 
@@ -26,6 +35,24 @@ const GENERATION_PREFIX = 'generation:';
 
 /** Marks the generations of a tool by its name in every app. */
 const ANY_APP = 'any-app:';
+
+/** The issuers that direct calls and clients, and the WebMCP plugin, name for a caller whose own the host does not. */
+const IN_PROCESS_ISSUERS: readonly unknown[] = ['direct', 'webmcp'];
+
+/** Whom a caller's cache entries belong to, and what drops them. */
+export interface CallerIdentity {
+  /** What the key of an entry holds. */
+  identity: string;
+  /**
+   * The identities whose invalidation drops the caller's entries, the first one being what an invalidation of this
+   * caller renews: for a user a host names, the user in every session, as where their client id is their own, and for a
+   * caller without an id, the identity.
+   * A change to credentials may name the session alone, so an entry kept under more than the session has it too.
+   */
+  invalidatedWith: readonly [string, ...string[]];
+  /** Whether the identity holds what a host gives a caller in process, such as a token, beside or without an id. */
+  isGivenByHost: boolean;
+}
 
 /**
  * The identity a cache entry belongs to (GHSA-r6v6-p4r8-p936).
@@ -38,20 +65,76 @@ const ANY_APP = 'any-app:';
  * caller can hold several sessions and should share their own cached entries across them.
  *
  * Undefined for a caller with none of these: no later call could build its key again.
+ *
+ * For a request the SDK verified, the client id is the subject. A host may give an in-process connection
+ * (`setAuthInfo({ token, clientId, user })`) less or something else, and another caller later:
+ * - a user beside the `clientId` of their application, or without one: the entry belongs to that user with that client
+ *   and token, in the session, since a subject whose issuer the host need not name can't share entries between sessions
+ * - a `clientId` without a user: it names the application, so the entry belongs to it with that token
+ * - no id: the entry belongs to the token, else the tenant, in the session, which two connections may have in common
  */
-export function callerIdentityOf({ authInfo, verifiedSessionId }: CallerSource): string | undefined {
+export function identifyCaller({ authInfo, verifiedSessionId }: CallerSource): CallerIdentity | undefined {
   const issuer = verifiedIssuerOf(authInfo);
   const tenant = tenantOf(authInfo);
+  const identityOf = (kind: 'user' | 'client', id: unknown) => subjectIdentity(kind, id, issuer, tenant);
 
+  // The user a host names beside the auth info's own, by the rule of `callerOf()`
+  const { userId, sub } = authInfo?.extra ?? {};
+  const subject = callerOf({ extra: { userId, sub } })?.sub;
   // An `anon:` id is minted per request or per session, so it names no one; the session below still can.
-  const subject = authInfo?.extra?.['sub'] ?? authInfo?.extra?.['userId'];
-  if (!isAnonymousSubject(subject)) return subjectIdentity('user', subject, issuer, tenant);
-  if (!isAnonymousSubject(authInfo?.clientId)) return subjectIdentity('client', authInfo?.clientId, issuer, tenant);
-
+  if (!isAnonymousSubject(subject)) return known(identityOf('user', subject));
+  const clientId = authInfo?.clientId;
+  const user = authInfo?.user ?? (authInfo?.extra?.['user'] as CallerUser);
   // Stateless, per-request and unaccepted client session ids identify no one; only a verified session does.
-  if (verifiedSessionId) return `session:${verifiedSessionId}`;
+  const session = verifiedSessionId ? (`session:${verifiedSessionId}` as const) : undefined;
 
-  return undefined;
+  const isIdentified = hasId(clientId, user);
+  const tokenAlone = isIdentified ? undefined : tokenIdentityOf({ authInfo });
+  if (tokenAlone !== undefined) return session && given({ session, tenant, token: tokenAlone }, session);
+  const client = isAnonymousSubject(clientId) ? undefined : clientId;
+  if (!isAnonymousSubject(user?.sub) && user?.sub !== client) {
+    if (session === undefined) return undefined;
+    const parts = { session, client, user: identityOf('user', user?.sub), token: tokenIdentityOf({ authInfo }) };
+    // Invalidated by the name the user has where the client id is their own
+    return given(parts, session, identityOf('client', user?.sub));
+  }
+  if (client !== undefined) {
+    const token = client === user?.sub ? undefined : tokenIdentityOf({ authInfo });
+    const named = identityOf('client', client);
+    return token === undefined ? known(named) : given({ client: named, token }, session);
+  }
+  if (session === undefined) return undefined;
+  return isIdentified || tenant === undefined ? known(session) : given({ session, tenant }, session);
+}
+
+/** The identity a caller's entries are kept under (see {@link identifyCaller}). */
+export function callerIdentityOf(caller: CallerSource): string | undefined {
+  return identifyCaller(caller)?.identity;
+}
+
+function known(identity: string): CallerIdentity {
+  return { identity, invalidatedWith: [identity], isGivenByHost: false };
+}
+
+function given(parts: Record<string, string | undefined>, session: string | undefined, user?: string): CallerIdentity {
+  const identity = JSON.stringify(parts);
+  return { identity, invalidatedWith: [user ?? identity, ...(session ? [session] : [])], isGivenByHost: true };
+}
+
+/**
+ * Whether a caller without a subject in `extra` has an id. `direct`, and an anonymous id beside an in-process issuer or
+ * `anon:webmcp`, is filled in by an in-process entry point for a caller the host gives none. Another anonymous id is
+ * one of a verified request, whose client id and subject are the same.
+ */
+function hasId(clientId: string | undefined, user: CallerUser): boolean {
+  if ([clientId, user?.sub].some((id) => !isAnonymousSubject(id) && !isFilledIn(id))) return true;
+  if (typeof clientId !== 'string' || clientId !== user?.sub || clientId === '') return false;
+  return isAnonymousSubject(clientId) && !isFilledIn(clientId) && !IN_PROCESS_ISSUERS.includes(user.iss);
+}
+
+/** Whether an id is the one an entry point fills in: with a hash for a caller it tells apart by the token or tenant. */
+function isFilledIn(id: unknown): boolean {
+  return typeof id === 'string' && /^(direct|anon:webmcp)(:[0-9a-f]{32})?$/.test(id);
 }
 
 /** The bearer token a call carries, as a hash for `partition: 'token'`, or undefined without one. */
@@ -81,15 +164,15 @@ export interface InvalidationSource {
  * The generations a cached entry's key holds: of its tool and of its tool and arguments, each in its app and by name in
  * any app, of its caller and of each of its tags. Invalidating any of them gives the entry a new key.
  */
-export function generationKeysOfCall({ toolName, toolFullName, input, identity, tags }: CachedCall): string[] {
-  const keys = [
+export function generationKeysOfCall({ toolName, toolFullName, input, callers, tags }: CachedCall): string[] {
+  return [
     toolGenerationKey(toolFullName),
     toolGenerationKey(toolName, ANY_APP),
     callGenerationKey(toolFullName, input),
     callGenerationKey(toolName, input, ANY_APP),
+    ...callers.map(callerGenerationKey),
+    ...tags.map(tagGenerationKey),
   ];
-  if (identity !== undefined) keys.push(callerGenerationKey(identity));
-  return [...keys, ...tags.map(tagGenerationKey)];
 }
 
 /**
@@ -206,8 +289,8 @@ function tagGenerationKey(tag: string): string {
 /** The issuer that named the caller's subject (see `subjectIssuerOf`), or undefined when the token names none. */
 function verifiedIssuerOf(authInfo: unknown): string | undefined {
   const info = authInfo as Partial<Record<string, unknown>> | undefined;
-  const tokenIssuer = resolvePrincipal(info).claims['iss'];
-  const principalIssuer = (info?.['extra'] as { principalIssuer?: unknown } | undefined)?.principalIssuer;
+  const { principalIssuer, user } = (info?.['extra'] ?? {}) as Record<string, unknown>;
+  const tokenIssuer = resolvePrincipal(info).claims['iss'] ?? (user as { iss?: unknown } | undefined)?.iss;
   const issuer = subjectIssuerOf(typeof tokenIssuer === 'string' ? tokenIssuer : '', principalIssuer);
   return issuer.length > 0 ? issuer : undefined;
 }

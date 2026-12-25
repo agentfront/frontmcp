@@ -5,7 +5,7 @@
 import type { CredentialChangeEvent, FrontMcpLogger } from '@frontmcp/sdk';
 
 import { CredentialChangeInvalidation } from '../cache.credential-changes';
-import { identitiesOfUser } from '../cache.keys';
+import { callerGenerationKey, identitiesOfUser } from '../cache.keys';
 import type { CacheStoreInterface } from '../cache.types';
 
 const revokedForAlice: CredentialChangeEvent = {
@@ -48,6 +48,18 @@ describe('CredentialChangeInvalidation', () => {
     expect(await invalidation.allows('client:alice')).toBe(true);
   });
 
+  it("renews the generation of the session a change names, beside the user's", async () => {
+    const renewGenerations = jest.fn(async () => undefined);
+    const { invalidation } = invalidationOn({ ...contractOnlyStore(), renewGenerations });
+
+    await invalidation.onChange({ ...revokedForAlice, caller: { ...revokedForAlice.caller, sessionId: 'session-1' } });
+
+    expect(renewGenerations).toHaveBeenCalledWith(
+      expect.arrayContaining([...identitiesOfUser({ sub: 'alice' }), 'session:session-1'].map(callerGenerationKey)),
+      300,
+    );
+  });
+
   it('closes the cache to the caller on a store that keeps no generations, and only to them', async () => {
     const { invalidation, logger } = invalidationOn(contractOnlyStore());
 
@@ -57,7 +69,7 @@ describe('CredentialChangeInvalidation', () => {
       alice: await invalidation.allows('client:alice'),
       aliceAsUser: await invalidation.allows('user:alice'),
       bob: await invalidation.allows('client:bob'),
-      shared: await invalidation.allows(undefined),
+      shared: await invalidation.allows(),
     }).toEqual({ alice: false, aliceAsUser: false, bob: true, shared: true });
     expect(logger.warn).toHaveBeenCalled();
   });

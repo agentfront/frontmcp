@@ -560,7 +560,7 @@ an expired key for up to a second.
   principal and lasts across that principal's requests until its TTL, not per request.
 - `user` -- Persists for the signed-in user across sessions. Tied to user identity: the subject together
   with the issuer (`iss`) of its token, since a subject is unique only within its issuer, so the same `sub`
-  from two issuers names two users. Refused for an anonymous caller, whose `anon:<id>` subject names no user.
+  from two issuers names two users. A `clientId` that a host gives next to a `user` may be its application's: the user counts. Refused for an anonymous caller, whose `anon:<id>` subject names no user.
 - `tool` -- Scoped to a specific tool plus the same identity as `session` (the verified session,
   else the authenticated principal). Isolated per tool.
 - `global` -- Shared across all sessions and users. Use carefully.
@@ -729,8 +729,8 @@ A build (`frontmcp build`) reads the server without opening the approval store o
 opened them.
 
 **Whose approvals.** A caller's approvals belong to its `sub`. A caller whose token comes from another issuer than the
-server's own (transparent mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`) is named by issuer and
-subject, `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the
+server's own (transparent mode with `providerConfig.additionalIssuers` or `verifyIssuer: false`), or whom a host names in
+process with the `iss` of another issuer, is named by issuer and subject, `issuer-principal:<issuer>:<sub>` (behind `tenant-principal:<tenant>:` when the token names a tenant), so the
 same `sub` at two issuers never shares grants, denials, pending requests or CodeCall review grants. That id is the
 `userId` of its records and of webhook and recheck requests; `approvalUserId(sub, { principalIssuer, tenant })` builds
 it for a grant through the store. An own-issuer `sub` that itself starts with `principal:`, `issuer-principal:` or
@@ -879,7 +879,7 @@ adapter or plugin that provides it (`my-app:file_write` for a tool declared on a
 session the server verified (`FrontMcpContext.verifiedSessionId`). A stateless request has none -- it
 carries the shared stateless session id, or sends no `mcp-session-id` and runs under a fresh
 per-request id -- so it is keyed by the authenticated principal (`authInfo.extra.userId`, then
-`authInfo.extra.sub`, then `authInfo.clientId`): a grant made in one stateless request is found by
+`authInfo.extra.sub`, then the `sub` of `authInfo.user`, then `authInfo.clientId`): a grant made in one stateless request is found by
 the same principal's next request and by no other principal. A stateless call with no principal
 cannot hold a session approval. Releases up to 1.8.1 keyed a request without `mcp-session-id` by
 its per-request id, so the grant was never found again
@@ -991,9 +991,9 @@ asking -- a profile, a balance, a tenant's records, anything filtered by the cal
 permissions -- and a key built only from the tool and its arguments serves the first caller's
 response to everyone else.
 
-The identity is the subject your auth layer puts in `authInfo.extra` (`sub` / `userId`), then
+The identity is the subject your auth layer puts in `authInfo.extra` (`userId`, else `sub`), then
 the client id, then the session. For a request the SDK verified, the client id is the token's
-`sub`, and a subject or client id is paired with the issuer (`iss`) of the verified token, when it names one. An anonymous subject or client id (`anon:<id>`, which the SDK makes up for one session or
+`sub`, and a subject or client id is paired with the issuer (`iss`) of the verified token, when it names one. A user a host names in `user` (`setAuthInfo({ token, clientId, user: { sub } })` of an in-memory server, or the `session` of `connect()`) has the entries of that user, with that token and client id, in that session: the sessions of the user share none unless the client id is the user's `sub`. A client id with a token and no `user.sub` is an application: each token has entries of its own. A caller given a token alone has those of the token in the session, which another process does not find, and one given a tenant alone those of the tenant. Give every user a `sub`, as text. An anonymous subject or client id (`anon:<id>`, which the SDK makes up for one session or
 for each request without one) counts as none. Only a session the server verified
 (`FrontMcpContext.verifiedSessionId`) is an identity: the session id the stateless HTTP transport
 gives every request, the fresh per-request id of a request without `mcp-session-id`, and an
@@ -1516,7 +1516,7 @@ const server = await create({
 });
 ```
 
-The plugin is a transport adapter: it lists tools through the `tools:list-tools` flow and runs every agent call through `tools:call-tool`, both on the `'webmcp'` call surface — so hooks, authorities, quota and `availableWhen` apply. It keeps the registrations in sync with the tool registry (including `server.registerTool()` and React `useDynamicTool` tools) and unregisters everything on `server.dispose()`. It lists the tools for the caller `authContext` names, and runs the agent's calls as that caller, in requests of their own, also when someone else's call changed the registry or still runs; an `authContext` function runs outside every request. Without `document.modelContext` (Node, unsupported browsers) it does nothing.
+The plugin is a transport adapter: it lists tools through the `tools:list-tools` flow and runs every agent call through `tools:call-tool`, both on the `'webmcp'` call surface — so hooks, authorities, quota and `availableWhen` apply. It keeps the registrations in sync with the tool registry (including `server.registerTool()` and React `useDynamicTool` tools) and unregisters everything on `server.dispose()`. It lists the tools for the caller `authContext` names, and runs the agent's calls as that caller, in a session of the caller's own (a `sessionId` you give is used as it is: one caller per session id) and in requests of their own, also when someone else's call changed the registry or still runs; an `authContext` function runs outside every request. Without `document.modelContext` (Node, unsupported browsers) it does nothing.
 
 ### Options
 

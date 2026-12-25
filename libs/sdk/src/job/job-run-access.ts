@@ -1,8 +1,8 @@
-import { tenantOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { type AuthoritiesContextBuilder } from '@frontmcp/auth';
 
 import { type ScopeEntry } from '../common';
 import { type JobPermission } from '../common/metadata/job.metadata';
-import { resolveIssuer } from '../common/utils/issuer-subject.utils';
+import { hostSubjectOf, namingOf } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
 import type { JobExecutionManager } from './execution/job-execution.manager';
@@ -26,15 +26,17 @@ export function jobExecutionManagerOf(scope: ScopeEntry): JobExecutionManager | 
   return (scope as unknown as { _jobExecutionManager?: JobExecutionManager })._jobExecutionManager;
 }
 
-/** The owner of a run the caller starts: subject, token issuer and tenant (`auth.tenant`) when given; none if anonymous. */
+/**
+ * The owner of a run the caller starts: subject, token issuer and tenant (`auth.tenant`) when given; none if anonymous. It
+ * is who `callerOf()` says, but `claimsMapping` may name the subject of a token, and a client id alone names no owner.
+ */
 export function runOwnerOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
   builder: AuthoritiesContextBuilder | undefined,
 ): Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'> {
-  const sub = resolvePrincipal(authInfo, builder).sub;
+  const sub = hostSubjectOf(authInfo) ?? resolvePrincipal(authInfo, builder).sub;
   if (!sub) return {};
-  const iss = resolveIssuer(authInfo);
-  const tenant = tenantOf(authInfo);
+  const { issuer: iss, tenant } = namingOf(authInfo);
   return { ownerSub: sub, ...(iss && { ownerIss: iss }), ...(tenant !== undefined && { ownerTenant: tenant }) };
 }
 

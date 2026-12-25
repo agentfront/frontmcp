@@ -273,7 +273,9 @@ export class AuthProvidersVault {
    * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`; a
    * `source` with `deleteUser` deletes theirs first
    *
-   * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`
+   * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`.
+   * `principalIssuer` is the issuer of a token from another issuer than the server's own, or the `iss` a host names a user
+   * with in process. Only this user's credentials are deleted, not those of the same subject at another issuer
    * @returns The providers whose credential was deleted
    */
   async deleteUser(principal: CredentialPrincipal): Promise<string[]> {

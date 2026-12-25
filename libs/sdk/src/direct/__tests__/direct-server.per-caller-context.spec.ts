@@ -2,7 +2,7 @@ import 'reflect-metadata';
 
 import { App, LogLevel, Tool, ToolContext } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { type DirectMcpServer } from '../direct.types';
+import { type DirectAuthContext, type DirectMcpServer } from '../direct.types';
 
 const upstreamUrl = 'https://upstream.example/v1/profile';
 
@@ -20,7 +20,7 @@ class WhoAmITool extends ToolContext {
 @Tool({ name: 'session_of_caller', inputSchema: {} })
 class SessionOfCallerTool extends ToolContext {
   async execute() {
-    return { sessionId: this.context.sessionId };
+    return { sessionId: this.context.sessionId, sub: this.auth.user.sub };
   }
 }
 
@@ -91,7 +91,7 @@ describe('DirectMcpServer per-call authContext without a sessionId', () => {
 describe('DirectMcpServer implicit session per caller', () => {
   let server: DirectMcpServer;
 
-  async function sessionOf(authContext: { token?: string; user?: { sub?: string; iss?: string } }): Promise<string> {
+  async function sessionOf(authContext: DirectAuthContext): Promise<string> {
     const response = await server.callTool('session_of_caller', {}, { authContext });
     return (response.structuredContent as { sessionId: string }).sessionId;
   }
@@ -126,6 +126,19 @@ describe('DirectMcpServer implicit session per caller', () => {
     const withDirectIssuer = await sessionOf({ token: 'token-a', user: { sub: 'alice', iss: 'direct' } });
 
     expect(withoutIssuer).toBe(withDirectIssuer);
+  });
+
+  it('runs a call as the user of `extra` when there is no `user`, with a number as its text', async () => {
+    const answerTo = async (authContext: DirectAuthContext) =>
+      (await server.callTool('session_of_caller', {}, { authContext })).structuredContent;
+
+    const alice = await answerTo({ user: { sub: 'alice' } });
+    expect(alice).toMatchObject({ sub: 'alice' });
+    expect(await answerTo({ extra: { user: { sub: 'alice' } } })).toEqual(alice);
+
+    const numbered = await answerTo({ user: { sub: '7' } });
+    expect(numbered).toMatchObject({ sub: '7' });
+    expect(await answerTo({ extra: { user: { sub: 7 } } })).toEqual(numbered);
   });
 
   it('keeps the same subject from two issuers apart', async () => {

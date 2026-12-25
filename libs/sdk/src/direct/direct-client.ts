@@ -24,6 +24,7 @@ import { captureRequest, fileExists, getAsyncContextMode, pathResolve, randomUUI
 
 import { loadProtocolClient } from '#protocol-client';
 
+import { filledInSubjectOf } from '../common/utils/issuer-subject.utils';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { FrontMcpContextStorage } from '../context';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
@@ -206,7 +207,7 @@ export class DirectClientImpl implements DirectClient {
       authInfo['user'] = {
         iss: 'direct',
         ...options.session.user,
-        sub: options.session.user?.sub ?? 'direct',
+        sub: options.session.user?.sub ?? filledInSubjectOf({ token: options.authToken }),
       };
     }
     if (options?.session?.scopes) {

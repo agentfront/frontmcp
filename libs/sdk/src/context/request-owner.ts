@@ -5,7 +5,7 @@
  * started). {@link followUpRequest} is for later work of a caller whose request is running at that moment,
  * {@link ownRequest} for a caller known only from a record, or for nobody.
  */
-import { isAnonymousSubject, normalizeIssuer, tenantOf } from '@frontmcp/auth';
+import { idTextOf, isAnonymousSubject, normalizeIssuer, tenantOf } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 import {
   getAsyncContextMode,
@@ -19,7 +19,12 @@ import {
 
 import { type ScopeEntry } from '../common/entries/scope.entry';
 import { type ExecutionContextBase } from '../common/interfaces/execution-context.interface';
-import { resolveIssuer } from '../common/utils/issuer-subject.utils';
+import {
+  FILLED_IN_ISSUERS,
+  hostSubjectOf,
+  isFilledInSubject,
+  resolveIssuer,
+} from '../common/utils/issuer-subject.utils';
 import { FrontMcpContext } from './frontmcp-context';
 import { contextStorageOf, type FrontMcpContextStorage } from './frontmcp-context-storage';
 import { runAsTool } from './running-tool';
@@ -165,9 +170,6 @@ function mayBeSameUser(a: Partial<AuthInfo>, b: Partial<AuthInfo>): boolean {
   return userA.subject === userB.subject && !differ(userA.issuer, userB.issuer) && !differ(tenantOf(a), tenantOf(b));
 }
 
-/** The issuers that in-process entry points name for a user whose own they are not told, the WebMCP plugin's last. */
-const UNTOLD_ISSUERS = ['direct', 'webmcp'];
-
 /**
  * The user an auth info names, without what an in-process entry point fills in for one it is not told: the issuer, and
  * for a user who is not signed in the subject `direct` or an anonymous one.
@@ -175,13 +177,13 @@ const UNTOLD_ISSUERS = ['direct', 'webmcp'];
 function pageUserOf(authInfo: Partial<AuthInfo>): { subject?: string; issuer: string } {
   const issuer = normalizeIssuer(resolveIssuer(authInfo));
   const subject = isSignedOut(authInfo) ? undefined : subjectOf(authInfo);
-  return { subject, issuer: UNTOLD_ISSUERS.includes(issuer) ? '' : issuer };
+  return { subject, issuer: FILLED_IN_ISSUERS.includes(issuer) ? '' : issuer };
 }
 
 /** Whether an auth info names an anonymous caller, or has only the subject `direct` an in-process entry point fills in. */
 function isSignedOut(authInfo: Partial<AuthInfo>): boolean {
   const subject = subjectOf(authInfo);
-  return subject === ANONYMOUS || subject === 'direct';
+  return subject === ANONYMOUS || (subject !== undefined && isFilledInSubject(subject));
 }
 
 /**
@@ -209,12 +211,12 @@ function subjectOf(authInfo: Partial<AuthInfo> | undefined): string | undefined 
   return named.find((subject) => !isAnonymousSubject(subject)) ?? (named.length > 0 ? ANONYMOUS : undefined);
 }
 
-/** Every subject an auth info holds: the user's, then the client id. */
+/** Every subject an auth info holds: the user a host names beside it, the user's own, then the client id. */
 function namesOf(authInfo: Partial<AuthInfo> | undefined): string[] {
   const extraUser = authInfo?.extra?.['user'] as { sub?: unknown } | undefined;
-  return [authInfo?.user?.sub, extraUser?.sub, authInfo?.clientId].filter(
-    (subject): subject is string => typeof subject === 'string' && subject !== '',
-  );
+  return [hostSubjectOf(authInfo), authInfo?.user?.sub, extraUser?.sub, authInfo?.clientId]
+    .map(idTextOf)
+    .filter((subject): subject is string => subject !== undefined);
 }
 
 /** Whether both values are known and not the same. */

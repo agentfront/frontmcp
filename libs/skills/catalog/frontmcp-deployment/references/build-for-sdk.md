@@ -98,6 +98,8 @@ const server = await create({
 // Call tools directly
 const result = await server.callTool('calculate', { a: 2, b: 2, operation: 'add' });
 // Name the caller of one call: user claims, token, sessionId, extra, and the OAuth scopes it holds
+// Without a sessionId, the calls of one caller (issuer, tenant and subject) share a session of their own. Give a
+// sessionId to one caller only: what is kept for a session, approvals and credentials included, belongs to whoever uses it
 await server.callTool('calculate', { a: 1, b: 1, operation: 'add' }, { authContext: { scopes: ['math:use'] } });
 // Made inside a tool, it is still a client's request with the caller it names: the tool's caller, surface, skill session
 // and agent call depth don't apply. It is answered like any client's: output.budget and result handles shorten it,
@@ -241,6 +243,17 @@ const billingServer = await FrontMcpInstance.createDirect(config, { app: 'billin
 `authToken` is verified as the HTTP transport verifies an `Authorization: Bearer` token, per the server's `auth` mode (the `session:verify` flow, as for a request to `http://localhost<entryPath>`). Its verified claims are the caller: `this.auth`, `authInfo.user`, and the roles and permissions `authorities` rules read through `claimsMapping`, in place of `session.user`. A token the server rejects makes `connect()` reject with `UnauthorizedError` (403 `INSUFFICIENT_SCOPE` for missing `requiredScopes`). A public server verifies no opaque token, and a `connect()`, `create()` or `createDirect()` server without `auth` verifies no token at all (its scope has no `session:verify` flow, see above): the token names no caller, so the caller is anonymous unless `session.user` names one, and the tools just receive the token as `authInfo.token`. Up to 1.11.0 the token only reached `authInfo.token`, and authorization saw an anonymous caller.
 
 `server.dispose()` shuts the whole server down (every scope, the endpoints it doesn't serve included), as `FrontMcpInstance.shutdown()` does. It runs every provider's `onShutdown()` (`create()` and `createDirect()` run their `onReady()` before returning), stops every timer the server started (provider session cleanup, the in-memory auth stores, the task store's and the auth layer's storage sweepers), closes the storage the auth layer opened, and leaves no reference to the server on a `Plugin.init()` record, so a process can create and dispose servers repeatedly without keeping the disposed ones in memory (up to 1.9.4 four 60-second intervals and the first server's plugin records kept every disposed server reachable). An `app` without an endpoint of its own rejects after the server built for it is shut down; `connect()` then also disposes the shared server when no other client uses it, so the next `connect()` builds a new one.
+
+### Who the Caller Is
+
+A host names the caller in the `authContext` of a direct call or of the WebMCP plugin, in the `session` of `connect()`, or with `authInfo` and `setAuthInfo()` of `createInMemoryServer()`. Sessions and everything kept for a user (approvals, memory, credentials, secrets, job runs, tasks, cached answers) know the caller by one rule:
+
+- **Subject:** the first of `extra.userId`, `extra.sub` and `user.sub` (of `extra.user` without a `user`). A `clientId` counts only without one of them, and has no credentials, since the users of an application may share it.
+- **Numbers:** an ID or a tenant may be a number, which is its text: `7` and `'7'` are the same user. An empty string and `NaN` are no ID, so the next one counts.
+- **Issuer and tenant:** `user.iss` and `extra.tenant` belong to the name. The same subject at two issuers, or in two tenants, is two users. A user without an `iss`, or with the one of the server or its provider, is the server's own. Feature flags are evaluated for the subject alone.
+- **Without an ID:** the caller is known by the `token`, so a new token is a new caller, else by the tenant.
+
+`setAuthInfo()` applies to the calls that start after it. A call that was sent before it and not awaited may start after it too, and then runs as the new caller: await the calls of one caller before you name the next one.
 
 ## DirectClient API
 

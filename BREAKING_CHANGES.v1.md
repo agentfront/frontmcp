@@ -2027,6 +2027,42 @@ useApiClient({ baseUrl, operations, allowPathSlashes: true });
 
 **Automatic fix:** no
 
+## BC-093: 1.15.10: what is kept for a caller follows the user a host names in process
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-approval`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-feature-flags`, `@frontmcp/plugin-remember`, `@frontmcp/plugin-webmcp` | **Category:** change | **Severity:** low
+
+A host names a caller in process in the `authContext` of a direct call or of the WebMCP plugin, in the `session` of a connected client, or with `setAuthInfo()` of an in-memory server. A caller known by its `token` alone is another caller with each new token, and starts with a new session: give the `user`, with a `sub`, to keep what is kept when the token is refreshed.
+
+Everything kept for a caller now goes by one name: the subject, which is `extra.userId`, else `extra.sub`, else `user.sub`, else the `clientId` (a direct call has no `clientId`), with the issuer (`user.iss`) and the tenant (`extra.tenant`). An ID or a tenant may be a number, which is its text: `7` is the user `'7'`. A host that gives numbers has its users approve tools and connect accounts again. An empty one is none. That covers sessions, `user` approvals, `user` memory, `this.authProviders`, `this.credentials`, `this.secureStore`, job runs, tasks, cached answers and the subject of feature flags. Each caller has a session of its own, on a WebMCP page and on an in-memory connection too, and finds it again when it is named again. A `sessionId` you give is used as it is: give it to one caller only, since what is kept for a session belongs to whoever uses it.
+
+What a host notices, by how it names its users:
+
+- With a `user.iss` that is not the server's own: these users connect their accounts and approve their tools again. What they stored before stays with the user of the same `sub` without an issuer. A host that names every user so erases it once with `deleteUser({ sub })` of `AUTH_PROVIDERS_VAULT`; `deleteUser({ sub, principalIssuer })` erases what is kept for the user of that issuer.
+- With a `clientId` that is not the user's `sub`, such as the ID of an application: the user is asked to approve again, the user's memory starts empty, and feature flags are those of the `sub`. What was stored under the `clientId` stays with a caller given that `clientId` alone. Where flag rules name the ID of the application, give the plugin a `userIdResolver` that returns `ctx.authInfo?.clientId`.
+- With an `extra.userId` or `extra.sub` that is not the `user.sub`: credentials, secrets and job runs start empty for that user; with both, cached answers and feature flags follow the `extra.userId`.
+- Without a `sub`, but with a `token`: `authInfo.user.sub` is `direct:<hash>` in a direct call or a connected client, in place of `direct`, and `anon:webmcp:<hash>` on a page, in place of `anon:webmcp`. What is kept for such a caller starts empty with each new token, and direct callers of this kind share no cached answers with other processes.
+- With `user` and no `extra.user`: `this.credentials` and `this.secureStore` now know the user, in direct calls too. With a `user` and another `extra.user`, `this.credentials` and `this.secureStore` follow the `user`; name the person as `extra.userId`.
+- With `extra.user` and no `user` in a direct call or on a page: the call runs as that user, for authority rules too, in place of `direct` or an anonymous caller.
+- With `claimsMapping.tenantId`, a claim that is a number is `user.tenantId` as text in authority rules and event audiences, over HTTP too.
+
+Otherwise unchanged: callers over HTTP and stdio, users named without an `iss` or with the one of the server or of its provider, and otherwise the subject authority rules read.
+
+**Before:**
+
+```typescript
+// up to 1.15.9
+setAuthInfo({ token, clientId: 'desk-app', user: { sub: 'ada', iss: 'https://127.0.0.1:9443' } });
+```
+
+**After:**
+
+```typescript
+// 1.15.10: the approvals, the credentials and the session of 'ada' at that issuer
+setAuthInfo({ token, clientId: 'desk-app', user: { sub: 'ada', iss: 'https://127.0.0.1:9443' } });
+```
+
+**Automatic fix:** no
+
 ## BC-094: 1.15.10: a hook runs once per call in each app and server its class is installed in
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low

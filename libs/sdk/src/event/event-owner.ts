@@ -21,6 +21,7 @@ import {
 } from '../auth/caller-identity';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { type EventSubscriber, type ScopeEntry } from '../common';
+import { hostSubjectOf, keptIssuerOf } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
 import { ownRequest } from '../context/request-owner';
 import { type EventSubscriptionRecord } from './subscription/event-subscription.store';
@@ -31,6 +32,10 @@ export interface EventOwnerIdentity {
   sub: string;
   /** The issuer that qualifies the subject, when it is not the server's own. */
   principalIssuer?: string;
+  /** The issuer a host named the owner with in process, when it is not the scope's own (`extra.signInIssuer`). */
+  signInIssuer?: string;
+  /** The user a host named beside the token's, whom everything kept for the caller belongs to (`extra.userId`). */
+  userId?: string;
   /** The caller's tenant (`auth.tenant`). */
   tenant?: string;
   /** The caller's principal, when the server decided another than the claims name. */
@@ -49,11 +54,15 @@ export function ownerIdentityOf(
 ): EventOwnerIdentity {
   const { sub, claims } = resolvePrincipal(authInfo as Partial<Record<string, unknown>>);
   const principalIssuer = principalIssuerOf(authInfo);
+  const signInIssuer = principalIssuer === undefined ? keptIssuerOf(authInfo) : undefined;
+  const userId = hostSubjectOf(authInfo);
   const tenant = tenantOf(authInfo);
   const principal = decidedPrincipalOf(authInfo, claims);
   return {
     sub,
     ...(principalIssuer !== undefined && { principalIssuer }),
+    ...(signInIssuer !== undefined && { signInIssuer }),
+    ...(userId !== undefined && { userId }),
     ...(tenant !== undefined && { tenant }),
     ...(principal !== undefined && { principal }),
     ...(!haveSameClaims(subscriber.claims, claims) && { claims }),
@@ -74,13 +83,15 @@ export function ownerAuthInfoOf(scope: { auth?: unknown }, record: OwnedSubscrip
   const { subscriber } = record;
   const owner = record.owner ?? ownerOfKey((scope.auth ?? {}) as OwnerKeyAuth, record);
   if (!owner) return undefined;
-  const { sub, principalIssuer, tenant, principal } = owner;
+  const { sub, principalIssuer, signInIssuer, userId, tenant, principal } = owner;
   const user = { ...(owner.claims ?? subscriber.claims), sub, ...(subscriber.iss && { iss: subscriber.iss }) };
   const extra = {
     user,
     ...(principalIssuer !== undefined && { principalIssuer }),
     ...(principal !== undefined && { principal }),
     ...(tenant !== undefined && { tenant }),
+    ...(signInIssuer !== undefined && { signInIssuer }),
+    ...(userId !== undefined && { userId }),
   };
   return { clientId: sub, scopes: subscriber.scopes, user, extra } as Partial<AuthInfo>;
 }

@@ -13,6 +13,7 @@ import { principalScopeIdentity } from '../../auth/session-scope-identity';
 import type { ScopeEntry } from '../entries/scope.entry';
 import { FlowControl } from '../interfaces/flow.interface';
 import { httpRespond, type HttpOutput } from '../schemas/http-output.schema';
+import { keptIssuerOf } from './issuer-subject.utils';
 import { countsUnauthenticatedByIp, partitionsByVerifiedCaller } from './unauthenticated-throttle.utils';
 
 /** The body a non-JSON-RPC route answers when `throttle.ipFilter` rejects the caller. */
@@ -48,7 +49,7 @@ export interface PartitionSource {
   authInfo?: {
     clientId?: unknown;
     sessionId?: unknown;
-    extra?: { sessionId?: unknown; tenant?: unknown; principalIssuer?: unknown };
+    extra?: { sessionId?: unknown; tenant?: unknown; principalIssuer?: unknown; signInIssuer?: unknown };
   };
 }
 
@@ -56,8 +57,7 @@ export interface PartitionSource {
 const PRINCIPAL_IDENTITY_PREFIXES = ['principal:', 'issuer-principal:', 'tenant-principal:'];
 
 /** The user a partition counts: the subject for the server's own issuer, else issuer and subject. */
-function partitionUserId(subject: string, principalIssuer: unknown): string {
-  const issuer = typeof principalIssuer === 'string' && principalIssuer !== '' ? principalIssuer : undefined;
+function partitionUserId(subject: string, issuer: string | undefined): string {
   const spelledLikePrincipal = PRINCIPAL_IDENTITY_PREFIXES.some((prefix) => subject.startsWith(prefix));
   if (issuer === undefined && !spelledLikePrincipal) return subject;
   const extra = issuer === undefined ? {} : { principalIssuer: issuer };
@@ -79,7 +79,7 @@ export function buildPartitionContext(source: PartitionSource | undefined): Part
   const clientId = source.authInfo?.clientId;
   const userId = isAnonymousSubject(clientId)
     ? undefined
-    : partitionUserId(String(clientId), source.authInfo?.extra?.principalIssuer);
+    : partitionUserId(String(clientId), keptIssuerOf(source.authInfo));
   const callerKey = userId ? `user:${userId}` : 'anonymous';
   const tenant = tenantOf(source.authInfo);
   return {

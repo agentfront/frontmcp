@@ -26,13 +26,16 @@ import type { ConnectOptions, DirectClient } from './client.types';
  * Simulates what would come from JWT validation in the HTTP layer.
  */
 export interface DirectAuthContext {
-  /** Session ID for context tracking (auto-generated if not provided) */
+  /**
+   * The session of the call; without one, each caller has a session of its own. One caller per session id: what is kept
+   * for a session, approvals and credentials included, belongs to whoever uses it.
+   */
   sessionId?: string;
   /** User/client token for authorization (e.g., JWT) */
   token?: string;
   /** The OAuth scopes the caller holds (`this.auth.scopes`, `requiredScopes`) */
   scopes?: string[];
-  /** User claims (extracted from token) */
+  /** User claims (extracted from token); those of `extra.user` count when there are none */
   user?: {
     sub?: string;
     [key: string]: unknown;

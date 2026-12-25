@@ -2,17 +2,25 @@
  * Who session-scoped storage of a request belongs to.
  */
 
-import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
+import { idTextOf, isAnonymousSubject, normalizeIssuer } from '@frontmcp/auth/schemas';
 
+import {
+  callerOf,
+  FILLED_IN_ISSUERS,
+  hostSubjectOf,
+  namingOf,
+  withPlainUser,
+} from '../common/utils/issuer-subject.utils';
 import { type FrontMcpContext } from '../context/frontmcp-context';
+import { principalIssuerOf } from './caller-identity';
 
 /**
  * The identity that keys session-scoped storage (secure-store secrets, auth-provider credentials)
  * for the current request: the session the server verified (`FrontMcpContext.verifiedSessionId`),
  * else `principal:<sub>` for a signed-in caller, so its storage lasts across its requests. A caller
  * whose token comes from another issuer than the server's own (`Authorization.principalIssuer`) gets
- * `issuer-principal:<encoded issuer>:<sub>`, since its subject is unique only within that issuer. A caller with a
- * tenant (`auth.tenant`) gets either form behind `tenant-principal:<encoded tenant>:`, which no caller without one has.
+ * `issuer-principal:<encoded issuer>:<sub>`, since its subject is unique only within that issuer, and so does a
+ * caller a host names in process with another issuer. A caller with a tenant (`auth.tenant`) gets either form behind `tenant-principal:<encoded tenant>:`, which no caller without one has.
  *
  * Never `FrontMcpContext.sessionId` itself: under MCP 2026-07-28 and on the stateless transports it
  * is whatever `mcp-session-id` the client sent, so a caller who sent another caller's id reached
@@ -32,15 +40,41 @@ export function principalScopeIdentity(
 ): string | undefined {
   const info = authInfo ?? {};
   const extraUser = info.extra?.['user'] as { sub?: unknown } | undefined;
-  const principal = [subject, info.user?.sub, extraUser?.sub, info.clientId].find(
-    (candidate): candidate is string => !isAnonymousSubject(candidate),
-  );
+  const principal = [hostSubjectOf(info), subject, info.user?.sub, extraUser?.sub, info.clientId]
+    .map(idTextOf)
+    .find((candidate): candidate is string => !isAnonymousSubject(candidate));
   if (!principal) return undefined;
-  const principalIssuer = info.extra?.['principalIssuer'];
+  // A token without an `iss`, which `verifyIssuer: false` accepts, has '' here, and a key of its own
+  const { keptIssuer = principalIssuerOf(info), tenant } = namingOf(info);
   const identity =
-    typeof principalIssuer === 'string'
-      ? `issuer-principal:${encodeURIComponent(principalIssuer)}:${principal}`
-      : `principal:${principal}`;
-  const tenant = tenantOf(info);
+    keptIssuer === undefined
+      ? `principal:${principal}`
+      : `issuer-principal:${encodeURIComponent(keptIssuer)}:${principal}`;
   return tenant === undefined ? identity : `tenant-principal:${encodeURIComponent(tenant)}:${identity}`;
+}
+
+/** The parts of a scope that say which issuer names its own users. */
+interface HostedScope {
+  auth?: { issuer?: string; ownSubjectIssuer?(): string | undefined };
+}
+
+/**
+ * The auth info of a caller a host names in process, with its user in one place ({@link withPlainUser}). A user it names
+ * with an `iss` that is not the scope's own is not the one the scope knows by the same subject, as a caller with
+ * `extra.principalIssuer` is not: what is kept per user is kept with that issuer, as `extra.signInIssuer`. Authority
+ * rules read `principalIssuer` alone, so they see the subject the host gave. Auth info made for a request (it has
+ * `principalIssuer`, if only as undefined) keeps the issuer it has.
+ *
+ * Exported for the official plugins that run flows for such a caller. It is no API to build on: it may change or go in
+ * any release.
+ */
+export function withHostIssuer<Info extends object>(scope: HostedScope, given: Info): Info {
+  const authInfo = withPlainUser(given);
+  const { extra } = authInfo as { extra?: object };
+  const { sub, issuer = '' } = callerOf(authInfo) ?? {};
+  const isDecided = extra !== undefined && 'principalIssuer' in extra;
+  if (isDecided || isAnonymousSubject(sub) || FILLED_IN_ISSUERS.includes(issuer)) return authInfo;
+  const signInIssuer = normalizeIssuer(issuer);
+  const own = [scope.auth?.issuer, scope.auth?.ownSubjectIssuer?.()].map(normalizeIssuer);
+  return ['', ...own].includes(signInIssuer) ? authInfo : { ...authInfo, extra: { signInIssuer, ...extra } };
 }
