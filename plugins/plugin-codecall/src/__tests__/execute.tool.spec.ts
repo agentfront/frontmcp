@@ -9,6 +9,8 @@ import ExecuteTool from '../tools/execute.tool';
 
 // Mock the SDK - ToolContext with dependency injection
 jest.mock('@frontmcp/sdk', () => ({
+  // CodeCall's error classes extend this
+  PublicMcpError: jest.requireActual('@frontmcp/sdk').PublicMcpError,
   // The caller's surface CodeCall passes on; these specs run tools outside a tool call.
   getCallSurface: () => undefined,
   // Every tool is on: these specs set no `enabled`.
