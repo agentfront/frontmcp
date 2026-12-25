@@ -24,7 +24,7 @@ import type { Scope } from '../../scope';
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetServed } from '../../tool/ui/widget-access';
-import { inProcessConnectionOf, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
+import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 import { assertResourceKeyParams } from '../materialized/resource-store';
 import { resolveResourceForUri } from '../resource-precedence';
 import { enforceResourcePublicAccess } from '../resource-public-access';
@@ -247,7 +247,7 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const connection = inProcessConnectionOf(this.input.ctx);
+    const connection = mcpRequestConnection(this.input.ctx);
     const platformEnv = this.tryGetContext()?.platformEnv;
     const isNew = this.scope.notifications.subscribeResource(sessionId, uri, platformEnv, connection);
 

@@ -4,14 +4,18 @@
  * Tests for the MCP initialize request handler, specifically focusing on
  * session payload updates for clientName, clientVersion, supportsElicitation, and platformType.
  */
-import type { InitializeRequest } from '@frontmcp/protocol';
+import type { InitializeRequest, McpServer } from '@frontmcp/protocol';
 
 import { type SessionIdPayload } from '../../../common';
 import { UnsupportedClientVersionError } from '../../../errors';
+import { onConnection } from '../../../notification/request-connection';
 import { FRONTMCP_SUPPORTED_PROTOCOL_VERSIONS } from '../../mcp-20260728/protocol-20260728.constants';
 // Import after mocking
 import initializeRequestHandler from '../initialize-request.handler';
 import { type McpHandlerOptions } from '../mcp-handlers.types';
+
+/** What a handler is given beside the request */
+type McpHandlerContext = Parameters<ReturnType<typeof initializeRequestHandler>['handler']>[1];
 
 // Mock dependencies before importing the handler
 const mockUpdateSessionPayload = jest.fn();
@@ -478,7 +482,7 @@ describe('initializeRequestHandler', () => {
       const handler = initializeRequestHandler(channelOptions);
       const capabilities = { experimental: { 'claude/channel': {} } };
 
-      await handler.handler(createRequest({ capabilities }), createContext() as any);
+      await handler.handler(createRequest({ capabilities }), createContext() as unknown as McpHandlerContext);
 
       const clientInfo = { name: 'TestClient', version: '1.0.0' };
       expect(mockNotifications.setClientInfo.mock.calls).toEqual([['test-session-id-123', clientInfo, gone]]);
@@ -526,8 +530,13 @@ describe('initializeRequestHandler', () => {
       mockNotifications.getRegisteredServer.mockReturnValue({ server: connection });
       const handler = initializeRequestHandler(handlerOptions);
       const request = createRequest({ capabilities: { sampling: {} } });
+      const contextOn = (server: object) => {
+        const { authInfo } = createContext();
+        const transport = onConnection({ setInitSessionPayload: jest.fn() }, server as McpServer);
+        return { authInfo: { ...authInfo, transport } } as unknown as McpHandlerContext;
+      };
 
-      await handler.handler(request, { ...createContext(), connection: waiting } as any);
+      await handler.handler(request, contextOn(waiting));
       expect(mockTransportService.updateStoredSessionCapabilities).not.toHaveBeenCalled();
       expect(mockNotifications.setClientCapabilities).toHaveBeenLastCalledWith(
         expect.any(String),
@@ -535,7 +544,7 @@ describe('initializeRequestHandler', () => {
         waiting,
       );
 
-      await handler.handler(request, { ...createContext(), connection } as any);
+      await handler.handler(request, contextOn(connection));
       expect(mockTransportService.updateStoredSessionCapabilities).toHaveBeenCalledTimes(1);
     });
 

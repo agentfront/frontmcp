@@ -1590,14 +1590,14 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         // 1. Transport is streamable-http (supports keeping connection open)
         // 2. Notifications can be delivered (session is registered in NotificationService)
         // Some LLMs don't support MCP notifications, so we need to fall back to fire-and-forget
-        if (transportType === 'streamable-http' && canDeliverNotifications(this.scope as Scope, sessionId)) {
+        if (transportType === 'streamable-http' && canDeliverNotifications(this.scope as Scope, sessionId, authInfo)) {
           // Waiting mode: Send notification + wait for pub/sub result
           // This keeps the request open and returns the actual tool result
           // when sendElicitationResult is called
           this.logger.info('execute: using waiting fallback for streamable-http', {
             elicitId: error.elicitId,
           });
-          const deps: FallbackHandlerDeps = { scope: this.scope as Scope, sessionId, logger: this.logger };
+          const deps: FallbackHandlerDeps = { scope: this.scope as Scope, sessionId, authInfo, logger: this.logger };
           // The answer arrives in another request (sendElicitationResult); in a browser build this one
           // steps aside so that request can run.
           const result = await awaitOutsideRequest(handleWaitingFallback(deps, error));

@@ -27,6 +27,7 @@ import {
 } from '../../elicitation';
 import { ElicitationNotSupportedError, UnauthorizedError } from '../../errors';
 import { sessionCallerOf } from '../../notification/notification.service';
+import { onConnection, requestConnectionOf } from '../../notification/request-connection';
 import { type Scope } from '../../scope';
 import { type AuthenticatedServerRequest, type SdkAuthInfo } from '../../server/server.types';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
@@ -186,8 +187,15 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
    * that was removed by terminateSession → unregisterServer.
    */
   reregisterServer(): void {
+    // What a request sends goes to the connection it came on, not to another one that has the session once this one left
     if (this.server && !this.servesOneRequest) {
-      this.scope.notifications.registerServer(this.key.sessionId, this.server);
+      const { notifications } = this.scope;
+      const { sessionId } = this.key;
+      // A second transport of a session goes by the connection of the first one, also once that one is gone
+      const connection = notifications.registerServer(sessionId, this.server)
+        ? this.server
+        : notifications.getRegisteredServer(sessionId)?.server;
+      if (connection) onConnection(this, connection);
     }
   }
 
@@ -278,7 +286,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     }
 
     // Register server with notification service for server→client notifications; a stateless one has no session
-    if (!this.servesOneRequest) this.scope.notifications.registerServer(this.key.sessionId, this.server);
+    this.reregisterServer();
 
     return this.server.connect(this.transport);
   }
@@ -412,7 +420,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
         { ...authInfo, scopes: [...authInfo.scopes], claims: authorization.claims },
         this.scope.auth?.options,
       );
-      this.scope.notifications.setCaller(this.key.sessionId, verifiedCaller);
+      this.scope.notifications.setCaller(this.key.sessionId, verifiedCaller, requestConnectionOf(authInfo));
     }
     return req.auth;
   }

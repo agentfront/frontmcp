@@ -623,7 +623,8 @@ const nangoSource: CredentialSource = {
 - `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does, once for each way to write a
   `principalIssuer`, without and with a slash at its end, so it resolves for a user the source keeps nothing for. When
   it fails for either, the call throws before the vault deletes anything, and can be made again: the source is then asked
-  for both once more. Without `deleteUser()` only the vault changes,
+  for both once more. With a `tenantId` only the issuer as you write it counts: call the vault's `deleteUser()` for each
+  way it was written. Without `deleteUser()` only the vault changes,
   and with `listConnections()` the vault's `deleteUser()` is refused with `CredentialChangeRefusedError`, before any
   `onRevoke` runs, while the source lists a connection of the user whose credential is live, or one `onRevoke` would
   revoke.
@@ -632,7 +633,9 @@ const nangoSource: CredentialSource = {
   a source with `delete()` (for `deleteUser()`, with `deleteUser()`) keeps (taking its credential with
   `get({ connection })`) before `delete()` and `deleteUser()`, and a source
   without `delete()` (`deleteUser()`) is checked for each before `revokeAll()` (`deleteUser()`) goes ahead. Without it, only the connections the vault
-  lists are. A provider with `strictRevoke` fails the call, and nothing is deleted, when it throws.
+  lists are. When it throws, or `get()` for one of its connections does, `deleteUser()` fails before anything is deleted,
+  and `revokeAll()` does for a provider with `strictRevoke`. Calling again hands `onRevoke` the credentials once more.
+  For `deleteUser()`, a source that has it is asked only for providers with `onRevoke`.
 - One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Rotating the vault secret

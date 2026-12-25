@@ -10,6 +10,8 @@
  * - ResourceRegistry.notifyContentChanged() emits proper events
  */
 
+import type { McpServer } from '@frontmcp/protocol';
+
 import { ResourceEmitter } from '../../resource/resource.events';
 import { NotificationService } from '../notification.service';
 
@@ -35,6 +37,9 @@ const createMockServer = () =>
     notification: jest.fn(),
     request: jest.fn(),
   }) as never;
+
+/** What a server from {@link createMockServer} was told */
+const sentTo = (server: McpServer) => jest.mocked(server.notification).mock.calls;
 
 function createMockScope() {
   return {
@@ -184,10 +189,9 @@ describe('NotificationService - resource subscription notifications', () => {
       expect(mockScope.runFlow.mock.calls.map(([, { ctx }]) => [ctx.authInfo.clientId, ctx.platformEnv])).toEqual([
         ['ada', { DB: 'desk' }],
       ]);
-      expect((desk as any).notification.mock.calls).toEqual([[update]]);
-      expect((web as any).notification).not.toHaveBeenCalled();
+      expect([desk, web].map(sentTo)).toEqual([[[update]], []]);
       service.broadcastNotification('notifications/resources/list_changed');
-      expect([desk, web].map((server: any) => server.notification.mock.calls.length)).toEqual([2, 1]);
+      expect([desk, web].map((server) => sentTo(server).length)).toEqual([2, 1]);
     });
 
     it('tells a connection nothing that leaves its session during the check', async () => {
@@ -200,7 +204,37 @@ describe('NotificationService - resource subscription notifications', () => {
       service.moveSession('session-1', 'session-2', desk);
       await flushChecks();
 
-      expect((desk as any).notification).not.toHaveBeenCalled();
+      expect(sentTo(desk)).toEqual([]);
+    });
+
+    it('checks an update again with the platform bindings its client subscribed with during the check', async () => {
+      const [server, first, latest] = [createMockServer(), { DB: 'first' }, { DB: 'second' }];
+      service.registerServer('session-1', server);
+      service.subscribeResource('session-1', 'file://notes.txt', first);
+      const checkedWith: unknown[] = [];
+      mockScope.runFlow.mockImplementation(async (_flow, { ctx }) => {
+        checkedWith.push(ctx.platformEnv);
+        service.subscribeResource('session-1', 'file://notes.txt', latest);
+        return {};
+      });
+
+      service.notifyResourceUpdated('file://notes.txt');
+      await flushChecks();
+
+      expect(checkedWith).toEqual([first, latest]);
+      expect(sentTo(server)).toHaveLength(1);
+    });
+
+    it('keeps the caller of a connection in process after a late request of a client over a network', () => {
+      const [desk, web] = [createMockServer(), createMockServer()];
+      service.enterSession('session-1', desk, { scopes: ['desk'] });
+      service.registerServer('session-1', web);
+      service.unregisterServer('session-1', web);
+
+      const kept = [undefined, web].map((server) => service.setCaller('session-1', { scopes: ['web'] }, server));
+
+      expect(kept).toEqual([false, false]);
+      expect(service.getRegisteredServer('session-1')).toMatchObject({ server: desk, caller: { scopes: ['desk'] } });
     });
 
     it('runs each check in a request turn of its own', async () => {

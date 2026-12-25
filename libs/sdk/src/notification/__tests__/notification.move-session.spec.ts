@@ -414,6 +414,21 @@ describe('NotificationService.moveSession', () => {
     expect(notification).not.toHaveBeenCalled();
   });
 
+  it('tells the channels of the connection it is asked for, else those of the one that has the session', () => {
+    const waiting = { notification: jest.fn(), request: jest.fn() } as never;
+    service.enterSession('first', waiting, { scopes: [] });
+    service.subscribeChannel('first', 'orders');
+    service.subscribeAllChannels('first', ['alerts'], waiting);
+
+    const subscribed = (channel: string) =>
+      [undefined, server, waiting].map((connection) => service.isChannelSubscribed('first', channel, connection));
+
+    expect({ orders: subscribed('orders'), alerts: subscribed('alerts') }).toEqual({
+      orders: [true, true, false],
+      alerts: [false, false, true],
+    });
+  });
+
   it('ends a connection that waits, and leaves the session it waited for', () => {
     const other = { notification: jest.fn(), request: jest.fn() } as never;
     service.enterSession('first', other, { scopes: [] });

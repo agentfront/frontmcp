@@ -80,8 +80,9 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +200 KB: V8's table of the SDK bundle's top-level names doubled (+131 KB), and one rule for the apps a token names
 // Then +36 KB: each caller's work in a request of its own, and shared work outside every request
 // Then +54 KB: the key prefix from the server's name, with headroom: Linux CI measured 13 KB above the budget before
-// Then +18 KB: one rule for who a caller named in process is, and the connections that share a session id
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_668_000;
+// Then +40 KB: one rule for who a caller named in process is, and the connections that share a session id. With headroom:
+// Linux CI measured 1 KB above the budget before
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_690_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

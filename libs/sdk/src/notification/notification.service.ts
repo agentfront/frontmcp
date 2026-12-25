@@ -15,6 +15,7 @@ import { awaitOutsideRequest } from '@frontmcp/utils';
 
 import { appGrantOf } from '../auth/authorized-apps.utils';
 import { decidedPrincipalOf } from '../auth/caller-identity';
+import type { SentChannelNotification } from '../channel/channel-notification.service';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
 import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
 import { workloadPushCheck } from '../common/utils/workload-owner.utils';
@@ -499,6 +500,8 @@ export interface RegisteredServer {
   platformEnv?: unknown;
   /** The URIs of the resources whose updates the connection's client subscribed to */
   resourceUris?: Set<string>;
+  /** The channel messages the connection's client may answer, by the reply token each was sent with */
+  replyTokens?: Map<string, SentChannelNotification>;
   /** Client capabilities from the initialize request */
   clientCapabilities?: ClientCapabilities;
   /** Client info (name/version) from the initialize request */
@@ -624,12 +627,13 @@ export class NotificationService {
    * @param sessionId - Unique session identifier
    * @param server - The MCP server instance
    * @param connection - `stdio: true` for the process's stdio connection
+   * @returns true if the server has the session now, false if another connection keeps it
    */
-  registerServer(sessionId: string, server: McpServer, connection: { stdio?: boolean } = {}): void {
+  registerServer(sessionId: string, server: McpServer, connection: { stdio?: boolean } = {}): boolean {
     const holder = this.sessionConnection(sessionId);
     if (holder && !holder.registered.isInProcess) {
       this.logger.warn(`Server already registered for session: ${sessionId.slice(0, 20)}...`);
-      return;
+      return false;
     }
     const registered: RegisteredServer = { sessionId, server, registeredAt: Date.now() };
     if (connection.stdio) registered.stdio = true;
@@ -643,6 +647,7 @@ export class NotificationService {
     this.registerConnection({ registered, logLevel, channelNames });
 
     this.logger.verbose(`Registered server for session: ${sessionId.slice(0, 20)}... (total: ${this.servers.size})`);
+    return true;
   }
 
   /**
@@ -707,7 +712,7 @@ export class NotificationService {
   moveSession(sessionId: string, newSessionId: string, server: McpServer): void {
     const connection = this.takeConnection(sessionId, server);
     if (!connection) return;
-    const registered = { ...connection.registered, sessionId: newSessionId, caller: undefined };
+    const registered = { ...connection.registered, sessionId: newSessionId, caller: undefined, replyTokens: undefined };
     this.placeConnection({ ...connection, registered });
   }
 
@@ -939,9 +944,16 @@ export class NotificationService {
    * @param sessionId - The target session
    * @param method - The MCP notification method
    * @param params - Optional notification parameters
+   * @param connection - The connection it is for, when another one may have the session: nobody gets it once that is gone
    */
-  sendNotificationToSession(sessionId: string, method: McpNotificationMethod, params?: Record<string, unknown>): void {
-    const registered = this.servers.get(sessionId);
+  sendNotificationToSession(
+    sessionId: string,
+    method: McpNotificationMethod,
+    params?: Record<string, unknown>,
+    connection?: McpServer,
+  ): void {
+    const registered = this.registeredFor(sessionId, connection);
+    if (!registered && connection) return;
     if (!registered) {
       // HA: the session lives on another pod — relay the notification to its owner.
       const relay = this.scope.haManager?.getRelay();
@@ -1104,17 +1116,17 @@ export class NotificationService {
     if (hasExpiredCaller(registered)) return;
     const { sessionId, server } = registered;
     const { callerMayStillRead } = await import('./resource-update-access.js');
-    let checkedCaller = registered.caller;
-    // The check is async: a request meanwhile may replace the caller, which is then checked in its turn
+    let { caller, platformEnv } = registered;
+    // The check is async: a request meanwhile may replace the caller or the bindings, which are then checked in their turn
     for (let attempt = 0; attempt < MAX_CALLER_RECHECKS; attempt++) {
-      const mayRead = await callerMayStillRead(this.scope, registered, checkedCaller, uri);
+      const mayRead = await callerMayStillRead(this.scope, { sessionId, platformEnv }, caller, uri);
       const current = this.registeredFor(sessionId, server);
       if (!current?.resourceUris?.has(uri) || hasExpiredCaller(current)) return;
-      if (isSameCaller(current.caller, checkedCaller)) {
+      if (isSameCaller(current.caller, caller) && current.platformEnv === platformEnv) {
         if (mayRead) this.sendNotificationToServer(server, sessionId, 'notifications/resources/updated', { uri });
         return;
       }
-      checkedCaller = current.caller;
+      ({ caller, platformEnv } = current);
     }
   }
 
@@ -1204,9 +1216,14 @@ export class NotificationService {
 
   /**
    * Check if a session is subscribed to a specific channel.
+   *
+   * @param connection - The connection whose channels count, when another one may have the session (in process)
    */
-  isChannelSubscribed(sessionId: string, channelName: string): boolean {
-    return this.channelSubscriptions.get(sessionId)?.has(channelName) ?? false;
+  isChannelSubscribed(sessionId: string, channelName: string, connection?: McpServer): boolean {
+    const names = connection
+      ? this.recipientOf(sessionId, connection)?.channelNames
+      : this.channelSubscriptions.get(sessionId);
+    return names?.has(channelName) ?? false;
   }
 
   /**
@@ -1457,12 +1474,13 @@ export class NotificationService {
    * with the `channel` option, is sent to the session only while these credentials have not expired; the event also
    * only when its own rules let this caller see it.
    *
-   * @param server - The connection the caller calls on, when another one may have the session (in process)
+   * @param server - The connection the caller calls on, when another one may have the session. Without it, an in-process
+   * connection that has the session keeps the caller its host named
    * @returns true if the session was found
    */
   setCaller(sessionId: string, caller: SessionCaller, server?: McpServer): boolean {
     const registered = this.registeredFor(sessionId, server);
-    if (!registered) return false;
+    if (!registered || (registered.isInProcess && !server)) return false;
     registered.caller = caller;
     return true;
   }
@@ -1717,10 +1735,11 @@ export class NotificationService {
    * Used by ChannelNotificationService for targeted sends.
    *
    * @param sessionId - The session ID
+   * @param connection - The connection asked for, when another one may have the session (in process)
    * @returns The registered server info, or undefined if not found
    */
-  getRegisteredServer(sessionId: string): RegisteredServer | undefined {
-    return this.servers.get(sessionId);
+  getRegisteredServer(sessionId: string, connection?: McpServer): RegisteredServer | undefined {
+    return this.registeredFor(sessionId, connection);
   }
 
   private sendNotificationToServer(

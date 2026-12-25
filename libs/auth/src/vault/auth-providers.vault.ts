@@ -125,6 +125,8 @@ export interface CredentialOutsideVault {
   get(slot: { provider: string; connection?: string; scope: CredentialScope }): Promise<Credential | null>;
   /** The named connections kept there for the caller with a provider that has `connections: true`. */
   connections?(provider: string, scope: CredentialScope): Promise<string[]>;
+  /** A failure to read it fails the call, also for a provider without `strictRevoke`. */
+  mustAnswer?: boolean;
   /** It rotates its own credentials: its credential is revoked upstream too when it differs from the vault's copy. */
   rotates?: boolean;
 }
@@ -868,7 +870,7 @@ export class AuthProvidersVault {
     throw failure;
   }
 
-  /** The credential `outside` keeps for a slot; a failure counts only for a provider with `strictRevoke`. */
+  /** The credential `outside` keeps for a slot; a failure counts for `mustAnswer` or a provider with `strictRevoke`. */
   private async outsideCredential(
     slot: CredentialSlot,
     outside: CredentialOutsideVault | undefined,
@@ -878,14 +880,14 @@ export class AuthProvidersVault {
     try {
       return await outside.get({ provider, ...(connection !== undefined && { connection }), scope });
     } catch (error) {
-      if (this.upstreamRevoker?.strict?.(provider)) throw error;
+      if (outside.mustAnswer || this.upstreamRevoker?.strict?.(provider)) throw error;
       return null;
     }
   }
 
   /**
    * The slots of the named connections `outside` keeps for the owners, of each provider with `connections: true`; a
-   * failure to list them counts only for a provider with `strictRevoke`.
+   * failure to list them counts for `mustAnswer` or a provider with `strictRevoke`.
    */
   private async slotsOutside(
     owners: CredentialOwner[],
@@ -899,7 +901,7 @@ export class AuthProvidersVault {
         try {
           connections = await list(provider, scope);
         } catch (error) {
-          if (this.upstreamRevoker?.strict?.(provider)) throw error;
+          if (outside?.mustAnswer || this.upstreamRevoker?.strict?.(provider)) throw error;
           return [];
         }
         return [...new Set(connections)]
@@ -946,8 +948,8 @@ export class AuthProvidersVault {
   }
 
   /**
-   * The credential source as `deleteUser()` asks it for the user's named connections and each one's credential; never
-   * for a default connection, whose provider may not be the user's own, nor from a source without `deleteUser()`, which
+   * The credential source as `deleteUser()` asks it for the user's named connections and each one's credential: only for
+   * a provider whose `onRevoke` takes them, never for a default connection, whose provider may not be the user's own, nor from a source without `deleteUser()`, which
    * would keep a credential revoked upstream.
    */
   private sourceConnectionsOf(principal: CredentialPrincipal): CredentialOutsideVault | undefined {
@@ -959,12 +961,15 @@ export class AuthProvidersVault {
         throw credentialFailureOf(error, provider, 'source', this.logger);
       });
     return {
+      mustAnswer: true,
       get: async ({ provider, connection, scope }) =>
         connection === undefined
           ? null
           : ask(provider, () => source.get({ provider, connection, scope, user: principal, sessionId: '' })),
-      connections: (provider, scope) =>
-        ask(provider, () => listConnections({ provider, scope, user: principal, sessionId: '' })),
+      connections: async (provider, scope) =>
+        this.revokesUpstream(provider)
+          ? ask(provider, () => listConnections({ provider, scope, user: principal, sessionId: '' }))
+          : [],
     };
   }
 

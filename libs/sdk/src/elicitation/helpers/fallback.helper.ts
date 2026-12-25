@@ -16,6 +16,7 @@ import {
   ElicitationSubscriptionError,
   type ElicitationFallbackRequired,
 } from '../../errors';
+import { requestConnectionOf } from '../../notification/request-connection';
 import { type Scope } from '../../scope';
 import { STATELESS_SESSION_ID } from '../../transport/transport.types';
 import { DEFAULT_FALLBACK_WAIT_TTL, type FallbackExecutionResult } from '../elicitation.types';
@@ -35,6 +36,8 @@ export interface FallbackHandlerDeps {
   scope: Scope;
   /** Session ID for the current request */
   sessionId: string;
+  /** Auth info of the current request: the question goes to the connection it came on, not to another one's client */
+  authInfo?: object;
   /** Logger for diagnostic output */
   logger: FrontMcpLogger;
 }
@@ -83,10 +86,11 @@ export function resolveElicitationOwner(
  *
  * @param scope - The scope with notification service
  * @param sessionId - The session to check
+ * @param authInfo - The auth info of the request that asks: its own connection has to be there still
  * @returns true if notifications can be delivered
  */
-export function canDeliverNotifications(scope: Scope, sessionId: string): boolean {
-  const capabilities = scope.notifications.getClientCapabilities(sessionId);
+export function canDeliverNotifications(scope: Scope, sessionId: string, authInfo?: object): boolean {
+  const capabilities = scope.notifications.getClientCapabilities(sessionId, authInfo);
   // Check if capabilities exist AND have at least one DEFINED property value
   // Empty capabilities ({}) or all-undefined values indicates a minimal client
   if (!capabilities) return false;
@@ -103,7 +107,7 @@ export function canDeliverNotifications(scope: Scope, sessionId: string): boolea
  * @param error - The ElicitationFallbackRequired error with elicitation details
  */
 export function sendFallbackNotification(deps: FallbackHandlerDeps, error: ElicitationFallbackRequired): void {
-  const { scope, sessionId, logger } = deps;
+  const { scope, sessionId, authInfo, logger } = deps;
 
   const notificationData = {
     type: 'elicitation_fallback',
@@ -113,11 +117,12 @@ export function sendFallbackNotification(deps: FallbackHandlerDeps, error: Elici
     instructions: `Call sendElicitationResult tool with elicitId: "${error.elicitId}"`,
   };
 
-  scope.notifications.sendNotificationToSession(sessionId, 'notifications/message', {
-    level: 'info',
-    data: notificationData,
-    logger: 'elicitation',
-  });
+  scope.notifications.sendNotificationToSession(
+    sessionId,
+    'notifications/message',
+    { level: 'info', data: notificationData, logger: 'elicitation' },
+    requestConnectionOf(authInfo),
+  );
 
   logger.verbose('sendFallbackNotification: sent notification', {
     elicitId: error.elicitId,
