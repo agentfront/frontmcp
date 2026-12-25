@@ -482,14 +482,19 @@ jobs:
             exit 1
           fi
 
+      # Plain git with -q: the log of this job is public, and names the commit of the tests by its id alone.
       - name: Checkout the security tests
-        uses: actions/checkout@v6
-        with:
-          repository: agentfront/frontmcp-security-tests
-          ref: ${{ steps.suite.outputs.sha }}
-          token: ${{ secrets.SECURITY_TESTS_TOKEN }}
-          path: security-tests
-          persist-credentials: false
+        env:
+          SECURITY_TESTS_TOKEN: ${{ secrets.SECURITY_TESTS_TOKEN }}
+          SUITE_SHA: ${{ steps.suite.outputs.sha }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$SECURITY_TESTS_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git init -q security-tests
+          git -C security-tests fetch -q --no-tags --depth=1 https://github.com/agentfront/frontmcp-security-tests.git "$SUITE_SHA"
+          git -C security-tests checkout -q --detach FETCH_HEAD
 
       - name: Setup Node + Yarn
         uses: ./.github/actions/setup-node-yarn
