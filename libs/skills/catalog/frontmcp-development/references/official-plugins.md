@@ -1,11 +1,11 @@
 ---
 name: official-plugins
-description: Guide to the 8 official plugins for discovery, memory, auth, caching, flags, monitoring, WebMCP, and large answers
+description: Guide to the official plugins for discovery, memory, auth, caching, flags, monitoring, WebMCP, and large answers
 ---
 
 # Official FrontMCP Plugins
 
-FrontMCP ships 8 official plugins that extend server behavior with cross-cutting concerns: semantic tool discovery, session memory, authorization workflows, result caching, feature gating, visual monitoring, exposing in-browser tools to browser agents (WebMCP), and folding large tool answers into a handle the model reads in slices. Install individually or via `@frontmcp/plugins` (meta-package re-exporting cache, codecall, and remember).
+FrontMCP ships official plugins that extend server behavior with cross-cutting concerns: semantic tool discovery, session memory, authorization workflows, result caching, feature gating, visual monitoring, exposing in-browser tools to browser agents (WebMCP), and folding large tool answers into a handle the model reads in slices. Install individually or via `@frontmcp/plugins` (meta-package re-exporting cache, codecall, and remember). The Skilled OpenAPI plugin (`@frontmcp/plugin-skilled-openapi`), which serves a REST API as skills, has [its own page](https://frontmcp.dev/reference/plugins/skilled-openapi).
 
 > **Note:** The Dashboard plugin (`@frontmcp/plugin-dashboard`) is currently in **beta** and may not work correctly in all environments. It is not recommended for production use at this time.
 
@@ -31,7 +31,7 @@ FrontMCP ships 8 official plugins that extend server behavior with cross-cutting
 - You only need lifecycle hooks without installing an official plugin (see `create-plugin-hooks`)
 - You need to generate tools from an OpenAPI spec (see `official-adapters`)
 
-> **Decision:** Use this skill when you need to install, configure, or customize one or more of the 5 stable official FrontMCP plugins. The Dashboard plugin is in beta — see its section below for details.
+> **Decision:** Use this skill when you need to install, configure, or customize one or more of the official FrontMCP plugins. The Dashboard plugin is in beta — see its section below for details.
 
 All plugins follow the `DynamicPlugin` pattern and are registered via `@FrontMcp({ plugins: [...] })`.
 
