@@ -71,6 +71,18 @@ describe('idempotency keys', () => {
     expect(idempotencyOwner({ authInfo: { ...filledIn, token: 'token-1' }, verifiedSessionId })).toBe(owners[3]);
   });
 
+  it('tells an application from a user of the same name', () => {
+    for (const issuer of [undefined, '', 'https://idp.example']) {
+      const extra = { signInIssuer: issuer };
+      const [application, user] = [
+        { clientId: 'desk', extra },
+        { user: { sub: 'desk' }, extra },
+      ];
+
+      expect(idempotencyOwner({ authInfo: application })).not.toBe(idempotencyOwner({ authInfo: user }));
+    }
+  });
+
   it('tells an owner of several parts from one whose session or client id is spelled like them', () => {
     const token = 'token-1';
     const ownersOf = (...callers: Array<[string, object]>) =>

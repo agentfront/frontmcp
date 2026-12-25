@@ -288,7 +288,7 @@ export function clientAsksByUrlElicitation(
   if (!notifications.elicitationEnabled) return false;
   const exchange = ctx.getMrtrExchange();
   if (exchange) return exchange.supportsElicitation?.('url') === true;
-  return notifications.getClientCapabilities(ctx.sessionId)?.elicitation?.url !== undefined;
+  return notifications.getClientCapabilities(ctx.sessionId, ctx.authInfo)?.elicitation?.url !== undefined;
 }
 
 /**
@@ -302,7 +302,7 @@ export function clientAsksByFormElicitation(
   if (!notifications.elicitationEnabled) return false;
   const exchange = ctx.getMrtrExchange();
   if (exchange) return exchange.supportsElicitation?.('form') === true;
-  const declared = notifications.getClientCapabilities(ctx.sessionId)?.elicitation;
+  const declared = notifications.getClientCapabilities(ctx.sessionId, ctx.authInfo)?.elicitation;
   return declared !== undefined && (declared.form !== undefined || declared.url === undefined);
 }
 

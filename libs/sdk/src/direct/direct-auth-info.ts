@@ -2,6 +2,7 @@ import { inProcessAuthInfo, isAnonymousSubject, type InProcessCaller } from '@fr
 
 import { withHostIssuer } from '../auth/session-scope-identity';
 import { type AuthorizationAuthInfo } from '../common';
+import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
 import { type Scope } from '../scope/scope.instance';
 
 /** The caller an in-process client names: a token, user claims, scopes and extra auth fields, each optional. */
@@ -20,12 +21,13 @@ export function directAuthInfo(scope: Scope, caller: DirectCaller | undefined, s
   const info = inProcessAuthInfo(scope.auth?.options, named, sessionId);
   const user = info.user as AuthorizationAuthInfo['user'];
   const signInIssuer = (info.extra['signInIssuer'] as string | undefined) || scope.signInIssuer;
+  const isNamed = [hostSubjectOf(info), user.sub].some((sub) => !isAnonymousSubject(sub));
   return {
     ...info,
     user,
     extra: {
       ...info.extra,
-      ...(signInIssuer !== undefined && !isAnonymousSubject(user.sub) && { signInIssuer }),
+      ...(signInIssuer !== undefined && isNamed && { signInIssuer }),
       user: (info.extra.user as AuthorizationAuthInfo['user']) ?? user,
     },
     sessionId,

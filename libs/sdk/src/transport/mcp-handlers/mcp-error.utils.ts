@@ -19,7 +19,7 @@ import { supportsElicitation, type ClientCapabilities } from '../../notification
 
 /** Where a 2025-era session's client capabilities are kept, and whether the server enables elicitation. */
 export interface ClientCapabilitiesSource {
-  getClientCapabilities(sessionId: string): ClientCapabilities | undefined;
+  getClientCapabilities(sessionId: string, authInfo?: object): ClientCapabilities | undefined;
   readonly elicitationEnabled: boolean;
 }
 
@@ -40,9 +40,9 @@ export function answerClientOf(ctx: unknown, sessions?: ClientCapabilitiesSource
   if (exchange && typeof exchange.resolveElicitation === 'function') {
     return { urlElicitation: exchange.supportsElicitation('url') === true, inputExchange: exchange };
   }
-  const sessionId = (ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
-  if (typeof sessionId !== 'string') return undefined;
-  return { urlElicitation: supportsElicitation(sessions.getClientCapabilities(sessionId), 'url') };
+  const authInfo = (ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo;
+  if (typeof authInfo?.sessionId !== 'string') return undefined;
+  return { urlElicitation: supportsElicitation(sessions.getClientCapabilities(authInfo.sessionId, authInfo), 'url') };
 }
 
 /**

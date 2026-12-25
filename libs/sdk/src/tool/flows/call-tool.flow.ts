@@ -2343,7 +2343,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     return (
       authInfo?.sessionIdPayload?.platformType ??
       this.tryGetContext()?.platformType ??
-      (sessionId ? this.scope.notifications.getPlatformType(sessionId) : undefined) ??
+      (sessionId ? this.scope.notifications.getPlatformType(sessionId, authInfo) : undefined) ??
       'unknown'
     );
   }
@@ -2354,7 +2354,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const sessionId = authInfo?.sessionId;
     return knownPlatformOf(
       this.tryGetContext()?.platformType,
-      sessionId ? this.scope.notifications.getPlatformType(sessionId) : undefined,
+      sessionId ? this.scope.notifications.getPlatformType(sessionId, authInfo) : undefined,
       authInfo?.sessionIdPayload?.platformType,
     );
   }

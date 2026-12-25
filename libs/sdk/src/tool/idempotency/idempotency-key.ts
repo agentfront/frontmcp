@@ -65,11 +65,13 @@ export function idempotencyOwner(
   const token = nonEmptyString(authInfo?.token);
   const isFilledIn = isFilledInCaller(authInfo);
   if (caller && !isAnonymousSubject(caller.sub) && !isFilledIn) {
-    const tokenHash = token && caller.isClientId ? sha256Hex(token) : undefined;
+    const { isClientId, tenant, sub } = caller;
+    const kind = isClientId ? 'client' : 'user';
+    const tokenHash = token && isClientId ? sha256Hex(token) : undefined;
     // A token without an `iss` has an issuer without a name, which a user no issuer names has not
-    if (caller.keptIssuer === '') return ownerOf('user', '', caller.tenant, caller.sub, tokenHash);
-    const user = issuerTenantSubjectKey(caller.issuer, caller.tenant, caller.sub);
-    return tokenHash ? ownerOf('user', user, tokenHash) : `user:${user}`;
+    if (caller.keptIssuer === '') return ownerOf(kind, '', tenant, sub, tokenHash);
+    const name = issuerTenantSubjectKey(caller.issuer, tenant, sub);
+    return isClientId ? ownerOf(kind, name, tokenHash) : `user:${name}`;
   }
   if (!nonEmptyString(verifiedSessionId)) return undefined;
   // An anonymous caller of a verified request has its session alone: its token may be another on each request

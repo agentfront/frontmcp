@@ -169,6 +169,40 @@ describe('NotificationService - resource subscription notifications', () => {
       expect(mockScope.runFlow.mock.calls[0][1].ctx.platformEnv).toEqual({ NOTES_ON: true });
     });
 
+    it('checks and tells a connection in process also while a client over a network has its session', async () => {
+      const [desk, web] = [createMockServer(), createMockServer()];
+      const update = { method: 'notifications/resources/updated', params: { uri: 'file://notes.txt' } };
+      service.enterSession('session-1', desk, { scopes: [] });
+      service.setCaller('session-1', { clientId: 'ada', scopes: [] }, desk);
+      service.subscribeResource('session-1', 'file://notes.txt', { DB: 'desk' }, desk);
+      service.registerServer('session-1', web);
+      service.setCaller('session-1', { clientId: 'bob', scopes: [] });
+
+      service.notifyResourceUpdated('file://notes.txt');
+      await flushChecks();
+
+      expect(mockScope.runFlow.mock.calls.map(([, { ctx }]) => [ctx.authInfo.clientId, ctx.platformEnv])).toEqual([
+        ['ada', { DB: 'desk' }],
+      ]);
+      expect((desk as any).notification.mock.calls).toEqual([[update]]);
+      expect((web as any).notification).not.toHaveBeenCalled();
+      service.broadcastNotification('notifications/resources/list_changed');
+      expect([desk, web].map((server: any) => server.notification.mock.calls.length)).toEqual([2, 1]);
+    });
+
+    it('tells a connection nothing that leaves its session during the check', async () => {
+      const desk = createMockServer();
+      service.enterSession('session-1', desk, { scopes: [] });
+      service.subscribeResource('session-1', 'file://notes.txt', undefined, desk);
+      service.registerServer('session-1', createMockServer());
+
+      service.notifyResourceUpdated('file://notes.txt');
+      service.moveSession('session-1', 'session-2', desk);
+      await flushChecks();
+
+      expect((desk as any).notification).not.toHaveBeenCalled();
+    });
+
     it('runs each check in a request turn of its own', async () => {
       const turnsHeld: boolean[] = [];
       mockScope.runFlow.mockImplementation(async () => {

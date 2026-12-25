@@ -155,10 +155,16 @@ function positiveOr(value: number | undefined, fallback: number): number {
   return value !== undefined && value > 0 ? value : fallback;
 }
 
-/** A user as their credentials are kept: under an issuer without a slash at its end. */
-function withIssuerAsKept(user: CredentialPrincipal): CredentialPrincipal {
-  if (user.principalIssuer === undefined) return user;
-  return { ...user, principalIssuer: normalizeIssuer(user.principalIssuer) };
+/**
+ * A user as their credentials may be kept: under the issuer as given, and as written without and with a slash at its
+ * end, since a sign-in provider's is kept as the provider writes it and one a host names without the slash.
+ */
+function spellingsOf(user: CredentialPrincipal): CredentialPrincipal[] {
+  const issuer = normalizeIssuer(user.principalIssuer);
+  // With a tenant, the token's `issuer` names the user, exactly as it is
+  if (!issuer || user.tenantId !== undefined) return [user];
+  const spellings = new Set([user.principalIssuer, issuer, `${issuer}/`]);
+  return [...spellings].map((principalIssuer) => ({ ...user, principalIssuer }));
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */
@@ -467,32 +473,32 @@ export class AuthProvidersVault {
    *
    * @param named - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`; a
    * user without a tenant or `principalIssuer` is one of the scope's sign-in (`userStoreIssuer`). `principalIssuer` is
-   * the issuer of a token from another issuer than the server's own, or the `iss` a host names a user with in process.
+   * the issuer of a token from another issuer than the server's own, or the `iss` a host names a user with in process,
+   * with or without a slash at its end.
    * Only this user's credentials are deleted, not those of the same subject at another issuer
    * @returns The providers whose credential was deleted
    */
   async deleteUser(named: CredentialPrincipal): Promise<string[]> {
-    const user = withIssuerAsKept(named);
     const ownIssuer =
-      user.tenantId === undefined && user.principalIssuer === undefined ? this.userStoreIssuer : undefined;
-    const principal = ownIssuer === undefined ? user : { ...user, principalIssuer: ownIssuer };
-    await this.refuseWhereSourceKeepsUser(principal);
-    const owner: CredentialOwner = {
-      vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(principal)),
-      scope: 'user',
-    };
-    const outside = this.sourceConnectionsOf(principal);
-    const revokedUpstream = this.upstreamRevoker
-      ? await this.revokeKeptUpstream(
-          [...(await this.slotsUnder([owner])), ...(await this.slotsOutside([owner], outside))],
-          { user: principal },
-          'user-deleted',
-          outside,
-        )
-      : undefined;
-    await this.source?.deleteUser?.(principal);
-    await this.markChange(owner.vaultKey);
-    return this.deleteAndReport([owner], 'user-deleted', { user: principal }, revokedUpstream);
+      named.tenantId === undefined && named.principalIssuer === undefined ? this.userStoreIssuer : undefined;
+    const user = ownIssuer === undefined ? named : { ...named, principalIssuer: ownIssuer };
+    const spellings = ownIssuer === undefined ? spellingsOf(user) : [user];
+    const names = spellings.map((spelling) => ({
+      user: spelling,
+      owner: { vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(spelling)), scope: 'user' as const },
+    }));
+    for (const { user: name } of names) await this.refuseWhereSourceKeepsUser(name);
+    const revokedUpstream = this.upstreamRevoker && new Map<string, string | null>();
+    for (const { user: name, owner } of revokedUpstream ? names : []) {
+      const outside = this.sourceConnectionsOf(name);
+      const slots = [...(await this.slotsUnder([owner])), ...(await this.slotsOutside([owner], outside))];
+      const revoked = await this.revokeKeptUpstream(slots, { user: name }, 'user-deleted', outside);
+      for (const [key, seen] of revoked ?? []) revokedUpstream?.set(key, seen);
+    }
+    for (const { user: name } of names) await this.source?.deleteUser?.(name);
+    const owners = names.map(({ owner }) => owner);
+    await Promise.all(owners.map(({ vaultKey }) => this.markChange(vaultKey)));
+    return this.deleteAndReport(owners, 'user-deleted', { user }, revokedUpstream);
   }
 
   /**

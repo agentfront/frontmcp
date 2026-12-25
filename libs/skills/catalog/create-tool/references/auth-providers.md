@@ -373,8 +373,8 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
   (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss`
   exactly as it is and the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
   `additionalIssuers`, or whom a host names in process with the `iss` of another issuer (`authContext`,
-  `setAuthInfo()`), pass it as `principalIssuer`: their credentials are kept under it. A
-  user whose token has no `iss` has `principalIssuer: ''`.
+  `setAuthInfo()`), pass it as `principalIssuer`, with or without a
+  slash at its end: their credentials are kept under it. A user whose token has no `iss` has `principalIssuer: ''`.
 - Each change is reported to `this.get(CREDENTIAL_CHANGES).on(listener)` (from `@frontmcp/sdk`) as
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
   credential. Uses are reported to `onUse(listener)` (see [Audit log](#audit-log)).
@@ -420,7 +420,8 @@ could not be revoked upstream [err_...] { name, code, status }`), reported as a 
   and the copies are still deleted.
 - With `strictRevoke: true`, a failure keeps every credential the call would delete and throws
   `CredentialProviderFailedError` (stage `revoke`); calling again retries, so `onRevoke` must accept a token it
-  already revoked (RFC 7009 answers 200 for one).
+  already revoked (RFC 7009 answers 200 for one). `deleteUser()` with a `principalIssuer` hands it a credential twice
+  when the source goes by `sub` alone.
 - A `global` provider is never revoked by a caller, so its `onRevoke` never runs.
 - Credentials kept before 2.0 are not in the index. Those of registered providers are still found (by name), and any
   credential read is indexed. To also find those of providers you removed, set
@@ -619,12 +620,15 @@ const nangoSource: CredentialSource = {
   fails. `revokeAll()` of a provider with `connections: true` and `onRevoke` needs `listConnections()` too: without
   it the call is refused with `CredentialChangeRefusedError` before anything changes. A source with `deleteIf()` and no
   `delete()` is refused at startup.
-- `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes,
+- `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does, once for each way to write a
+  `principalIssuer`, without and with a slash at its end, so it resolves for a user the source keeps nothing for. When
+  it fails for either, the call throws before the vault deletes anything, and can be made again: the source is then asked
+  for both once more. Without `deleteUser()` only the vault changes,
   and with `listConnections()` the vault's `deleteUser()` is refused with `CredentialChangeRefusedError`, before any
   `onRevoke` runs, while the source lists a connection of the user whose credential is live, or one `onRevoke` would
   revoke.
 - `listConnections()` (optional, for providers with `connections: true`) answers the connection ids the source keeps for
-  the caller (`['work', 'personal']`). `revokeAll()` and `deleteUser()` then run `onRevoke` for each connection only
+  the caller (`['work', 'personal']`), and `[]` for a user it keeps none for. `revokeAll()` and `deleteUser()` then run `onRevoke` for each connection only
   a source with `delete()` (for `deleteUser()`, with `deleteUser()`) keeps (taking its credential with
   `get({ connection })`) before `delete()` and `deleteUser()`, and a source
   without `delete()` (`deleteUser()`) is checked for each before `revokeAll()` (`deleteUser()`) goes ahead. Without it, only the connections the vault

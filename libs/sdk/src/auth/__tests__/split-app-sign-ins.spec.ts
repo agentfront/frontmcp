@@ -99,6 +99,15 @@ describe('a server whose apps sign users in with providers of their own', () => 
       'issuer-principal:https%3A%2F%2Flogin.workforce.example:ana',
     );
     expect(directAuthInfo(scopeOf('desk'), undefined, 's-2').extra).not.toHaveProperty('signInIssuer');
+    // A user in `extra` alone is named like one with an empty `user` beside it
+    for (const [user, userId] of [
+      [undefined, 'ana'],
+      [{}, 'ana'],
+      [{ sub: 'ana' }, 'anon:1'],
+    ] as const) {
+      const caller = directAuthInfo(scopeOf('desk'), { user, extra: { userId } }, 's-1');
+      expect(principalScopeIdentity(caller)).toBe('issuer-principal:https%3A%2F%2Flogin.workforce.example:ana');
+    }
     // One without a value is none
     for (const signInIssuer of [undefined, '']) {
       const { extra } = directAuthInfo(scopeOf('desk'), { user: { sub: 'ada' }, extra: { signInIssuer } }, 's-3');

@@ -342,6 +342,43 @@ describe('a credential source that lists connections', () => {
     expect(steps).toEqual(['list crm alice', 'source.deleteUser']);
   });
 
+  describe('for a user whose issuer is written with and without a slash at its end', () => {
+    const slashed = 'https://partner.example.com/';
+    const setUpSource = async (isListing = () => true) => {
+      const steps: string[] = [];
+      const source: CredentialSource = {
+        get: async ({ connection }) => (connection ? apiKey(`crm-${connection}-placeholder`) : null),
+        listConnections: async ({ user }) => {
+          if (!isListing()) throw new Error('down');
+          return user?.principalIssuer === slashed ? ['work'] : [];
+        },
+        deleteUser: async ({ principalIssuer }) => {
+          if (principalIssuer === slashed) steps.push('source.deleteUser');
+        },
+      };
+      const onRevoke = async (_credential: Credential, { connection }: CredentialRevokeContext) =>
+        void steps.push(`onRevoke ${connection}`);
+      return { steps, vault: (await setUp([provider({ onRevoke, strictRevoke: true })], source)).vault };
+    };
+
+    it('revokes upstream what a source keeps under either, before it deletes any', async () => {
+      const { steps, vault } = await setUpSource();
+
+      await vault.deleteUser({ sub: 'alice', principalIssuer: slashed });
+
+      expect(steps).toEqual(['onRevoke work', 'source.deleteUser']);
+    });
+
+    it('deletes nothing when the source fails to list the connections of the other one', async () => {
+      let lists = 0;
+      const { steps, vault } = await setUpSource(() => ++lists !== 2);
+
+      await expect(vault.deleteUser({ sub: 'alice', principalIssuer: slashed })).rejects.toThrow();
+
+      expect(steps).toEqual(['onRevoke work']);
+    });
+  });
+
   it('refuses deleteUser() while a source without deleteUser() keeps a connection it lists, before revoking anything', async () => {
     const steps: string[] = [];
     const revoked: Array<[string | undefined, string, string]> = [];
