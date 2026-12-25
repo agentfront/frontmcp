@@ -6,7 +6,7 @@ description: 'Demonstrates converting an OpenAPI specification into MCP tools au
 tags: [development, openapi, adapters, adapter]
 features:
   - 'Using `OpenapiAdapter.init()` with just `name` and `url` to auto-generate MCP tools'
-  - 'Each OpenAPI operation becomes a tool named `<adapter-name>:<operationId>`'
+  - 'Each OpenAPI operation becomes a tool named by its `operationId`'
   - 'The adapter is registered in the `adapters` array of `@App`, not in `plugins`'
   - 'The `name` field serves as the namespace prefix to prevent tool name collisions'
 ---
@@ -39,13 +39,13 @@ class PetstoreApp {}
   http: { port: 3000 },
 })
 class MyServer {}
-// Generated tools: petstore:addPet, petstore:getPetById, petstore:deletePet, etc.
+// Generated tools: addPet, getPetById, deletePet, etc. (`petstore.addPet` when another tool has the name `addPet`)
 ```
 
 ## What This Demonstrates
 
 - Using `OpenapiAdapter.init()` with just `name` and `url` to auto-generate MCP tools
-- Each OpenAPI operation becomes a tool named `<adapter-name>:<operationId>`
+- Each OpenAPI operation becomes a tool named by its `operationId`
 - The adapter is registered in the `adapters` array of `@App`, not in `plugins`
 - The `name` field serves as the namespace prefix to prevent tool name collisions
 

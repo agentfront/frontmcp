@@ -16,59 +16,6 @@ export const PACKAGE_FOLDERS = ['plugins', 'adapters'];
 /** The sections of a README, in their order. Others can come between them. */
 export const SECTIONS = ['Install', 'Usage', 'Options', 'Several callers', 'Security', 'Limits', 'License'];
 
-/**
- * The sections that READMEs from before the guide do not have, with where the facts are today. Write the section, then
- * remove its line here and lower MAX_GAPS. Never add a line: a new package has every section.
- */
-export const GAPS = {
-  'plugins/plugin-approval': {
-    'Several callers': 'in "Usage" (approvals belong to the caller) and "Scopes"',
-    Security: 'in "Webhook mode", "Recheck mode" and "Startup checks"',
-    Limits: 'not in one place: `maxTtlMs`, `maxDelegationDepth` and `recheck.maxAttempts`',
-  },
-  'plugins/plugin-cache': {
-    'Several callers': 'in "Who gets which entry"',
-    Security: 'in "Who gets which entry"; what a store holds readable is not said in one place',
-    Limits: 'in "Options": `maxEntries` and `maxBytes`',
-  },
-  'plugins/plugin-codecall': {
-    'Several callers': 'in "Run records" and "Budgets"',
-    Security: 'in "Runtime and process boundary"',
-  },
-  'plugins/plugin-dashboard': {
-    'Several callers': 'not written',
-    Security: 'in "Options": `auth.enabled` and `auth.token`',
-    Limits: 'not written',
-  },
-  'plugins/plugin-feature-flags': {
-    'Several callers': 'in "Options": `userIdResolver` and `cacheStrategy`',
-    Security: 'in "When the flag service fails"',
-    Limits: 'not written',
-  },
-  'plugins/plugin-remember': {
-    'Several callers': 'in "Scopes"',
-    Security: 'in "Privacy" and "Encryption"',
-    Limits: 'in "Options": `quota`',
-  },
-  'plugins/plugin-result-handles': {
-    'Several callers': 'in "Who can read a handle"',
-    Security: 'in "Who can read a handle"',
-    Limits: 'in "Options", below the table',
-  },
-  'plugins/plugin-skilled-openapi': {
-    'Several callers': 'in "Credentials" and "Security"',
-    Limits: 'in "Options": `defaultTimeoutMs`, `defaultMaxResponseBytes` and `maxConcurrencyPerHost`',
-  },
-  'plugins/plugin-webmcp': {
-    'Several callers': 'in "Options": `authContext`',
-    Security: 'in "Choosing which tools agents see"',
-    Limits: 'in "Browser support"',
-  },
-};
-
-/** The number of lines in GAPS. It only goes down. */
-export const MAX_GAPS = 25;
-
 /** The packages under `root`, as `plugins/plugin-cache`. */
 export function packagesOf(root) {
   return PACKAGE_FOLDERS.filter((folder) => existsSync(path.join(root, folder))).flatMap((folder) =>
@@ -136,10 +83,10 @@ function builtFiles(config, seen = new Set()) {
   ];
 }
 
-/**
- * The files in a package's `examples` that its `typecheck` target does not check, any JavaScript included. A package
- * without an example passes for now: require `examples/basic` here once every package has one.
- */
+/** The files of an example: the app, a server to run, and a test that calls it. */
+export const EXAMPLE_FILES = ['app.ts', 'server.ts', 'app.spec.ts'].map((file) => `examples/basic/${file}`);
+
+/** The files in a package's `examples` that its `typecheck` target does not check, any JavaScript included. */
 export function uncheckedExamples(root, dir) {
   const examples = path.join(root, dir, 'examples');
   if (!existsSync(examples)) return [];
@@ -154,27 +101,21 @@ export function uncheckedExamples(root, dir) {
     .sort();
 }
 
-/** Every problem of the packages under `root`, a gap that is no longer one included. */
-export function checkPackages(root, gaps = GAPS) {
+/** Every problem of the packages under `root`. */
+export function checkPackages(root) {
   const problems = [];
-  const packages = packagesOf(root);
-  for (const dir of packages) {
+  for (const dir of packagesOf(root)) {
     const readme = path.join(root, dir, 'README.md');
-    const known = Object.keys(gaps[dir] ?? {});
     if (!existsSync(readme)) {
       problems.push(`${dir}: has no README.md`);
     } else {
       const { name } = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
       const result = checkReadme(readFileSync(readme, 'utf8'), name);
       problems.push(...result.problems.map((problem) => `${dir}/README.md: ${problem}`));
-      for (const section of result.missing) {
-        if (!known.includes(section)) problems.push(`${dir}/README.md: has no "## ${section}"`);
-      }
-      for (const section of known) {
-        if (!result.missing.includes(section)) {
-          problems.push(`${dir}: "${section}" is no gap any more, remove it from GAPS and lower MAX_GAPS`);
-        }
-      }
+      problems.push(...result.missing.map((section) => `${dir}/README.md: has no "## ${section}"`));
+    }
+    for (const file of EXAMPLE_FILES) {
+      if (!existsSync(path.join(root, dir, file))) problems.push(`${dir}: has no ${file}`);
     }
     for (const file of uncheckedExamples(root, dir)) {
       problems.push(
@@ -182,24 +123,14 @@ export function checkPackages(root, gaps = GAPS) {
       );
     }
   }
-  for (const dir of Object.keys(gaps)) {
-    if (!packages.includes(dir)) problems.push(`${dir}: is in GAPS, but there is no such package`);
-  }
   return problems;
-}
-
-export function countGaps(gaps = GAPS) {
-  return Object.values(gaps).reduce((count, sections) => count + Object.keys(sections).length, 0);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const problems = checkPackages(root);
   if (problems.length === 0) {
-    console.log(`${packagesOf(root).length} plugin and adapter packages checked, ${countGaps()} known gaps:`);
-    for (const [dir, sections] of Object.entries(GAPS)) {
-      for (const [section, reason] of Object.entries(sections)) console.log(`  ${dir}: ${section}: ${reason}`);
-    }
+    console.log(`${packagesOf(root).length} plugin and adapter packages checked`);
   } else {
     console.error(`${problems.join('\n')}\nSee docs/contributing/plugins-and-adapters.md`);
     process.exitCode = 1;

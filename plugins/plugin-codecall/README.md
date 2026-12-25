@@ -478,10 +478,10 @@ at that call, the calls that completed before it and beside it with their result
   storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired or already
   went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), one whose run `codecall.cancel` ended gets `RUN_CANCELLED`,
   and nothing runs again. A retry whose
-  replay does not match the record ends `RunDivergedError` before any call runs live. On 2025-11-25 the same request
-  is linked to the run until its pause expires, and for as long as a continuation of it may run: meanwhile it is
-  refused (`RUN_NOT_PAUSED`) once the run is being continued, went on or ended, and when the store cannot read the
-  link it is refused as retryable (`RUN_LOOKUP_FAILED`), never run anew. `codecall.cancel` removes the link. After
+  replay does not match the record ends `RunDivergedError`, and no call after the point of the mismatch runs. On
+  2025-11-25 the same request is linked to the run until its pause expires, and for as long as a continuation of it may
+  run: meanwhile it is refused (`RUN_NOT_PAUSED`) once the run is being continued, went on or ended, and when the
+  store cannot read the link it is refused as retryable (`RUN_LOOKUP_FAILED`), never run anew. `codecall.cancel` removes the link. After
   that it is a new run. A continuation
   that ends before any call (its script review refused it) keeps the run paused and linked, with the corrected
   arguments a `codecall.resume` sent, so the next retry runs the call as corrected.
