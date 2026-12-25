@@ -367,11 +367,12 @@ function withoutInherited({ registered, logLevel, channelNames }: SessionConnect
   if (inherited?.client) forgetClient(own);
   const found = inherited?.channelNames;
   const ownNames = found && [...(channelNames ?? [])].filter((name) => !found.has(name));
+  const isUnchosen = ownNames?.length === 0 && !inherited?.ownChannels;
   return {
     registered: own,
     logLevel: inherited?.logLevel ? undefined : logLevel,
-    // (No channel at all is a choice too, unless the names it found here are all there is)
-    channelNames: ownNames ? (ownNames.length > 0 ? new Set(ownNames) : undefined) : channelNames,
+    // (No channel at all is a choice too, unless it only has what it found here)
+    channelNames: isUnchosen ? undefined : ownNames ? new Set(ownNames) : channelNames,
   };
 }
 
@@ -512,8 +513,11 @@ export interface RegisteredServer {
   cachedRoots?: Root[];
   /** Timestamp when roots were last fetched */
   rootsFetchedAt?: number;
-  /** What the connection before it declared (`client`: of itself), which stays with the session when this one leaves it */
-  inherited?: Omit<SessionConnection, 'registered'> & { client?: boolean };
+  /**
+   * What the connection before it declared (`client`: of itself), which stays with the session when this one leaves it.
+   * `ownChannels`: the client of this one chose channels since, be it to follow one of these no more
+   */
+  inherited?: Omit<SessionConnection, 'registered'> & { client?: boolean; ownChannels?: boolean };
 }
 
 /**
@@ -1154,7 +1158,11 @@ export class NotificationService {
       this.channelSubscriptions.set(sessionId, sessionSubs);
     }
 
-    this.servers.get(sessionId)?.inherited?.channelNames?.delete(channelName);
+    const inherited = this.servers.get(sessionId)?.inherited;
+    if (inherited) {
+      inherited.channelNames?.delete(channelName);
+      inherited.ownChannels = true;
+    }
     const isNew = !sessionSubs.has(channelName);
     sessionSubs.add(channelName);
 
@@ -1176,7 +1184,10 @@ export class NotificationService {
     if (!sessionSubs) return false;
 
     // (An empty set stays: to follow no channel is a choice too)
-    return sessionSubs.delete(channelName);
+    const isRemoved = sessionSubs.delete(channelName);
+    const inherited = this.servers.get(sessionId)?.inherited;
+    if (inherited && isRemoved) inherited.ownChannels = true;
+    return isRemoved;
   }
 
   /**

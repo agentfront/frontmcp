@@ -491,9 +491,17 @@ export class AuthProvidersVault {
     }));
     for (const { user: name } of names) await this.refuseWhereSourceKeepsUser(name);
     const revokedUpstream = this.upstreamRevoker && new Map<string, string | null>();
+    const kept: Array<{ name: CredentialPrincipal; outside?: CredentialOutsideVault; slots: CredentialSlot[] }> = [];
     for (const { user: name, owner } of revokedUpstream ? names : []) {
       const outside = this.sourceConnectionsOf(name);
-      const slots = [...(await this.slotsUnder([owner])), ...(await this.slotsOutside([owner], outside))];
+      kept.push({
+        name,
+        outside,
+        slots: [...(await this.slotsUnder([owner])), ...(await this.slotsOutside([owner], outside))],
+      });
+    }
+    // Only once the source listed what it keeps under each name: a listing that fails leaves every credential as it is
+    for (const { name, outside, slots } of kept) {
       const revoked = await this.revokeKeptUpstream(slots, { user: name }, 'user-deleted', outside);
       for (const [key, seen] of revoked ?? []) revokedUpstream?.set(key, seen);
     }

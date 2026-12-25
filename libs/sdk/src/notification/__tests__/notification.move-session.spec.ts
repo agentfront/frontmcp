@@ -212,6 +212,45 @@ describe('NotificationService.moveSession', () => {
     expect(service.getChannelSubscriptions('second')).toEqual(chosen);
   });
 
+  it.each([
+    ['follows the one it found no more', false],
+    ['chose that one itself, and follows it no more', true],
+  ])('keeps the choice of no channel of a connection that %s, in a session another one has', (_name, isChosen) => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.subscribeChannel('first', 'orders');
+    service.enterSession('first', other, { scopes: [] });
+    service.leaveSession('first', server);
+    if (isChosen) service.subscribeChannel('first', 'orders');
+    service.unsubscribeChannel('first', 'orders');
+    service.enterSession('second', server, { scopes: [] });
+    service.subscribeChannel('second', 'refunds');
+
+    service.moveSession('first', 'second', other);
+    service.leaveSession('second', server);
+
+    expect(service.getRegisteredServer('second')?.server).toBe(other);
+    expect(service.getChannelSubscriptions('second')).toEqual([]);
+  });
+
+  it('gives a client over a network that comes back the channels it had, also those another one followed no more', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.subscribeChannel('first', 'orders');
+    service.unregisterServer('first', server);
+    service.registerServer('first', server);
+    service.subscribeChannel('first', 'orders');
+    service.enterSession('first', other, { scopes: [] });
+    service.unregisterServer('first', server);
+    service.unsubscribeChannel('first', 'orders');
+    expect(service.getChannelSubscriptions('first')).toEqual([]);
+
+    service.registerServer('first', server);
+    expect(service.getChannelSubscriptions('first')).toEqual(['orders']);
+
+    service.unregisterServer('first', server);
+    expect(service.getRegisteredServer('first')?.server).toBe(other);
+    expect(service.getChannelSubscriptions('first')).toEqual([]);
+  });
+
   it('leaves what the client before it declared with the session, and what it declares itself is all it has', () => {
     const [desk, tray] = [1, 2].map(() => ({ notification: jest.fn(), request: jest.fn() }) as never);
     const declared = (sessionId: string) => [

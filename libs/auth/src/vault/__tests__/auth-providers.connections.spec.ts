@@ -408,13 +408,13 @@ describe('a credential source that lists connections', () => {
       expect(steps).toEqual(['onRevoke work', 'source.deleteUser']);
     });
 
-    it('deletes nothing when the source fails to list the connections of the other one', async () => {
+    it('revokes and deletes nothing when the source fails to list the connections of the other one', async () => {
       let lists = 0;
       const { steps, vault } = await setUpSource(() => ++lists !== 2);
 
       await expect(vault.deleteUser({ sub: 'alice', principalIssuer: slashed })).rejects.toThrow();
 
-      expect(steps).toEqual(['onRevoke work']);
+      expect(steps).toEqual([]);
     });
   });
 
