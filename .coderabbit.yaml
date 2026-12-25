@@ -152,6 +152,19 @@ reviews:
         - Use `Plugin({ ... })` decorator metadata, not legacy patterns.
 
     # ─────────────────────────────────────────────────────────
+    # ADAPTERS
+    # ─────────────────────────────────────────────────────────
+
+    - path: "adapters/**"
+      instructions: >
+        Publishable SDK adapters (each its own package, re-exported by
+        `libs/adapters`).
+        - Review for API correctness, breaking changes, and consistency with
+          the adapter's README and `libs/skills/catalog/**`.
+        - A change users see needs the PR description's "User-facing change"
+          section filled in.
+
+    # ─────────────────────────────────────────────────────────
     # APPS / DEMOS / E2E
     # ─────────────────────────────────────────────────────────
 

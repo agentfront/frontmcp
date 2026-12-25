@@ -34,6 +34,7 @@ const TARGET_DIRS = [
   'libs/utils/src',
   'libs/protocol/src',
   'libs/adapters/src',
+  'adapters/adapter-openapi/src',
 ];
 
 // Bare-identifier calls forbidden at module-eval scope on workerd.

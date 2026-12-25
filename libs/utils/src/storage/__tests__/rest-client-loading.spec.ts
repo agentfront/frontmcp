@@ -8,7 +8,7 @@ import * as path from 'path';
 import { readdir, readFile, stat } from '../../fs';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../..');
-const SOURCE_ROOTS = ['libs', 'plugins'];
+const SOURCE_ROOTS = ['libs', 'plugins', 'adapters'];
 const LAZY_REQUIRE = /require\(\s*['"]@upstash\/redis['"]\s*\)/;
 
 async function sourceFiles(dir: string): Promise<string[]> {
@@ -23,7 +23,7 @@ async function sourceFiles(dir: string): Promise<string[]> {
 }
 
 describe('the REST storage client is loaded with import()', () => {
-  it('no library or plugin source loads @upstash/redis with require()', async () => {
+  it('no library, plugin or adapter source loads @upstash/redis with require()', async () => {
     const offenders: string[] = [];
     for (const root of SOURCE_ROOTS) {
       for (const file of await sourceFiles(path.join(REPO_ROOT, root))) {

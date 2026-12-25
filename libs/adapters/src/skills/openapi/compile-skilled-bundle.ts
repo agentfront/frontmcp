@@ -17,7 +17,7 @@
 
 import { OpenAPIToolGenerator, type McpOpenAPITool } from 'mcp-from-openapi';
 
-import { outputSchemaOf } from '../../openapi/openapi.output-schema';
+import { outputSchemaOf } from '@frontmcp/adapter-openapi/output-schema';
 
 /** A hand-authored skill that declares which OpenAPI operations it serves. */
 export interface SkillOpenApiRef {

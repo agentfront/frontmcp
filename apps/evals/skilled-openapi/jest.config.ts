@@ -21,6 +21,8 @@ const config: Config.InitialOptions = {
   moduleNameMapper: {
     '^@frontmcp/testing$': '<rootDir>/../../../libs/testing/src/index.ts',
     '^@frontmcp/sdk$': '<rootDir>/../../../libs/sdk/src/index.ts',
+    '^@frontmcp/adapter-openapi$': '<rootDir>/../../../adapters/adapter-openapi/src/index.ts',
+    '^@frontmcp/adapter-openapi/output-schema$': '<rootDir>/../../../adapters/adapter-openapi/src/output-schema.ts',
     '^@frontmcp/adapters/skills$': '<rootDir>/../../../libs/adapters/src/skills/index.ts',
     '^@frontmcp/auth$': '<rootDir>/../../../libs/auth/src/index.ts',
     '^@frontmcp/auth/schemas$': '<rootDir>/../../../libs/auth/src/schemas.ts',

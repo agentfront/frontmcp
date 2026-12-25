@@ -2731,16 +2731,29 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@frontmcp/adapter-openapi@npm:2.0.0-rc.2, @frontmcp/adapter-openapi@workspace:adapters/adapter-openapi":
+  version: 0.0.0-use.local
+  resolution: "@frontmcp/adapter-openapi@workspace:adapters/adapter-openapi"
+  dependencies:
+    "@frontmcp/sdk": "npm:2.0.0-rc.2"
+    "@frontmcp/utils": "npm:2.0.0-rc.2"
+    mcp-from-openapi: "npm:2.11.3"
+    openapi-spec: "npm:^1.0.0"
+  peerDependencies:
+    "@frontmcp/lazy-zod": 2.0.0-rc.2
+  languageName: unknown
+  linkType: soft
+
 "@frontmcp/adapters@npm:2.0.0-rc.2, @frontmcp/adapters@workspace:libs/adapters":
   version: 0.0.0-use.local
   resolution: "@frontmcp/adapters@workspace:libs/adapters"
   dependencies:
+    "@frontmcp/adapter-openapi": "npm:2.0.0-rc.2"
     "@frontmcp/auth": "npm:2.0.0-rc.2"
     "@frontmcp/di": "npm:2.0.0-rc.2"
     "@frontmcp/sdk": "npm:2.0.0-rc.2"
     "@frontmcp/utils": "npm:2.0.0-rc.2"
     mcp-from-openapi: "npm:2.11.3"
-    openapi-spec: "npm:^1.0.0"
   peerDependencies:
     "@frontmcp/lazy-zod": 2.0.0-rc.2
   languageName: unknown

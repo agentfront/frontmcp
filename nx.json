@@ -121,7 +121,7 @@
     }
   },
   "release": {
-    "projects": ["libs/*", "plugins/*"],
+    "projects": ["libs/*", "plugins/*", "adapters/*"],
     "version": {
       "updateDependents": "always"
     }

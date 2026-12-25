@@ -1,0 +1,99 @@
+{
+  "name": "adapter-openapi",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "adapters/adapter-openapi/src",
+  "projectType": "library",
+  "tags": ["scope:adapters", "scope:publishable", "versioning:synchronized"],
+  "targets": {
+    "build-cjs": {
+      "executor": "@nx/esbuild:esbuild",
+      "dependsOn": ["^build"],
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "adapters/adapter-openapi/dist",
+        "main": "adapters/adapter-openapi/src/index.ts",
+        "additionalEntryPoints": ["adapters/adapter-openapi/src/output-schema.ts"],
+        "tsConfig": "adapters/adapter-openapi/tsconfig.lib.json",
+        "format": ["cjs"],
+        "declaration": true,
+        "declarationRootDir": "adapters/adapter-openapi/src",
+        "bundle": true,
+        "thirdParty": false,
+        "platform": "node",
+        "assets": ["adapters/adapter-openapi/README.md", "LICENSE", "adapters/adapter-openapi/package.json"],
+        "esbuildOptions": {
+          "minifyWhitespace": true,
+          "lineLimit": 200,
+          "outExtension": {
+            ".js": ".js"
+          },
+          "external": [
+            "@frontmcp/lazy-zod",
+            "@frontmcp/sdk",
+            "@frontmcp/utils",
+            "mcp-from-openapi",
+            "openapi-spec",
+            "zod"
+          ]
+        }
+      }
+    },
+    "build-esm": {
+      "executor": "@nx/esbuild:esbuild",
+      "dependsOn": ["build-cjs"],
+      "outputs": ["{options.outputPath}"],
+      "options": {
+        "outputPath": "adapters/adapter-openapi/dist/esm",
+        "main": "adapters/adapter-openapi/src/index.ts",
+        "additionalEntryPoints": ["adapters/adapter-openapi/src/output-schema.ts"],
+        "tsConfig": "adapters/adapter-openapi/tsconfig.lib.json",
+        "format": ["esm"],
+        "declaration": false,
+        "bundle": true,
+        "thirdParty": false,
+        "platform": "node",
+        "esbuildOptions": {
+          "minifyWhitespace": true,
+          "lineLimit": 200,
+          "outExtension": {
+            ".js": ".mjs"
+          },
+          "external": [
+            "@frontmcp/lazy-zod",
+            "@frontmcp/sdk",
+            "@frontmcp/utils",
+            "mcp-from-openapi",
+            "openapi-spec",
+            "zod"
+          ]
+        }
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build-cjs", "build-esm"],
+      "options": {
+        "commands": [
+          "node scripts/strip-dist-from-pkg.js adapters/adapter-openapi/dist/package.json",
+          "node scripts/escape-non-ascii.mjs adapters/adapter-openapi/dist"
+        ],
+        "parallel": false
+      }
+    },
+    "publish": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "npm publish adapters/adapter-openapi/dist --access public --registry=https://registry.npmjs.org/"
+      }
+    },
+    "publish-alpha": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["build"],
+      "options": {
+        "command": "bash scripts/publish-alpha.sh {projectRoot}/dist",
+        "cwd": "{workspaceRoot}"
+      }
+    }
+  }
+}

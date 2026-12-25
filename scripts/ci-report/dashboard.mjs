@@ -21,8 +21,8 @@ const SHIFT_PER_LEVEL = 8;
 const EIGHTHS = ['', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
 const SPARKS = '▁▂▃▄▅▆▇█';
 const COVERAGE_METRICS = ['lines', 'statements', 'branches', 'functions'];
-// libs/<package>/src/… or plugins/<package>/src/…
-const PACKAGE_PATH = /\/(?:libs|plugins)\/([^/]+)\/src\//;
+// libs/<package>/src/…, plugins/<package>/src/… or adapters/<package>/src/…
+const PACKAGE_PATH = /\/(?:libs|plugins|adapters)\/([^/]+)\/src\//;
 const PERF_TABLE_HEADER = '| test | time | Δ | heap Δ | |\n|---|---:|---:|---:|---|';
 const MAX_LISTED_FAILURES = 30;
 
@@ -254,7 +254,7 @@ export function renderTestsSection({ suites, jobs = {}, baseline, context }) {
   return { block: sectionBlock('tests', meta), summary: lines.join('\n'), baseline: totals };
 }
 
-/** Coverage (%) of each metric per package of libs/* and plugins/*, and overall, from an nyc json-summary. */
+/** Coverage (%) of each metric per package of libs/*, plugins/* and adapters/*, and overall, from an nyc json-summary. */
 export function summarizeCoverage(nycSummary) {
   const counts = { total: {}, packages: {} };
   const add = (target, metrics) => {

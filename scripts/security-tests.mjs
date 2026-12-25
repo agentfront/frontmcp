@@ -46,6 +46,7 @@ const PROJECTS = {
   'plugin-approval': { directory: 'plugins/plugin-approval', config: 'jest.config.ts' },
   'plugin-feature-flags': { directory: 'plugins/plugin-feature-flags', config: 'jest.config.ts' },
   'plugin-dashboard': { directory: 'plugins/plugin-dashboard', config: 'jest.config.ts' },
+  'adapter-openapi': { directory: 'adapters/adapter-openapi', config: 'jest.config.ts' },
   adapters: { directory: 'libs/adapters', config: 'jest.config.ts' },
   react: { directory: 'libs/react', config: 'jest.config.ts' },
   uipack: { directory: 'libs/uipack', config: 'jest.config.ts' },

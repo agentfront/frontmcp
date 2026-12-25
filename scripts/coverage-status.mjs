@@ -62,7 +62,7 @@ function getSourceLabel(lib) {
       if (existsSync(e2eCovFile)) {
         try {
           const raw = readFileSync(e2eCovFile, 'utf8');
-          if (raw.includes(`/libs/${lib}/src/`) || raw.includes(`/plugins/${lib}/src/`)) {
+          if (['libs', 'plugins', 'adapters'].some((folder) => raw.includes(`/${folder}/${lib}/src/`))) {
             hasE2e = true;
             break;
           }
@@ -113,11 +113,10 @@ function loadCoverage() {
  */
 function groupByLibrary(coverageData) {
   const libs = {};
-  const libRegex = /\/libs\/([^/]+)\/src\//;
-  const pluginRegex = /\/plugins\/([^/]+)\/src\//;
+  const regexes = ['libs', 'plugins', 'adapters'].map((folder) => new RegExp(`/${folder}/([^/]+)/src/`));
 
   for (const [filePath, entry] of Object.entries(coverageData)) {
-    const match = filePath.match(libRegex) || filePath.match(pluginRegex);
+    const match = regexes.map((regex) => filePath.match(regex)).find(Boolean);
     if (!match) continue;
 
     const libName = match[1];

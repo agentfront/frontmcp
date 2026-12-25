@@ -7,7 +7,7 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { create } from '@frontmcp/sdk';
 import { expect, McpTestClient, MockAPIServer, TestServer, type MockRequest } from '@frontmcp/testing';
 import { mkdtemp, rm, writeFile } from '@frontmcp/utils';

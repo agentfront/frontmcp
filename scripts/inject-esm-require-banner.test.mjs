@@ -125,7 +125,7 @@ function buildCommands(project) {
 
 test('every package whose ESM bundle can call require() injects the banner after building', async () => {
   const missing = [];
-  for (const group of ['libs', 'plugins']) {
+  for (const group of ['libs', 'plugins', 'adapters']) {
     for (const name of await fs.readdir(path.join(repoRoot, group))) {
       const projectDir = path.join(repoRoot, group, name);
       let project;
