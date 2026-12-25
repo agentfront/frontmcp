@@ -3813,7 +3813,7 @@ await callTool('createToken', { grant_type: 'refresh', scope: ['a', 'b'] });
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi`, `@frontmcp/react` | **Category:** change | **Severity:** medium
 
-In 2.0 a request follows the OpenAPI document in every place of a parameter. A path, header or cookie parameter takes a list, and a path or header parameter an object, sent by its `style` and `explode`; `style: label` and `style: matrix` add their prefix (`/.7`, `/;id=7`), which 1.x left out, also for a single value. A query writes a space as `%20` where 1.x wrote `+`, keeps `(`, `)`, `!` and `~` as they are where 1.x wrote `%28`, `%29`, `%21` and `%7E`, joins the values of a list or an object with `,` where 1.x wrote `%2C`, and keeps the reserved characters of a value with `allowReserved: true`: an API that decodes its query reads the same values. A `deepObject` value can hold objects and lists, and a list with `style: deepObject` and no `explode` repeats its name, where 1.x joined it with commas. A path value that starts with `;`, `.;` or `..;` is refused, in `useApiClient` of `@frontmcp/react` too, and with `allowPathSlashes` so is one with such a segment: give the value without that start. The adapter writes the `;id=` of a `style: matrix` parameter itself. A path with a `.` or `..` directly before such a parameter (`/f/.{id}`) isn't supported, since every value gives such a start (`/f/.;id=7`): leave the operation out (`generateOptions.excludeOperations` of the adapter) and call it from a tool of your own. An empty list of a query parameter that is not exploded is left out, and so is an empty object with `spaceDelimited` or `pipeDelimited`, where 1.x sent the name with an empty value. A parameter with `content` is sent in its media type, so `application/x-www-form-urlencoded` takes an object and a text type no list or object; an OpenAPI 3.2 parameter `in: querystring` is the whole query, and in JSON or a text type it leaves no place for a credential in the query: a call that has one fails, where 1.x sent the parameter as a pair beside it (send the credential in a header). A server URL takes the defaults of its variables. A call fails with `INVALID_INPUT` and sends nothing for a `null` inside a list or an object of a parameter (1.x sent an empty value), for an item, a name or a value that holds the separator it is joined with, for one in a header with a `"` that is not closed, for a `;` in a `matrix` parameter, for a property of an exploded object that has the name of another parameter in the same place, for an object of a `deepObject` parameter named as a part of another one when a call gives both (`page[number]` beside `page`), for a `Cookie` header parameter of a bundle written by hand that holds a cookie the operation has a parameter for, and for a text with half of a surrogate pair; it fails with `INVALID_HEADER_VALUE` for a header value that begins or ends with a space, which HTTP drops. With the OpenAPI 3.2 `style: cookie` a cookie is sent as it is given, and refused where it has to be percent-encoded, where 1.x encoded it. A tool whose path in the document doesn't begin with `/`, or has an empty, `.` or `..` segment, fails its calls. Error texts end with the operation (`… cannot be null (operation 'listOrders')`), and the codes are unchanged. The way back, for an API that reads another form: change the `style`, `explode` or `schema` of the parameter in the document, or in an overlay (`loadOptions.overlays`): `style: simple` for a path without a prefix, `type: string` for a value the caller writes itself. There is no option for the escapes of a query. Unchanged: the other rules for a path value (`allowPathSlashes`), the redirect rules, and everything else in `useApiClient` of `@frontmcp/react`. Verify: your tests that compare a request URL as text, and one call of each operation with a `label`, `matrix` or `content` parameter.
+In 2.0 a request follows the OpenAPI document in every place of a parameter. A path, header or cookie parameter takes a list, and a path or header parameter an object, sent by its `style` and `explode`; `style: label` and `style: matrix` add their prefix (`/.7`, `/;id=7`), which 1.x left out, also for a single value. A query writes a space as `%20` where 1.x wrote `+`, keeps `(`, `)`, `!` and `~` as they are where 1.x wrote `%28`, `%29`, `%21` and `%7E`, joins the values of a list or an object with `,` where 1.x wrote `%2C`, and keeps the reserved characters of a value with `allowReserved: true`: an API that decodes its query reads the same values. A `deepObject` value can hold objects and lists, and a list with `style: deepObject` and no `explode` repeats its name, where 1.x joined it with commas. A path value that starts with `;`, `.;` or `..;` is refused, in `useApiClient` of `@frontmcp/react` too, and with `allowPathSlashes` so is one with such a segment: give the value without that start. The adapter writes the `;id=` of a `style: matrix` parameter itself. A path where only `.` or `..` stands before such a parameter in its segment (`/f/.{id}`) isn't supported, since every value gives such a start (`/f/.;id=7`): leave the operation out (`generateOptions.excludeOperations` of the adapter) and call it from a tool of your own. An empty list of a query parameter that is not exploded is left out, and so is an empty object with `spaceDelimited` or `pipeDelimited`, where 1.x sent the name with an empty value. A parameter with `content` is sent in its media type, so `application/x-www-form-urlencoded` takes an object and a text type no list or object; an OpenAPI 3.2 parameter `in: querystring` is the whole query, and in JSON or a text type it leaves no place for a credential in the query: a call that has one fails, where 1.x sent the parameter as a pair beside it (send the credential in a header). A server URL takes the defaults of its variables. A call fails with `INVALID_INPUT` and sends nothing for a `null` inside a list or an object of a parameter (1.x sent an empty value), for an item, a name or a value that holds the separator it is joined with, for one in a header with a `"` that is not closed, for a `;` in a `matrix` parameter, for a property of an exploded object that has the name of another parameter in the same place, for an object of a `deepObject` parameter named as a part of another one when a call gives both (`page[number]` beside `page`), for a `Cookie` header parameter of a bundle written by hand that holds a cookie the operation has a parameter for, and for a text with half of a surrogate pair; it fails with `INVALID_HEADER_VALUE` for a header value that begins or ends with a space, which HTTP drops. With the OpenAPI 3.2 `style: cookie` a cookie is sent as it is given, and refused where it has to be percent-encoded, where 1.x encoded it. A tool whose path in the document doesn't begin with `/`, or has an empty, `.` or `..` segment, fails its calls. Error texts end with the operation (`… cannot be null (operation 'listOrders')`), and the codes are unchanged. The way back, for an API that reads another form: change the `style`, `explode` or `schema` of the parameter in the document, or in an overlay (`loadOptions.overlays`): `style: simple` for a path without a prefix, `type: string` for a value the caller writes itself. There is no option for the escapes of a query. Unchanged: the other rules for a path value (`allowPathSlashes`), the redirect rules, and everything else in `useApiClient` of `@frontmcp/react`. Verify: your tests that compare a request URL as text, and one call of each operation with a `label`, `matrix` or `content` parameter.
 
 **Before:**
 
@@ -5499,7 +5499,7 @@ In 1.x a widget with `ui.contentSecurity` loses `position: fixed`, `position: st
 
 **Package:** `frontmcp` | **Category:** change | **Severity:** low
 
-In 1.x the bundle of a hand-written manifest can be any type of file. In 2.0 the bundle is a `.js`, `.mjs` or `.cjs` file, and each part of its path starts with a letter, a digit or `_` and has only those, `.` and `-`. Neither an app nor its bundle can be named `yarn.lock`, `.npm-extension.cjs`, `.npm-extension.mjs` or `binding.gyp`. Any other manifest is refused before anything is installed, with an error that names the rule. npm installs the runtime packages before the package's files are copied, so an update that npm can't finish leaves the installed bundle as it was. The install also stops when `~/.frontmcp/apps/<name>` has an `npm-shrinkwrap.json`, a `yarn.lock` or an `.npm-extension` file, which no install writes. Unchanged: the packages `frontmcp build` makes, in 1.x and 2.0, whose bundle is `<name>.bundle.js`, unless the app has one of those names, and the apps already installed. To change: build the package with `frontmcp build --target node`, or rename the bundle and the `bundle` of a manifest you write by hand. Remove a file the install names from the app's folder, and install again.
+In 1.x the bundle of a hand-written manifest can be any type of file. In 2.0 the bundle is a `.js`, `.mjs` or `.cjs` file, and each part of its path starts with a letter, a digit or `_` and has only those, `.` and `-`. Neither an app nor its bundle can be named `yarn.lock`, `.npm-extension.cjs`, `.npm-extension.mjs` or `binding.gyp`. Any other manifest is refused before anything is installed, with an error that names the rule. So is a package that does not have the bundle its manifest names; 1.x reported it as installed. npm installs the runtime packages before the package's files are copied, so an update that npm can't finish leaves the installed bundle as it was. The install also stops when `~/.frontmcp/apps/<name>` has an `npm-shrinkwrap.json`, a `yarn.lock` or an `.npm-extension` file, which no install writes. Unchanged: the packages `frontmcp build` makes, in 1.x and 2.0, whose bundle is `<name>.bundle.js`, unless the app has one of those names, and the apps already installed. To change: build the package with `frontmcp build --target node`, or rename the bundle and the `bundle` of a manifest you write by hand. Remove a file the install names from the app's folder, and install again.
 
 **Before:**
 
@@ -5686,6 +5686,84 @@ return Object.keys(reports); // ['read', 'close']
 ```typescript
 // 2.0
 return Object.keys(reports); // ['read']
+```
+
+**Automatic fix:** no
+
+## BC2-330: The `arguments` of a `codecall.resume` stay with their call
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+Corrected `arguments` of a `codecall.resume` are for one call of the run. The new input `position` names it: send the `paused.call.position` of the answer with them. Without `position`, arguments the run was sent before are for the call they were first sent for, and new ones for the call it is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with `paused`, its `reason` names both calls and says how to go on, and the run stays paused. Three cases need `position`: a later call with the same arguments as an earlier one; new arguments in a retry whose `requestState` is missing or cannot be verified (protocol 2026-07-28); and those of a resume that was refused or failed before the run took them, for example while another request was resuming it. Once that happened to two different sets, any new arguments need it. On protocol 2026-07-28 the answer to a question about the call counts for the arguments the call had then: when another `codecall.resume` gave it others since, the request that brings the answer runs nothing, whatever `arguments` it sends, and is `denied` with `paused` too, or gets `RUN_NOT_PAUSED` once the run went on. So is a request without `arguments` when its `requestState` expired, is missing or cannot be verified, and the call has corrected arguments: a new `codecall.resume` asks again. On every protocol a resume that is still checked when another one gives the call other arguments gets that answer too. What the tool of the call asks the client itself is asked again when the call gets other arguments: the key of a question about corrected ones has their hash in it. Arguments the run's record has no room to note in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The run keeps the arguments sent last until their call ran, whatever its reviewers answer, so a resume without `arguments` sends those to the reviewers again. Unchanged: a run that is never sent `arguments`. To change: an agent that reads the tool's description needs nothing. Code that calls `codecall.resume` with `arguments` sends `position` too, and reads the `reason` of a `denied` answer that has `paused`.
+
+**Before:**
+
+```typescript
+// 1.x
+await client.callTool('codecall.resume', { runId, arguments: { id: 'o2', copies: 5 } });
+```
+
+**After:**
+
+```typescript
+// 2.0: `position` names the call the arguments are for
+const { position } = answer.paused.call;
+await client.callTool('codecall.resume', { runId, arguments: { id: 'o2', copies: 5 }, position });
+```
+
+**Automatic fix:** no
+
+## BC2-331: A person is asked about a call only when it can run with the answer
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+CodeCall asks a person about a call of a script only when that call can run once they approve. This is about a run that cannot pause: with `runs` or `runs.resume` off, with results over `runs.maxRecordBytes`, or of a caller without an owner (a client that is not signed in, on protocol 2026-07-28). When such a script calls read-only tools first, and then a call that needs an approval as it is made, nobody is asked: the answer is `denied`, and its `reason` names the calls that ran, so the agent sends the rest in a script of its own, whose call the person is asked about. In 1.x a client on protocol 2026-07-28 gets the question first, and `needs_approval` after the person approved. When the arguments of a call come from `Date` or `Math.random()`, the person is asked once, and the answer is `denied` and says to write the arguments out in the script; in 1.x they are asked again for each new value. Unchanged: a run that can pause, a call whose arguments the script writes out, which is asked about before the script runs, and an answer that waits for the Approval plugin. To change: an agent that follows the `reason` needs nothing. For scripts that read first and then make an approved call, leave `runs.resume` on and have clients sign in.
+
+**Before:**
+
+```typescript
+// 1.x, `runs: { resume: false }`: the person is asked, and the answer is `needs_approval` once they approve
+await callTool('orders.get', { id: 'o1' });
+return await callTool('orders.close', { id: 'o' + 1 });
+```
+
+**After:**
+
+```typescript
+// 2.0: that script is `denied`, and `orders.get` ran; the person is asked about the rest, sent on its own
+return await callTool('orders.close', { id: 'o' + 1 });
+```
+
+**Automatic fix:** no
+
+## BC2-333: Every budget of CodeCall needs a storage that can count
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+CodeCall counts what each caller uses of a budget in `budgets.storage`, which needs an atomic increment. Memory, Redis, Upstash, SQLite, Cloudflare D1 and Durable Objects have one; Cloudflare KV does not. In 1.x `budgets` with `recordsChanged` limits alone can be set up with Cloudflare KV. In 2.0 every kind of budget needs a storage that counts: with `budgets.storage: { type: 'cloudflare-kv' }` no call of a script or of `codecall.invoke` runs, the answer is `denied` (rule `budget-unavailable`), and the server warns when it starts. Unchanged: budgets on the other storages. To change: give `budgets` another storage; on Cloudflare a D1 database or a Durable Object. Verify: the server starts without the warning `budgets.storage is Cloudflare KV`.
+
+**Before:**
+
+```typescript
+// 1.x
+CodeCallPlugin.init({
+  budgets: {
+    limits: [{ name: 'records-per-hour', counts: 'recordsChanged', limit: 200, windowSeconds: 3600 }],
+    storage: { type: 'cloudflare-kv', cloudflareKv: { namespace: env.BUDGETS } },
+  },
+});
+```
+
+**After:**
+
+```typescript
+// 2.0: a storage that counts, here the D1 database of the Worker's binding
+CodeCallPlugin.init({
+  budgets: {
+    limits: [{ name: 'records-per-hour', counts: 'recordsChanged', limit: 200, windowSeconds: 3600 }],
+    storage: { type: 'cloudflare-d1' },
+  },
+});
 ```
 
 **Automatic fix:** no

@@ -651,6 +651,18 @@ describe('MrtrExchange carried values', () => {
     expect(exchange({ carriedValues: { 'codecall.run': 'r1' } }).retried).toBe(true);
   });
 
+  it('tells a retry nothing verified belongs to: a state that failed verification, or answers without one', () => {
+    const inputResponses = { 'elicitation-1': { action: 'accept' } };
+    const carriedValues = { 'codecall.run': 'r1' };
+
+    expect(exchange({ inputResponses }).unverifiedRetry).toBe(true);
+    expect(exchange({ receivedRequestState: { value: 'x', rejection: 'expired' } }).unverifiedRetry).toBe(true);
+    expect(exchange().unverifiedRetry).toBe(false);
+    expect(exchange({ inputResponses, receivedRequestState: { value: 'x' } }).unverifiedRetry).toBe(false);
+    // A resumed task has its answers and values from its record, and no state
+    expect(exchange({ carriedResponses: inputResponses, carriedValues }).unverifiedRetry).toBe(false);
+  });
+
   it('reads no inherited or non-string value as carried', () => {
     const ex = exchange({ carriedValues: JSON.parse('{"__proto__":"x"}') });
     expect(ex.carried('toString')).toBeUndefined();

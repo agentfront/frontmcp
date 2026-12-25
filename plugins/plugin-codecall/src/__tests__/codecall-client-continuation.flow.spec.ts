@@ -92,6 +92,19 @@ class PickSizeTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'parts.send',
+  description: 'Sends parts once the user says so',
+  inputSchema: { count: z.number().int().positive() },
+})
+class SendPartsTool extends ToolContext {
+  async execute({ count }: { count: number }) {
+    const answer = await this.elicit('Send the parts?', z.object({ ok: z.boolean() }));
+    if (answer.status === 'accept') ran.push(`parts.send ${count}`);
+    return { sent: count };
+  }
+}
+
 @Tool({ name: 'github.deploy', description: 'Deploys with the GitHub credential', inputSchema: {} })
 class DeployTool extends ToolContext {
   async execute() {
@@ -177,6 +190,7 @@ const TOOLS = [
   ConfirmDeployTool,
   PickColorTool,
   PickSizeTool,
+  SendPartsTool,
   DeployTool,
   CloseUserTool,
 ];
@@ -612,6 +626,83 @@ describe('CodeCall: a resume with corrected arguments that stops for a question 
   });
 });
 
+describe('CodeCall: what the tool of a call with corrected arguments asks the client (2026-07-28)', () => {
+  /** The key of a question about the call at `position`, with the hash of its arguments. */
+  const keyAt = (position: number) => new RegExp(`^codecall/[0-9a-f-]{36}/${position}/[0-9a-f]{64}/elicitation-1$`);
+  const keysOf = (asked: WireAnswer) => Object.keys(asked.result?.inputRequests ?? {}).sort();
+
+  let resume: (args: object, retry?: Parameters<typeof call>[4]) => Promise<WireAnswer>;
+
+  /** Runs `script`, which stops at its parts, and lets `resume` go on with the run. */
+  const stoppedAtParts = async (script: string) => {
+    ran.length = 0;
+    const issuer = await createIssuer();
+    const handler = await startServer(issuer);
+    const token = await issuer.tokenFor('ada');
+    const stopped = await call(handler, token, 'codecall.execute', { script });
+    const runId = stopped.result?.structuredContent?.runId ?? keysOf(stopped)[0].split('/')[1];
+    resume = (args, retry) => call(handler, token, 'codecall.resume', { runId, ...args }, retry);
+    return stopped;
+  };
+
+  it.each([
+    ['as it was sent', (requestState?: string) => ({ requestState })],
+    ['missing', () => ({ requestState: undefined })],
+    ['not valid', (requestState?: string) => ({ requestState: `x${requestState}` })],
+  ])('is asked once, and the retry makes the call, with a requestState that is %s', async (_state, stateOf) => {
+    await stoppedAtParts("return await callTool('parts.send', { count: -1 });");
+    const args = { arguments: { count: 5 }, position: 1 };
+
+    const asked = await resume(args);
+    expect(keysOf(asked)).toEqual([expect.stringMatching(keyAt(1))]);
+    const { inputResponses, requestState } = retryOf(asked, () => ACCEPT);
+    const answered = await resume(args, { inputResponses, ...stateOf(requestState) });
+
+    expect(answered.result?.structuredContent).toMatchObject({ status: 'ok', result: { sent: 5 } });
+    expect(ran).toEqual(['parts.send 5']);
+  });
+
+  it('is asked again when another resume gives the call other arguments, which it is made with once', async () => {
+    await stoppedAtParts("return await callTool('parts.send', { count: -1 });");
+    const [five, six] = [5, 6].map((count) => ({ arguments: { count }, position: 1 }));
+    const asked = await resume(five);
+
+    const askedAgain = await resume(six);
+
+    expect(keysOf(askedAgain)).toEqual([expect.stringMatching(keyAt(1))]);
+    expect(keysOf(askedAgain)).not.toEqual(keysOf(asked));
+    const late = await resume(
+      five,
+      retryOf(asked, () => ACCEPT),
+    );
+    expect(codeOf(late)).toBe('RUN_NOT_PAUSED');
+    expect(ran).toEqual([]);
+    const answered = await resume(
+      six,
+      retryOf(askedAgain, () => ACCEPT),
+    );
+    expect(answered.result?.structuredContent).toMatchObject({ status: 'ok', result: { sent: 6 } });
+    expect(ran).toEqual(['parts.send 6']);
+  });
+
+  it('is asked beside the question of the other call of a parallel(), and each gets its own answer', async () => {
+    const script = "return await parallel([5, 6], (count) => callTool('parts.send', { count }));";
+    const ofTheScript = keysOf(await stoppedAtParts(script));
+    expect(ofTheScript).toEqual([1, 2].map((n) => expect.stringMatching(new RegExp(`/${n}/elicitation-1$`))));
+    const args = { arguments: { count: 7 }, position: 1 };
+
+    const asked = await resume(args);
+
+    expect(keysOf(asked)).toEqual([expect.stringMatching(keyAt(1)), ofTheScript[1]]);
+    const answered = await resume(
+      args,
+      retryOf(asked, (key) => (key === ofTheScript[1] ? { action: 'decline' } : ACCEPT)),
+    );
+    expect(answered.result?.structuredContent).toMatchObject({ status: 'ok', result: [{ sent: 7 }, { sent: 6 }] });
+    expect(ran).toEqual(['parts.send 7']);
+  });
+});
+
 describe("CodeCall: its own question about a person's approval, answered by the retry (2026-07-28)", () => {
   beforeEach(() => {
     ran.length = 0;
@@ -682,7 +773,9 @@ describe('CodeCall: limits on a run a client signal stopped (2026-07-28)', () =>
     const [key] = Object.keys(asked.result?.inputRequests ?? {});
     const runId = key.split('/')[1];
 
-    const resumed = await call(handler, token, 'codecall.resume', { runId });
+    const note = jest.spyOn(CodeCallRunStore.prototype, 'noteUnplaced').mockRejectedValue(new Error('store is down'));
+    const resumed = await call(handler, token, 'codecall.resume', { runId, arguments: {} });
+    note.mockRestore();
     const answered = await call(
       handler,
       token,
@@ -692,7 +785,8 @@ describe('CodeCall: limits on a run a client signal stopped (2026-07-28)', () =>
     );
 
     expect(codeOf(resumed)).toBe('RUN_NOT_PAUSED');
-    expect(JSON.stringify(resumed.result)).toContain('repeats only reads');
+    // The run has ended, so the answer says nothing of the arguments
+    expect(JSON.stringify(resumed.result)).toMatch(/repeats only reads\.(\\n|")/);
     expect(answered.result?.structuredContent).toMatchObject({ status: 'ok', runId, result: { confirmed: true } });
     expect(ran).toEqual(['orders.export', 'orders.export', 'deploy.confirm']);
   });

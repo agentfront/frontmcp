@@ -297,6 +297,12 @@ export class MrtrExchange {
    */
   readonly retried: boolean;
 
+  /**
+   * Whether this request says that it repeats an earlier one, and nothing verified tells what that one came to: its
+   * `requestState` failed verification, or it has answers and no state. What a resumed task has is from its record.
+   */
+  readonly unverifiedRetry: boolean;
+
   /** The `requestState` this request carried, as sent; undefined when it carried none. */
   readonly receivedRequestState?: string;
 
@@ -336,10 +342,12 @@ export class MrtrExchange {
     // Fresh `inputResponses` win over carried ones for the same key: the client
     // is answering the question we just asked.
     this.responses = { ...(params.carriedResponses ?? {}), ...(params.inputResponses ?? {}) };
-    this.retried =
-      Object.keys(params.inputResponses ?? {}).length > 0 ||
-      Object.keys(params.carriedResponses ?? {}).length > 0 ||
-      Object.keys(params.carriedValues ?? {}).length > 0;
+    const answered = Object.keys(params.inputResponses ?? {}).length > 0;
+    const continues =
+      Object.keys(params.carriedResponses ?? {}).length > 0 || Object.keys(params.carriedValues ?? {}).length > 0;
+    this.retried = answered || continues;
+    const { value: state, rejection } = params.receivedRequestState ?? {};
+    this.unverifiedRetry = rejection !== undefined || (answered && !continues && !state);
     this.carriedValues = Object.assign(Object.create(null), params.carriedValues);
     this.carriedOn = Object.assign(Object.create(null), params.carriedValues);
     this.asked = digestsOf(this.carriedValues[CALLS_THAT_ASKED]);

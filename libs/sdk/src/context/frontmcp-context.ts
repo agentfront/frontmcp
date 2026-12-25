@@ -99,6 +99,9 @@ export interface MrtrExchangeRef {
   /** Whether this request is a retry of one answered `input_required` (it carries input responses or state). */
   readonly retried?: boolean;
 
+  /** Whether this request repeats an earlier one, and nothing verified tells what that one came to. */
+  readonly unverifiedRetry?: boolean;
+
   /** Whether the client answered the question named `inputKey`, in this round or an earlier one. */
   hasAnswer?(inputKey: string): boolean;
 

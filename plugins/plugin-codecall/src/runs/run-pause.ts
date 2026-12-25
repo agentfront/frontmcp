@@ -1,9 +1,14 @@
 import { randomUUID } from '@frontmcp/utils';
 
 import type { CodeCallRunsOptions } from '../codecall.types';
-import { reachedTool, type RunJournal } from './run-journal';
+import { argumentsHashOf, reachedTool, type RunJournal } from './run-journal';
 import type { CodeCallRunInput } from './run-record.store';
-import type { CodeCallJournalEntry, CodeCallRunPause, CodeCallRunStatus } from './run-record.types';
+import type {
+  CarriedRunContinuation,
+  CodeCallJournalEntry,
+  CodeCallRunPause,
+  CodeCallRunStatus,
+} from './run-record.types';
 import { isReplayable, type RunReplay, type RunReplayPending, type RunReplaySource } from './run-replay';
 
 /** What the agent is told about a paused run, besides its `runId`. */
@@ -92,14 +97,20 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
  * The call a run stopped before, when the run can pause there (see {@link stoppedAtOf}): every call of the run settled
  * (a `parallel()`'s calls beside it too), the calls before it are answered again as the script got them (none of them
  * another `needs_approval`), replaying the calls a resume answers from the record stays clear of Enclave's detectors,
- * and the run kept to the record it replays itself. Nothing the tool or its error says decides it.
+ * and the run kept to the record it replays itself. Nothing the tool or its error says decides it. With `onceSettled`,
+ * whether the run could pause there had each of its calls settled in time, as they may when the script runs again.
  */
-export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): CodeCallJournalEntry | undefined {
+export function pendingCallOf(
+  status: CodeCallRunStatus,
+  journal: RunJournal,
+  { onceSettled = false } = {},
+): CodeCallJournalEntry | undefined {
   const { replay } = journal;
   if (!replay?.keepsToRecord({ ended: true }) || !journal.replayable) return undefined;
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
-  const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
+  const isLeftOut = (entry: CodeCallJournalEntry) => onceSettled && entry.outcome === 'unfinished';
+  const beside = journal.entriesSoFar().filter((entry) => entry !== pending && !isLeftOut(entry));
   if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
   const { lastIndex, prefix } = replayExtentOf(journal, pending);
   return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;
@@ -154,6 +165,7 @@ export function resumeSourceOf(
     journal: kept.map((entry) => ({ ...entry, arrivedAtMs: arrivalOf(entry.position) })),
     ...journal.replay?.readsBefore(lastIndex),
     pending: { call, ...(corrected && { arguments: corrected }) },
+    ...(previous?.sentArguments && { sentArguments: previous.sentArguments }),
   };
 }
 
@@ -227,7 +239,8 @@ function pausedAt(
     Date.parse(run.startedAt) + limits.lifetimeSeconds * 1000,
   );
   if (!(expiresAt > now)) return undefined;
-  const { journal: entries, clock, random, outputs, pending: resumed } = resumeSourceOf(journal, pending, previous);
+  const source = resumeSourceOf(journal, pending, previous);
+  const { journal: entries, clock, random, outputs, pending: resumed, sentArguments } = source;
   const pause: CodeCallRunPause = {
     id: randomUUID(),
     call: resumed.call,
@@ -236,6 +249,7 @@ function pausedAt(
     script: script.script,
     ...(script.allowedTools && { allowedTools: script.allowedTools }),
     ...(resumed.arguments && { arguments: resumed.arguments }),
+    ...(sentArguments && { sentArguments }),
     ...(needsReplayedCalls(journal, pending) && { needsReplayedCalls: true }),
     ...(client && { client }),
   };
@@ -249,6 +263,27 @@ function pausedAt(
 function needsReplayedCalls(journal: RunJournal, pending: CodeCallJournalEntry): boolean {
   const { lastIndex, prefix } = replayExtentOf(journal, pending);
   return journal.replay?.needsCallTimes(lastIndex, prefix) === true;
+}
+
+/** The position of the call the corrected arguments `args` were sent for before; undefined when they were not. */
+export function sentForCallOf(pause: CodeCallRunPause, args: Record<string, unknown>): number | undefined {
+  return sentArgumentsOf(pause)?.[argumentsHashOf(args)];
+}
+
+/** `pause` with the corrected arguments `args` for its call. Those sent for another call before stay noted for that one. */
+export function correctedPauseOf(pause: CodeCallRunPause, args: Record<string, unknown>): CodeCallRunPause {
+  const sentArguments = { [argumentsHashOf(args)]: pause.call.position, ...sentArgumentsOf(pause) };
+  return { ...pause, arguments: args, sentArguments };
+}
+
+/** What the run's resumes sent so far, with the arguments the pause keeps, which an earlier version did not note. */
+export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCallRunPause) {
+  return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
+}
+
+/** What the client's retry carries of a run paused at `pause`: the answers it brings are about the call as it is now. */
+export function continuationAt(runId: string, { id, arguments: kept }: CodeCallRunPause): CarriedRunContinuation {
+  return { runId, pauseId: id, ...(kept && { argumentsHash: argumentsHashOf(kept) }) };
 }
 
 /** What the agent is told about a paused run. */

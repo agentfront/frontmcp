@@ -926,10 +926,11 @@ the runs left at work: each call of the next round waits for them before it star
 `RUN_STILL_RUNNING` ran nothing.
 
 What a call's tool asks the client is keyed under an input scope of that call: `codecall/<runId>/<position>` for a call
-of a script, the scope `this.callTool()` gives the call for `codecall.invoke`. `MrtrExchange.callScope()` finds the
-position a script's call asked at by its tool and arguments, so a script that runs again from its start and makes its
-calls in another order asks each question once; with other arguments it is another call. `MrtrExchange.nameOf()` finds
-the name a run was carried under when the tool that made the call has other arguments on each run.
+of a script, with the hash of its arguments behind it once a resume corrected them, the scope `this.callTool()` gives
+the call for `codecall.invoke`. `MrtrExchange.callScope()` finds the position a script's call asked at by its tool and
+arguments, so a script that runs again from its start and makes its calls in another order asks each question once; with
+other arguments it is another call. `MrtrExchange.nameOf()` finds the name a run was carried under when the tool that
+made the call has other arguments on each run.
 
 The hooks get `{ session, subject, surface }` as `context`. Enclave's reviewers do not pass it on to `reviewer`
 (`ReviewerRequest` is `{ code, analysis, policy, tools }`), and keep decisions by the script's digest alone.

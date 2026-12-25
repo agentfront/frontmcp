@@ -53,7 +53,8 @@ const MAX_REASON_CHARS = 4096;
 const MAX_TOOL_NAME_CHARS = 128;
 
 export const NO_APPROVAL_CHANNEL =
-  'nobody can approve it here: the server has no Approval plugin, and the client does not support elicitation';
+  'nobody can approve it here: the server has no Approval plugin, and cannot ask through elicitation, which is not ' +
+  'enabled on the server or not supported by the client';
 
 function locationOf(call: { location?: ScriptLocation } | undefined): Pick<ReviewFinding, 'location'> {
   return call?.location ? { location: { line: call.location.line, column: call.location.column } } : {};

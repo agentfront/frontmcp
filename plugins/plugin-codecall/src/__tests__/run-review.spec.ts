@@ -293,7 +293,7 @@ describe('RunReview', () => {
     expect(decision).toEqual({
       decision: 'denied',
       reason:
-        'A person decides; nobody can approve it here: the server has no Approval plugin, and the client does not support elicitation',
+        'A person decides; nobody can approve it here: the server has no Approval plugin, and cannot ask through elicitation, which is not enabled on the server or not supported by the client',
     });
     expect(review.pendingApproval).toBeUndefined();
   });

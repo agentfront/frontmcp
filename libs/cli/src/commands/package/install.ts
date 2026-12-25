@@ -139,6 +139,12 @@ export async function runInstall(opts: ParsedArgs): Promise<void> {
     assertNotNpmProjectFile(manifestData.bundle, 'bundle');
     assertNotNpmProjectFile(manifestData.name, 'name');
     assertBundleFile(manifestData.bundle);
+    if (!(await resolveContainedFile(manifestDir, manifestData.bundle))) {
+      throw new Error(
+        `The package has no file "${manifestData.bundle}", the bundle its manifest names. ` +
+          'Build it again with "frontmcp build --target node".',
+      );
+    }
     await assertNoOtherNpmFiles(installDir);
     await noticeNpmConfig(installDir);
 
