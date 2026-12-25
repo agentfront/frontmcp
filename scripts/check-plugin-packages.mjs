@@ -128,7 +128,10 @@ function builtFiles(config, seen = new Set()) {
   ];
 }
 
-/** The TypeScript files in a package's `examples` that its `typecheck` target does not check. */
+/**
+ * The TypeScript files in a package's `examples` that its `typecheck` target does not check. A package without an
+ * example passes for now: require `examples/basic` here once every package has one.
+ */
 export function uncheckedExamples(root, dir) {
   const examples = path.join(root, dir, 'examples');
   if (!existsSync(examples)) return [];

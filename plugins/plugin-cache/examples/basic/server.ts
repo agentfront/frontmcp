@@ -5,7 +5,7 @@ import { FrontMcp } from '@frontmcp/sdk';
 import { ShopApp } from './app';
 
 // Run it from the repository's root:
-// NODE_ENV=development yarn tsx --tsconfig plugins/plugin-cache/tsconfig.json plugins/plugin-cache/examples/basic/server.ts
+// NODE_ENV=development yarn tsx --tsconfig tsconfig.base.json plugins/plugin-cache/examples/basic/server.ts
 @FrontMcp({
   info: { name: 'cache-example', version: '1.0.0' },
   apps: [ShopApp],
