@@ -5,7 +5,7 @@ description: Build plugins with providers, context extensions, lifecycle hooks, 
 
 # Create a FrontMCP Plugin
 
-This skill covers building custom plugins for FrontMCP and using all 8 official plugins. Plugins are modular units that extend server behavior through providers, context extensions, lifecycle hooks, and contributed tools/resources/prompts.
+This skill covers building custom plugins for FrontMCP and using the official plugins. Plugins are modular units that extend server behavior through providers, context extensions, lifecycle hooks, and contributed tools/resources/prompts.
 
 ## When to Use This Skill
 
@@ -722,7 +722,7 @@ export { MyServiceToken } from './my-plugin.symbols';
 
 ## Official Plugins
 
-For official plugin installation, configuration, and examples, see the **official-plugins** skill. FrontMCP provides 8 official plugins: CodeCall, Remember, Approval, Cache, Feature Flags, Dashboard, WebMCP, and Result Handles. Install individually or via `@frontmcp/plugins` (meta-package).
+For official plugin installation, configuration, and examples, see the **official-plugins** skill. The official plugins are CodeCall, Remember, Approval, Cache, Feature Flags, Dashboard, WebMCP, Result Handles, and Skilled OpenAPI. Install them individually; the meta-package `@frontmcp/plugins` re-exports cache, codecall, dashboard, and remember.
 
 ## Recommended Folder Structure
 
@@ -752,6 +752,22 @@ plugins/
 - `symbols.ts` — All DI tokens in one place. Other files import from here, not from the plugin class
 - `context-extension.ts` — `declare module '@frontmcp/sdk' { interface ExecutionContextBase { readonly myProp: T } }`
 - `plugin.ts` — The `@Plugin()` decorated class. Lists `providers`, `exports`, `contextExtensions`, `tools`
+
+## Nx Generator
+
+```bash
+nx generate @frontmcp/nx:plugin my-plugin --project=my-app
+```
+
+Creates a `DynamicPlugin` subclass in `src/plugins/my-plugin.plugin.ts`.
+
+For a plugin you publish as its own npm package:
+
+```bash
+nx generate @frontmcp/nx:lib my-plugin --libType=plugin --publishable --importPath=frontmcp-plugin-my-plugin
+```
+
+This also writes a spec, a `package.json`, a `README.md` with fixed sections and `examples/basic`, a small server that uses the plugin, with a spec of its own.
 
 ## Common Patterns
 

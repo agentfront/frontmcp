@@ -1,0 +1,7 @@
+import { App } from '@frontmcp/sdk';
+
+import { <%= className %>Adapter } from '<%= importPath %>';
+
+// TODO: set the options people usually need
+@App({ id: 'example', name: 'Example', adapters: [<%= className %>Adapter.init({ name: '<%= fileName %>' })] })
+export class ExampleApp {}

@@ -34,9 +34,13 @@ module.exports = {
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',
+    // The example imports the plugin by its published name
+    '^@frontmcp/plugin-cache$': '<rootDir>/src/index.ts',
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/plugin-cache',
+  // `index.ts` only re-exports; the example loads it
+  coveragePathIgnorePatterns: ['/node_modules/', '<rootDir>/src/index.ts'],
   coverageThreshold: {
     global: {
       statements: 98,

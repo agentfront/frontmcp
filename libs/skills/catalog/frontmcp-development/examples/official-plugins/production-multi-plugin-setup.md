@@ -5,7 +5,7 @@ level: advanced
 description: 'Demonstrates a production-ready server configuration combining CodeCall, Remember, Approval, Cache, and Feature Flags plugins with Redis storage and external flag services.'
 tags: [development, feature-flags, redis, keyword-search, cache, approval]
 features:
-  - 'Configuring all 5 stable official plugins together in a production server'
+  - 'Configuring CodeCall, Remember, Approval, Cache, and Feature Flags together in a production server'
   - 'CodeCall in `codecall_only` mode with TF-IDF search and synonym expansion for semantic tool discovery'
   - 'Remember plugin with Redis storage, encryption enabled, and LLM-accessible memory tools'
   - 'Approval plugin in `webhook` mode: a signed approval request to an external system, whose signed decision comes back on `/approval/callback`, with an audit trail and bounded delegation chains'
@@ -132,7 +132,7 @@ class DeleteDataTool extends ToolContext {
 
 ## What This Demonstrates
 
-- Configuring all 5 stable official plugins together in a production server
+- Configuring CodeCall, Remember, Approval, Cache, and Feature Flags together in a production server
 - CodeCall in `codecall_only` mode with TF-IDF search and synonym expansion for semantic tool discovery
 - Remember plugin with Redis storage, encryption enabled, and LLM-accessible memory tools
 - Approval plugin in `webhook` mode: a signed approval request to an external system, whose signed decision comes back on `/approval/callback`, with an audit trail and bounded delegation chains

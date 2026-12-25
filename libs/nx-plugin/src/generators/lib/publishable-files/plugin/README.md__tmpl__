@@ -1,0 +1,58 @@
+# <%= importPath %>
+
+TODO: say in two or three sentences what this plugin adds to a [FrontMCP](https://frontmcp.dev) server, and when to use it.
+
+## Install
+
+```bash
+npm install <%= importPath %> @frontmcp/sdk
+```
+
+Requires Node.js 24 or later, as `@frontmcp/sdk` does.
+
+## Usage
+
+Register the plugin in the `plugins` of an `@App`, for the tools of that app, or of `@FrontMcp`, for the tools of every app:
+
+```ts
+import { App } from '@frontmcp/sdk';
+
+import { <%= className %>Plugin } from '<%= importPath %>';
+
+@App({ id: 'my-app', name: 'My app', plugins: [<%= className %>Plugin.init({})] })
+export class MyApp {}
+```
+
+`examples/basic` is a small server that uses it. Run it from this folder:
+
+```bash
+npx frontmcp dev --entry examples/basic/server.ts
+```
+
+## Options
+
+| Option | Default | Description                                                                                       |
+| ------ | ------- | ------------------------------------------------------------------------------------------------- |
+| `TODO` |         | One row for each option of `<%= className %>PluginOptions`: its default, and what it changes. |
+
+## Several callers
+
+One server answers many callers.
+
+TODO: say what the plugin keeps from one call to the next, who can read it back, and what happens to a caller with no identity. If it keeps nothing, say that.
+
+## Security
+
+TODO: say what the plugin trusts, what it checks, and what is left to the host. For example:
+
+- where the caller's identity comes from: the request, never a tool's argument;
+- which secrets it needs, and that they are never logged or returned;
+- which text from other systems reaches a model.
+
+## Limits
+
+TODO: list the timeouts, sizes and counts with their defaults, and what isn't supported.
+
+## License
+
+TODO: name the license. Set the same one as `license` in `package.json`, and add a `LICENSE` file.

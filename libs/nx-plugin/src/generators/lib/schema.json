@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/schema",
   "$id": "FrontMcpLib",
   "title": "FrontMCP Library Generator",
-  "description": "Generate a shared library",
+  "description": "Generate a shared library, or a plugin or adapter package to publish",
   "type": "object",
   "properties": {
     "name": {
@@ -19,7 +19,7 @@
     },
     "libType": {
       "type": "string",
-      "description": "The type of library to generate",
+      "description": "The type of library to generate. plugin and adapter start from the class the generators of those names write.",
       "enum": ["generic", "plugin", "adapter", "tool-register"],
       "default": "generic",
       "x-prompt": {
@@ -36,7 +36,7 @@
     },
     "publishable": {
       "type": "boolean",
-      "description": "Generate a publishable library with package.json",
+      "description": "Generate a publishable library with a build target and a package.json. A plugin or an adapter also gets a README.md and examples/basic, a small server that uses it, with a test.",
       "default": false
     },
     "importPath": {

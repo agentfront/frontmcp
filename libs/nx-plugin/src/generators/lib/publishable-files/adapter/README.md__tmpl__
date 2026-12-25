@@ -1,0 +1,59 @@
+# <%= importPath %>
+
+TODO: say in two or three sentences which tools, resources or prompts this adapter gives a [FrontMCP](https://frontmcp.dev) server, and where they come from.
+
+## Install
+
+```bash
+npm install <%= importPath %> @frontmcp/sdk
+```
+
+Requires Node.js 24 or later, as `@frontmcp/sdk` does.
+
+## Usage
+
+List the adapter in the `adapters` of an `@App`. Its tools join the tools of that app:
+
+```ts
+import { App } from '@frontmcp/sdk';
+
+import { <%= className %>Adapter } from '<%= importPath %>';
+
+@App({ id: 'my-app', name: 'My app', adapters: [<%= className %>Adapter.init({ name: '<%= fileName %>' })] })
+export class MyApp {}
+```
+
+`examples/basic` is a small server that uses it. Run it from this folder:
+
+```bash
+npx frontmcp dev --entry examples/basic/server.ts
+```
+
+## Options
+
+| Option | Default  | Description                                                                                        |
+| ------ | -------- | -------------------------------------------------------------------------------------------------- |
+| `name` | Required | Names the adapter. Two adapters of this class in one app need different names.                     |
+| `TODO` |          | One row for each option of `<%= className %>AdapterOptions`: its default, and what it changes. |
+
+## Several callers
+
+One server answers many callers.
+
+TODO: say whose account the tools use: one key for the whole server, or a credential of each caller. Say what the adapter keeps from one call to the next, and who can read it back. If it keeps nothing, say that.
+
+## Security
+
+TODO: say what the adapter trusts, what it checks, and what is left to the host. For example:
+
+- who sets the address it connects to: the host, in an option, never a tool's argument;
+- which secrets it needs, and that they are never logged or returned;
+- which names, descriptions and answers from the other system reach a model.
+
+## Limits
+
+TODO: list the timeouts, sizes and counts with their defaults, and what isn't supported.
+
+## License
+
+TODO: name the license. Set the same one as `license` in `package.json`, and add a `LICENSE` file.
