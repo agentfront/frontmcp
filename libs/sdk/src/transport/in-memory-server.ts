@@ -14,13 +14,16 @@ import {
   type AuthInfo,
   type Transport,
 } from '@frontmcp/protocol';
-import { randomUUID, runRequestExclusive } from '@frontmcp/utils';
+import { randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
+import { withHostIssuer } from '../auth/session-scope-identity';
+import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
 import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
 import { ElicitationTimeoutError } from '../errors';
 import { sessionCallerOf } from '../notification/notification.service';
+import { onConnection } from '../notification/request-connection';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { buildScopedServerOptions } from './build-scoped-server-options';
@@ -32,7 +35,10 @@ import { createMcpServer } from './mcp-server.factory';
 export interface CreateInMemoryServerOptions {
   /** Auth info to inject on all client requests */
   authInfo?: Partial<AuthInfo>;
-  /** Custom session ID (auto-generated if not provided) */
+  /**
+   * Custom session ID (auto-generated if not provided). One caller per session id: what is kept for a session, approvals
+   * and credentials included, belongs to whoever uses it, also on another connection.
+   */
   sessionId?: string;
   /**
    * Platform bindings for every request of this connection, read by the code it runs as
@@ -48,7 +54,15 @@ export interface CreateInMemoryServerOptions {
 export interface InMemoryServerResult {
   /** Transport to pass to MCP Client.connect() */
   clientTransport: Transport;
-  /** Set auth info for subsequent requests */
+  /**
+   * Set the caller of the calls that start after it: await the calls of the caller before, since one that was sent and has
+   * not started yet runs as the new caller. Another caller goes on in a session of its own: what is kept for a
+   * session (state, credentials, approvals, tasks) and the resource subscriptions stay with the caller before. The first
+   * caller named has the connection's session, and every caller finds its session again when set again, while the client
+   * subscribes to resources again. A new token of the same subject keeps the session. Name the `user`: a caller
+   * known by the token alone is another one with each new token.
+   * After `terminateSession()`, open a new connection.
+   */
   setAuthInfo: (authInfo: Partial<AuthInfo>) => void;
   /** Disconnect the in-memory server */
   close: () => Promise<void>;
@@ -114,17 +128,23 @@ export async function createInMemoryServer(
 ): Promise<InMemoryServerResult> {
   const { createMcpHandlers, registerMcpHandler } = await import('./mcp-handlers/index.js');
 
-  const sessionId = options?.sessionId ?? `in-memory:${randomUUID()}`;
+  const firstSessionId = options?.sessionId ?? `in-memory:${randomUUID()}`;
 
   // Create linked transport pair
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 
   // Track current auth info (can be updated dynamically)
-  let currentAuthInfo: Partial<AuthInfo> = options?.authInfo ?? {};
+  let currentAuthInfo: Partial<AuthInfo> = withHostIssuer(scope, options?.authInfo ?? {});
+
+  // The first caller named has the connection's session; each other one has a session of its own
+  let firstCaller = inProcessCallerKey(currentAuthInfo);
+  let sessionId = firstSessionId;
+  const sessionOf = (caller: string | undefined) =>
+    caller === firstCaller ? firstSessionId : `${firstSessionId}:${sha256Hex(caller ?? '')}`;
 
   // `this.elicit()` asks the in-process client, which answers through its `onElicitation`. The question and the
   // answer run the same hookable `elicitation:request` / `elicitation:result` flows as on the HTTP transports.
-  const elicitTransport = {
+  const elicitTransportOf = (sessionId: string) => ({
     type: 'in-memory',
     sendElicitRequest: async <S extends ZodType>(
       relatedRequestId: number | string,
@@ -161,7 +181,7 @@ export async function createInMemoryServer(
       const output = await scope.runFlow('elicitation:result', { sessionId, result: answer });
       return (output?.result ?? { status: answer.action }) as ElicitResult<S extends ZodType<infer O> ? O : unknown>;
     },
-  };
+  });
 
   // Build server options + capabilities (shared with the Web-fetch handler so
   // every transport advertises the SAME capability set for a given Scope).
@@ -185,7 +205,8 @@ export async function createInMemoryServer(
         authInfo: {
           ...currentAuthInfo,
           sessionId,
-          transport: elicitTransport,
+          // What the call sends and declares is this connection's, also while another one has the session
+          transport: onConnection(elicitTransportOf(sessionId), mcpServer),
         },
         // The flow registry puts these in the request context it creates for the call (#706)
         ...(options?.workerEnv !== undefined ? { platformEnv: options.workerEnv } : {}),
@@ -203,20 +224,27 @@ export async function createInMemoryServer(
 
   // Register server with notification service, and the caller its requests run as
 
-  scope.notifications.registerServer(sessionId, mcpServer as any);
-  scope.notifications.setCaller(sessionId, sessionCallerOf(currentAuthInfo));
+  scope.notifications.enterSession(sessionId, mcpServer as never, sessionCallerOf(currentAuthInfo));
 
   // Connect server to transport
   await mcpServer.connect(serverTransport);
 
   return {
     clientTransport,
-    setAuthInfo: (authInfo: Partial<AuthInfo>) => {
+    setAuthInfo: (given: Partial<AuthInfo>) => {
+      const authInfo = withHostIssuer(scope, given);
+      const caller = inProcessCallerKey(authInfo);
+      firstCaller ??= caller;
+      const previousSessionId = sessionId;
+      sessionId = sessionOf(caller);
+      if (sessionId !== previousSessionId) {
+        scope.notifications.moveSession(previousSessionId, sessionId, mcpServer as never);
+      }
       currentAuthInfo = authInfo;
-      scope.notifications.setCaller(sessionId, sessionCallerOf(authInfo));
+      scope.notifications.setCaller(sessionId, sessionCallerOf(authInfo), mcpServer as never);
     },
     close: async () => {
-      scope.notifications.unregisterServer(sessionId);
+      scope.notifications.leaveSession(sessionId, mcpServer as never);
       await mcpServer.close();
     },
   };

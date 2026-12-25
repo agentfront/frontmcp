@@ -18,14 +18,16 @@ const transparentServer = { auth: { options: { mode: 'transparent', provider: ID
 interface CallerParts {
   scopes?: string[];
   principalIssuer?: string;
+  signInIssuer?: string;
+  userId?: string;
   tenant?: string;
   principal?: unknown;
 }
 
 /** The auth info of a request without a session, as session verification makes it from a token's claims. */
 function callerOf(user: Record<string, unknown>, parts: CallerParts = {}): Partial<AuthInfo> {
-  const { scopes = [], principalIssuer, tenant, principal = detectPrincipal(user) } = parts;
-  const extra = { user, sessionId: undefined, principalIssuer, principal, ...(tenant !== undefined && { tenant }) };
+  const { scopes = [], principal = detectPrincipal(user), ...named } = parts;
+  const extra = { user, sessionId: undefined, principalIssuer: undefined, principal, ...named };
   return {
     token: 'a-bearer-token',
     clientId: String(user['sub']),
@@ -173,6 +175,15 @@ describe('the owner of a stored subscription', () => {
     const caller = callerOf({ sub: 'ada' }, { principalIssuer: PARTNER });
 
     expect(namesOf(ownerAuthInfoOf(localServer, storedOwnerOf(caller)))).toEqual(namesOf(caller));
+  });
+
+  it('is who a host named in process, by the issuer of its user and by the user beside it', () => {
+    const service = { iss: PARTNER, sub: 'service' };
+    for (const parts of [{ signInIssuer: PARTNER }, { userId: 'ada' }, { signInIssuer: PARTNER, userId: 'ada' }]) {
+      const caller = callerOf(service, parts);
+
+      expect(namesOf(ownerAuthInfoOf(localServer, storedOwnerOf(caller)))).toEqual(namesOf(caller));
+    }
   });
 
   it('stores the claims once when the subscriber has the same', () => {

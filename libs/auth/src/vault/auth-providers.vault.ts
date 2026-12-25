@@ -14,6 +14,7 @@ import {
 
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { AuthInvalidInputError, CredentialStorageError } from '../errors/auth-internal.errors';
+import { normalizeIssuer } from '../jwks/jwks.utils';
 import type { AppCredential, Credential } from '../session';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../utils/issuer-subject-key';
 import { qualifiedUser, userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
@@ -88,8 +89,26 @@ function positiveOr(value: number | undefined, fallback: number): number {
  * before. A qualified user's credentials are kept apart from every bare subject's.
  */
 export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: CredentialPrincipal): UserStoreOwner {
-  if (tenantId !== undefined) return qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
-  return principalIssuer ? qualifiedUser(sub, issuerSubjectKey(principalIssuer, sub)) : sub;
+  // An issuer that gave no name (`''`) is `:<sub>`, or `..<tenant>:<sub>` with a tenant, which no other key is
+  const isNameless = principalIssuer === '';
+  if (tenantId !== undefined) {
+    const key = issuerTenantSubjectKey(issuer ?? '', tenantId, sub);
+    return qualifiedUser(sub, isNameless ? `.${key}` : key);
+  }
+  if (principalIssuer === undefined) return sub;
+  return qualifiedUser(sub, isNameless ? `:${sub}` : issuerSubjectKey(principalIssuer, sub));
+}
+
+/**
+ * A user as their credentials may be kept: under the issuer as given, and as written without and with a slash at its
+ * end, since a sign-in provider's is kept as the provider writes it and one a host names without the slash.
+ */
+function spellingsOf(user: CredentialPrincipal): CredentialPrincipal[] {
+  const issuer = normalizeIssuer(user.principalIssuer);
+  // With a tenant, the token's `issuer` names the user, exactly as it is
+  if (!issuer || user.tenantId !== undefined) return [user];
+  const spellings = new Set([user.principalIssuer, issuer, `${issuer}/`]);
+  return [...spellings].map((principalIssuer) => ({ ...user, principalIssuer }));
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */
@@ -273,14 +292,26 @@ export class AuthProvidersVault {
    * Delete every `user` credential of a user, as when their account is deleted, and report it as `user-deleted`; a
    * `source` with `deleteUser` deletes theirs first
    *
-   * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`
+   * @param user - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`.
+   * `principalIssuer` is the issuer of a token from another issuer than the server's own, or the `iss` a host names a user
+   * with in process, with or without a slash at its end; `''` for a token without an `iss`. Only this user's credentials
+   * are deleted, not those of the same subject at another issuer
    * @returns The providers whose credential was deleted
    */
-  async deleteUser(principal: CredentialPrincipal): Promise<string[]> {
-    await this.source?.deleteUser?.(principal);
-    const vaultKey = this.buildVaultKey('', 'user', credentialUserOwner(principal));
-    await this.markChange(vaultKey);
-    return this.deleteAndReport([vaultKey], 'user-deleted', { user: principal });
+  async deleteUser(user: CredentialPrincipal): Promise<string[]> {
+    const spellings = spellingsOf(user);
+    const vaultKeys = spellings.map((spelling) => this.buildVaultKey('', 'user', credentialUserOwner(spelling)));
+    for (const [index, spelling] of spellings.entries()) {
+      try {
+        await this.source?.deleteUser?.(spelling);
+      } catch (error) {
+        // A source may refuse a user it does not know, as the one the caller did not write it is asked for too
+        if (index === 0 || (await this.credentialsUnder([vaultKeys[index]])).length > 0) throw error;
+        this.logger?.warn(`authProvidersVault.source refused deleteUser() for issuer "${spelling.principalIssuer}"`);
+      }
+    }
+    await Promise.all(vaultKeys.map((vaultKey) => this.markChange(vaultKey)));
+    return this.deleteAndReport(vaultKeys, 'user-deleted', { user });
   }
 
   /**

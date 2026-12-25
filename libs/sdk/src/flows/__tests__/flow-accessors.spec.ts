@@ -298,7 +298,7 @@ describe('flow accessors outside a request', () => {
       metadata: { customHeaders: {} },
       protocol: 'streamable-http',
     });
-    expect(getClientInfo).toHaveBeenCalledWith('session-1');
+    expect(getClientInfo).toHaveBeenCalledWith('session-1', expect.anything());
   });
 
   it('request prefers the client info the request itself carries', async () => {

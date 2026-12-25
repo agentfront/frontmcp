@@ -27,6 +27,8 @@ export * from './jwks/jwks.utils';
 export * from './utils/token-scopes.utils';
 export * from './utils/issuing-server.utils';
 export * from './utils/user-store-issuer';
+export * from './utils/issuer-subject-key';
 export * from './utils/authorize-params';
 export * from './authorization/orchestrated.accessor';
+export * from './authorities/authorities.context';
 export * from './detection/auth-provider-detection';

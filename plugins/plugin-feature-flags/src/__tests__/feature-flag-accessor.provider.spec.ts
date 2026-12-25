@@ -27,7 +27,7 @@ function createMockContext(overrides: Partial<FrontMcpContext> = {}): FrontMcpCo
       clientId: 'test-client',
       // The session the server verified; only it reaches the adapter as the context's sessionId.
       sessionId: 'test-session-id',
-      extra: { sub: 'user-123', userId: 'user-456' },
+      extra: { userId: 'user-123', sub: 'service-1' },
     },
     ...overrides,
   } as any;

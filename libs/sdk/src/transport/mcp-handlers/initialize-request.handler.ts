@@ -17,6 +17,7 @@ import {
 import { type SdkAuthInfo } from '../../server/server.types';
 import { INITIALIZE_PROTOCOL_VERSIONS } from '../mcp-20260728/protocol-20260728.constants';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
+import { mcpRequestConnection } from './mcp-surface';
 
 /**
  * Persist initialization data to the session cache and transport adapter.
@@ -73,6 +74,9 @@ export default function initializeRequestHandler({
       // Store client capabilities and client info from the initialize request
       // The session ID is available in the auth info from the transport
       const sessionId = ctx.authInfo?.sessionId;
+      const session = sessionId ? scope.notifications.getRegisteredServer(sessionId) : undefined;
+      // The connection that declares itself: the one that has the session after an `await` may be another client's
+      const connection = mcpRequestConnection(ctx) ?? session?.server;
 
       let detectedPlatform: ReturnType<typeof detectPlatformFromCapabilities> = undefined;
 
@@ -85,12 +89,13 @@ export default function initializeRequestHandler({
 
       if (sessionId) {
         // A server built for one request, as on a Worker, has no registered session to keep client details on
-        const hasRegisteredServer = scope.notifications.getRegisteredServer(sessionId) !== undefined;
+        const hasRegisteredServer = session !== undefined;
 
         // Store client capabilities if provided
+        let clientCapabilities: ClientCapabilities | undefined;
         if (request.params.capabilities) {
           // Map MCP client capabilities to our ClientCapabilities interface
-          const clientCapabilities: ClientCapabilities = {
+          clientCapabilities = {
             roots: request.params.capabilities.roots as ClientCapabilities['roots'],
             sampling: request.params.capabilities.sampling as ClientCapabilities['sampling'],
             // Include experimental capabilities for MCP Apps extension detection
@@ -100,29 +105,30 @@ export default function initializeRequestHandler({
             // Include elicitation capability for interactive user input support
             elicitation: request.params.capabilities.elicitation as ClientCapabilities['elicitation'],
           };
-          if (hasRegisteredServer) scope.notifications.setClientCapabilities(sessionId, clientCapabilities);
-
-          // Persist capabilities to session store for recreation after transport eviction/restart
-          await scope.transportService?.updateStoredSessionCapabilities(
-            sessionId,
-            clientCapabilities as unknown as Record<string, unknown>,
-          );
+          if (hasRegisteredServer) scope.notifications.setClientCapabilities(sessionId, clientCapabilities, connection);
 
           // Try to detect platform from capabilities first (e.g., MCP Apps extension)
           detectedPlatform = detectPlatformFromCapabilities(clientCapabilities);
         }
 
-        // Store client info (name/version) for platform detection
-        // and update the session payload with the detected platform type
+        // Store client info (name/version) for platform detection, together with the capabilities: before any `await`
+        if (request.params.clientInfo && hasRegisteredServer) {
+          const { name, version } = request.params.clientInfo;
+          scope.notifications.setClientInfo(sessionId, { name, version }, connection);
+        }
+
+        // Persist capabilities to session store for recreation after transport eviction/restart: those of the
+        // connection that has the session, not of one that waits for it
+        if (clientCapabilities && connection === session?.server) {
+          await scope.transportService?.updateStoredSessionCapabilities(
+            sessionId,
+            clientCapabilities as unknown as Record<string, unknown>,
+          );
+        }
+
+        // Update the session payload with the client info and the detected platform type
         if (request.params.clientInfo) {
           const { name: clientName, version: clientVersion } = request.params.clientInfo;
-
-          if (hasRegisteredServer) {
-            scope.notifications.setClientInfo(sessionId, {
-              name: clientName,
-              version: clientVersion,
-            });
-          }
 
           // Decide the platform here (don't rely on setClientInfo's return): a configured
           // `platformDetection.mappings` entry wins, then the MCP Apps capability, then the
@@ -174,12 +180,12 @@ export default function initializeRequestHandler({
 
       // Subscribe a session that declares claude/channel, and the stdio session, to the channels `channels:list` returns.
       const declaresChannels = request.params.capabilities?.experimental?.['claude/channel'] !== undefined;
-      const registered = sessionId ? scope.notifications.getRegisteredServer(sessionId) : undefined;
-      if (sessionId && (declaresChannels || registered?.stdio)) {
+      const isStdio = session?.stdio && connection === session.server;
+      if (sessionId && (declaresChannels || isStdio)) {
         if (scope.channels) {
           const listed = await scope.runFlowForOutput('channels:list', {});
           const channelNames = listed.channels.map((ch) => ch.name);
-          scope.notifications.subscribeAllChannels(sessionId, channelNames);
+          scope.notifications.subscribeAllChannels(sessionId, channelNames, connection);
           logger.info(`initialize: auto-subscribed session to ${channelNames.length} channel(s)`, {
             channels: channelNames.join(', '),
             sessionId: sessionId.slice(0, 20),

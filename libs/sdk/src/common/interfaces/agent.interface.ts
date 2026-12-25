@@ -12,6 +12,7 @@ import { type ElicitOptions, type ElicitResult } from '../../elicitation/elicita
 import { performElicit } from '../../elicitation/helpers';
 import { AgentMethodNotAvailableError, toMcpError } from '../../errors';
 import type { AIPlatformType, ClientInfo, McpLoggingLevel } from '../../notification';
+import { requestConnectionOf } from '../../notification/request-connection';
 import { type CallSurface } from '../availability';
 import { type AgentInputOf, type AgentOutputOf } from '../decorators';
 import { type ScopeEntry } from '../entries';
@@ -651,6 +652,7 @@ export class AgentContext<
       this.agentName,
       data,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 
@@ -702,6 +704,7 @@ export class AgentContext<
       total,
       message,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 
@@ -749,7 +752,7 @@ export class AgentContext<
     return performElicit(
       {
         sessionId: this.authInfo.sessionId,
-        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid),
+        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid, this.authInfo),
         // The request holds what answers this question: a fallback answer the owner already sent
         // (the re-run of its call), or the 2026-07-28 exchange.
         tryGetContext: () => this.tryGetContext() ?? this.runningRequestContext(),
@@ -812,7 +815,7 @@ export class AgentContext<
     if (!sessionId) {
       return 'unknown';
     }
-    return this.scope.notifications.getPlatformType(sessionId);
+    return this.scope.notifications.getPlatformType(sessionId, this.authInfo);
   }
 
   /**
@@ -827,6 +830,6 @@ export class AgentContext<
     if (!sessionId) {
       return undefined;
     }
-    return this.scope.notifications.getClientInfo(sessionId);
+    return this.scope.notifications.getClientInfo(sessionId, this.authInfo);
   }
 }

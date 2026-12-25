@@ -372,7 +372,10 @@ export interface CredentialSource {
   set?(request: CredentialSourceRequest, credential: Credential): Promise<void>;
   /** Delete the caller's credential for the provider. */
   delete?(request: CredentialSourceRequest): Promise<void>;
-  /** Delete every credential of a user. */
+  /**
+   * Delete every credential of a user. It is asked for each way to write a `principalIssuer`, without and with a slash at
+   * its end, so also for a user it keeps nothing for: that is no error.
+   */
   deleteUser?(user: CredentialPrincipal): Promise<void>;
 }
 
@@ -453,8 +456,9 @@ export interface CredentialPrincipal {
   /** The user's tenant, on a server with `auth.tenant`. */
   tenantId?: string;
   /**
-   * The issuer of a token from another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`): such
-   * a subject names a user only together with it, so their credentials are kept under both.
+   * The issuer of a token from another issuer than the server's own (`additionalIssuers`, `verifyIssuer: false`), `''`
+   * for a token without an `iss`: such a subject names a user only together with it, so their credentials are kept
+   * under both.
    */
   principalIssuer?: string;
 }

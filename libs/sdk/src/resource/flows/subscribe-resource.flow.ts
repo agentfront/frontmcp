@@ -13,7 +13,7 @@ import { InvalidInputError, InvalidMethodError, ResourceNotFoundError } from '..
 import { assertEntryEnabled, switchesOf } from '../../surface';
 import { isUIResourceUri } from '../../tool/ui/ui-shared';
 import { isWidgetToolEnabled } from '../../tool/ui/widget-enabled';
-import { mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
+import { mcpRequestConnection, mcpRequestSessionId } from '../../transport/mcp-handlers/mcp-surface';
 import { assertResourceKeyParams } from '../materialized/resource-store';
 
 /** A UTF-16 surrogate without its pair: text no URI can encode. */
@@ -187,7 +187,9 @@ export default class SubscribeResourceFlow extends FlowBase<typeof name> {
       return;
     }
 
-    const isNew = this.scope.notifications.subscribeResource(sessionId, uri, this.tryGetContext()?.platformEnv);
+    const connection = mcpRequestConnection(this.input.ctx);
+    const platformEnv = this.tryGetContext()?.platformEnv;
+    const isNew = this.scope.notifications.subscribeResource(sessionId, uri, platformEnv, connection);
 
     if (isNew) {
       this.logger.info(`subscribe: session subscribed to resource ${uri}`);

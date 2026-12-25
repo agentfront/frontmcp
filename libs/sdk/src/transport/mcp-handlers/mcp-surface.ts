@@ -1,4 +1,7 @@
+import { type McpServer } from '@frontmcp/protocol';
+
 import { type CallSurface } from '../../common/availability';
+import { requestConnectionOf } from '../../notification/request-connection';
 
 /**
  * The surface an MCP request arrives on, for `availableWhen.surface`.
@@ -28,4 +31,9 @@ export function withMcpSurface<Ctx extends object>(
 export function mcpRequestSessionId(ctx: unknown): string | undefined {
   const sessionId = (ctx as { authInfo?: { sessionId?: unknown } } | undefined)?.authInfo?.sessionId;
   return typeof sessionId === 'string' && sessionId ? sessionId : undefined;
+}
+
+/** The connection an MCP request came on, by its context: a host may give several connections one session id. */
+export function mcpRequestConnection(ctx: unknown): McpServer | undefined {
+  return requestConnectionOf((ctx as { authInfo?: object } | undefined)?.authInfo);
 }

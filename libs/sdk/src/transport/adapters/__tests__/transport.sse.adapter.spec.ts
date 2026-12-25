@@ -74,8 +74,8 @@ describe('TransportSSEAdapter.destroy', () => {
       onDispose,
     });
     const transport = adapter.createTransport('session-1', stream as never);
-    Object.assign(adapter, { transport });
     const server = createMcpServer({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
+    Object.assign(adapter, { transport, server });
     const handlerSignal = new Promise<AbortSignal>((resolve) => {
       server.setRequestHandler(CallToolRequestSchema, (_request, extra) => {
         resolve(extra.signal);
@@ -84,11 +84,11 @@ describe('TransportSSEAdapter.destroy', () => {
     });
     await server.connect(transport);
     transport.onmessage?.({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait', arguments: {} } });
-    return { adapter, transport, stream, onDispose, unregisterServer, signal: await handlerSignal };
+    return { adapter, transport, server, stream, onDispose, unregisterServer, signal: await handlerSignal };
   }
 
   it("ends the event stream and aborts the session's in-flight calls before a DELETE's destroy resolves", async () => {
-    const { adapter, stream, onDispose, unregisterServer, signal } = await adapterWithCallInFlight();
+    const { adapter, server, stream, onDispose, unregisterServer, signal } = await adapterWithCallInFlight();
 
     await adapter.destroy();
     stream.emit('close');
@@ -97,7 +97,7 @@ describe('TransportSSEAdapter.destroy', () => {
     expect(signal.aborted).toBe(true);
     expect(stream.end).toHaveBeenCalledTimes(1);
     expect(onDispose).toHaveBeenCalledTimes(1);
-    expect(unregisterServer).toHaveBeenCalledTimes(1);
+    expect(unregisterServer.mock.calls).toEqual([['session-1', server]]);
   });
 
   it('leaves the calls and stream of a session dropped for a reason open', async () => {

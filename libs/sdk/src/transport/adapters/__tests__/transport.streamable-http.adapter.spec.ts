@@ -34,8 +34,8 @@ describe('TransportStreamableHttpAdapter.destroy', () => {
       onDispose: jest.fn(),
     });
     const transport = adapter.createTransport('session-1', {} as never);
-    Object.assign(adapter, { transport });
     const server = createMcpServer({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
+    Object.assign(adapter, { transport, server });
     const handlerSignal = new Promise<AbortSignal>((resolve) => {
       server.setRequestHandler(CallToolRequestSchema, (_request, extra) => {
         resolve(extra.signal);

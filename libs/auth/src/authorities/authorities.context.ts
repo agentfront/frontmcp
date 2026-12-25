@@ -99,8 +99,15 @@ export type TenantResolver = string | ((claims: Readonly<Record<string, unknown>
 
 /** The tenant `resolver` reads from a verified token's claims: a string or a number, else undefined. */
 export function resolveTenant(claims: Record<string, unknown>, resolver: TenantResolver): string | undefined {
-  const value = typeof resolver === 'function' ? resolver(claims) : resolveDotPath(claims, resolver);
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return idTextOf(typeof resolver === 'function' ? resolver(claims) : resolveDotPath(claims, resolver));
+}
+
+/**
+ * An id as text, for a host or a provider that knows a user by a number: `1` and `'1'` are the same id. Undefined for
+ * what is none: an empty string, `NaN`, an infinite number and every other type.
+ */
+export function idTextOf(value: unknown): string | undefined {
+  if (typeof value === 'bigint' || (typeof value === 'number' && Number.isFinite(value))) return String(value);
   return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
@@ -118,8 +125,7 @@ export function tokenTenantOf(
 
 /** The caller's tenant, which session verification puts on its auth info when the server sets `auth.tenant`. */
 export function tenantOf(authInfo: object | undefined): string | undefined {
-  const tenant = (authInfo as { extra?: Record<string, unknown> } | undefined)?.extra?.['tenant'];
-  return typeof tenant === 'string' && tenant !== '' ? tenant : undefined;
+  return idTextOf((authInfo as { extra?: Record<string, unknown> } | undefined)?.extra?.['tenant']);
 }
 
 /**
@@ -272,7 +278,7 @@ export class AuthoritiesContextBuilder {
         roles,
         permissions,
         claims: rawClaims,
-        tenantId: typeof mappedTenantId === 'string' && mappedTenantId !== '' ? mappedTenantId : tenantOf(authInfo),
+        tenantId: idTextOf(mappedTenantId) ?? tenantOf(authInfo),
         principal: principalKindOf(authInfo, rawClaims, sub),
       },
       input,

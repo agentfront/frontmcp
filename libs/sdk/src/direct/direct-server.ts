@@ -17,6 +17,7 @@ import {
 } from '@frontmcp/protocol';
 import { getAsyncContextMode, randomUUID, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
+import { withHostIssuer } from '../auth/session-scope-identity';
 import {
   FlowControl,
   type EventPublisher,
@@ -25,6 +26,7 @@ import {
   type ScopeEntry,
 } from '../common';
 import { type CallSurface } from '../common/availability';
+import { filledInSubjectOf, inProcessCallerKey } from '../common/utils/issuer-subject.utils';
 import { listAllPages } from '../common/utils/list-all-pages.utils';
 import { ErrorHandler, EventsNotEnabledError, InternalMcpError, toMcpError } from '../errors';
 import { type Scope } from '../scope/scope.instance';
@@ -46,18 +48,21 @@ import { registerRuntimeTool } from './runtime-tools';
  * Build AuthInfo from DirectAuthContext for flow execution.
  * Returns Partial<AuthInfo> since direct calls may not have full auth context.
  */
-function buildAuthInfo(authContext?: DirectAuthContext, defaultSessionId?: string): Partial<AuthInfo> | undefined {
+function buildAuthInfo(
+  scope: Scope,
+  authContext?: DirectAuthContext,
+  defaultSessionId?: string,
+): Partial<AuthInfo> | undefined {
   if (!authContext && !defaultSessionId) {
     return undefined;
   }
 
   // Build minimal auth info - flows handle missing fields gracefully
-  const sessionId = authContext?.sessionId ?? callerSessionId(authContext, defaultSessionId);
+  const caller = authContext && withHostIssuer(scope, authContext);
+  const sessionId = authContext?.sessionId ?? callerSessionId(caller, defaultSessionId);
   // UserClaim requires both 'iss' (issuer) and 'sub' (subject)
-  const user = authContext?.user
-    ? { iss: 'direct', sub: authContext.user.sub ?? 'direct', ...authContext.user }
-    : { iss: 'direct', sub: 'direct' };
-  const clientId = user.sub ?? 'direct';
+  const user = { iss: 'direct', ...caller?.user, sub: caller?.user?.sub ?? filledInSubjectOf(caller) };
+  const clientId = user.sub;
 
   // Build auth info object, only including token if provided
   const authInfo: Partial<AuthInfo> = {
@@ -65,7 +70,7 @@ function buildAuthInfo(authContext?: DirectAuthContext, defaultSessionId?: strin
     user,
     scopes: authContext?.scopes ?? [],
     clientId,
-    extra: authContext?.extra,
+    extra: caller?.extra,
   };
 
   // Only add token if explicitly provided (don't coerce to empty string)
@@ -77,17 +82,13 @@ function buildAuthInfo(authContext?: DirectAuthContext, defaultSessionId?: strin
 }
 
 /**
- * Calls without an explicit sessionId share a session only with calls from the same caller,
+ * Calls without an explicit sessionId share a session only with calls from the same caller (issuer, tenant and subject),
  * so one caller's session-scoped state is never visible to another.
  */
-function callerSessionId(authContext: DirectAuthContext | undefined, defaultSessionId?: string): string {
+function callerSessionId(caller: DirectAuthContext | undefined, defaultSessionId?: string): string {
   const baseSessionId = defaultSessionId ?? `direct:${randomUUID()}`;
-  const subject = authContext?.user?.sub;
-  const issuer = authContext?.user?.['iss'];
-  const callerIdentity = subject
-    ? JSON.stringify([typeof issuer === 'string' ? issuer : 'direct', subject])
-    : authContext?.token;
-  return callerIdentity ? `${baseSessionId}:${sha256Hex(callerIdentity)}` : baseSessionId;
+  const callerKey = inProcessCallerKey(caller);
+  return callerKey ? `${baseSessionId}:${sha256Hex(callerKey)}` : baseSessionId;
 }
 
 /**
@@ -148,7 +149,7 @@ export class DirectMcpServerImpl implements DirectMcpServer {
     ownRequest: true;
     surface: CallSurface;
   } {
-    const authInfo = buildAuthInfo(options?.authContext, this.defaultSessionId);
+    const authInfo = buildAuthInfo(this.servedScope, options?.authContext, this.defaultSessionId);
     // The call's bindings, else the server's (#706): the request context the flow registry creates
     // for this call holds them as `platformEnv`, which `this.workerEnv` reads.
     const platformEnv = options?.workerEnv ?? this.defaultWorkerEnv;

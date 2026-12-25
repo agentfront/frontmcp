@@ -71,7 +71,7 @@ export function clientCanElicit(scope: ScopeEntry, context: FrontMcpContext | un
   if (scope.metadata.elicitation?.enabled !== true || !context) return false;
   const exchange = exchangeOf(context);
   if (exchange) return exchange.supportsElicitation?.('form') === true;
-  return scope.notifications.getClientCapabilities(context.sessionId)?.elicitation !== undefined;
+  return scope.notifications.getClientCapabilities(context.sessionId, context.authInfo)?.elicitation !== undefined;
 }
 
 /** Whether a person's answer comes with the client's next request (protocol 2026-07-28), which makes the call again. */

@@ -35,7 +35,7 @@ What each mapped field becomes in the evaluation context:
 | `userId`      | `user.sub`         | the `sub` claim                                    |
 | `tenantId`    | `user.tenantId`    | `undefined`; the claim is still under `claims.*`   |
 
-`user.tenantId` is the mapped claim when it is a non-empty string, and `undefined` otherwise. Rules read it as `user.tenantId` (`match: { 'user.tenantId': 'acme' }`, or `{ path: 'user.tenantId', op: 'eq', value: { fromInput: 'tenantId' } }`), and guards and custom evaluators as `ctx.user.tenantId`. Up to 1.11.2 the `tenantId` mapping was accepted and not read. With a `claimsResolver`, `claimsMapping` isn't read, `tenantId` included. `this.auth` has no tenant field: add one with a pipe (`authorities.pipes`).
+`user.tenantId` is the mapped claim when it is a non-empty string, or a number, as text (`7` is `'7'`), and `undefined` otherwise. Rules read it as `user.tenantId` (`match: { 'user.tenantId': 'acme' }`, or `{ path: 'user.tenantId', op: 'eq', value: { fromInput: 'tenantId' } }`), and guards and custom evaluators as `ctx.user.tenantId`. Up to 1.11.2 the `tenantId` mapping was accepted and not read. With a `claimsResolver`, `claimsMapping` isn't read, `tenantId` included. `this.auth` has no tenant field: add one with a pipe (`authorities.pipes`).
 
 ## Auth0
 

@@ -3,8 +3,8 @@ import { getRunningTool } from '@frontmcp/sdk';
 import { CachePluginConfigurationError } from './cache.errors';
 import {
   appOfTool,
-  callerIdentityOf,
   generationKeysOfTarget,
+  identifyCaller,
   type CallerSource,
   type InvalidationSource,
   type ValidatedInputs,
@@ -57,7 +57,7 @@ export class CacheAccessor {
     if (!this.invalidation) throw new CachePluginConfigurationError(INVALIDATION_OFF_MESSAGE);
     const targetList = Array.isArray(targets) ? targets : [targets as CacheInvalidation];
     const source: InvalidationSource = {
-      callerIdentity: callerIdentityOf(this.context),
+      callerIdentity: identifyCaller(this.context)?.invalidatedWith[0],
       callingApp: callingAppOf(this.context.flow),
       validatedInputs: this.invalidation.validatedInputs,
     };

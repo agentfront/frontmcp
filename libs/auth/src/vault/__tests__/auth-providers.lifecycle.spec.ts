@@ -3,7 +3,7 @@ import { MemoryStorageAdapter } from '@frontmcp/utils';
 import { CredentialStorageError } from '../../errors/auth-internal.errors';
 import { issuerSubjectKey, issuerTenantSubjectKey } from '../../utils/issuer-subject-key';
 import { qualifiedUser } from '../../utils/user-store-owner';
-import type { CredentialChangeEvent } from '../auth-providers.types';
+import type { CredentialChangeEvent, CredentialSource } from '../auth-providers.types';
 import { AuthProvidersVault, credentialUserOwner } from '../auth-providers.vault';
 
 const SECRET = 'sk-live-never-in-an-event';
@@ -12,11 +12,13 @@ const alice = { user: { sub: 'alice' }, sessionId: 'alice-session' };
 
 async function vaultWithChanges(
   storage = new MemoryStorageAdapter({ enableSweeper: false }),
+  source?: CredentialSource,
 ): Promise<{ vault: AuthProvidersVault; changes: CredentialChangeEvent[] }> {
   const changes: CredentialChangeEvent[] = [];
   await storage.connect();
   const vault = new AuthProvidersVault(storage, {
     pepper: 'lifecycle-spec',
+    source,
     onChange: (event) => void changes.push(event),
   });
   return { vault, changes };
@@ -77,6 +79,67 @@ describe('AuthProvidersVault lifecycle', () => {
   });
 });
 
+describe('AuthProvidersVault deleteUser of a user of another issuer', () => {
+  const spellings = ['https://partner.example.com', 'https://partner.example.com/'];
+
+  it.each(spellings.flatMap((kept) => spellings.map((given) => [kept, given])))(
+    'finds what the vault and a source keep under %s by %s, and reports it once',
+    async (kept, given) => {
+      const sourceKeeps = new Set([kept]);
+      const deleteUser = async ({ principalIssuer = '' }) => void sourceKeeps.delete(principalIssuer);
+      const { vault, changes } = await vaultWithChanges(undefined, { get: async () => null, deleteUser });
+      const owner = credentialUserOwner({ sub: 'alice', principalIssuer: kept });
+      await vault.storeCredential('s1', 'crm', bearer('partner'), 'user', owner);
+
+      expect(await vault.deleteUser({ sub: 'alice', principalIssuer: given })).toEqual(['crm']);
+
+      expect(await vault.getCredential('s1', 'crm', 'user', owner)).toBeNull();
+      expect([...sourceKeeps]).toEqual([]);
+      expect(changes.map(({ providers, caller }) => ({ providers, caller }))).toEqual([
+        { providers: ['crm'], caller: { user: { sub: 'alice', principalIssuer: given } } },
+      ]);
+    },
+  );
+
+  describe('with a source that refuses a user it does not know', () => {
+    const [plain, slashed] = spellings;
+    const setUp = async () => {
+      const sourceKeeps = new Set([slashed]);
+      const deleteUser = async ({ principalIssuer = '' }) => {
+        if (!sourceKeeps.delete(principalIssuer)) throw new Error('unknown user');
+      };
+      const { vault } = await vaultWithChanges(undefined, { get: async () => null, deleteUser });
+      const keep = (principalIssuer: string) =>
+        vault.storeCredential('s1', 'crm', bearer('x'), 'user', credentialUserOwner({ sub: 'alice', principalIssuer }));
+      return { vault, keep };
+    };
+
+    it('deletes the user it knows', async () => {
+      const { vault, keep } = await setUp();
+      await keep(slashed);
+
+      expect(await vault.deleteUser({ sub: 'alice', principalIssuer: slashed })).toEqual(['crm']);
+    });
+
+    it('fails when it refuses the issuer as given, or one the vault keeps a credential under', async () => {
+      const { vault, keep } = await setUp();
+      await expect(vault.deleteUser({ sub: 'alice', principalIssuer: plain })).rejects.toThrow('unknown user');
+
+      await keep(plain);
+      await expect(vault.deleteUser({ sub: 'alice', principalIssuer: slashed })).rejects.toThrow('unknown user');
+    });
+  });
+
+  it.each(['/', 'https://partner.example.com/tenant'])('keeps the user of a nameless issuer for %s', async (given) => {
+    const { vault } = await vaultWithChanges();
+    const owner = credentialUserOwner({ sub: 'alice', principalIssuer: '' });
+    await vault.storeCredential('s1', 'crm', bearer('nameless'), 'user', owner);
+
+    expect(await vault.deleteUser({ sub: 'alice', principalIssuer: given })).toEqual([]);
+    expect(await vault.getCredential('s1', 'crm', 'user', owner)).toEqual(bearer('nameless'));
+  });
+});
+
 describe('credentialUserOwner', () => {
   it('is the subject alone without a tenant, as before auth.tenant', () => {
     expect(credentialUserOwner({ sub: 'alice', issuer: 'https://idp.example.com' })).toBe('alice');
@@ -88,11 +151,10 @@ describe('credentialUserOwner', () => {
     );
   });
 
-  it('is the user qualified by issuer and subject for a token of another issuer; an empty issuer is none', () => {
-    expect([
-      credentialUserOwner({ sub: 'alice', principalIssuer: 'https://partner.example.com' }),
-      credentialUserOwner({ sub: 'alice', principalIssuer: '' }),
-    ]).toEqual([qualifiedUser('alice', issuerSubjectKey('https://partner.example.com', 'alice')), 'alice']);
+  it('is the user qualified by issuer and subject for a token of another issuer', () => {
+    expect(credentialUserOwner({ sub: 'alice', principalIssuer: 'https://partner.example.com' })).toEqual(
+      qualifiedUser('alice', issuerSubjectKey('https://partner.example.com', 'alice')),
+    );
   });
 
   it("keeps a subject of the server's own issuer apart from a qualified user whose key it equals", async () => {

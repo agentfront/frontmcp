@@ -1,4 +1,4 @@
-import { isAnonymousSubject, STATELESS_SESSION_ID, type FrontMcpContext } from '@frontmcp/sdk';
+import { callerOf, isAnonymousSubject, STATELESS_SESSION_ID, type FrontMcpContext } from '@frontmcp/sdk';
 
 import type { FeatureFlagContext, FeatureFlagPluginOptions } from './feature-flag.types';
 
@@ -26,10 +26,7 @@ export function verifiedSessionId(ctx: FrontMcpContext): string | undefined {
  * Without a user, adapters target the verified session, else `anonymous`.
  */
 function signedInUserId(ctx: FrontMcpContext): string | undefined {
-  const userId =
-    (ctx.authInfo?.extra?.['sub'] as string | undefined) ??
-    (ctx.authInfo?.extra?.['userId'] as string | undefined) ??
-    ctx.authInfo?.clientId;
+  const userId = callerOf(ctx.authInfo)?.sub;
   return isAnonymousSubject(userId) ? undefined : userId;
 }
 

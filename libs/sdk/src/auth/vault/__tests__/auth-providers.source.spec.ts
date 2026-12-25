@@ -106,7 +106,8 @@ const crm: CredentialProviderConfig = {
   },
 };
 
-const ISSUER = 'https://idp.example.com';
+/** The issuer of a user a host names without one. */
+const ISSUER = 'direct';
 const alice: CredentialPrincipal = { sub: 'alice', issuer: ISSUER };
 const asAlice = { authContext: { sessionId: 'alice-session', user: { sub: 'alice', iss: ISSUER } } };
 

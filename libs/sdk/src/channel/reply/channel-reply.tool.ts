@@ -14,6 +14,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 
 import { Tool, ToolContext } from '../../common';
 import type { ChannelsConfigOptions } from '../../common/metadata/channel.metadata';
+import { requestConnectionOf } from '../../notification/request-connection';
 import { channelReplyInputSchema, type ChannelReplyInput } from './reply.types';
 
 @Tool({
@@ -93,7 +94,7 @@ export class ChannelReplyTool extends ToolContext {
     const notifications = this.scope.notifications;
     const sessionId = this.tryGetContext()?.verifiedSessionId;
     if (sessionId !== undefined && notifications.getRegisteredServer(sessionId) !== undefined) {
-      return notifications.isChannelSubscribed(sessionId, channelName);
+      return notifications.isChannelSubscribed(sessionId, channelName, requestConnectionOf(this.authInfo));
     }
     const channelsConfig = this.scope.metadata.channels as ChannelsConfigOptions | undefined;
     return channelsConfig?.replyRequiresSubscription !== true;

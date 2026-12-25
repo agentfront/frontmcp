@@ -187,7 +187,7 @@ export abstract class FlowBase<N extends FlowName = FlowName> {
     const context = this.tryGetContext();
     const sessionId = context?.verifiedSessionId;
     let clientInfo = context?.clientInfo;
-    if (!clientInfo && sessionId) clientInfo = this.scope.notifications.getClientInfo(sessionId);
+    if (!clientInfo && sessionId) clientInfo = this.scope.notifications.getClientInfo(sessionId, context?.authInfo);
     return {
       sessionId,
       clientInfo,

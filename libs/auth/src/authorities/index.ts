@@ -61,6 +61,7 @@ export {
   AuthoritiesContextBuilder,
   isAnonymousSubject,
   resolveTenant,
+  idTextOf,
   tenantOf,
   tokenTenantOf,
 } from './authorities.context';

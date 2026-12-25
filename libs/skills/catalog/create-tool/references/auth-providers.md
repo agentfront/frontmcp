@@ -265,9 +265,11 @@ const revoked = await this.authProviders.revokeAll(); // every user and session 
 - A `user` provider's credential is kept for the signed-in user, a `session` one for the verified session. A `global`
   provider, an unknown name, or a caller the credential can't be kept for throws `CredentialChangeRefusedError`.
 - On account deletion, `this.get(AUTH_PROVIDERS_VAULT).deleteUser({ sub, issuer?, tenantId?, principalIssuer? })`
-  (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss` and
-  the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
-  `additionalIssuers`, pass it as `principalIssuer`: their credentials are kept under it.
+  (from `@frontmcp/auth`) deletes every `user` credential of that user. With `auth.tenant`, pass the token's `iss`
+  exactly as it is and the tenant, since the same `sub` in another tenant is another user. For a user whose tokens come from an issuer in
+  `additionalIssuers`, or whom a host names in process with the `iss` of another issuer (`authContext`,
+  `setAuthInfo()`), pass it as `principalIssuer`, with or without a
+  slash at its end: their credentials are kept under it. A user whose token has no `iss` has `principalIssuer: ''`.
 - Each change is reported to `this.get(CREDENTIAL_CHANGES).on(listener)` (from `@frontmcp/sdk`) as
   `{ type: 'set' | 'rotated' | 'revoked' | 'user-deleted', providers, caller, at }`. Events name providers, never a
   credential.
@@ -336,7 +338,12 @@ const nangoSource: CredentialSource = {
   is refused with `CredentialChangeRefusedError`, and the vault is left unchanged, when `get()` still answers a live
   credential for the caller: the next read would take it from the source again. When `delete()` fails for some
   providers on `revokeAll()`, the others are revoked and the failure is thrown, so it can be retried.
-- `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does. Without it only the vault changes.
+- `deleteUser()` (optional) gets the vault's `deleteUser()` before the vault does, once for each way to write a
+  `principalIssuer`, without and with a slash at its end, so it resolves for a user the source keeps nothing for. When
+  it fails for the way the call did not name, that is logged, and thrown only when a credential is known to be kept under
+  it. A call that threw can be made again: the source is then asked for both once more. With a `tenantId` only the issuer
+  as you write it counts: call the vault's `deleteUser()` for each way it was written. Without `deleteUser()` only the
+  vault changes.
 - One caller's changes run one after another on an instance, so the source and the vault keep the same credential.
 
 ## Rotating the vault secret

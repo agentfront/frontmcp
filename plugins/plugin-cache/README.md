@@ -155,6 +155,27 @@ info-level notice at startup naming both 2.0 changes.
   `keyByIdentity: false`. Every caller then shares one entry per tool and arguments, so never use it for tools whose
   answer depends on the caller's account, tenant or permissions.
 
+### Callers a host names in process
+
+A host names a caller in the `authContext` of a direct call or of the WebMCP plugin, in the `session` and `authToken` of
+a connected client, or with `setAuthInfo()` of an in-memory server. What it gives decides whose the entries are:
+
+| The host gives                                                                                       | The entries are of                                                                                                      | Other sessions find them |
+| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `user.sub` in a direct call or on a WebMCP page; with `setAuthInfo()`, the same id as `clientId` too | the user                                                                                                                | yes                      |
+| `user.sub` in a connected client; with `setAuthInfo()`, beside another `clientId` or none            | the user, with that client and token                                                                                    | no                       |
+| a `clientId` and a `token`, without a `user.sub`                                                     | the application, with that token                                                                                        | yes                      |
+| a `clientId` alone                                                                                   | every caller given that `clientId`                                                                                      | yes                      |
+| a `token` alone, or with a `user` that has no `sub`                                                  | the token                                                                                                               | no                       |
+| a `user` without a `sub`, and no `token`, in a direct call                                           | every caller given no more than that                                                                                    | yes                      |
+| a `user` without a `sub`, and no `token`, elsewhere                                                  | every such caller of the session                                                                                        | no                       |
+| an `anon:…` id as `user.sub`, with an `iss` of the host's own                                        | every such caller of the session, whichever `token` they have; with `setAuthInfo()` or in a connected client, the token | no                       |
+| a tenant alone (`extra.tenant`)                                                                      | the tenant                                                                                                              | in direct calls          |
+
+Give every user a `sub`; a number is its text, and an `anon:…` one names nobody. A direct caller known by a token alone
+shares no entries with other sessions, so another process on the same Redis, or the same one after a restart, starts
+with none, as a new token does.
+
 ## Options
 
 | Option          | Default                      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
