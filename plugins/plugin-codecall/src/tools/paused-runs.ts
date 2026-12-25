@@ -4,9 +4,12 @@ import { journalMetadataOf } from '../runs/run-journal';
 import { correctedPauseOf } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunCaller, CodeCallRunStore } from '../runs/run-record.store';
 
+/** The error for a run that is over for this caller: no resume of it makes a call any more. */
+export class RunIsOverError extends PublicMcpError {}
+
 /** A run the caller cannot read: it expired, was never kept, or is another caller's. */
 export function runNotFoundError(runId: string): PublicMcpError {
-  return new PublicMcpError(
+  return new RunIsOverError(
     `Run "${runId}" was not found: it expired, was never kept, or belongs to another caller`,
     'RUN_NOT_FOUND',
     404,
@@ -18,9 +21,31 @@ export function runNotPausedError(runId: string, status: string): PublicMcpError
   return new PublicMcpError(`Run "${runId}" is not paused: it is ${status}`, 'RUN_NOT_PAUSED', 409);
 }
 
+/** A run that ended with `status`. */
+function runEndedError(runId: string, status: string): PublicMcpError {
+  return new RunIsOverError(
+    `Run "${runId}" is not paused: it is ${status}. It has ended, and nothing resumes it`,
+    'RUN_NOT_PAUSED',
+    409,
+  );
+}
+
 /** What to do instead of a resume: were the run resumed later, it would make the paused call of a new script again. */
 export const CANCEL_FIRST =
   'cancel this run with codecall:cancel before you send the calls that did not run in a new script';
+
+/** What a refused resume adds when the server could not note its arguments, and so would not know them again. */
+export const ARGUMENTS_NOT_NOTED =
+  'the server could not note its arguments: send them again only with the "position" of the call they are for';
+
+/** `error`, a refused resume's, with {@link ARGUMENTS_NOT_NOTED}; one without a public message is the store's. */
+export function argumentsNotNotedError(runId: string, error: unknown): PublicMcpError {
+  const { message, code, statusCode } =
+    error instanceof PublicMcpError
+      ? error
+      : new PublicMcpError(`Run "${runId}" could not be read: nothing was run`, 'RUN_LOOKUP_FAILED', 503);
+  return new PublicMcpError(`${message}, and ${ARGUMENTS_NOT_NOTED}`, code, statusCode);
+}
 
 /** Corrected arguments that would leave the paused run's record over `runs.maxRecordBytes`: the run stays as it was. */
 function runCorrectionTooLargeError(runId: string): PublicMcpError {
@@ -52,7 +77,8 @@ export async function readPausedRun(
   if (paused) return paused;
   const record = await runs.read(runId, caller);
   if (!record || record.status === 'paused') throw runNotFoundError(runId);
-  throw runNotPausedError(runId, record.status);
+  if (record.status === 'resuming') throw runNotPausedError(runId, record.status);
+  throw runEndedError(runId, record.status);
 }
 
 /** A paused run whose pause this caller holds. */

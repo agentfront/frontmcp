@@ -65,11 +65,13 @@ class NoteOrderTool extends ToolContext {
 }
 
 let refundHeld: Promise<void> | undefined;
+let refundIsOn = true;
 
 @Tool({
   name: 'orders.refund',
   description: 'Refunds part of an order',
   inputSchema: { id: z.string(), cents: z.number().int().positive() },
+  enabled: { get: () => refundIsOn, subscribe: () => () => undefined },
 })
 class RefundOrderTool extends ToolContext {
   async execute(args: { id: string; cents: number }) {
@@ -257,6 +259,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   calls.length = 0;
+  refundIsOn = true;
 });
 
 afterEach(async () => {
@@ -642,6 +645,29 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
       paused: { call: { tool: 'orders.refund' } },
     });
     expect(called('orders.refund')).toBe(0);
+  });
+
+  it('asks no reviewer about corrected arguments for a tool that is switched off, and resumes once it is on', async () => {
+    const reviewer = jest.fn(() => ({ decision: 'allow' as const }));
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { reviewer, policy: 'Any' } });
+    const client = await open(config, `correction-switched-off-${runtime}`);
+    const { runId } = await call(client, 'codecall:execute', { script: PAUSING_SCRIPT });
+    reviewer.mockClear();
+    refundIsOn = false;
+
+    const refused = await call(client, 'codecall:resume', { runId, arguments: { id: 'o1', cents: 1 } });
+
+    expect(refused).toMatchObject({
+      status: 'denied',
+      reason: expect.stringMatching(
+        /^This caller may not call "orders\.refund" with these arguments now; resume the run without arguments once it may; the run was not resumed: send other arguments with codecall:resume, and "position": 3; otherwise cancel this run/,
+      ),
+      paused: { call: { tool: 'orders.refund' } },
+    });
+    expect(reviewer).not.toHaveBeenCalled();
+    refundIsOn = true;
+    expect(await call(client, 'codecall:resume', { runId })).toMatchObject({ status: 'ok' });
+    expect([called('orders.note'), called('orders.refund')]).toEqual([1, 1]);
   });
 
   it('says how to go on when a tool whose result the run replays is switched off, and resumes once it is on', async () => {

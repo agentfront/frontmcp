@@ -9,9 +9,14 @@ import { invocationScriptOf, reviewInvocation } from '../review/review-invocatio
 import type { CodeCallReviewResult } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import { argumentsHashOf } from '../runs/run-journal';
-import { pausedAnswerOf, sentForCallOf } from '../runs/run-pause';
+import { pausedAnswerOf, sentArgumentsOf, sentForCallOf } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunStore } from '../runs/run-record.store';
-import { CodeCallRunStoreToken, type CodeCallPendingCall } from '../runs/run-record.types';
+import {
+  CodeCallRunStoreToken,
+  type CodeCallJournalEntry,
+  type CodeCallPendingCall,
+  type CodeCallRunPause,
+} from '../runs/run-record.types';
 import { checkCodeCallToolAccess, isBlockedSelfReference } from '../security';
 import {
   isCallAllowed,
@@ -22,10 +27,13 @@ import EnclaveService from '../services/enclave.service';
 import type { CodeCallExecuteResult } from './execute.schema';
 import { CodeCallScriptTool } from './execute.tool';
 import {
+  ARGUMENTS_NOT_NOTED,
+  argumentsNotNotedError,
   CANCEL_FIRST,
   claimPausedRun,
   keepCorrection,
   readPausedRun,
+  RunIsOverError,
   runNeedsReplayedCallsError,
   runNotFoundError,
   runNotPausedError,
@@ -71,6 +79,10 @@ export default class ResumeTool extends CodeCallScriptTool {
     { runId, arguments: sentArguments, position }: ResumeToolInput,
   ): Promise<PlacedResume | CodeCallExecuteResult> {
     let isNoted = sentArguments === undefined;
+    const refused = async (run: CodeCallPausedRunRecord, why: string) => {
+      isNoted ||= await this.noteUnplaced(runs, runId, sentArguments);
+      return notResumedAnswer(run, isNoted ? why : `${why}, and ${ARGUMENTS_NOT_NOTED}`);
+    };
     try {
       const run = await readPausedRun(runs, runId, this);
       const notedFor = sentArguments && sentForCallOf(run.pause, sentArguments);
@@ -78,39 +90,39 @@ export default class ResumeTool extends CodeCallScriptTool {
       const sentFor = position ?? notedFor;
       if (sentFor !== undefined && sentFor !== run.pause.call.position) {
         const what = position === undefined ? 'These arguments were sent' : 'This codecall:resume is';
-        return notResumedAnswer(run, `${what} for call ${sentFor} of the run`);
+        return await refused(run, `${what} for call ${sentFor} of the run`);
       }
       if (!sentArguments) return { run };
       if (sentFor === undefined && (await runs.mayBeUnplaced(runId, this, argumentsHashOf(sentArguments)))) {
         const why =
           'This request may repeat an earlier one that was refused, so it is not known which call its arguments are for';
-        return notResumedAnswer(run, why);
+        return await refused(run, why);
       }
-      const corrected = await keepCorrection(runs, run, this, sentArguments);
-      isNoted = true;
-      return { run: corrected, sentArguments };
+      return { run: await keepCorrection(runs, run, this, sentArguments), sentArguments };
     } catch (error: unknown) {
-      // Nothing resumes a run that is gone
-      isNoted ||= error instanceof PublicMcpError && error.code === 'RUN_NOT_FOUND';
-      throw error;
-    } finally {
-      if (sentArguments && !isNoted) await this.noteUnplaced(runs, runId, sentArguments);
+      isNoted ||= error instanceof RunIsOverError;
+      if (isNoted || (await this.noteUnplaced(runs, runId, sentArguments))) throw error;
+      // The answer does not say what failed there
+      if (!(error instanceof PublicMcpError)) this.logFailure('read the run of a resume that was refused', error);
+      throw argumentsNotNotedError(runId, error);
     }
   }
 
-  private async noteUnplaced(
-    runs: CodeCallRunStore,
-    runId: string,
-    sentArguments: Record<string, unknown>,
-  ): Promise<void> {
+  /** Notes the arguments of a refused resume; false when the store failed twice, and the answer is to say so. */
+  private async noteUnplaced(runs: CodeCallRunStore, runId: string, sentArguments: unknown): Promise<boolean> {
     const { lifetimeSeconds } = this.get(CodeCallConfig).getAll().runs.pause;
+    const note = () => runs.noteUnplaced(runId, this, argumentsHashOf(sentArguments), lifetimeSeconds);
     try {
-      await runs.noteUnplaced(runId, this, argumentsHashOf(sentArguments), lifetimeSeconds);
+      await note().catch(note);
+      return true;
     } catch (error: unknown) {
-      this.logger?.warn('codecall: could not note the arguments of a resume that was refused', {
-        error: error instanceof Error ? error.message : String(error),
-      });
+      this.logFailure('note the arguments of a resume that was refused', error);
+      return false;
     }
+  }
+
+  private logFailure(what: string, error: unknown): void {
+    this.logger?.warn(`codecall: could not ${what}`, { error: error instanceof Error ? error.message : String(error) });
   }
 
   private async resume(
@@ -124,7 +136,8 @@ export default class ResumeTool extends CodeCallScriptTool {
     }
     const correctedArguments = run.pause.arguments;
     const stillPaused = { runId, paused: pausedAnswerOf(run.pause) };
-    const refusedTool = await this.toolNoLongerAllowed(run);
+    const replayed = run.journal.filter(({ outcome }) => outcome === 'success');
+    const refusedTool = await this.toolNoLongerAllowed(run.pause, replayed);
     if (refusedTool) {
       return {
         status: 'denied',
@@ -144,7 +157,7 @@ export default class ResumeTool extends CodeCallScriptTool {
     this.scriptRunId = runId;
     const { pause, journal, clock, random, outputs, startedAt } = claim.run;
     const pending = { call: pause.call, arguments: correctedArguments };
-    const source = { journal, clock, random, outputs, pending, sentArguments: pause.sentArguments };
+    const source = { journal, clock, random, outputs, pending, sentArguments: sentArgumentsOf(pause) };
     return this.runAndKeep(
       { script: pause.script, allowedTools: pause.allowedTools },
       { startedAt, source, keepPaused: claim.keepPaused, pause },
@@ -153,7 +166,8 @@ export default class ResumeTool extends CodeCallScriptTool {
 
   /**
    * The server's reviewers' answer to the corrected call, as the one-call script `codecall:invoke` would send: they judge
-   * scripts, and the stored script does not hold these arguments. Undefined when they allow it, or none are configured.
+   * scripts, and the stored script does not hold these arguments. They are not asked, and neither is a person, about a
+   * call the caller may not make now: it is `denied`. Undefined when they allow it, or none are configured.
    */
   private async reviewCorrection(
     run: CodeCallPausedRunRecord,
@@ -161,7 +175,12 @@ export default class ResumeTool extends CodeCallScriptTool {
   ): Promise<CodeCallReviewResult | undefined> {
     const service = this.tryGet(CodeCallReviewService);
     if (!service?.hasReviewers) return undefined;
-    const code = invocationScriptOf(run.pause.call.tool, correctedArguments);
+    const { tool } = run.pause.call;
+    if (await this.toolNoLongerAllowed(run.pause, [{ tool, arguments: correctedArguments }])) {
+      const reason = `This caller may not call "${tool}" with these arguments now`;
+      return { status: 'denied', reason: `${reason}; resume the run without arguments once it may` };
+    }
+    const code = invocationScriptOf(tool, correctedArguments);
     const surface = getCallSurface();
     const review = await createRunReview(
       service,
@@ -184,16 +203,19 @@ export default class ResumeTool extends CodeCallScriptTool {
   }
 
   /**
-   * A tool whose recorded result the run would replay that the caller may no longer call, as a live call with the
-   * arguments of the recorded one would find. A record without them, of an earlier version, is judged without arguments.
+   * The first tool of `calls`, of a run paused at `pause`, that the caller may no longer call, as a live call with those
+   * arguments would find. A recorded call without them, of an earlier version, is judged without arguments.
    */
-  private async toolNoLongerAllowed(run: CodeCallPausedRunRecord): Promise<string | undefined> {
+  private async toolNoLongerAllowed(
+    pause: CodeCallRunPause,
+    calls: ReadonlyArray<Pick<CodeCallJournalEntry, 'tool' | 'arguments'>>,
+  ): Promise<string | undefined> {
     const withheld = await toolsWithheldByAuthorities(this.scope, this.authInfo);
     const switchedOff = await toolsSwitchedOffNow(this.scope);
-    const allowedTools = run.pause.allowedTools && new Set(run.pause.allowedTools);
+    const allowedTools = pause.allowedTools && new Set(pause.allowedTools);
     const surface = getCallSurface();
-    for (const { outcome, tool, arguments: args } of run.journal) {
-      if (outcome !== 'success' || isBlockedSelfReference(tool)) continue;
+    for (const { tool, arguments: args } of calls) {
+      if (isBlockedSelfReference(tool)) continue;
       const access = checkCodeCallToolAccess<ToolEntry>(this.scope, this.get(CodeCallConfig), tool, { surface });
       if (!access.allowed || (allowedTools && !allowedTools.has(tool))) return tool;
       const { entry } = access;
