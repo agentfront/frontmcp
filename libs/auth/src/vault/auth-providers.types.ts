@@ -372,7 +372,10 @@ export interface CredentialSource {
   set?(request: CredentialSourceRequest, credential: Credential): Promise<void>;
   /** Delete the caller's credential for the provider. */
   delete?(request: CredentialSourceRequest): Promise<void>;
-  /** Delete every credential of a user. */
+  /**
+   * Delete every credential of a user. It is asked for each way to write a `principalIssuer`, without and with a slash at
+   * its end, so also for a user it keeps nothing for: that is no error.
+   */
   deleteUser?(user: CredentialPrincipal): Promise<void>;
 }
 

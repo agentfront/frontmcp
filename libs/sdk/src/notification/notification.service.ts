@@ -19,6 +19,7 @@ import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
 import { announcesListChangeNow } from '../surface/list-change-batch';
+import { requestConnectionOf } from './request-connection';
 
 /**
  * Re-export Root from MCP SDK for convenience.
@@ -356,13 +357,15 @@ function inheritedFrom(session: SessionConnection | undefined, own: SessionConne
 }
 
 /** A connection that leaves its session for another one, or to wait for it, with what its own client declared. */
-function withoutInherited({ registered, logLevel, channelNames = new Set() }: SessionConnection): SessionConnection {
+function withoutInherited({ registered, logLevel, channelNames }: SessionConnection): SessionConnection {
   const { inherited, ...own } = registered;
-  const ownNames = [...channelNames].filter((name) => !inherited?.channelNames?.has(name));
+  const found = inherited?.channelNames;
+  const ownNames = found && [...(channelNames ?? [])].filter((name) => !found.has(name));
   return {
     registered: own,
     logLevel: inherited?.logLevel ? undefined : logLevel,
-    channelNames: ownNames.length > 0 ? new Set(ownNames) : undefined,
+    // (No channel at all is a choice too, unless the names it found here are all there is)
+    channelNames: ownNames ? (ownNames.length > 0 ? new Set(ownNames) : undefined) : channelNames,
   };
 }
 
@@ -1178,11 +1181,8 @@ export class NotificationService {
     const sessionSubs = this.channelSubscriptions.get(sessionId);
     if (!sessionSubs) return false;
 
-    const wasSubscribed = sessionSubs.delete(channelName);
-    if (sessionSubs.size === 0) {
-      this.channelSubscriptions.delete(sessionId);
-    }
-    return wasSubscribed;
+    // (An empty set stays: to follow no channel is a choice too)
+    return sessionSubs.delete(channelName);
   }
 
   /**
@@ -1191,19 +1191,33 @@ export class NotificationService {
    *
    * @param sessionId - The session to subscribe
    * @param channelNames - Array of all channel names to subscribe to
-   * @param server - The connection that subscribes: one that waits for the session follows them once it has it
+   * @param server - The connection that subscribes: one that waits for the session follows them once it has it, and one
+   * in process that went on for another caller meanwhile in the session it has now
    */
   subscribeAllChannels(sessionId: string, channelNames: string[], server?: McpServer): void {
-    const waiting = this.waitingConnectionOf(sessionId, server);
+    const waiting = this.waitingConnections.find(({ registered }) => registered.server === server);
     if (waiting) {
       waiting.channelNames = new Set(channelNames);
       return;
     }
-    // One that left the session while its channels were listed subscribes nobody else to them
-    if (server && this.servers.get(sessionId)?.server !== server) return;
-    for (const name of channelNames) {
-      this.subscribeChannel(sessionId, name);
+    let registered = this.servers.get(sessionId);
+    if (server && registered?.server !== server) {
+      registered = [...this.servers.values()].find((each) => each.isInProcess && each.server === server);
+      // One that closed while its channels were listed subscribes nobody else to them
+      if (!registered) return;
     }
+    if (server && registered) this.dropInheritedChannels(registered);
+    for (const name of channelNames) {
+      this.subscribeChannel(registered?.sessionId ?? sessionId, name);
+    }
+  }
+
+  /** What a connection chooses, be it no channel, takes the place of what was chosen under the session's id before. */
+  private dropInheritedChannels({ sessionId, inherited }: RegisteredServer): void {
+    const names = this.channelSubscriptions.get(sessionId) ?? new Set();
+    for (const name of inherited?.channelNames ?? []) names.delete(name);
+    delete inherited?.channelNames;
+    this.channelSubscriptions.set(sessionId, names);
   }
 
   /**
@@ -1475,10 +1489,12 @@ export class NotificationService {
    * Get client capabilities for a session.
    *
    * @param sessionId - The session to query
+   * @param authInfo - The auth info of the request that asks: in process, it asks for the client the request came from,
+   * also while another connection has the session
    * @returns The client's capabilities, or undefined if not set
    */
-  getClientCapabilities(sessionId: string): ClientCapabilities | undefined {
-    return this.servers.get(sessionId)?.clientCapabilities;
+  getClientCapabilities(sessionId: string, authInfo?: object): ClientCapabilities | undefined {
+    return this.registeredFor(sessionId, requestConnectionOf(authInfo))?.clientCapabilities;
   }
 
   /**
@@ -1515,10 +1531,11 @@ export class NotificationService {
    * Get client info for a session.
    *
    * @param sessionId - The session to query
+   * @param authInfo - The auth info of the request that asks (see {@link getClientCapabilities})
    * @returns The client's info, or undefined if not set
    */
-  getClientInfo(sessionId: string): ClientInfo | undefined {
-    return this.servers.get(sessionId)?.clientInfo;
+  getClientInfo(sessionId: string, authInfo?: object): ClientInfo | undefined {
+    return this.registeredFor(sessionId, requestConnectionOf(authInfo))?.clientInfo;
   }
 
   /**
@@ -1526,11 +1543,11 @@ export class NotificationService {
    * This is auto-detected from client info during initialization.
    *
    * @param sessionId - The session to query
+   * @param authInfo - The auth info of the request that asks (see {@link getClientCapabilities})
    * @returns The detected platform type, or 'unknown' if not detected
    */
-  getPlatformType(sessionId: string): AIPlatformType {
-    const session = this.servers.get(sessionId);
-    return session?.platformType ?? 'unknown';
+  getPlatformType(sessionId: string, authInfo?: object): AIPlatformType {
+    return this.registeredFor(sessionId, requestConnectionOf(authInfo))?.platformType ?? 'unknown';
   }
 
   /**

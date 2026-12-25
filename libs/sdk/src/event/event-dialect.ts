@@ -34,7 +34,7 @@ export function callerPlatformOf(
 ): AIPlatformType {
   const detected = knownPlatform(authInfo.sessionIdPayload?.platformType) ?? knownPlatform(requestPlatform);
   if (detected) return detected;
-  return authInfo.sessionId ? scope.notifications.getPlatformType(authInfo.sessionId) : 'unknown';
+  return authInfo.sessionId ? scope.notifications.getPlatformType(authInfo.sessionId, authInfo) : 'unknown';
 }
 
 /** The dialect a caller is answered in: `events.compat`, or under `auto` the sketch for OpenAI and SEP-3415 otherwise. */

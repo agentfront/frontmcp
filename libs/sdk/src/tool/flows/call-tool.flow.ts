@@ -1249,7 +1249,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
 
     const connectPageAsk = {
       context: this.tryGetContext(),
-      getClientCapabilities: (sessionId: string) => this.scope.notifications.getClientCapabilities(sessionId),
+      getClientCapabilities: (sessionId: string) =>
+        this.scope.notifications.getClientCapabilities(sessionId, this.state.authInfo),
       elicitationEnabled: this.scope.metadata.elicitation?.enabled === true,
       toolId,
       toolInput: this.state.input?.arguments,
@@ -2064,7 +2065,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     return (
       authInfo?.sessionIdPayload?.platformType ??
       this.tryGetContext()?.platformType ??
-      (sessionId ? this.scope.notifications.getPlatformType(sessionId) : undefined) ??
+      (sessionId ? this.scope.notifications.getPlatformType(sessionId, authInfo) : undefined) ??
       'unknown'
     );
   }
@@ -2075,7 +2076,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const sessionId = authInfo?.sessionId;
     return knownPlatformOf(
       this.tryGetContext()?.platformType,
-      sessionId ? this.scope.notifications.getPlatformType(sessionId) : undefined,
+      sessionId ? this.scope.notifications.getPlatformType(sessionId, authInfo) : undefined,
       authInfo?.sessionIdPayload?.platformType,
     );
   }

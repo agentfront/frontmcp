@@ -318,7 +318,7 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     const platformType =
       authInfo?.sessionIdPayload?.platformType ??
       this.tryGetContext()?.platformType ??
-      (sessionId ? this.scope.notifications.getPlatformType(sessionId) : undefined);
+      (sessionId ? this.scope.notifications.getPlatformType(sessionId, authInfo) : undefined);
 
     const { handleUIResourceRead } = await import('../../tool/ui/ui-resource.handler.js');
     const serverUrl = this.tryGetContext()?.metadata.serverUrl ?? getPinnedPublicUrl();

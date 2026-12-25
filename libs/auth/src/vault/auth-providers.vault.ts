@@ -99,10 +99,16 @@ export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: 
   return qualifiedUser(sub, isNameless ? `:${sub}` : issuerSubjectKey(principalIssuer, sub));
 }
 
-/** A user as their credentials are kept: under an issuer without a slash at its end. */
-function withIssuerAsKept(user: CredentialPrincipal): CredentialPrincipal {
-  if (user.principalIssuer === undefined) return user;
-  return { ...user, principalIssuer: normalizeIssuer(user.principalIssuer) };
+/**
+ * A user as their credentials may be kept: under the issuer as given, and as written without and with a slash at its
+ * end, since a sign-in provider's is kept as the provider writes it and one a host names without the slash.
+ */
+function spellingsOf(user: CredentialPrincipal): CredentialPrincipal[] {
+  const issuer = normalizeIssuer(user.principalIssuer);
+  // With a tenant, the token's `issuer` names the user, exactly as it is
+  if (!issuer || user.tenantId !== undefined) return [user];
+  const spellings = new Set([user.principalIssuer, issuer, `${issuer}/`]);
+  return [...spellings].map((principalIssuer) => ({ ...user, principalIssuer }));
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */
@@ -288,16 +294,24 @@ export class AuthProvidersVault {
    *
    * @param user - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`.
    * `principalIssuer` is the issuer of a token from another issuer than the server's own, or the `iss` a host names a user
-   * with in process; `''` for a token without an `iss`. Only this user's credentials are deleted, not those of the same
-   * subject at another issuer
+   * with in process, with or without a slash at its end; `''` for a token without an `iss`. Only this user's credentials
+   * are deleted, not those of the same subject at another issuer
    * @returns The providers whose credential was deleted
    */
   async deleteUser(user: CredentialPrincipal): Promise<string[]> {
-    const principal = withIssuerAsKept(user);
-    await this.source?.deleteUser?.(principal);
-    const vaultKey = this.buildVaultKey('', 'user', credentialUserOwner(principal));
-    await this.markChange(vaultKey);
-    return this.deleteAndReport([vaultKey], 'user-deleted', { user: principal });
+    const spellings = spellingsOf(user);
+    const vaultKeys = spellings.map((spelling) => this.buildVaultKey('', 'user', credentialUserOwner(spelling)));
+    for (const [index, spelling] of spellings.entries()) {
+      try {
+        await this.source?.deleteUser?.(spelling);
+      } catch (error) {
+        // A source may refuse a user it does not know, as the one the caller did not write it is asked for too
+        if (index === 0 || (await this.credentialsUnder([vaultKeys[index]])).length > 0) throw error;
+        this.logger?.warn(`authProvidersVault.source refused deleteUser() for issuer "${spelling.principalIssuer}"`);
+      }
+    }
+    await Promise.all(vaultKeys.map((vaultKey) => this.markChange(vaultKey)));
+    return this.deleteAndReport(vaultKeys, 'user-deleted', { user });
   }
 
   /**

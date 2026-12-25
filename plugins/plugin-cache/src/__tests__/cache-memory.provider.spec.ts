@@ -112,6 +112,15 @@ describe('CacheMemoryProvider', () => {
       expect(result).toBe('expired-default');
     });
 
+    it('drops an entry whose time is over before its timer ran', async () => {
+      await provider.setValue('expiring', 'value', 1);
+
+      jest.setSystemTime(Date.now() + 2000);
+
+      expect(await provider.getValue('expiring', 'expired-default')).toBe('expired-default');
+      expect(provider.getStats().entries).toBe(0);
+    });
+
     it('should parse JSON values', async () => {
       await provider.setValue('json', { nested: { value: true } });
 

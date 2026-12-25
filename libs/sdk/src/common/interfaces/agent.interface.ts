@@ -752,7 +752,7 @@ export class AgentContext<
     return performElicit(
       {
         sessionId: this.authInfo.sessionId,
-        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid),
+        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid, this.authInfo),
         // The request holds what answers this question: a fallback answer the owner already sent
         // (the re-run of its call), or the 2026-07-28 exchange.
         tryGetContext: () => this.tryGetContext() ?? this.runningRequestContext(),
@@ -815,7 +815,7 @@ export class AgentContext<
     if (!sessionId) {
       return 'unknown';
     }
-    return this.scope.notifications.getPlatformType(sessionId);
+    return this.scope.notifications.getPlatformType(sessionId, this.authInfo);
   }
 
   /**
@@ -830,6 +830,6 @@ export class AgentContext<
     if (!sessionId) {
       return undefined;
     }
-    return this.scope.notifications.getClientInfo(sessionId);
+    return this.scope.notifications.getClientInfo(sessionId, this.authInfo);
   }
 }

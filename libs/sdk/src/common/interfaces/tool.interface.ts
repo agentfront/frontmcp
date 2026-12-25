@@ -368,7 +368,7 @@ export abstract class ToolContext<
     return performElicit(
       {
         sessionId: this.context.sessionId,
-        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid),
+        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid, this.authInfo),
         tryGetContext: () => this.tryGetContext(),
         entryName: this._toolNameInternal ?? this.toolName,
         entryInput: this._toolInputInternal ?? this.input,
@@ -459,7 +459,7 @@ export abstract class ToolContext<
     if (!sessionId) {
       return 'unknown';
     }
-    return this.scope.notifications.getPlatformType(sessionId);
+    return this.scope.notifications.getPlatformType(sessionId, this.authInfo);
   }
 
   /**
@@ -485,6 +485,6 @@ export abstract class ToolContext<
     if (!sessionId) {
       return undefined;
     }
-    return this.scope.notifications.getClientInfo(sessionId);
+    return this.scope.notifications.getClientInfo(sessionId, this.authInfo);
   }
 }

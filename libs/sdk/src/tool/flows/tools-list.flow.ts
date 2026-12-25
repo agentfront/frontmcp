@@ -206,7 +206,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
     // finally default to 'unknown'
     const platformType: AIPlatformType =
       authInfo.sessionIdPayload?.platformType ??
-      (sessionId ? this.scope.notifications?.getPlatformType(sessionId) : undefined) ??
+      (sessionId ? this.scope.notifications?.getPlatformType(sessionId, authInfo) : undefined) ??
       'unknown';
 
     this.logger.verbose(`parseInput: detected platform=${platformType}`);
@@ -409,7 +409,7 @@ export default class ToolsListFlow extends FlowBase<typeof name> {
     const sessionId = authInfo?.sessionId;
     const callerPlatform = knownPlatformOf(
       this.tryGetContext()?.platformType,
-      sessionId ? this.scope.notifications?.getPlatformType(sessionId) : undefined,
+      sessionId ? this.scope.notifications?.getPlatformType(sessionId, authInfo) : undefined,
       authInfo?.sessionIdPayload?.platformType,
     );
     if (rendersAppPages(callerPlatform)) return;

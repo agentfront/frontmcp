@@ -172,8 +172,10 @@ class InboxLinkTool extends ToolContext {
   any session of that user, gets the answer and a user of the same `sub` at another issuer does not; else
   `session:<id>` for the verified session. Without an `iss` it is `principal:direct#<sub>` for a user of a direct call
   or a connected client, `principal:<sub>` for one of an in-memory connection, and `issuerless-principal:<sub>` for a
-  token over HTTP. An anonymous caller with neither is refused
-  (`ElicitationNotSupportedError`). `questionSubjectOf(authInfo)` computes it. Questions are kept per server
+  token over HTTP. For a caller with a tenant, `tenant-principal:<tenant>:` stands before `principal:`, with the tenant
+  URL-encoded, as in `tenant-principal:acme:principal:<iss>#<sub>` or `issuerless-tenant-principal:acme:principal:<sub>`.
+  An anonymous caller with neither is refused
+  (`ElicitationNotSupportedError`). `questionSubjectOf(authInfo)` gives the whole subject, with the tenant. Questions are kept per server
   (`info.name`): servers of another name that share the store, or the default file, do not share them.
 - **Who may answer:** only a person signed in **for that subject**. `printQuestionInboxLink(this)` prints a one-time
   link whose code is bound to the caller's subject; the session it buys sees and answers that subject's questions only,
