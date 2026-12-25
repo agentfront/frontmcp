@@ -125,18 +125,31 @@ function parameterInputValue(tool: McpOpenAPITool, mapper: ParameterMapper, inpu
   return mapper.required ? specDefault(tool, mapper.inputKey) : undefined;
 }
 
-const DOT_SEGMENTS = new Set(['.', '..']);
+/**
+ * A segment of a built path that is refused: `.` or `..`, or one that starts with `.;`, `..;` or the `;` of a value. A
+ * value's own `;` is encoded (`%3B`).
+ */
+const REFUSED_SEGMENT = /^(?:\.{1,2}(?:$|;|%3b)|%3b)/i;
 
-/** Refuse a URL whose path parameters add a dot segment or leave the base path plus the template's literal prefix. */
+/** A start with a `;` that the template itself has before its first parameter (`/%3Bkind={id}`): the document's own text. */
+const TEMPLATE_SEMICOLON = /^\.{0,2}(?:;|%3b)/i;
+
+/** Whether filling `templateSegment` gave a refused segment that the template does not have by itself. */
+function isAddedSegment(segment: string, templateSegment: string): boolean {
+  if (!REFUSED_SEGMENT.test(segment) || segment === templateSegment) return false;
+  return !TEMPLATE_SEMICOLON.test(templateSegment.split('{', 1)[0]);
+}
+
+/** Refuse a URL whose path parameters add a refused segment or leave the base path plus the template's literal prefix. */
 function assertPathStaysOnOperation(tool: McpOpenAPITool, apiBaseUrl: string, resolvedPath: string, url: string) {
   const templatePath = tool.metadata.path;
   const templateSegments = templatePath.split('/');
-  const addsDotSegment = resolvedPath
+  const addsRefusedSegment = resolvedPath
     .split('/')
-    .some((segment, index) => DOT_SEGMENTS.has(segment) && segment !== templateSegments[index]);
+    .some((segment, index) => isAddedSegment(segment, templateSegments[index] ?? ''));
   const literalPrefix = templatePath.split('{')[0] ?? '';
   const expectedPathPrefix = new URL(`${apiBaseUrl}${literalPrefix}`).pathname;
-  if (addsDotSegment || !new URL(url).pathname.startsWith(expectedPathPrefix)) {
+  if (addsRefusedSegment || !new URL(url).pathname.startsWith(expectedPathPrefix)) {
     throw new PublicMcpError(
       `The path parameters of operation '${tool.name}' do not resolve to its path`,
       'INVALID_PATH_PARAMETER',
@@ -170,7 +183,8 @@ export interface BuildRequestOptions {
  * @param baseUrl - API base URL
  * @param options - Options
  * @returns Request configuration ready for fetch
- * @throws PublicMcpError (`INVALID_PATH_PARAMETER`) for a path parameter that is empty, a dot segment, or holds `/` or `\`
+ * @throws PublicMcpError (`INVALID_PATH_PARAMETER`) for a path parameter that is empty, `.` or `..`, starts with `;`, `.;`
+ * or `..;`, or holds `/` or `\`
  */
 export function buildRequest(
   tool: McpOpenAPITool,

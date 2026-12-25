@@ -509,11 +509,17 @@ describe('executeOperation — a passthrough caller token and the URL the reques
     );
   });
 
-  it.each([
-    ['double encoding', '%2e%2e'],
-    ['a path parameter', '..;'],
-  ])('sends nothing when the id hides a ".." segment behind %s', async (_case, id) => {
-    const { result, fetchImpl } = await call(passthroughEntry('/{id}/me'), id);
+  it('sends nothing for an id of "..;"', async () => {
+    const { result, fetchImpl } = await call(passthroughEntry('/{id}/me'), '..;');
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(result.error).toBe(
+      "request build failed: Path parameter 'id' of operation 'createInvoice' cannot start with ';', '.;' or '..;'",
+    );
+  });
+
+  it('sends nothing when the id hides a ".." segment behind double encoding', async () => {
+    const { result, fetchImpl } = await call(passthroughEntry('/{id}/me'), '%2e%2e');
 
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(result.ok).toBe(false);

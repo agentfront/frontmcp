@@ -4,16 +4,22 @@ export interface PathParameterOptions {
 }
 
 const DOT_SEGMENTS = new Set(['.', '..']);
+const REFUSED_SEGMENTS = new Set(['', '.', '..']);
 
-/** Whether URL parsing, which reads `%2e` as a dot, resolves `segment` instead of keeping it. */
-function isDotSegment(segment: string): boolean {
-  return DOT_SEGMENTS.has(segment.replace(/%2e/gi, '.'));
+/** What stands before the first `;` of a segment. */
+function beforeSemicolon(segment: string): string {
+  return segment.split(';', 1)[0];
+}
+
+/** Whether `segment` is empty, `.` or `..`, or starts with `;`, `.;` or `..;`; URL parsing reads `%2e` as a dot. */
+function isRefusedSegment(segment: string): boolean {
+  return REFUSED_SEGMENTS.has(beforeSemicolon(segment.replace(/%2e/gi, '.').replace(/%3b/gi, ';')));
 }
 
 /**
  * Why `value` can't stand for one parameter of a URL path template, or `undefined` when it can. A value is one segment
- * of the path: not empty, not `.` or `..`, and without `/` or `\`. With `allowSlashes` it may be several segments
- * joined by `/`, none of them empty, `.` or `..` (also written with `%2e`), and still without `\`.
+ * of the path: not empty, `.` or `..`, not starting with `;`, `.;` or `..;`, and without `/` or `\`. With `allowSlashes`
+ * it may be several such segments joined by `/` (`%2e` and `%3b` count as `.` and `;` there), still without `\`.
  *
  * The answer never holds the value. Encode an accepted value with `encodeURIComponent`, which sends `/` as `%2F`.
  *
@@ -25,12 +31,12 @@ function isDotSegment(segment: string): boolean {
 export function pathParameterProblem(value: string, options: PathParameterOptions = {}): string | undefined {
   if (value === '') return 'cannot be empty';
   if (DOT_SEGMENTS.has(value)) return "cannot be '.' or '..'";
+  if (REFUSED_SEGMENTS.has(beforeSemicolon(value))) return "cannot start with ';', '.;' or '..;'";
   if (!options.allowSlashes) {
     return value.includes('/') || value.includes('\\') ? "cannot contain '/' or '\\'" : undefined;
   }
   if (value.includes('\\')) return "cannot contain '\\'";
-  const segments = value.split('/');
-  return segments.some((segment) => segment === '' || isDotSegment(segment))
-    ? "cannot have an empty, '.' or '..' segment"
+  return value.split('/').some(isRefusedSegment)
+    ? "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"
     : undefined;
 }

@@ -58,6 +58,17 @@ describe('path parameters in buildRequest', () => {
     expect(new URL(url).pathname).toBe('/v1/tickets/%20/replies');
   });
 
+  it.each([
+    ['/users/%3Bkind-{id}', '/users/%3Bkind-7'],
+    ['/users/;kind={id}', '/users/;kind=7'],
+    ['/users/.;kind={id}', '/users/.;kind=7'],
+  ])('fills %j, whose own text starts the segment with a semicolon', (template, path) => {
+    const { url } = buildRequest(toolFor(template, ['id']), { id: '7' }, noSecurity, BASE_URL);
+
+    expect(url).toBe(`${BASE_URL}${path}`);
+    expect(buildError(template, { id: ';7' })).toBeInstanceOf(PublicMcpError);
+  });
+
   it('refuses adjacent path parameters that together form a dot segment', () => {
     const error = buildError('/tickets/{a}{b}/replies', { a: '.', b: '.' });
 
@@ -72,8 +83,19 @@ describe('path parameters in buildRequest', () => {
     );
   });
 
+  it.each(['..;', '..;v=1', '.;', '.;v=1', ';', ';v=1'])('refuses %j', (value) => {
+    const error = buildError('/tickets/{id}/replies', { id: value });
+
+    expect(error).toBeInstanceOf(PublicMcpError);
+    expect((error as PublicMcpError).getPublicMessage()).toBe(
+      "Path parameter 'id' of operation 'replyToTicket' cannot start with ';', '.;' or '..;'",
+    );
+  });
+
   it.each([
     ['...', '/v1/tickets/.../replies'],
+    ['a;v=1', '/v1/tickets/a%3Bv%3D1/replies'],
+    ['...;v', '/v1/tickets/...%3Bv/replies'],
     ['v1.2', '/v1/tickets/v1.2/replies'],
     ['%2e%2e', '/v1/tickets/%252e%252e/replies'],
     ['..%2Fadmin', '/v1/tickets/..%252Fadmin/replies'],
@@ -160,10 +182,11 @@ describe('path parameters in buildRequest', () => {
 
     it.each([
       ['a\\b', "cannot contain '\\'"],
-      ['a//b', "cannot have an empty, '.' or '..' segment"],
-      ['a/', "cannot have an empty, '.' or '..' segment"],
-      ['a/../b', "cannot have an empty, '.' or '..' segment"],
-      ['a/%2E%2e/b', "cannot have an empty, '.' or '..' segment"],
+      ['a//b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/../b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/%2E%2e/b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/..;v=1/b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
       ['..', "cannot be '.' or '..'"],
       ['', 'cannot be empty'],
     ])('refuses %j: %s', (value, problem) => {
