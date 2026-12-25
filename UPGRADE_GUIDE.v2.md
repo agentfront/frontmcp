@@ -2657,7 +2657,8 @@ rg -n "explode: false|spaceDelimited|pipeDelimited|deepObject" -g '*.{json,yaml,
 ```
 
 **Change:** nothing for calls that fit their schema. Start the server and read the warnings `Arguments are not checked
-against …` and `is not checked against …`: each names a keyword of the spec that only the API checks. Where a call the
+against …`, `is not checked against …` and `The spec has mistakes in its schemas …`: each names a keyword of the spec
+that only the API checks. Where a call the
 API takes is now refused, fix the spec at the place the error names. Write each default in the type of its schema: the
 plugin checks `default: '20'` beside `type: integer` like a value of the call. For a list whose items hold the delimiter
 they are joined with, declare `explode: true` if the API takes a repeated key:

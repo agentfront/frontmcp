@@ -482,12 +482,13 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
   /**
    * Helper to get tools from adapter with proper metadata extraction
    */
-  async function getTools(spec: OAS30.OpenAPIObject) {
+  async function getTools(spec: OAS30.OpenAPIObject, generateOptions?: OpenApiAdapterOptions['generateOptions']) {
     const config: OpenApiAdapterOptions = {
       name: 'test-api',
       spec,
       baseUrl,
       logger: mockLogger,
+      generateOptions,
     };
 
     const adapter = new OpenapiAdapter(config);
@@ -823,6 +824,38 @@ describe('OpenAPI Adapter - Real HTTP Server Integration', () => {
       const listedSchema = z.fromJSONSchema(tool.metadata.rawOutputSchema);
       expect(listedSchema.safeParse({ status: 200, ok: true, data: { id: 'user-1' } }).success).toBe(true);
     });
+
+    it.each(['claude', 'openai', 'gemini'] as const)(
+      'lists a data schema that accepts any answer for the target %s when only the error has a schema',
+      async (target) => {
+        const notFound = {
+          type: 'object' as const,
+          required: ['reason'],
+          properties: { reason: { type: 'string' as const } },
+        };
+        const specWithErrorSchema: OAS30.OpenAPIObject = {
+          openapi: '3.0.0',
+          info: { title: 'Target API', version: '1.0.0' },
+          servers: [{ url: baseUrl }],
+          paths: {
+            '/minimal': {
+              get: {
+                operationId: 'targetEndpoint',
+                responses: {
+                  '200': { description: 'OK' },
+                  '404': { description: 'Not found', content: { 'application/json': { schema: notFound } } },
+                },
+              },
+            },
+          },
+        };
+
+        const tool = findTool(await getTools(specWithErrorSchema, { target }), 'targetEndpoint');
+
+        const listedSchema = z.fromJSONSchema(tool.metadata.rawOutputSchema);
+        expect(listedSchema.safeParse({ status: 200, ok: true, data: { id: 'user-1' } }).success).toBe(true);
+      },
+    );
   });
 
   describe('Request Bodies', () => {
