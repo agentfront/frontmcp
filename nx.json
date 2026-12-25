@@ -29,6 +29,7 @@
       "!{projectRoot}/test-setup.[jt]s"
     ],
     "sharedGlobals": ["{workspaceRoot}/.github/workflows/ci.yml"],
+    "jestSetup": ["{workspaceRoot}/jest.*.js"],
     "securitySpecs": [{ "runtime": "node scripts/security-tests.mjs --fingerprint" }]
   },
   "plugins": [
@@ -93,7 +94,7 @@
   "targetDefaults": {
     "test": {
       "dependsOn": ["^build"],
-      "inputs": ["default", "^default", "securitySpecs"]
+      "inputs": ["default", "^default", "jestSetup", "securitySpecs"]
     },
     "@nx/js:tsc": {
       "cache": true,
