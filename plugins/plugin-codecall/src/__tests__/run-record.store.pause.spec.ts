@@ -169,15 +169,27 @@ describe('paused runs in the run store', () => {
       Awaited<ReturnType<CodeCallRunStore['readPaused']>>
     >;
 
-    await expect(claimPausedRun(small, paused, alice, 1000, { id: 'o'.repeat(4096) })).rejects.toMatchObject({
+    await expect(keepCorrection(small, paused, alice, { id: 'o'.repeat(4096) })).rejects.toMatchObject({
       code: 'RUN_CORRECTION_TOO_LARGE',
     });
 
     expect(await small.readPaused(runId, alice)).toMatchObject({ status: 'paused', pause: { id: 'pause-1' } });
-    const { keepPaused } = await claimPausedRun(small, paused, alice, 1000, { id: 'o2' });
-    expect(await keepPaused()).toBe(true);
+    await keepCorrection(small, paused, alice, { id: 'o2' });
     expect(await small.readPaused(runId, alice)).toMatchObject({ pause: { arguments: { id: 'o2' } } });
     await small.onShutdown();
+  });
+
+  it('claims the run with the arguments kept last, and keeps them when it is not resumed after all', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const paused = (await store.readPaused(runId, alice)) as CodeCallPausedRunRecord;
+    const corrected = await keepCorrection(store, paused, alice, { id: 'o2' });
+    await keepCorrection(store, paused, alice, { id: 'o3' });
+
+    const { run, keepPaused } = await claimPausedRun(store, corrected, alice, 1000);
+
+    expect(run.pause.arguments).toEqual({ id: 'o3' });
+    expect(await keepPaused()).toBe(true);
+    expect(await store.readPaused(runId, alice)).toMatchObject({ pause: { arguments: { id: 'o3' } } });
   });
 
   it('notes the arguments of every resume, also of two that read the run before either of them kept its own', async () => {

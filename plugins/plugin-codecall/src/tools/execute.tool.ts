@@ -666,25 +666,25 @@ export abstract class CodeCallScriptTool extends ToolContext {
   /**
    * Continues a paused run, once: claims its pause (one request wins, on any instance sharing the store), runs its
    * script again with the calls before the paused one answered from its journal, and runs the paused call live, with
-   * the corrected arguments its pause keeps: `sentArguments` are those this request sent. The caller must own the run
-   * and may still call every tool whose result it replays; the run's own checks and review apply to the rest. A run
-   * they refuse stays paused, and the answer says so; so does one whose call has, or may have, other arguments by now
-   * than when the client was asked what this request answers. `link` is the request linked to the pause, which stays
-   * linked while the run is continued, so the same request meanwhile is refused rather than run anew.
+   * the corrected arguments its pause keeps, which this request just gave it when `isCorrected`. The caller must own
+   * the run and may still call every tool whose result it replays; the run's own checks and review apply to the rest. A
+   * run they refuse stays paused, and the answer says so; so does one whose call has, or may have, other arguments by
+   * now than when the client was asked what this request answers. `link` is the request linked to the pause, which
+   * stays linked while the run is continued, so the same request meanwhile is refused rather than run anew.
    */
   protected async continuePausedRun(
     run: CodeCallPausedRunRecord,
-    sentArguments?: Record<string, unknown>,
+    isCorrected = false,
     link?: string,
   ): Promise<CodeCallExecuteResult> {
     const runs = this.get(CodeCallRunStoreToken);
     const { runId } = run;
     const { carried } = this.call;
-    if (carried?.pauseId && carried.argumentsHash !== continuationAt(runId, run.pause).argumentsHash) {
+    if (carried && carried.argumentsHash !== continuationAt(runId, run.pause).argumentsHash) {
       return notResumedAnswer(run, 'The call has other arguments now than in the question this request answers');
     }
     // Which arguments the question was about is not known then, and the pause may have got others since
-    if (run.pause.arguments && !sentArguments && this.isUnverifiedRetry()) {
+    if (run.pause.arguments && !isCorrected && this.isUnverifiedRetry()) {
       const unknown = 'it is not known which arguments of the call its answers are about';
       return notResumedAnswer(run, `${UNVERIFIED_RETRY}, so ${unknown}`);
     }
@@ -725,12 +725,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
     if (correctionRefused) return { ...correctionRefused, ...stillPaused };
     this.call.checkAnswerIsKept();
     const runMs = this.get(CodeCallConfig).getAll().resolvedVm.timeoutMs;
-    const claim = await claimPausedRun(runs, run, this, runMs, sentArguments);
+    const claim = await claimPausedRun(runs, run, this, runMs);
     const { keepPaused, ttlSeconds } = claim;
     // Another resume corrected the call since: this one was judged without those arguments
     if (argumentsHashOf(claim.run.pause.arguments) !== argumentsHashOf(correctedArguments)) {
-      await keepPaused().catch(() => false);
-      throw runNotPausedError(runId, 'being resumed with other arguments');
+      const isPaused = await keepPaused().catch(() => false);
+      if (!isPaused) throw runNotPausedError(runId, 'being resumed with other arguments');
+      return notResumedAnswer(claim.run, 'Another codecall.resume gave the call other arguments meanwhile');
     }
     if (link !== undefined) await this.keepLinkedWhileResumed(runs, link, run, keepPaused, ttlSeconds);
     if (!this.call.resume(runId, replayedToolsOf(run))) {
@@ -1672,12 +1673,12 @@ export default class ExecuteTool extends CodeCallScriptTool {
   private async startOrContinue(input: ExecuteToolInput): Promise<CodeCallExecuteResult> {
     const { carried } = this.call;
     if (carried?.pauseId)
-      return this.continuePausedRun(await this.carriedRunOf(carried, input), undefined, this.runRequest);
+      return this.continuePausedRun(await this.carriedRunOf(carried, input), false, this.runRequest);
     await this.call.start();
     // The retry of a run that another request started continues it where it paused meanwhile, else it is a new run
     const startedBefore = carried !== undefined && carried.runId !== this.call.runId;
     const linked = startedBefore || !(carried || this.carriesRuns()) ? await this.linkedRunOf(input) : undefined;
-    if (linked) return this.continuePausedRun(linked, undefined, this.runRequest);
+    if (linked) return this.continuePausedRun(linked, false, this.runRequest);
     // The run's tools ask under its id too, so an answer that came with its round may be what lets it go on
     if (carried && !startedBefore) {
       this.call.checkAnswerIsKept();

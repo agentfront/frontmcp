@@ -329,7 +329,11 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('the arguments of a
       expect(await resume(runId, { arguments: FOR_FIRST })).toMatchObject({ status: 'ok', result: [5, 100] });
     });
 
-    it('are those the reviewer read, when another resume sends others meanwhile', async () => {
+    it.each([
+      ['sent none', {}],
+      ['sent them', { arguments: FOR_FIRST }],
+      ['sent them with a position', { arguments: FOR_FIRST, position: 1 }],
+    ])('are those sent last, also while a reviewer reads the ones before, for a resume that %s', async (_case, own) => {
       const [reads, mayAnswer] = [signal(), signal()];
       let isRead = false;
       const reviewer = async ({ code }: { code: string }) => {
@@ -347,13 +351,20 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('the arguments of a
       const { runId } = await answerOf('codecall.execute', { script: twoCalls() });
       expect(await resume(runId, { arguments: FOR_FIRST })).toMatchObject({ status: 'review_failed' });
 
-      const reviewed = client.callTool('codecall.resume', { runId });
+      const reviewed = resume(runId, own);
       await Promise.race([reads.sent, reviewed]);
       const others = { arguments: { id: 'o1', copies: 6 } };
       expect(await resume(runId, others)).toMatchObject({ status: 'denied', paused: { call: { position: 1 } } });
       mayAnswer.send();
-      expect(await reviewed).toMatchObject(NOT_PAUSED);
+      expect(await reviewed).toMatchObject({
+        status: 'denied',
+        reason: expect.stringMatching(
+          /^Another codecall\.resume gave the call other arguments meanwhile; the run is paused before call 1, /,
+        ),
+        paused: { call: { position: 1 } },
+      });
 
+      expect(await resume(runId)).toMatchObject({ status: 'denied', reason: expect.stringContaining('Not these') });
       expect(await resume(runId, { arguments: FOR_FIRST })).toMatchObject({ status: 'ok', result: [5, 100] });
     });
 

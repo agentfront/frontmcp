@@ -454,16 +454,19 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
         expect(calls).toEqual(['note o1', 'refund o1 5']);
       });
 
-      it('makes the call with the arguments the answering request sends itself, which are those of the question', async () => {
-        const args = { runId: await pausedRun(SCRIPT), arguments: CORRECTED };
+      it.each([
+        ['without a position', {}],
+        ['with one', { position: 2 }],
+      ])('runs nothing when it sends the arguments of the question itself, %s', async (_case, position) => {
+        const args = { runId: await pausedRun(SCRIPT), arguments: CORRECTED, ...position };
         const asked = await send('codecall.resume', args);
         const goesOn = await correcting({ ...args, arguments: ONE_CENT });
 
-        const resumed = await send('codecall.resume', args, answering(asked, true));
+        const answered = await send('codecall.resume', args, answering(asked, true));
 
-        expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 5 });
-        expect(await goesOn()).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
-        expect(calls).toEqual(['note o1', 'refund o1 5']);
+        expect(answered.structuredContent).toMatchObject({ runId: args.runId, ...ABOUT_OTHERS });
+        expect((await goesOn()).structuredContent).toMatchObject({ status: 'ok', result: 1 });
+        expect(calls).toEqual(['note o1', 'refund o1 1']);
       });
 
       it('runs nothing more once the other resume made the call', async () => {
@@ -508,6 +511,18 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('corrected argument
           expect(questionsOf(askedAgain)).toEqual(['A person reads each refund']);
           const resumed = await send('codecall.resume', args, answering(askedAgain, true));
           expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 5 });
+        });
+
+        it('is a new resume when it sends arguments, and makes the call with those', async () => {
+          const args = { runId: await pausedRun(SCRIPT), arguments: CORRECTED };
+          const asked = await send('codecall.resume', args);
+          const goesOn = await correcting({ ...args, arguments: ONE_CENT });
+
+          const resumed = await answeredLate('codecall.resume', args, asked);
+
+          expect(resumed.structuredContent).toMatchObject({ status: 'ok', result: 5 });
+          expect(await goesOn()).toMatchObject({ isError: true, _meta: { code: 'RUN_NOT_PAUSED' } });
+          expect(calls).toEqual(['note o1', 'refund o1 5']);
         });
 
         it('runs nothing for an answer to a codecall.execute whose call was corrected', async () => {

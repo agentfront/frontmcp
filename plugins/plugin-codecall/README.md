@@ -413,13 +413,15 @@ at that call, the calls that completed before it and beside it with their result
   continues the run while it waits, for example after the user connected the account the `-32042` page or the `isError`
   result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it `paused`. What
   the client answers is about the call as it was asked: when a `codecall.resume` gave the call other arguments since, a
-  retry on 2026-07-28 that sends none itself runs nothing, and answers `denied` with `paused`. So does such a retry
-  whose `requestState` expired, is missing or cannot be verified, once a `codecall.resume` gave the call arguments:
-  resume the run, and the client is asked again. The calls that completed answer from the record and never run again;
-  the stopped call runs again, from its start, with the same idempotency key, then the rest of the script. A tool that
-  calls `codecall.execute` or `codecall.resume` more than once in one request gets each call's own continuation back; a
-  call whose run already answered in that request, after a person approved it or a call with effects, does not run again
-  on the retry, which gets what it answered (see [Several calls in one request](#several-calls-in-one-request)), or
+  retry on 2026-07-28 runs nothing, and answers `denied` with `paused`, also when it sends the arguments the client was
+  asked about. So does a retry whose `requestState` expired, is missing or cannot be verified, once a `codecall.resume`
+  gave the call arguments: resume the run, and the client is asked again. Such a retry of a `codecall.resume` that sends
+  `arguments` is a new resume instead. A resume that is still checked when another one gives the call other arguments
+  runs nothing either, with the same answer. The calls that completed answer from the record and never run again; the
+  stopped call runs again, from its start, with the same idempotency key, then the rest of the script. A tool that calls
+  `codecall.execute` or `codecall.resume` more than once in one request gets each call's own continuation back; a call
+  whose run already answered in that request, after a person approved it or a call with effects, does not run again on
+  the retry, which gets what it answered (see [Several calls in one request](#several-calls-in-one-request)), or
   `RUN_ALREADY_ENDED` without `review` and `budgets`, whose storage keeps that. When the request cannot be linked to the
   pause (the store failed) and the request carries no continuation, the run answers with its `runId` and `paused`
   instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the script again.

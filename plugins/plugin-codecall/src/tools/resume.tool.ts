@@ -47,7 +47,7 @@ export default class ResumeTool extends CodeCallScriptTool {
     const requestKey = requestKeyOf('codecall.resume', { runId, arguments: sentArguments, position });
     return this.servedAs(requestKey, async () => {
       const placed = await this.place(input);
-      return 'status' in placed ? placed : this.continuePausedRun(placed.run, placed.sentArguments);
+      return 'status' in placed ? placed : this.continuePausedRun(placed.run, placed.isCorrected);
     });
   }
 
@@ -55,7 +55,8 @@ export default class ResumeTool extends CodeCallScriptTool {
    * Reads the run, and finds which call the resume is for: its `position` names it, or its arguments do, once an earlier
    * resume sent them. The answer when that is another call than the paused one, or may be; else the run, whose pause
    * keeps the arguments from here on. Those it does not get are noted beside it, so they are never taken for a new
-   * correction later, when the run is paused before another call.
+   * correction later, when the run is paused before another call. A verified retry gives the pause nothing: it is found by
+   * its own arguments, which the run took before the client was asked, and the pause may have got others since.
    */
   private async place(input: ResumeToolInput): Promise<PlacedResume | CodeCallExecuteResult> {
     const { runId, arguments: sentArguments, position } = input;
@@ -67,13 +68,12 @@ export default class ResumeTool extends CodeCallScriptTool {
       const notedFor = sentArguments && sentForCallOf(run.pause, sentArguments);
       isNoted ||= notedFor !== undefined;
       const { carried } = this.call;
-      if (carried && (carried.runId !== runId || carried.pauseId !== run.pause.id)) {
-        throw runAlreadyContinuedError(runId);
+      if (carried) {
+        if (carried.runId !== runId || carried.pauseId !== run.pause.id) throw runAlreadyContinuedError(runId);
+        return { run };
       }
       const sentFor = position ?? notedFor;
       if (sentFor !== run.pause.call.position) {
-        // A verified retry goes on: its arguments went to the call they were for, or the pause keeps them
-        if (carried) return { run };
         const why = await this.whyNotForPausedCall(runs, input, sentFor);
         if (why) {
           const isKnown = isNoted || (await this.noteUnplaced(runs, runId, sentArguments));
@@ -81,7 +81,7 @@ export default class ResumeTool extends CodeCallScriptTool {
         }
       }
       if (!sentArguments) return { run };
-      return { run: await keepCorrection(runs, run, this, sentArguments), sentArguments };
+      return { run: await keepCorrection(runs, run, this, sentArguments), isCorrected: true };
     } catch (error: unknown) {
       isNoted ||= error instanceof RunIsOverError;
       if (isNoted || (await this.noteUnplaced(runs, runId, sentArguments))) throw error;
@@ -130,8 +130,8 @@ export default class ResumeTool extends CodeCallScriptTool {
   }
 }
 
-/** A resume that is for the paused call: the run, with the corrected arguments the resume sent, if any. */
+/** A resume that is for the paused call: the run, and whether its pause just got the arguments the resume sent. */
 interface PlacedResume {
   run: CodeCallPausedRunRecord;
-  sentArguments?: Record<string, unknown>;
+  isCorrected?: boolean;
 }
