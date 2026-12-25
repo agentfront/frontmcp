@@ -25,7 +25,10 @@ export const webMcpPluginOptionsSchema = z.object({
   exposedTo: z.array(z.string().min(1)).optional(),
   /**
    * Auth context the tools are listed and called with. Defaults to an anonymous `webmcp` caller. A function is called
-   * outside every request.
+   * outside every request. Each caller has a session of its own, unless the context names a `sessionId`: one caller per
+   * session id. Name the `user` with a `sub`. A caller is told apart by `extra.userId`, else `extra.sub`, else `user.sub`,
+   * with the tenant (`extra.tenant`) and an issuer that is not the server's own; without a subject by the `token`, else
+   * the tenant.
    */
   authContext: z
     .custom<WebMcpAuthContext>((value) => typeof value === 'function' || (typeof value === 'object' && value !== null))

@@ -16,6 +16,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { appIdOfEntry, isAppGranted } from '../../auth/app-grant';
 import { Tool, ToolContext } from '../../common';
 import type { ChannelsConfigOptions } from '../../common/metadata/channel.metadata';
+import { requestConnectionOf } from '../../notification/request-connection';
 import type { ChannelInstance } from '../channel.instance';
 import { channelReplyInputSchema, type ChannelReplyInput } from './reply.types';
 
@@ -107,9 +108,10 @@ export class ChannelReplyTool extends ToolContext {
     const notifications = this.scope.notifications;
     const sessionId = this.tryGetContext()?.verifiedSessionId;
     if (sessionId !== undefined && notifications.getRegisteredServer(sessionId) !== undefined) {
-      if (!notifications.isChannelSubscribed(sessionId, channel.name)) return undefined;
+      const connection = requestConnectionOf(this.authInfo);
+      if (!notifications.isChannelSubscribed(sessionId, channel.name, connection)) return undefined;
       const answered = input.reply_token
-        ? this.scope.channelNotifications?.answeredBy(sessionId, input.reply_token)
+        ? this.scope.channelNotifications?.answeredBy(sessionId, input.reply_token, connection)
         : undefined;
       return answered?.meta.source === channel.name ? { meta: answered.meta } : 'no message';
     }

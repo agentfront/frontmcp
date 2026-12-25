@@ -496,13 +496,18 @@ export interface CredentialSource {
    * needs `listConnections()`.
    */
   deleteIf?(request: CredentialSourceRequest, expected: Credential | null): Promise<boolean>;
-  /** Delete every credential of a user. */
+  /**
+   * Delete every credential of a user. Without a `tenantId`, it is asked for each way to write a `principalIssuer`,
+   * without and with a slash at its end, so also for a user it keeps nothing for: that is no error.
+   */
   deleteUser?(user: CredentialPrincipal): Promise<void>;
   /**
    * The named connections the source keeps for the caller with a provider that has `connections: true` (`'work'`,
    * `'personal'`; not `'default'`). With it, `revokeAll()` and `deleteUser()` also revoke upstream (`onRevoke`) the
    * connections only the source keeps, which the vault does not list, and a source without `delete()` is checked for
-   * each of them before `revokeAll()` goes ahead. Without it, only the connections the vault lists are.
+   * each of them before `revokeAll()` goes ahead. Without it, only the connections the vault lists are. When it throws,
+   * or `get()` for one of its connections does, `deleteUser()` fails before anything is deleted. A source with
+   * `deleteUser()` is asked then only for a provider with `onRevoke`.
    */
   listConnections?(request: CredentialSourceListRequest): Promise<string[]>;
 }

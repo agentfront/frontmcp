@@ -10,10 +10,10 @@ import {
   type SemaphoreTicket,
 } from '@frontmcp/guard';
 
-import { keptIssuerOf } from '../../auth/session-scope-identity';
 import type { ScopeEntry } from '../entries/scope.entry';
 import { FlowControl } from '../interfaces/flow.interface';
 import { httpRespond, type HttpOutput } from '../schemas/http-output.schema';
+import { keptIssuerOf } from './issuer-subject.utils';
 import { countsUnauthenticatedByIp, partitionsByVerifiedCaller } from './unauthenticated-throttle.utils';
 
 /** The body a non-JSON-RPC route answers when `throttle.ipFilter` rejects the caller. */

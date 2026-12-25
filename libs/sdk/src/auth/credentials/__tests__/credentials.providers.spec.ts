@@ -48,8 +48,10 @@ describe('resolveRequestSub', () => {
     expect(isSameOwner(partner as UserStoreOwner, other as UserStoreOwner)).toBe(false);
   });
 
-  it('returns undefined when sub is not a string', () => {
-    expect(resolveRequestSub(ctxWith({ extra: { user: { sub: 123 } } }))).toBeUndefined();
+  it('takes a number for its text, and returns undefined when sub is no id', () => {
+    expect(resolveRequestSub(ctxWith({ extra: { user: { sub: 123 } } }))).toBe('123');
+    expect(resolveRequestSub(ctxWith({ extra: { user: { sub: NaN } } }))).toBeUndefined();
+    expect(resolveRequestSub(ctxWith({ extra: { user: { sub: { id: 'user-42' } } } }))).toBeUndefined();
   });
 });
 

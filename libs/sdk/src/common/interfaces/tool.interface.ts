@@ -17,6 +17,7 @@ import {
 import { NO_FILES } from '../../files/no-files';
 import type { ToolFiles } from '../../files/tool-files.types';
 import type { AIPlatformType, ClientInfo } from '../../notification';
+import { requestConnectionOf } from '../../notification/request-connection';
 import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type ToolInputType, type ToolMetadata, type ToolOutputType } from '../metadata';
 import { type ToolEsmTargetRecord, type ToolRemoteRecord } from '../records/tool.record';
@@ -247,6 +248,7 @@ export abstract class ToolContext<
       this.toolName,
       data,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 
@@ -301,6 +303,7 @@ export abstract class ToolContext<
       total,
       message,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 
@@ -390,7 +393,7 @@ export abstract class ToolContext<
     return performElicit(
       {
         sessionId: this.context.sessionId,
-        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid),
+        getClientCapabilities: (sid) => this.scope.notifications.getClientCapabilities(sid, this.authInfo),
         tryGetContext: () => this.tryGetContext(),
         entryName: this._toolNameInternal ?? this.toolName,
         entryInput: this._toolInputInternal ?? this.input,
@@ -483,7 +486,7 @@ export abstract class ToolContext<
     if (!sessionId) {
       return 'unknown';
     }
-    return this.scope.notifications.getPlatformType(sessionId);
+    return this.scope.notifications.getPlatformType(sessionId, this.authInfo);
   }
 
   /**
@@ -509,6 +512,6 @@ export abstract class ToolContext<
     if (!sessionId) {
       return undefined;
     }
-    return this.scope.notifications.getClientInfo(sessionId);
+    return this.scope.notifications.getClientInfo(sessionId, this.authInfo);
   }
 }

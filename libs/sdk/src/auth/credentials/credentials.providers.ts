@@ -12,16 +12,15 @@ import {
   CREDENTIALS_ACCESSOR,
   CredentialsAccessorImpl,
   credentialUserOwner,
-  principalIssuerOf,
-  tenantOf,
   type SessionCredentialVault,
   type UserStoreOwner,
 } from '@frontmcp/auth';
 import { ProviderScope, type Token } from '@frontmcp/di';
 
-import { FrontMcpLogger, resolveIssuer, type ProviderType } from '../../common';
+import { FrontMcpLogger, type ProviderType } from '../../common';
 import { type FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
+import { credentialUserOf, principalOfAuthInfo } from '../credential-principal.utils';
 import { carriedConnectLink } from '../vault/auth-providers.connect';
 
 /**
@@ -33,42 +32,15 @@ export const SESSION_CREDENTIAL_VAULT = Symbol.for(
 ) as Token<SessionCredentialVault>;
 
 /**
- * Resolve the authenticated subject for the current request from the verified
- * auth info. The HTTP request flow stores the verified JWT user under
- * `authInfo.extra.user`; the JWT `sub` is the credential-vault key. Anonymous
- * sessions (`sub` empty or `anon:` prefixed) yield undefined so no credentials
- * are exposed. A caller with a tenant (`auth.tenant`) is a qualified user (its
- * issuer, tenant and subject together), which every store keeps apart from all
- * bare subjects, and so is a caller whose token comes from another issuer than the
- * server's own (`principalIssuer`), and any user a scope signs in, under its sign-in's issuer (`userStoreIssuer`);
- * without either (public mode), the subject alone.
+ * Who `this.credentials` and the secure store keep the records of the current request's caller for; undefined for an
+ * anonymous caller, so no credentials are exposed to one. A caller with a tenant (`auth.tenant`) is a qualified user (its
+ * issuer, tenant and subject together), which every store keeps apart from all bare subjects, and so is a caller of
+ * another issuer than the server's own (`principalIssuer`, or one a host names in process), and any user a scope signs
+ * in, under its sign-in's issuer (`userStoreIssuer`); without either (public mode), the subject alone.
  */
 export function resolveRequestSub(ctx: FrontMcpContext, userStoreIssuer?: string): UserStoreOwner | undefined {
-  const extra = ctx.authInfo?.extra as { user?: { sub?: unknown } } | undefined;
-  const sub = extra?.user?.sub;
-  if (typeof sub !== 'string' || sub.length === 0 || sub.startsWith('anon:')) {
-    return undefined;
-  }
-  return userStoreOwnerOf(
-    sub,
-    resolveIssuer(ctx.authInfo as Partial<Record<string, unknown>>),
-    tenantOf(ctx.authInfo),
-    principalIssuerOf(ctx.authInfo) ?? userStoreIssuer,
-  );
-}
-
-/**
- * Who `this.credentials` and the secure store keep a signed-in caller's records for: with a tenant, the qualified user
- * of its issuer, tenant and subject; for a token of another issuer than the server's own, the qualified user of that
- * issuer and the subject; otherwise the subject alone (`credentialUserOwner`).
- */
-export function userStoreOwnerOf(
-  sub: string,
-  issuer: string,
-  tenant: string | undefined,
-  principalIssuer?: string,
-): UserStoreOwner {
-  return credentialUserOwner({ sub, issuer, tenantId: tenant, principalIssuer });
+  const user = credentialUserOf(ctx.authInfo);
+  return user && credentialUserOwner(principalOfAuthInfo(user.sub, ctx.authInfo, userStoreIssuer));
 }
 
 /**
@@ -108,8 +80,8 @@ export function createCredentialsProviders(opts: {
         vault,
         resolveSub: () => resolveRequestSub(ctx, userStoreIssuer),
         resolveAccount: () => {
-          const user = ctx.authInfo?.user;
-          return user?.sub ? connectAccountOf({ ...user, sub: user.sub }) : undefined;
+          const user = credentialUserOf(ctx.authInfo);
+          return user && connectAccountOf(user);
         },
         signingSecret,
         basePath,

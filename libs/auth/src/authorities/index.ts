@@ -63,6 +63,7 @@ export {
   isAnonymousSubject,
   principalIssuerOf,
   resolveTenant,
+  idTextOf,
   tenantOf,
   tokenTenantOf,
 } from './authorities.context';

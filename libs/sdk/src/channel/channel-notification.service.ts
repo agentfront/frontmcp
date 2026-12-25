@@ -1,5 +1,6 @@
 // file: libs/sdk/src/channel/channel-notification.service.ts
 
+import { type McpServer } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
 import { type EventSubscriber, type FrontMcpLogger } from '../common';
@@ -86,8 +87,6 @@ export class ChannelNotificationService {
     deliver: ChannelStreamListener;
     caller?: SessionCaller;
   }>();
-  /** The messages each session may answer, by the reply token it was sent with. */
-  private readonly replyTokens = new WeakMap<RegisteredServer, Map<string, SentChannelNotification>>();
 
   /**
    * @param defaultMeta - The server's `channels.defaultMeta`, added under every notification's own meta.
@@ -241,10 +240,11 @@ export class ChannelNotificationService {
   /**
    * The message a session answers with a reply token: the channel it came from and its `meta` as sent, without the
    * token. Undefined when the session was never sent that token, or has dropped it.
+   *
+   * @param connection - The connection that answers, when another one may have the session (in process)
    */
-  answeredBy(sessionId: string, replyToken: string): SentChannelNotification | undefined {
-    const registered = this.notificationService.getRegisteredServer(sessionId);
-    return registered ? this.replyTokens.get(registered)?.get(replyToken) : undefined;
+  answeredBy(sessionId: string, replyToken: string, connection?: McpServer): SentChannelNotification | undefined {
+    return this.notificationService.getRegisteredServer(sessionId, connection)?.replyTokens?.get(replyToken);
   }
 
   /** Send to one session; a message of a two-way channel carries a reply token bound to that session. */
@@ -265,11 +265,7 @@ export class ChannelNotificationService {
   }
 
   private mintReplyToken(registered: RegisteredServer, message: SentChannelNotification): string {
-    let tokens = this.replyTokens.get(registered);
-    if (!tokens) {
-      tokens = new Map();
-      this.replyTokens.set(registered, tokens);
-    }
+    const tokens = (registered.replyTokens ??= new Map());
     const token = randomUUID();
     tokens.set(token, message);
     if (tokens.size > MAX_REPLY_TOKENS_PER_SESSION) tokens.delete(tokens.keys().next().value as string);

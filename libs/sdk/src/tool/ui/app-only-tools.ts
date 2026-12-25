@@ -14,12 +14,13 @@ export function knownPlatformOf(...platforms: Array<string | undefined>): string
 
 /** Whether the client of a request renders MCP Apps pages, by its context, its session and its session's token. */
 export function clientRendersAppPages(
-  scope: { notifications?: { getPlatformType(sessionId: string): string } },
+  scope: { notifications?: { getPlatformType(sessionId: string, authInfo?: object): string } },
   context: { platformType?: string } | undefined,
   authInfo: { sessionId?: unknown; sessionIdPayload?: { platformType?: string } },
 ): boolean {
   const { sessionId, sessionIdPayload } = authInfo;
-  const ofSession = typeof sessionId === 'string' ? scope.notifications?.getPlatformType(sessionId) : undefined;
+  const ofSession =
+    typeof sessionId === 'string' ? scope.notifications?.getPlatformType(sessionId, authInfo) : undefined;
   return rendersAppPages(knownPlatformOf(context?.platformType, ofSession, sessionIdPayload?.platformType));
 }
 

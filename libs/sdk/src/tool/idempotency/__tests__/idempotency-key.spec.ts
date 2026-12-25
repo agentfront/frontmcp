@@ -1,3 +1,5 @@
+import { sha256Hex } from '@frontmcp/utils';
+
 import { InvalidRequestParamsError } from '../../../errors';
 import { idempotencyOwner, requestIdempotencyKey, resolveIdempotencyKey, taskIdempotencyKey } from '../idempotency-key';
 import { idempotencyStorageConfig } from '../idempotency-store';
@@ -31,6 +33,90 @@ describe('idempotency keys', () => {
     expect(idempotencyOwner({ authInfo: { clientId: 'anon:42' }, verifiedSessionId: 's-1' })).toBe('session:s-1');
     expect(idempotencyOwner({ authInfo: { clientId: 'anon:42' } })).toBeUndefined();
     expect(idempotencyOwner(undefined)).toBeUndefined();
+  });
+
+  it('knows a user by `extra.userId`, `extra.sub` or `user`, whatever token and session they come with', () => {
+    const owner = idempotencyOwner({ authInfo: { user: { sub: 'alice' } } });
+
+    expect(owner).toBe('user:alice');
+    for (const authInfo of [
+      { user: { sub: 'alice' }, clientId: 'desk-app', token: 'token-1' },
+      { extra: { user: { sub: 'alice' } } },
+      { extra: { sub: 'alice' }, user: { sub: 'service' } },
+      { extra: { userId: 'alice', sub: 'service' } },
+    ]) {
+      expect(idempotencyOwner({ authInfo, verifiedSessionId: 's-1' })).toBe(owner);
+    }
+  });
+
+  it('tells callers without a subject apart by their token and their tenant', () => {
+    const verifiedSessionId = 's-1';
+    const owners = [
+      { clientId: 'desk-app', token: 'token-1' },
+      { clientId: 'desk-app', token: 'token-2' },
+      { clientId: 'desk-app' },
+      { token: 'token-1' },
+      { token: 'token-2' },
+      { token: 'token-1', extra: { tenant: 'acme' } },
+      { extra: { tenant: 'acme' } },
+      { extra: { tenant: 'globex' } },
+      {},
+    ].map((authInfo) => idempotencyOwner({ authInfo, verifiedSessionId }));
+
+    expect(new Set(owners).size).toBe(owners.length);
+    expect(owners.at(-1)).toBe('session:s-1');
+    expect(owners.join()).not.toContain('token-1');
+    // A subject an entry point fills in names no one
+    const filledIn = { user: { sub: 'direct', iss: 'direct' }, clientId: 'direct' };
+    expect(idempotencyOwner({ authInfo: { ...filledIn, token: 'token-1' }, verifiedSessionId })).toBe(owners[3]);
+  });
+
+  it('tells an application from a user of the same name', () => {
+    for (const issuer of [undefined, '', 'https://idp.example']) {
+      const extra = { signInIssuer: issuer };
+      const [application, user] = [
+        { clientId: 'desk', extra },
+        { user: { sub: 'desk' }, extra },
+      ];
+
+      expect(idempotencyOwner({ authInfo: application })).not.toBe(idempotencyOwner({ authInfo: user }));
+    }
+  });
+
+  it('tells an owner of several parts from one whose session or client id is spelled like them', () => {
+    const token = 'token-1';
+    const ownersOf = (...callers: Array<[string, object]>) =>
+      callers.map(([verifiedSessionId, authInfo]) => idempotencyOwner({ authInfo, verifiedSessionId }));
+    const owners = ownersOf(
+      ['s-1', { extra: { tenant: 'acme' } }],
+      ['s-1:tenant:acme', {}],
+      ['s-1', { token }],
+      [`s-1:token:${sha256Hex(token)}`, {}],
+      ['s-1', { clientId: 'desk', token }],
+      ['s-1', { clientId: `desk:token:${sha256Hex(token)}` }],
+    );
+
+    expect(new Set(owners).size).toBe(owners.length);
+  });
+
+  it('knows a user a host names `direct` in `extra` as that user', () => {
+    const filledIn = { user: { sub: 'direct', iss: 'direct' }, clientId: 'direct' };
+    const [userId, sub] = [{ userId: 'direct' }, { sub: 'direct' }].map((extra) => ({
+      authInfo: { ...filledIn, extra },
+      verifiedSessionId: 's-1',
+    }));
+
+    expect(idempotencyOwner(userId)).toMatch(/^user:/);
+    expect(idempotencyOwner(sub)).toBe(idempotencyOwner(userId));
+    expect(idempotencyOwner({ ...userId, verifiedSessionId: 's-2' })).toBe(idempotencyOwner(userId));
+  });
+
+  it('knows the anonymous caller of a verified request by the session, with any token', () => {
+    const user = { sub: 'anon:42', iss: 'https://mcp.example' };
+
+    expect(idempotencyOwner({ authInfo: { user, clientId: 'anon:42', token: 't-1' }, verifiedSessionId: 's-1' })).toBe(
+      'session:s-1',
+    );
   });
 
   it("keeps one subject's results apart per tenant and per issuer, and the same for one identity", () => {
