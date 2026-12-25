@@ -39,6 +39,8 @@ module.exports = {
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/plugin-cache',
+  // `index.ts` only re-exports; the example loads it
+  coveragePathIgnorePatterns: ['/node_modules/', '<rootDir>/src/index.ts'],
   coverageThreshold: {
     global: {
       statements: 98,
