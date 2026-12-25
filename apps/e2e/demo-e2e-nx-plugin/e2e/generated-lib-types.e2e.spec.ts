@@ -77,22 +77,35 @@ describe.each(LIB_TYPES)('generated %s library', (libType) => {
 
 // The workspace no longer registers @nx/js/typescript, whose inferred `build` was the only one a library had,
 // so a publishable library has its own build target and a package.json that points at what it writes.
-describe('generated publishable library', () => {
+describe.each([
+  { libType: 'plugin', name: 'billing-plugin', className: 'BillingPluginPlugin', source: 'billing-plugin.plugin' },
+  { libType: 'adapter', name: 'crm', className: 'CrmAdapter', source: 'crm.adapter' },
+])('generated publishable $libType', ({ libType, name, className, source }) => {
   let workspace: TempWorkspace & { ws: string };
   let root: string;
 
   beforeAll(async () => {
     workspace = await createWorkspace({ sampleApp: false });
-    await generate(workspace.ws, 'lib', {
-      name: 'billing-plugin',
-      libType: 'plugin',
-      publishable: true,
-      importPath: '@acme/billing-plugin',
-    });
-    root = join(workspace.ws, 'libs', 'billing-plugin');
+    await generate(workspace.ws, 'lib', { name, libType, publishable: true, importPath: `@acme/${name}` });
+    root = join(workspace.ws, 'libs', name);
   });
 
   afterAll(() => workspace.cleanup());
+
+  it('type-checks its example, which imports it by its package name', () => {
+    const result = typecheck(workspace.ws, `libs/${name}/tsconfig.spec.json`);
+    expect(result.output).toBe('');
+    expect(result.ok).toBe(true);
+
+    const checked = tsc(workspace.ws, ['--listFilesOnly', '-p', `libs/${name}/tsconfig.spec.json`]).output;
+    expect(checked).toContain(`libs/${name}/examples/basic/server.ts`);
+  });
+
+  it('passes its starter spec and the spec of its example', async () => {
+    const run = loadExecutor<Executor>('test');
+    const result = await run({}, executorContext(workspace.ws, name, `libs/${name}`));
+    expect(result.success).toBe(true);
+  });
 
   it('builds with its build target into the files its package.json publishes', () => {
     const project = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as {
@@ -112,10 +125,8 @@ describe('generated publishable library', () => {
       name: string;
       main: string;
       types: string;
-      files: string[];
     };
-    expect(pkg.name).toBe('@acme/billing-plugin');
-    expect(pkg.files).toEqual(['dist']);
+    expect(pkg.name).toBe(`@acme/${name}`);
     expect(existsSync(join(root, pkg.types))).toBe(true);
 
     // Load it the way a consumer does: through the package folder and its `main`.
@@ -124,6 +135,18 @@ describe('generated publishable library', () => {
       ['-e', 'console.log(Object.keys(require(process.argv[1])).join(","))', root],
       { encoding: 'utf8' },
     );
-    expect(exported.trim()).toBe('BillingPluginPlugin');
+    expect(exported.trim()).toBe(className);
+
+    const packed = JSON.parse(
+      execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: root, encoding: 'utf8' }),
+    ) as { files: { path: string }[] }[];
+    expect(packed[0].files.map(({ path }) => path).sort()).toEqual([
+      'README.md',
+      ...['d.ts', 'js', 'js.map'].map((ext) => `dist/${source}.${ext}`),
+      ...['d.ts', 'js', 'js.map'].map((ext) => `dist/index.${ext}`),
+      'examples/basic/app.ts',
+      'examples/basic/server.ts',
+      'package.json',
+    ]);
   });
 });

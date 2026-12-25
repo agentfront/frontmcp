@@ -320,6 +320,72 @@ describe('lib generator', () => {
       },
     );
 
+    it.each([
+      ['plugin', 'XPlugin.init({})'],
+      ['adapter', "XAdapter.init({ name: 'x' })"],
+    ] as const)('gives a publishable %s a README and an example of its use', async (libType, init) => {
+      await libGenerator(tree, {
+        name: 'x',
+        libType,
+        publishable: true,
+        importPath: 'frontmcp-x',
+        skipFormat: true,
+      });
+
+      const readme = tree.read('libs/x/README.md', 'utf-8') ?? '';
+      expect(readme.startsWith('# frontmcp-x\n')).toBe(true);
+      expect(readme.split('\n').filter((line) => line.startsWith('## '))).toEqual([
+        '## Install',
+        '## Usage',
+        '## Options',
+        '## Several callers',
+        '## Security',
+        '## Limits',
+        '## License',
+      ]);
+      expect(readme).toContain('npm install frontmcp-x @frontmcp/sdk');
+      expect(readme).toContain(init);
+
+      expect(tree.children('libs/x/examples/basic').sort()).toEqual(['app.spec.ts', 'app.ts', 'server.ts']);
+      const app = tree.read('libs/x/examples/basic/app.ts', 'utf-8') ?? '';
+      expect(app).toContain("from 'frontmcp-x'");
+      expect(app).toContain(init);
+      expect(tree.read('libs/x/examples/basic/server.ts', 'utf-8')).toContain("name: 'x-example'");
+    });
+
+    it.each(['plugin', 'adapter'] as const)('publishes and type-checks the example of a %s', async (libType) => {
+      await libGenerator(tree, { name: 'x', libType, publishable: true, skipFormat: true });
+
+      expect(readJson(tree, 'libs/x/package.json').files).toEqual([
+        'dist',
+        'examples',
+        '!examples/**/*.spec.ts',
+        'README.md',
+      ]);
+      expect(readJson(tree, 'libs/x/tsconfig.spec.json').include).toEqual([
+        'src/**/*.test.ts',
+        'src/**/*.spec.ts',
+        'src/**/*.d.ts',
+        'examples/**/*.ts',
+      ]);
+      // The build compiles src only
+      expect(readJson(tree, 'libs/x/tsconfig.lib.json').include).toEqual(['src/**/*.ts']);
+    });
+
+    it.each([
+      ['generic', true],
+      ['tool-register', true],
+      ['plugin', false],
+      ['adapter', false],
+    ] as const)('writes no README or example for a %s library with publishable %s', async (libType, publishable) => {
+      await libGenerator(tree, { name: 'x', libType, publishable, skipFormat: true });
+
+      expect(tree.exists('libs/x/README.md')).toBe(false);
+      expect(tree.exists('libs/x/examples')).toBe(false);
+      expect(readJson(tree, 'libs/x/tsconfig.spec.json').include).not.toContain('examples/**/*.ts');
+      if (publishable) expect(readJson(tree, 'libs/x/package.json').files).toEqual(['dist']);
+    });
+
     it('falls back to the plugin version of the SDK when the workspace does not list it', async () => {
       await libGenerator(tree, { name: 'shared', libType: 'plugin', publishable: true, skipFormat: true });
 

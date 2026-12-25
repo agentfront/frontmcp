@@ -42,7 +42,7 @@ With `--discover`, the app registers every file in `src/tools`, `src/resources` 
 | `init`          | Prepare an existing Nx workspace for FrontMCP (dependencies and cacheable executors) |
 | `workspace`     | Scaffold a FrontMCP Nx monorepo with `apps/`, `libs/` and `servers/` directories     |
 | `app`           | Generate a FrontMCP application in `apps/`                                           |
-| `lib`           | Generate a shared library in `libs/`                                                 |
+| `lib`           | Generate a shared library in `libs/`, or a plugin or adapter package to publish      |
 | `server`        | Generate a deployment shell in `servers/`                                            |
 | `tool`          | Generate a `@Tool` class                                                             |
 | `resource`      | Generate a `@Resource` or `@ResourceTemplate` class                                  |
