@@ -255,7 +255,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       const client = await open(setup);
 
       expect(await executeDescriptionOf(client)).toContain('| needs_changes | needs_approval | denied | review_failed');
-      expect(await executeDescriptionOf(client)).toContain('then codecall.resume { runId, arguments? }');
+      expect(await executeDescriptionOf(client)).toContain('then codecall.resume { runId, arguments?, position? }');
     });
 
     it('asks for changes to a literal argument of the wrong type, with its place, and runs nothing', async () => {
@@ -588,6 +588,30 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       expect(resumed).toMatchObject({ status: 'ok', result: 'closed' });
       expect(executed).toEqual(['users.list', 'users.close:u3']);
     });
+
+    it('makes the corrected call once a reviewer had it approved, also on a resume without arguments', async () => {
+      const reviewer = ({ code }: { code: string }) =>
+        code.startsWith('return await callTool("users.close"')
+          ? { decision: 'needs_approval' as const, reason: 'A person reads each one' }
+          : { decision: 'allow' as const };
+      const client = await open({ ...setup, codecall: { vm, review: { rules: false, reviewer, policy: 'Accounts' } } });
+      const paused = await execute(
+        client,
+        "await callTool('users.list', { limit: 1 });\nreturn await callTool('users.close', { id: 5 });",
+      );
+      expect(paused).toMatchObject({ status: 'tool_error', paused: { call: { position: 2, tool: 'users.close' } } });
+      const resume = async (args: object = {}) =>
+        structuredOf<ExecuteOutcome>(
+          (await client.callTool('codecall.resume', { runId: paused.runId as string, ...args })) as CallToolResult,
+        );
+
+      const asked = await resume({ arguments: { id: 'u3' } });
+      expect(asked).toMatchObject({ status: 'needs_approval', paused: { call: { position: 2, tool: 'users.close' } } });
+      await grant(client, asked.approval?.id as string);
+
+      expect(await resume()).toMatchObject({ status: 'ok' });
+      expect(executed).toEqual(['users.list', 'users.close:u3']);
+    });
   });
 
   describe('without an approval channel', () => {
@@ -598,7 +622,7 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
 
       expect(outcome.status).toBe('denied');
       expect(outcome.reason).toContain(
-        'the server has no Approval plugin, and the client does not support elicitation',
+        'the server has no Approval plugin, and cannot ask through elicitation, which is not enabled on the server',
       );
       expect(executed).toEqual([]);
     });

@@ -12,9 +12,16 @@ import {
   type StorageConfig,
 } from '@frontmcp/utils';
 
-import { CodeCallRunStore, type CodeCallRunCaller, type CodeCallRunInput } from '../runs/run-record.store';
+import { argumentsHashOf } from '../runs/run-journal';
+import { sentForCallOf } from '../runs/run-pause';
+import {
+  CodeCallRunStore,
+  type CodeCallPausedRunRecord,
+  type CodeCallRunCaller,
+  type CodeCallRunInput,
+} from '../runs/run-record.store';
 import { sealedHandleOf, storeKeyOf } from '../runs/stored-keys';
-import { claimPausedRun } from '../tools/paused-runs';
+import { claimPausedRun, keepCorrection } from '../tools/paused-runs';
 
 function callerOf(session: string, subject?: string): CodeCallRunCaller {
   const authInfo = subject === undefined ? {} : { clientId: subject };
@@ -150,7 +157,7 @@ describe('paused runs in the run store', () => {
     await expect(claimPausedRun(store, paused, alice, 1000)).rejects.toThrow('is not paused');
   });
 
-  it('refuses corrected arguments that would not let the pause be kept whole, before claiming it', async () => {
+  it('refuses corrected arguments that would not let the pause be kept whole, and leaves it as it was', async () => {
     const records = (await createStorage({ type: 'memory' })).namespace('codecall-runs');
     const small = new CodeCallRunStore(new ResultHandleStore(records, 60), {
       maxRecordBytes: 2048,
@@ -162,15 +169,94 @@ describe('paused runs in the run store', () => {
       Awaited<ReturnType<CodeCallRunStore['readPaused']>>
     >;
 
-    await expect(claimPausedRun(small, paused, alice, 1000, { id: 'o'.repeat(4096) })).rejects.toMatchObject({
+    await expect(keepCorrection(small, paused, alice, { id: 'o'.repeat(4096) })).rejects.toMatchObject({
       code: 'RUN_CORRECTION_TOO_LARGE',
     });
 
     expect(await small.readPaused(runId, alice)).toMatchObject({ status: 'paused', pause: { id: 'pause-1' } });
-    const { keepPaused } = await claimPausedRun(small, paused, alice, 1000, { id: 'o2' });
-    expect(await keepPaused()).toBe(true);
+    await keepCorrection(small, paused, alice, { id: 'o2' });
     expect(await small.readPaused(runId, alice)).toMatchObject({ pause: { arguments: { id: 'o2' } } });
     await small.onShutdown();
+  });
+
+  it('claims the run with the arguments kept last, and keeps them when it is not resumed after all', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const paused = (await store.readPaused(runId, alice)) as CodeCallPausedRunRecord;
+    const corrected = await keepCorrection(store, paused, alice, { id: 'o2' });
+    await keepCorrection(store, paused, alice, { id: 'o3' });
+
+    const { run, keepPaused } = await claimPausedRun(store, corrected, alice, 1000);
+
+    expect(run.pause.arguments).toEqual({ id: 'o3' });
+    expect(await keepPaused()).toBe(true);
+    expect(await store.readPaused(runId, alice)).toMatchObject({ pause: { arguments: { id: 'o3' } } });
+  });
+
+  it('notes the arguments of every resume, also of two that read the run before either of them kept its own', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const paused = (await store.readPaused(runId, alice)) as CodeCallPausedRunRecord;
+
+    await keepCorrection(store, paused, alice, { id: 'o2' });
+    await keepCorrection(store, paused, alice, { id: 'o3' });
+    const { run } = await claimPausedRun(store, paused, alice, 1000);
+
+    const { position } = paused.pause.call;
+    expect(run.pause).toMatchObject({
+      arguments: { id: 'o3' },
+      sentArguments: { [argumentsHashOf({ id: 'o2' })]: position, [argumentsHashOf({ id: 'o3' })]: position },
+    });
+  });
+
+  it('refuses new corrected arguments once the record has no room to note them, and forgets none', async () => {
+    const records = (await createStorage({ type: 'memory' })).namespace('codecall-runs');
+    const small = new CodeCallRunStore(new ResultHandleStore(records, 60), {
+      maxRecordBytes: 2048,
+      resume: true,
+      claims: records.namespace('claims'),
+    });
+    const runId = (await small.keep(alice, pausedRun())) as string;
+    const read = async () => (await small.readPaused(runId, alice)) as CodeCallPausedRunRecord;
+    const kept: string[] = [];
+    const refusedAt = async (): Promise<string> => {
+      for (let n = 0; n < 100; n++) {
+        const id = `order-${n + 100}`;
+        try {
+          await keepCorrection(small, await read(), alice, { id });
+          kept.push(id);
+        } catch (error: unknown) {
+          expect(error).toMatchObject({ code: 'RUN_CORRECTION_TOO_LARGE' });
+          return id;
+        }
+      }
+      throw new Error('never refused');
+    };
+
+    const refused = await refusedAt();
+
+    const { pause } = await read();
+    expect(kept.length).toBeGreaterThan(2);
+    expect(pause.arguments).toEqual({ id: kept.at(-1) });
+    expect(kept.map((id) => sentForCallOf(pause, { id }))).toEqual(kept.map(() => pause.call.position));
+    expect(sentForCallOf(pause, { id: refused })).toBeUndefined();
+    await expect(keepCorrection(small, await read(), alice, { id: kept[0] })).resolves.toMatchObject({
+      pause: { arguments: { id: kept[0] } },
+    });
+    await small.onShutdown();
+  });
+
+  it('knows the arguments of a resume that was refused, and after two of them takes any for such', async () => {
+    const runId = (await store.keep(alice, pausedRun())) as string;
+    const [first, second, third] = ['o1', 'o2', 'o3'].map((id) => argumentsHashOf({ id })) as [string, string, string];
+    const known = () => Promise.all([first, second, third].map((hash) => store.mayBeUnplaced(runId, alice, hash)));
+    expect(await known()).toEqual([false, false, false]);
+
+    await store.noteUnplaced(runId, alice, first, 60);
+    await store.noteUnplaced(runId, alice, first, 60);
+    expect(await known()).toEqual([true, false, false]);
+
+    await store.noteUnplaced(runId, alice, second, 60);
+    expect(await known()).toEqual([true, true, true]);
+    expect(await store.mayBeUnplaced(runId, callerOf('session-2', 'eve'), first)).toBe(false);
   });
 
   it('keeps a paused run for its own TTL', async () => {

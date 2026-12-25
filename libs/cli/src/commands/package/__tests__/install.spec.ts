@@ -441,17 +441,21 @@ describe('runInstall', () => {
   });
 
   describe('copied files', () => {
+    /** The install stops before npm runs and before a file is copied */
+    async function expectNoBundle(bundle: string): Promise<void> {
+      await expect(install()).rejects.toThrow(`The package has no file "${bundle}"`);
+      expect(fs.existsSync(path.join(appsDir, 'demo-app'))).toBe(false);
+      expect(runCmd).not.toHaveBeenCalled();
+      expect(registerApp).not.toHaveBeenCalled();
+    }
+
     it('does not follow a symlink that points outside the package', async () => {
       const hostSecret = path.join(homeDir, 'host-secret.txt');
       fs.writeFileSync(hostSecret, 'HOST-ONLY', 'utf-8');
       writePackage({ name: 'demo-app', bundle: 'bundle.js' });
       fs.symlinkSync(hostSecret, path.join(packageDir, 'bundle.js'));
 
-      await install();
-
-      const copied = path.join(appsDir, 'demo-app', 'bundle.js');
-      expect(fs.existsSync(copied)).toBe(false);
-      expect(registerApp).toHaveBeenCalled();
+      await expectNoBundle('bundle.js');
     });
 
     it('does not follow a symlinked directory on the way to the bundle', async () => {
@@ -461,9 +465,7 @@ describe('runInstall', () => {
       writePackage({ name: 'demo-app', bundle: 'nested/bundle.js' });
       fs.symlinkSync(hostDir, path.join(packageDir, 'nested'));
 
-      await install();
-
-      expect(fs.existsSync(path.join(appsDir, 'demo-app', 'nested', 'bundle.js'))).toBe(false);
+      await expectNoBundle('nested/bundle.js');
     });
 
     it('follows a symlink that stays inside the package', async () => {
@@ -483,13 +485,24 @@ describe('runInstall', () => {
       expect(fs.readFileSync(path.join(appsDir, 'demo-app', 'nested', 'bundle.js'), 'utf-8')).toBe('nested();');
     });
 
-    it('skips a bundle that is not a regular file', async () => {
+    it('refuses a bundle that is not a regular file', async () => {
       writePackage({ name: 'demo-app', bundle: 'bundle.js' });
       fs.mkdirSync(path.join(packageDir, 'bundle.js'), { recursive: true });
 
-      await install();
+      await expectNoBundle('bundle.js');
+    });
 
-      expect(fs.existsSync(path.join(appsDir, 'demo-app', 'bundle.js'))).toBe(false);
+    it('refuses a package without its bundle, and leaves an installed app as it is', async () => {
+      const installed = path.join(appsDir, 'demo-app', 'bundle.js');
+      fs.mkdirSync(path.dirname(installed), { recursive: true });
+      fs.writeFileSync(installed, 'first();', 'utf-8');
+      writePackage({ name: 'demo-app', bundle: 'bundle.js' });
+
+      await expect(install()).rejects.toThrow('The package has no file "bundle.js", the bundle its manifest names.');
+
+      expect(fs.readFileSync(installed, 'utf-8')).toBe('first();');
+      expect(runCmd).not.toHaveBeenCalled();
+      expect(registerApp).not.toHaveBeenCalled();
     });
   });
 

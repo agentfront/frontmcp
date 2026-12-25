@@ -17,6 +17,8 @@ export interface RunReplayPending {
 /** What a run that is run again replays: the calls its journal recorded, and the clock and random values it read. */
 export type RunReplaySource = Pick<CodeCallRunRecord, 'journal' | 'clock' | 'random' | 'outputs'> & {
   pending?: RunReplayPending;
+  /** What the run's resumes sent so far, for its next pause (see `CodeCallRunPause.sentArguments`). */
+  sentArguments?: Record<string, number>;
 };
 
 /** What the runtime reads for a run that may be replayed. */
@@ -254,6 +256,11 @@ export class RunReplay {
     if (pending?.arrivedAtMs !== undefined && resumedAt !== undefined)
       return pending.arrivedAtMs + point.at - resumedAt;
     return point.at - this.startedAt;
+  }
+
+  /** Whether the call at `callIndex` runs with the agent's corrected arguments. */
+  isCorrected(callIndex: number): boolean {
+    return this.pendingAt(callIndex) && this.source?.pending?.arguments !== undefined;
   }
 
   /** The arguments the call at `callIndex` runs with: the agent's corrected ones for the pending call. */

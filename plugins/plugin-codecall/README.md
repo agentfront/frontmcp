@@ -264,12 +264,12 @@ uncaught, before its tool ran: its input, or a [budget](#budgets) as the tool st
 those beside it in a `parallel()`, see [Inside `parallel()`](#inside-parallel)) get their recorded results without
 running again, `Date` and `Math.random()` read their recorded values, and the paused call runs live, then the rest of
 the script. Its optional `arguments` replace the paused call's arguments, and only that call's; the
-recorded results and the script's variables never change. A run that pauses at that same call again keeps them, so a
-later resume without `arguments` runs the call with them. Arguments that would take the record past
-`runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), and the run stays paused as it was. The answer is a `codecall.execute` result, which may pause
-again at a later call. `codecall.status` reads a run's status (`paused` and until when, `resuming` while a resume
-runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a paused run: a later resume or retry of it gets
-`RUN_CANCELLED`.
+recorded results and the script's variables never change. Send `position` with them, the `paused.call.position` of the
+answer: when the run is paused before another call by then, nothing runs (see **The call they are for** below). The run
+keeps the arguments sent last until the call ran, so a later resume without `arguments` runs the call with them. The
+answer is a `codecall.execute` result, which may pause again at a later call. `codecall.status` reads a run's status
+(`paused` and until when, `resuming` while a resume runs it, `cancelled`, or how it ended), and `codecall.cancel` ends a
+paused run: a later resume or retry of it gets `RUN_CANCELLED`.
 
 A client that cancels the request of a `codecall.execute` or `codecall.resume` ends the run too, at once: the script
 calls no further tool, a tool still running gets the abort on `this.signal`, a call that waited for a budget or an
@@ -308,9 +308,40 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   and its resumes fail.
 - **Its owner.** Only the session and caller that started the run can resume, read or cancel it; anyone else is told
   it is not found. A resume checks again that the caller may call each tool whose result it replays, and every live
-  call goes through the policy, the review and the call flow as usual. Corrected `arguments` go to the server's
-  reviewers first (`reviewer`, `provider`), as the one-call script `codecall.invoke` would send them; anything but
-  `allow` is the answer, and the run stays paused.
+  call goes through the policy, the review and the call flow as usual.
+- **Refused, still paused.** A resume refused before any call leaves the run paused before the same call, with the
+  corrected arguments the resume sent for it, and its answer has `paused`.
+  When a tool whose result the run replays is no longer allowed, the answer is `denied` and names the calls that already
+  ran; the run can be resumed once the tool is allowed again. To go on without that tool, `codecall.cancel` the run
+  **before** sending the calls that did not run in a new script: were the run resumed after all, it would make them a
+  second time.
+- **Corrected arguments.** They go to the server's reviewers first (`reviewer`, `provider`), as the one-call script
+  `codecall.invoke` would send them. When the reviewers want a person's approval, the person is asked in the same
+  request where the server and the client support [elicitation](#approvals). With the Approval plugin and no elicitation
+  the answer is `needs_approval`: once it is granted, resume the run without `arguments`. When the caller may not call
+  the tool with them, no reviewer and no person is asked: the answer is `denied`, or, on a server without reviewers,
+  `tool_error`, since the call then fails as it runs. Any answer of the reviewers but `allow`, a review that fails, and
+  a person who does not approve, leave the run paused. The run keeps the corrected arguments through all of these: a
+  later resume without `arguments` sends them to the reviewers again, and never makes the call as the script had it.
+- **The call they are for.** Corrected arguments are for one call. With `position` it is the call at that position.
+  Without it, arguments the run was sent before are for the call they were first sent for, and new ones for the call the
+  run is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with
+  `paused`, its `reason` names both calls and says how to go on, and the run stays paused. So a `codecall.resume` with
+  `position` is safe to send again: once its call ran, it runs nothing. A later call that needs the same arguments as an
+  earlier one needs its `position`, and so do new arguments when it cannot be told which call they are for: in a retry
+  whose `requestState` is missing or cannot be verified, and when a resume with them was refused or failed before the
+  run took them, for example while another request was resuming it. Once that happened to two different sets, any new
+  arguments need it. When the server could not note the arguments of a refused resume, the answer says so: send them
+  again only with `position`. Send it as well from a tool of yours that asks the client before it calls
+  `codecall.resume`: another request may resume the run meanwhile, and only `position` says which call the tool's
+  arguments are for. A `codecall.resume` that stopped at a later call for the client goes on in its retry with a
+  verified `requestState`, and that call runs with the arguments it had when the client was asked, or not at all (see [A
+  request to the client](#a-request-to-the-client)).
+- **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
+  room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
+  stays paused with those it has. When a resumed run stops again and its record has no room, it is not paused, as with
+  results that take too much: the answer has no `paused`, and its `trace` lists the calls that ran, unless
+  `trace.level` is `'off'`.
 - **Limits.** A paused run waits `runs.pause.waitSeconds` (30 minutes) and lives `runs.pause.lifetimeSeconds` (30
   minutes) from its first start, whichever ends first; after that a resume is told it is not found. The paused record
   holds the script, the results and clock and random values of the calls before the paused one, the arguments of those
@@ -378,27 +409,33 @@ at that call, the calls that completed before it and beside it with their result
 
 - **The retry continues the run.** On 2026-07-28 the `input_required` result's `requestState` carries the run and its
   pause (signed and bound to the caller and the request), so the client's retry, with its answers, continues it. On
-  2025-11-25 there is nothing to carry: the same `codecall.execute` (same script and `allowedTools`) from the same
-  owner continues the run while it waits, for example after the user connected the account the `-32042` page or the
-  `isError` result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it
-  `paused`. The calls that completed answer from the record and never run again; the stopped call runs again, from its
-  start, with the same idempotency key, then the rest of the script. A tool that calls `codecall.execute` or
-  `codecall.resume` more than once in one request gets each call's own continuation back; a call whose run already
-  answered in that request, after a person approved it or a call with effects, does not run again on the retry, which
-  gets what it answered (see [Several calls in one request](#several-calls-in-one-request)), or `RUN_ALREADY_ENDED`
-  without `review` and `budgets`, whose storage keeps that. When the request cannot be
-  linked to the pause (the store failed) and the request carries no continuation, the run answers with its `runId`
-  and `paused` instead of the request, saying to continue it with `codecall.resume`, so the retry does not run the
-  script again.
+  2025-11-25 there is nothing to carry: the same `codecall.execute` (same script and `allowedTools`) from the same owner
+  continues the run while it waits, for example after the user connected the account the `-32042` page or the `isError`
+  result asked for. `codecall.resume` with the `runId` continues it too, and `codecall.status` shows it `paused`. What
+  the client answers is about the call as it was asked: when a `codecall.resume` gave the call other arguments since, a
+  retry on 2026-07-28 runs nothing, also when it sends the arguments the client was asked about, and answers `denied`
+  with `paused`, or `RUN_NOT_PAUSED` once the run went on. So does a retry whose `requestState` expired, is missing or
+  cannot be verified, once a `codecall.resume` gave the call arguments: resume the run, and the client is asked again.
+  Such a retry of a `codecall.resume` that sends `arguments` is a new resume instead. A resume that is still checked
+  when another one gives the call other arguments runs nothing either, with the same answer. The calls that completed
+  answer from the record and never run again; the stopped call runs again, from its start, with the same idempotency
+  key, then the rest of the script. A tool that calls `codecall.execute` or `codecall.resume` more than once in one
+  request gets each call's own continuation back; a call whose run already answered in that request, after a person
+  approved it or a call with effects, does not run again on the retry, which gets what it answered (see [Several calls
+  in one request](#several-calls-in-one-request)), or `RUN_ALREADY_ENDED` without `review` and `budgets`, whose storage
+  keeps that. When the request cannot be linked to the pause (the store failed) and the request carries no continuation,
+  the run answers with its `runId` and `paused` instead of the request, saying to continue it with `codecall.resume`, so
+  the retry does not run the script again.
 - **Each call asks under its own keys.** A call's requests for input are keyed by the run and the call's position
-  (`codecall/<runId>/<position>/elicitation-1`), and CodeCall's own question about a person's approval by the run and
-  the approval it asks for (`codecall/<runId>/<position>/approval/<the hash in approval.id>/elicitation-1`): two calls
-  of a `parallel()` that ask at once get one question each, and each gets its own answer, whatever order they ask in on
-  the retry. Every call that asked runs again on the retry; none is answered from the record. When the script runs again
-  from its start, a call that asked keeps the position it asked at, also when the script makes its calls in another
-  order. What the tool of a `codecall.invoke` asks keeps the keys it has without CodeCall (`elicitation-1`), and what a
-  tool asks that another tool calls with `this.callTool()`, `codecall.invoke` too, is keyed by that call
-  (`tool:<name>:<n>/elicitation-1`).
+  (`codecall/<runId>/<position>/elicitation-1`), and once a `codecall.resume` corrected its arguments, by their hash too
+  (`codecall/<runId>/<position>/<hash>/elicitation-1`): the client is asked again when the call gets others. CodeCall's
+  own question about a person's approval is keyed by the run and the approval it asks for
+  (`codecall/<runId>/<position>/approval/<the hash in approval.id>/elicitation-1`). Two calls of a `parallel()` that ask
+  at once get one question each, and each gets its own answer, whatever order they ask in on the retry. Every call that
+  asked runs again on the retry; none is answered from the record. When the script runs again from its start, a call
+  that asked keeps the position it asked at, also when the script makes its calls in another order. What the tool of a
+  `codecall.invoke` asks keeps the keys it has without CodeCall (`elicitation-1`), and what a tool asks that another
+  tool calls with `this.callTool()`, `codecall.invoke` too, is keyed by that call (`tool:<name>:<n>/elicitation-1`).
 - **Once.** The retry claims the pause as a resume does: of two retries, on this instance or another one sharing the
   storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired or already
   went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), one whose run `codecall.cancel` ended gets `RUN_CANCELLED`,
@@ -414,7 +451,7 @@ at that call, the calls that completed before it and beside it with their result
   the stop and its retry. Replayed calls are not counted again.
 - **When the run cannot pause** (no owner, `runs.resume` off, a call still running, results past
   `runs.maxRecordBytes`): the request goes out only from `codecall.execute`, and only when no call besides the one whose
-  request goes out reached a tool without `readOnlyHint` (a call beside it that asked too, after it entered its tool,
+  request goes out reached a tool with effects (a call beside it that asked too, after it entered its tool,
   counts), so the retry runs the script again and repeats only reads (it keeps the
   run id, so the calls ask under the same keys). Otherwise the run ends `tool_error`, saying to call the tool on its own
   with `codecall.invoke`, and the request does not go out.
@@ -581,12 +618,12 @@ the review's.
 With `review` on, `codecall.execute` has four more statuses, and its description lists them (with only
 [`budgets`](#budgets) on, it has `needs_approval` and `denied`, and its description says what a budget stop means):
 
-| `status`         | Payload                                                             | What the agent does                                                                                                                                                                                                   |
-| ---------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `needs_changes`  | `findings`: `rule`, `message`, `location`, `suggestion`, `toolName` | Fixes the script and sends it again.                                                                                                                                                                                  |
-| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                        | Waits for a person to approve, then resumes the run with `codecall.resume` when it has `paused`, or sends the same script again.                                                                                      |
-| `denied`         | `reason`, `findings?`                                               | Doesn't retry.                                                                                                                                                                                                        |
-| `review_failed`  | `error.message`                                                     | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. |
+| `status`         | Payload                                                                         | What the agent does                                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `needs_changes`  | `findings` (`rule`, `message`, `location`, `suggestion`, `toolName`), `paused?` | Fixes the script and sends it again. With `paused`, sends corrected arguments and their `position` with `codecall.resume`, or cancels the run first.                                                                                                          |
+| `needs_approval` | `reason`, `approval`, `findings?`, `paused?`                                    | Waits for a person to approve, then resumes the run with `codecall.resume` when it has `paused`, or sends the same script again.                                                                                                                              |
+| `denied`         | `reason`, `findings?`, `paused?`                                                | Doesn't retry. With `paused`, does what the reason says: resumes the run once the reason is gone, or with other arguments and their `position`, or cancels it before it sends the calls that did not run in a new script.                                     |
+| `review_failed`  | `error.message`, `paused?`                                                      | Reads the message: a review that failed before the script ran nothing, and the same script can be sent again; one that failed at a call stopped the run after the calls before it, whose effects are not rolled back. With `paused`, resumes the run instead. |
 
 A refused script runs no statement. A call the rules refuse while the script runs (a computed argument of the wrong
 type, a computed tool name) throws in the script, which may catch it; uncaught, it ends the run with that status. A
@@ -600,12 +637,17 @@ script is sent again.
 
 A run that cannot pause (without `runs.resume`, without an owner, on a runtime that cannot replay, or when its record
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
-without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
+with effects has run (one without `readOnlyHint`, or with `destructiveHint`: sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
 finding (`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it
-in a script of their own. No approval is asked for, by elicitation either. When only tools with `readOnlyHint` ran,
-a person is asked on protocol 2026-07-28, where the client's retry runs the script again. On an earlier protocol the
-answer would come too late for the run, so nobody is asked: it waits for the Approval plugin (`needs_approval`), or is
-`denied` without it, saying which calls already ran.
+in a script of their own. No approval is asked for, by elicitation either. When only tools without effects ran,
+nobody is asked through elicitation either, since the script would stop at that call again: it waits for the Approval
+plugin (`needs_approval`), or is `denied` without it, saying which calls already ran, so the rest goes in a new script.
+On protocol 2026-07-28 a person is asked in one such case: a call beside the one to approve took too long to end. The
+client's retry runs the script again, and the approved call runs if the other one ends in time, else it is `denied`.
+
+When no call ran before it, a person is asked, and once they approve, the script runs again from its start. Their
+answer is for the call with the arguments they saw. A script that takes those from `Date` or `Math.random()` makes
+another call then: nobody is asked again, and the call is `denied`, with a reason that says to write its arguments out.
 
 ### Approvals
 
@@ -623,10 +665,10 @@ finds a grant holds it, for itself and its resumes, and another run of the same 
 again when the tools its names reach change, and when a tool is added to or removed from a namespace whose name is
 anywhere in the script, in a string or a comment too (any namespace, when the script has a `\u` escape in it). A script
 that computes a tool's name, or has more calls than the review lists, asks again when any tool it may call is added or
-removed. In a run they reviewed, each call goes to the tool its name reached at the
-review; when the tools changed since, the call is `denied`, and the script sent again is reviewed anew. Enclave keeps the reviewers' decisions by the
-script's SHA-256 for 5 minutes, so the same script sent again within that time gets the same answer without a new
-model call.
+removed. In a run they reviewed, each call goes to the tool its name reached at the review; when the tools changed
+since, the call is `denied`, and the script is reviewed anew once the paused run is resumed, or, when it did not pause,
+once the script is sent again. Enclave keeps the reviewers' decisions by the script's SHA-256 for 5 minutes, so the same
+script sent again within that time gets the same answer without a new model call.
 
 A person approves through one of two channels:
 
@@ -672,11 +714,11 @@ asked for once; when its tool then asks the client for input itself, a person wh
 refusal is an error result whose structured content is the same payload. Tools a client calls directly (listed in
 `codecall_opt_in` or `metadata_driven`, or with `visibleInListTools: true`) are not reviewed yet.
 
-With `runs` off (`runs: { enabled: false }`) there is nothing to resume, so on protocol 2026-07-28 a script runs again
-from its start with each answer. A script that makes other calls before one that needs approval as it is made (the
-review cannot read its arguments in the script, or a budget is used up), or several such calls, can then end
-`needs_approval` or `denied` although the person approved each, with an approved call made, also more than once: such a
-script needs a run that can pause. That takes `runs.enabled` and `runs.resume`, and an owner below
+With `runs` off (`runs: { enabled: false }`) there is nothing to resume, so a script runs again from its start with
+each answer. Of several calls that need approval as they are made (the review cannot read their arguments in the
+script, or a budget is used up), the first runs once it is approved, and nobody is asked about the next: the answer is
+`needs_changes` or `denied`, and names the calls that ran. A script with several such calls, or with other calls before
+one, needs a run that can pause. That takes `runs.enabled` and `runs.resume`, and an owner below
 `runs.maxRecordsPerOwner`.
 
 ### Several calls in one request
@@ -687,7 +729,7 @@ request, whether they are made at once or in turn, also when another tool calls 
 
 - Calls made at once ask together, in one answer. Calls made in turn ask one after the other, one round each.
 - Each question is asked once, also one a called tool asks itself, and each call runs once. A call a person approved
-  that finished in an earlier round, or a script in which a tool without `readOnlyHint` ran, is not asked about and does
+  that finished in an earlier round, or a script in which a tool with effects ran, is not asked about and does
   not run again: it answers what it answered then, unless the caller may no longer call one of the tools the script (or
   `codecall.invoke`) called. Those are the ones judged again, not the tools that such a tool called through CodeCall in
   its turn. The answer is kept in `review.storage` (or
@@ -710,7 +752,7 @@ request, whether they are made at once or in turn, also when another tool calls 
 - A `codecall.invoke` that needed no approval runs in every round, like the rest of the tool's code: make one whose tool
   has effects after the calls that ask.
 - The answer that asks the person waits up to 30 seconds for the CodeCall calls still running beside it. One that takes
-  longer goes on when a person approved it, or when it reached a tool without `readOnlyHint`: the next round waits for
+  longer goes on when a person approved it, or when it reached a tool with effects: the next round waits for
   it, up to 30 seconds more, before it starts any other CodeCall call, and gets what it answered. While it still runs
   then, the round runs nothing and answers `RUN_STILL_RUNNING`: the same request sent again later gets the answer and
   goes on. Any other one is stopped, and the next round runs it again. A CodeCall call the tool makes after that answer
@@ -789,12 +831,13 @@ async execute({ ids }: { ids: string[] }) {
 - **A stopped run pauses.** With `runs.resume`, a run a budget stopped, before the call or as its tool started, is kept
   [paused](#pause-and-resume) at that call where it can be: once a person approves it, the window resets or the store
   answers, `codecall.resume` runs it from that call, and the calls before it are answered from the record. The
-  findings say so. Where the run can't pause, an approved script runs again from the start, so once a tool without
-  `readOnlyHint` ran in the script, a call over a budget gets `needs_changes` (`approval-after-effects`), as review
-  answers, rather than an approval that would run that tool again. After read-only calls, the calls before the
-  approved one run and count again, and each that is over the limit asks for its own approval; an approval is bound to
-  its place, so an earlier identical call never spends it. On protocol 2026-07-28 a script with two calls over a budget
-  needs a run that can pause: without one it ends `needs_approval` after both were approved, and the first runs twice.
+  findings say so. Where the run can't pause, an approved script runs again from the start, so once a tool with
+  effects ran in the script, a call over a budget gets `needs_changes` (`approval-after-effects`), as review
+  answers, rather than an approval that would run that tool again. After read-only calls nobody is asked through
+  elicitation, as review answers. Once the Approval plugin grants the call, the script is sent again: the calls before
+  the approved one run and count again, and each that is over the limit needs its own approval; an approval is bound to
+  its place, so an earlier identical call never spends it. A script with two calls over a budget needs a run that can
+  pause: without one the first runs once it is approved, and nobody is asked about the second.
 - **The call that crosses a `recordsChanged` limit runs.** A call's records changed are known only once it ran, so the
   call that takes a caller past a `recordsChanged` limit runs, and the next one is stopped; calls that start together
   can each run before any of them reports. A `toolCalls` limit holds for calls that start together, in a `parallel()`
@@ -805,7 +848,8 @@ async execute({ ids }: { ids: string[] }) {
   FrontMCP 1.x are not read by 2.0, so each signed-in caller starts its windows again.
 - **Shared counts.** Each count is one key per budget, caller (as a SHA-256) and window, added to with an atomic
   increment and kept for at least the window. On Redis or SQLite every instance on the store counts together; in
-  memory each instance counts alone. CodeCall's reserved names are never counted.
+  memory each instance counts alone. CodeCall's reserved names are never counted. Cloudflare KV cannot count: with it as
+  `budgets.storage` every call is refused, whatever the budgets count, and the server warns when it starts.
 - **A store that fails closes.** When the budgets can't be checked (the counts or an approval can't be read), the call
   is `denied` (`budget-unavailable`), and once a count couldn't be kept, or a refused call couldn't be taken back off
   the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names

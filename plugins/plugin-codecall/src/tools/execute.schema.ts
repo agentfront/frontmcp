@@ -33,7 +33,7 @@ const REVIEW_LINE =
   '\nREVIEW: the server checks each script and call first. ' +
   'needs_changes: fix what the findings say and send again. ' +
   'needs_approval: a person approves, then codecall.resume the run if the result has "paused", else send the same script again. ' +
-  'denied: do not retry. review_failed: its message says whether anything ran.';
+  'denied: do not retry; with "paused", its reason says what to do. review_failed: its message says whether anything ran.';
 
 /** How a script keeps values for the caller's later scripts, for `keep.ttlSeconds`. */
 function keepLineOf(ttlSeconds: number): string {
@@ -57,8 +57,9 @@ const BUDGET_PAUSED_LINE = ' With "paused", codecall.resume the run instead, onc
 const PAUSED_LINE =
   '\nPAUSED: a result with "paused" stopped before that call, which did not run. Calls before or beside it in a ' +
   'parallel() that completed ran once, and resume answers them from the record; other refused calls are asked again. ' +
-  'Fix the cause (approval, or corrected arguments), then codecall.resume { runId, arguments? } instead of sending ' +
-  'the script again; codecall.cancel drops the run.';
+  'Fix the cause (approval, or corrected arguments), then codecall.resume { runId, arguments?, position? } instead of ' +
+  'sending the script again, with paused.call.position as the position of corrected arguments; codecall.cancel drops ' +
+  'the run.';
 
 /**
  * The `codecall.execute` description for the server's resolved `vm` options, whether its `review` is on, how long

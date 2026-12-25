@@ -102,6 +102,7 @@ describe('install types', () => {
       '@acme/demo-app@git+https://example.com/acme/demo-app.tgz',
       'demo-app@git://example.com/acme/demo-app.tar.gz',
       'demo-app@git@example.com:acme/demo-app.tgz',
+      'builds/10:00/demo-app.tgz',
       'demo-app@https://github.com/acme/demo-app.tgz',
       'demo-app@file:../demo-app',
       'demo@npm:acme/demo-app',
