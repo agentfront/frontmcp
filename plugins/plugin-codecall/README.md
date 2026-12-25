@@ -285,6 +285,8 @@ paused run.
   `position` is safe to send again: once its call ran, it runs nothing. A later call that needs the same arguments as an
   earlier one needs its `position`, and so do new arguments of a resume that was refused before the run took them, for
   example while another request was resuming it. Once two different sets were refused so, any new arguments need it.
+  Update every instance that shares `runs.storage` before clients rely on `position`, and stop relying on it before you
+  roll one back: versions up to 1.15.9 do not read it, and give the arguments to the call the run is paused before.
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has.

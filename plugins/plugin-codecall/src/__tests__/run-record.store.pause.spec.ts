@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { ResultHandleStore } from '@frontmcp/plugin-result-handles';
+import { PublicMcpError } from '@frontmcp/sdk';
 import {
   canonicalJson,
   createStorage,
@@ -206,7 +207,9 @@ describe('paused runs in the run store', () => {
       return undefined;
     };
 
-    expect(await keepUntilRefused()).toMatchObject({ code: 'RUN_CORRECTION_TOO_LARGE' });
+    const refusal = await keepUntilRefused();
+    expect(refusal).toBeInstanceOf(PublicMcpError);
+    expect(refusal).toMatchObject({ code: 'RUN_CORRECTION_TOO_LARGE' });
 
     const { pause } = await read();
     expect(kept.length).toBeGreaterThan(2);

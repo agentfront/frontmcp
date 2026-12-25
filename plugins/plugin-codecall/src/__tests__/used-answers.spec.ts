@@ -7,6 +7,9 @@ async function storageOf(maxEntries?: number): Promise<NamespacedStorage> {
   return root.namespace('codecall-approvals');
 }
 
+/** What Cloudflare KV fails with. */
+class KvError extends Error {}
+
 /**
  * Cloudflare KV over what it keeps, with how long it was told to keep each key. `failing` has how many times each
  * operation is to fail; `isShown` whether reads show what was written.
@@ -18,7 +21,7 @@ async function kvStorageOf(failing: { get?: number; put?: number; delete?: numbe
   const during = (operation: 'get' | 'put' | 'delete') => {
     const left = failing[operation] ?? 0;
     failing[operation] = left - 1;
-    if (left > 0) throw new Error(`KV ${operation} failed`);
+    if (left > 0) throw new KvError(`KV ${operation} failed`);
   };
   const namespace = {
     get: async (key: string) => (during('get'), (kv.isShown && kept.get(key)) || null),
@@ -81,7 +84,9 @@ describe('UsedAnswers', () => {
     const storage = await storageOf(1);
     await storage.set('another', 'entry');
 
-    await expect(new UsedAnswers(storage).use('question-1', inAnHour())).rejects.toThrow('The memory store is full');
+    const used = new UsedAnswers(storage).use('question-1', inAnHour());
+    await expect(used).rejects.toThrow(RangeError);
+    await expect(used).rejects.toThrow('The memory store is full');
   });
 
   it('notes an answer in a memory store without a limit, whatever else it holds', async () => {
@@ -155,7 +160,9 @@ describe('UsedAnswers', () => {
     it.each(['get', 'put'] as const)('fails when a %s fails', async (operation) => {
       const { storage } = await kvStorageOf({ [operation]: 1 });
 
-      await expect(new UsedAnswers(storage).use('question-1', inAnHour())).rejects.toThrow(`KV ${operation} failed`);
+      const used = new UsedAnswers(storage).use('question-1', inAnHour());
+      await expect(used).rejects.toThrow(KvError);
+      await expect(used).rejects.toThrow(`KV ${operation} failed`);
     });
   });
 });
