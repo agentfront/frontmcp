@@ -16,6 +16,11 @@ import { parseRange, parseVersion, UpgradeError } from '../versions';
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../../..');
 
+interface WorkspaceManifest {
+  name: string;
+  peerDependencies?: Record<string, string>;
+}
+
 /** The 2.0 entries an automatic fix covers, and the fix's id. */
 const AUTO_FIXES_IN_TWO: Record<string, string> = {
   'BC2-043': 'serving-mode-hybrid',
@@ -98,6 +103,39 @@ describe('breaking-changes catalog', () => {
       Object.entries(entry.peerRanges ?? {}).map(([name, range]) => ({ id: entry.id, name, range })),
     );
     expect(ranges.filter(({ range }) => !parseRange(range))).toEqual([]);
+  });
+
+  // An exact or `~` pin is raised to the version a range starts at, so each package has to accept that very version.
+  it('starts each of these ranges at a version every package of this repository takes as its peer', () => {
+    const { satisfies } = jest.requireActual<{ satisfies(version: string, range: string): boolean }>('semver');
+    const manifests = ['libs', 'plugins', 'adapters'].flatMap((folder) =>
+      fs
+        .readdirSync(path.join(REPO_ROOT, folder))
+        .map((name) => path.join(REPO_ROOT, folder, name, 'package.json'))
+        .filter((file) => fs.existsSync(file))
+        .map((file) => JSON.parse(fs.readFileSync(file, 'utf8')) as WorkspaceManifest),
+    );
+    const compared = entriesInTwo.flatMap((entry) =>
+      Object.entries(entry.peerRanges ?? {}).flatMap(([name, range]) =>
+        manifests.flatMap((manifest) => {
+          const peer = manifest.peerDependencies?.[name];
+          const version = parseRange(range)?.version ?? '';
+          return peer
+            ? [
+                {
+                  text: `${entry.id} ${name}@${version}: ${manifest.name} takes ${peer}`,
+                  fits: satisfies(version, peer),
+                },
+              ]
+            : [];
+        }),
+      ),
+    );
+
+    expect(compared.map(({ text }) => text)).toContainEqual(
+      expect.stringMatching(/^BC2-195 ioredis@.*@frontmcp\/sdk /),
+    );
+    expect(compared.filter(({ fits }) => !fits).map(({ text }) => text)).toEqual([]);
   });
 
   it('names only automatic fixes the CLI has, each for one entry', () => {
