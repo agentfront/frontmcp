@@ -307,12 +307,13 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
   const taskPrincipal = transportPrincipal ?? resolveTaskPrincipal(authInfo, isAnonymous);
   const params = (body['params'] as Record<string, unknown> | undefined) ?? {};
   const serverInfo = scope.metadata.info as Implementation;
+  const isShaped = isShapedPerCaller(scope, method);
   const decorate = (raw: Record<string, unknown>): Record<string, unknown> =>
     decorateResult(orderListResult(method, raw), {
       method,
       serverInfo,
-      // Read once the answer is built: a call may load a lazy app, whose hooks then shape its answer
-      cacheScope: resolveCacheScope(isAnonymous, isShapedPerCaller(scope, method)),
+      // Read again once the answer is built: a call may load a lazy app, whose hooks then shape its answer
+      cacheScope: resolveCacheScope(isAnonymous, isShaped || isShapedPerCaller(scope, method)),
       traceContext,
     });
 

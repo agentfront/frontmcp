@@ -279,7 +279,7 @@ it.each(FIXTURE_COMPILERS)(
 it.each(FIXTURE_COMPILERS)(
   'runs a static step of a flow class on the class, where another decorator returns a function in its place (%s)',
   async (compiler) => {
-    const { Steps, Own } = load(
+    const { Steps, Child, Own } = load(
       compiler,
       `const replaced = (cls: any, _context?: unknown): any => {
         const make: any = function (...args: unknown[]) { return Reflect.construct(cls, args, make); };
@@ -290,6 +290,11 @@ it.each(FIXTURE_COMPILERS)(
         static label() { return 'steps'; }
         @ToolHook.Will('execute') static check(this: any, ctx: any) { ctx.ran = this.label(); }
       }
+      class Base {
+        static label() { return 'base'; }
+        @ToolHook.Will('execute') static check(this: any, ctx: any) { ctx.ran = this.label(); }
+      }
+      export class Child extends Base { static override label() { return 'child'; } }
       export class Own extends (Steps as any) {
         static label() { return 'own'; }
         static check(this: any, ctx: any) { ctx.ran = this.label(); }
@@ -302,6 +307,8 @@ it.each(FIXTURE_COMPILERS)(
     };
 
     expect(await ranBy(Steps)).toBe('steps');
+    // As for each static method that is inherited, `this` is the class it is called on
+    expect(await ranBy(Child)).toBe('child');
     expect(await ranBy(Own)).toBe('own');
   },
 );
