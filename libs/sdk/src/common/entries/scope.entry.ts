@@ -50,8 +50,8 @@ import type { HealthProbeDefinition } from '../types/options/health';
 import { normalizeEntryPrefix, normalizeScopeBase } from '../utils';
 import { BaseEntry } from './base.entry';
 
-/** The registries of an app loaded after startup. */
-export type LateAppRegistries = Omit<EnforcedMetadataScope, 'hooks'>;
+/** The registries of an app loaded after startup, and its id. */
+export type LateAppRegistries = Omit<EnforcedMetadataScope, 'hooks'> & { readonly id: string };
 
 /** The kinds of entry an app may add after startup that the scope serves only once it has one. */
 export type LateEntryKind = 'agents' | 'skills';

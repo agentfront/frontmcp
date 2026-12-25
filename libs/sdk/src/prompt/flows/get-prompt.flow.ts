@@ -437,7 +437,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
       const context = prompt.create(parsedArgs, { ...ctx, contextProviders });
       // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.
       await context.loadAuthContext();
-      this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(prompt.record.provide), context));
+      this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(prompt.record.provide, name), context));
       context.mark('createPromptContext');
       this.state.set('promptContext', context);
       this.logger.verbose('createPromptContext:done');

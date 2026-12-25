@@ -28,7 +28,7 @@ import { normalizePlugin } from './plugin.utils';
 
 /** The registries of one scope whose entries the check covers. */
 export interface EnforcedMetadataScope {
-  hooks: HookRegistry;
+  hooks: Pick<HookRegistry, 'getFlowHooksForOwner'>;
   tools: Pick<ToolRegistry, 'getTools' | 'lineageOf'>;
   resources: Pick<ResourceRegistry, 'getResources' | 'getResourceTemplates' | 'lineageOf'>;
   prompts: Pick<PromptRegistry, 'getPrompts' | 'lineageOf'>;

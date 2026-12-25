@@ -255,8 +255,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +1,678 and +1,677: a tool call that asks the client under keys of its own, with 1,024 bytes to spare
   // Then +2,360 for both: 2,170 bytes for a keyed surface hash, the active skills in the record of a session, and the
   // `tools:filter` flow, and 190 that restore the 1,024 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_545_229 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_552_449 },
+  // Then +2,727 and +2,724: one list of a class's hooks for legacy and standard decorators
+  // Then +702 for both: the hooks of a lazy app held while it loads
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_548_658 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_555_875 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

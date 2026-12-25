@@ -26,6 +26,7 @@ import {
   ToolContext,
   type EnabledSource,
   type FrontMcpConfigInput,
+  type ScopeEntry,
 } from '../../../common';
 
 @Tool({ name: 'lookup_order', inputSchema: {} })
@@ -197,6 +198,26 @@ describe('cacheScope of anonymous 2026-07-28 results', () => {
       expect(await cacheScopeOf(server, method, params)).toBe('private');
     },
   );
+
+  it('is private when what shaped the result is gone once it is built', async () => {
+    let runs = 0;
+
+    /** Its hook goes with the call it runs for, as the switch of a lazy tool does once the tool is loaded */
+    @Plugin({ name: 'once' })
+    class OncePlugin {
+      @ListToolsHook.Did('findTools')
+      leave(ctx: unknown) {
+        runs++;
+        const { hooks } = (ctx as { scope: ScopeEntry }).scope;
+        hooks.removeHooks(hooks.getFlowHooks('tools:list-tools'));
+      }
+    }
+    const server = await createTestFetchServer(config({ plugins: [OncePlugin] }));
+
+    expect(await cacheScopeOf(server, 'tools/list')).toBe('private');
+    expect(await cacheScopeOf(server, 'tools/list')).toBe('public');
+    expect(runs).toBe(1);
+  });
 
   it.each(RESULTS)("%s stays public when the server's enabled answers only booleans", async (method) => {
     const server = await createTestFetchServer(config({}, { enabled: (entry) => entry.name !== 'summary' }));

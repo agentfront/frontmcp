@@ -8,6 +8,7 @@ import {
   ResourceKind,
   ResourceTemplateKind,
   type EntryOwnerRef,
+  type HookRecord,
   type ParsedResourceResult,
   type ResourceCtorArgs,
   type ResourceFunctionRecord,
@@ -37,6 +38,8 @@ export class ResourceInstance<
   private readonly _providers: ProviderRegistry;
   readonly scope: ScopeEntry;
   readonly hooks: HookRegistry;
+  /** What this entry registered of its class's hooks */
+  classHooks: readonly HookRecord[] = [];
 
   /**
    * Get the provider registry for this resource.
@@ -107,7 +110,8 @@ export class ResourceInstance<
 
     // Register valid hooks
     if (validHooks.length > 0) {
-      await this.hooks.registerHooks(true, ...validHooks);
+      this.classHooks = validHooks;
+      await this.hooks.registerHooks(this.record.provide, ...validHooks);
     }
   }
 

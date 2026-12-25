@@ -7,6 +7,7 @@ import { ProviderScope, type HookContextRun, type HookMetadata } from '../../com
 import { HookKind, type HookRecord } from '../../common/records';
 import { ToolHook } from '../../index';
 import ProviderRegistry from '../../provider/provider.registry';
+import { hookRunsOf } from '../hook-order';
 import HookRegistry, { UNKNOWN_ENTRY_OWNER } from '../hook.registry';
 import { bindContextHookTargets, normalizeHooksFromProviders, serverProviderHooks } from '../hooks.utils';
 
@@ -51,6 +52,14 @@ describe('normalizeHooksFromProviders', () => {
     expect(byMethod.get('onClass')?.contextTarget).toBeUndefined();
     expect(byMethod.get('onClass')?.target).toBe(ContextAudit);
     expect(byMethod.get('audit')?.target).toBeInstanceOf(GlobalAudit);
+    providers.dispose();
+  });
+
+  it('gives a hook that is declared without a priority the priority 0', async () => {
+    const providers = new ProviderRegistry([GlobalAudit]);
+    await providers.ready;
+
+    expect(normalizeHooksFromProviders(providers).map((record) => record.metadata.priority)).toEqual([0]);
     providers.dispose();
   });
 
@@ -175,9 +184,27 @@ describe('HookRegistry order', () => {
     class EntryClass {}
     const onEntry = (method: string, priority: number) =>
       record(method, priority, { target: EntryClass.prototype as HookMetadata['target'] });
-    await registry.registerHooks(true, onEntry('late', 5), onEntry('early', -5));
+    const onList = {
+      ...onEntry('list', 0),
+      metadata: { ...onEntry('list', 0).metadata, flow: 'tools:list-tools' as const },
+    };
+    await registry.registerHooks(EntryClass, onEntry('late', 5), onList, onEntry('early', -5));
 
-    expect(methods(registry.getClsHooks(EntryClass))).toEqual(['early', 'late']);
+    expect(methods(registry.getClsHooks(EntryClass))).toEqual(['early', 'list', 'late']);
+    expect(methods(registry.getClsHooks(EntryClass, 'tools:call-tool'))).toEqual(['early', 'late']);
+  });
+
+  it('gives the order check the hooks of an entry class once, however often the class is registered', async () => {
+    const registry = hookRegistry();
+    class EntryClass {}
+    const onEntry = (method: string) => record(method, 0, { target: EntryClass.prototype as HookMetadata['target'] });
+    await registry.registerHooks(false, record('shared', 0));
+    for (let i = 0; i < 3; i++) await registry.registerHooks(EntryClass, onEntry('first'), onEntry('second'));
+
+    const runs = hookRunsOf(registry).map((run) => run.map((hook) => hook.method));
+
+    expect(runs).toEqual([['shared'], ['shared', 'first', 'second']]);
+    expect(registry.getHooks()).toHaveLength(7);
   });
 
   it('removes hooks from every index, keeping the others in order', async () => {
@@ -185,7 +212,7 @@ describe('HookRegistry order', () => {
     class EntryClass {}
     const onEntry = (method: string) => record(method, 0, { target: EntryClass.prototype as HookMetadata['target'] });
     await registry.registerHooks(false, record('a', 0), record('b', 1), record('c', 2));
-    await registry.registerHooks(true, onEntry('kept'), onEntry('dropped'));
+    await registry.registerHooks(EntryClass, onEntry('kept'), onEntry('dropped'));
     const dropped = registry
       .getHooks()
       .filter((hook) => hook.metadata.method === 'b' || hook.metadata.method === 'dropped');
@@ -199,6 +226,99 @@ describe('HookRegistry order', () => {
     expect(methods(registry.getClsHooks(EntryClass))).toEqual(['kept']);
     const recordedMethods = [...registry.recordsByCls.values()].flat().map((rec) => rec.metadata.method);
     expect(recordedMethods.sort()).toEqual(['a', 'c', 'kept']);
+  });
+
+  describe('while an app loads after startup', () => {
+    const ownedBy = (id: string) => ({ owner: { kind: 'app' as const, id, ref: Symbol(id) } });
+
+    async function withTwoLoading() {
+      const registry = hookRegistry();
+      const release = { desk: registry.holdHooksOf('desk'), shop: registry.holdHooksOf('shop') };
+      await registry.registerHooks(
+        false,
+        record('server', 0),
+        record('desk', 1, { ...ownedBy('desk'), appliesTo: 'all-apps' }),
+        record('shop', 2, { ...ownedBy('shop'), appliesTo: 'uncovered-apps' }),
+      );
+      return { registry, release };
+    }
+
+    it('gives its hooks to no flow until it is loaded', async () => {
+      const { registry, release } = await withTwoLoading();
+      const served = () => [
+        methods(registry.getFlowHooks('tools:call-tool')),
+        methods(registry.getFlowStageHooks('tools:call-tool', 'execute')),
+        methods(registry.getFlowHooksForOwner('tools:call-tool', 'bank')),
+        methods(registry.getFlowHooksForOwner('tools:call-tool', 'desk')),
+      ];
+
+      expect(served()).toEqual(Array(4).fill(['server']));
+      expect(methods(registry.getHooks())).toEqual(['server', 'desk', 'shop']);
+      release.desk();
+      expect(served()).toEqual(Array(4).fill(['server', 'desk']));
+      release.shop();
+      expect(served()).toEqual(Array(4).fill(['server', 'desk', 'shop']));
+    });
+
+    it('shows them to the checks: those of one app, or of every app', async () => {
+      const { registry, release } = await withTwoLoading();
+      const shown = (appId?: string) =>
+        methods(registry.withHeldHooks(appId).getFlowHooksForOwner('tools:call-tool', 'bank'));
+
+      expect(shown('desk')).toEqual(['server', 'desk']);
+      expect(shown('shop')).toEqual(['server', 'shop']);
+      expect(shown()).toEqual(['server', 'desk', 'shop']);
+      expect(hookRunsOf(registry.withHeldHooks()).map((run) => run.map((hook) => hook.method))).toEqual([
+        ['server', 'desk', 'shop'],
+      ]);
+      release.desk();
+      expect(shown('shop')).toEqual(['server', 'desk', 'shop']);
+    });
+
+    it('knows whether another app is loading beside it', async () => {
+      const { registry, release } = await withTwoLoading();
+
+      expect(registry.isLoadingBeside('desk')).toBe(true);
+      release.shop();
+      expect(registry.isLoadingBeside('desk')).toBe(false);
+      expect(registry.isLoadingBeside('shop')).toBe(true);
+    });
+
+    it('holds them until each load of the app ended', async () => {
+      const { registry, release } = await withTwoLoading();
+      const releaseSecond = registry.holdHooksOf('desk');
+
+      release.desk();
+      release.desk();
+      expect(methods(registry.getFlowHooks('tools:call-tool'))).toEqual(['server']);
+      releaseSecond();
+      expect(methods(registry.getFlowHooks('tools:call-tool'))).toEqual(['server', 'desk']);
+    });
+  });
+
+  it('lists and removes each hook of its own, also where several are on one method', async () => {
+    const registry = hookRegistry();
+    const first = record('both', 0);
+    const second = { ...first, metadata: { ...first.metadata, type: 'did' as const } };
+    const onFields = ['one', 'two'].map((field) => ({
+      ...record(field, 0),
+      provide: undefined as unknown as HookType,
+    }));
+    await registry.registerHooks(false, first, second, ...onFields);
+
+    expect(methods(registry.getHooks())).toEqual(['both', 'both', 'one', 'two']);
+
+    registry.removeHooks(registry.getHooks().filter((hook) => hook.metadata.type === 'did'));
+    expect(registry.getHooks().map((hook) => `${hook.metadata.type} ${hook.metadata.method}`)).toEqual([
+      'will both',
+      'will one',
+      'will two',
+    ]);
+    expect([...registry.recordsByCls.values()].flat()).toEqual([first, ...onFields]);
+
+    registry.removeHooks(registry.getHooks());
+    expect(registry.getHooks()).toEqual([]);
+    expect(registry.getFlowHooks('tools:call-tool')).toEqual([]);
   });
 
   it('serves inherited hooks in priority order, after its own hooks of the same priority', async () => {
