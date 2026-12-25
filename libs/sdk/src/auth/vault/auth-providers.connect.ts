@@ -7,7 +7,6 @@ import {
   credentialNameOf,
   credentialSchema,
   credentialUserOwner,
-  isAnonymousSubject,
   isCredentialConnection,
   namedConnectionOf,
   storageConnectLinkClaims,
@@ -35,7 +34,7 @@ import type { FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import type { ScopeMetadata } from '../../common/metadata';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import type { NotificationService } from '../../notification/notification.service';
-import { principalOfAuthInfo } from '../credential-principal.utils';
+import { credentialUserOf, principalOfAuthInfo } from '../credential-principal.utils';
 
 /** How long a connect link works: ten minutes, as the `this.credentials` links of local mode. */
 const CONNECT_LINK_TTL_MS = 600_000;
@@ -120,8 +119,8 @@ export class AuthProvidersConnect {
     if (!config?.connect || config.scope !== 'user') return undefined;
     const named = namedConnectionOf(connection);
     if (named !== undefined && !config.connections) return undefined;
-    const user = ctx?.authInfo?.user;
-    if (!ctx || !user || isAnonymousSubject(user.sub)) return { signInRequired: true };
+    const user = credentialUserOf(ctx?.authInfo);
+    if (!ctx || !user) return { signInRequired: true };
 
     const link = (confirm: boolean): AuthProvidersConnectLink => ({
       kind: LINK_KIND,

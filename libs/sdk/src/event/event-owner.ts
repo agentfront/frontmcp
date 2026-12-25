@@ -23,6 +23,7 @@ import { appGrantOf, getAuthorizedAppIds } from '../auth/authorized-apps.utils';
 import { decidedPrincipalOf, transparentPrincipalIssuer, type IssuerSource } from '../auth/caller-identity';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { type EventSubscriber, type ScopeEntry } from '../common';
+import { hostSubjectOf, keptIssuerOf } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
 import { type WorkloadEntryRef } from '../common/utils/workload-owner.utils';
 import { ownRequest } from '../context/request-owner';
@@ -34,6 +35,10 @@ export interface EventOwnerIdentity {
   sub: string;
   /** The issuer that qualifies the subject, when it is not the server's own. */
   principalIssuer?: string;
+  /** The issuer a host named the owner with in process, when it is not the scope's own (`extra.signInIssuer`). */
+  signInIssuer?: string;
+  /** The user a host named beside the token's, whom everything kept for the caller belongs to (`extra.userId`). */
+  userId?: string;
   /** The caller's tenant (`auth.tenant`). */
   tenant?: string;
   /** The caller's principal, when the server decided another than the claims name. */
@@ -52,15 +57,20 @@ export type OwnedSubscription = Pick<EventSubscriptionRecord, 'subscriber' | 'ow
 export function ownerIdentityOf(
   authInfo: Partial<AuthInfo>,
   subscriber: Pick<EventSubscriber, 'claims'>,
+  scope: { signInIssuer?: string } = {},
 ): EventOwnerIdentity {
   const { sub, claims } = resolvePrincipal(authInfo as Partial<Record<string, unknown>>);
   const principalIssuer = principalIssuerOf(authInfo);
+  const signInIssuer = principalIssuer === undefined ? keptIssuerOf(authInfo) : undefined;
+  const userId = hostSubjectOf(authInfo);
   const tenant = tenantOf(authInfo);
   const principal = decidedPrincipalOf(authInfo, claims);
   const apps = appGrantOf(undefined, authInfo);
   return {
     sub,
     ...(principalIssuer !== undefined && { principalIssuer }),
+    ...(signInIssuer !== undefined && signInIssuer !== scope.signInIssuer && { signInIssuer }),
+    ...(userId !== undefined && { userId }),
     ...(tenant !== undefined && { tenant }),
     ...(principal !== undefined && { principal }),
     ...(!haveSameClaims(subscriber.claims, claims) && { claims }),
@@ -98,14 +108,15 @@ export function ownerAuthInfoOf(
   const { subscriber } = record;
   const owner = storedOwnerOf(scope, record);
   if (!owner) return undefined;
-  const { sub, principalIssuer, tenant, principal, apps } = owner;
+  const { sub, principalIssuer, signInIssuer = scope.signInIssuer, userId, tenant, principal, apps } = owner;
   const user = { ...(owner.claims ?? subscriber.claims), sub, ...(subscriber.iss && { iss: subscriber.iss }) };
   const extra = {
     user,
     ...(principalIssuer !== undefined && { principalIssuer }),
     ...(principal !== undefined && { principal }),
     ...(tenant !== undefined && { tenant }),
-    ...(scope.signInIssuer !== undefined && { signInIssuer: scope.signInIssuer }),
+    ...(signInIssuer !== undefined && { signInIssuer }),
+    ...(userId !== undefined && { userId }),
     ...(apps && { authorization: { authorizedAppIds: apps } }),
   };
   return { clientId: sub, scopes: subscriber.scopes, user, extra } as Partial<AuthInfo>;

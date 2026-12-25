@@ -257,8 +257,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // `tools:filter` flow, and 190 that restore the 1,024 bytes to spare
   // Then +2,727 and +2,724: one list of a class's hooks for legacy and standard decorators
   // Then +702 for both: the hooks of a lazy app held while it loads
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_548_658 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_555_875 },
+  // Then +2,612 and +2,954: one rule for who a caller named in process is, a session for each caller of a page, and the
+  // registrations of connections with one session id, with 1,024 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_551_270 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_558_829 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

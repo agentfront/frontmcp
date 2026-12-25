@@ -98,7 +98,8 @@ For a call with a key, the first call claims it and runs. Then:
 - Credentials `this.authProviders` handed out during the call are replaced with `[REDACTED]` in what is stored, also
   when a hook after `execute()` added them.
 - The caller is the signed-in user, else the verified session. An anonymous call without a session has the key but no
-  replay, so nobody else can read its result.
+  replay, so nobody else can read its result. A caller a host names in process without a `user.sub` is told apart by the
+  `token` and the tenant too, so a new token finds no earlier result.
 - Arguments are compared by their canonical JSON (key order does not matter).
 - The stored result is the answer the first call got, checked by the `outputSchema` once: the first caller and every
   repeat get the same value, also from a schema whose transform gives a new value on each check. A tool with a `ui`

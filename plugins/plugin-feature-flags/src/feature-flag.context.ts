@@ -1,4 +1,5 @@
 import {
+  callerOf,
   isAnonymousSubject,
   principalIssuerOf,
   qualifiedSubject,
@@ -32,13 +33,11 @@ export function verifiedSessionId(ctx: FrontMcpContext): string | undefined {
  * Without a user, adapters target the verified session, else `anonymous`.
  *
  * A user of another issuer than the server's own is `issuer-principal:<encoded issuer>:<sub>`, as in every key per
- * caller: its subject is unique only within that issuer.
+ * caller: its subject is unique only within that issuer. A user a host names in process with another `iss` keeps the
+ * subject the host gave, as in authority rules: a rollout targets the name the host knows.
  */
 function signedInUserId(ctx: FrontMcpContext): string | undefined {
-  const userId =
-    (ctx.authInfo?.extra?.['sub'] as string | undefined) ??
-    (ctx.authInfo?.extra?.['userId'] as string | undefined) ??
-    ctx.authInfo?.clientId;
+  const userId = callerOf(ctx.authInfo)?.sub;
   if (userId === undefined || isAnonymousSubject(userId)) return undefined;
   return qualifiedSubject(userId, { issuer: principalIssuerOf(ctx.authInfo) });
 }

@@ -4816,14 +4816,14 @@ In 1.x the `error` of a failed job or workflow run, and of a failed workflow ste
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x the connection of `createInMemoryServer()` keeps one session, whichever caller `setAuthInfo()` sets, and the calls of a `create()` or `createDirect()` server without a `sessionId` share a session per issuer and subject. In 2.0 a caller is told apart by issuer, tenant (`extra.tenant`) and subject, and by its token when it names no subject. `setAuthInfo()` with another caller goes on in a session of that caller: its tasks, session credentials and session state are its own, the resource subscriptions of the caller before end, and what the client declared, its log level and its channels stay. The first caller named has the connection's session, and finds it again when it is set again. The session ID that a `create()` or `createDirect()` server derives for a caller is another one than in 1.x. Unchanged: a new token for the same caller, and a `sessionId` you pass in `authContext`. To change: nothing for a connection with one caller. A client that serves several subscribes again after `setAuthInfo()`.
+A connection of `createInMemoryServer()`, and the calls of a `create()` or `createDirect()` server without a `sessionId`, have a session for each caller. A caller is told apart by issuer, tenant (`extra.tenant`) and subject, and without a subject by its token, else its tenant. The subject is `extra.userId`, else `extra.sub`, else `user.sub`, else the `clientId`, as for approvals and Remember. `setAuthInfo()` with another caller goes on in a session of that caller: its tasks, session credentials and session state are its own, the resource subscriptions of the caller before end, and what the client declared, its log level and its channels stay. The first caller named has the connection's session, with what the connection kept before it was named, and finds it again when it is set again. The session IDs differ from those of 1.x: of every caller of a connection but the first, and of those a `create()` or `createDirect()` server derives. Connections given one `sessionId` have it one after the other: what is sent to the session goes to the first of them until it closes, then to the next. Unchanged: a new token for a caller with a subject, and a `sessionId` you pass in `authContext`. To change: nothing for a connection with one caller. A client that serves several subscribes again after `setAuthInfo()`.
 
 **Before:**
 
 ```typescript
-// 1.x: one session, whoever is set
+// 1.x
 const { setAuthInfo } = await createInMemoryServer(scope, { sessionId: 's-1', authInfo: ada });
-setAuthInfo(bob); // this.context.sessionId stays 's-1'
+setAuthInfo(bob); // this.context.sessionId is 's-1'
 ```
 
 **After:**
@@ -5690,6 +5690,72 @@ return Object.keys(reports); // ['read']
 
 **Automatic fix:** no
 
+## BC2-325: The cache tells callers a host names in process apart by all the host gives
+
+**Package:** `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+A host names a caller in process in the `authContext` of a direct call or of the WebMCP plugin, in the `session` and `authToken` of a connected client, or with `setAuthInfo()` of an in-memory server. In 2.0 the key of such a caller's entries holds what the host gives: the `user.sub` with the `clientId` and token when the two IDs differ, the `clientId` with the token when there is no `user.sub`, the token alone, or the tenant alone, the last two and a user with another `clientId` within the session. A direct caller known by a token alone shares no entries with other processes on the same Redis, or with its own process after a restart. The entries of a connected client's `user.sub` are the user's in every session. Unchanged: callers over HTTP, and callers with a `user.sub` in direct calls and pages. To change: give every user a `sub`, as text, and with `setAuthInfo()` the same ID as `clientId`, so that their sessions, processes and tokens share entries.
+
+**Before:**
+
+```typescript
+// The application is named, the user is not
+setAuthInfo({ token, clientId: 'desk-app' });
+```
+
+**After:**
+
+```typescript
+// 2.0: entries of the user, in every session and with every token
+setAuthInfo({ token, clientId: userId, user: { sub: userId } });
+```
+
+**Automatic fix:** no
+
+## BC2-326: Each caller of a WebMCP page has a session of its own
+
+**Package:** `@frontmcp/plugin-webmcp` | **Category:** change | **Severity:** low
+
+The calls of a page's agents run as the caller `authContext` names. In 2.0 each caller has a session of its own: two callers are told apart by issuer (`user.iss`), tenant (`extra.tenant`) and subject (`extra.userId`, else `extra.sub`, else `user.sub`), and without a subject by the `token`, else the tenant. A caller that `authContext` names again finds its session again. What is kept for a session, such as `session` memory and approvals, credentials with `scope: 'session'` and the values a script keeps, is the caller's own. The session IDs differ from those of 1.x: a caller that `authContext` names has `webmcp:<id>:<hash>`, and one without a `sub` is `anon:webmcp:<hash>` in place of `anon:webmcp`, anonymous as before. What a page kept before it names its user stays with the page's own session, `webmcp:<id>`. Unchanged: a page without `authContext`, and a `sessionId` in it, which is used as it is. One caller per session id: what is kept for a session belongs to whoever uses it. To change: give `authContext` the `user`, with a `sub`, from the start: callers with a `user` without a `sub`, and no `token` or tenant, count as one. For a caller with a `token` alone each new token starts a new session, without what the earlier one kept. Code that reads `this.context.sessionId` on a page does not compare it with a fixed `webmcp:<id>`.
+
+**Before:**
+
+```typescript
+// 1.x: this.context.sessionId is 'webmcp:<id>'
+WebMcpPlugin.init({ authContext: () => ({ user: { sub: signedIn.id } }) });
+```
+
+**After:**
+
+```typescript
+// 2.0: this.context.sessionId is 'webmcp:<id>:<hash>', a session for each caller
+WebMcpPlugin.init({ authContext: () => ({ user: { sub: signedIn.id } }) });
+```
+
+**Automatic fix:** no
+
+## BC2-327: Approvals and Remember know a user by `user.sub` before `clientId`
+
+**Package:** `@frontmcp/plugin-approval`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
+
+`user` approvals and `user` memory belong to the user a request names: `authInfo.extra.userId`, else `extra.sub`, else the `sub` of `authInfo.user`, which 2.0 reads before `authInfo.clientId`. So a host may give the ID of its application as `clientId` with `setAuthInfo({ clientId, user: { sub } })`. A caller given a `user` and no `clientId` has `user` memory and approvals too. A user a host names in process with the `iss` of another issuer than the server's own has approvals of their own for that issuer, and is asked to approve again (BC2-332). Unchanged: callers over HTTP, of `create()`, `connect()` and `server.callTool()`, whose two IDs are the same, and a caller given a `clientId` and no `user`. Where a host gives two different IDs, what an earlier version stored under the `clientId` is not taken over by any user: the user is asked to approve again, and the user's memory starts empty. It stays with a caller given that `clientId` alone. To change: nothing for a host that gives the user's own ID as `clientId`. One that gives an application's erases the memory stored under it with `eraseOwner({ userId: '<client id>', issuer, tenant })` of `RememberEraserToken` (`issuer`: the `iss` of the `user`, `tenant`: `extra.tenant`, each if the host gives one), and lets the `user` approvals stored under it expire or removes them from the store.
+
+**Before:**
+
+```typescript
+// 1.x
+setAuthInfo({ token, clientId: 'desk-app', user: { sub: 'ada' } });
+```
+
+**After:**
+
+```typescript
+// 2.0: the approvals and the memory of 'ada'
+setAuthInfo({ token, clientId: 'desk-app', user: { sub: 'ada' } });
+```
+
+**Automatic fix:** no
+
 ## BC2-330: The `arguments` of a `codecall.resume` stay with their call
 
 **Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
@@ -5732,6 +5798,28 @@ return await callTool('orders.close', { id: 'o' + 1 });
 ```typescript
 // 2.0: that script is `denied`, and `orders.get` ran; the person is asked about the rest, sent on its own
 return await callTool('orders.close', { id: 'o' + 1 });
+```
+
+**Automatic fix:** no
+
+## BC2-332: Credentials and approvals know a user a host names in process by issuer
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/plugin-approval`, `@frontmcp/plugin-cache`, `@frontmcp/plugin-feature-flags` | **Category:** change | **Severity:** low
+
+A host names a user in process in the `authContext` of a direct call or of the WebMCP plugin, in the `session` of a connected client, or with `setAuthInfo()` of an in-memory server. In 2.0 that names one user to everything kept per user: approvals, memory, `this.authProviders`, `this.credentials`, `this.secureStore`, job runs, tasks, cached answers and those of `idempotent` tools. The subject is `extra.userId`, else `extra.sub`, else `user.sub`; the `clientId` counts only without one, and then has no credentials. An ID or a tenant may be a number, which is its text: `7` is the user `'7'`. A host that gives numbers has its users approve tools and connect accounts again. An empty one is none. The tenant (`extra.tenant`) goes with it, and so does a `user.iss` that is not the server's own, as the issuer of such a token does over HTTP, also in limits per user. Users named with such an `iss` connect their accounts and approve their tools again. What they stored before stays with the user of the same `sub` without an issuer. With `setAuthInfo()` a `user` is enough for credentials, without `extra.user`. With a `user` and another `extra.user`, `this.credentials` and `this.secureStore` follow the `user`; name the person as `extra.userId`. A direct call or a WebMCP page given an `extra.user` and no `user` runs as that user, for authority rules too, in place of `direct` or an anonymous caller. Feature flags go by the same subject, without the issuer: with `setAuthInfo({ clientId: 'desk-app', user: { sub: 'ada' } })` the flags are those of `ada`, in place of those of `desk-app`. A `user` without a `sub` in a direct call or a connected client is `direct:<hash>`, one for each `token`, in place of `direct`: what is kept for such a user starts empty, and again with each new token, so give the `sub`. With `claimsMapping.tenantId`, a claim that is a number is `user.tenantId` as text in authority rules and event audiences, over HTTP too. Otherwise unchanged: callers over HTTP, users named without an `iss` or with the one of the server or of its provider, and otherwise the subject that authority rules read. To change: a host whose flag rules name the ID of its application gives the plugin a `userIdResolver` that returns `ctx.authInfo?.clientId`. A host that names every user with another issuer erases what they stored before once, with `deleteUser({ sub })` of `AUTH_PROVIDERS_VAULT`; `deleteUser({ sub, principalIssuer })` erases what is kept for the user of that issuer. For a host that gives an `extra.userId` and another `extra.sub` or `user.sub`, cached answers, credentials, secrets, job runs and feature flags follow the `extra.userId`, so they start empty for that user.
+
+**Before:**
+
+```typescript
+// 1.x: credentials kept under the `sub`
+server.callTool('sync', {}, { authContext: { user: { sub: 'ada', iss: 'https://127.0.0.1:9443' } } });
+```
+
+**After:**
+
+```typescript
+// 2.0: kept under the issuer and the `sub`, so ada connects her account again
+server.callTool('sync', {}, { authContext: { user: { sub: 'ada', iss: 'https://127.0.0.1:9443' } } });
 ```
 
 **Automatic fix:** no

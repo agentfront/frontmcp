@@ -1,6 +1,6 @@
 import type { CredentialChangeEvent, FrontMcpLogger } from '@frontmcp/sdk';
 
-import { callerGenerationKey, callerIdentityOf, identitiesOfUser, type CallerSource } from './cache.keys';
+import { callerGenerationKey, identifyCaller, identitiesOfUser, type CallerSource } from './cache.keys';
 import type { CacheStoreInterface } from './cache.types';
 
 /**
@@ -37,8 +37,8 @@ export class CredentialChangeInvalidation {
   };
 
   /** Whether a call of this caller may read and store cache entries: no change of theirs waits for a renewal. */
-  async allows(callerIdentity: string | undefined): Promise<boolean> {
-    if (callerIdentity === undefined || !this.pending.has(callerGenerationKey(callerIdentity))) return true;
+  async allows(...callerIdentities: readonly string[]): Promise<boolean> {
+    if (!callerIdentities.some((identity) => this.pending.has(callerGenerationKey(identity)))) return true;
     return this.renewPending();
   }
 
@@ -64,18 +64,20 @@ export class CredentialChangeInvalidation {
 }
 
 /**
- * The identities whose entries a change invalidates: the identity the request making it is cached under, and the ones
- * of the user it names. `deleteUser()` runs outside the user's requests, so only the user it names counts.
+ * The identities whose entries a change invalidates: the one the caller of the request making it has, and the ones
+ * of the user and of the session it names, whose other callers have the session's credentials too. `deleteUser()` runs
+ * outside the user's requests, so only the user it names counts.
  */
 function identitiesOfChange(
   event: CredentialChangeEvent,
   caller: CallerSource | undefined,
   ownIssuers: readonly string[],
 ): string[] {
-  const requestIdentity = event.type === 'user-deleted' || !caller ? undefined : callerIdentityOf(caller);
+  const requester = event.type === 'user-deleted' || !caller ? undefined : identifyCaller(caller);
   const { user, sessionId } = event.caller;
-  const named = user ? identitiesOfNamedUser(user, ownIssuers) : sessionId ? [`session:${sessionId}`] : [];
-  return [...new Set([...(requestIdentity ? [requestIdentity] : []), ...named])];
+  const named = user ? identitiesOfNamedUser(user, ownIssuers) : [];
+  if (sessionId) named.push(`session:${sessionId}`);
+  return [...new Set([...(requester ? [requester.invalidatedWith[0]] : []), ...named])];
 }
 
 /**

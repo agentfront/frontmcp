@@ -40,6 +40,13 @@ describe('resolveApprovalIdentity (GHSA-r848-p7wf-96rc)', () => {
     ).toBe('subject');
   });
 
+  it.each([
+    ['user', { user: { sub: 'ada' } }],
+    ['extra.user', { extra: { user: { sub: 'ada' } } }],
+  ])('is the subject of %s for a call without a client id', (_place, authInfo) => {
+    expect(resolveApprovalIdentity({ verifiedSessionId: 'session-1', authInfo: authInfo as never }).userId).toBe('ada');
+  });
+
   it('gives each unidentified call without a verified session a key no other call shares', () => {
     const first = resolveApprovalIdentity({ verifiedSessionId: undefined, authInfo: { clientId: '' } });
     const second = resolveApprovalIdentity({ verifiedSessionId: undefined, authInfo: {} });

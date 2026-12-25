@@ -5,11 +5,10 @@
  */
 
 import {
+  callerOf,
   isAnonymousSubject,
   isPrincipalIdentity,
-  keptIssuerOf,
   qualifiedSubject,
-  tenantOf,
   type FrontMcpContext,
 } from '@frontmcp/sdk';
 import { randomUUID } from '@frontmcp/utils';
@@ -30,8 +29,9 @@ type ApprovalCallerContext = Pick<FrontMcpContext, 'verifiedSessionId' | 'authIn
  */
 export interface ApprovalUserIssuer {
   /**
-   * The issuer of a token from another issuer than the server's own (`authInfo.extra.principalIssuer`), or, on a server
-   * whose apps sign users in in more than one way, of the app's sign-in (`authInfo.extra.signInIssuer`).
+   * The issuer of a token from another issuer than the server's own (`authInfo.extra.principalIssuer`), or of the
+   * sign-in a user comes from (`authInfo.extra.signInIssuer`): on a server whose apps sign users in in more than one
+   * way, and for a user a host names in process with another `iss`.
    */
   principalIssuer?: string;
   /** The caller's tenant (`auth.tenant`). */
@@ -75,15 +75,12 @@ export function approvalUserId(subject: string, issuedBy: ApprovalUserIssuer = {
  * The session and user that a call's approvals are read from and granted to.
  *
  * Only a verified session keys session approvals; a stateless call (shared or per-request session
- * id) is keyed by its principal, and a call with neither gets a key no other call can match.
+ * id) is keyed by its principal, and a call with neither gets a key no other call can match. The user is who `callerOf()`
+ * says the caller is.
  */
 export function resolveApprovalIdentity(ctx: ApprovalCallerContext | undefined): ApprovalIdentity {
-  const extra = ctx?.authInfo?.extra;
-  const subject =
-    nonEmptyString(extra?.['userId']) ?? nonEmptyString(extra?.['sub']) ?? nonEmptyString(ctx?.authInfo?.clientId);
-  const userId =
-    subject &&
-    approvalUserId(subject, { principalIssuer: keptIssuerOf(ctx?.authInfo), tenant: tenantOf(ctx?.authInfo) });
+  const caller = callerOf(ctx?.authInfo);
+  const userId = caller && approvalUserId(caller.sub, { principalIssuer: caller.keptIssuer, tenant: caller.tenant });
   const sessionId = nonEmptyString(ctx?.verifiedSessionId);
 
   if (sessionId) {

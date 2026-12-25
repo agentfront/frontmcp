@@ -1,4 +1,4 @@
-import { isAnonymousSubject, tenantOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { isAnonymousSubject, type AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
 import { appIdOfEntry, isAppGranted } from '../auth/app-grant';
@@ -6,7 +6,7 @@ import { type ScopeEntry } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type WorkflowEntry } from '../common/entries/workflow.entry';
 import { type JobPermission } from '../common/metadata/job.metadata';
-import { resolveIssuer } from '../common/utils/issuer-subject.utils';
+import { hostSubjectOf, namingOf } from '../common/utils/issuer-subject.utils';
 import { resolvePrincipal } from '../common/utils/principal.utils';
 import { isWorkloadOwnerLive, workloadEntryOf, workloadOwnerOf } from '../common/utils/workload-owner.utils';
 import { JobRegistrationLimitError, WorkloadEntryDisabledError } from '../errors';
@@ -46,16 +46,16 @@ export function isStartedIn(scope: ScopeEntry, record: Pick<JobRunRecord, 'serve
 
 /**
  * The owner of a run the caller starts: their subject, their token's issuer and their tenant (`auth.tenant`), each
- * when there is one; none for an anonymous caller.
+ * when there is one; none for an anonymous caller. It is who `callerOf()` says, but `claimsMapping` may name the subject
+ * of a token, and a client id alone names no owner.
  */
 export function runOwnerOf(
   authInfo: Partial<Record<string, unknown>> | undefined,
   builder: AuthoritiesContextBuilder | undefined,
 ): Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'> {
-  const sub = resolvePrincipal(authInfo, builder).sub;
+  const sub = hostSubjectOf(authInfo) ?? resolvePrincipal(authInfo, builder).sub;
   if (!sub) return {};
-  const iss = resolveIssuer(authInfo);
-  const tenant = tenantOf(authInfo);
+  const { issuer: iss, tenant } = namingOf(authInfo);
   return { ownerSub: sub, ...(iss && { ownerIss: iss }), ...(tenant !== undefined && { ownerTenant: tenant }) };
 }
 

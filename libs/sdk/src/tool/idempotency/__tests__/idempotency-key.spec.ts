@@ -33,6 +33,50 @@ describe('idempotency keys', () => {
     expect(idempotencyOwner(undefined)).toBeUndefined();
   });
 
+  it('knows a user by `extra.userId`, `extra.sub` or `user`, whatever token and session they come with', () => {
+    const owner = idempotencyOwner({ authInfo: { user: { sub: 'alice' } } });
+
+    expect(owner).toBe('user:alice');
+    for (const authInfo of [
+      { user: { sub: 'alice' }, clientId: 'desk-app', token: 'token-1' },
+      { extra: { user: { sub: 'alice' } } },
+      { extra: { sub: 'alice' }, user: { sub: 'service' } },
+      { extra: { userId: 'alice', sub: 'service' } },
+    ]) {
+      expect(idempotencyOwner({ authInfo, verifiedSessionId: 's-1' })).toBe(owner);
+    }
+  });
+
+  it('tells callers without a subject apart by their token and their tenant', () => {
+    const verifiedSessionId = 's-1';
+    const owners = [
+      { clientId: 'desk-app', token: 'token-1' },
+      { clientId: 'desk-app', token: 'token-2' },
+      { clientId: 'desk-app' },
+      { token: 'token-1' },
+      { token: 'token-2' },
+      { token: 'token-1', extra: { tenant: 'acme' } },
+      { extra: { tenant: 'acme' } },
+      { extra: { tenant: 'globex' } },
+      {},
+    ].map((authInfo) => idempotencyOwner({ authInfo, verifiedSessionId }));
+
+    expect(new Set(owners).size).toBe(owners.length);
+    expect(owners.at(-1)).toBe('session:s-1');
+    expect(owners.join()).not.toContain('token-1');
+    // A subject an entry point fills in names no one
+    const filledIn = { user: { sub: 'direct', iss: 'direct' }, clientId: 'direct' };
+    expect(idempotencyOwner({ authInfo: { ...filledIn, token: 'token-1' }, verifiedSessionId })).toBe(owners[3]);
+  });
+
+  it('knows the anonymous caller of a verified request by the session, with any token', () => {
+    const user = { sub: 'anon:42', iss: 'https://mcp.example' };
+
+    expect(idempotencyOwner({ authInfo: { user, clientId: 'anon:42', token: 't-1' }, verifiedSessionId: 's-1' })).toBe(
+      'session:s-1',
+    );
+  });
+
   it("keeps one subject's results apart per tenant and per issuer, and the same for one identity", () => {
     const caller = (iss: string, tenant?: string) => ({
       authInfo: { extra: { sub: 'alice', user: { sub: 'alice', iss }, ...(tenant ? { tenant } : {}) } },

@@ -1,26 +1,117 @@
-import { IN_PROCESS_ISSUER, subjectIssuerOf, tenantOf } from '@frontmcp/auth';
+import { idTextOf, IN_PROCESS_ISSUER, principalIssuerOf, subjectIssuerOf, tenantOf } from '@frontmcp/auth';
 
 export { issuerSubjectKey, issuerTenantSubjectKey, subjectIssuerOf } from '@frontmcp/auth';
 
+/**
+ * Whether a subject is the one an in-process entry point fills in for a caller a host names without any: with a hash for
+ * each such caller it tells apart, without one for the others.
+ */
+export function isFilledInSubject(subject: string): boolean {
+  return /^(direct|anon:webmcp)(:[0-9a-f]{32})?$/.test(subject);
+}
+
+/** The issuers in-process entry points name for a user whose own they are not told, the WebMCP plugin's last. */
+export const FILLED_IN_ISSUERS: readonly string[] = [IN_PROCESS_ISSUER, 'webmcp'];
+
 /** The issuer that named the caller's subject (see {@link subjectIssuerOf}), or '' when the token names none. */
 export function resolveIssuer(authInfo: Partial<Record<string, unknown>> | undefined): string {
-  const user = asRecord(authInfo?.['user']) ?? asRecord(asRecord(authInfo?.['extra'])?.['user']);
-  const issuer = user?.['iss'];
+  const issuer = userOf(authInfo)?.['iss'];
   const { principalIssuer, signInIssuer } = asRecord(authInfo?.['extra']) ?? {};
   return subjectIssuerOf(typeof issuer === 'string' ? issuer : '', principalIssuer, signInIssuer);
 }
 
 /**
- * What tells the callers a host names in-process apart: their issuer, tenant and subject, else their token; undefined
- * for nobody. A session id holds its hash, never the key.
+ * The issuer a caller's subject is kept with: another issuer than the server's own that named it, else the issuer of
+ * the sign-in it comes from (`extra.signInIssuer`), on a server with several or of a user a host names in process with
+ * the issuer; undefined when the subject alone says who the caller is.
  */
-export function inProcessCallerKey(caller: object | undefined): string | undefined {
-  const { user, extra, clientId, token } = asRecord(caller) ?? {};
-  const subject = (asRecord(user) ?? asRecord(asRecord(extra)?.['user']))?.['sub'] || clientId;
-  if (typeof subject === 'string' && subject !== '') {
-    return JSON.stringify([resolveIssuer(asRecord(caller)) || IN_PROCESS_ISSUER, tenantOf(caller) ?? null, subject]);
-  }
-  return typeof token === 'string' && token !== '' ? token : undefined;
+export function keptIssuerOf(authInfo: object | undefined): string | undefined {
+  const signInIssuer = asRecord(asRecord(authInfo)?.['extra'])?.['signInIssuer'];
+  return principalIssuerOf(authInfo) ?? (isNonEmpty(signInIssuer) ? signInIssuer : undefined);
+}
+
+/** What a caller's subject was named with; it names a person only together with both. */
+export interface SubjectNaming {
+  /** The issuer that named it, or '' when none did (see {@link resolveIssuer}). */
+  issuer: string;
+  /** That issuer, unless the caller is a user of the server's own whom the subject alone names ({@link keptIssuerOf}). */
+  keptIssuer?: string;
+  /** The caller's tenant (`auth.tenant`). */
+  tenant?: string;
+}
+
+/** Who a caller is. */
+export interface CallerName extends SubjectNaming {
+  /** The subject, an anonymous one (`anon:…`) included. */
+  sub: string;
+  /** Set when only a client id names the caller, which may be the id of an application its users share. */
+  isClientId?: true;
+}
+
+/**
+ * Who the caller of an auth info is, for everything that is kept per user: approvals, memory, credentials, secrets, job
+ * runs, cached and stored results. The subject is `extra.userId`, else `extra.sub`, else the one of `user`; the client
+ * id, which may name an application, only without one. An empty id is none, and a number is its text.
+ *
+ * @returns The caller; undefined when the auth info has no subject
+ */
+export function callerOf(authInfo: object | undefined): CallerName | undefined {
+  const named = hostSubjectOf(authInfo) ?? idTextOf(userOf(authInfo)?.['sub']);
+  const sub = named ?? idTextOf(asRecord(authInfo)?.['clientId']);
+  if (sub === undefined) return undefined;
+  return { sub, ...namingOf(authInfo), ...(named === undefined && { isClientId: true }) };
+}
+
+/**
+ * An auth info with its user where every part of the server reads them: as `user`, also when a host gives `extra.user`
+ * alone, with the subject and the client id as text, also when it gives numbers.
+ */
+export function withPlainUser<Info extends object>(authInfo: Info): Info {
+  const { user: given, clientId } = authInfo as { user?: unknown; clientId?: unknown };
+  const user = userOf(authInfo);
+  const [sub, client] = [user?.['sub'], clientId].map((id) => idTextOf(id) ?? id);
+  if (user === given && sub === user?.['sub'] && client === clientId) return authInfo;
+  return { ...authInfo, ...(user && { user: { ...user, sub } }), ...(client !== undefined && { clientId: client }) };
+}
+
+/** What an auth info says its caller was named with, for a store that reads the subject elsewhere. */
+export function namingOf(authInfo: object | undefined): SubjectNaming {
+  const keptIssuer = keptIssuerOf(authInfo);
+  const tenant = tenantOf(authInfo);
+  return {
+    issuer: resolveIssuer(asRecord(authInfo)),
+    ...(keptIssuer !== undefined && { keptIssuer }),
+    ...(tenant !== undefined && { tenant }),
+  };
+}
+
+/** The user a host names beside the `user` of the auth info, who may be a service that acts for them. */
+export function hostSubjectOf(authInfo: object | undefined): string | undefined {
+  const extra = asRecord(asRecord(authInfo)?.['extra']);
+  return idTextOf(extra?.['userId']) ?? idTextOf(extra?.['sub']);
+}
+
+/**
+ * What tells the callers a host names in-process apart: who they are ({@link callerOf}), else their token, else their
+ * tenant; undefined for nobody. A session id holds its hash, never the key.
+ */
+export function inProcessCallerKey(authInfo: object | undefined): string | undefined {
+  const caller = callerOf(authInfo);
+  if (caller) return JSON.stringify([caller.issuer || IN_PROCESS_ISSUER, caller.tenant ?? null, caller.sub]);
+  const token = asRecord(authInfo)?.['token'];
+  if (isNonEmpty(token)) return JSON.stringify([token]);
+  const tenant = tenantOf(authInfo);
+  return tenant === undefined ? undefined : JSON.stringify([null, tenant]);
+}
+
+function isNonEmpty(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
+/** The user of an auth info, whom an entry point puts beside the token or in `extra`. */
+function userOf(authInfo: object | undefined): Record<string, unknown> | undefined {
+  const info = asRecord(authInfo);
+  return asRecord(info?.['user']) ?? asRecord(asRecord(info?.['extra'])?.['user']);
 }
 
 /** The value as a plain record, or undefined when it is not an object. */

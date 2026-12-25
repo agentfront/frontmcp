@@ -373,6 +373,15 @@ describe('RememberAccessor', () => {
       expect(accessor2.userId).toBe('client-id');
     });
 
+    it.each([
+      ['user', { user: { sub: 'ada' } }],
+      ['extra.user', { extra: { user: { sub: 'ada' } } }],
+    ])('is the subject of %s for a caller without a client id', (_place, authInfo) => {
+      const ctx = createMockContext({ authInfo } as unknown as Partial<FrontMcpContext>);
+
+      expect(createRememberAccessor(store, ctx, createConfig()).userId).toBe('ada');
+    });
+
     it('returns undefined when no userId available', () => {
       const ctx2 = createMockContext({
         authInfo: undefined,

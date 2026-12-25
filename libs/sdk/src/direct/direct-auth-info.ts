@@ -1,5 +1,6 @@
 import { inProcessAuthInfo, isAnonymousSubject, type InProcessCaller } from '@frontmcp/auth/schemas';
 
+import { withHostIssuer } from '../auth/session-scope-identity';
 import { type AuthorizationAuthInfo } from '../common';
 import { type Scope } from '../scope/scope.instance';
 
@@ -12,10 +13,11 @@ export type DirectAuthInfo = AuthorizationAuthInfo & { sessionId: string };
 /**
  * The `AuthInfo` an in-process request runs with (`create()`, `createDirect()`, `connect()`), as `inProcessAuthInfo`
  * builds it from the server's auth options: an anonymous caller when `caller` names no user. A user it names is one of
- * the scope's own, as over HTTP.
+ * the scope's own, as over HTTP, unless it names them with the `iss` of another issuer.
  */
 export function directAuthInfo(scope: Scope, caller: DirectCaller | undefined, sessionId: string): DirectAuthInfo {
-  const info = inProcessAuthInfo(scope.auth?.options, caller, sessionId);
+  const named = caller && withHostIssuer(scope, caller);
+  const info = inProcessAuthInfo(scope.auth?.options, named, sessionId);
   const user = info.user as AuthorizationAuthInfo['user'];
   const signInIssuer = isAnonymousSubject(user.sub) ? undefined : scope.signInIssuer;
   return {

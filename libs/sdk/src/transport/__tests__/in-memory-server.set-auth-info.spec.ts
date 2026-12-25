@@ -8,9 +8,14 @@ import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { createInMemoryServer, type InMemoryServerResult } from '../in-memory-server';
 
+/** What a call waits for once it runs, and what says that it does. */
+const running = { until: Promise.resolve(), hasStarted: () => undefined as void };
+
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
   async execute() {
+    running.hasStarted();
+    await running.until;
     return { sub: this.auth.user.sub, sessionId: this.context.sessionId };
   }
 }
@@ -57,6 +62,20 @@ describe('setAuthInfo of an in-process client', () => {
     server.setAuthInfo(signedIn('ada'));
 
     expect(await whoAmI()).toEqual({ sub: 'ada', sessionId: 'desk-session' });
+  });
+
+  it('leaves a call that runs to the caller it started for', async () => {
+    let finish = () => undefined as void;
+    const started = new Promise<void>((resolve) => (running.hasStarted = resolve));
+    running.until = new Promise<void>((resolve) => (finish = resolve));
+
+    const call = whoAmI();
+    await started;
+    server.setAuthInfo(signedIn('bob'));
+    finish();
+
+    expect(await call).toEqual({ sub: 'ada', sessionId: 'desk-session' });
+    expect((await whoAmI()).sub).toBe('bob');
   });
 
   it('gives the first caller it names the session of a client that named nobody', async () => {

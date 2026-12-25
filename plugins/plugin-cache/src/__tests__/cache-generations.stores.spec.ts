@@ -97,7 +97,7 @@ describe('store generations', () => {
 });
 
 describe('cache generation keys', () => {
-  const call = { toolName: 't', toolFullName: 'crm.t', identity: undefined, tags: ['x'] };
+  const call = { toolName: 't', toolFullName: 'crm.t', callers: [], tags: ['x'] };
   const noApp = { callerIdentity: undefined, callingApp: undefined };
 
   it('covers an entry every caller shares by its tool and call, in its app and in any app, and its tags', () => {

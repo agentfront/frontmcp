@@ -27,13 +27,16 @@ import type { ConnectOptions, DirectClient } from './client.types';
  * session), as an HTTP request without a token does.
  */
 export interface DirectAuthContext {
-  /** Session ID for context tracking (auto-generated if not provided) */
+  /**
+   * The session of the call; without one, each caller has a session of its own. One caller per session id: what is kept
+   * for a session, approvals and credentials included, belongs to whoever uses it.
+   */
   sessionId?: string;
   /** User/client token for authorization (e.g., JWT) */
   token?: string;
   /** The OAuth scopes the caller holds (`this.auth.scopes`, `requiredScopes`) */
   scopes?: string[];
-  /** User claims (extracted from token); without them the caller is anonymous */
+  /** User claims (extracted from token); those of `extra.user` count when there are none, and without either the caller is anonymous */
   user?: {
     sub?: string;
     [key: string]: unknown;

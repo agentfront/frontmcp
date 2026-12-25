@@ -1,5 +1,13 @@
 import { SESSION_ID_VALID_PATTERN } from '../../../context/frontmcp-context';
-import { inProcessCallerKey, issuerSubjectKey, issuerTenantSubjectKey, resolveIssuer } from '../issuer-subject.utils';
+import {
+  callerOf,
+  inProcessCallerKey,
+  isFilledInSubject,
+  issuerSubjectKey,
+  issuerTenantSubjectKey,
+  resolveIssuer,
+  withPlainUser,
+} from '../issuer-subject.utils';
 
 describe('resolveIssuer', () => {
   it('reads the issuer of the claims at the top level or under extra.user', () => {
@@ -29,6 +37,87 @@ describe('resolveIssuer', () => {
   });
 });
 
+describe('callerOf', () => {
+  const user = { iss: 'https://a.example', sub: 'u' };
+
+  it('is the subject of the token with the issuer that named it', () => {
+    expect(callerOf({ user, clientId: 'u' })).toEqual({ sub: 'u', issuer: 'https://a.example' });
+    expect(callerOf({ extra: { user }, clientId: 'app' })).toEqual({ sub: 'u', issuer: 'https://a.example' });
+  });
+
+  it('is the user a host names in `extra`, `userId` before `sub`', () => {
+    expect(callerOf({ user, extra: { userId: 'u-1', sub: 'u-2' } })?.sub).toBe('u-1');
+    expect(callerOf({ user, extra: { userId: '', sub: 'u-2' } })?.sub).toBe('u-2');
+  });
+
+  it('takes a number for its text, wherever a host gives it', () => {
+    for (const id of [7, 7n, '7']) {
+      const callers = [{ extra: { userId: id } }, { extra: { sub: id } }, { user: { sub: id } }, { clientId: id }];
+      expect(callers.map((caller) => callerOf(caller)?.sub)).toEqual(['7', '7', '7', '7']);
+    }
+    expect(callerOf({ user, extra: { userId: 0 } })?.sub).toBe('0');
+  });
+
+  it('goes on to the next id after one that is empty or no number', () => {
+    for (const id of ['', NaN, Infinity, null]) {
+      expect(callerOf({ user: { sub: id }, clientId: 'app', extra: { userId: id, sub: 'u-2' } })?.sub).toBe('u-2');
+      expect(callerOf({ user: { sub: id }, clientId: 'app', extra: { userId: id } })?.sub).toBe('app');
+    }
+  });
+
+  it('says when only a client id names the caller', () => {
+    expect(callerOf({ clientId: 'app' })).toEqual({ sub: 'app', issuer: '', isClientId: true });
+    expect(callerOf({ user: { email: 'u@a.example' }, clientId: 'app' })?.isClientId).toBe(true);
+  });
+
+  it('has the tenant, and the issuer to keep the subject with when it is not the server’s own', () => {
+    const extra = { tenant: 'acme', principalIssuer: 'https://b.example' };
+
+    expect(callerOf({ user, extra })).toEqual({
+      sub: 'u',
+      issuer: 'https://b.example',
+      keptIssuer: 'https://b.example',
+      tenant: 'acme',
+    });
+    expect(callerOf({ user, extra: { signInIssuer: 'https://a.example' } })?.keptIssuer).toBe('https://a.example');
+  });
+
+  it('is undefined for an auth info without a subject', () => {
+    expect(callerOf({ token: 't-1', user: { sub: '' } })).toBeUndefined();
+    expect(callerOf(undefined)).toBeUndefined();
+  });
+
+  it('fills in no other subjects than these', () => {
+    const hash = '0123456789abcdef'.repeat(2);
+
+    expect(['direct', `direct:${hash}`, 'anon:webmcp', `anon:webmcp:${hash}`].every(isFilledInSubject)).toBe(true);
+    expect(['anon:1', 'anon:webmcp2', 'direct:u', 'u'].some(isFilledInSubject)).toBe(false);
+  });
+});
+
+describe('withPlainUser', () => {
+  it('has the user of `extra` as `user`, and `user` before it', () => {
+    const extra = { user: { iss: 'https://a.example', sub: 'u' }, tenant: 'acme' };
+
+    expect(withPlainUser({ extra })).toEqual({ user: extra.user, extra });
+    expect(withPlainUser({ user: { sub: 'service' }, extra })).toEqual({ user: { sub: 'service' }, extra });
+  });
+
+  it('has the subject and the client id as text', () => {
+    expect(withPlainUser({ user: { sub: 7, name: 'U' }, clientId: 8 })).toEqual({
+      user: { sub: '7', name: 'U' },
+      clientId: '8',
+    });
+    expect(withPlainUser({ extra: { user: { sub: 7n } } }).extra).toEqual({ user: { sub: 7n } });
+  });
+
+  it('leaves an auth info that has both, or nobody', () => {
+    for (const info of [{ user: { sub: 'u' }, clientId: 'u' }, { user: { sub: '' } }, { token: 't-1' }, {}]) {
+      expect(withPlainUser(info)).toBe(info);
+    }
+  });
+});
+
 describe('inProcessCallerKey', () => {
   const user = { iss: 'https://a.example', sub: 'u' };
 
@@ -43,8 +132,14 @@ describe('inProcessCallerKey', () => {
     expect(inProcessCallerKey({ clientId: 'u', token: 't-2' })).toBe('["direct",null,"u"]');
   });
 
-  it('is the token of a caller without a subject, and undefined for nobody', () => {
-    expect(inProcessCallerKey({ token: 't-1', user: { sub: '' } })).toBe('t-1');
+  it('names the user of `extra` first, as approvals and Remember do', () => {
+    expect(inProcessCallerKey({ user, extra: { userId: 'u-1', sub: 'u-2' } })).toBe('["https://a.example",null,"u-1"]');
+    expect(inProcessCallerKey({ extra: { sub: 'u-2' }, clientId: 'app' })).toBe('["direct",null,"u-2"]');
+  });
+
+  it('is the token of a caller without a subject, else the tenant, and undefined for nobody', () => {
+    expect(inProcessCallerKey({ token: 't-1', user: { sub: '' } })).toBe('["t-1"]');
+    expect(inProcessCallerKey({ extra: { tenant: 'acme' } })).toBe('[null,"acme"]');
     expect(inProcessCallerKey({ token: '' })).toBeUndefined();
     expect(inProcessCallerKey(undefined)).toBeUndefined();
   });

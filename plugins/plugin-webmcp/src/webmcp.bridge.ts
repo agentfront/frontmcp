@@ -7,13 +7,17 @@
  */
 
 import {
+  callerOf,
   FlowControl,
   InternalMcpError,
+  tenantOf,
+  withHostIssuer,
   type CallToolResult,
+  type DirectAuthContext,
   type FrontMcpLogger,
   type ScopeEntry,
 } from '@frontmcp/sdk';
-import { randomUUID, startOutsideRequest, startSharedWork } from '@frontmcp/utils';
+import { randomUUID, sha256Hex, startOutsideRequest, startSharedWork } from '@frontmcp/utils';
 
 import { syncListenerOf } from './webmcp.handoff';
 import { resolveDocumentModelContext } from './webmcp.model-context';
@@ -357,17 +361,42 @@ export class WebMcpBridge {
     }
   }
 
+  /**
+   * The session of a caller that `authContext` gives no session id: one of its own, told apart by issuer, tenant and
+   * subject, or by the token of a caller without one, or by the tenant of one with nothing else. The page's own is
+   * nobody's.
+   */
+  private sessionIdOf(iss: string, authContext?: DirectAuthContext): string {
+    const token = authContext?.token;
+    const sub = callerOf(authContext)?.sub;
+    const tenant = tenantOf(authContext) ?? null;
+    const caller = sub ? [iss, tenant, sub] : token ? [token] : tenant === null ? undefined : [null, tenant];
+    return caller ? `${this.sessionId}:${sha256Hex(JSON.stringify(caller))}` : this.sessionId;
+  }
+
+  /**
+   * The subject of a caller without one: what is kept by subject alone (a job's runs, say) is then their session's too.
+   * `anon:` is what marks a subject anonymous (`this.auth.isAnonymous`, authorities, quotas).
+   */
+  private anonymousSubjectOf(sessionId: string): string {
+    return sessionId === this.sessionId
+      ? ANONYMOUS_SUBJECT
+      : `${ANONYMOUS_SUBJECT}:${sha256Hex(sessionId).slice(0, 32)}`;
+  }
+
   /** The caller the flows see: the `authContext` option, or an anonymous `webmcp` caller. */
   private async authInfo(): Promise<WebMcpAuthInfo> {
     const option = this.options.authContext;
-    const authContext = typeof option === 'function' ? await startSharedWork(async () => option()) : option;
+    const given = typeof option === 'function' ? await startSharedWork(async () => option()) : option;
+    const authContext = given && withHostIssuer(this.scope, given);
     const user = authContext?.user;
-    const signedIn = typeof user?.sub === 'string';
-    // `anon:` is what marks a subject anonymous (`this.auth.isAnonymous`, authorities, quotas)
-    const sub = signedIn ? (user.sub as string) : ANONYMOUS_SUBJECT;
+    const named = typeof user?.sub === 'string' ? user.sub : undefined;
+    const signedIn = named !== undefined;
     const iss = typeof user?.['iss'] === 'string' ? (user['iss'] as string) : 'webmcp';
+    const sessionId = authContext?.sessionId ?? this.sessionIdOf(iss, authContext);
+    const sub = named ?? this.anonymousSubjectOf(sessionId);
     return {
-      sessionId: authContext?.sessionId ?? this.sessionId,
+      sessionId,
       user: { ...user, iss, sub, ...(!signedIn && { anonymous: true }) },
       scopes: [],
       clientId: sub,

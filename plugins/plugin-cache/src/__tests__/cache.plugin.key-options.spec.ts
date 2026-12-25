@@ -43,7 +43,7 @@ async function keyOf(options: Partial<CachePluginOptions>, authInfo: unknown, ca
   return store.setValue.mock.calls[0]?.[0] as string | undefined;
 }
 
-const alice = { clientId: 'alice', token: 'token-1' };
+const alice = { clientId: 'alice', token: 'token-1', user: { sub: 'alice' } };
 
 describe('cache key without key options', () => {
   it('is the same key as before', async () => {

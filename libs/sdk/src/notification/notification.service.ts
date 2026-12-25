@@ -16,6 +16,7 @@ import { awaitOutsideRequest } from '@frontmcp/utils';
 import { appGrantOf } from '../auth/authorized-apps.utils';
 import { decidedPrincipalOf } from '../auth/caller-identity';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
+import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
 import { workloadPushCheck } from '../common/utils/workload-owner.utils';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
@@ -321,6 +322,22 @@ export function isChannelCapableSession(session: Pick<RegisteredServer, 'stdio' 
   return session.stdio === true || supportsChannels(session.clientCapabilities);
 }
 
+/** A connection of an in-process client, with what goes along when it changes its session. */
+interface SessionConnection {
+  registered: RegisteredServer;
+  logLevel?: LoggingLevel;
+  channelNames?: Set<string>;
+}
+
+/** A connection that waited for a session, with what was declared under the session's id and not by itself before. */
+function inheritedFrom(session: SessionConnection | undefined, own: SessionConnection): SessionConnection {
+  return {
+    registered: { ...session?.registered, ...own.registered, caller: own.registered.caller },
+    logLevel: own.logLevel ?? session?.logLevel,
+    channelNames: own.channelNames ?? session?.channelNames,
+  };
+}
+
 /**
  * What a session keeps of the caller of its latest request, for what is pushed to it later: who they are, as the
  * event gates read it, and when their credentials expire (epoch seconds, a JWT `exp`). It never holds the bearer
@@ -334,6 +351,8 @@ export type SessionCaller = Partial<Pick<AuthInfo, 'clientId' | 'scopes' | 'user
     principalIssuer?: string;
     /** The issuer of the scope's own sign-in, on a server with several (see `Authorization.signInIssuer`). */
     signInIssuer?: string;
+    /** The user a host named beside the token's (`extra.userId`, else `extra.sub`). */
+    userId?: string;
     /** The apps the caller's token may use (`authorized_apps`), when it is limited to some. */
     authorization?: { authorizedAppIds: string[] };
     /** The caller's principal, when the server decided another than the claims name. */
@@ -350,12 +369,14 @@ export function sessionCallerOf(authInfo: Partial<AuthInfo>, authOptions?: AuthO
   const tenant = tenantOf(authInfo);
   const principalIssuer = principalIssuerOf(authInfo);
   const signInIssuer = authInfo.extra?.['signInIssuer'];
+  const userId = hostSubjectOf(authInfo);
   const appGrant = appGrantOf(authOptions, authInfo);
   const principal = decidedPrincipalOf(authInfo, { ...user });
   const extra = {
     ...(tenant !== undefined && { tenant }),
     ...(principalIssuer !== undefined && { principalIssuer }),
     ...(typeof signInIssuer === 'string' && { signInIssuer }),
+    ...(userId !== undefined && { userId }),
     ...(appGrant && { authorization: { authorizedAppIds: [...appGrant] } }),
     ...(principal !== undefined && { principal }),
   };
@@ -475,6 +496,8 @@ export interface RegisteredServer {
 export class NotificationService {
   private readonly logger: FrontMcpLogger;
   private readonly servers = new Map<string, RegisteredServer>();
+  /** The in-process connections whose session another connection has, in the order they came. */
+  private readonly waitingConnections: SessionConnection[] = [];
   private readonly unsubscribers: Array<() => void> = [];
   /** Maps session ID to set of subscribed resource URIs */
   private readonly subscriptions = new Map<string, Set<string>>();
@@ -609,18 +632,69 @@ export class NotificationService {
   }
 
   /**
-   * Go on with a session's connection under another id, for another caller. What the client declared, its log level and
-   * the channels it follows move; its resource subscriptions end, as the caller before made them.
+   * Give an in-process connection the session `sessionId`, for `caller`. A session has one connection; another one that
+   * a host gives the same id waits, and has the session once the connection before it left.
    */
-  moveSession(sessionId: string, newSessionId: string): void {
+  enterSession(sessionId: string, server: McpServer, caller: SessionCaller): void {
+    this.placeConnection({ registered: { sessionId, server, registeredAt: Date.now(), caller } });
+  }
+
+  /**
+   * Go on with a connection under another session id, for another caller. What the client declared, its log level and
+   * the channels it follows move; its resource subscriptions end, as the caller before made them. A session that
+   * another connection has under the same id stays with that connection.
+   */
+  moveSession(sessionId: string, newSessionId: string, server: McpServer): void {
+    const connection = this.takeConnection(sessionId, server);
+    if (!connection) return;
+    const registered = { ...connection.registered, sessionId: newSessionId, caller: undefined };
+    this.placeConnection({ ...connection, registered });
+  }
+
+  /** End an in-process connection. A session that another connection has under the same id stays with that one. */
+  leaveSession(sessionId: string, server: McpServer): void {
+    this.takeConnection(sessionId, server);
+  }
+
+  /** Register a connection for its session, or let it wait while another one has the session. */
+  private placeConnection(connection: SessionConnection): void {
+    if (this.servers.has(connection.registered.sessionId)) this.waitingConnections.push(connection);
+    else this.registerConnection(connection);
+  }
+
+  private registerConnection({ registered, logLevel, channelNames }: SessionConnection): void {
+    this.servers.set(registered.sessionId, registered);
+    if (logLevel) this.logLevels.set(registered.sessionId, logLevel);
+    if (channelNames) this.channelSubscriptions.set(registered.sessionId, new Set(channelNames));
+  }
+
+  /**
+   * Take a connection out of its session, with what its client declared; undefined for one that is not in it. The next
+   * one that waits for the session goes on with it: what was declared and subscribed under the id is the session's.
+   */
+  private takeConnection(sessionId: string, server: McpServer): SessionConnection | undefined {
     const registered = this.servers.get(sessionId);
-    if (!registered) return;
-    const logLevel = this.logLevels.get(sessionId);
-    const channelNames = this.channelSubscriptions.get(sessionId);
-    this.unregisterServer(sessionId);
-    this.servers.set(newSessionId, { ...registered, sessionId: newSessionId, caller: undefined });
-    if (logLevel) this.logLevels.set(newSessionId, logLevel);
-    if (channelNames) this.channelSubscriptions.set(newSessionId, channelNames);
+    const session = registered && {
+      registered,
+      logLevel: this.logLevels.get(sessionId),
+      channelNames: this.channelSubscriptions.get(sessionId),
+    };
+    if (registered?.server !== server) {
+      const own = this.takeWaiting(sessionId, server);
+      return own && inheritedFrom(session, own);
+    }
+    const next = this.takeWaiting(sessionId);
+    if (next) this.registerConnection(inheritedFrom(session, next));
+    else this.unregisterServer(sessionId);
+    return session;
+  }
+
+  /** The connection that waits for a session, the first one unless `server` names it; it waits no more. */
+  private takeWaiting(sessionId: string, server?: McpServer): SessionConnection | undefined {
+    const index = this.waitingConnections.findIndex(
+      ({ registered }) => registered.sessionId === sessionId && (server === undefined || registered.server === server),
+    );
+    return index === -1 ? undefined : this.waitingConnections.splice(index, 1)[0];
   }
 
   /**
@@ -1249,10 +1323,15 @@ export class NotificationService {
    * with the `channel` option, is sent to the session only while these credentials have not expired; the event also
    * only when its own rules let this caller see it.
    *
+   * @param server - The connection the caller calls on, when another one may have the session (in process)
    * @returns true if the session was found
    */
-  setCaller(sessionId: string, caller: SessionCaller): boolean {
-    const registered = this.servers.get(sessionId);
+  setCaller(sessionId: string, caller: SessionCaller, server?: McpServer): boolean {
+    const session = this.servers.get(sessionId);
+    const registered =
+      server === undefined || session?.server === server
+        ? session
+        : this.waitingConnections.find((one) => one.registered.server === server)?.registered;
     if (!registered) return false;
     registered.caller = caller;
     return true;

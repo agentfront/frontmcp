@@ -82,7 +82,7 @@ describe('the generations of arguments', () => {
     toolName: 'report',
     toolFullName: namespacedName('app', 'report'),
     input,
-    identity: undefined,
+    callers: [],
     tags: [],
   });
   const source = { callerIdentity: undefined, callingApp: 'app' };

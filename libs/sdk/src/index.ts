@@ -1126,8 +1126,13 @@ export { isAnonymousSubject } from '@frontmcp/auth';
 export { tenantOf } from '@frontmcp/auth';
 
 // The signed-in caller with its issuer and tenant, for plugins that keep state per caller
-export { keptIssuerOf, principalScopeIdentity } from './auth/session-scope-identity';
+export { principalScopeIdentity } from './auth/session-scope-identity';
+export { callerOf, keptIssuerOf, type CallerName } from './common/utils/issuer-subject.utils';
 export { isPrincipalIdentity, principalIssuerOf, qualifiedSubject } from '@frontmcp/auth';
+
+// The auth info of a caller a host names in process, for the official plugins that run flows for one. No API to build
+// on, but it has to stay in the types, which these plugins compile with
+export { withHostIssuer } from './auth/session-scope-identity';
 
 // Whether two auth infos name two different callers, for plugins that keep state per caller
 export { isOtherCaller } from './context/request-owner';

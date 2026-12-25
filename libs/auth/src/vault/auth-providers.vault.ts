@@ -459,7 +459,9 @@ export class AuthProvidersVault {
    * connections but has no `deleteUser` refuses it while it keeps one it could neither hand to `onRevoke` nor delete.
    *
    * @param user - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`; a
-   * user without a tenant or `principalIssuer` is one of the scope's sign-in (`userStoreIssuer`)
+   * user without a tenant or `principalIssuer` is one of the scope's sign-in (`userStoreIssuer`). `principalIssuer` is
+   * the issuer of a token from another issuer than the server's own, or the `iss` a host names a user with in process.
+   * Only this user's credentials are deleted, not those of the same subject at another issuer
    * @returns The providers whose credential was deleted
    */
   async deleteUser(user: CredentialPrincipal): Promise<string[]> {
