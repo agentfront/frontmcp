@@ -341,9 +341,24 @@ function inheritedFrom(session: SessionConnection | undefined, own: SessionConne
       clientCapabilities: registered.clientCapabilities ?? session?.registered.clientCapabilities,
       clientInfo: registered.clientInfo ?? session?.registered.clientInfo,
       platformType: registered.platformType ?? session?.registered.platformType,
+      inherited: {
+        logLevel: own.logLevel ? undefined : session?.logLevel,
+        channelNames: own.channelNames ? undefined : session?.channelNames,
+      },
     },
     logLevel: own.logLevel ?? session?.logLevel,
     channelNames: own.channelNames ?? session?.channelNames,
+  };
+}
+
+/** A connection that leaves its session for another one, or to wait for it, with what its own client declared. */
+function withoutInherited({ registered, logLevel, channelNames = new Set() }: SessionConnection): SessionConnection {
+  const { inherited, ...own } = registered;
+  const ownNames = [...channelNames].filter((name) => !inherited?.channelNames?.has(name));
+  return {
+    registered: own,
+    logLevel: inherited?.logLevel ? undefined : logLevel,
+    channelNames: ownNames.length > 0 ? new Set(ownNames) : undefined,
   };
 }
 
@@ -482,6 +497,8 @@ export interface RegisteredServer {
   cachedRoots?: Root[];
   /** Timestamp when roots were last fetched */
   rootsFetchedAt?: number;
+  /** What the connection before it declared, which stays with the session when this one leaves it */
+  inherited?: Omit<SessionConnection, 'registered'>;
 }
 
 /**
@@ -602,7 +619,7 @@ export class NotificationService {
       this.logger.warn(`Server already registered for session: ${sessionId.slice(0, 20)}...`);
       return;
     }
-    if (holder) this.waitingConnections.unshift(holder);
+    if (holder) this.waitingConnections.unshift(withoutInherited(holder));
 
     const registered: RegisteredServer = { sessionId, server, registeredAt: Date.now() };
     if (connection.stdio) registered.stdio = true;
@@ -712,10 +729,21 @@ export class NotificationService {
    */
   private takeConnection(sessionId: string, server: McpServer): SessionConnection | undefined {
     const session = this.sessionConnection(sessionId);
-    if (this.unregisterServer(sessionId, server)) return session;
+    if (this.unregisterServer(sessionId, server)) return session && withoutInherited(session);
     const own = this.takeWaiting(sessionId, server);
     this.endSubscriptions(own?.registered);
-    return own && inheritedFrom(session, own);
+    return own;
+  }
+
+  /**
+   * The connection that gets what a request sends, with its log level: the one the request came on, also while another
+   * one has the session, and nobody once that connection is closed or goes on for another caller. Without `connection`,
+   * the one that has the session.
+   */
+  private recipientOf(sessionId: string, connection: McpServer | undefined): SessionConnection | undefined {
+    const holder = this.sessionConnection(sessionId);
+    if (!connection || holder?.registered.server === connection) return holder;
+    return this.waitingConnectionOf(sessionId, connection);
   }
 
   /** The connection that has a session, or the one of `server`, which may wait for it. */
@@ -1080,6 +1108,7 @@ export class NotificationService {
       this.channelSubscriptions.set(sessionId, sessionSubs);
     }
 
+    this.servers.get(sessionId)?.inherited?.channelNames?.delete(channelName);
     const isNew = !sessionSubs.has(channelName);
     sessionSubs.add(channelName);
 
@@ -1177,7 +1206,8 @@ export class NotificationService {
    * @returns true if the session was found and level was set
    */
   setLogLevel(sessionId: string, level: LoggingLevel, server?: McpServer): boolean {
-    if (!this.registeredFor(sessionId, server)) {
+    const registered = this.registeredFor(sessionId, server);
+    if (!registered) {
       this.logger.warn(`Cannot set log level for unregistered session: ${sessionId.slice(0, 20)}...`);
       return false;
     }
@@ -1185,6 +1215,7 @@ export class NotificationService {
     const waiting = this.waitingConnectionOf(sessionId, server);
     if (waiting) waiting.logLevel = level;
     else this.logLevels.set(sessionId, level);
+    delete registered.inherited?.logLevel;
     this.logger.verbose(`Set log level to '${level}' for session ${sessionId.slice(0, 20)}...`);
     return true;
   }
@@ -1245,6 +1276,7 @@ export class NotificationService {
    * @param loggerName - Optional logger name/component identifier
    * @param data - The log message data
    * @param relatedRequestId - The JSON-RPC id of the request it belongs to, whose response stream carries it
+   * @param connection - The connection that request came on, when another one may have the session (in process)
    * @returns true if the message was sent (session exists and level allows)
    */
   sendLogMessageToSession(
@@ -1253,13 +1285,14 @@ export class NotificationService {
     loggerName: string | undefined,
     data: unknown,
     relatedRequestId?: RequestId,
+    connection?: McpServer,
   ): boolean {
-    const registered = this.servers.get(sessionId);
-    if (!registered) {
+    const recipient = this.recipientOf(sessionId, connection);
+    if (!recipient) {
       return false;
     }
 
-    const sessionLevel = this.logLevels.get(sessionId);
+    const { registered, logLevel: sessionLevel } = recipient;
     if (!sessionLevel) {
       // Session hasn't enabled logging
       return false;
@@ -1281,7 +1314,13 @@ export class NotificationService {
       params['logger'] = loggerName;
     }
 
-    this.sendNotificationToServer(registered.server, sessionId, 'notifications/message', params, relatedRequestId);
+    this.sendNotificationToServer(
+      registered.server,
+      registered.sessionId,
+      'notifications/message',
+      params,
+      relatedRequestId,
+    );
     return true;
   }
 
@@ -1300,6 +1339,7 @@ export class NotificationService {
    * @param total - Total progress value (optional)
    * @param message - Progress message (optional)
    * @param relatedRequestId - The JSON-RPC id of the request it belongs to, whose response stream carries it
+   * @param connection - The connection that request came on, when another one may have the session (in process)
    * @returns true if the notification was sent
    */
   sendProgressNotification(
@@ -1309,8 +1349,9 @@ export class NotificationService {
     total?: number,
     message?: string,
     relatedRequestId?: RequestId,
+    connection?: McpServer,
   ): boolean {
-    const registered = this.servers.get(sessionId);
+    const registered = this.recipientOf(sessionId, connection)?.registered;
     if (!registered) {
       // Return false rather than throw - consistent with other notification methods
       // (sendLogMessageToSession, etc.) since notifications are best-effort and
@@ -1325,7 +1366,13 @@ export class NotificationService {
       ...(message !== undefined && { message }),
     };
 
-    this.sendNotificationToServer(registered.server, sessionId, 'notifications/progress', params, relatedRequestId);
+    this.sendNotificationToServer(
+      registered.server,
+      registered.sessionId,
+      'notifications/progress',
+      params,
+      relatedRequestId,
+    );
     return true;
   }
 

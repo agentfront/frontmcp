@@ -23,6 +23,7 @@ import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
 import { ElicitationTimeoutError } from '../errors';
 import { sessionCallerOf } from '../notification/notification.service';
+import { onConnection } from '../notification/request-connection';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { buildScopedServerOptions } from './build-scoped-server-options';
@@ -209,7 +210,8 @@ export async function createInMemoryServer(
         authInfo: {
           ...currentAuthInfo,
           sessionId,
-          transport: elicitTransportOf(sessionId),
+          // What the call sends goes to this connection, also while another one has the session
+          transport: onConnection(elicitTransportOf(sessionId), mcpServer),
         },
         // The flow registry puts these in the request context it creates for the call (#706)
         ...(options?.workerEnv !== undefined ? { platformEnv: options.workerEnv } : {}),

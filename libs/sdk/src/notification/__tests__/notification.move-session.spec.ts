@@ -229,6 +229,77 @@ describe('NotificationService.moveSession', () => {
     expect(service.getSubscribersForChannel('orders')).toEqual(['third']);
   });
 
+  it('moves a connection that waits with what its own client declared', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.setClientCapabilities('first', { sampling: {} });
+    service.setLogLevel('first', 'debug');
+    service.subscribeChannel('first', 'orders');
+    service.enterSession('first', other, { scopes: [] });
+
+    service.moveSession('first', 'second', other);
+
+    expect(service.getRegisteredServer('second')?.server).toBe(other);
+    expect(service.getClientCapabilities('second')).toBeUndefined();
+    expect(service.getLogLevel('second')).toBeUndefined();
+    expect(service.getChannelSubscriptions('second')).toEqual([]);
+    expect([service.getLogLevel('first'), service.getChannelSubscriptions('first')]).toEqual(['debug', ['orders']]);
+  });
+
+  it('leaves with a session what a connection found there, and moves with what its own client declared', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    const settings = (sessionId: string) => [
+      service.getLogLevel(sessionId),
+      service.getChannelSubscriptions(sessionId),
+    ];
+    service.setLogLevel('first', 'debug');
+    service.subscribeChannel('first', 'orders');
+    service.enterSession('first', other, { scopes: [] });
+    service.leaveSession('first', server);
+    expect(settings('first')).toEqual(['debug', ['orders']]);
+    service.subscribeChannel('first', 'refunds');
+
+    // A client over a network takes the session back, and leaves it again
+    service.registerServer('first', server);
+    expect(settings('first')).toEqual(['debug', ['orders', 'refunds']]);
+    service.unregisterServer('first', server);
+    service.moveSession('first', 'second', other);
+    expect(settings('second')).toEqual([undefined, ['refunds']]);
+
+    service.setLogLevel('second', 'error');
+    service.moveSession('second', 'third', other);
+    expect(settings('third')).toEqual(['error', ['refunds']]);
+  });
+
+  it('sends what a request sends to the connection it came on, by the log level of its client', () => {
+    const sent = jest.fn().mockResolvedValue(undefined);
+    const desk = { notification: sent, request: jest.fn() } as never;
+    const report = () => [
+      service.sendProgressNotification('second', 'import', 1, 2, undefined, 7, desk),
+      service.sendLogMessageToSession('second', 'info', 'import', 'saving', 7, desk),
+    ];
+    service.enterSession('second', desk, { scopes: [] });
+    service.setLogLevel('second', 'info', desk);
+    expect(report()).toEqual([true, true]);
+
+    service.registerServer('second', server);
+    service.setLogLevel('second', 'error');
+    expect(report()).toEqual([true, true]);
+    expect(sent).toHaveBeenCalledTimes(4);
+    expect(sent).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'notifications/message' }), {
+      relatedRequestId: 7,
+    });
+
+    // The connection goes on for another caller, comes back, and closes
+    service.moveSession('second', 'third', desk);
+    expect(report()).toEqual([false, false]);
+    service.moveSession('third', 'second', desk);
+    expect(report()).toEqual([true, true]);
+    service.leaveSession('second', desk);
+    expect(report()).toEqual([false, false]);
+    expect(sent).toHaveBeenCalledTimes(6);
+    expect(notification).not.toHaveBeenCalled();
+  });
+
   it('ends a connection that waits, and leaves the session it waited for', () => {
     const other = { notification: jest.fn(), request: jest.fn() } as never;
     service.enterSession('first', other, { scopes: [] });

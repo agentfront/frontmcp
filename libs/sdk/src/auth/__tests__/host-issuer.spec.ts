@@ -85,6 +85,19 @@ describe('credentialUserOf', () => {
     expect(credentialUserOf({ user: { ...user, sub: 7 }, extra: { userId: '7' } } as never)?.email).toBe(user.email);
   });
 
+  it('has no claims of a user of the same subject whom another issuer names', () => {
+    const claims = { sub: 'ada', iss: 'https://service.example', email: 'ada@service.example' };
+    const userOf = (signInIssuer?: string, user: object = claims) =>
+      credentialUserOf({ user, extra: { userId: 'ada', signInIssuer } } as never);
+
+    expect(userOf(PARTNER)).toEqual({ sub: 'ada' });
+    expect(userOf('https://service.example/')).toEqual(claims);
+    expect(userOf()).toEqual(claims);
+    // Claims without an issuer, or with the one an in-process entry point fills in, are of the user the host names
+    expect(userOf(PARTNER, { sub: 'ada', email: 'ada@desk.example' })?.email).toBe('ada@desk.example');
+    expect(userOf(PARTNER, { ...claims, iss: 'direct' })?.email).toBe(claims.email);
+  });
+
   it('is nobody for an anonymous caller, and for a client id alone', () => {
     expect(credentialUserOf({ user: { sub: 'anon:1' } } as never)).toBeUndefined();
     expect(credentialUserOf({ clientId: 'desk-app' } as never)).toBeUndefined();

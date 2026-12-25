@@ -13,6 +13,7 @@ import { type ElicitOptions, type ElicitResult } from '../../elicitation/elicita
 import { performElicit, type ElicitContentOf, type ElicitFormSchema } from '../../elicitation/helpers';
 import { AgentMethodNotAvailableError, toMcpError } from '../../errors';
 import type { AIPlatformType, ClientInfo } from '../../notification';
+import { requestConnectionOf } from '../../notification/request-connection';
 import { type CallSurface } from '../availability';
 import { type AgentInputOf, type AgentOutputOf } from '../decorators';
 import { type ScopeEntry } from '../entries';
@@ -652,6 +653,7 @@ export class AgentContext<
       this.agentName,
       data,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 
@@ -703,6 +705,7 @@ export class AgentContext<
       total,
       message,
       this._jsonRpcRequestIdInternal,
+      requestConnectionOf(this.authInfo),
     );
   }
 

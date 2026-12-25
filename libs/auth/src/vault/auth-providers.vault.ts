@@ -21,6 +21,7 @@ import {
   type CredentialStoreOperation,
   type CredentialStoreUnavailableError,
 } from '../errors/auth-internal.errors';
+import { normalizeIssuer } from '../jwks/jwks.utils';
 import type { AppCredential, Credential } from '../session';
 import { credentialUserOwner } from '../utils/credential-user-owner';
 import { userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
@@ -152,6 +153,12 @@ interface StoredCredential {
 
 function positiveOr(value: number | undefined, fallback: number): number {
   return value !== undefined && value > 0 ? value : fallback;
+}
+
+/** A user as their credentials are kept: under an issuer without a slash at its end. */
+function withIssuerAsKept(user: CredentialPrincipal): CredentialPrincipal {
+  if (user.principalIssuer === undefined) return user;
+  return { ...user, principalIssuer: normalizeIssuer(user.principalIssuer) };
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */
@@ -458,13 +465,14 @@ export class AuthProvidersVault {
    * named connection only the source keeps too), then a `source` with `deleteUser` deletes theirs. A `source` that lists
    * connections but has no `deleteUser` refuses it while it keeps one it could neither hand to `onRevoke` nor delete.
    *
-   * @param user - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`; a
+   * @param named - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`; a
    * user without a tenant or `principalIssuer` is one of the scope's sign-in (`userStoreIssuer`). `principalIssuer` is
    * the issuer of a token from another issuer than the server's own, or the `iss` a host names a user with in process.
    * Only this user's credentials are deleted, not those of the same subject at another issuer
    * @returns The providers whose credential was deleted
    */
-  async deleteUser(user: CredentialPrincipal): Promise<string[]> {
+  async deleteUser(named: CredentialPrincipal): Promise<string[]> {
+    const user = withIssuerAsKept(named);
     const ownIssuer =
       user.tenantId === undefined && user.principalIssuer === undefined ? this.userStoreIssuer : undefined;
     const principal = ownIssuer === undefined ? user : { ...user, principalIssuer: ownIssuer };

@@ -109,6 +109,18 @@ describe('AuthProvidersVault deleteUser with the issuer of the sign-in', () => {
   });
 });
 
+it('AuthProvidersVault deleteUser finds a user of another issuer, whether its `iss` ends with a slash or not', async () => {
+  const { vault, changes } = await vaultWithChanges();
+  const kept = { sub: 'alice', principalIssuer: 'https://partner.example.com' };
+  for (const principalIssuer of ['https://partner.example.com/', 'https://partner.example.com']) {
+    await vault.storeCredential('s1', 'crm', bearer('partner'), 'user', credentialUserOwner(kept));
+
+    expect(await vault.deleteUser({ sub: 'alice', principalIssuer })).toEqual(['crm']);
+    expect(await vault.getCredential('s1', 'crm', 'user', credentialUserOwner(kept))).toBeNull();
+  }
+  expect(changes.map(({ caller }) => caller)).toEqual([{ user: kept }, { user: kept }]);
+});
+
 describe('credentialUserOwner', () => {
   it('is the subject alone without a tenant, as before auth.tenant', () => {
     expect(credentialUserOwner({ sub: 'alice', issuer: 'https://idp.example.com' })).toBe('alice');
