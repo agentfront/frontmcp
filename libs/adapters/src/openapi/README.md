@@ -1260,11 +1260,18 @@ beside a `$ref`, `enum` or `const`, and in combined schemas; `format` is an anno
 branch matches. A keyword that can't be checked is left to the API by itself: `not` (other than `not: {}`), `if` with
 `then` or `else`, a `$ref` that names nothing in the document, a `type` that no value of the `enum` or `const` beside it
 has (of `type: string` with `enum: [1, 2]` only the `enum` is checked), `unevaluatedProperties` or `unevaluatedItems`
-beside a combined schema, `additionalProperties: false` for the properties a combined schema adds, and a pattern that
-JavaScript can't read or whose matching time can grow out of proportion to the value. One warning at startup names them:
+beside a combined schema, `additionalProperties: false` for the properties a combined schema adds, and a pattern whose
+matching time can grow out of proportion to the value. One warning at startup names them:
 
 ```text
 [createRefund] Arguments are not checked against /properties/code/pattern of the input schema, only by the API
+```
+
+A mistake in the document (`type: int`, `enum: []`, a pattern that JavaScript can't read) is left out of the tool, and a
+schema `$ref` that leads to nothing takes any value. Another warning names their places in the document, to correct them there:
+
+```text
+[OpenAPI Adapter: billing] The spec has mistakes in its schemas, so a tool can take a value that only the API refuses (/paths/~1refunds/post/parameters/0/schema/type)
 ```
 
 `compileSchemaCheck(jsonSchema)` returns the `schema` and the keywords left `unchecked` for a JSON Schema of your own, and
@@ -1288,6 +1295,7 @@ The adapter automatically builds requests using the parameter mapper:
 - **Body parameters** → Request body (JSON). Each property of an object body is an input, except `readOnly` ones. A
   body that takes properties it doesn't name (`additionalProperties` or `unevaluatedProperties` other than `false`),
   whose properties are all `readOnly`, or whose media type names no schema, is one `body` input, sent as the request body.
+  An optional body that takes only `{}` is no input.
 - **Parameters defined with `content`** (a media type instead of a `schema`) → the media type's schema; with a JSON
   media type the value is sent as its JSON text.
 - **Security** → Authentication headers (resolved from context)

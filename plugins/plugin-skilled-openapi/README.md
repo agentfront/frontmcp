@@ -103,6 +103,9 @@ is applied, the server logs a warning that names them:
 [bundle-sync] operation "createRefund" is not checked against inputSchema /properties/invoice/pattern; the rest of its schemas is checked
 ```
 
+`compileSkilledBundleFromOpenApi` leaves a mistake in the OpenAPI document (`type: int`, a pattern JavaScript can't read)
+out of the bundle, so no warning names it.
+
 **Defaults.** The input is filled in with the schema's defaults before anything reads it, defaults inside an object that
 is itself a default included. The operation's rule, the question `confirm` asks, the audit log and the request all use
 those same values. A default is checked like a value the caller gave, and counts as present for `dependentRequired` and
