@@ -20,6 +20,8 @@ describe('sessionScopeIdentity with a tenant', () => {
     expect(sessionScopeIdentity(callerOf('alice', { principalIssuer: 'https://other.example' }))).toBe(
       'issuer-principal:https%3A%2F%2Fother.example:alice',
     );
+    // A token without an `iss`, which `verifyIssuer: false` accepts
+    expect(sessionScopeIdentity(callerOf('alice', { principalIssuer: '' }))).toBe('issuer-principal::alice');
   });
 
   it('keeps the same subject in two tenants apart', () => {

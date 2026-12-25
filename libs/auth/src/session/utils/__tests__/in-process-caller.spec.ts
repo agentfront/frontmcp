@@ -52,4 +52,15 @@ describe('inProcessAuthInfo', () => {
     expect(info.user).toEqual({ iss: 'direct', sub: 'nour', scope: 'desk:read', exp: 42 });
     expect(inProcessAuthInfo(transparent, { user: { name: 'x' } }, 's').user.sub).toBe('direct');
   });
+
+  it('names a user without a subject by the token, when nothing else says who they are', () => {
+    const subjectOf = (caller: object) =>
+      inProcessAuthInfo(transparent, { user: { name: 'x' }, ...caller }, 's').user.sub;
+
+    expect(subjectOf({ token: 't-1' })).toMatch(/^direct:[0-9a-f]{32}$/);
+    expect(subjectOf({ token: 't-1' })).not.toBe(subjectOf({ token: 't-2' }));
+    expect(subjectOf({ token: 't-1', extra: { userId: 'nour' } })).toBe('direct');
+    expect(subjectOf({ token: 't-1', extra: { userId: '', sub: 0 } })).toBe('direct');
+    expect(subjectOf({ token: 't-1', extra: { userId: '', sub: NaN } })).toBe(subjectOf({ token: 't-1' }));
+  });
 });

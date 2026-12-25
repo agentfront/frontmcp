@@ -27,18 +27,28 @@ import type { ConnectOptions, DirectClient } from './client.types';
  * session), as an HTTP request without a token does.
  */
 export interface DirectAuthContext {
-  /** Session ID for context tracking (auto-generated if not provided) */
+  /**
+   * The session of the call; without one, each caller has a session of its own. One caller per session id: what is kept
+   * for a session, approvals and credentials included, belongs to whoever uses it.
+   */
   sessionId?: string;
   /** User/client token for authorization (e.g., JWT) */
   token?: string;
   /** The OAuth scopes the caller holds (`this.auth.scopes`, `requiredScopes`) */
   scopes?: string[];
-  /** User claims (extracted from token); without them the caller is anonymous */
+  /**
+   * User claims (extracted from token); those of `extra.user` count when there are none. Without either the caller is
+   * anonymous to `this.auth` and to authority rules, also when `extra.userId` or `extra.sub` names whose the kept state is.
+   */
   user?: {
     sub?: string;
     [key: string]: unknown;
   };
-  /** Fields merged into `authInfo.extra` (for example `tenant`), over the ones FrontMCP sets */
+  /**
+   * Fields merged into `authInfo.extra`, over the ones FrontMCP sets. `tenant` is the caller's tenant. `userId`, else
+   * `sub`, names the user before `user.sub` does, for all that is kept per user (approvals, credentials, cached answers)
+   * and for the caller's session.
+   */
   extra?: Record<string, unknown>;
 }
 

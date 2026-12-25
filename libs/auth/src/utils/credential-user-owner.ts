@@ -8,8 +8,12 @@ import { qualifiedUser, type UserStoreOwner } from './user-store-owner';
  * before. A qualified user's credentials are kept apart from every bare subject's.
  */
 export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: CredentialPrincipal): UserStoreOwner {
-  if (tenantId !== undefined) return qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
+  // An issuer that gave no name (`''`) is `:<sub>`, or `..<tenant>:<sub>` with a tenant, which no other key is
+  const isNameless = principalIssuer === '';
+  if (tenantId !== undefined) {
+    const key = issuerTenantSubjectKey(issuer ?? '', tenantId, sub);
+    return qualifiedUser(sub, isNameless ? `.${key}` : key);
+  }
   if (principalIssuer === undefined) return sub;
-  // An issuer that gave no name (`''`) is `:<sub>`, which no key with a name is
-  return qualifiedUser(sub, principalIssuer === '' ? `:${sub}` : issuerSubjectKey(principalIssuer, sub));
+  return qualifiedUser(sub, isNameless ? `:${sub}` : issuerSubjectKey(principalIssuer, sub));
 }

@@ -203,6 +203,15 @@ describe('answerClientOf', () => {
     expect(answerClientOf(ctx, sessions(undefined))).toEqual({ urlElicitation: false });
   });
 
+  it('asks for the client the request came from, which may not be the one that has the session', () => {
+    const getClientCapabilities = jest.fn(() => ({ elicitation: { url: {} } }));
+    const authInfo = { sessionId: 's1' };
+
+    answerClientOf({ authInfo }, { getClientCapabilities, elicitationEnabled: true });
+
+    expect(getClientCapabilities).toHaveBeenCalledWith('s1', authInfo);
+  });
+
   it('knows nothing without a session or a place to read it from', () => {
     expect(answerClientOf({}, sessions({ elicitation: { url: {} } }))).toBeUndefined();
     expect(answerClientOf({ authInfo: { sessionId: 's1' } })).toBeUndefined();

@@ -5,7 +5,7 @@
 import { buildAuthContext } from '../../context/frontmcp-auth-context.factory';
 import { localAuthSchema } from '../../options/orchestrated.schema';
 import { transparentAuthOptionsSchema } from '../../options/transparent.schema';
-import { AuthoritiesContextBuilder, resolveTenant, tenantOf, tokenTenantOf } from '../authorities.context';
+import { AuthoritiesContextBuilder, idTextOf, resolveTenant, tenantOf, tokenTenantOf } from '../authorities.context';
 import { evaluateAbac } from '../authorities.evaluator';
 
 const acmeCaller = { user: { sub: 'alice', org: 'acme' }, extra: { tenant: 'acme' } };
@@ -31,11 +31,21 @@ describe('resolveTenant', () => {
   });
 });
 
+describe('idTextOf', () => {
+  it('is a string as it is, and a number as its text', () => {
+    expect(['alice', '7', 7, 7n, 0, -1].map(idTextOf)).toEqual(['alice', '7', '7', '7', '0', '-1']);
+  });
+
+  it('is undefined for what is no id', () => {
+    expect(['', NaN, Infinity, null, undefined, true, ['7'], {}].map(idTextOf)).toEqual(Array(8).fill(undefined));
+  });
+});
+
 describe('tenantOf', () => {
   it('is the tenant session verification put on the auth info', () => {
     expect(tenantOf(acmeCaller)).toBe('acme');
     expect(tenantOf(plainCaller)).toBeUndefined();
-    expect(tenantOf({ extra: { tenant: 7 } })).toBeUndefined();
+    expect(tenantOf({ extra: { tenant: 7 } })).toBe('7');
     expect(tenantOf(undefined)).toBeUndefined();
   });
 });
@@ -69,6 +79,15 @@ describe('user.tenantId for the authorities', () => {
     });
 
     expect(context.user.tenantId).toBe('mapped');
+  });
+
+  it('is a number as its text, from a mapped claim and from the host alike', () => {
+    const mapped = new AuthoritiesContextBuilder({ claimsMapping: { tenantId: 'org' } });
+    const caller = { user: { sub: 'alice', org: 7 } };
+
+    expect(mapped.build(caller).user.tenantId).toBe('7');
+    expect(mapped.build({ user: { sub: 'alice', org: NaN }, extra: { tenant: 8 } }).user.tenantId).toBe('8');
+    expect(evaluateAbac({ match: { 'user.tenantId': '7' } }, mapped.build(caller)).granted).toBe(true);
   });
 
   it('comes with a claimsResolver too, and is left out without a tenant', () => {

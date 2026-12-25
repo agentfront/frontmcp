@@ -29,7 +29,8 @@ export interface Authorization {
   principalIssuer?: string;
   /**
    * The issuer of the scope's own sign-in, on a server whose apps sign users in in more than one way
-   * (`ScopeEntry.signInIssuer`): what is kept per caller names the scope's own users with it.
+   * (`ScopeEntry.signInIssuer`): what is kept per caller names the scope's own users with it. For a user a host names in
+   * process with another issuer, that issuer.
    */
   signInIssuer?: string;
   /** The caller's tenant, read from the verified token as the auth options' `tenant` says; undefined without one. */

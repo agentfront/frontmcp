@@ -58,7 +58,7 @@ describe('event dialects', () => {
       const scope = scopeWithSessionPlatform('openai');
 
       expect(callerPlatformOf(scope, { sessionId: 'session-1' }, 'unknown')).toBe('openai');
-      expect(scope.notifications.getPlatformType).toHaveBeenCalledWith('session-1');
+      expect(scope.notifications.getPlatformType).toHaveBeenCalledWith('session-1', { sessionId: 'session-1' });
     });
 
     it('is unknown for a caller without a session', () => {

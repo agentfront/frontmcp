@@ -21,6 +21,7 @@ import {
   type CredentialStoreOperation,
   type CredentialStoreUnavailableError,
 } from '../errors/auth-internal.errors';
+import { normalizeIssuer } from '../jwks/jwks.utils';
 import type { AppCredential, Credential } from '../session';
 import { credentialUserOwner } from '../utils/credential-user-owner';
 import { userStoreKeyPart, type UserStoreOwner } from '../utils/user-store-owner';
@@ -124,6 +125,8 @@ export interface CredentialOutsideVault {
   get(slot: { provider: string; connection?: string; scope: CredentialScope }): Promise<Credential | null>;
   /** The named connections kept there for the caller with a provider that has `connections: true`. */
   connections?(provider: string, scope: CredentialScope): Promise<string[]>;
+  /** A failure to read it fails the call, also for a provider without `strictRevoke`. */
+  mustAnswer?: boolean;
   /** It rotates its own credentials: its credential is revoked upstream too when it differs from the vault's copy. */
   rotates?: boolean;
 }
@@ -152,6 +155,18 @@ interface StoredCredential {
 
 function positiveOr(value: number | undefined, fallback: number): number {
   return value !== undefined && value > 0 ? value : fallback;
+}
+
+/**
+ * A user as their credentials may be kept: under the issuer as given, and as written without and with a slash at its
+ * end, since a sign-in provider's is kept as the provider writes it and one a host names without the slash.
+ */
+function spellingsOf(user: CredentialPrincipal): CredentialPrincipal[] {
+  const issuer = normalizeIssuer(user.principalIssuer);
+  // With a tenant, the token's `issuer` names the user, exactly as it is
+  if (!issuer || user.tenantId !== undefined) return [user];
+  const spellings = new Set([user.principalIssuer, issuer, `${issuer}/`]);
+  return [...spellings].map((principalIssuer) => ({ ...user, principalIssuer }));
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */
@@ -458,31 +473,42 @@ export class AuthProvidersVault {
    * named connection only the source keeps too), then a `source` with `deleteUser` deletes theirs. A `source` that lists
    * connections but has no `deleteUser` refuses it while it keeps one it could neither hand to `onRevoke` nor delete.
    *
-   * @param user - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`; a
-   * user without a tenant or `principalIssuer` is one of the scope's sign-in (`userStoreIssuer`)
+   * @param named - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`; a
+   * user without a tenant or `principalIssuer` is one of the scope's sign-in (`userStoreIssuer`). `principalIssuer` is
+   * the issuer of a token from another issuer than the server's own, or the `iss` a host names a user with in process,
+   * with or without a slash at its end.
+   * Only this user's credentials are deleted, not those of the same subject at another issuer
    * @returns The providers whose credential was deleted
    */
-  async deleteUser(user: CredentialPrincipal): Promise<string[]> {
+  async deleteUser(named: CredentialPrincipal): Promise<string[]> {
     const ownIssuer =
-      user.tenantId === undefined && user.principalIssuer === undefined ? this.userStoreIssuer : undefined;
-    const principal = ownIssuer === undefined ? user : { ...user, principalIssuer: ownIssuer };
-    await this.refuseWhereSourceKeepsUser(principal);
-    const owner: CredentialOwner = {
-      vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(principal)),
-      scope: 'user',
-    };
-    const outside = this.sourceConnectionsOf(principal);
-    const revokedUpstream = this.upstreamRevoker
-      ? await this.revokeKeptUpstream(
-          [...(await this.slotsUnder([owner])), ...(await this.slotsOutside([owner], outside))],
-          { user: principal },
-          'user-deleted',
-          outside,
-        )
-      : undefined;
-    await this.source?.deleteUser?.(principal);
-    await this.markChange(owner.vaultKey);
-    return this.deleteAndReport([owner], 'user-deleted', { user: principal }, revokedUpstream);
+      named.tenantId === undefined && named.principalIssuer === undefined ? this.userStoreIssuer : undefined;
+    const user = ownIssuer === undefined ? named : { ...named, principalIssuer: ownIssuer };
+    const spellings = ownIssuer === undefined ? spellingsOf(user) : [user];
+    const names = spellings.map((spelling) => ({
+      user: spelling,
+      owner: { vaultKey: this.buildVaultKey('', 'user', credentialUserOwner(spelling)), scope: 'user' as const },
+    }));
+    for (const { user: name } of names) await this.refuseWhereSourceKeepsUser(name);
+    const revokedUpstream = this.upstreamRevoker && new Map<string, string | null>();
+    const kept: Array<{ name: CredentialPrincipal; outside?: CredentialOutsideVault; slots: CredentialSlot[] }> = [];
+    for (const { user: name, owner } of revokedUpstream ? names : []) {
+      const outside = this.sourceConnectionsOf(name);
+      kept.push({
+        name,
+        outside,
+        slots: [...(await this.slotsUnder([owner])), ...(await this.slotsOutside([owner], outside))],
+      });
+    }
+    // Only once the source listed what it keeps under each name: a listing that fails leaves every credential as it is
+    for (const { name, outside, slots } of kept) {
+      const revoked = await this.revokeKeptUpstream(slots, { user: name }, 'user-deleted', outside);
+      for (const [key, seen] of revoked ?? []) revokedUpstream?.set(key, seen);
+    }
+    for (const { user: name } of names) await this.source?.deleteUser?.(name);
+    const owners = names.map(({ owner }) => owner);
+    await Promise.all(owners.map(({ vaultKey }) => this.markChange(vaultKey)));
+    return this.deleteAndReport(owners, 'user-deleted', { user }, revokedUpstream);
   }
 
   /**
@@ -852,7 +878,7 @@ export class AuthProvidersVault {
     throw failure;
   }
 
-  /** The credential `outside` keeps for a slot; a failure counts only for a provider with `strictRevoke`. */
+  /** The credential `outside` keeps for a slot; a failure counts for `mustAnswer` or a provider with `strictRevoke`. */
   private async outsideCredential(
     slot: CredentialSlot,
     outside: CredentialOutsideVault | undefined,
@@ -862,14 +888,14 @@ export class AuthProvidersVault {
     try {
       return await outside.get({ provider, ...(connection !== undefined && { connection }), scope });
     } catch (error) {
-      if (this.upstreamRevoker?.strict?.(provider)) throw error;
+      if (outside.mustAnswer || this.upstreamRevoker?.strict?.(provider)) throw error;
       return null;
     }
   }
 
   /**
    * The slots of the named connections `outside` keeps for the owners, of each provider with `connections: true`; a
-   * failure to list them counts only for a provider with `strictRevoke`.
+   * failure to list them counts for `mustAnswer` or a provider with `strictRevoke`.
    */
   private async slotsOutside(
     owners: CredentialOwner[],
@@ -883,7 +909,7 @@ export class AuthProvidersVault {
         try {
           connections = await list(provider, scope);
         } catch (error) {
-          if (this.upstreamRevoker?.strict?.(provider)) throw error;
+          if (outside?.mustAnswer || this.upstreamRevoker?.strict?.(provider)) throw error;
           return [];
         }
         return [...new Set(connections)]
@@ -930,8 +956,8 @@ export class AuthProvidersVault {
   }
 
   /**
-   * The credential source as `deleteUser()` asks it for the user's named connections and each one's credential; never
-   * for a default connection, whose provider may not be the user's own, nor from a source without `deleteUser()`, which
+   * The credential source as `deleteUser()` asks it for the user's named connections and each one's credential: only for
+   * a provider whose `onRevoke` takes them, never for a default connection, whose provider may not be the user's own, nor from a source without `deleteUser()`, which
    * would keep a credential revoked upstream.
    */
   private sourceConnectionsOf(principal: CredentialPrincipal): CredentialOutsideVault | undefined {
@@ -943,12 +969,15 @@ export class AuthProvidersVault {
         throw credentialFailureOf(error, provider, 'source', this.logger);
       });
     return {
+      mustAnswer: true,
       get: async ({ provider, connection, scope }) =>
         connection === undefined
           ? null
           : ask(provider, () => source.get({ provider, connection, scope, user: principal, sessionId: '' })),
-      connections: (provider, scope) =>
-        ask(provider, () => listConnections({ provider, scope, user: principal, sessionId: '' })),
+      connections: async (provider, scope) =>
+        this.revokesUpstream(provider)
+          ? ask(provider, () => listConnections({ provider, scope, user: principal, sessionId: '' }))
+          : [],
     };
   }
 

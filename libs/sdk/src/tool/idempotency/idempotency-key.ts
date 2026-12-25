@@ -2,7 +2,7 @@ import { isAnonymousSubject, issuerTenantSubjectKey, tenantOf } from '@frontmcp/
 import { sha256Hex } from '@frontmcp/utils';
 
 import { IDEMPOTENCY_KEY_META, MAX_IDEMPOTENCY_KEY_LENGTH } from '../../common/metadata/idempotency.metadata';
-import { resolveIssuer } from '../../common/utils/issuer-subject.utils';
+import { callerOf, FILLED_IN_ISSUERS, isFilledInCaller } from '../../common/utils/issuer-subject.utils';
 import { InvalidRequestParamsError } from '../../errors';
 
 /** Printable ASCII, no spaces: what an `Idempotency-Key` header takes, and safe to log. */
@@ -47,20 +47,41 @@ export function resolveIdempotencyKey(
   );
 }
 
+/** The auth info of a call, as far as {@link idempotencyOwner} reads it. */
+type CallAuthInfo = { token?: string; clientId?: string; user?: unknown; extra?: Record<string, unknown> };
+
 /**
  * Who a stored result belongs to: the signed-in user of its issuer and tenant, else the verified session. Undefined
  * for an anonymous caller without a session, whose results are never stored, so nobody else can replay them.
+ *
+ * A host may name less of a caller in process. A client id alone names an application, so the result belongs to it with
+ * the caller's token; a caller without an id has the session's results with the tenant and the token it gives.
  */
 export function idempotencyOwner(
-  context:
-    { authInfo?: { clientId?: string; extra?: Record<string, unknown> }; verifiedSessionId?: string } | undefined,
+  context: { authInfo?: CallAuthInfo; verifiedSessionId?: string } | undefined,
 ): string | undefined {
-  const extra = context?.authInfo?.extra;
-  const user =
-    nonEmptyString(extra?.['userId']) ?? nonEmptyString(extra?.['sub']) ?? nonEmptyString(context?.authInfo?.clientId);
-  if (user && !isAnonymousSubject(user)) {
-    return `user:${issuerTenantSubjectKey(resolveIssuer(context?.authInfo), tenantOf(context?.authInfo), user)}`;
+  const { authInfo, verifiedSessionId } = context ?? {};
+  const caller = callerOf(authInfo);
+  const token = nonEmptyString(authInfo?.token);
+  const isFilledIn = isFilledInCaller(authInfo);
+  if (caller && !isAnonymousSubject(caller.sub) && !isFilledIn) {
+    const { isClientId, tenant, sub } = caller;
+    const kind = isClientId ? 'client' : 'user';
+    const tokenHash = token && isClientId ? sha256Hex(token) : undefined;
+    // A token without an `iss` has an issuer without a name, which a user no issuer names has not
+    if (caller.keptIssuer === '') return ownerOf(kind, '', tenant, sub, tokenHash);
+    const name = issuerTenantSubjectKey(caller.issuer, tenant, sub);
+    return isClientId ? ownerOf(kind, name, tokenHash) : `user:${name}`;
   }
-  const session = nonEmptyString(context?.verifiedSessionId);
-  return session ? `session:${session}` : undefined;
+  if (!nonEmptyString(verifiedSessionId)) return undefined;
+  // An anonymous caller of a verified request has its session alone: its token may be another on each request
+  const isVerified = caller?.issuer && !FILLED_IN_ISSUERS.includes(caller.issuer) && !isFilledIn;
+  const tenant = tenantOf(authInfo);
+  if (isVerified || (tenant === undefined && !token)) return `session:${verifiedSessionId}`;
+  return ownerOf('session', verifiedSessionId, token && sha256Hex(token), tenant);
+}
+
+/** An owner of several parts, in a form that tells each of them apart, also from an owner of one. */
+function ownerOf(...parts: Array<string | undefined>): string {
+  return JSON.stringify(parts.map((part) => part ?? null));
 }

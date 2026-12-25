@@ -342,6 +342,82 @@ describe('a credential source that lists connections', () => {
     expect(steps).toEqual(['list crm alice', 'source.deleteUser']);
   });
 
+  it.each(['listConnections', 'get'] as const)(
+    'fails deleteUser() and deletes nothing while %s() of the source fails, whatever strictRevoke says',
+    async (failing) => {
+      const deleteUser = jest.fn(async () => undefined);
+      const source: CredentialSource = {
+        get: async ({ connection }) => (connection ? apiKey('crm-work-only-in-source') : null),
+        listConnections: async () => ['work'],
+        deleteUser,
+      };
+      const onRevoke = jest.fn(async (_credential: Credential) => undefined);
+      const env = await setUp([provider({ onRevoke })], source);
+      await env.accessor.set('crm', apiKey('crm-kept-in-vault'));
+      const works = source[failing];
+      source[failing] = async () => {
+        throw new Error('source unavailable');
+      };
+
+      await expect(env.vault.deleteUser({ sub: 'alice' })).rejects.toThrow(CredentialProviderFailedError);
+      expect(deleteUser).not.toHaveBeenCalled();
+      expect(await env.accessorOf().has('crm')).toBe(true);
+
+      Object.assign(source, { [failing]: works });
+      expect(await env.vault.deleteUser({ sub: 'alice' })).toEqual(['crm']);
+      expect(onRevoke.mock.calls.map(([credential]) => credential)).toContainEqual(apiKey('crm-work-only-in-source'));
+    },
+  );
+
+  it('asks a source with deleteUser() for no connections of a provider without onRevoke', async () => {
+    const listConnections = jest.fn(async () => Promise.reject(new Error('not supported')));
+    const deleteUser = jest.fn(async () => undefined);
+    const revoking = provider({ name: 'mail', onRevoke: async () => undefined });
+    const env = await setUp([provider(), revoking], { get: async () => null, listConnections, deleteUser });
+
+    await expect(env.vault.deleteUser({ sub: 'alice' })).rejects.toThrow(CredentialProviderFailedError);
+
+    expect(listConnections.mock.calls).toEqual([[expect.objectContaining({ provider: 'mail' })]]);
+    expect(deleteUser).not.toHaveBeenCalled();
+  });
+
+  describe('for a user whose issuer is written with and without a slash at its end', () => {
+    const slashed = 'https://partner.example.com/';
+    const setUpSource = async (isListing = () => true) => {
+      const steps: string[] = [];
+      const source: CredentialSource = {
+        get: async ({ connection }) => (connection ? apiKey(`crm-${connection}-placeholder`) : null),
+        listConnections: async ({ user }) => {
+          if (!isListing()) throw new Error('down');
+          return user?.principalIssuer === slashed ? ['work'] : [];
+        },
+        deleteUser: async ({ principalIssuer }) => {
+          if (principalIssuer === slashed) steps.push('source.deleteUser');
+        },
+      };
+      const onRevoke = async (_credential: Credential, { connection }: CredentialRevokeContext) =>
+        void steps.push(`onRevoke ${connection}`);
+      return { steps, vault: (await setUp([provider({ onRevoke, strictRevoke: true })], source)).vault };
+    };
+
+    it('revokes upstream what a source keeps under either, before it deletes any', async () => {
+      const { steps, vault } = await setUpSource();
+
+      await vault.deleteUser({ sub: 'alice', principalIssuer: slashed });
+
+      expect(steps).toEqual(['onRevoke work', 'source.deleteUser']);
+    });
+
+    it('revokes and deletes nothing when the source fails to list the connections of the other one', async () => {
+      let lists = 0;
+      const { steps, vault } = await setUpSource(() => ++lists !== 2);
+
+      await expect(vault.deleteUser({ sub: 'alice', principalIssuer: slashed })).rejects.toThrow();
+
+      expect(steps).toEqual([]);
+    });
+  });
+
   it('refuses deleteUser() while a source without deleteUser() keeps a connection it lists, before revoking anything', async () => {
     const steps: string[] = [];
     const revoked: Array<[string | undefined, string, string]> = [];

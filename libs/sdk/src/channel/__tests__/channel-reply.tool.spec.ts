@@ -125,6 +125,55 @@ describe('channel-reply', () => {
     }
   });
 
+  it('takes the reply of the client that received the message, also while another one has its session', async () => {
+    const { scope, client, received, close } = await serveClient();
+    try {
+      await scope.channelNotifications!.send('support-chat', 'Where is my order?', { chat_id: 'c-1' });
+      await settle();
+      const reply_token = received[0].meta['reply_token'];
+      const [{ sessionId }] = scope.notifications.getChannelCapableSessions();
+      fakeSession(scope, sessionId, ['support-chat']);
+
+      const result = await client.callTool('channel-reply', {
+        channel_name: 'support-chat',
+        text: 'On it',
+        reply_token,
+      });
+
+      expect(textOf(result)).toContain('successfully');
+      expect(replies.map(({ meta }) => meta)).toEqual([{ chat_id: 'c-1', source: 'support-chat' }]);
+      expect(scope.channelNotifications?.answeredBy(sessionId, reply_token)).toBeUndefined();
+      scope.notifications.unregisterServer(sessionId);
+      expect(scope.channelNotifications?.answeredBy(sessionId, reply_token)?.content).toBe('Where is my order?');
+    } finally {
+      await close();
+    }
+  });
+
+  it('takes no reply to a message from before the connection went on for another caller', async () => {
+    const { scope, close } = await serveClient();
+    try {
+      const received: Sent[] = [];
+      const server = { notification: ({ params }: { params: Sent }) => received.push(params) } as never;
+      scope.notifications.enterSession('desk', server, { scopes: [] });
+      scope.notifications.setClientCapabilities('desk', CHANNEL_CAPABLE, server);
+      scope.notifications.subscribeAllChannels('desk', ['support-chat'], server);
+      await scope.channelNotifications!.send('support-chat', 'Where is my order?', { chat_id: 'c-1' });
+      await settle();
+      const reply_token = received[0].meta['reply_token'];
+      const answered = (sessionId: string) =>
+        scope.channelNotifications?.answeredBy(sessionId, reply_token, server)?.content;
+      expect(answered('desk')).toBe('Where is my order?');
+
+      scope.notifications.moveSession('desk', 'desk-of-the-next', server);
+
+      expect(['desk', 'desk-of-the-next'].map(answered)).toEqual([undefined, undefined]);
+      scope.notifications.unregisterServer('desk-of-the-next', server);
+    } finally {
+      await close();
+    }
+  });
+
   it('refuses a reply without a reply_token, and nothing is sent', async () => {
     const { client, close } = await serveClient();
     try {

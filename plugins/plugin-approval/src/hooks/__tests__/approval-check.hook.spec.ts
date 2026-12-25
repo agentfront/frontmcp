@@ -22,7 +22,7 @@ jest.mock('@frontmcp/sdk', () => ({
   tenantOf: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').tenantOf,
   isAnonymousSubject: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').isAnonymousSubject,
   isPrincipalIdentity: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').isPrincipalIdentity,
-  keptIssuerOf: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').keptIssuerOf,
+  callerOf: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').callerOf,
   qualifiedSubject: jest.requireActual<typeof import('@frontmcp/sdk')>('@frontmcp/sdk').qualifiedSubject,
   ToolHook: {
     Will: () => () => (target: unknown) => target,
@@ -666,7 +666,7 @@ describe('ApprovalCheckPlugin', () => {
         verifiedSessionId: 'session-123',
         authInfo: {
           clientId: 'client-456',
-          extra: { userId: 123 }, // Non-string
+          extra: { userId: { id: 123 } }, // No ID
         },
       });
       mockStore.getApproval.mockResolvedValue(undefined);
@@ -677,7 +677,7 @@ describe('ApprovalCheckPlugin', () => {
         // Expected to throw
       }
 
-      // Should fall through to clientId since userId is not a string
+      // Should fall through to clientId since userId is no ID
       expect(mockStore.getApproval).toHaveBeenCalledWith('test-tool', 'session-123', 'client-456', undefined);
     });
 

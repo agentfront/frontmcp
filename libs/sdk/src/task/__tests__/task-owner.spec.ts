@@ -31,7 +31,7 @@ describe('the owner of a task', () => {
     const request = { ...statelessCaller('nour'), sessionId: 'web:0b6a1f0e-5a43-4c1f-9d57-6f1f0c2f7a11' };
 
     expect(taskOwnerOf(request)).toBe(taskOwnerOf(statelessCaller('nour')));
-    expect(taskOwnerOf({ ...request, clientId: 'anon:1234' })).toBeUndefined();
+    expect(taskOwnerOf({ ...statelessCaller('anon:1234'), sessionId: request.sessionId })).toBeUndefined();
     expect(taskOwnerOf({ ...request, sessionId: 'web:front-desk' })).toBe('web:front-desk');
   });
 

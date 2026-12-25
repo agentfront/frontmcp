@@ -49,6 +49,15 @@ describe('CacheStorageProvider', () => {
     expect(await store.exists('tool:k')).toBe(false);
   });
 
+  it('gives a text that is no JSON as it is, as another writer of the namespace may have put it', async () => {
+    const kv = kvNamespace();
+    setWorkerBindings({ FRONTMCP_KV: kv });
+    const store = new CacheStorageProvider({ storage: { type: 'cloudflare-kv' } });
+    await kv.put('cache:tool:k', 'plain text');
+
+    expect(await store.getValue('tool:k')).toBe('plain text');
+  });
+
   it('reads back a string that looks like JSON as the string it stored', async () => {
     const store = new CacheStorageProvider({ storage: { type: 'memory' } });
 

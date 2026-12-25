@@ -54,7 +54,7 @@ export function clientCanElicit(scope: ScopeEntry, context: FrontMcpContext | un
   if (scope.metadata.elicitation?.enabled !== true || !context) return false;
   const exchange = (context as ElicitationExchange).getMrtrExchange?.();
   if (exchange) return exchange.supportsElicitation?.('form') === true;
-  return scope.notifications.getClientCapabilities(context.sessionId)?.elicitation !== undefined;
+  return scope.notifications.getClientCapabilities(context.sessionId, context.authInfo)?.elicitation !== undefined;
 }
 
 const NAMED_ESCAPES: Readonly<Record<string, string>> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' };
