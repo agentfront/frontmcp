@@ -1,1 +1,1 @@
-export { <%= className %>Adapter } from './<%= fileName %>.adapter';
+export { <%= className %>Adapter, type <%= className %>AdapterOptions } from './<%= fileName %>.adapter';

@@ -61,6 +61,10 @@ test('the packages of this repository pass', () => {
 test('the list of gaps only gets shorter, with a reason for each', () => {
   // Lower MAX_GAPS with every gap you close. Do not raise it: a new package has every section.
   assert.equal(countGaps(), MAX_GAPS);
+  // The packages from before the guide. Take one off the list with its last gap, and add none.
+  const older = ['approval', 'cache', 'codecall', 'dashboard', 'feature-flags', 'remember', 'result-handles'];
+  const packages = [...older, 'skilled-openapi', 'webmcp'].map((name) => `plugins/plugin-${name}`);
+  assert.deepEqual(Object.keys(GAPS).sort(), packages);
   for (const [dir, sections] of Object.entries(GAPS)) {
     for (const [section, reason] of Object.entries(sections)) {
       assert.ok(SECTIONS.includes(section), `${dir}: ${section}`);
@@ -142,6 +146,30 @@ test('a heading in a code block is no section', () => {
     sectionsOf(markdown).map(({ title }) => title),
     ['Install', 'License'],
   );
+  // A fence with a language does not close a block
+  const inner = ['## Install', '````md', '```ts', '## Usage', '```', '````', '## License', 'MIT'];
+  const same = ['## Install', '```md', '```ts', '## Usage', '```', '## License', 'MIT'];
+  for (const lines of [inner, same]) {
+    assert.deepEqual(
+      sectionsOf(lines.join('\n')).map(({ title }) => title),
+      ['Install', 'License'],
+    );
+  }
+});
+
+test('an HTML comment is no section, and no text of one', () => {
+  const markdown = ['## Install', 'Not `<!--`.', '<!--', '## Usage', '-->', '## Limits', '<!-- later -->', '---'];
+  assert.deepEqual(
+    sectionsOf(markdown.join('\n')).map(({ title, text }) => [title, text.trim()]),
+    [
+      ['Install', 'Not `<!--`.'],
+      ['Limits', '---'],
+    ],
+  );
+  assert.deepEqual(
+    checkReadme(readme('a').replace('## Limits\n\nText.', '## Limits\n\n<!-- x -->\n\n---'), 'a').problems,
+    ['has nothing under "## Limits"'],
+  );
 });
 
 test('an example is type checked when there is one', () => {
@@ -152,8 +180,11 @@ test('an example is type checked when there is one', () => {
   addPackage('adapters/adapter-b');
   write('adapters/adapter-b/examples/basic/app.ts', 'export {};');
   assert.deepEqual(checkPackages(root, {}), [
-    'adapters/adapter-b/examples/basic/app.ts: is not type checked, set up the tsconfig files as plugins/plugin-cache does',
+    'adapters/adapter-b/examples/basic/app.ts: is not type checked, write it in TypeScript with the tsconfig files of plugins/plugin-cache',
   ]);
+
+  write('plugins/plugin-a/examples/basic/server.mjs', 'export {};');
+  assert.match(checkPackages(root, {})[0], /^plugins\/plugin-a\/examples\/basic\/server\.mjs: is not type checked/);
 });
 
 test('an example is not checked when its project has no typecheck target', () => {

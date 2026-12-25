@@ -722,7 +722,7 @@ export { MyServiceToken } from './my-plugin.symbols';
 
 ## Official Plugins
 
-For official plugin installation, configuration, and examples, see the **official-plugins** skill. The official plugins are CodeCall, Remember, Approval, Cache, Feature Flags, Dashboard, WebMCP, Result Handles, and Skilled OpenAPI. Install individually or via `@frontmcp/plugins` (meta-package).
+For official plugin installation, configuration, and examples, see the **official-plugins** skill. The official plugins are CodeCall, Remember, Approval, Cache, Feature Flags, Dashboard, WebMCP, Result Handles, and Skilled OpenAPI. Install them individually; the meta-package `@frontmcp/plugins` re-exports cache, codecall, dashboard, and remember.
 
 ## Recommended Folder Structure
 

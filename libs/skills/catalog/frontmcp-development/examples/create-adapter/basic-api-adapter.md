@@ -68,6 +68,7 @@ export class MyApiAdapter extends DynamicAdapter<MyAdapterOptions> {
       method: body === undefined ? 'GET' : 'POST',
       headers: { Authorization: `Bearer ${this.options.apiKey}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: 'error', // the address comes from the host only
       signal: AbortSignal.timeout(10_000), // the server waits for fetch() when it starts
     });
     if (!res.ok) throw new Error(`${this.options.name}: ${path} answered HTTP ${res.status}`);

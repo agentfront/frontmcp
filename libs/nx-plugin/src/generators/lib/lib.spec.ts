@@ -386,6 +386,17 @@ describe('lib generator', () => {
       if (publishable) expect(readJson(tree, 'libs/x/package.json').files).toEqual(['dist']);
     });
 
+    it.each([
+      ['plugin', 'SharedPlugin'],
+      ['adapter', 'SharedAdapter'],
+    ] as const)('exports the class of a %s and the type of its options', async (libType, className) => {
+      await libGenerator(tree, { name: 'shared', libType, publishable: true, skipFormat: true });
+
+      expect(tree.read('libs/shared/src/index.ts', 'utf-8')).toContain(
+        `export { ${className}, type ${className}Options } from './shared.${libType}';`,
+      );
+    });
+
     it('falls back to the plugin version of the SDK when the workspace does not list it', async () => {
       await libGenerator(tree, { name: 'shared', libType: 'plugin', publishable: true, skipFormat: true });
 

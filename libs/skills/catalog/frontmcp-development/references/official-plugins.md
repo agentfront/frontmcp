@@ -5,7 +5,7 @@ description: Guide to the official plugins for discovery, memory, auth, caching,
 
 # Official FrontMCP Plugins
 
-FrontMCP ships official plugins that extend server behavior with cross-cutting concerns: semantic tool discovery, session memory, authorization workflows, result caching, feature gating, visual monitoring, exposing in-browser tools to browser agents (WebMCP), and folding large tool answers into a handle the model reads in slices. Install individually or via `@frontmcp/plugins` (meta-package re-exporting cache, codecall, and remember). The Skilled OpenAPI plugin (`@frontmcp/plugin-skilled-openapi`), which serves a REST API as skills, has [its own page](https://frontmcp.dev/reference/plugins/skilled-openapi).
+FrontMCP ships official plugins that extend server behavior with cross-cutting concerns: semantic tool discovery, session memory, authorization workflows, result caching, feature gating, visual monitoring, exposing in-browser tools to browser agents (WebMCP), and folding large tool answers into a handle the model reads in slices. Install individually or via `@frontmcp/plugins` (meta-package re-exporting cache, codecall, dashboard, and remember). The Skilled OpenAPI plugin (`@frontmcp/plugin-skilled-openapi`), which serves a REST API as skills, has [its own page](https://frontmcp.dev/reference/plugins/skilled-openapi).
 
 > **Note:** The Dashboard plugin (`@frontmcp/plugin-dashboard`) is currently in **beta** and may not work correctly in all environments. It is not recommended for production use at this time.
 

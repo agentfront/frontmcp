@@ -97,7 +97,7 @@ npx nx g @frontmcp/nx:lib acme --libType=adapter --publishable --importPath=fron
 
 Use `--libType=plugin` for a plugin. You get the class, a test, a README with the sections below, a `package.json`, and `examples/basic`: a small server that uses the package, with its own test. The parts to write are marked `TODO`.
 
-For an official package, copy the layout of [`plugins/plugin-cache`](../../plugins/plugin-cache) instead. Plugins and adapters here share its build targets, its test setup and its example.
+For an official package, copy the layout of [`plugins/plugin-cache`](../../plugins/plugin-cache) instead. Plugins and adapters here share its build targets and its test setup. It is also the only one with an example so far. For the README, take [`adapters/adapter-openapi`](../../adapters/adapter-openapi/README.md), which has every section below.
 
 ## Checklist
 
@@ -130,13 +130,13 @@ The README is the package's page on npm. It starts with `# <package name>` and a
 
 Write what you have checked by running it. "Nothing is kept between calls" is a good section when it is true.
 
-`node scripts/check-plugin-packages.mjs` checks the packages of this repository: that the README has these sections and that the example is type checked. The packages from before this page still have gaps. The script lists them, with a reason for each, and the list only gets shorter.
+`node scripts/check-plugin-packages.mjs` checks the packages of this repository: that the README has these sections and that an example, where there is one, is type checked. The packages from before this page still have gaps. The script lists the sections their READMEs lack, with a reason for each, and the list only gets shorter. It does not ask them for an example yet: only `plugin-cache` has one.
 
 ## Security points
 
 One server answers many callers, a model reads what tools answer, and the host pays for every request. So:
 
-- **Take the caller from the request.** In a tool, `this.auth` is the caller. An argument that says who is calling is only a claim. State that lives longer than one request is kept per caller; `isOtherCaller(a, b)` from `@frontmcp/sdk` compares two of them.
+- **Take the caller from the request.** In a tool, `this.auth` is the caller. An argument that says who is calling is only a claim. State that lives longer than one request is kept per caller. `isOtherCaller(a, b)` from `@frontmcp/sdk` compares the `this.authInfo` of two callers. It returns `false` when it can't tell, for a caller with no identity or for two anonymous ones, so key what you keep for those by session. [State the plugin keeps per caller](../../libs/skills/catalog/frontmcp-development/references/create-plugin.md#state-the-plugin-keeps-per-caller) has the code.
 - **Keep secrets out of what others read.** Keys and tokens come from options. They never appear in a log line, an error message, a tool's answer or a description.
 - **Limit everything.** Each request to another system has a timeout, and each answer a largest size. A cache or a queue has a largest number of entries. The server waits for an adapter's `fetch()` when it starts, so a request without a timeout can hold up the start.
 - **Text from elsewhere is data.** Names, descriptions and answers from another system reach a model, which may follow what they say. Return them as results, say where they came from, and don't build instructions from them.

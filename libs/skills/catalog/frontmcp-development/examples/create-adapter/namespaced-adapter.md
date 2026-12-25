@@ -42,6 +42,7 @@ export class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
     // Fetch schema from GraphQL introspection
     const res = await globalThis.fetch(this.options.endpoint, {
       method: 'POST',
+      redirect: 'error', // the address comes from the host only
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.options.apiKey}`,
@@ -78,6 +79,7 @@ export class GraphqlApiAdapter extends DynamicAdapter<GraphqlAdapterOptions> {
   private async executeQuery(queryName: string) {
     const res = await globalThis.fetch(this.options.endpoint, {
       method: 'POST',
+      redirect: 'error', // the address comes from the host only
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.options.apiKey}`,

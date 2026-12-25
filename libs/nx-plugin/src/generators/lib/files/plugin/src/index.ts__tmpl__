@@ -1,1 +1,1 @@
-export { <%= className %>Plugin } from './<%= fileName %>.plugin';
+export { <%= className %>Plugin, type <%= className %>PluginOptions } from './<%= fileName %>.plugin';

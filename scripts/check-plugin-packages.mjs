@@ -79,14 +79,21 @@ export function packagesOf(root) {
   );
 }
 
-/** The `##` sections of a README with their text. A line in a code block is no heading. */
+/** The `##` sections of a README with their text. A line in a code block or in an HTML comment is no heading. */
 export function sectionsOf(markdown) {
   const sections = [];
   let fence;
+  let comment = false;
   for (const line of markdown.split(/\r?\n/)) {
+    // A comment begins at the start of a line, and ends with the line that closes it
+    if (!fence && (comment || line.trimStart().startsWith('<!--'))) {
+      comment = !line.includes('-->');
+      continue;
+    }
     const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (mark && !fence) fence = mark;
-    else if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = undefined;
+    // A fence with a language opens a block, it closes none
+    else if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = undefined;
     const title = !fence && line.startsWith('## ') ? line.slice(3).trim() : undefined;
     if (title) sections.push({ title, text: '' });
     else if (sections.length > 0) sections.at(-1).text += `${line}\n`;
@@ -104,7 +111,8 @@ export function checkReadme(markdown, packageName) {
   const sections = sectionsOf(markdown);
   const required = sections.filter(({ title }) => SECTIONS.includes(title));
   for (const { title, text } of required) {
-    if (text.trim() === '') problems.push(`has nothing under "## ${title}"`);
+    // Without the lines that only draw a rule
+    if (/^[\s*_-]*$/.test(text)) problems.push(`has nothing under "## ${title}"`);
   }
   const order = required.map(({ title }) => title);
   const expected = SECTIONS.filter((title) => order.includes(title));
@@ -129,19 +137,19 @@ function builtFiles(config, seen = new Set()) {
 }
 
 /**
- * The TypeScript files in a package's `examples` that its `typecheck` target does not check. A package without an
- * example passes for now: require `examples/basic` here once every package has one.
+ * The files in a package's `examples` that its `typecheck` target does not check, any JavaScript included. A package
+ * without an example passes for now: require `examples/basic` here once every package has one.
  */
 export function uncheckedExamples(root, dir) {
   const examples = path.join(root, dir, 'examples');
   if (!existsSync(examples)) return [];
   const files = readdirSync(examples, { recursive: true })
     .map(String)
-    .filter((file) => /\.[cm]?tsx?$/.test(file) && !file.split(path.sep).includes('node_modules'));
+    .filter((file) => /\.[cm]?[jt]sx?$/.test(file) && !file.split(path.sep).includes('node_modules'));
   const target = typecheckTarget(`${dir}/tsconfig.json`, root);
   const checked = new Set(target ? builtFiles(path.join(root, dir, 'tsconfig.json')) : []);
   return files
-    .filter((file) => !checked.has(path.resolve(examples, file)))
+    .filter((file) => !/\.[cm]?tsx?$/.test(file) || !checked.has(path.resolve(examples, file)))
     .map((file) => `examples/${file.split(path.sep).join('/')}`)
     .sort();
 }
@@ -169,7 +177,9 @@ export function checkPackages(root, gaps = GAPS) {
       }
     }
     for (const file of uncheckedExamples(root, dir)) {
-      problems.push(`${dir}/${file}: is not type checked, set up the tsconfig files as plugins/plugin-cache does`);
+      problems.push(
+        `${dir}/${file}: is not type checked, write it in TypeScript with the tsconfig files of plugins/plugin-cache`,
+      );
     }
   }
   for (const dir of Object.keys(gaps)) {
