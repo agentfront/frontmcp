@@ -184,7 +184,7 @@ to the range 2.0 takes for it, keeping the spec's `^`, `~` or exact form, and pr
 install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds none the project doesn't list.
 
 - `@enclave-vm/ast@^2.21.4`, `@enclave-vm/browser@^2.21.4`, `@enclave-vm/core@^2.21.4` and `undici@^8.14.1` (BC2-173)
-- `ioredis@^6.1.1` (BC2-195)
+- `ioredis@^6.2.0` (BC2-195)
 - `@enclave-vm/core@^2.21.4` (BC2-196)
 - `openai@^6.0.0` and `@anthropic-ai/sdk@^0.104.0` (BC2-200)
 - `@opentelemetry/core@^3.1.2`, `@opentelemetry/resources@^3.1.2`, `@opentelemetry/sdk-node@^0.302.0` and
@@ -194,7 +194,7 @@ install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds n
   `jest@^30.0.0` and `@jest/globals@^30.0.0` (BC2-204)
 
 Without the CLI, move them in the install that moves FrontMCP, naming only the ones your package.json lists, for
-example `npm i @frontmcp/sdk@^2.0.0 ioredis@^6.1.1` (`yarn add` or `pnpm add` with the same specifiers).
+example `npm i @frontmcp/sdk@^2.0.0 ioredis@^6.2.0` (`yarn add` or `pnpm add` with the same specifiers).
 
 **3. What the automatic fixes change.** Each fix edits TypeScript and JavaScript source (not Markdown, JSON or YAML),
 and only code it can read as a literal; what it can't read, it lists.
@@ -1983,13 +1983,13 @@ rg -n -g 'package.json' '"ioredis"\s*:'
 npm ls ioredis
 ```
 
-**Change:** `frontmcp upgrade` (Phase 2) already raised an `ioredis` a package.json lists to `^6.1.1`; by hand, move it
+**Change:** `frontmcp upgrade` (Phase 2) already raised an `ioredis` a package.json lists to `^6.2.0`; by hand, move it
 to 6. Check your own ioredis code against ioredis's v5 to v6 upgrade notes. FrontMCP's connections now speak RESP3
 (`HELLO 3`), falling back to RESP2 on Redis before 6, and reconnect with a backoff of up to 5 s (2 s in 1.x). Behind a proxy that refuses `HELLO`, keep RESP2: pass the client yourself, made with
 `protocol: 2`, or, for a Redis Cluster FrontMCP opens, set `protocol: 2` in `redis.cluster.options.redisOptions`.
 
 ```bash
-npm i ioredis@^6.1.1
+npm i ioredis@^6.2.0
 ```
 
 ```ts

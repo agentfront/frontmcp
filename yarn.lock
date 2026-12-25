@@ -2771,7 +2771,7 @@ __metadata:
     "@frontmcp/lazy-zod": 2.0.0-rc.2
     "@frontmcp/storage-sqlite": 2.0.0-rc.2
     "@types/node": "*"
-    ioredis: ^6.1.1
+    ioredis: ^6.2.0
   peerDependenciesMeta:
     "@frontmcp/storage-sqlite":
       optional: true
@@ -3515,7 +3515,7 @@ __metadata:
     "@frontmcp/lazy-zod": 2.0.0-rc.2
     "@types/node": "*"
     "@upstash/redis": ^1.34.0
-    ioredis: ^6.1.1
+    ioredis: ^6.2.0
   peerDependenciesMeta:
     "@types/node":
       optional: true

@@ -4,7 +4,8 @@
  * A 1.13 project is given an exact `--to` version, so the run needs no registry.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -197,11 +198,11 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
     expect(read(projectDir, 'test/auth.spec.ts')).toContain("{ pkce: 'lenient', resourceIndicators: false }");
     expect(JSON.parse(read(projectDir, 'package.json'))).toEqual({
       ...manifest,
-      dependencies: { '@frontmcp/sdk': '^2.0.0', ioredis: '^6.1.1', pino: '^9.0.0' },
+      dependencies: { '@frontmcp/sdk': '^2.0.0', ioredis: '^6.2.0', pino: '^9.0.0' },
       devDependencies: { frontmcp: '2.0.0', jest: '~30.0.0' },
     });
     expect(stdout).toContain('Peers raised to the range 2.0.0 takes (3)');
-    expect(stdout).toContain('package.json  ioredis ^5.4.0 -> ^6.1.1  (BC2-195)');
+    expect(stdout).toContain('package.json  ioredis ^5.4.0 -> ^6.2.0  (BC2-195)');
     expect(stdout).toContain('package.json  pino ^8.21.0 -> ^9.0.0  (BC2-202)');
     expect(stdout).toContain('package.json  jest ~29.7.0 -> ~30.0.0  (BC2-204)');
     expect(read(projectDir, '.install-ran').trim()).toBe('npm install');
@@ -299,6 +300,114 @@ describe('frontmcp upgrade across majors (1.x and 2.0 catalogs)', () => {
 
     expect(exitCode).toBe(0);
     expect(stdout.trim()).toBe('Every FrontMCP package is already at 2.0.0; nothing to upgrade.');
+  });
+});
+
+/** A registry on this machine, in a process of its own: `runCli` waits for npm without giving the event loop back. */
+const REGISTRY = `
+const packages = JSON.parse(process.env.REGISTRY_PACKAGES);
+const server = require('node:http').createServer((request, response) => {
+  const found = packages[decodeURIComponent(request.url.slice(1))];
+  response.writeHead(found ? 200 : 404, { 'content-type': 'application/json' });
+  response.end(JSON.stringify(found || {}));
+});
+// (Not console.log: with FORCE_COLOR it writes a number in color)
+server.listen(0, '127.0.0.1', () => process.stdout.write(String(server.address().port)));
+`;
+
+type Manifest = Record<string, unknown>;
+
+function packument(name: string, versions: string[], manifest: Manifest = {}): Manifest {
+  const dist = (version: string) => ({ tarball: `http://127.0.0.1:9/${name}-${version}.tgz` });
+  return {
+    name,
+    'dist-tags': { latest: versions[versions.length - 1] },
+    versions: Object.fromEntries(
+      versions.map((version) => [version, { name, version, dist: dist(version), ...manifest }]),
+    ),
+  };
+}
+
+describe('frontmcp upgrade, then npm install, with an ioredis the project pins', () => {
+  let registry: ChildProcess;
+  let npmEnv: Record<string, string>;
+  let workDir: string;
+  let cli: string;
+
+  beforeAll(async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-upgrade-npm-'));
+    fs.mkdirSync(path.join(REPO_ROOT, 'tmp'), { recursive: true });
+    cli = copyCliAs('2.0.0');
+    const sdk = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'libs', 'sdk', 'package.json'), 'utf8')) as {
+      peerDependencies: { ioredis: string };
+    };
+    const minimum = sdk.peerDependencies.ioredis.replace('^', '');
+    const packages = {
+      '@frontmcp/sdk': packument('@frontmcp/sdk', ['2.0.0'], {
+        peerDependencies: { ioredis: sdk.peerDependencies.ioredis },
+        peerDependenciesMeta: { ioredis: { optional: true } },
+      }),
+      frontmcp: packument('frontmcp', ['2.0.0']),
+      ioredis: packument('ioredis', ['5.11.1', '6.0.0', '6.1.1', minimum]),
+    };
+    registry = spawn('node', ['-e', REGISTRY], {
+      env: { ...process.env, REGISTRY_PACKAGES: JSON.stringify(packages) },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    const [port] = (await once(registry.stdout as NodeJS.ReadableStream, 'data')) as [Buffer];
+    npmEnv = {
+      npm_config_registry: `http://127.0.0.1:${String(port).trim()}/`,
+      npm_config_userconfig: path.join(workDir, 'npmrc'),
+      npm_config_cache: path.join(workDir, 'cache'),
+      npm_config_package_lock_only: 'true',
+      npm_config_audit: 'false',
+      npm_config_fund: 'false',
+      npm_config_update_notifier: 'false',
+    };
+  });
+
+  afterAll(() => {
+    registry?.kill();
+    fs.rmSync(workDir, { recursive: true, force: true });
+    if (cli) fs.rmSync(cli, { recursive: true, force: true });
+  });
+
+  function projectWith(frontmcpVersion: string, ioredis: string): string {
+    const dir = fs.mkdtempSync(path.join(workDir, 'project-'));
+    const manifest = {
+      name: 'upgrade-npm-sample',
+      dependencies: { '@frontmcp/sdk': `^${frontmcpVersion}`, ioredis },
+      devDependencies: { frontmcp: frontmcpVersion },
+    };
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), '{}');
+    return dir;
+  }
+
+  it.each([
+    ['an exact version', '5.11.1'],
+    ['a ~ range', '~5.11.1'],
+    ['a ^ range', '^5.11.1'],
+    ['an exact version of an earlier 6', '6.1.1'],
+  ])('installs for %s', (_pin, ioredis) => {
+    const dir = projectWith(ioredis.startsWith('6') ? '2.0.0-rc.1' : '1.15.9', ioredis);
+
+    const { stdout, stderr, exitCode } = runCli(cli, ['upgrade', '--to', '2.0.0'], dir, npmEnv);
+
+    expect({ stderr, exitCode }).toEqual({ stderr: '', exitCode: 0 });
+    expect(stdout).toContain('Done: FrontMCP 2.0.0 is installed.');
+    const lock = JSON.parse(read(dir, 'package-lock.json')) as { packages: Record<string, { version: string }> };
+    const { peerDependencies } = JSON.parse(read(REPO_ROOT, 'libs/sdk/package.json'));
+    expect(`^${lock.packages['node_modules/ioredis'].version}`).toBe(peerDependencies.ioredis);
+  });
+
+  it('checks what npm refuses: 2.0 beside a pin the upgrade did not raise', () => {
+    const dir = projectWith('2.0.0', '6.1.1');
+
+    const install = () =>
+      execFileSync('npm', ['install'], { cwd: dir, env: { ...process.env, ...npmEnv }, stdio: 'pipe' });
+
+    expect(install).toThrow(/ERESOLVE/);
   });
 });
 
