@@ -19,7 +19,7 @@ Demonstrates using built-in and custom format resolvers to enrich tool input sch
 
 ```typescript
 // src/server.ts
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp } from '@frontmcp/sdk';
 
 @App({

@@ -110,7 +110,7 @@ function resolveNested(target, active) {
   return undefined;
 }
 
-const workspacePackages = ['libs', 'plugins']
+const workspacePackages = ['libs', 'plugins', 'adapters']
   .flatMap((dir) => readdirSync(path.join(repoRoot, dir)).map((name) => `${dir}/${name}`))
   .filter((pkgDir) => existsSync(path.join(repoRoot, pkgDir, 'package.json')));
 

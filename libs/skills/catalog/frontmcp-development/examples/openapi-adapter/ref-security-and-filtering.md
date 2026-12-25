@@ -20,7 +20,7 @@ Demonstrates configuring $ref / spec-URL resolution security to prevent SSRF att
 
 ```typescript
 // src/server.ts
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp } from '@frontmcp/sdk';
 
 @App({

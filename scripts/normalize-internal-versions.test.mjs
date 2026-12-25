@@ -82,7 +82,7 @@ test('leaves external dependencies untouched', async () => {
   assert.equal(sdk.dependencies['@enclave-vm/core'], '^2.15.1');
 });
 
-test('covers plugins/ as well as libs/', async () => {
+test('covers plugins/ and adapters/ as well as libs/', async () => {
   const { read } = await run(
     {
       'libs/sdk': { name: '@frontmcp/sdk', version: '1.4.0' },
@@ -91,13 +91,20 @@ test('covers plugins/ as well as libs/', async () => {
         version: '1.5.6',
         dependencies: { '@frontmcp/sdk': '1.5.6' },
       },
+      'adapters/adapter-openapi': {
+        name: '@frontmcp/adapter-openapi',
+        version: '1.5.6',
+        dependencies: { '@frontmcp/sdk': '1.5.6' },
+      },
     },
     ['1.4.0'],
   );
 
-  const plugin = await read('plugins/plugin-codecall');
-  assert.equal(plugin.version, '1.4.0');
-  assert.equal(plugin.dependencies['@frontmcp/sdk'], '1.4.0');
+  for (const folder of ['plugins/plugin-codecall', 'adapters/adapter-openapi']) {
+    const manifest = await read(folder);
+    assert.equal(manifest.version, '1.4.0');
+    assert.equal(manifest.dependencies['@frontmcp/sdk'], '1.4.0');
+  }
 });
 
 test('infers the majority version when no target is given', async () => {

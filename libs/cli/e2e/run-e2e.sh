@@ -105,15 +105,15 @@ cd "$ROOT_DIR"
 # Get package lists dynamically from Nx
 echo "📋 Discovering packages from Nx..."
 
-# Get libs packages (excludes demo-*, plugins meta-package handled separately)
+# Get libs packages (excludes demo-*, the plugins and adapters meta-packages are handled separately)
 LIBS_PACKAGES=($(npx nx show projects --json 2>/dev/null | node --input-type=module -e "
 import fs from 'fs';
 const data = JSON.parse(fs.readFileSync('/dev/stdin', 'utf8'));
 const libs = data.filter(p => {
   if (p.startsWith('demo')) return false;
-  if (p.startsWith('plugin-')) return false;
+  if (p.startsWith('plugin-') || p.startsWith('adapter-')) return false;
   if (p.startsWith('@')) return false;
-  if (p === 'plugins') return false;
+  if (p === 'plugins' || p === 'adapters') return false;
   return true;
 });
 console.log(libs.join(' '));
@@ -124,8 +124,14 @@ PLUGIN_PACKAGES=($(npx nx show projects --projects "plugin-*" --json 2>/dev/null
 console.log(JSON.parse(require('fs').readFileSync(0, 'utf8')).join(' '));
 "))
 
+# Get adapter packages dynamically
+ADAPTER_PACKAGES=($(npx nx show projects --projects "adapter-*" --json 2>/dev/null | node -e "
+console.log(JSON.parse(require('fs').readFileSync(0, 'utf8')).join(' '));
+"))
+
 echo "  Libs: ${LIBS_PACKAGES[*]}"
 echo "  Plugins: ${PLUGIN_PACKAGES[*]}"
+echo "  Adapters: ${ADAPTER_PACKAGES[*]}"
 
 # Build all publishable packages (exclude demo apps)
 echo ""
@@ -155,11 +161,11 @@ for pkg in "${LIBS_PACKAGES[@]}"; do
   fi
 done
 
-# Then publish individual plugins (required before meta-package)
-for pkg in "${PLUGIN_PACKAGES[@]}"; do
-  echo "  Publishing plugins/$pkg..."
-  if [ -d "plugins/$pkg/dist" ]; then
-    cd "plugins/$pkg/dist"
+# Then the adapters and their meta-package, which @frontmcp/plugin-skilled-openapi depends on, then the plugins and theirs
+for dir in "${ADAPTER_PACKAGES[@]/#/adapters/}" libs/adapters "${PLUGIN_PACKAGES[@]/#/plugins/}" libs/plugins; do
+  echo "  Publishing $dir..."
+  if [ -d "$dir/dist" ]; then
+    cd "$dir/dist"
     if npm publish --registry "$VERDACCIO_URL" --access public --tag next 2>&1; then
       echo "    ✅ Published successfully"
     else
@@ -167,23 +173,9 @@ for pkg in "${PLUGIN_PACKAGES[@]}"; do
     fi
     cd "$ROOT_DIR"
   else
-    echo "    ⚠️  No dist folder found for plugins/$pkg"
+    echo "    ⚠️  No dist folder found for $dir"
   fi
 done
-
-# Finally publish the plugins meta-package
-echo "  Publishing libs/plugins..."
-if [ -d "libs/plugins/dist" ]; then
-  cd "libs/plugins/dist"
-  if npm publish --registry "$VERDACCIO_URL" --access public --tag next 2>&1; then
-    echo "    ✅ Published successfully"
-  else
-    echo "    ⚠️  Publish failed (may already exist or missing dependency)"
-  fi
-  cd "$ROOT_DIR"
-else
-  echo "    ⚠️  No dist folder found for libs/plugins"
-fi
 
 echo ""
 echo "🧪 Running E2E tests..."

@@ -212,7 +212,7 @@ jobs:
           set -euo pipefail
 
           # nx release version + the normalize step above rewrite every internal
-          # @frontmcp/* version pin in libs/*/package.json and plugins/*/package.json.
+          # @frontmcp/* version pin in the package.json of libs/*, plugins/* and adapters/*.
           # Yarn records those exact pins inside yarn.lock (workspace peerDependencies
           # are stored verbatim), so the lockfile is now stale relative to the manifests.
           # If we commit without refreshing it, the next push to the release branch runs
@@ -232,7 +232,7 @@ jobs:
           BEFORE=$(git status --porcelain)
           mkdir -p "$RUNNER_TEMP/sbom"
           for PROJECT in $(echo "$PROJECTS" | jq -r '.[]'); do
-            if [ -d "libs/$PROJECT" ]; then DIR="libs/$PROJECT"; else DIR="plugins/$PROJECT"; fi
+            for DIR in "libs/$PROJECT" "plugins/$PROJECT" "adapters/$PROJECT"; do [ -d "$DIR" ] && break; done
             (cd "$DIR" && yarn dlx -q @cyclonedx/yarn-plugin-cyclonedx@3.4.0 --production --mc-type library --output-file "$RUNNER_TEMP/sbom/sbom-$PROJECT.cdx.json")
             jq -e '.bomFormat == "CycloneDX"' "$RUNNER_TEMP/sbom/sbom-$PROJECT.cdx.json" > /dev/null
           done
@@ -370,6 +370,7 @@ jobs:
           path: |
             libs/*/dist
             plugins/*/dist
+            adapters/*/dist
           retention-days: 1
 
       - name: Prepare summary
@@ -572,6 +573,8 @@ jobs:
             DIST_PATH="libs/$PROJECT/dist"
           elif [ -d "plugins/$PROJECT/dist" ]; then
             DIST_PATH="plugins/$PROJECT/dist"
+          elif [ -d "adapters/$PROJECT/dist" ]; then
+            DIST_PATH="adapters/$PROJECT/dist"
           else
             echo "::error::No dist found for $PROJECT"
             exit 1

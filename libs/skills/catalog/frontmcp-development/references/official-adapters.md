@@ -29,16 +29,18 @@ Adapters convert external definitions (OpenAPI specs, Lambda functions, etc.) in
 
 ## Available Adapters
 
-| Adapter             | Package              | Description                                                                                                                                                                      | Dedicated Skill                         |
-| ------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| **OpenAPI Adapter** | `@frontmcp/adapters` | Converts OpenAPI 3.x specifications into MCP tools — one tool per operation. Supports authentication, spec polling, filtering, transforms, format resolution, and $ref security. | [`openapi-adapter`](openapi-adapter.md) |
+| Adapter             | Package                     | Description                                                                                                                                                                      | Dedicated Skill                         |
+| ------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| **OpenAPI Adapter** | `@frontmcp/adapter-openapi` | Converts OpenAPI 3.x specifications into MCP tools — one tool per operation. Supports authentication, spec polling, filtering, transforms, format resolution, and $ref security. | [`openapi-adapter`](openapi-adapter.md) |
+
+> `@frontmcp/adapters` is the meta-package: it installs the adapters and re-exports them, and `@frontmcp/adapters` and `@frontmcp/adapters/openapi` give the same `OpenapiAdapter` class. Existing imports keep working.
 
 > More adapters will be added in future releases. To build a custom adapter for a non-OpenAPI source, see `create-adapter`.
 
 ## Quick Start
 
 ```typescript
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 
 @App({
   name: 'MyApp',

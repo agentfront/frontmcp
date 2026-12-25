@@ -29,7 +29,7 @@ export interface PublishedPackage {
 
 export async function workspaceDistDirs(): Promise<Map<string, string>> {
   const distDirs = new Map<string, string>();
-  for (const group of ['libs', 'plugins']) {
+  for (const group of ['libs', 'plugins', 'adapters']) {
     for (const entry of await readdir(path.join(WORKSPACE, group))) {
       const manifest = await readJSON<PackageManifest>(path.join(WORKSPACE, group, entry, 'package.json'));
       if (manifest) distDirs.set(manifest.name, path.join(WORKSPACE, group, entry, 'dist'));

@@ -795,8 +795,8 @@ interface BaseOptions {
    * Options for loading the OpenAPI specification.
    *
    * SSRF protection for the spec URL (and external `$ref` resolution) is
-   * configured via `loadOptions.refResolution` — see `@frontmcp/adapters`
-   * OpenAPI docs. As of `mcp-from-openapi` 2.5.0 the guard resolves DNS and
+   * configured via `loadOptions.refResolution` — see the README of
+   * `@frontmcp/adapter-openapi`. As of `mcp-from-openapi` 2.5.0 the guard resolves DNS and
    * re-validates redirect hops; `allowedHosts` / `blockedHosts` /
    * `allowInternalIPs` apply to both the spec URL and `$ref`s.
    *
@@ -857,11 +857,11 @@ interface BaseOptions {
    * ```typescript
    * inputTransforms: {
    *   global: [
-   *     { inputKey: 'X-Tenant-Id', inject: (ctx) => ctx.authInfo.user?.tenantId },
+   *     { inputKey: 'X-Tenant-Id', inject: ({ ctx }) => ctx.authInfo.user?.tenantId },
    *   ],
    *   perTool: {
    *     'createUser': [
-   *       { inputKey: 'createdBy', inject: (ctx) => ctx.authInfo.user?.email },
+   *       { inputKey: 'createdBy', inject: ({ ctx }) => ctx.authInfo.user?.email },
    *     ],
    *   },
    *   generator: (tool) => {

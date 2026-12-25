@@ -112,7 +112,7 @@ those same values. A default is checked like a value the caller gave, and counts
 `dependentSchemas`. `default: null` where the schema takes no `null` means that there is no default.
 
 **Queries.** A query sends each value under the name of its own parameter, by the rules of the
-[OpenAPI adapter](https://github.com/agentfront/frontmcp/blob/main/libs/adapters/src/openapi/README.md#4-request-building).
+[OpenAPI adapter](https://github.com/agentfront/frontmcp/blob/main/adapters/adapter-openapi/README.md#4-request-building).
 A call that breaks one sends nothing and fails with `request build failed: …`.
 
 A script can use `callTool`, `Math` and `JSON`, and no other global. One that names another, such as `fetch`,

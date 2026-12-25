@@ -217,9 +217,9 @@ describe('the async stores of a request', () => {
     expect(closeSkillSessions).toHaveBeenCalledTimes(1);
   });
 
-  it('are made with createRequestStore() in every library and plugin', () => {
+  it('are made with createRequestStore() in every library, plugin and adapter', () => {
     const root = resolve(__dirname, '../../../../..');
-    const sources = globSync('{libs,plugins}/*/src/**/*.{ts,tsx}', { cwd: root }).filter(
+    const sources = globSync('{libs,plugins,adapters}/*/src/**/*.{ts,tsx}', { cwd: root }).filter(
       (file) => !/\.spec\.tsx?$|[\\/]__tests__[\\/]|[\\/]__test-utils__[\\/]/.test(file),
     );
     const plain = sources.filter((file) => /new AsyncLocalStorage\b/.test(readFileSync(resolve(root, file), 'utf8')));

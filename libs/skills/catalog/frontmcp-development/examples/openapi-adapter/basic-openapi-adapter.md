@@ -19,7 +19,7 @@ Demonstrates converting an OpenAPI specification into MCP tools automatically us
 
 ```typescript
 // src/server.ts
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { App, FrontMcp } from '@frontmcp/sdk';
 
 @App({

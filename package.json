@@ -212,7 +212,8 @@
   "workspaces": [
     "apps/*",
     "libs/*",
-    "plugins/*"
+    "plugins/*",
+    "adapters/*"
   ],
   "nx": {
     "includedScripts": []

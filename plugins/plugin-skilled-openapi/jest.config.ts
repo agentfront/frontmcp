@@ -7,6 +7,8 @@ module.exports = {
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',
+    '^@frontmcp/adapter-openapi$': '<rootDir>/../../adapters/adapter-openapi/src/index.ts',
+    '^@frontmcp/adapter-openapi/output-schema$': '<rootDir>/../../adapters/adapter-openapi/src/output-schema.ts',
     '^@frontmcp/adapters/openapi$': '<rootDir>/../../libs/adapters/src/openapi/index.ts',
     '^@frontmcp/adapters/skills$': '<rootDir>/../../libs/adapters/src/skills/index.ts',
     '^@frontmcp/auth$': '<rootDir>/../../libs/auth/src/index.ts',
