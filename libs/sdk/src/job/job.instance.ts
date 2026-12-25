@@ -86,7 +86,7 @@ export class JobInstance<
       throw new InvalidHookFlowError(unreachableHooksMessage('Job', className, unreachable));
     }
 
-    await this.hooks.registerHooks(true, ...allHooks);
+    await this.hooks.registerHooks(this.record.provide, ...allHooks);
   }
 
   getMetadata() {

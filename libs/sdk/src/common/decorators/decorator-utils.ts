@@ -53,6 +53,16 @@ export interface TC39MethodContext {
   addInitializer(initializer: () => void): void;
 }
 
+/** The context a standard decorator gets for any class member, a method or not. */
+export interface TC39MemberContext {
+  readonly kind: 'method' | 'getter' | 'setter' | 'field' | 'accessor';
+  readonly name: string | symbol;
+  readonly static: boolean;
+  readonly private: boolean;
+  /** The class's metadata object; undefined from a compiler that predates it. */
+  readonly metadata?: Record<PropertyKey, unknown>;
+}
+
 /**
  * TC39 Stage 3 Class Decorator Context
  */
@@ -105,6 +115,12 @@ export function isTC39MethodContext(arg: unknown): arg is TC39MethodContext {
   return typeof arg === 'object' && arg !== null && 'kind' in arg && (arg as TC39MethodContext).kind === 'method';
 }
 
+/** Whether a decorator was called as a standard one, on a class member of any kind. */
+export function isTC39MemberContext(arg: unknown): arg is TC39MemberContext {
+  const kind = typeof arg === 'object' && arg !== null ? (arg as { kind?: unknown }).kind : undefined;
+  return typeof kind === 'string' && ['method', 'getter', 'setter', 'field', 'accessor'].includes(kind);
+}
+
 /**
  * Check if decorator context is TC39 Stage 3 class context
  */
@@ -116,7 +132,7 @@ export function isTC39ClassContext(arg: unknown): arg is TC39ClassContext {
  * Creates a method decorator that works with both legacy TypeScript and TC39 Stage 3 decorators.
  *
  * For legacy decorators: onLegacyDecoration is called immediately with class constructor
- * For TC39 decorators: storePendingMetadata is called, metadata resolved later via resolvePendingMetadataForClass
+ * For TC39 decorators: storePendingMetadata is called, metadata read later from the class
  */
 export function createDualModeMethodDecorator<TOptions, TMetadata>(
   config: MethodDecoratorConfig<TOptions, TMetadata>,
@@ -172,70 +188,69 @@ export function createDualModeMethodDecorator<TOptions, TMetadata>(
 }
 
 /**
- * Storage for pending TC39 decorator metadata
- * Generic class that can be instantiated for different metadata types
+ * The symbol a class's metadata object is under. No engine defines it yet: TypeScript passes that object to a decorator
+ * only where it exists, and esbuild and SWC use this registered symbol where it does not.
  */
-export class PendingMetadataRegistry<T> {
-  private pending = new WeakMap<Function, T[]>();
+if (!(Symbol as { metadata?: symbol }).metadata) {
+  // Writable, for a library that assigns a symbol of its own later
+  const value = Symbol.for('Symbol.metadata');
+  Reflect.defineProperty(Symbol, 'metadata', { value, writable: true, configurable: true });
+}
 
-  /**
-   * Store pending metadata for a method (TC39 mode)
-   */
-  store(method: Function, metadata: T): void {
-    const existing = this.pending.get(method) ?? [];
-    existing.push(metadata);
-    this.pending.set(method, existing);
+/** Both symbols: a class compiled before another library defined `Symbol.metadata` has the registered one. */
+function metadataObjectsOf(ctor: Function): object[] {
+  const symbols = new Set([(Symbol as { metadata?: symbol }).metadata, Symbol.for('Symbol.metadata')]);
+  return [...symbols]
+    .map((symbol): unknown => symbol && Object.getOwnPropertyDescriptor(ctor, symbol)?.value)
+    .filter((metadata): metadata is object => typeof metadata === 'object' && metadata !== null);
+}
+
+/**
+ * What standard (TC39) member decorators declare. The class does not exist yet when they run, so a record is kept on
+ * the class's metadata object (`context.metadata`), which finds it whatever another decorator puts in the member's
+ * place, and by the decorated function, for a compiler that passes no metadata object. The records live as long as the
+ * class does.
+ */
+export class MemberMetadataStore<T> {
+  private readonly byMember = new WeakMap<Function, T[]>();
+
+  constructor(private readonly key: PropertyKey) {}
+
+  /** Keep `record`, or return false when there is nothing to keep it by: a field, without a metadata object. */
+  store(member: unknown, { metadata }: TC39MemberContext, record: T): boolean {
+    if (metadata) {
+      // The metadata object of a subclass inherits from its base class's
+      if (!Object.hasOwn(metadata, this.key)) Object.defineProperty(metadata, this.key, { value: [] });
+      (metadata[this.key] as T[]).push(record);
+    }
+    // An `accessor` is given as `{ get, set }`
+    const fn = typeof member === 'function' ? member : (member as { get?: Function } | undefined)?.get;
+    if (fn) this.storeByMember(fn, record);
+    return !!metadata || !!fn;
   }
 
-  /**
-   * Get and optionally clear pending metadata for a method
-   */
-  consume(method: Function): T[] {
-    const pending = this.pending.get(method) ?? [];
-    this.pending.delete(method);
-    return pending;
+  storeByMember(member: Function, record: T): void {
+    this.byMember.set(member, [...this.ofMember(member), record]);
   }
 
-  /**
-   * Resolve all pending metadata for a class by scanning its prototype and static members
-   */
-  resolveForClass(ctor: Function, consume = true): T[] {
-    const resolved: T[] = [];
+  ofMember(member: Function): T[] {
+    return this.byMember.get(member) ?? [];
+  }
 
-    // Scan instance methods on prototype
-    const proto = ctor.prototype;
-    if (proto) {
-      for (const name of Object.getOwnPropertyNames(proto)) {
-        if (name === 'constructor') continue;
-        try {
-          const desc = Object.getOwnPropertyDescriptor(proto, name);
-          const method = desc?.value;
-          if (typeof method === 'function') {
-            const pending = consume ? this.consume(method) : (this.pending.get(method) ?? []);
-            resolved.push(...pending);
-          }
-        } catch {
-          // Ignore getter/setter errors
+  /** The records of the members `ctor` itself declares, each once. */
+  ownOf(ctor: Function): T[] {
+    const records = metadataObjectsOf(ctor).flatMap(
+      (metadata) => (Object.getOwnPropertyDescriptor(metadata, this.key)?.value as T[] | undefined) ?? [],
+    );
+    for (const holder of [ctor.prototype as object | undefined, ctor]) {
+      for (const name of holder ? Reflect.ownKeys(holder) : []) {
+        const member = Object.getOwnPropertyDescriptor(holder, name);
+        for (const fn of [member?.value as unknown, member?.get]) {
+          if (typeof fn === 'function') records.push(...this.ofMember(fn));
         }
       }
     }
-
-    // Scan static methods on constructor
-    for (const name of Object.getOwnPropertyNames(ctor)) {
-      if (['prototype', 'length', 'name'].includes(name)) continue;
-      try {
-        const desc = Object.getOwnPropertyDescriptor(ctor, name);
-        const method = desc?.value;
-        if (typeof method === 'function') {
-          const pending = consume ? this.consume(method) : (this.pending.get(method) ?? []);
-          resolved.push(...pending);
-        }
-      } catch {
-        // Ignore getter/setter errors
-      }
-    }
-
-    return resolved;
+    return [...new Set(records)];
   }
 }
 

@@ -155,7 +155,7 @@ interface ServedAppJobs {
 }
 
 /** The registries whose entries declare `authorities`: a scope's or an app's, or an agent's private scope's (no skills). */
-type AuthoritiesRegistries = Omit<LateAppRegistries, 'skills'> & Partial<Pick<LateAppRegistries, 'skills'>>;
+type AuthoritiesRegistries = Omit<LateAppRegistries, 'id' | 'skills'> & Partial<Pick<LateAppRegistries, 'skills'>>;
 
 /**
  * The entries of these registries that declare `authorities`, hidden ones included, labelled for startup errors:
@@ -2361,10 +2361,13 @@ export class Scope extends ScopeEntry {
   async checkLateApp(app: LateAppRegistries): Promise<void> {
     const { tools, resources, prompts, agents, skills } = app;
     assertEntryAuthorities(this._authoritiesEngine, this._authoritiesContextBuilder, entriesWithAuthorities(app));
-    const problems = findUnenforcedMetadata({ hooks: this.scopeHooks, tools, resources, prompts, agents, skills });
+    // An app that is loading beside this one may still be refused: its hooks enforce nothing here yet
+    const hooks = this.scopeHooks.withHeldHooks(app.id);
+    const problems = findUnenforcedMetadata({ hooks, tools, resources, prompts, agents, skills });
     if (problems.length > 0) throw new UnenforcedMetadataError(problems);
     this.scopeSkills.assertNoCollision();
-    checkHookOrder(hookRunsOf(this.scopeHooks), (message) => this.logger.warn(message));
+    // Their order is checked with the hooks of every loading app: the check of the last one sees a cycle of both
+    checkHookOrder(hookRunsOf(this.scopeHooks.withHeldHooks()), (message) => this.logger.warn(message));
     // One at a time: lazy apps loading at once must not each set up a guard manager, the last one replacing the others
     const setup = this.lateGuardSetup.then(() => this.initGuardForDeclaredLimits(tools.getTools(true)));
     this.lateGuardSetup = setup.catch(() => undefined);

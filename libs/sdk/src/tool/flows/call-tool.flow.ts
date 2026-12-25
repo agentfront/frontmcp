@@ -1191,7 +1191,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       );
       // `authorities.pipes` may be async: run them before any hook or execute() reads `this.auth`.
       await context.loadAuthContext();
-      this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(tool.record.provide), context));
+      this.appendContextHooks(hooksBoundTo(this.scope.hooks.getClsHooks(tool.record.provide, name), context));
       context.mark('createToolCallContext');
 
       // Set tool name and input for fallback elicitation support

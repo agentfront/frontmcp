@@ -1,6 +1,6 @@
 // file: libs/sdk/src/hooks/entry-class-hooks.ts
 
-import { type FlowName, type FlowPhase, type HookRecord } from '../common';
+import { type FlowName, type FlowPhase, type HookMetadata, type HookRecord } from '../common';
 
 /** A flow's plan: its stages by phase. */
 type EntryFlowPlan = Partial<Record<FlowPhase, readonly string[]>>;
@@ -88,5 +88,13 @@ export function unreachableHooksMessage(kind: string, className: string, problem
     `Hooks declared as instance methods on a ${kind.toLowerCase()} class run on the instance built for each call; ` +
     `static methods run without one, from the first stage of a call. ` +
     `Declare hooks for list flows on a provider or a plugin instead.`
+  );
+}
+
+/** The error for a hook on a member that holds no function: a setter, or an inherited method a plain value overrides. */
+export function notAFunctionMessage(className: string, { type, stage, flow, method }: HookMetadata): string {
+  return (
+    `The hook ${className}.${method} (${type} '${String(stage)}' of '${flow}') would never run: ${method} is not a ` +
+    'method, nor a getter or a field that holds a function.'
   );
 }
