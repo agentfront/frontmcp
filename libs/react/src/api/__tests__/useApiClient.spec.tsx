@@ -364,6 +364,7 @@ describe('useApiClient', () => {
       ['', 'cannot be empty'],
       ['.', "cannot be '.' or '..'"],
       ['..', "cannot be '.' or '..'"],
+      ['..;v=1', "cannot start with ';', '.;' or '..;'"],
       ['group/project', "cannot contain '/' or '\\'"],
       ['a\\b', "cannot contain '/' or '\\'"],
       [['a', 'b/c'], "cannot contain '/' or '\\'"],
@@ -437,6 +438,7 @@ describe('useApiClient', () => {
       ['a\\b', "cannot contain '\\'"],
       ['a//b', "cannot have an empty, '.' or '..' segment"],
       ['a/%2E%2e', "cannot have an empty, '.' or '..' segment"],
+      ['a/..;v=1', "cannot have an empty, '.' or '..' segment"],
       ['..', "cannot be '.' or '..'"],
     ])('refuses %j with allowPathSlashes', async (id, problem) => {
       const { tool, request } = setup({ allowPathSlashes: true });

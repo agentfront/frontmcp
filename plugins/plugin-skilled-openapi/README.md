@@ -375,7 +375,7 @@ for a bad one.
 | `errorBodies`             | `'include'`          | `'include'` adds your API's error body, redacted and cut to 2 KB, to a failed call's error; `'status-only'` names the status alone.    |
 | `allowPathSlashes`        | `false`              | Accept a `/` in a path parameter's value and send it as `%2F`, for an API whose ids contain one. See below.                            |
 
-A path parameter's value can't be empty, `.` or `..`, and can't contain `/` or `\`: the call fails with `request build failed: Path parameter 'id' of operation 'getProject' cannot contain '/' or '\'` and nothing is sent. For an API whose ids contain a slash, such as `group/project`, set `outbound: { allowPathSlashes: true }`. A `\` and an empty, `.` or `..` segment stay refused. It's a plugin option: nothing in a bundle turns it on.
+A path parameter's value can't be empty, `.` or `..`, can't start with `;`, `.;` or `..;`, and can't contain `/` or `\`: the call fails with `request build failed: Path parameter 'id' of operation 'getProject' cannot contain '/' or '\'` and nothing is sent. For an API whose ids contain a slash, such as `group/project`, set `outbound: { allowPathSlashes: true }`. A `\` stays refused, and so does a segment that is empty, `.` or `..`, or starts with `;`, `.;` or `..;`. It's a plugin option: nothing in a bundle turns it on.
 
 ### Sources
 
