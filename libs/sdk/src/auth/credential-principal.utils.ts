@@ -1,4 +1,4 @@
-import { isAnonymousSubject, type CredentialPrincipal } from '@frontmcp/auth';
+import { idTextOf, isAnonymousSubject, type CredentialPrincipal } from '@frontmcp/auth';
 
 import { callerOf, namingOf } from '../common/utils/issuer-subject.utils';
 import type { FrontMcpContext } from '../context/frontmcp-context';
@@ -16,7 +16,7 @@ export function credentialUserOf(
   const caller = callerOf(authInfo);
   if (!caller || caller.isClientId || isAnonymousSubject(caller.sub)) return undefined;
   const user = authInfo?.user ?? (authInfo?.extra?.['user'] as NonNullable<AuthInfo>['user']);
-  return user?.sub === caller.sub ? user : { sub: caller.sub };
+  return idTextOf(user?.sub) === caller.sub ? { ...user, sub: caller.sub } : { sub: caller.sub };
 }
 
 /**

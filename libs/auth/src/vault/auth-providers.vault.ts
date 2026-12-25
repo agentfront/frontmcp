@@ -88,8 +88,14 @@ function positiveOr(value: number | undefined, fallback: number): number {
  * before. A qualified user's credentials are kept apart from every bare subject's.
  */
 export function credentialUserOwner({ sub, issuer, tenantId, principalIssuer }: CredentialPrincipal): UserStoreOwner {
-  if (tenantId !== undefined) return qualifiedUser(sub, issuerTenantSubjectKey(issuer ?? '', tenantId, sub));
-  return principalIssuer ? qualifiedUser(sub, issuerSubjectKey(principalIssuer, sub)) : sub;
+  // An issuer that gave no name (`''`) is `:<sub>`, or `..<tenant>:<sub>` with a tenant, which no other key is
+  const isNameless = principalIssuer === '';
+  if (tenantId !== undefined) {
+    const key = issuerTenantSubjectKey(issuer ?? '', tenantId, sub);
+    return qualifiedUser(sub, isNameless ? `.${key}` : key);
+  }
+  if (principalIssuer === undefined) return sub;
+  return qualifiedUser(sub, isNameless ? `:${sub}` : issuerSubjectKey(principalIssuer, sub));
 }
 
 /** The credential of a record, when it is valid and not expired; else null. */
@@ -275,7 +281,8 @@ export class AuthProvidersVault {
    *
    * @param principal - The user: their subject, and the issuer and tenant of their token on a server with `auth.tenant`.
    * `principalIssuer` is the issuer of a token from another issuer than the server's own, or the `iss` a host names a user
-   * with in process. Only this user's credentials are deleted, not those of the same subject at another issuer
+   * with in process; `''` for a token without an `iss`. Only this user's credentials are deleted, not those of the same
+   * subject at another issuer
    * @returns The providers whose credential was deleted
    */
   async deleteUser(principal: CredentialPrincipal): Promise<string[]> {

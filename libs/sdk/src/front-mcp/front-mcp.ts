@@ -1225,7 +1225,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
         async (trigger) => {
           // A client that closed stdin may still read the replies to the requests it sent before.
           if (trigger === 'stdin-ended') await transport.whenIdle(STDIO_DRAIN_MS);
-          scope.notifications.unregisterServer(sessionId);
+          scope.notifications.unregisterServer(sessionId, mcpServer);
           try {
             await frontMcp.shutdown();
           } finally {

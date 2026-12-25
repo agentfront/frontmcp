@@ -168,9 +168,10 @@ class InboxLinkTool extends ToolContext {
 }
 ```
 
-- **Who a question belongs to (its subject):** `principal:<iss>#<sub>` for a signed-in caller (`principal:<sub>` when
-  the token names no issuer), so a reconnect, or any session of that user, gets the answer and a user of the same `sub`
-  at another issuer does not; else `session:<id>` for the verified session. An anonymous caller with neither is refused
+- **Who a question belongs to (its subject):** `principal:<iss>#<sub>` for a signed-in caller (`principal:<sub>` for a
+  user a host names in process without an `iss`, `issuerless-principal:<sub>` when a token has none), so a reconnect,
+  or any session of that user, gets the answer and a user of the same `sub` at another issuer does not; else
+  `session:<id>` for the verified session. An anonymous caller with neither is refused
   (`ElicitationNotSupportedError`). `questionSubjectOf(authInfo)` computes it. Questions are kept per server
   (`info.name`): servers of another name that share the store, or the default file, do not share them.
 - **Who may answer:** only a person signed in **for that subject**. `printQuestionInboxLink(this)` prints a one-time

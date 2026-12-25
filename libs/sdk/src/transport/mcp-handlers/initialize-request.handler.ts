@@ -17,6 +17,7 @@ import {
 import { type SdkAuthInfo } from '../../server/server.types';
 import { INITIALIZE_PROTOCOL_VERSIONS } from '../mcp-20260728/protocol-20260728.constants';
 import { type McpHandler, type McpHandlerOptions } from './mcp-handlers.types';
+import { inProcessConnectionOf } from './mcp-surface';
 
 /**
  * Persist initialization data to the session cache and transport adapter.
@@ -73,6 +74,7 @@ export default function initializeRequestHandler({
       // Store client capabilities and client info from the initialize request
       // The session ID is available in the auth info from the transport
       const sessionId = ctx.authInfo?.sessionId;
+      const connection = inProcessConnectionOf(ctx);
 
       let detectedPlatform: ReturnType<typeof detectPlatformFromCapabilities> = undefined;
 
@@ -85,7 +87,8 @@ export default function initializeRequestHandler({
 
       if (sessionId) {
         // A server built for one request, as on a Worker, has no registered session to keep client details on
-        const hasRegisteredServer = scope.notifications.getRegisteredServer(sessionId) !== undefined;
+        const session = scope.notifications.getRegisteredServer(sessionId);
+        const hasRegisteredServer = session !== undefined;
 
         // Store client capabilities if provided
         if (request.params.capabilities) {
@@ -100,13 +103,16 @@ export default function initializeRequestHandler({
             // Include elicitation capability for interactive user input support
             elicitation: request.params.capabilities.elicitation as ClientCapabilities['elicitation'],
           };
-          if (hasRegisteredServer) scope.notifications.setClientCapabilities(sessionId, clientCapabilities);
+          if (hasRegisteredServer) scope.notifications.setClientCapabilities(sessionId, clientCapabilities, connection);
 
-          // Persist capabilities to session store for recreation after transport eviction/restart
-          await scope.transportService?.updateStoredSessionCapabilities(
-            sessionId,
-            clientCapabilities as unknown as Record<string, unknown>,
-          );
+          // Persist capabilities to session store for recreation after transport eviction/restart: those of the
+          // connection that has the session, not of one that waits for it
+          if (connection === undefined || connection === session?.server) {
+            await scope.transportService?.updateStoredSessionCapabilities(
+              sessionId,
+              clientCapabilities as unknown as Record<string, unknown>,
+            );
+          }
 
           // Try to detect platform from capabilities first (e.g., MCP Apps extension)
           detectedPlatform = detectPlatformFromCapabilities(clientCapabilities);
@@ -118,10 +124,7 @@ export default function initializeRequestHandler({
           const { name: clientName, version: clientVersion } = request.params.clientInfo;
 
           if (hasRegisteredServer) {
-            scope.notifications.setClientInfo(sessionId, {
-              name: clientName,
-              version: clientVersion,
-            });
+            scope.notifications.setClientInfo(sessionId, { name: clientName, version: clientVersion }, connection);
           }
 
           // Decide the platform here (don't rely on setClientInfo's return): a configured
@@ -179,7 +182,7 @@ export default function initializeRequestHandler({
         if (scope.channels) {
           const listed = await scope.runFlowForOutput('channels:list', {});
           const channelNames = listed.channels.map((ch) => ch.name);
-          scope.notifications.subscribeAllChannels(sessionId, channelNames);
+          scope.notifications.subscribeAllChannels(sessionId, channelNames, connection);
           logger.info(`initialize: auto-subscribed session to ${channelNames.length} channel(s)`, {
             channels: channelNames.join(', '),
             sessionId: sessionId.slice(0, 20),

@@ -107,6 +107,27 @@ describe('CredentialChangeInvalidation with changes that overlap', () => {
 
     expect({ allowed, renewals: renewGenerations.mock.calls.length }).toEqual({ allowed: true, renewals: 3 });
   });
+
+  it("opens the cache to a caller whose own generation is renewed while another caller's waits again", async () => {
+    let finishRenewal: () => void = () => undefined;
+    const unavailable = new Error('store unavailable');
+    const renewGenerations = jest
+      .fn<Promise<void>, [readonly string[], number | undefined]>()
+      .mockRejectedValueOnce(unavailable)
+      .mockRejectedValueOnce(unavailable)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (finishRenewal = resolve)))
+      .mockRejectedValue(unavailable);
+    const { invalidation } = invalidationOn({ ...contractOnlyStore(), renewGenerations });
+    const revokedForBob = { ...revokedForAlice, caller: { user: { sub: 'bob' } } };
+    await invalidation.onChange(revokedForAlice);
+    await invalidation.onChange(revokedForBob);
+
+    const allowed = invalidation.allows('client:alice');
+    await invalidation.onChange(revokedForBob);
+    finishRenewal();
+
+    expect({ alice: await allowed, bob: await invalidation.allows('client:bob') }).toEqual({ alice: true, bob: false });
+  });
 });
 
 describe('identitiesOfUser', () => {
@@ -121,7 +142,13 @@ describe('identitiesOfUser', () => {
     );
   });
 
-  it('counts an empty principalIssuer as none', () => {
-    expect(identitiesOfUser({ sub: 'alice', principalIssuer: '' })).toEqual(identitiesOfUser({ sub: 'alice' }));
+  it('names one user for an issuer with a trailing slash and without one', () => {
+    const issuer = 'https://b.example.com';
+
+    for (const tenantId of [undefined, 'acme']) {
+      expect(identitiesOfUser({ sub: 'alice', issuer: `${issuer}/`, tenantId })).toEqual(
+        identitiesOfUser({ sub: 'alice', issuer, tenantId }),
+      );
+    }
   });
 });

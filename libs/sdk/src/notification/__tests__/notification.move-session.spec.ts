@@ -18,6 +18,7 @@ describe('NotificationService.moveSession', () => {
       resources: { ...listeners, ...watched },
       tools: listeners,
       prompts: listeners,
+      metadata: {},
     } as never);
     notification = jest.fn().mockResolvedValue(undefined);
     server = { notification, request: jest.fn() } as never;
@@ -116,6 +117,75 @@ describe('NotificationService.moveSession', () => {
     expect(service.getSubscribersForResource('desk://notes')).toEqual([]);
     service.leaveSession('first', desk);
     expect(service.getRegisteredServer('first')?.server).toBe(tray);
+  });
+
+  it('ends a session for the connection that is named, once, and leaves it to the next one', () => {
+    const [next, later] = [1, 2].map(() => ({ notification: jest.fn(), request: jest.fn() }) as never);
+    service.enterSession('first', next, { scopes: [] });
+    service.enterSession('first', later, { scopes: [] });
+
+    expect([service.unregisterServer('first', server), service.unregisterServer('first', server)]).toEqual([
+      true,
+      false,
+    ]);
+
+    expect(service.getRegisteredServer('first')?.server).toBe(next);
+    service.leaveSession('first', next);
+    expect(service.getRegisteredServer('first')?.server).toBe(later);
+  });
+
+  it('keeps the channels of a connection that waits apart from those of the one that has the session', () => {
+    const desk = { notification: jest.fn(), request: jest.fn() } as never;
+    service.enterSession('second', desk, { scopes: [] });
+    service.subscribeChannel('second', 'orders');
+    service.registerServer('second', server);
+    service.subscribeChannel('second', 'alerts');
+    service.unsubscribeChannel('second', 'orders');
+
+    service.unregisterServer('second', server);
+
+    expect(service.getRegisteredServer('second')?.server).toBe(desk);
+    expect(service.getChannelSubscriptions('second')).toEqual(['orders']);
+  });
+
+  it('has what the client of a waiting connection declares count once the connection has the session', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.setClientCapabilities('first', { sampling: {} });
+    service.setClientInfo('first', { name: 'desk', version: '1.0.0' });
+    service.enterSession('first', other, { scopes: [] });
+    service.setClientCapabilities('first', { roots: { listChanged: true } }, other);
+    service.setClientInfo('first', { name: 'tray', version: '2.0.0' }, other);
+    service.subscribeAllChannels('first', ['orders'], other);
+    expect(service.setLogLevel('first', 'debug', other)).toBe(true);
+    expect(service.getLogLevel('first')).toBeUndefined();
+    expect(service.getRegisteredServer('first')).toMatchObject({
+      server,
+      clientCapabilities: { sampling: {} },
+      clientInfo: { name: 'desk' },
+    });
+    expect(service.getChannelSubscriptions('first')).toEqual([]);
+
+    service.leaveSession('first', server);
+
+    expect(service.getRegisteredServer('first')).toMatchObject({
+      server: other,
+      clientCapabilities: { roots: { listChanged: true } },
+      clientInfo: { name: 'tray' },
+    });
+    expect(service.getChannelSubscriptions('first')).toEqual(['orders']);
+    expect(service.getLogLevel('first')).toBe('debug');
+  });
+
+  it('takes no log level and no channels from a connection that left the session', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
+    service.enterSession('first', other, { scopes: [] });
+    service.moveSession('first', 'second', other);
+
+    service.subscribeAllChannels('first', ['orders'], other);
+
+    expect(service.setLogLevel('first', 'debug', other)).toBe(false);
+    expect(service.getLogLevel('first')).toBeUndefined();
+    expect(service.getChannelSubscriptions('first')).toEqual([]);
   });
 
   it('gives a session that is unregistered to the connection that waits for it, and ends a terminated one for all', () => {

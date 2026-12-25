@@ -4,6 +4,7 @@ import {
   filledInSubjectOf,
   inProcessCallerKey,
   isFilledInCaller,
+  issuerOfSubject,
   issuerSubjectKey,
   issuerTenantSubjectKey,
   resolveIssuer,
@@ -52,6 +53,11 @@ describe('subjectIssuerOf', () => {
   it("keeps the token's issuer when principalIssuer is that issuer with or without a trailing slash", () => {
     expect(subjectIssuerOf('https://a.example', 'https://a.example/')).toBe('https://a.example');
     expect(subjectIssuerOf('https://a.example/', 'https://a.example')).toBe('https://a.example/');
+  });
+
+  it.each(['', 'direct', 'webmcp'])("is signInIssuer for a user whose claims have iss '%s'", (iss) => {
+    expect(subjectIssuerOf(iss, undefined, 'https://partner.example')).toBe('https://partner.example');
+    expect(subjectIssuerOf('https://a.example', undefined, 'https://partner.example')).toBe('https://a.example');
   });
 });
 
@@ -194,6 +200,26 @@ describe('withPlainUser', () => {
   });
 });
 
+describe('issuerOfSubject', () => {
+  const [idp, partner] = ['https://idp.example', 'https://partner.example'];
+
+  it('is the issuer of the claims, unless they name another user than the host does', () => {
+    expect(issuerOfSubject({ user: { sub: 'u' }, extra: { signInIssuer: partner } }, idp)).toBe(idp);
+    expect(issuerOfSubject({ extra: { userId: 'ada', signInIssuer: partner } }, idp)).toBe(partner);
+    expect(issuerOfSubject({ extra: { sub: 'ada', signInIssuer: partner } }, idp)).toBe(partner);
+    expect(issuerOfSubject({ extra: { userId: 'ada' } }, idp)).toBe(idp);
+  });
+
+  it('is principalIssuer first, and the issuer as the claims write it', () => {
+    const extra = { userId: 'ada', signInIssuer: idp };
+
+    expect(issuerOfSubject({ extra: { ...extra, principalIssuer: partner } }, idp)).toBe(partner);
+    expect(issuerOfSubject({ extra }, `${idp}/`)).toBe(`${idp}/`);
+    expect(issuerOfSubject({ extra }, undefined)).toBe(idp);
+    expect(issuerOfSubject(undefined, undefined)).toBe('');
+  });
+});
+
 describe('inProcessCallerKey', () => {
   const user = { iss: 'https://a.example', sub: 'u' };
 
@@ -216,8 +242,9 @@ describe('inProcessCallerKey', () => {
     expect(inProcessCallerKey({ extra: { sub: 'u-2' }, clientId: 'app' })).toBe('[null,null,"u-2"]');
   });
 
-  it('is the token of a caller without a subject, else the tenant, and undefined for nobody', () => {
+  it('is the token and the tenant of a caller without a subject, and undefined for nobody', () => {
     expect(inProcessCallerKey({ token: 't-1', user: { sub: '' } })).toBe('["t-1"]');
+    expect(inProcessCallerKey({ token: 't-1', extra: { tenant: 'acme' } })).toBe('["t-1","acme"]');
     expect(inProcessCallerKey({ extra: { tenant: 'acme' } })).toBe('[null,"acme"]');
     expect(inProcessCallerKey({ token: '' })).toBeUndefined();
     expect(inProcessCallerKey(undefined)).toBeUndefined();

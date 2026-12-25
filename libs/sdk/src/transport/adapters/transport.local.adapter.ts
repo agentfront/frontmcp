@@ -303,8 +303,9 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
   async destroy(reason?: string): Promise<void> {
     this.logger.verbose('destroying transporter', { reason });
 
-    // Unregister server from notification service
-    if (!this.servesOneRequest) this.scope.notifications.unregisterServer(this.key.sessionId);
+    // Unregister this server from the notification service; one that never connected has registered none
+    if (this.server && !this.servesOneRequest)
+      this.scope.notifications.unregisterServer(this.key.sessionId, this.server);
 
     try {
       // if(!this.transport.closed){

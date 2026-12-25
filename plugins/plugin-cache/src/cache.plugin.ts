@@ -181,7 +181,7 @@ function hasCredentialVault(scope: ScopeEntry): boolean {
   return vault.enabled === true || (vault.providers?.length ?? 0) > 0;
 }
 
-/** The issuers a caller named by subject alone may have: the server's own, and `direct` for direct calls. */
+/** The issuers a caller named by subject alone may have: the server's own, and those of direct calls and of a page. */
 function ownIssuersOf(scope: ScopeEntry): string[] {
   let issuer: unknown;
   try {
@@ -189,7 +189,7 @@ function ownIssuersOf(scope: ScopeEntry): string[] {
   } catch {
     issuer = undefined;
   }
-  return [...new Set([...(typeof issuer === 'string' && issuer !== '' ? [issuer] : []), 'direct'])];
+  return [...new Set([...(typeof issuer === 'string' && issuer !== '' ? [issuer] : []), 'direct', 'webmcp'])];
 }
 
 /**

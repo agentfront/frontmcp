@@ -111,7 +111,7 @@ export async function buildPersistentWebStandardMcp(
   scope.notifications.registerServer(sessionId, mcpServer);
   const previousOnClose = mcpServer.onclose;
   mcpServer.onclose = () => {
-    scope.notifications.unregisterServer(sessionId);
+    scope.notifications.unregisterServer(sessionId, mcpServer);
     previousOnClose?.();
   };
   return options.owner ? { ...pair, owner: options.owner } : pair;

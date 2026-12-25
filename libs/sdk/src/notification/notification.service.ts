@@ -635,10 +635,12 @@ export class NotificationService {
    * it from then on.
    *
    * @param sessionId - The session identifier to unregister
+   * @param server - The connection that ends: a session that another one has stays with that one
    * @returns true if the server was registered and is now unregistered, false if not found
    */
-  unregisterServer(sessionId: string): boolean {
+  unregisterServer(sessionId: string, server?: McpServer): boolean {
     const session = this.sessionConnection(sessionId);
+    if (server !== undefined && session?.registered.server !== server) return false;
     const deleted = this.servers.delete(sessionId);
 
     // Clean up resource subscriptions for this session
@@ -714,7 +716,11 @@ export class NotificationService {
     const registered = this.servers.get(sessionId);
     if (!registered) return undefined;
     const channelNames = this.channelSubscriptions.get(sessionId);
-    return { registered, logLevel: this.logLevels.get(sessionId), channelNames };
+    return {
+      registered,
+      logLevel: this.logLevels.get(sessionId),
+      channelNames: channelNames && new Set(channelNames),
+    };
   }
 
   /**
@@ -723,10 +729,7 @@ export class NotificationService {
    */
   private takeConnection(sessionId: string, server: McpServer): SessionConnection | undefined {
     const session = this.sessionConnection(sessionId);
-    if (session?.registered.server === server) {
-      this.unregisterServer(sessionId);
-      return session;
-    }
+    if (this.unregisterServer(sessionId, server)) return session;
     const own = this.takeWaiting(sessionId, server);
     this.endSubscriptions(own?.registered);
     return own && inheritedFrom(session, own);
@@ -736,9 +739,14 @@ export class NotificationService {
   private registeredFor(sessionId: string, server?: McpServer): RegisteredServer | undefined {
     const registered = this.servers.get(sessionId);
     if (server === undefined || registered?.server === server) return registered;
+    return this.waitingConnectionOf(sessionId, server)?.registered;
+  }
+
+  /** The connection of `server` while it waits for a session that another one has; undefined when it does not wait. */
+  private waitingConnectionOf(sessionId: string, server: McpServer | undefined): SessionConnection | undefined {
     return this.waitingConnections.find(
-      (one) => one.registered.server === server && one.registered.sessionId === sessionId,
-    )?.registered;
+      ({ registered }) => registered.server === server && registered.sessionId === sessionId,
+    );
   }
 
   /** The connection that waits for a session, the first one unless `server` names it; it waits no more. */
@@ -1154,8 +1162,16 @@ export class NotificationService {
    *
    * @param sessionId - The session to subscribe
    * @param channelNames - Array of all channel names to subscribe to
+   * @param server - The connection that subscribes: one that waits for the session follows them once it has it
    */
-  subscribeAllChannels(sessionId: string, channelNames: string[]): void {
+  subscribeAllChannels(sessionId: string, channelNames: string[], server?: McpServer): void {
+    const waiting = this.waitingConnectionOf(sessionId, server);
+    if (waiting) {
+      waiting.channelNames = new Set(channelNames);
+      return;
+    }
+    // One that left the session while its channels were listed subscribes nobody else to them
+    if (server && this.servers.get(sessionId)?.server !== server) return;
     for (const name of channelNames) {
       this.subscribeChannel(sessionId, name);
     }
@@ -1206,15 +1222,18 @@ export class NotificationService {
    *
    * @param sessionId - The session to configure
    * @param level - The minimum log level
+   * @param server - The client's connection, when another one may have the session (in process)
    * @returns true if the session was found and level was set
    */
-  setLogLevel(sessionId: string, level: McpLoggingLevel): boolean {
-    if (!this.servers.has(sessionId)) {
+  setLogLevel(sessionId: string, level: McpLoggingLevel, server?: McpServer): boolean {
+    if (!this.registeredFor(sessionId, server)) {
       this.logger.warn(`Cannot set log level for unregistered session: ${sessionId.slice(0, 20)}...`);
       return false;
     }
 
-    this.logLevels.set(sessionId, level);
+    const waiting = this.waitingConnectionOf(sessionId, server);
+    if (waiting) waiting.logLevel = level;
+    else this.logLevels.set(sessionId, level);
     this.logger.verbose(`Set log level to '${level}' for session ${sessionId.slice(0, 20)}...`);
     return true;
   }
@@ -1369,10 +1388,11 @@ export class NotificationService {
    *
    * @param sessionId - The session to configure
    * @param capabilities - The client's capabilities from the initialize request
+   * @param server - The client's connection, when another one may have the session (in process)
    * @returns true if the session was found and capabilities were set
    */
-  setClientCapabilities(sessionId: string, capabilities: ClientCapabilities): boolean {
-    const registered = this.servers.get(sessionId);
+  setClientCapabilities(sessionId: string, capabilities: ClientCapabilities, server?: McpServer): boolean {
+    const registered = this.registeredFor(sessionId, server);
     if (!registered) {
       this.logger.warn(`Cannot set client capabilities for unregistered session: ${sessionId.slice(0, 20)}...`);
       return false;
@@ -1421,10 +1441,11 @@ export class NotificationService {
    *
    * @param sessionId - The session to configure
    * @param clientInfo - The client's info (name/version) from the initialize request
+   * @param server - The client's connection, when another one may have the session (in process)
    * @returns The detected platform type, or undefined if the session was not found
    */
-  setClientInfo(sessionId: string, clientInfo: ClientInfo): AIPlatformType | undefined {
-    const registered = this.servers.get(sessionId);
+  setClientInfo(sessionId: string, clientInfo: ClientInfo, server?: McpServer): AIPlatformType | undefined {
+    const registered = this.registeredFor(sessionId, server);
     if (!registered) {
       this.logger.warn(`Cannot set client info for unregistered session: ${sessionId.slice(0, 20)}...`);
       return undefined;

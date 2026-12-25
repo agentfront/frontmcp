@@ -29,26 +29,44 @@ export function filledInSubjectOf(caller: object | undefined): string {
 
 /** The issuer that named the caller's subject (see {@link subjectIssuerOf}), or '' when the token names none. */
 export function resolveIssuer(authInfo: Partial<Record<string, unknown>> | undefined): string {
-  const issuer = userOf(authInfo)?.['iss'];
-  return subjectIssuerOf(typeof issuer === 'string' ? issuer : '', asRecord(authInfo?.['extra'])?.['principalIssuer']);
+  return issuerOfSubject(authInfo, userOf(authInfo)?.['iss']);
 }
 
-/** `principalIssuer` when it names another issuer than the token's `iss` (trailing slash aside), else that `iss`. */
-export function subjectIssuerOf(tokenIssuer: string, principalIssuer: unknown): string {
-  const namesAnotherIssuer =
-    typeof principalIssuer === 'string' &&
-    principalIssuer !== '' &&
-    normalizeIssuer(principalIssuer) !== normalizeIssuer(tokenIssuer);
-  return namesAnotherIssuer ? principalIssuer : tokenIssuer;
+/**
+ * The issuer that named the caller's subject, given the `iss` of the claims, or '' when none did. The claims beside a
+ * subject a host names are those of another, such as a service: `extra.signInIssuer`, if any, names that subject.
+ */
+export function issuerOfSubject(authInfo: object | undefined, claimsIssuer: unknown): string {
+  const { principalIssuer, signInIssuer } = asRecord(asRecord(authInfo)?.['extra']) ?? {};
+  const named = principalIssuer ?? (hostSubjectOf(authInfo) === undefined ? undefined : signInIssuer);
+  return subjectIssuerOf(typeof claimsIssuer === 'string' ? claimsIssuer : '', named, signInIssuer);
+}
+
+/**
+ * The issuer that named a caller's subject, from the `iss` of their token and two fields of `authInfo.extra`:
+ *
+ * - `principalIssuer`, when it is another issuer than that `iss` (trailing slash aside);
+ * - `signInIssuer`, for a user a host names in process whose claims name no issuer;
+ * - else that `iss`.
+ */
+export function subjectIssuerOf(tokenIssuer: string, principalIssuer: unknown, signInIssuer?: unknown): string {
+  if (typeof principalIssuer === 'string') {
+    const isAnother = principalIssuer !== '' && normalizeIssuer(principalIssuer) !== normalizeIssuer(tokenIssuer);
+    return isAnother ? principalIssuer : tokenIssuer;
+  }
+  const isNamed = tokenIssuer !== '' && !FILLED_IN_ISSUERS.includes(tokenIssuer);
+  return !isNamed && isNonEmpty(signInIssuer) ? signInIssuer : tokenIssuer;
 }
 
 /**
  * The issuer a caller's subject is kept with: another issuer than the server's own that named it, else the one a
- * host names it with in process (`extra.signInIssuer`); undefined when the subject alone says who the caller is.
+ * host names it with in process (`extra.signInIssuer`); undefined when the subject alone says who the caller is. A
+ * token without an `iss` names a user of an issuer without a name: '', which is not the server's own.
  */
 export function keptIssuerOf(authInfo: object | undefined): string | undefined {
   const { principalIssuer, signInIssuer } = asRecord(asRecord(authInfo)?.['extra']) ?? {};
-  return [principalIssuer, signInIssuer].find(isNonEmpty);
+  if (typeof principalIssuer === 'string') return principalIssuer;
+  return isNonEmpty(signInIssuer) ? signInIssuer : undefined;
 }
 
 /** What a caller's subject was named with; it names a person only together with both. */
@@ -121,16 +139,17 @@ export function hostSubjectOf(authInfo: object | undefined): string | undefined 
 
 /**
  * What tells the callers a host names in-process apart: who they are ({@link callerOf}), a user of the server's own
- * with its `iss` or without one, else their token, else their tenant; undefined for nobody. It takes the auth info
+ * with its `iss` or without one, else their token and their tenant; undefined for nobody. It takes the auth info
  * `withHostIssuer()` gives. A session id holds its hash, never the key.
  */
 export function inProcessCallerKey(authInfo: object | undefined): string | undefined {
   const caller = callerOf(authInfo);
   if (caller) return JSON.stringify([caller.keptIssuer ?? null, caller.tenant ?? null, caller.sub]);
-  const token = asRecord(authInfo)?.['token'];
-  if (isNonEmpty(token)) return JSON.stringify([token]);
+  const given = asRecord(authInfo)?.['token'];
+  const token = isNonEmpty(given) ? given : undefined;
   const tenant = tenantOf(authInfo);
-  return tenant === undefined ? undefined : JSON.stringify([null, tenant]);
+  if (tenant !== undefined) return JSON.stringify([token ?? null, tenant]);
+  return token && JSON.stringify([token]);
 }
 
 function isNonEmpty(value: unknown): value is string {

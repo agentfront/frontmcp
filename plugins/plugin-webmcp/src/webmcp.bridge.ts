@@ -363,14 +363,15 @@ export class WebMcpBridge {
 
   /**
    * The session of a caller that `authContext` gives no session id: one of its own, told apart by issuer (one that is
-   * not the server's own), tenant and subject, or by the token of a caller without one, or by the tenant of one with
-   * nothing else. The page's own is nobody's.
+   * not the server's own), tenant and subject, or by the token and the tenant of a caller without one. The page's own is
+   * nobody's.
    */
   private sessionIdOf(authContext?: DirectAuthContext): string {
     const token = authContext?.token;
     const { sub, keptIssuer = null } = callerOf(authContext) ?? {};
-    const tenant = tenantOf(authContext) ?? null;
-    const caller = sub ? [keptIssuer, tenant, sub] : token ? [token] : tenant === null ? undefined : [null, tenant];
+    const tenant = tenantOf(authContext);
+    const withoutSubject = tenant === undefined ? token && [token] : [token || null, tenant];
+    const caller = sub ? [keptIssuer, tenant ?? null, sub] : withoutSubject;
     return caller ? `${this.sessionId}:${sha256Hex(JSON.stringify(caller))}` : this.sessionId;
   }
 

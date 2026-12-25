@@ -24,7 +24,8 @@ type ApprovalCallerContext = Pick<FrontMcpContext, 'verifiedSessionId' | 'authIn
 export interface ApprovalUserIssuer {
   /**
    * The issuer of a token from another issuer than the server's own (`authInfo.extra.principalIssuer`), or the `iss` a
-   * host names a user of another issuer with in process (`authInfo.extra.signInIssuer`).
+   * host names a user of another issuer with in process (`authInfo.extra.signInIssuer`). `''` for a token without an
+   * `iss`, whose issuer has no name.
    */
   principalIssuer?: string;
   /** The caller's tenant (`auth.tenant`). */
@@ -63,7 +64,8 @@ function statelessSessionIdOf(userId: string): string {
  * @experimental
  */
 export function approvalUserId(subject: string, issuedBy: ApprovalUserIssuer = {}): string {
-  const principalIssuer = nonEmptyString(issuedBy.principalIssuer);
+  // '' is the issuer of a token without an `iss`, which has no name
+  const principalIssuer = typeof issuedBy.principalIssuer === 'string' ? issuedBy.principalIssuer : undefined;
   const tenant = nonEmptyString(issuedBy.tenant);
   if (principalIssuer === undefined && tenant === undefined) {
     if (!isPrincipalFormId(subject)) return subject;

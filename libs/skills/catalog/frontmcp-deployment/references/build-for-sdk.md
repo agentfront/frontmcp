@@ -251,9 +251,9 @@ A host names the caller in the `authContext` of a direct call or of the WebMCP p
 - **Subject:** the first of `extra.userId`, `extra.sub` and `user.sub` (of `extra.user` without a `user`). A `clientId` counts only without one of them, and has no credentials, since the users of an application may share it.
 - **Numbers:** an ID or a tenant may be a number, which is its text: `7` and `'7'` are the same user. An empty string and `NaN` are no ID, so the next one counts.
 - **Issuer and tenant:** `user.iss` and `extra.tenant` belong to the name. The same subject at two issuers, or in two tenants, is two users. A user without an `iss`, or with the one of the server or its provider, is the server's own. Feature flags are evaluated for the subject alone.
-- **Without an ID:** the caller is known by the `token`, so a new token is a new caller, else by the tenant.
+- **Without an ID:** the caller is known by the `token` and the tenant, so a new token is a new caller.
 
-`setAuthInfo()` applies to the calls that start after it. A call that was sent before it and not awaited may start after it too, and then runs as the new caller: await the calls of one caller before you name the next one.
+`setAuthInfo()` applies to the calls that start after it. A call that was sent before it and not awaited may start after it too, and then runs as the new caller: await the calls of one caller before you name the next one. The resource subscriptions of the caller before end: a client that serves several callers subscribes again after each change, also for a caller it had before.
 
 ## DirectClient API
 
