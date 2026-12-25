@@ -131,13 +131,22 @@ function parameterInputValue(tool: McpOpenAPITool, mapper: ParameterMapper, inpu
  */
 const REFUSED_SEGMENT = /^(?:\.{1,2}(?:$|;|%3b)|%3b)/i;
 
+/** A start with a `;` that the template itself has before its first parameter (`/%3Bkind={id}`): the document's own text. */
+const TEMPLATE_SEMICOLON = /^\.{0,2}(?:;|%3b)/i;
+
+/** Whether filling `templateSegment` gave a refused segment that the template does not have by itself. */
+function isAddedSegment(segment: string, templateSegment: string): boolean {
+  if (!REFUSED_SEGMENT.test(segment) || segment === templateSegment) return false;
+  return !TEMPLATE_SEMICOLON.test(templateSegment.split('{', 1)[0]);
+}
+
 /** Refuse a URL whose path parameters add a refused segment or leave the base path plus the template's literal prefix. */
 function assertPathStaysOnOperation(tool: McpOpenAPITool, apiBaseUrl: string, resolvedPath: string, url: string) {
   const templatePath = tool.metadata.path;
   const templateSegments = templatePath.split('/');
   const addsRefusedSegment = resolvedPath
     .split('/')
-    .some((segment, index) => REFUSED_SEGMENT.test(segment) && segment !== templateSegments[index]);
+    .some((segment, index) => isAddedSegment(segment, templateSegments[index] ?? ''));
   const literalPrefix = templatePath.split('{')[0] ?? '';
   const expectedPathPrefix = new URL(`${apiBaseUrl}${literalPrefix}`).pathname;
   if (addsRefusedSegment || !new URL(url).pathname.startsWith(expectedPathPrefix)) {
