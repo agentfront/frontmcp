@@ -130,6 +130,8 @@ The README is the package's page on npm. It starts with `# <package name>` and a
 
 Write what you have checked by running it. "Nothing is kept between calls" is a good section when it is true.
 
+`node scripts/check-plugin-packages.mjs` checks the packages of this repository: that the README has these sections and that the example is type checked. The packages from before this page still have gaps. The script lists them, with a reason for each, and the list only gets shorter.
+
 ## Security points
 
 One server answers many callers, a model reads what tools answer, and the host pays for every request. So:
