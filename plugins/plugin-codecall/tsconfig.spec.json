@@ -8,5 +8,5 @@
     "declaration": true,
     "noPropertyAccessFromIndexSignature": false
   },
-  "include": ["jest.config.ts", "src/**/*.spec.ts", "src/**/*.d.ts", "src/**/__tests__/**/*.ts"]
+  "include": ["jest.config.ts", "src/**/*.spec.ts", "src/**/*.d.ts", "src/**/__tests__/**/*.ts", "examples/**/*.ts"]
 }

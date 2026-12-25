@@ -36,6 +36,8 @@ module.exports = {
     // One @frontmcp/utils for the plugin and the SDK source, so a mocked `#async-context` reaches both
     '^@frontmcp/utils$': '<rootDir>/../../libs/utils/src/index.ts',
     '^@frontmcp/utils/crypto/node$': '<rootDir>/../../libs/utils/src/crypto/node.ts',
+    // The example imports the plugin by its published name
+    '^@frontmcp/plugin-webmcp$': '<rootDir>/src/index.ts',
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/plugin-webmcp',

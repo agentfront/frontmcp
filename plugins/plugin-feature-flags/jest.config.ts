@@ -8,6 +8,8 @@ module.exports = {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',
     '^@frontmcp/utils$': '<rootDir>/../../libs/utils/src/index.ts',
+    // The example imports the plugin by its published name
+    '^@frontmcp/plugin-feature-flags$': '<rootDir>/src/index.ts',
   },
   transform: {
     '^.+\\.[tj]s$': [
