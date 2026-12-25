@@ -493,7 +493,8 @@ jobs:
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           git init -q security-tests
-          git -C security-tests fetch -q --no-tags --depth=1 https://github.com/agentfront/frontmcp-security-tests.git "$SUITE_SHA"
+          git -C security-tests remote add origin https://github.com/agentfront/frontmcp-security-tests.git
+          git -C security-tests fetch -q --no-tags --depth=1 origin "$SUITE_SHA"
           git -C security-tests checkout -q --detach FETCH_HEAD
 
       - name: Setup Node + Yarn
