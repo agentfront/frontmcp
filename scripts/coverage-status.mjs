@@ -113,10 +113,10 @@ function loadCoverage() {
  */
 function groupByLibrary(coverageData) {
   const libs = {};
-  const regexes = ['libs', 'plugins', 'adapters'].map((folder) => new RegExp(`/${folder}/([^/]+)/src/`));
+  const packagePath = /\/(?:libs|plugins|adapters)\/([^/]+)\/src\//;
 
   for (const [filePath, entry] of Object.entries(coverageData)) {
-    const match = regexes.map((regex) => filePath.match(regex)).find(Boolean);
+    const match = filePath.match(packagePath);
     if (!match) continue;
 
     const libName = match[1];
