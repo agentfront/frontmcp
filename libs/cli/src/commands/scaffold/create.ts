@@ -1938,7 +1938,8 @@ const WRANGLER_VERSION_RANGE = '^4.173.1';
  * to get past its first build.
  */
 const SERVERLESS_EXPRESS_VERSION_RANGE = '^5.0.0';
-const IOREDIS_VERSION_RANGE = '^6.1.1';
+/** The range `@frontmcp/sdk` takes as its optional peer (create.spec.ts compares the two). */
+const IOREDIS_VERSION_RANGE = '^6.2.0';
 
 async function upsertPackageJsonWithTarget(
   cwd: string,
