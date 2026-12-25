@@ -29,6 +29,7 @@ import { getHostname, spawnOwned, type OwnedProcess } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 import type { TaskStore } from '../store';
+import type { TaskUpdateCondition } from '../store/task.store';
 import { isTerminal, type TaskRecord } from '../task.types';
 import { isAlive, isLocalWorker } from './process-liveness';
 import { endOfRun, failedRunOutcome } from './run-outcome';
@@ -166,13 +167,15 @@ export class CliTaskRunner implements TaskRunner {
 
   /**
    * Fails the run of `record` once its worker ended, unless the worker wrote an outcome or paused the task: one that
-   * waits for the client's input needs no worker, and once it got the input, another worker runs it.
+   * waits for the client's input needs no worker, and once it got the input, another worker runs it. The write
+   * checks that the task runs too, so it holds also when the store cannot be read now.
    */
   private async failUnended(record: TaskRecord): Promise<void> {
     const pausesOf = ({ askedInputs = [] }: TaskRecord) => askedInputs.length;
     const current = await this.deps.store.get(record.taskId, record.sessionId).catch(() => undefined);
+    // One that waits may get its input, and another worker, before the write
     if (current && (current.status !== 'working' || pausesOf(current) !== pausesOf(record))) return;
-    await this.markFailed(record, new Error('the worker ended without an outcome'));
+    await this.markFailed(record, new Error('the worker ended without an outcome'), { ifStatus: ['working'] });
   }
 
   /**
@@ -180,10 +183,10 @@ export class CliTaskRunner implements TaskRunner {
    * off the ground, or one that has no record ended. Its outcome is the answer an inline call gets. Publishes the
    * terminal event so any `tasks/result` waiter is unblocked, and is best-effort (a failing store write is only logged).
    */
-  private async markFailed(record: TaskRecord, error: unknown): Promise<void> {
+  private async markFailed(record: TaskRecord, error: unknown, condition?: TaskUpdateCondition): Promise<void> {
     try {
       const outcome = failedRunOutcome(error, record.request.params, this.deps.logger);
-      const failed = await this.deps.store.update(record.taskId, record.sessionId, endOfRun(outcome));
+      const failed = await this.deps.store.update(record.taskId, record.sessionId, endOfRun(outcome), condition);
       if (failed) {
         try {
           await this.deps.store.publishTerminal(failed);

@@ -107,6 +107,11 @@ export interface CodeCallRunPause {
    * went out. The call ran and is run again, live, by the retry or `codecall.resume`.
    */
   client?: { code: string };
+  /**
+   * The position of the call that the corrected arguments of each `codecall.resume` of the run were first sent for, by
+   * their SHA-256 (hex). Sent again without a `position`, they are taken for that call, never for another one.
+   */
+  sentArguments?: Record<string, number>;
   /** The ids of approvals a person gave the run that no call it recorded spent: the resumed run has them. */
   approvals?: string[];
   /** How often a person gave the run each approval so far, by id: the resumed run asks for the next one, not again. */
@@ -128,14 +133,18 @@ export interface CodeCallRunContinuation {
  * earlier round of the request, after a person's approval or a call with effects; `running`, that it was still at work
  * when that round was answered, and `outcome` the id under which that round keeps how the run ended, which no other
  * round has. `round` names the round the retry starts, of a run that did not pause, and `until` the time (epoch ms) up
- * to which the round's answers count.
+ * to which the round's answers count; `asked` is the call, as `callKeyOf` names it, a person is asked to approve.
+ * `argumentsHash` is that of the corrected arguments the pause had for its call when the client was asked: the answers
+ * are about the call with those.
  */
 export interface CarriedRunContinuation extends CodeCallRunContinuation {
+  argumentsHash?: string;
   ended?: true;
   running?: true;
   outcome?: string;
   round?: string;
   until?: number;
+  asked?: string;
 }
 
 /** What one `codecall.execute` did, kept for its owner until `runs.ttlSeconds` runs out. */

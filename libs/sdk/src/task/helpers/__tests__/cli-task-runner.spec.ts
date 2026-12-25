@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { getHostname } from '@frontmcp/utils';
+import { createMemoryStorage, getHostname } from '@frontmcp/utils';
 
+import { StorageTaskStore } from '../../store/storage-task.store';
 import type { TaskRecord } from '../../task.types';
 import { CliTaskRunner, RUN_TASK_SUBCOMMAND, TASK_WORKER_MARKER } from '../cli-task-runner';
 
@@ -134,10 +135,41 @@ describe('CliTaskRunner.run when the store does not record the worker', () => {
 
     expect(update.mock.calls).toEqual([
       [working.taskId, working.sessionId, { executor: expect.anything() }],
-      [working.taskId, working.sessionId, expect.objectContaining({ status: 'failed' })],
+      [working.taskId, working.sessionId, expect.objectContaining({ status: 'failed' }), { ifStatus: ['working'] }],
     ]);
     expect(logger.warn).toHaveBeenCalledWith('[CliTaskRunner] failed to record the worker', expect.anything());
   }, 30_000);
+
+  it.each([
+    ['leaves a task alone that waits for input', 'input_required' as const, 'input_required'],
+    ['ends a task that runs', 'working' as const, 'failed'],
+  ])(
+    '%s once that worker ended, also when it cannot read the task',
+    async (_, leftAs, status) => {
+      const storage = createMemoryStorage({ prefix: 'mcp:task:' });
+      await storage.connect();
+      const store = new StorageTaskStore(storage);
+      const working = { ...runningTask(undefined), status: 'working' as const };
+      await store.create(working);
+      const write = store.update.bind(store);
+      // The worker leaves the task as `leftAs`, and the store takes no record of the worker
+      const update = jest.spyOn(store, 'update').mockImplementationOnce(async (taskId, sessionId) => {
+        await write(taskId, sessionId, { status: leftAs });
+        throw new Error('store down');
+      });
+      jest.spyOn(store, 'get').mockRejectedValueOnce(new Error('store down'));
+      const runner = new CliTaskRunner({ store, command: { exe: process.execPath, args: ['-e', ''] } });
+
+      await runner.run(working, { cleanedRequestParams: {}, ctx: {} });
+      await until(() => update.mock.calls.length > 1);
+      await update.mock.results[1]?.value;
+
+      await expect(store.get(working.taskId, working.sessionId)).resolves.toMatchObject({ status });
+      await store.destroy();
+      await storage.disconnect();
+    },
+    30_000,
+  );
 });
 
 describe('CliTaskRunner.run on a server with limits', () => {
@@ -192,7 +224,7 @@ describe('CliTaskRunner.run on a server with limits', () => {
 
     expect(update.mock.calls).toEqual([
       [working.taskId, working.sessionId, { executor: expect.anything() }],
-      [working.taskId, working.sessionId, expect.objectContaining({ status: 'failed' })],
+      [working.taskId, working.sessionId, expect.objectContaining({ status: 'failed' }), { ifStatus: ['working'] }],
     ]);
     expect(logger.warn).toHaveBeenCalledWith('[CliTaskRunner] failed to record the worker', expect.anything());
   }, 30_000);

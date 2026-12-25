@@ -27,6 +27,11 @@ export function reachedTool(entry: CodeCallJournalEntry): boolean {
   return entry.outcome !== 'failure' || entry.phase === 'execute' || entry.phase === 'result';
 }
 
+/** Names a call by its tool and its arguments: a script that runs again makes the same call under the same name. */
+export function callKeyOf(tool: string | undefined, argumentsHash: string | undefined): string {
+  return `${tool} ${argumentsHash}`;
+}
+
 /** The longest tool name a journal entry keeps: a script can pass any string as one. */
 const MAX_TOOL_NAME_CHARS = 128;
 

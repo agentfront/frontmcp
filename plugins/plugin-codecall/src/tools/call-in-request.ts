@@ -87,6 +87,8 @@ export class CallInRequest {
   used = false;
   /** Set once an answer of a person let the run go on: it runs once, so a later round gets what it answered. */
   approved = false;
+  /** The call this round asks a person to approve, as `callKeyOf` names it: the next round finds it as {@link answered}. */
+  asked?: string;
 
   /** What the client's retry carries of this call. */
   private carriedRun?: CarriedRunContinuation;
@@ -144,6 +146,11 @@ export class CallInRequest {
   /** What the client's retry carries of this call. */
   get carried(): CarriedRunContinuation | undefined {
     return this.carriedRun;
+  }
+
+  /** The call the round before asked a person to approve, when this one goes on with its run. */
+  get answered(): string | undefined {
+    return this.carriedRun?.runId === this.runId ? this.carriedRun.asked : undefined;
   }
 
   /**
@@ -454,7 +461,8 @@ export class CallInRequest {
   }
 
   private nextRound(): CarriedRunContinuation {
-    return { runId: this.runId, round: randomUUID(), until: this.answersCountUntil() };
+    const asked = this.asked !== undefined && { asked: this.asked };
+    return { runId: this.runId, round: randomUUID(), until: this.answersCountUntil(), ...asked };
   }
 
   private answersCountUntil(): number {

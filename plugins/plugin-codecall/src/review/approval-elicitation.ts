@@ -20,6 +20,15 @@ export const NOT_SHOWN_REASON = 'it cannot be shown to a person in full here, so
 /** What a `denied` adds when the run cannot wait for the person's answer, which comes with the client's next request. */
 export const NOT_PAUSED_REASON = 'the run could not be kept paused for the answer, so nobody was asked to approve it';
 
+/** What a `denied` adds when a person approved, and a call beside the approved one keeps the run from going on. */
+export const NOT_SETTLED_REASON =
+  'a person approved it, but another call of the script did not end in time, so the approved one did not run';
+
+/** What a `denied` adds when the script ran again with the person's answer, and needs an approval for another call. */
+export const ANOTHER_CALL_REASON =
+  'the script made another call when it ran again with the answer, so nobody was asked again; ' +
+  'write the arguments of the call out in the script, and make its calls in the same order each time';
+
 /** What a `denied` adds when the call's tool is no longer the one the approval is for, so there is nothing to ask. */
 export const TOOL_GONE_REASON =
   'its tool was not found when a person was to be asked, so nobody was asked to approve it';

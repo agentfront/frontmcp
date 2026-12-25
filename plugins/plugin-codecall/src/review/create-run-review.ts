@@ -124,11 +124,16 @@ export function approvalsOf(
   });
 }
 
-/** Whether the tool a recorded call ran is marked read-only, so running it again repeats no effect. */
+/** Whether running a tool again repeats no effect: it is marked read-only, and not destructive. */
+export function isReadOnly({ metadata: { annotations } }: ToolEntry): boolean {
+  return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
+}
+
+/** Whether the tool a recorded call ran is read-only. */
 function ranReadOnlyTool(caller: RunReviewCaller, { tool, fullName, position }: CodeCallJournalEntry): boolean {
   const access = caller.judge(tool, position - 1);
   if (!access.allowed || access.entry.fullName !== (fullName ?? access.entry.fullName)) return false;
-  return access.entry.metadata.annotations?.readOnlyHint === true;
+  return isReadOnly(access.entry);
 }
 
 /** A call as the journal recorded it: its tool and its arguments. */
@@ -161,7 +166,7 @@ function ranItsTool(journal: RunJournal | undefined, entry: CodeCallJournalEntry
 }
 
 /**
- * The tools without `readOnlyHint` whose calls reached the tool in the run so far, in the order they first ran; given
+ * The tools with effects whose calls reached the tool in the run so far, in the order they first ran; given
  * the call that is starting, its own entry is left out.
  */
 export function effectsSoFarOf(caller: RunReviewCaller): (starting?: JournaledCall) => string[] {
@@ -174,7 +179,7 @@ export function effectsSoFarOf(caller: RunReviewCaller): (starting?: JournaledCa
 }
 
 /**
- * The tools without `readOnlyHint` that calls other than the ones at `positions` reached in the run so far. A call at
+ * The tools with effects that calls other than the ones at `positions` reached in the run so far. A call at
  * `entered` reached its tool before a client signal stopped it, so it counts although its retry runs it again.
  */
 export function effectsBesidesOf(
@@ -243,7 +248,7 @@ export async function createRunReview(
     effectsSoFar: effectsSoFarOf(caller),
     canPause: caller.canPause,
     spendsAtScriptReview: caller.directCall === true,
-    replaysRecord: caller.journal?.replay?.replaysRun === true,
+    replaysRecord: caller.reviewersOnly === true || caller.journal?.replay?.replaysRun === true,
     reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller, isCallable)) : []),
     ...(service.hasReviewers && { scriptTools }),
     toolOfCall: (name, callIndex) => judgedTool(name, callIndex)?.fullName,

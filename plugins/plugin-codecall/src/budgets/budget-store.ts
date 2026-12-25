@@ -1,5 +1,5 @@
 import type { OnShutdown, Reference } from '@frontmcp/sdk';
-import { randomUUID, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
+import { randomUUID, sha256Hex, StorageNotSupportedError, type NamespacedStorage } from '@frontmcp/utils';
 
 import type { CodeCallBudget } from '../codecall.types';
 import { RunStarts } from '../runs/run-starts';
@@ -23,18 +23,23 @@ export class CodeCallBudgetStore implements OnShutdown {
   /** The runs a client's retry started with a person's answers. */
   readonly starts: RunStarts;
 
-  /** @param maxEntries - The entries a memory storage holds at most, past which no new count begins; 0 for no limit. */
+  /**
+   * @param maxEntries - The entries a memory storage holds at most, past which no new count begins; 0 for no limit.
+   * @param canCount - Whether the storage has an atomic increment; without one every check fails, so no call runs.
+   */
   constructor(
     private readonly storage: NamespacedStorage,
     readonly budgets: readonly CodeCallBudget[],
     private readonly now: () => number = Date.now,
     private readonly maxEntries = 0,
+    private readonly canCount = true,
   ) {
     this.starts = new RunStarts(storage, maxEntries);
   }
 
-  /** The budgets the caller reached in their windows. */
+  /** The budgets the caller reached in their windows. Rejects where the storage cannot count. */
   async exceededOf(caller: string): Promise<ExceededBudget[]> {
+    this.checkCanCount();
     const nowSeconds = this.now() / 1000;
     const stored = await this.storage.mget(this.budgets.map((budget) => this.keyOf(budget, caller, nowSeconds)));
     return this.budgets
@@ -44,9 +49,11 @@ export class CodeCallBudgetStore implements OnShutdown {
 
   /**
    * Counts one call against the caller's `toolCalls` budgets with an atomic increment each, after reading the others.
-   * Once the call is over a budget that denies, what it counted is taken back and no later budget is touched.
+   * Once the call is over a budget that denies, what it counted is taken back and no later budget is touched. Rejects
+   * where the storage cannot count, whatever the budgets count.
    */
   async reserveCall(caller: string): Promise<CallReservation> {
+    this.checkCanCount();
     const nowSeconds = this.now() / 1000;
     const reservedKeys: string[] = [];
     const release = async () => {
@@ -74,6 +81,10 @@ export class CodeCallBudgetStore implements OnShutdown {
       throw error;
     }
     return { exceeded, release };
+  }
+
+  private checkCanCount(): void {
+    if (!this.canCount) throw new StorageNotSupportedError('Counting for budgets', 'budgets.storage');
   }
 
   /** Whether the call leaves the caller over `budget`: a `toolCalls` one counts it first, adding its key to `reserved`. */

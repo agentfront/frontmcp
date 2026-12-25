@@ -81,7 +81,7 @@ describe('path parameters in buildRequest', () => {
     );
   });
 
-  it('refuses a matrix parameter after a dot, and sends one that has its segment to itself', () => {
+  it('refuses a matrix parameter after only a dot in its segment, and sends any other', () => {
     const matrixTool = (path: string) => {
       const tool = toolFor(path, ['id']);
       tool.mapper = [{ ...tool.mapper[0], style: 'matrix' as const }];
@@ -90,6 +90,9 @@ describe('path parameters in buildRequest', () => {
 
     expect(() => buildRequest(matrixTool('/f/.{id}'), { id: '7' }, noSecurity, BASE_URL)).toThrow(PublicMcpError);
     expect(buildRequest(matrixTool('/f/{id}'), { id: '7' }, noSecurity, BASE_URL).url).toBe(`${BASE_URL}/f/;id=7`);
+    expect(buildRequest(matrixTool('/f/v1.{id}'), { id: '7' }, noSecurity, BASE_URL).url).toBe(
+      `${BASE_URL}/f/v1.;id=7`,
+    );
   });
 
   it.each([

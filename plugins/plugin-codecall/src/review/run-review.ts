@@ -171,6 +171,11 @@ export class RunReview {
     return this.options.timeoutMs ?? DEFAULT_REVIEW_TIMEOUT_MS;
   }
 
+  /** Whether the run goes on from an earlier one, whose calls ran. */
+  get resumes(): boolean {
+    return this.options.replaysRecord === true;
+  }
+
   /** The approvals this run's calls wait for. */
   get pendingApprovals(): Iterable<PendingApproval> {
     return this.pendingByCallIndex.values();
@@ -203,7 +208,7 @@ export class RunReview {
     const verdict = this.rulesVerdictOf(input);
     if (verdict?.refusal) return verdict.refusal;
     if (input.phase === 'call' && this.runsAnotherTool(input.toolName, input.callIndex)) {
-      return notTheReviewedTool(input.toolName);
+      return notTheReviewedTool(input.toolName, this.options.canPause?.() === true);
     }
     const asksApprovals = input.phase === 'call' || !this.options.replaysRecord;
     const approvalCalls = asksApprovals ? (verdict?.approvalCalls ?? []) : [];
@@ -293,11 +298,15 @@ export class RunReview {
   }
 }
 
-/** The answer for a call whose name reaches another tool than when the server's reviewers read the script. */
-function notTheReviewedTool(toolName: string): ReviewDecision {
+/**
+ * The answer for a call whose name reaches another tool than when the server's reviewers read the script: a run that
+ * can pause there is resumed, since its script sent again would make the calls before it again.
+ */
+function notTheReviewedTool(toolName: string, pausable: boolean): ReviewDecision {
+  const ifPaused = pausable ? '; if the result has "paused", codecall.resume the run instead' : '';
   return {
     decision: 'denied',
-    reason: `The tools changed since this script was reviewed: "${toolName}" is another tool now. Send the script again to have it reviewed with that tool`,
+    reason: `The tools changed since this script was reviewed: "${toolName}" is another tool now. Send the script again to have it reviewed with that tool${ifPaused}`,
   };
 }
 
