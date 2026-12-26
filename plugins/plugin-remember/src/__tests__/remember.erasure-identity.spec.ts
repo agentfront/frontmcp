@@ -109,6 +109,23 @@ describe('Remember eraseOwner() with issuer and tenant identities', () => {
     },
   );
 
+  it('erases only the user named, also beside users whose ids begin with a sign', async () => {
+    const callers = [
+      { sub: 'alice', iss: '' },
+      { sub: 'alice', iss: '', tenant: 'acme' },
+      ...[':alice', '\u2205:alice', '\u2205\u2205:alice'].map((sub) => ({ sub })),
+    ];
+    const accessors = callers.map(
+      (caller, i) => new RememberAccessor(store, contextOf({ ...caller, session: `s-${i}` }), config()),
+    );
+    for (const [i, accessor] of accessors.entries()) await accessor.set('theme', i, { scope: 'user' });
+    const themes = () => Promise.all(accessors.map((accessor) => accessor.get('theme', { scope: 'user' })));
+
+    expect(await themes()).toEqual([0, 1, 2, 3, 4]);
+    await expect(eraser.eraseOwner({ userId: 'alice', issuer: '' })).resolves.toBe(1);
+    expect(await themes()).toEqual([undefined, 1, 2, 3, 4]);
+  });
+
   it('erases a user of a tenant by userId, issuer and tenant', async () => {
     const alice = await storeAll({ sub: 'alice', session: 's-a', iss: 'https://idp.example.com', tenant: 'acme' });
     const sameSubjectOtherTenant = await storeAll({

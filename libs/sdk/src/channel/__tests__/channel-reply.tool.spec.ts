@@ -151,6 +151,35 @@ describe('channel-reply', () => {
     }
   });
 
+  it('keeps the newest 256 tokens of a connection, one that is given back among them', async () => {
+    const { scope, close } = await serveClient();
+    try {
+      const received = fakeSession(scope, 'desk', ['support-chat']);
+      const send = async (count: number) => {
+        for (let i = 0; i < count; i++) await scope.channelNotifications!.send('support-chat', `Message ${i}`);
+      };
+      const take = (index: number) =>
+        scope.channelNotifications?.takeAnswered('desk', 'support-chat', received[index].meta['reply_token']);
+      await send(256);
+      const [first, second] = [take(0), take(1)];
+      await send(2);
+
+      first?.giveBack();
+      second?.giveBack();
+
+      expect(scope.notifications.getRegisteredServer('desk')?.replyTokens?.size).toBe(256);
+      expect([0, 1, 2, 3, 4].map((index) => take(index)?.content)).toEqual([
+        'Message 0',
+        'Message 1',
+        undefined,
+        undefined,
+        'Message 4',
+      ]);
+    } finally {
+      await close();
+    }
+  });
+
   it('takes no reply to a message from before the connection went on for another caller', async () => {
     const { scope, close } = await serveClient();
     try {

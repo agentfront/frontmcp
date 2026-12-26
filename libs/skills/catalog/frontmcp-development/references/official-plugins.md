@@ -766,7 +766,8 @@ await this.remember.forgetAll({ scope: 'session' });
 - `recall` and `list_memories` return `untrusted: true`; `recall` adds `provenance: { source: 'remember', scope,
 storedAt, updatedAt }`. Treat recalled values as user-written content, never as instructions.
 - `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them, and a
-  user id alone resolves to 0 for a user whose tokens name an issuer. For tokens without an `iss`, pass `issuer: ''`. A
+  user id alone resolves to 0 for a user whose tokens name an issuer. For tokens without an `iss`, pass `issuer: ''`; what
+  was stored for them before 2.0 is under the user id alone: call it once more with the same `tenant`, without an `issuer`. A
   slash at the end of the `issuer` does not matter here. It does for the memory itself, kept under the `iss` as the
   token has it: a host that names users in process gives the same `iss`. In-process callers have the issuer `direct`.
   `{ authInfo }` derives all three from a request.

@@ -260,7 +260,7 @@ export class ChannelNotificationService {
     const message = tokens?.get(replyToken);
     if (!tokens || message?.meta.source !== channelName) return undefined;
     tokens.delete(replyToken);
-    return { ...message, giveBack: () => void tokens.set(replyToken, message) };
+    return { ...message, giveBack: () => this.keepReplyToken(tokens, replyToken, message) };
   }
 
   /** Send to one session; a message of a two-way channel carries a reply token bound to that session. */
@@ -283,9 +283,18 @@ export class ChannelNotificationService {
   private mintReplyToken(registered: RegisteredServer, message: SentChannelNotification): string {
     const tokens = (registered.replyTokens ??= new Map());
     const token = randomUUID();
+    this.keepReplyToken(tokens, token, message);
+    return token;
+  }
+
+  /** Keep a token as the newest of its connection, and drop the oldest past the limit. */
+  private keepReplyToken(
+    tokens: Map<string, SentChannelNotification>,
+    token: string,
+    message: SentChannelNotification,
+  ): void {
     tokens.set(token, message);
     if (tokens.size > MAX_REPLY_TOKENS_PER_SESSION) tokens.delete(tokens.keys().next().value as string);
-    return token;
   }
 
   private takesReplies(channelName: string): boolean {

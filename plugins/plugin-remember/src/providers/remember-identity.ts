@@ -24,14 +24,18 @@ export function userIdentityOf(authInfo: RememberAuthInfo | undefined): string |
   return userIdentity(caller.sub, caller.keptIssuer === '' ? '' : caller.issuer || undefined, caller.tenant);
 }
 
+/** What stands for an issuer without a name. Not ASCII, which the `sub` of an OpenID Connect token is. */
+const NAMELESS_ISSUER = '\u2205';
+
 /**
  * The identity of a user by id, issuer and tenant. A token without an `iss` has an issuer without a name (`''`): its
- * users are `:<id>`, or `..<tenant>:<id>` with a tenant, and not those no issuer names (undefined), who are `<id>`.
+ * users are `\u2205:<id>`, or `\u2205..<tenant>:<id>` with a tenant, and not those no issuer names (undefined), who
+ * are `<id>`. One of those whose own id begins with that sign gets it twice.
  */
 export function userIdentity(userId: string, issuer: string | undefined, tenant: string | undefined): string {
   const identity = issuerTenantSubjectKey(issuer ?? '', tenant, userId);
-  if (issuer !== '') return identity;
-  return tenant === undefined ? `:${identity}` : `.${identity}`;
+  if (issuer === '') return `${NAMELESS_ISSUER}${tenant === undefined ? ':' : '.'}${identity}`;
+  return identity.startsWith(NAMELESS_ISSUER) ? `${NAMELESS_ISSUER}${identity}` : identity;
 }
 
 /** The signed-in user's identity, or undefined for an anonymous caller. */
