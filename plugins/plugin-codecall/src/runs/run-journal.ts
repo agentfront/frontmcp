@@ -213,6 +213,11 @@ export class RunJournal {
     return this.mootPositions.has(position);
   }
 
+  /** Whether no further call enters its tool (see {@link callOff}). */
+  get isCalledOff(): boolean {
+    return this.calledOff;
+  }
+
   /** Asked as the call at `callIndex` is about to enter its tool, which may act from then on: false after {@link callOff}. */
   mayEnterTool(callIndex: number | undefined): boolean {
     if (this.calledOff) return false;

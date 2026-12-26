@@ -18,6 +18,7 @@ import {
   type DirectClient,
 } from '@frontmcp/sdk';
 
+import { CodeCallBudgetStore } from '../budgets/budget-store';
 import CodeCallPlugin from '../codecall.plugin';
 import type { CodeCallVmRuntime } from '../codecall.types';
 
@@ -33,8 +34,12 @@ const gate = () => {
   const opened = new Promise<void>((resolve) => (open = resolve));
   return { open, opened };
 };
-/** Where a call of `labels.mail` waits until the test releases it, before its tool or in it, and how many copies went out. */
-let mail: { heldAt?: 'hook' | 'tool'; waits: ReturnType<typeof gate>; released: ReturnType<typeof gate>; sent: number };
+type Place = 'hook' | 'budget' | 'tool';
+/**
+ * Where a call waits until the test releases it: `labels.mail` before its tool or in it, any call at its budget. And how
+ * many copies went out by mail.
+ */
+let mail: { heldAt?: Place; waits: ReturnType<typeof gate>; released: ReturnType<typeof gate>; sent: number };
 
 @Tool({
   name: 'labels.print',
@@ -60,7 +65,7 @@ class PrintColorTool extends ToolContext {
   }
 }
 
-async function heldAt(place: 'hook' | 'tool'): Promise<void> {
+async function heldAt(place: Place): Promise<void> {
   if (mail.heldAt !== place) return;
   mail.waits.open();
   await mail.released.opened;
@@ -105,6 +110,8 @@ const print = (copies: string) => `await callTool('labels.print', { id: 'o1', co
 
 describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call that did not run, on %s', (runtime) => {
   let client: DirectClient;
+  /** Called when a call gives its count back to the budgets. */
+  const givenBack = jest.fn();
   const answerOf = async (name: string, args: object): Promise<Answer> =>
     ((await client.callTool(name, { ...args })) as CallToolResult).structuredContent as unknown as Answer;
 
@@ -112,11 +119,25 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
     Object.assign(printer, { color: true, closed: false });
     printed = [];
     mail = { waits: gate(), released: gate(), sent: 0 };
+    givenBack.mockClear();
+    const { reserveCall } = CodeCallBudgetStore.prototype;
+    jest.spyOn(CodeCallBudgetStore.prototype, 'reserveCall').mockImplementation(async function (
+      this: CodeCallBudgetStore,
+      caller,
+    ) {
+      const reservation = await reserveCall.call(this, caller);
+      await heldAt('budget');
+      return { ...reservation, release: async () => givenBack(await reservation.release()) };
+    });
     const codecall = CodeCallPlugin.init({
       mode: 'codecall_only',
       vm: { preset: 'secure', runtime },
       runs: { storage: { type: 'memory' } },
       keep: { enabled: true, storage: { type: 'memory' } },
+      budgets: {
+        limits: [{ name: 'calls', counts: 'toolCalls', limit: 100, windowSeconds: 3600, onExceeded: 'denied' }],
+        storage: { type: 'memory' },
+      },
     });
     @App({
       id: 'shop',
@@ -136,6 +157,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     await client.close();
   });
 
@@ -177,6 +199,9 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
         'names can expire or be replaced: recall(name) then gives undefined or the newer value',
     );
     expect(printed).toEqual([3]);
+    expect(await answerOf('codecall:execute', { script: "return await recall('total');" })).toMatchObject({
+      result: 3,
+    });
   });
 
   it('makes a call beside it again that a hook refused before its tool, once the hook lets it through', async () => {
@@ -192,15 +217,16 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
     expect(printed.sort()).toEqual([4, 5]);
   });
 
-  it.each<['hook' | 'tool', string, number]>([
+  it.each<[Place, string, number]>([
     ['hook', '', 0],
+    ['budget', '', 0],
     [
       'tool',
       '. Still under way when the run ended: call 2 ("labels.mail"); check the effect of each before you send it again',
       1,
     ],
   ])(
-    'tells of a call beside it that waits in a %s only what still holds after the answer',
+    'tells of a call beside it that waits at its %s only what still holds after the answer',
     async (place, note, sent) => {
       printer.closed = true;
       const script = `return await parallel([0, 1], (copies) => copies === 0
@@ -222,4 +248,21 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
       expect(mail.sent).toBe(sent);
     },
   );
+
+  it('does not make it after the answer when the run ended while it waited for its budget', async () => {
+    const { runId, paused } = await answerOf('codecall:execute', { script: print('0') });
+    expect(paused).toMatchObject({ call: { position: 1 } });
+    mail.heldAt = 'budget';
+
+    const answer = await answerOf('codecall:resume', { runId, arguments: { id: 'o1', copies: 5 } });
+    mail.released.open();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(answer.status).toBe('timeout');
+    expect(answer.error?.message).toMatch(
+      /timed out after \d+ms\. The run is over, and nothing resumes it: call 1 \("labels\.print"\) did not run with the corrected arguments\./,
+    );
+    expect(printed).toEqual([]);
+    expect(givenBack).toHaveBeenCalledTimes(1);
+  });
 });

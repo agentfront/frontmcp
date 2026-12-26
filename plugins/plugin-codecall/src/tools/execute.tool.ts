@@ -572,8 +572,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
                 if (review?.refusedAtReview(call?.callIndex)) throw new ToolNotFoundError(name);
-                if (!journal.mayEnterTool(call?.callIndex)) throw new ExecutionEndedError(`tool "${name}"`);
+                if (journal.isCalledOff) throw new ExecutionEndedError(`tool "${name}"`);
                 await budgetedCall?.dispatch.beforeExecute();
+                // The run may have ended while the call waited for its budget
+                if (!journal.mayEnterTool(call?.callIndex)) {
+                  await budgetedCall?.cancel();
+                  throw new ExecutionEndedError(`tool "${name}"`);
+                }
                 enteredTool = true;
               },
             }),
