@@ -353,9 +353,10 @@ export interface CodeCallOptions {
     maxSteps?: number;
 
     /**
-     * The interpreter's budgets: integers from 1 to the maximum, refused with 'node-vm'.
+     * The interpreter's budgets: integers from 1 to the maximum, refused with 'node-vm' except memoryLimitBytes.
      * maxInterpreterSteps: default 1,000,000, max 5,000,000.
      * memoryLimitBytes: default 1 MiB, max 64 MiB (allocation, by the interpreter's estimate, and result size).
+     * With 'node-vm' from 1 MiB up: what a script's texts and lists come to together, and its result size.
      * maxCallDepth: default 256, max 256. maxPendingCalls: default 4096, max 4096.
      */
     maxInterpreterSteps?: number;

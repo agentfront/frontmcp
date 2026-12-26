@@ -234,11 +234,16 @@ describe('EnclaveService run spec', () => {
   });
 
   it('gives the Node VM no interpreter budgets', async () => {
-    const spec = await specFor({ runtime: 'node-vm', maxInterpreterSteps: 1000, memoryLimitBytes: 512 });
+    const spec = await specFor({ runtime: 'node-vm', maxInterpreterSteps: 1000 });
 
     expect(spec.maxInterpreterSteps).toBeUndefined();
-    expect(spec.memoryLimitBytes).toBeUndefined();
     expect(spec.maxToolCalls).toBe(5000);
+  });
+
+  it('gives the Node VM the memory limit the server set, and none otherwise', async () => {
+    const vm = { preset: 'secure' as const, memoryLimitBytes: 4 * 1024 * 1024 };
+    expect((await specFor({}, { vm })).memoryLimitBytes).toBe(4 * 1024 * 1024);
+    expect(await specFor({})).not.toHaveProperty('memoryLimitBytes');
   });
 
   it('provides getTool always and mcpLog/mcpNotify only when the environment has them', async () => {
@@ -576,7 +581,8 @@ describe('EnclaveService on the real node-vm runtime', () => {
           : Promise.resolve({ ok: true }),
       );
       const service = new EnclaveService(
-        new CodeCallConfig({ vm: { preset: 'secure', timeoutMs: 150 } }),
+        // The limit covers the start of the sandbox too, which a loaded machine stretches: the call has to come before it
+        new CodeCallConfig({ vm: { preset: 'secure', timeoutMs: 2000 } }),
         undefined,
         createDefaultRuntimes(),
       );

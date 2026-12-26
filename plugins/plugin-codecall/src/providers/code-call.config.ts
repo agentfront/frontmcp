@@ -149,16 +149,21 @@ export function resolveVmOptions(vmOptions?: CodeCallVmOptions): ResolvedCodeCal
   const preset: CodeCallVmPreset = vmOptions?.preset ?? 'secure';
 
   const base = presetDefaults(preset);
+  const runtime = vmOptions?.runtime ?? DEFAULT_VM_RUNTIME;
+  // Without the option, 'node-vm' scripts run under Enclave's own default.
+  const memoryLimitBytes =
+    vmOptions?.memoryLimitBytes ??
+    (runtime === 'interpreter' ? INTERPRETER_BUDGET_LIMITS.memoryLimitBytes.default : undefined);
 
   return {
     preset,
-    runtime: vmOptions?.runtime ?? DEFAULT_VM_RUNTIME,
+    runtime,
     timeoutMs: vmOptions?.timeoutMs ?? base.timeoutMs,
     allowLoops: vmOptions?.allowLoops ?? base.allowLoops,
     // `maxSteps` is the deprecated name of `maxToolCalls`: a tool-call budget, never interpreter steps.
     maxToolCalls: vmOptions?.maxToolCalls ?? vmOptions?.maxSteps ?? base.maxToolCalls,
     maxInterpreterSteps: vmOptions?.maxInterpreterSteps ?? INTERPRETER_BUDGET_LIMITS.maxInterpreterSteps.default,
-    memoryLimitBytes: vmOptions?.memoryLimitBytes ?? INTERPRETER_BUDGET_LIMITS.memoryLimitBytes.default,
+    ...(memoryLimitBytes !== undefined && { memoryLimitBytes }),
     maxCallDepth: vmOptions?.maxCallDepth ?? INTERPRETER_BUDGET_LIMITS.maxCallDepth.default,
     maxPendingCalls: vmOptions?.maxPendingCalls ?? INTERPRETER_BUDGET_LIMITS.maxPendingCalls.default,
     disabledBuiltins: vmOptions?.disabledBuiltins ?? base.disabledBuiltins,

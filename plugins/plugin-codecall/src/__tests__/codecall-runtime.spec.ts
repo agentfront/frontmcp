@@ -151,7 +151,6 @@ describe('node-vm runtime', () => {
         rapidEnumeration: { threshold: 9, overrides: { 'acme.run': 2 } },
         // Interpreter budgets have no Node VM counterpart.
         maxInterpreterSteps: 5,
-        memoryLimitBytes: 2048,
       }),
     );
 
@@ -175,6 +174,11 @@ describe('node-vm runtime', () => {
     expect(options).not.toHaveProperty('maxSteps');
     expect(options).not.toHaveProperty('sandboxAdapter');
     expect(options).not.toHaveProperty('adapter');
+  });
+
+  it("passes the memory limit the server set, and leaves Enclave's own default otherwise", () => {
+    expect(toEnclaveOptions(spec({ memoryLimitBytes: 4 * 1024 * 1024 })).memoryLimit).toBe(4 * 1024 * 1024);
+    expect(toEnclaveOptions(spec())).not.toHaveProperty('memoryLimit');
   });
 
   it('leaves the rapid-enumeration defaults to the sandbox when none are configured', () => {

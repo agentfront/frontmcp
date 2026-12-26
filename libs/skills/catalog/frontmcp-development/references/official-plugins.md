@@ -178,8 +178,10 @@ default) is Enclave's sandbox on Node's `vm` module, Node only, and an explicit 
 execution fails closed. Select it explicitly in a Worker build. Its budgets,
 `vm.maxInterpreterSteps` (default 1,000,000, max 5,000,000), `vm.memoryLimitBytes` (default 1 MiB, max 64 MiB),
 `vm.maxCallDepth` (max 256) and `vm.maxPendingCalls` (max 4096), are integers that can be lowered but not raised past
-those maxima or turned off, and setting one without `vm.runtime: 'interpreter'` is refused. Enclave's security level
-is `STANDARD` for every script, and no option turns off its validation or transformation.
+those maxima or turned off, and setting one without `vm.runtime: 'interpreter'` is refused, except
+`vm.memoryLimitBytes`: with `'node-vm'` it takes 1 MiB to 64 MiB, for what the texts and lists of a script come to
+together and for its result. It is not a limit of the process: raise it only as far as the scripts need.
+Enclave's security level is `STANDARD` for every script, and no option turns off its validation or transformation.
 
 Neither runtime, and no preset, is a process boundary: scripts run in the server's own process. On Node, a dedicated,
 constrained child process or container around the server is what contains native stderr output and a process-wide

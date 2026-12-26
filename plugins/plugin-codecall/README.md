@@ -772,8 +772,9 @@ CodeCallPlugin.init({
 ```
 
 The interpreter has budgets of its own. Each one applies only with `vm.runtime: 'interpreter'`, and setting one with
-`'node-vm'` (set or left as the default) is refused when the plugin starts. Each must be an integer from 1 to its
-maximum. You can lower a budget, but you can't raise it past Enclave's own default or ceiling, and you can't turn it off.
+`'node-vm'` (set or left as the default) is refused when the plugin starts, except `vm.memoryLimitBytes` (below the
+table). Each must be an integer from 1 to its maximum. You can lower a budget, but you can't raise it past Enclave's own
+default or ceiling, and you can't turn it off.
 
 | Option                   | Default   | Maximum   | What it bounds                                                                        |
 | ------------------------ | --------- | --------- | ------------------------------------------------------------------------------------- |
@@ -781,6 +782,12 @@ maximum. You can lower a budget, but you can't raise it past Enclave's own defau
 | `vm.memoryLimitBytes`    | 1 MiB     | 64 MiB    | What a script may allocate, by the interpreter's estimate, and the size of its result |
 | `vm.maxCallDepth`        | 256       | 256       | How deep a script's calls may nest                                                    |
 | `vm.maxPendingCalls`     | 4096      | 4096      | Calls of a script unfinished at once, running or waiting                              |
+
+`vm.memoryLimitBytes` is also the memory limit of `'node-vm'`. There it takes 1 MiB, which a script has without the
+option, to 64 MiB; a lower value is refused when the plugin starts. It bounds what the texts and lists a script builds
+come to together, by Enclave's estimate, and the size of its result, which is 50 MiB at most with either runtime. Tool
+results count with `'interpreter'` only. A script over the limit ends with an error that names the option. It is not a
+limit of the server's process, so raise it only as far as your scripts need.
 
 Time, steps, tool calls, memory and, on Cloudflare, the platform's own CPU and memory limits are all finite on purpose.
 They're part of how CodeCall runs scripts safely. A sandbox can't be promised unbreakable, and none of these limits

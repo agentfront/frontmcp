@@ -327,7 +327,7 @@ describe('CodeCallConfig vm runtime', () => {
     expect(resolvedVm.runtime).toBe('node-vm');
     expect(maxToolCallsOf(resolvedVm)).toBe(5000);
     expect(resolvedVm.maxInterpreterSteps).toBe(1_000_000);
-    expect(resolvedVm.memoryLimitBytes).toBe(1024 * 1024);
+    expect(resolvedVm).not.toHaveProperty('memoryLimitBytes');
   });
 
   it('accepts an explicit node-vm outside a Cloudflare build', () => {
