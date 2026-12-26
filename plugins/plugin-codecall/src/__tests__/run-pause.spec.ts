@@ -4,6 +4,7 @@ import { createToolCallError, TOOL_CALL_ERROR_CODES, type ToolCallErrorCode } fr
 import { markRefusedBeforeTool } from '../runs/call-stage';
 import { argumentsHashOf, RunJournal } from '../runs/run-journal';
 import {
+  correctedCallNotRunOf,
   correctedPauseOf,
   pausableSoFar,
   pausedRunOf,
@@ -324,6 +325,55 @@ describe('resumeSourceOf', () => {
   });
 });
 
+describe('correctedCallNotRunOf', () => {
+  /** A run resumed before its second call, with corrected arguments for it: its first call is answered again. */
+  function resumedJournal(kept: object = { arguments: { id: 'o2', note: 'corrected' } }): RunJournal {
+    const first = journalWithReplay();
+    first.begin('orders.get', { id: 'o1' }, 0).succeed({ id: 'o1' });
+    first.refuse('orders.void', { id: 'o1' }, 1, APPROVAL);
+    const source = resumeSourceOf(first, first.entriesSoFar()[1]);
+    const journal = journalWithReplay({
+      ...source,
+      pending: { ...source.pending, ...kept } as RunReplaySource['pending'],
+    });
+    journal.replay?.decisionOf(0, 'orders.get', { id: 'o1' });
+    journal.begin('orders.get', { id: 'o1' }, 0).succeed({ id: 'o1' });
+    return journal;
+  }
+
+  it('names the call that did not run, and those that ran, without their arguments', () => {
+    const journal = resumedJournal();
+    journal.refuse('orders.void', { id: 'o1' }, 1, DENIAL);
+    journal.begin('orders.note', { id: 'o3' }, 2).succeed({ noted: 1 });
+
+    expect(correctedCallNotRunOf(journal, 'tool_error')).toBe(
+      'The run is over, and nothing resumes it: call 2 ("orders.void") did not run with the corrected arguments. ' +
+        'Already ran: call 1 ("orders.get"), call 3 ("orders.note"); send only the calls that did not run, in a new script',
+    );
+  });
+
+  it('names the first ten calls that ran, and how many more did', () => {
+    const journal = resumedJournal();
+    for (let index = 2; index < 15; index++) journal.begin('orders.note', { index }, index).succeed({ noted: index });
+
+    const note = correctedCallNotRunOf(journal, 'timeout');
+
+    expect(note).toContain('call 11 ("orders.note"), 4 more; send only');
+    expect(note).not.toContain('call 12');
+  });
+
+  it('says nothing once that call ran, its script got the refusal and went on, or nothing was corrected', () => {
+    const ran = resumedJournal();
+    ran.begin('orders.void', { id: 'o2' }, 1).succeed({ voided: true });
+    const refused = resumedJournal();
+    refused.refuse('orders.void', { id: 'o2' }, 1, DENIAL);
+
+    expect(correctedCallNotRunOf(ran, 'tool_error')).toBeUndefined();
+    expect(correctedCallNotRunOf(refused, 'ok')).toBeUndefined();
+    expect(correctedCallNotRunOf(resumedJournal({}), 'tool_error')).toBeUndefined();
+  });
+});
+
 describe('pausedRunOf', () => {
   it('keeps the corrected arguments a resume sent when the run pauses at that same call again', () => {
     const journal = journalWithReplay();
@@ -387,7 +437,7 @@ describe('pausing inside a parallel()', () => {
     expect(pausableSoFar(journal)).toBe(true);
   });
 
-  it('asks again the calls after the paused one that did not run, and a moot one before it', () => {
+  it('asks again the calls after the paused one that did not run, and answers a refused one before it from the record', () => {
     const journal = journalWithReplay();
     journal.begin('orders.refund', {}, 0).fail(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'orders.refund'));
     journal.markMoot(1);
@@ -398,7 +448,7 @@ describe('pausing inside a parallel()', () => {
     const pending = pendingCallOf('needs_approval', journal) as CodeCallJournalEntry;
 
     expect(pending).toMatchObject({ position: 2 });
-    expect(resumeSourceOf(journal, pending).journal.map((entry) => entry.position)).toEqual([4]);
+    expect(resumeSourceOf(journal, pending).journal.map((entry) => entry.position)).toEqual([1, 4]);
   });
 
   it('pauses at the refusal the run ended with, not at one the script caught and went on from', () => {

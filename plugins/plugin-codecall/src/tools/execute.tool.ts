@@ -51,13 +51,20 @@ import {
   type RunReviewCaller,
 } from '../review/create-run-review';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
-import { reviewDecisionOf, reviewResultOf, unpausedResultOf } from '../review/review-result';
+import { reviewDecisionOf, reviewResultOf, unpausedResultOf, withNote } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
 import { markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
 import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
-import { pausableSoFar, pausedAnswerOf, pausedRunOf, retrySourceOf, type PausedRun } from '../runs/run-pause';
+import {
+  correctedCallNotRunOf,
+  pausableSoFar,
+  pausedAnswerOf,
+  pausedRunOf,
+  retrySourceOf,
+  type PausedRun,
+} from '../runs/run-pause';
 import type { CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
 import { CodeCallRunStoreToken, type CodeCallRunPause } from '../runs/run-record.types';
 import { RUN_DIVERGED, RunReplay, type RunReplaySource } from '../runs/run-replay';
@@ -225,7 +232,10 @@ export abstract class CodeCallScriptTool extends ToolContext {
         ...(answer.status === 'ok' && { resultBytes: jsonBytes(answer.result) }),
         journal: journalMetadataOf(journal.close()),
       });
-      const unpaused = unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
+      const unpaused = withNote(
+        unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar()),
+        correctedCallNotRunOf(journal, ended.status),
+      );
       const paused = runs && this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source);
       run = paused?.run ?? runOf(unpaused);
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;

@@ -1,4 +1,4 @@
-import { reviewResultOf, unpausedResultOf } from '../review/review-result';
+import { reviewResultOf, unpausedResultOf, withNote } from '../review/review-result';
 import type { PendingApproval } from '../review/run-review';
 
 const pending: PendingApproval = {
@@ -39,5 +39,35 @@ describe('unpausedResultOf', () => {
 
     expect(unpausedResultOf(asked, pending, [])).toBe(asked);
     expect(unpausedResultOf({ status: 'ok', result: 1 }, pending, ['mail.send'])).toEqual({ status: 'ok', result: 1 });
+  });
+});
+
+describe('withNote', () => {
+  const finding = (message: string) => ({ rule: 'corrected-arguments', message });
+
+  it('says it where the agent reads why the run ended', () => {
+    const error = { source: 'tool' as const, message: 'Tool "x" failed', toolName: 'x' };
+
+    expect(withNote({ status: 'ok', result: 1, logs: ['a'] }, 'It is over')).toMatchObject({
+      logs: ['a', 'It is over'],
+    });
+    expect(withNote({ status: 'denied', reason: 'no' }, 'It is over')).toMatchObject({ reason: 'no. It is over' });
+    expect(withNote({ status: 'denied', reason: 'no.' }, 'It is over')).toMatchObject({ reason: 'no. It is over' });
+    expect(withNote({ status: 'tool_error', error }, 'It is over')).toMatchObject({
+      error: { message: 'Tool "x" failed. It is over', toolName: 'x' },
+    });
+    expect(withNote({ status: 'needs_changes', findings: [finding('a')] }, 'It is over')).toMatchObject({
+      findings: [finding('a'), finding('It is over')],
+    });
+  });
+
+  it('asks nobody for an approval nothing goes on with, and changes nothing without a note', () => {
+    const asked = { status: 'needs_approval' as const, reason: 'destructive', approval: { id: 'a', toolName: 'x' } };
+
+    expect(withNote(asked, 'It is over')).toEqual({
+      status: 'needs_changes',
+      findings: [finding('destructive. It is over')],
+    });
+    expect(withNote(asked, undefined)).toBe(asked);
   });
 });

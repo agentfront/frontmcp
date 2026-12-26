@@ -503,14 +503,11 @@ export default class EnclaveService {
    * Hands the script the failure of a call the call flow refused before its tool ran (its input, or a budget as it
    * entered the tool). In a run that can pause, it waits first while the run's other calls, a `parallel()`'s, settle,
    * so a run that stops at it records each of them (see `RunStops`); a failure the script never gets, because another
-   * call's `needs_approval` stopped the run meanwhile, is moot, and its call is asked again on resume.
+   * call's `needs_approval` stopped the run meanwhile, is moot.
    */
   private async releaseRefusal(journal: RunJournal, callIndex: number, error: unknown): Promise<void> {
     if (!isRefusedBeforeTool(error)) return;
-    if (journal.holdsStops && (await journal.stops.hold(callIndex, false)) === 'moot') {
-      journal.markMoot(callIndex + 1);
-      return;
-    }
+    if (journal.holdsStops && (await journal.stops.hold(callIndex, false)) === 'moot') return;
     journal.replay?.released(callIndex);
   }
 
