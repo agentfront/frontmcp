@@ -587,12 +587,31 @@ const adapter = new OpenapiAdapter({
 Hide inputs from the AI/users and inject values at request time. This is useful for tenant headers, correlation IDs, and
 other server-side data that shouldn't be exposed to MCP clients.
 
-An `inputKey` names an input of the tool, and a value injected for a key that is not one is not sent. The adapter
-warns at startup, once per tool and key, for a `perTool` or `generator` transform whose key is not an input of its tool,
-and for a `global` transform whose key is an input of no tool. The headers the HTTP client sets (`Authorization`,
-`Accept`, `Content-Type`, `Host`, `X-Forwarded-*`) are not inputs, and an object body that takes properties it doesn't
-name is one `body` input (up to 1.12.2 both were split into inputs a transform could fill): send such a header with
-`additionalHeaders` or `headersMapper`, and set a body property with `bodyMapper`.
+An `inputKey` is the name of a parameter or of a top-level body field of the operation, or an input of the tool. The
+injected value fills every parameter and top-level body field of that name, and the tool lists none of them. A name that
+a parameter and the body both have is two inputs (`queryId` and `bodyId` for `id`): `inputKey: 'id'` fills both, and a
+line at startup names them; `inputKey: 'queryId'` fills that one.
+
+- **A body that is one input**: an object body that takes properties it doesn't name (`additionalProperties`, `oneOf`) is
+  one `body` input. Its top-level property of that name is filled where the document names it, and is never the
+  caller's. The tool still lists it where it stands inside `oneOf`, `anyOf` or `allOf`, and does not use what the caller
+  sends there.
+- **An object whose properties are sent under their own names**: the same goes for it. An object in the query is sent
+  this way by default (`style: form`, `explode: true`), and one in a form where its `encoding` says so (`style: form`).
+  In a form that has a field of the name itself, a call that gives such an object the name too is refused.
+- **Nested objects and lists**: a property of an object inside the body is another field, and the items of a body that is
+  a list are not filled (a line at startup names them). Set these with `bodyMapper`.
+- **Names**: the names of headers are compared without case, as HTTP does. Names in the query, the path, a cookie and
+  the body are exact: when an API reads the names in a JSON body without case, the document should name the field; other
+  spellings of the name are still sent there, before the server's value. In an object that is sent as pairs (a query, a
+  form or cookies), `ID` and `id[]` count as `id`.
+- **Credentials**: a value injected for the input of a security scheme (`securitySchemesInInput`) goes to that credential
+  alone. Parameters and body fields of the same name are not listed, and not sent.
+
+A value injected for any other key is not sent. The adapter warns at startup, once per tool and key, for a `perTool` or
+`generator` transform whose key its tool doesn't have, and for a `global` transform whose key no tool has. The headers
+the HTTP client sets (`Authorization`, `Accept`, `Content-Type`, `Host`, `X-Forwarded-*`) are not inputs (up to 1.12.2 a
+transform could fill them): send such a header with `additionalHeaders` or `headersMapper`.
 
 ### Basic Usage
 

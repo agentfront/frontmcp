@@ -45,7 +45,7 @@ const PLAIN_NAME = /^[^[\]]+(?:\[[^[\]]*\])*$/;
 const PART_NAME_ESCAPE = /%(?:0[AD]|22)/i;
 
 /** Whether every API that reads parts in a name reads the same ones in this one. */
-function isPlainName(name: string, type: ParameterLocation): boolean {
+export function isPlainName(name: string, type: ParameterLocation): boolean {
   if (type === 'body' && PART_NAME_ESCAPE.test(name)) return false;
   const [text] = name.split('[', 1);
   // A lone surrogate has no UTF-8 form
@@ -90,6 +90,11 @@ function isBeginningOf(name: string, whole: string): boolean {
   return partsAsRead(name, true).some((parts) => wholes.some((others) => parts.every((part, i) => part === others[i])));
 }
 
+/** Whether a name is that of a property of a `deepObject`, as APIs read it: `filter[size]` of `filter`. */
+export function isNameWithin(name: string, object: string): boolean {
+  return namesReadAs([name])(object) && !isBeginningOf(name, object);
+}
+
 /** A part of the names in {@link SentNames}, and the parts that follow it in them. */
 interface NamePart {
   owner: string;
@@ -129,6 +134,13 @@ class SentNames {
     }
     return undefined;
   }
+}
+
+/** A test for the names that some API reads as one of these, as a part of it, or as what it is a part of. */
+export function namesReadAs(names: readonly string[]): (name: string) => boolean {
+  const sent = new SentNames();
+  for (const name of names) sent.add(name, name);
+  return (name) => sent.ownerOf(name) !== undefined;
 }
 
 /** Keeps the properties objects are sent as from filling a name that is not theirs. */

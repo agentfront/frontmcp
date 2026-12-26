@@ -3,6 +3,7 @@ import type {
   HTTPMethod,
   LoadOptions,
   McpOpenAPITool,
+  ParameterLocation,
   SecurityContext,
   ToolMetadata,
 } from 'mcp-from-openapi';
@@ -39,12 +40,13 @@ export interface InputTransformContext {
 
 /**
  * Single input transform configuration.
- * Removes an input from the schema and injects its value at request time.
+ * Removes a name from the tool's schema and injects its value at request time.
  */
 export interface InputTransform {
   /**
-   * The input key (property name in inputSchema) to transform.
-   * This input will be removed from the schema visible to AI/users.
+   * The name of a parameter or top-level body field, or an input of the tool (`queryId` for an `id` of the query when the
+   * body has one too). The value fills every parameter and top-level body field of the name, and the schema visible to
+   * AI/users has none of them.
    */
   inputKey: string;
 
@@ -53,6 +55,50 @@ export interface InputTransform {
    * Returns the value to inject for this input.
    */
   inject: (ctx: InputTransformContext) => unknown | Promise<unknown>;
+}
+
+/** An input of a tool that an injected value is for, or a property of an input that is an object. */
+export interface InjectedPlace {
+  /** The input. */
+  inputKey: string;
+  /** The property of the input's object; without it, the input itself. */
+  property?: string;
+  /** The field of a form that is one input, when the property is one of the object in that field. */
+  field?: string;
+  /** The place of the request the object's properties are sent in. */
+  sentIn?: ParameterLocation;
+  /**
+   * When the value is set. A value the caller sends is dropped or refused in any case; `ifSent` sets the server's in its
+   * stead.
+   */
+  fill: 'always' | 'ifSent' | 'never';
+  /** The field, parameter or credential sent beside the object whose name is refused in it, rather than dropped. */
+  refusedFor?: string;
+  /** Whether the document names it. */
+  isNamed: boolean;
+  /** Whether the tool still lists the property, because a part of the object's schema (`oneOf`, `allOf`) has it. */
+  isListed?: boolean;
+  /** Its name in the request, where each property is sent as a pair of its own. */
+  pair?: PairName;
+  /** The document's default for a required object, which is sent when the caller leaves it out. */
+  default?: Record<string, unknown>;
+}
+
+/** The name of a pair, which some APIs read other names as. */
+export interface PairName {
+  name: string;
+  /** What stands before each property in its name: the `filter` of `filter[size]`, in a `deepObject`. */
+  prefix?: string;
+  /** Whether some API reads the name of another property of the object as this one. */
+  isReadAs: (property: string) => boolean;
+}
+
+/** A transform of one tool, with the places its value goes to when these are more than the input it names. */
+export interface ToolInputTransform extends InputTransform {
+  /** Each input and top-level property of its name: `queryId` and `bodyId` for `id`, or `id` in the input `body`. */
+  places?: InjectedPlace[];
+  /** Whether `inputKey` is the input of a security scheme: its value goes to no other place. */
+  isCredential?: boolean;
 }
 
 /**
@@ -633,7 +679,7 @@ export interface ExtendedToolMetadata extends ToolMetadata {
    */
   adapter?: {
     /** Input transforms to apply at request time */
-    inputTransforms?: InputTransform[];
+    inputTransforms?: ToolInputTransform[];
     /** Tool transform configuration */
     toolTransform?: ToolTransform;
     /** Security schemes that are included in tool input (user provides) */

@@ -6,6 +6,15 @@ import { escapeControlCharacters, isRedirectResponse } from '@frontmcp/utils';
 
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
+import {
+  assertNoneRefused,
+  placesOfTransform,
+  setInjected,
+  takenNames,
+  withObjectDefaults,
+  withoutInjected,
+  type TakenNames,
+} from './openapi.injected-inputs';
 import { buildRequestHead } from './openapi.request';
 import { encodeBody, withBody } from './openapi.request-body';
 import { requestErrorOf, withoutUserInfo } from './openapi.request-url';
@@ -17,6 +26,7 @@ import type {
   InputTransformContext,
   OpenApiAdapterOptions,
   PostToolTransformContext,
+  ToolInputTransform,
 } from './openapi.types';
 import { applyAdditionalHeaders, parseResponse } from './openapi.utils';
 
@@ -39,7 +49,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
   const inputTransforms = metadata.adapter?.inputTransforms ?? [];
   const toolTransform = metadata.adapter?.toolTransform ?? {};
   const postToolTransform = metadata.adapter?.postToolTransform;
-  const serverFilledKeys = new Set(inputTransforms.map((transform) => transform.inputKey));
+  const injectedPlaces = inputTransforms.flatMap(placesOfTransform);
 
   // Validate and parse x-frontmcp extension from OpenAPI spec
   const frontmcpValidation = validateFrontMcpExtension(metadata.frontmcp, openapiTool.name, logger);
@@ -142,25 +152,27 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     // Get the FrontMcpContext for full context access (sessionId, traceId, authInfo, etc.)
     const ctx = toolCtx.context;
 
-    // 0. The server's value wins over one the model sent for an argument inputTransforms fills in
-    const modelInput = omitKeys(input, serverFilledKeys);
+    // 0. The names in the model's objects that inputTransforms fills
+    const taken = takenNames(openapiTool, input, injectedPlaces);
 
     // The SDK passes a raw-schema tool's arguments through, so check them against the spec here
     if (argumentCheck) {
-      const checked = checkValue(argumentCheck, modelInput);
+      // What the server fills is no argument, except where the schema still asks for it
+      const hiddenPlaces = injectedPlaces.filter(({ isListed }) => !isListed);
+      const checked = checkValue(argumentCheck, withoutInjected(input, hiddenPlaces, taken));
       if (!checked.ok) {
         const problems = checked.problems.map(({ path, message }) => `${path.join('.') || 'input'}: ${message}`);
         throw new InvalidInputError(`Invalid arguments for tool '${openapiTool.name}': ${problems.join('; ')}`);
       }
     }
 
-    // 1. Inject transformed values (from inputTransforms)
+    // 1. Inject transformed values (from inputTransforms). The server's value wins over one the model sent
     const transformContext: InputTransformContext = {
       ctx,
       env: process.env,
       tool: openapiTool,
     };
-    const injectedInput = await injectTransformedValues(modelInput, inputTransforms, transformContext);
+    const injectedInput = await injectTransformedValues(input, inputTransforms, taken, transformContext);
 
     // 2. Resolve security from context, and from the input for the schemes it carries. Whether the
     // operation is authenticated is decided on the request as built (step 5b), after
@@ -406,17 +418,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function omitKeys(input: unknown, keys: ReadonlySet<string>): unknown {
-  if (keys.size === 0 || !isPlainObject(input)) return input;
-  return Object.fromEntries(Object.entries(input).filter(([key]) => !keys.has(key)));
-}
-
 /**
- * Inject transformed values into the input object
+ * The input object with the transformed values in place of the ones the caller sent
  */
 async function injectTransformedValues(
   input: unknown,
-  transforms: InputTransform[],
+  transforms: ToolInputTransform[],
+  taken: TakenNames,
   ctx: InputTransformContext,
 ): Promise<Record<string, unknown>> {
   // Validate input is a plain object to prevent prototype pollution
@@ -426,7 +434,9 @@ async function injectTransformedValues(
 
   if (transforms.length === 0) return input;
 
-  const result = { ...input };
+  const places = transforms.flatMap(placesOfTransform);
+  assertNoneRefused(ctx.tool, input, taken);
+  const result = withoutInjected(withObjectDefaults(ctx.tool, input, places), places, taken);
 
   for (const transform of transforms) {
     // Prototype pollution protection: reject reserved keys
@@ -437,9 +447,7 @@ async function injectTransformedValues(
     }
 
     const value = await safeInject(transform, ctx);
-    if (value !== undefined) {
-      result[transform.inputKey] = value;
-    }
+    if (value !== undefined) setInjected(result, taken, placesOfTransform(transform), value);
   }
 
   return result;

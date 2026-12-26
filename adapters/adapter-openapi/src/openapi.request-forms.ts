@@ -1,4 +1,4 @@
-import type { McpOpenAPITool } from 'mcp-from-openapi';
+import type { McpOpenAPITool, ParameterMapper } from 'mcp-from-openapi';
 
 import { mediaTypeKindOf } from './openapi.media-type';
 import { labelOf, refusedInput } from './openapi.request-errors';
@@ -105,6 +105,15 @@ function fieldOf(form: Form, name: string): StyledValue {
   const { style, explode, allowReserved } = encoding;
   // The parts of a multipart body are sent without escaping
   return { ...field, style, explode, allowReserved: allowReserved && !form.isMultipart };
+}
+
+/** The fields of the form that an entry of the mapper is, or is a field of, which have an Encoding Object. */
+export function encodedFieldsOf({ type, serialization }: ParameterMapper): StyledValue[] {
+  const { contentType = '', encoding } = (serialization ?? {}) as { contentType?: string; encoding?: unknown };
+  const kind = mediaTypeKindOf(contentType);
+  if ((kind !== 'form' && kind !== 'multipart') || !isRecord(encoding)) return [];
+  const form: Form = { type: type === 'query' ? 'query' : 'body', encoding, declared: new Map() };
+  return Object.keys(encoding).map((name) => fieldOf(form, name));
 }
 
 function encodingOf({ encoding }: FormEncoding, name: string): FieldEncoding | undefined {
