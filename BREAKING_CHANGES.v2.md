@@ -5949,3 +5949,37 @@ await client.callTool('get_job_status', { runId });
 ```
 
 **Automatic fix:** no
+
+## BC2-347: An elicitation ends with the error its client answers
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Over HTTP (Streamable HTTP and SSE) a client may answer an elicitation with a JSON-RPC error, as when it can show no form. In 1.x the tool waits until the time of the question is over, 5 minutes by default, and gets an `ElicitationTimeoutError`. In 2.0 `this.elicit()` of a tool or an agent throws at once: a `McpError` of `@frontmcp/protocol` with the code and the message of the client, as for a client in process. With several instances that relay nothing, that is so on the instance that asked: an error that reaches another one does not count, and the tool waits for the time to be over. When the client ends its session, the question ends too, once the instance that asked learns it, with a `McpError` of the code `-32000` (`Connection closed`). Unchanged: `ElicitationTimeoutError` when the time is over, which the client is told now with `notifications/cancelled`, `ElicitationNotSupportedError` for a client without elicitation, and the status `decline` or `cancel` for what the user chose. To change: code that catches `ElicitationTimeoutError` to go on without an answer catches `McpError` too.
+
+**Before:**
+
+```typescript
+// 1.x: also when the client answers with an error, once the time is over
+try {
+  return await this.elicit('Go on?', schema);
+} catch (error) {
+  if (error instanceof ElicitationTimeoutError) return { skipped: true };
+  throw error;
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the client's error, at once
+import { McpError } from '@frontmcp/protocol';
+
+try {
+  return await this.elicit('Go on?', schema);
+} catch (error) {
+  if (error instanceof ElicitationTimeoutError || error instanceof McpError) return { skipped: true };
+  throw error;
+}
+```
+
+**Automatic fix:** no

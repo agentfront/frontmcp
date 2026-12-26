@@ -20,7 +20,24 @@ class PingTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [PingTool] })
+@Tool({ name: 'read_roots', inputSchema: {} })
+class ReadRootsTool extends ToolContext {
+  async execute() {
+    const { authInfo, scope } = this;
+    return { roots: await scope.notifications.listRoots(authInfo.sessionId ?? '', { authInfo, timeout: 1_000 }) };
+  }
+}
+
+@Tool({ name: 'read_roots_unawaited', inputSchema: {} })
+class ReadRootsUnawaitedTool extends ToolContext {
+  async execute() {
+    const { authInfo, scope } = this;
+    void scope.notifications.listRoots(authInfo.sessionId ?? '', { authInfo, timeout: 100 });
+    return { asked: true };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [PingTool, ReadRootsTool, ReadRootsUnawaitedTool] })
 class DeskApp {}
 
 @Channel({ name: 'alerts', source: { type: 'manual' }, audience: { sub: 'ada' } })
@@ -69,17 +86,35 @@ async function send(
   return response;
 }
 
-async function readUntil(stream: ReadableStream<Uint8Array>, marker: string): Promise<string> {
+/** Reads a stream step by step: `until` gives all that came up to a marker, or to the end. */
+function readerOf(stream: ReadableStream<Uint8Array>) {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let received = '';
-  while (!received.includes(marker)) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    received += decoder.decode(value, { stream: true });
-  }
+  const until = async (marker: string): Promise<string> => {
+    while (!received.includes(marker)) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += decoder.decode(value, { stream: true });
+    }
+    return received;
+  };
+  return { until, cancel: () => reader.cancel() };
+}
+
+async function readUntil(stream: ReadableStream<Uint8Array>, marker: string): Promise<string> {
+  const reader = readerOf(stream);
+  const received = await reader.until(marker);
   await reader.cancel();
   return received;
+}
+
+/** Opens the session as a client that declares `roots`. */
+async function openWithRoots(scope: Scope, pair: WebStandardMcpPair): Promise<void> {
+  const clientInfo = { name: 'owner', version: '1.0.0' };
+  const params = { protocolVersion: PROTOCOL, capabilities: { roots: {} }, clientInfo };
+  await (await send(scope, pair, 'POST', { jsonrpc: '2.0', id: 1, method: 'initialize', params })).text();
+  await send(scope, pair, 'POST', { jsonrpc: '2.0', method: 'notifications/initialized' });
 }
 
 describe('buildPersistentWebStandardMcp notifications', () => {
@@ -112,6 +147,55 @@ describe('buildPersistentWebStandardMcp notifications', () => {
 
     await pair.mcpServer.close();
     expect(scope.notifications.serverCount).toBe(registeredBefore);
+  });
+
+  it('asks for the roots on the stream of the call, each time it is built under ids of its own', async () => {
+    const server = await createTestFetchServer({
+      info: { name: 'persistent-roots', version: '1.0.0' },
+      apps: [DeskApp],
+    });
+    servers.push(server);
+    const scope = server.instance.getScopes()[0] as Scope;
+    const roots = [{ uri: 'file:///workspace' }];
+    const ids: number[] = [];
+
+    for (const _built of ['at first', 'again']) {
+      const pair = await buildPersistentWebStandardMcp(scope, { sessionId: SESSION_ID });
+      await openWithRoots(scope, pair);
+      const call = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'read_roots', arguments: {} } };
+      const messages = readerOf((await send(scope, pair, 'POST', call)).body as ReadableStream<Uint8Array>);
+
+      const id = Number(/"id":(\d+)/.exec(await messages.until('roots/list'))?.[1]);
+      ids.push(id);
+      expect((await send(scope, pair, 'POST', { jsonrpc: '2.0', id, result: { roots } })).status).toBe(202);
+
+      expect(await messages.until('"result"')).toContain(JSON.stringify({ roots }));
+      await pair.mcpServer.close();
+    }
+
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it('tells the client that a question ended on its standalone GET stream once the call was answered', async () => {
+    const server = await createTestFetchServer({
+      info: { name: 'persistent-cancel', version: '1.0.0' },
+      apps: [DeskApp],
+    });
+    servers.push(server);
+    const scope = server.instance.getScopes()[0] as Scope;
+    const pair = await buildPersistentWebStandardMcp(scope, { sessionId: SESSION_ID });
+    await openWithRoots(scope, pair);
+    const stream = await send(scope, pair, 'GET');
+    const params = { name: 'read_roots_unawaited', arguments: {} };
+
+    const called = await (
+      await send(scope, pair, 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/call', params })
+    ).text();
+    const id = /"method":"roots\/list".*?"id":(\d+)|"id":(\d+).*?"method":"roots\/list"/.exec(called);
+
+    const received = await readUntil(stream.body as ReadableStream<Uint8Array>, 'notifications/cancelled');
+    expect(received).toContain(`"requestId":${id?.[1] ?? id?.[2]}`);
+    await pair.mcpServer.close();
   });
 
   it('delivers a channel message for one user to the session of that user', async () => {

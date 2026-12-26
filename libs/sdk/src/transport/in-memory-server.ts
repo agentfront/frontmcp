@@ -177,7 +177,8 @@ export async function createInMemoryServer(
           ),
         );
       } catch (error) {
-        await cleanUpElicitation(scope.logger, elicitId, () =>
+        // (The tool gets the error at once, however long the store takes)
+        void cleanUpElicitation(scope.logger, elicitId, () =>
           scope.elicitationStore?.deletePending(sessionId, elicitId),
         );
         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {

@@ -6,9 +6,8 @@ import 'reflect-metadata';
 
 import { ServerRequestTokens } from '../../common/tokens';
 import { RequestContextNotAvailableError } from '../../errors/mcp.error';
-import { onConnection } from '../../notification/request-connection';
 import { FrontMcpContext } from '../frontmcp-context';
-import { FrontMcpContextStorage, runningRequestOn } from '../frontmcp-context-storage';
+import { FrontMcpContextStorage } from '../frontmcp-context-storage';
 
 describe('FrontMcpContextStorage', () => {
   let storage: FrontMcpContextStorage;
@@ -27,19 +26,6 @@ describe('FrontMcpContextStorage', () => {
         expect(config.requestTimeout).toBe(2000);
       });
     });
-  });
-
-  it('names the running call to its own connection alone, also when its requests go by another one', () => {
-    const [own, first] = [{}, {}] as Array<Parameters<typeof runningRequestOn>[0]>;
-    const transport = onConnection({ server: own, isAnswering: (id: unknown) => id === 7 }, first);
-    const callOf = (jsonRpcRequestId: number) =>
-      storage.run({ sessionId: 'two-transports', scopeId: 'scope' }, () => {
-        const sendElicitRequest = jest.fn();
-        storage.getStoreOrThrow().setTransport({ type: 'test', sendElicitRequest, jsonRpcRequestId, transport });
-        return [runningRequestOn(own), runningRequestOn(first)];
-      });
-
-    expect([callOf(7), callOf(8), runningRequestOn(own)]).toEqual([[7, undefined], [undefined, undefined], undefined]);
   });
 
   describe('runForHttpRequest', () => {

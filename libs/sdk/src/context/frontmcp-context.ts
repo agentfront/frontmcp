@@ -295,8 +295,6 @@ interface TransportRef {
   readonly type: string;
   /** JSON-RPC request ID for this request - used for elicitation routing */
   readonly jsonRpcRequestId?: number | string;
-  /** The transport in the auth info of the call */
-  readonly transport?: { readonly server?: unknown; isAnswering?(requestId: number | string): boolean };
 }
 
 /**
@@ -646,14 +644,6 @@ export class FrontMcpContext {
         return checkedElicitAnswer(answer, schema, options);
       },
     };
-  }
-
-  /**
-   * The transport of the running call, as its flow set it.
-   * @internal
-   */
-  get runningTransport(): TransportRef | undefined {
-    return this._transport;
   }
 
   /**

@@ -3,7 +3,6 @@ import 'reflect-metadata';
 import { z } from '@frontmcp/lazy-zod';
 import { CallToolRequestSchema } from '@frontmcp/protocol';
 
-import { type PendingElicit } from '../../../elicitation';
 import { createMcpServer } from '../../mcp-server.factory';
 import {
   loadStreamableHttpTransport,
@@ -97,80 +96,12 @@ describe('TransportStreamableHttpAdapter.runWidgetCall', () => {
 });
 
 describe('TransportStreamableHttpAdapter.sendElicitRequest', () => {
-  /** An adapter that asks under the id 7, with a store that cleans up after the question `e1`, or cannot. */
-  function adapterThatAsks({ send = jest.fn(), storeFails = false, ttl = 20, ...storeOf }) {
-    const adapter = Object.create(TransportStreamableHttpAdapter.prototype) as TransportStreamableHttpAdapter;
-    const cleansUp = async () => {
-      if (storeFails) throw new Error('store is out of reach');
-    };
-    const deletePending = jest.fn(cleansUp);
-    const warn = jest.fn();
-    Object.assign(adapter, {
-      logger: { verbose: jest.fn(), info: jest.fn(), warn, error: jest.fn() },
-      key: { type: 'streamable-http', sessionId: 'session-1' },
-      scope: {
-        runFlowForOutput: async () => ({
-          elicitId: 'e1',
-          expiresAt: Date.now() + ttl,
-          requestParams: {},
-          pendingRecord: { mode: 'form' },
-        }),
-      },
-      transport: { send },
-    });
-    Object.defineProperty(adapter, 'newRequestId', { value: 7 });
-    Object.defineProperty(adapter, 'elicitStore', {
-      value: { subscribeResult: async () => cleansUp, deletePending, ...storeOf },
-    });
-    return { adapter, deletePending, warn };
-  }
-
-  const CANNOT_CLEAN_UP = [
-    'Failed to clean up after an elicitation',
-    { elicitId: 'e1', error: 'store is out of reach' },
-  ];
-
-  describe.each([
-    ['cleans up', false],
-    ['cannot clean up', true],
-  ])('in a store that %s', (_store, storeFails) => {
-    it.each([
-      ['cannot be sent', { send: jest.fn().mockRejectedValue(new Error('gone')) }, 'gone', 1],
-      ['is not answered in time', {}, 'timed out', 2],
-      [
-        'could get no answer from the store',
-        { subscribeResult: () => Promise.reject(new Error('no subscription')) },
-        'no subscription',
-        1,
-      ],
-    ])(
-      'a question that %s fails with that, and only its own record is deleted',
-      async (_case, given, failure, steps) => {
-        const { adapter, deletePending, warn } = adapterThatAsks({ ...given, storeFails });
-
-        await expect(adapter.sendElicitRequest(1, 'Go on?', z.object({}))).rejects.toThrow(failure);
-
-        expect(deletePending.mock.calls).toEqual([['session-1', 'e1']]);
-        expect(warn.mock.calls).toEqual(storeFails ? Array(steps).fill(CANNOT_CLEAN_UP) : []);
-      },
-    );
-  });
-
-  it('gives the tool its answer when the store cannot clean up', async () => {
-    const { adapter, warn } = adapterThatAsks({ storeFails: true, ttl: 5_000 });
-
-    const answer = adapter.sendElicitRequest(1, 'Go on?', z.object({}));
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    (adapter as unknown as { pendingElicit: PendingElicit }).pendingElicit.resolve({ status: 'decline' });
-
-    expect(await answer).toEqual({ status: 'decline' });
-    expect(warn.mock.calls).toEqual([CANNOT_CLEAN_UP]);
-  });
-
-  it('logs the size of an elicitation message, never its text', async () => {
+  it('logs the size of an elicitation message, never its text, and fails at once when it cannot be sent', async () => {
     const adapter = Object.create(TransportStreamableHttpAdapter.prototype) as TransportStreamableHttpAdapter;
     const verbose = jest.fn();
-    const store = { getPending: jest.fn(), publishResult: jest.fn(), deletePending: jest.fn() };
+    // (A store that takes long to delete the question holds nobody up)
+    const deletePending = jest.fn(() => new Promise<void>(() => undefined));
+    const store = { getPending: jest.fn(), publishResult: jest.fn(), deletePending };
     Object.assign(adapter, {
       logger: { verbose, info: jest.fn(), warn: jest.fn(), error: jest.fn() },
       key: { type: 'streamable-http', sessionId: 'session-1' },
@@ -190,6 +121,7 @@ describe('TransportStreamableHttpAdapter.sendElicitRequest', () => {
 
     await expect(adapter.sendElicitRequest(1, message, z.object({}))).rejects.toThrow('gone');
 
+    expect(deletePending.mock.calls).toEqual([['session-1', 'e1']]);
     expect(JSON.stringify(verbose.mock.calls)).not.toContain('K7QM-2XRA');
     expect(verbose).toHaveBeenCalledWith(
       expect.stringContaining('sending elicitation/create'),

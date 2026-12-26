@@ -18,7 +18,7 @@
  * ```
  */
 
-import { type AuthInfo, type McpServer, type RequestId } from '@frontmcp/protocol';
+import { type AuthInfo } from '@frontmcp/protocol';
 import { createRequestStore, randomUUID, runOutsideRequest } from '@frontmcp/utils';
 
 import { Provider } from '../common/decorators';
@@ -66,17 +66,6 @@ export function requestClientIp(): string | undefined {
 /** The exchange of the request being served, or of the task its run belongs to, under protocol 2026-07-28. */
 export function runningMrtrExchange(): MrtrExchangeRef | undefined {
   return frontmcpContextStorage.getStore()?.getMrtrExchange();
-}
-
-/**
- * The JSON-RPC id of the call the calling code runs in, when it came on the connection `server` and the stream of its
- * answer is open (Streamable HTTP): what the call asks its client goes out there.
- */
-export function runningRequestOn(server: McpServer): RequestId | undefined {
-  const { transport, jsonRpcRequestId } = frontmcpContextStorage.getStore()?.runningTransport ?? {};
-  if (jsonRpcRequestId === undefined || !transport?.isAnswering?.(jsonRpcRequestId)) return undefined;
-  // (Not by `requestConnectionOf()`: a second transport of a session asks over the first one, which has its own streams)
-  return transport.server === server ? jsonRpcRequestId : undefined;
 }
 
 /**

@@ -260,6 +260,7 @@ export function describeInMemoryElicitation(asyncContext: string): void {
     it.each([
       ['', async () => undefined],
       [', also when the store cannot delete it', () => Promise.reject(new Error('store is out of reach'))],
+      [', also when the store takes long to delete it', () => new Promise<void>(() => undefined)],
     ])('fails an unanswered question with ElicitationTimeoutError%s', async (_store, deletePending) => {
       const deleted = jest.spyOn(StorageElicitationStore.prototype, 'deletePending').mockImplementation(deletePending);
       const client = await connect(config(), { onElicitation: () => new Promise(() => undefined) });

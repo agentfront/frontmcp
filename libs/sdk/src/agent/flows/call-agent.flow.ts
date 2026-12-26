@@ -461,7 +461,6 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
           sendElicitRequest: transport.sendElicitRequest.bind(transport),
           type: (transport as { type?: string }).type ?? 'unknown',
           jsonRpcRequestId,
-          transport,
         });
       }
 

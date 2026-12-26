@@ -127,6 +127,9 @@ export interface PendingElicit<T = unknown> {
   /** The JSON-RPC id of the `elicitation/create` request: only a client response under this id answers it */
   requestId: string | number;
 
+  /** The JSON-RPC id of the client's request that asked, on whose stream the question went out */
+  relatedRequestId?: string | number;
+
   /** Handle for the timeout timer */
   timeoutHandle: ReturnType<typeof setTimeout>;
 

@@ -2,12 +2,13 @@ import { type ZodType } from '@frontmcp/lazy-zod';
 import {
   ElicitResultSchema,
   EmptyResultSchema,
+  ErrorCode,
+  frameworkMcpError,
   McpError,
   type McpServer,
   type RequestId,
   type StreamableHTTPServerTransport,
 } from '@frontmcp/protocol';
-import { randomUUID } from '@frontmcp/utils';
 
 import { type SSEServerTransport } from '#sse-transport';
 
@@ -28,28 +29,28 @@ import {
   type PendingElicit,
 } from '../../elicitation';
 import { cleanUpElicitation } from '../../elicitation/helpers/clean-up-elicitation';
-import { ElicitationNotSupportedError, UnauthorizedError } from '../../errors';
+import { ElicitationNotSupportedError, ElicitationTimeoutError, UnauthorizedError } from '../../errors';
 import { sessionCallerOf } from '../../notification/notification.service';
-import { onConnection, requestConnectionOf } from '../../notification/request-connection';
+import {
+  askingOnItsStream,
+  endingQuestionsOnOpenStream,
+  onConnection,
+  requestConnectionOf,
+} from '../../notification/request-connection';
 import { type Scope } from '../../scope';
 import { type AuthenticatedServerRequest, type SdkAuthInfo } from '../../server/server.types';
 import { composeCallerInstructions } from '../../skill/skill-instructions.helper';
 import { computeTaskCapabilities } from '../../task/task-scope.helper';
 import { createMcpHandlers, registerMcpHandler } from '../mcp-handlers';
-import { createMcpServer } from '../mcp-server.factory';
+import { createMcpServer, questionCountOf } from '../mcp-server.factory';
 import { STATELESS_SESSION_ID, type TransportKey, type TransportType } from '../transport.types';
 import { type RecreateableSSEServerTransport } from './sse-transport';
 import { type RecreateableStreamableHTTPServerTransport } from './streamable-http-transport';
 
-interface ServerQuestions {
-  /** The count from which the MCP SDK numbers the questions of a server */
-  _requestMessageId: number;
-  /** The questions that the server itself waits for, by their ids: an elicitation is none of them (a private map) */
-  _responseHandlers?: Map<number, unknown>;
-}
-
-function questionsOf(server: McpServer): ServerQuestions {
-  return server as unknown as ServerQuestions;
+/** Whether the server itself waits for the answer to a question, as for `roots/list`: an elicitation is none of them. */
+function isAskedByServer(server: McpServer | undefined, requestId: string | number): boolean {
+  const { _responseHandlers } = (server ?? {}) as { _responseHandlers?: Map<number, unknown> };
+  return _responseHandlers?.has(Number(requestId)) === true;
 }
 
 /**
@@ -173,14 +174,6 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     return false;
   }
 
-  /**
-   * Whether a request is still to be answered on an open stream of its own, where a question that belongs to it goes too.
-   * A transport with one stream for everything says it is not.
-   */
-  isAnswering(_requestId: RequestId): boolean {
-    return false;
-  }
-
   /** Whether a request or stream of the session is open. A transport that cannot tell says it is. */
   get hasOpenStreams(): boolean {
     return true;
@@ -295,8 +288,6 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     });
 
     this.server = createMcpServer(info, serverOptions);
-    // Counted from a number of its own, so that a late answer to another connection of the session finds no question here
-    questionsOf(this.server)._requestMessageId = Number.parseInt(randomUUID().slice(0, 7), 16);
     const handlers = createMcpHandlers({
       scope: this.scope,
       serverOptions,
@@ -305,13 +296,14 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
 
     const notificationContext = { authInfo: { sessionId: this.key.sessionId } };
     for (const handler of handlers) {
-      registerMcpHandler(this.server, handler.requestSchema, handler.handler, notificationContext);
+      const handle = askingOnItsStream(this.server, handler.handler);
+      registerMcpHandler(this.server, handler.requestSchema, handle, notificationContext);
     }
 
     // Register server with notification service for server→client notifications; a stateless one has no session
     this.reregisterServer();
 
-    return this.server.connect(this.transport);
+    return this.server.connect(endingQuestionsOnOpenStream(this.transport));
   }
 
   /** Whether this transport serves a single stateless request, so it keeps nothing under the shared stateless id. */
@@ -321,7 +313,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
 
   /** The id of a question this transport sends itself, in the one count of all the questions of its server. */
   get newRequestId(): RequestId {
-    return questionsOf(this.server)._requestMessageId++;
+    return questionCountOf(this.server)._requestMessageId++;
   }
 
   /**
@@ -346,6 +338,9 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     } catch {
       /* empty */
     }
+    // The client of a session that ended answers no more. While the session lasts, another node may take the answer
+    if (this.pendingElicit && (!reason || this.scope.notifications.isSessionTerminated(this.key.sessionId)))
+      this.pendingElicit.reject(frameworkMcpError(ErrorCode.ConnectionClosed, 'Connection closed'));
     if (reason) {
       console.warn(`Destroying transporter: ${reason}`);
     } else {
@@ -470,6 +465,66 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
   }
 
   /**
+   * Wait for the answer to an `elicitation/create` that was sent. The client answers here, or on another node, which
+   * passes it on through the store. The wait ends with that answer or the client's error, after `ttl` milliseconds, or
+   * with the session. Its first end counts, and the tool gets it at once, however long the store takes to clean up.
+   */
+  protected awaitElicitAnswer<T>(
+    store: ElicitationStore,
+    question: { elicitId: string; requestId: RequestId; relatedRequestId: RequestId; ttl: number },
+  ): Promise<ElicitResult<T>> {
+    const { elicitId, requestId, relatedRequestId, ttl } = question;
+    const { sessionId } = this.key;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let unsubscribe: (() => Promise<void>) | undefined;
+
+      const end = (tellTool: () => void, ...cleanUp: Array<() => Promise<void>>) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutHandle);
+        if (this.pendingElicit === pending) this.pendingElicit = undefined;
+        tellTool();
+        void cleanUpElicitation(this.logger, elicitId, unsubscribe, ...cleanUp);
+      };
+      const answer = (result: ElicitResult<unknown>) => end(() => resolve(result as ElicitResult<T>));
+      // Without an answer the question is still in the store: a later one under its id finds none there
+      const fail = (error: unknown) =>
+        end(
+          () => reject(error),
+          () => store.deletePending(sessionId, elicitId),
+        );
+      /** Wait no more, and tell the client so. */
+      const giveUp = (error: unknown) => {
+        if (!settled) void this.cancelQuestion(pending);
+        fail(error);
+      };
+
+      const timeoutHandle = setTimeout(() => giveUp(new ElicitationTimeoutError(elicitId, ttl)), ttl);
+      const asked = { elicitId, requestId, relatedRequestId };
+      const pending: PendingElicit = { ...asked, timeoutHandle, resolve: answer, reject: fail };
+      this.pendingElicit = pending;
+
+      // The session names the key of an encrypted store
+      store.subscribeResult(elicitId, answer, sessionId).then((unsub) => {
+        unsubscribe = unsub;
+        // The question ended before this subscription was made
+        if (settled) void cleanUpElicitation(this.logger, elicitId, unsub);
+      }, giveUp);
+    });
+  }
+
+  /** Tell the client that the server waits no more for an answer, where a stream to it is open. */
+  private async cancelQuestion({ requestId, relatedRequestId }: PendingElicit): Promise<void> {
+    try {
+      const params = { requestId, reason: 'The server waits no more for the answer' };
+      await this.transport.send({ jsonrpc: '2.0', method: 'notifications/cancelled', params }, { relatedRequestId });
+    } catch (error) {
+      this.logger.verbose('Failed to cancel a question', { error: error instanceof Error ? error.message : 'unknown' });
+    }
+  }
+
+  /**
    * Cancel any pending elicitation request.
    * Called before sending a new elicit to enforce single-elicit-per-session.
    *
@@ -483,7 +538,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
    */
   protected async cancelPendingElicit(): Promise<void> {
     if (this.pendingElicit) {
-      clearTimeout(this.pendingElicit.timeoutHandle);
+      void this.cancelQuestion(this.pendingElicit);
       // Resolve local promise immediately for responsiveness
       this.pendingElicit.resolve({ status: 'cancel' });
 
@@ -498,7 +553,6 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
         }
       }
 
-      this.pendingElicit = undefined;
       this.logger.info('Cancelled previous pending elicit');
     }
   }
@@ -522,19 +576,12 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     if (typeof requestId !== 'string' && typeof requestId !== 'number') return false;
     if (this.pendingElicit && this.pendingElicit.requestId !== requestId) return false;
     // The server waits for this one itself: it answers another question, such as `roots/list`, whatever it holds
-    if (this.server && questionsOf(this.server)._responseHandlers?.has(Number(requestId))) return false;
+    if (isAskedByServer(this.server, requestId)) return false;
     // An error ends the question, on the node that asked it. The tool gets it as from a client in process
     if (this.pendingElicit && req.body.error) {
       const { code, message, data } = req.body.error;
-      const { elicitId, timeoutHandle, reject } = this.pendingElicit;
       const isUnsupported = code === -32600 && message === 'Elicitation not supported';
-      clearTimeout(timeoutHandle);
-      reject(isUnsupported ? new ElicitationNotSupportedError() : new McpError(code, message, data));
-      this.pendingElicit = undefined;
-      // A later answer under its id finds no question
-      void cleanUpElicitation(this.logger, elicitId, () =>
-        this.elicitStore?.deletePending(this.key.sessionId, elicitId),
-      );
+      this.pendingElicit.reject(isUnsupported ? new ElicitationNotSupportedError() : new McpError(code, message, data));
       return true;
     }
 
@@ -558,11 +605,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     };
 
     // Also handle local pending elicit (for single-node mode and error handling)
-    if (this.pendingElicit) {
-      clearTimeout(this.pendingElicit.timeoutHandle);
-      this.pendingElicit.resolve(result);
-      this.pendingElicit = undefined;
-    }
+    this.pendingElicit?.resolve(result);
 
     return true;
   }

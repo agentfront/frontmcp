@@ -3,8 +3,7 @@ import { type RequestId } from '@frontmcp/protocol';
 
 import { type ServerResponse } from '../../common';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
-import { cleanUpElicitation } from '../../elicitation/helpers/clean-up-elicitation';
-import { ElicitationTimeoutError, InternalMcpError, InvalidInputError } from '../../errors';
+import { InternalMcpError, InvalidInputError } from '../../errors';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
 import { streamHeartbeatMs } from '../stream-keep-alive';
@@ -185,72 +184,6 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     // Send the elicitation/create request
     await this.transport.send(rpcRequest(requestId, 'elicitation/create', params));
 
-    // Create promise with timeout and store subscription
-    // Uses settlement guard to prevent double resolution from concurrent paths
-    return new Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>>((resolve, reject) => {
-      let settled = false;
-      let unsubscribe: (() => Promise<void>) | undefined;
-
-      const cleanup = () => {
-        clearTimeout(timeoutHandle);
-        this.pendingElicit = undefined;
-        void cleanUpElicitation(this.logger, elicitId, unsubscribe);
-      };
-
-      const safeResolve = (result: ElicitResult<unknown>) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(result as ElicitResult<S extends ZodType<infer O> ? O : unknown>);
-      };
-
-      const safeReject = (err: unknown) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(err);
-      };
-
-      // Set timeout to throw ElicitationTimeoutError (kills execution)
-      const timeoutHandle = setTimeout(async () => {
-        if (settled) return;
-        settled = true;
-        this.pendingElicit = undefined;
-        await cleanUpElicitation(this.logger, elicitId, unsubscribe, () => store.deletePending(sessionId, elicitId));
-        reject(new ElicitationTimeoutError(elicitId, ttl));
-      }, ttl);
-
-      // Subscribe to results via the store (for distributed mode)
-      // Pass sessionId for encrypted stores to enable decryption
-      store
-        .subscribeResult<S extends ZodType<infer O> ? O : unknown>(
-          elicitId,
-          (result) => {
-            safeResolve(result);
-          },
-          sessionId,
-        )
-        .then((unsub) => {
-          unsubscribe = unsub;
-        })
-        .catch(async (err) => {
-          // Fail fast on subscription error instead of waiting for timeout
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeoutHandle);
-          this.pendingElicit = undefined;
-          await cleanUpElicitation(this.logger, elicitId, unsubscribe, () => store.deletePending(sessionId, elicitId));
-          reject(err);
-        });
-
-      // Also store local pending elicit (for single-node mode and error handling)
-      this.pendingElicit = {
-        elicitId,
-        requestId,
-        timeoutHandle,
-        resolve: safeResolve,
-        reject: safeReject,
-      };
-    });
+    return this.awaitElicitAnswer(store, { elicitId, requestId, relatedRequestId, ttl });
   }
 }

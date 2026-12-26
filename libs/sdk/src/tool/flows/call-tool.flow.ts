@@ -174,8 +174,6 @@ type TransportExtension = {
       options?: import('../../elicitation').ElicitOptions,
     ) => Promise<import('../../elicitation').ElicitResult<S extends z.ZodType<infer O> ? O : unknown>>;
     type: string;
-    readonly server?: unknown;
-    isAnswering?(requestId: number | string): boolean;
   };
 };
 
@@ -1225,7 +1223,6 @@ export default class CallToolFlow extends FlowBase<typeof name> {
           sendElicitRequest: transport.sendElicitRequest.bind(transport),
           type: transport.type,
           jsonRpcRequestId,
-          transport,
         });
       }
 
