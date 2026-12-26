@@ -346,8 +346,10 @@ describe('EventOutbox', () => {
       callbacks: Map<string, Callback>,
       slots: Partial<EventOutboxOptions['settings']> = {},
       storage?: NamespacedStorage,
+      durable = true,
     ) {
-      const harness = await outboxOver(storage ?? (await sharedStorage()), { settings: { ...settings, ...slots } });
+      const used = storage ?? (await sharedStorage());
+      const harness = await outboxOver(used, { settings: { ...settings, ...slots }, durable });
       const inFlight = new Map<string, number>();
       harness.attempt.mockImplementation(async ({ subscriptionId }, signal) => {
         const callback = callbacks.get(subscriptionId) ?? { hangs: false, failures: 0 };
@@ -512,6 +514,32 @@ describe('EventOutbox', () => {
       expect(attemptsOfIt()).toBe(made + 1);
     });
 
+    it.each([
+      [
+        'stay failing when a delivery of an ended one with their id is dropped',
+        { result: 'dropped', reason: 'replaced' },
+        1,
+      ],
+      [
+        'stay failing when an attempt for an ended one with their id fails',
+        { result: 'failed', category: 'timeout' },
+        1,
+      ],
+      ['are failing no longer when one is dropped because they are gone', { result: 'dropped', reason: 'gone' }, 2],
+    ] as const)('%s', async (_case, outcome, attemptsAtOnce) => {
+      const callbacks = hangingCallbacks(2, 'sub_dead', 9);
+      const { attempt, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(settings.timeoutMs);
+
+      attempt.mockResolvedValueOnce(outcome);
+      await queue('sub_dead_0');
+      for (const id of callbacks.keys()) await queue(id);
+
+      // One is the slot the failing subscriptions share, a second the one of the owner
+      expect(hanging()).toBe(attemptsAtOnce);
+    });
+
     it('leave the slots of their owner to its other subscriptions', async () => {
       const callbacks = hangingCallbacks(1, 'sub_dead', 9);
       const { queue, wasAttempted } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1 });
@@ -605,6 +633,36 @@ describe('EventOutbox', () => {
       expect(firstOnes.map((record) => record.attempt)).toEqual([1, 1]);
       await expect(next.outbox.depth()).resolves.toBe(0);
     });
+
+    it.each([
+      ['arrives', delivered, 500, 500],
+      ['fails', { result: 'failed', category: 'timeout', failures: 11 }, 500, 500],
+      ['hangs', delivered, settings.timeoutMs, 1_000],
+    ] as const)(
+      'get a moment from a stop when no other process can go on, and what waits gets no attempt: one %s',
+      async (_case, outcome, takesMs, stopTakesMs) => {
+        const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+        const { attempt, outbox, queue } = await outboxTo(callbacks, { concurrencyPerSubscriber: 2 }, undefined, false);
+        await queue('sub_dead_0');
+        await advance(settings.timeoutMs);
+        attempt.mockClear();
+        attempt.mockImplementation(
+          (_record, signal) =>
+            new Promise((resolve) => {
+              setTimeout(() => resolve(outcome), takesMs);
+              signal?.addEventListener('abort', () => resolve({ result: 'waiting' }));
+            }),
+        );
+        for (let index = 0; index < 4; index++) await queue('sub_dead_0');
+
+        const stoppedAt = Date.now();
+        const stopped = outbox.stop().then(() => Date.now() - stoppedAt);
+        await advance(settings.timeoutMs);
+
+        await expect(stopped).resolves.toBe(stopTakesMs);
+        expect(attempt).toHaveBeenCalledTimes(2);
+      },
+    );
 
     it('keep that their owner could not be checked, also when a stop comes meanwhile', async () => {
       const storage = await sharedStorage();

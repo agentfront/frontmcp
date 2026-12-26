@@ -340,9 +340,13 @@ describe('events:subscribe', () => {
       raceFirstReads(subscriptionsOf(scope).store);
       holdSecondWriteUntil(subscriptionsOf(scope).store, (stored) => stored?.ready === true);
       const asked = { arguments: { status: 'race-same' } };
+      const noteRefresh = jest.spyOn(scope.events?.outbox as EventOutbox, 'noteRefresh');
 
       const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
 
+      // Both answered it, so both processes would give its deliveries the slots of their owner again
+      expect(noteRefresh.mock.calls).toEqual([[first.id], [first.id]]);
+      noteRefresh.mockRestore();
       const stored = await subscriptionsOf(scope).store.get(first.id);
       expect(second).toEqual(first);
       expect(first.refreshBefore).toBe(new Date(stored?.expiresAt as number).toISOString());

@@ -39,7 +39,7 @@ const inputSchema = z.object({
 
 const outputSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('delivered') }),
-  z.object({ result: z.literal('dropped'), reason: z.enum(['gone', 'refused']) }),
+  z.object({ result: z.literal('dropped'), reason: z.enum(['gone', 'replaced', 'refused']) }),
   z.object({
     result: z.literal('failed'),
     category: EventDeliveryErrorCategorySchema,
@@ -126,7 +126,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
           `loadSubscription: the terminated envelope of subscription ${delivery.subscriptionId} is dropped: ` +
             'the id was subscribed to again since it ended',
         );
-        this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+        this.state.set('outcome', { result: 'dropped', reason: 'replaced' });
         return;
       }
       this.state.set('target', delivery.target);
@@ -136,7 +136,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     const sameLifetime =
       delivery.subscriptionCreatedAt === undefined || subscription?.createdAt === delivery.subscriptionCreatedAt;
     if (!subscription || !sameLifetime) {
-      this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+      this.state.set('outcome', { result: 'dropped', reason: subscription ? 'replaced' : 'gone' });
       return;
     }
     if (this.subscriptions.isStoredWithoutTenant(subscription)) {
@@ -145,7 +145,8 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       const error = accessRevokedError(subscription.dialect);
       const ending = { subscriptions: this.subscriptions, outbox, metrics, logger: this.logger, subscription, error };
       await terminateEventSubscription(ending);
-      this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+      const isReplaced = await this.isSubscribedAgain(subscription.id);
+      this.state.set('outcome', { result: 'dropped', reason: isReplaced ? 'replaced' : 'gone' });
       return;
     }
     if (!subscription.active) {
@@ -155,13 +156,13 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     this.state.set({ subscription, target: subscription.delivery });
   }
 
-  /** Whether a subscription holds an ended one's id; a store that cannot be read counts as none, so the envelope is sent. */
+  /** Whether a subscription holds an ended one's id; a store that cannot be read counts as none. */
   private async isSubscribedAgain(subscriptionId: string): Promise<boolean> {
     try {
       return (await this.subscriptions.store.get(subscriptionId)) !== undefined;
     } catch (error) {
       this.logger.warn(
-        `loadSubscription: subscription ${subscriptionId} could not be read; its envelope is sent`,
+        `loadSubscription: subscription ${subscriptionId} could not be read, and counts as not subscribed to again`,
         error,
       );
       return false;
@@ -192,7 +193,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     }
     const current = await this.subscriptions.store.get(subscription.id);
     if (current?.createdAt !== subscription.createdAt) {
-      this.state.set('outcome', { result: 'dropped', reason: 'gone' });
+      this.state.set('outcome', { result: 'dropped', reason: current ? 'replaced' : 'gone' });
     } else if (check.outcome === 'refused' || !isRevision(current, subscription)) {
       // A refresh replaced the checked snapshot (a refused one was not ended): the next attempt checks the refresh
       this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });

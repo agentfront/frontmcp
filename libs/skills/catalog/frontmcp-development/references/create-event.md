@@ -1232,7 +1232,8 @@ serverless, edge or browser runtime is not. They are offered by poll.`
 
 A pending delivery is a record in the same store as the subscriptions, removed when it is done, dropped or abandoned.
 
-- **Memory** (the default): pending deliveries end with the process.
+- **Memory** (the default): pending deliveries end with the process. A stop gives the attempts to
+  [failing](#retries) subscriptions 1 second, and does not attempt what waits for them.
 - **`events.store.sqlite` or `events.store.redis`**: they survive a restart. The process that queued a delivery holds
   it; when that process stops it releases what it holds, and when it dies another process takes the delivery over
   once its lease ran out (the attempt's time, plus `timeoutMs`, plus 30 seconds). Every process looks for such

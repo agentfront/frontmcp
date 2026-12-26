@@ -70,7 +70,8 @@ export type NewEventDelivery = Pick<
 
 export type EventDeliveryOutcome =
   | { result: 'delivered' }
-  | { result: 'dropped'; reason: 'gone' | 'refused' }
+  /** `replaced`: a newer subscription holds the id, of which this says nothing. */
+  | { result: 'dropped'; reason: 'gone' | 'replaced' | 'refused' }
   /** `failures`: how many attempts of the subscription failed in a row, this one included; unset when not known. */
   | { result: 'failed'; category: EventDeliveryErrorCategory; failures?: number }
   /**
@@ -108,6 +109,8 @@ const MAX_HIGH_PRIORITY_IN_A_ROW = 4;
 const MAX_DUE_COLLECTED = 200;
 /** How long a sweep collects them at most, so a slow store delays none for long either. */
 const MAX_COLLECTING_MS = 1_000;
+/** How long a stop waits for the attempts to failing subscriptions that no other process can make again. */
+const FAILING_STOP_GRACE_MS = 1_000;
 /** How many failing subscriptions are remembered: one that ends without another delivery is not taken out. */
 const MAX_FAILING_KNOWN = 10_000;
 
@@ -324,17 +327,21 @@ export class EventOutbox {
   }
 
   /**
-   * Stop the timers, wait for the attempts in flight, and leave unfinished deliveries for the next process to take. For
-   * the failing subscriptions it waits not even for those: a callback that hangs would hold the stop up for a timeout.
+   * Stop the timers, wait for the attempts in flight, and leave unfinished deliveries for the next process to take. The
+   * attempts to failing subscriptions are ended, as a callback that hangs would hold the stop up for a timeout: at once
+   * where the next process makes them again, else after `FAILING_STOP_GRACE_MS`. What waits for these is not attempted.
    */
   async stop(): Promise<void> {
     this.stopped = true;
-    this.failingEnded.abort();
+    const endFailing = () => this.failingEnded.abort();
+    const grace = this.options.durable ? undefined : setTimeout(endFailing, FAILING_STOP_GRACE_MS);
+    if (!grace) endFailing();
     if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.sweepTimer = undefined;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     await Promise.allSettled([...this.inFlight.values()]);
+    clearTimeout(grace);
     await this.releaseLeases().catch((error: unknown) =>
       this.logger.warn('The outbox leases were not released', error),
     );
@@ -390,7 +397,7 @@ export class EventOutbox {
     }
     const isFailing = holder === this.failingHolder;
     try {
-      // The queue of the failing is left to the next process, as a stop cannot wait for it
+      // The queue of the failing is left to the next process, if there is one, as a stop cannot wait for it
       if (!this.stopped || !isFailing) await this.attemptOnce(id, isFailing ? this.failingEnded.signal : undefined);
     } finally {
       this.freeSlot(holder, request);
@@ -528,11 +535,15 @@ export class EventOutbox {
    */
   private noteOutcome(subscriptionId: string, outcome: EventDeliveryOutcome | AttemptError): void {
     if (outcome.result === 'error' || (outcome.result === 'waiting' && outcome.reason)) return;
+    // The attempt was for an ended subscription, whose id a newer one can have
+    if (outcome.result === 'dropped' && outcome.reason === 'replaced') return;
+    if (outcome.result === 'failed' && outcome.failures === undefined) return;
     const failures = outcome.result === 'failed' ? (outcome.failures ?? 0) : 0;
     const queue = this.waitingOf.get(subscriptionId);
     if (queue && failures > 0) queue.firstFailureAt ??= Date.now();
     if (failures <= deliverySlotsPerSubscriber(this.options.settings)) {
-      this.failing.delete(subscriptionId);
+      // After a stop its queue stays unattempted, whichever of the attempts in flight ends first
+      if (!this.stopped) this.failing.delete(subscriptionId);
     } else if (!this.failing.has(subscriptionId)) {
       const [first] = this.failing;
       if (this.failing.size >= MAX_FAILING_KNOWN) this.failing.delete(first);

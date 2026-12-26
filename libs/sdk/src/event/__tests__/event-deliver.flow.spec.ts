@@ -1,7 +1,10 @@
 import 'reflect-metadata';
 
+import { mkdtemp, rm } from 'node:fs/promises';
 import * as http from 'node:http';
 import { type AddressInfo } from 'node:net';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 import { z } from '@frontmcp/lazy-zod';
 import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } from '@frontmcp/utils';
@@ -128,13 +131,16 @@ describe('events:deliver', () => {
     return scope.runFlowForOutput('events:deliver', { delivery, signal });
   }
 
-  async function scopeWith(delivery: { timeoutMs?: number }): Promise<Scope> {
+  async function scopeWith(delivery: { timeoutMs?: number }, storePath?: string): Promise<Scope> {
     const { instance } = await createTestFetchServer({
       info: { name: 'event-deliver-flow', version: '1.0.0' },
       apps: [ShopApp],
       plugins: [DeliveryAuditPlugin],
       auth: { mode: 'local' } as never,
-      events: { webhook: { unsafeAllowLocalCallbacks: true, delivery } },
+      events: {
+        webhook: { unsafeAllowLocalCallbacks: true, delivery },
+        ...(storePath && { store: { sqlite: { path: storePath } } }),
+      },
     });
     return instance.getScopes()[0] as Scope;
   }
@@ -511,8 +517,11 @@ describe('events:deliver', () => {
       release();
     });
 
-    it('does not hold up the stop of the server while the callback of a failing subscription hangs', async () => {
-      const stopping = await scopeWith({});
+    it('does not hold up the stop of a server whose store stays while the callback of a failing subscription hangs', async () => {
+      const directory = await mkdtemp(path.join(os.tmpdir(), 'event-deliver-'));
+      const secret = jest.replaceProperty(process, 'env', { ...process.env, MCP_EVENTS_SECRET: SECRET });
+      const stopping = await scopeWith({}, path.join(directory, 'events.sqlite'));
+      secret.restore();
       const { id } = await storedSubscription({ status: { failures: 9 } }, stopping);
       const outbox = eventOutbox(stopping);
       const send = () =>
@@ -541,6 +550,7 @@ describe('events:deliver', () => {
       // An attempt has 10 seconds
       expect(Date.now() - stoppedAt).toBeLessThan(5_000);
       release();
+      await rm(directory, { recursive: true, force: true });
     }, 30_000);
 
     it('starts the row anew after an acknowledged delivery', async () => {
@@ -630,7 +640,7 @@ describe('events:deliver', () => {
 
       const outcome = await deliver(deliveryTo(recreated.id, { subscriptionCreatedAt: queuedFor }));
 
-      expect(outcome).toEqual({ result: 'dropped', reason: 'gone' });
+      expect(outcome).toEqual({ result: 'dropped', reason: 'replaced' });
       expect(received).toHaveLength(0);
       await expect(subscriptions().store.get(recreated.id)).resolves.toEqual(recreated);
       await expect(deliver(deliveryTo(recreated.id, { subscriptionCreatedAt: recreated.createdAt }))).resolves.toEqual({
@@ -682,11 +692,11 @@ describe('events:deliver', () => {
 
         await expect(deliver(noticeFor(renewed.id, renewed.createdAt - 60_000))).resolves.toEqual({
           result: 'dropped',
-          reason: 'gone',
+          reason: 'replaced',
         });
         await expect(deliver(noticeFor(sameMillisecond.id, sameMillisecond.createdAt))).resolves.toEqual({
           result: 'dropped',
-          reason: 'gone',
+          reason: 'replaced',
         });
         expect(received).toHaveLength(0);
         await expect(subscriptions().store.get(renewed.id)).resolves.toEqual(renewed);
@@ -830,7 +840,7 @@ describe('events:deliver', () => {
 
         await expect(deliver(deliveryTo(subscription.id, waitedSince()))).resolves.toEqual({
           result: 'dropped',
-          reason: 'gone',
+          reason: 'replaced',
         });
         await noticeSettled();
 
