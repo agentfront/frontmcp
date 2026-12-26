@@ -2,7 +2,7 @@ import type { McpOpenAPITool, ParameterLocation } from 'mcp-from-openapi';
 
 import { escapeControlCharacters } from '@frontmcp/utils';
 
-import { labelOf, refusedInput } from './openapi.request-errors';
+import { labelOf, refusedInput, refusedValue } from './openapi.request-errors';
 import { declaredProperty, declaredPropertyNames } from './openapi.schema-check';
 
 /** A parameter, or a field of a form, which OpenAPI's `style` and `explode` describe. */
@@ -16,6 +16,10 @@ export interface StyledValue {
   schema: unknown;
   /** Whether it is sent as the text of a form, so that its properties have the names of fields in every place. */
   isForm?: boolean;
+  /** The properties the server fills, with the names the host chose for them. */
+  injected?: readonly string[];
+  /** Whether the server fills it, so that no name in it is the caller's. */
+  isInjected?: boolean;
 }
 
 /** Whether each item of a list is sent as a pair of its own, under the value's name. */
@@ -45,7 +49,7 @@ const PLAIN_NAME = /^[^[\]]+(?:\[[^[\]]*\])*$/;
 const PART_NAME_ESCAPE = /%(?:0[AD]|22)/i;
 
 /** Whether every API that reads parts in a name reads the same ones in this one. */
-function isPlainName(name: string, type: ParameterLocation): boolean {
+export function isPlainName(name: string, type: ParameterLocation): boolean {
   if (type === 'body' && PART_NAME_ESCAPE.test(name)) return false;
   const [text] = name.split('[', 1);
   // A lone surrogate has no UTF-8 form
@@ -90,6 +94,11 @@ function isBeginningOf(name: string, whole: string): boolean {
   return partsAsRead(name, true).some((parts) => wholes.some((others) => parts.every((part, i) => part === others[i])));
 }
 
+/** Whether a name is that of a property of a `deepObject`, as APIs read it: `filter[size]` of `filter`. */
+export function isNameWithin(name: string, object: string): boolean {
+  return namesReadAs([name])(object) && !isBeginningOf(name, object);
+}
+
 /** A part of the names in {@link SentNames}, and the parts that follow it in them. */
 interface NamePart {
   owner: string;
@@ -131,10 +140,19 @@ class SentNames {
   }
 }
 
+/** A test for the names that some API reads as one of these, as a part of it, or as what it is a part of. */
+export function namesReadAs(names: readonly string[]): (name: string) => boolean {
+  const sent = new SentNames();
+  for (const name of names) sent.add(name, name);
+  return (name) => sent.ownerOf(name) !== undefined;
+}
+
 /** Keeps the properties objects are sent as from filling a name that is not theirs. */
 export class ObjectNames {
-  /** The names sent for an object, each with its value. */
+  /** The names sent for an object that the caller or the document gives it, each with its value. */
   private readonly sent = new SentNames();
+  /** The names sent with a value of the server's, each with its object. The document can have both `id` and `ID`. */
+  private readonly sentByServer = new Map<string, string>();
 
   /**
    * @param values - Every value of the request in one place: its query, its cookies, its form, or the matrix parameters
@@ -148,28 +166,53 @@ export class ObjectNames {
 
   /**
    * Checks the names an object is sent as. One the document does not declare has to be a plain name, and the same as no
-   * other property of the object.
+   * other property of the object. The names the server fills are none of the caller's.
    *
    * @throws InvalidInputError when an API can read one of them as another parameter or property, or in parts of its own
+   * @throws Error when it does so in an object that the server fills, unless the call gives the name in another object
    */
   assertOwn(value: StyledValue, object: Record<string, unknown>): void {
-    const properties = Object.keys(object).filter((property) => object[property] !== undefined);
+    const sent = Object.keys(object).filter((property) => object[property] !== undefined);
+    const properties = sent.filter((property) => !value.injected?.includes(property));
     const { parameters, objectProperties } = this.namesBeside(value);
     const declared = new Set(this.propertiesOf(value));
 
     this.assertPlain(value, value, properties);
     for (const property of properties) {
       const name = nameOf(value, property);
-      const owner =
-        parameters.ownerOf(name) ??
-        this.sent.ownerOf(name) ??
-        (declared.has(property) ? undefined : objectProperties.ownerOf(name));
-      if (owner !== undefined) {
-        throw this.refused(value, `that is sent as part of ${labelOf({ type: value.type, key: owner })}`);
-      }
+      const ofDocument =
+        parameters.ownerOf(name) ?? (declared.has(property) ? undefined : objectProperties.ownerOf(name));
+      const owner = ofDocument ?? this.sent.ownerOf(name);
+      if (owner === undefined) continue;
+      // Of two objects that are sent under the name, the server's stays as it is
+      const other = ofDocument === undefined ? this.values.find(({ key }) => key === owner) : undefined;
+      const isOthers = value.isInjected && other !== undefined;
+      throw isOthers ? this.refusedName(other, name, value.key) : this.refusedName(value, name, owner);
     }
+    this.assertSetOnce(value, value.isInjected ? sent : sent.filter((property) => !properties.includes(property)));
     for (const property of properties) this.sent.add(nameOf(value, property), value.key);
     if (value.style === 'deepObject') this.assertPlainWithin(value, value, object);
+  }
+
+  /** The error for an object with a name that another value has. A call need not have given it: the default is sent too. */
+  private refusedName(value: StyledValue, name: string, owner: string): Error {
+    const byDefault = isJsonObject(value.schema) ? value.schema['default'] : undefined;
+    const isName = namesReadAs([name]);
+    const isInDefault =
+      isJsonObject(byDefault) && Object.keys(byDefault).some((property) => isName(nameOf(value, property)));
+    const reason = `that is sent as part of ${labelOf({ type: value.type, key: owner })}`;
+    return this.refused(value, isInDefault ? `${reason}, which the document's default for it has too` : reason);
+  }
+
+  /** Checks that the server sends no name in two objects. */
+  private assertSetOnce(value: StyledValue, properties: string[]): void {
+    const names = properties.map((property) => nameOf(value, property));
+    const owner = names.map((name) => this.sentByServer.get(name)).find((other) => other !== undefined);
+    if (owner !== undefined) {
+      const [label, other] = [value.key, owner].map((key) => labelOf({ type: value.type, key }));
+      throw refusedValue(this.tool, `the values injected for ${other} and ${label} are sent under one name`);
+    }
+    for (const name of names) this.sentByServer.set(name, value.key);
   }
 
   /** The value or credential that has a name some API reads as this one, also as a property its schema declares. */
@@ -225,6 +268,9 @@ export class ObjectNames {
 
   private refused(value: StyledValue, reason: string): Error {
     const label = labelOf(value);
+    if (value.isInjected) {
+      return refusedValue(this.tool, `the value injected for ${label} cannot have a property ${reason}`);
+    }
     return refusedInput(this.tool, `${label[0].toUpperCase()}${label.slice(1)} cannot have a property ${reason}`);
   }
 
@@ -251,6 +297,10 @@ export class ObjectNames {
   private propertiesOf(value: StyledValue): string[] {
     return declaredPropertyNames(this.tool.inputSchema, value.schema);
   }
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function nameOf(value: StyledValue, property: string): string {

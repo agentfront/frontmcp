@@ -55,7 +55,8 @@ export function requestBodyOf(tool: McpOpenAPITool, input: Record<string, unknow
   return Object.fromEntries(given.map(({ key, inputKey }) => [key, input[inputKey]]));
 }
 
-function isGiven(mapper: ParameterMapper, input: Record<string, unknown>): boolean {
+/** Whether the input gives a value for a parameter; `null` counts only where it is written as JSON. */
+export function isGiven(mapper: ParameterMapper, input: Record<string, unknown>): boolean {
   const value = Object.hasOwn(input, mapper.inputKey) ? input[mapper.inputKey] : undefined;
   return value === null ? isWrittenAsJson(mapper) : value !== undefined;
 }

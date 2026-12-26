@@ -1,5 +1,6 @@
 import { buildHttpRequest, type McpOpenAPITool, type ParameterMapper } from 'mcp-from-openapi';
 
+import { injectedPropertiesOf, isInjected } from './openapi.injected-places';
 import {
   isMediaRange,
   MEDIA_TYPE_OF_KIND,
@@ -147,13 +148,25 @@ function formOf(
   const [first] = entries;
   if (!first?.wholeBody) {
     const declared = new Map(entries.map((entry) => [entry.key, schemaOf(entry)]));
-    return formFieldsOf(tool, { ...form, declared }, fields);
+    const injectedIn = ({ inputKey }: ParameterMapper) => injectedPropertiesOf(tool, inputKey).get(undefined);
+    const injected = new Map(entries.map((entry) => [entry.key, injectedIn(entry)]));
+    const filled = entries.filter(({ inputKey }) => isInjected(tool, inputKey)).map(({ key }) => key);
+    return formFieldsOf(tool, { ...form, declared, injected, filled }, fields);
   }
-  const whole: StyledValue = { type: 'body', key: first.key, schema: schemaOf(first) };
+  const injected = injectedPropertiesOf(tool, first.inputKey);
+  const whole: StyledValue = {
+    type: 'body',
+    key: first.key,
+    schema: schemaOf(first),
+    injected: injected.get(undefined),
+    isInjected: isInjected(tool, first.inputKey),
+  };
   new ObjectNames(tool, [whole]).assertOwn(whole, fields);
   const names = declaredPropertyNames(document, whole.schema);
   const declared = new Map(names.map((name) => [name, declaredProperty(document, whole.schema, name)]));
-  return formFieldsOf(tool, { ...form, declared }, fields);
+  // The whole body, or the fields of the names the server fills
+  const filled = whole.isInjected ? Object.keys(fields) : whole.injected;
+  return formFieldsOf(tool, { ...form, declared, injected, filled }, fields);
 }
 
 /**

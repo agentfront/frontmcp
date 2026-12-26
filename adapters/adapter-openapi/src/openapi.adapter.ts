@@ -11,6 +11,16 @@ import { Adapter, DynamicAdapter, type FrontMcpAdapterResponse, type FrontMcpLog
 import { escapeControlCharacters } from '@frontmcp/utils';
 
 import { OpenApiSpecPoller } from './openapi-spec-poller';
+import {
+  linesOfPlaces,
+  placesOf,
+  schemaWithoutInjected,
+  shortened,
+  transformsOfTool,
+  withCredentialsMarked,
+  withoutInputs,
+} from './openapi.injected-inputs';
+import type { ToolInputTransform } from './openapi.injected-places';
 import { outputSchemaOf } from './openapi.output-schema';
 import {
   formatMissingSecurityMappingsError,
@@ -82,30 +92,18 @@ function normalizeMethods(
   });
 }
 
-function hasInput(tool: McpOpenAPITool, inputKey: string): boolean {
-  const inputProperties = tool.inputSchema?.properties;
-  return inputProperties !== undefined && Object.prototype.hasOwnProperty.call(inputProperties, inputKey);
-}
-
-/** The tool's input schema without the inputs, also in its `required`. */
-function withoutInputs(tool: McpOpenAPITool, inputKeys: ReadonlySet<string>): Record<string, unknown> {
-  const { properties, required, ...schema } = (tool.inputSchema ?? {}) as Record<string, unknown>;
-  const isKept = (key: string): boolean => !inputKeys.has(key);
-  const stillRequired = ((required ?? []) as string[]).filter(isKept);
-  return {
-    ...schema,
-    properties: Object.fromEntries(Object.entries(properties ?? {}).filter(([key]) => isKept(key))),
-    ...(stillRequired.length > 0 ? { required: stillRequired } : {}),
-  };
+/** Whether a value injected for `inputKey` is sent in some place of the tool's request. */
+function takesValue(tool: McpOpenAPITool, inputKey: string): boolean {
+  return placesOf(tool, inputKey).some(({ fill, isNamed }) => isNamed && fill !== 'never');
 }
 
 function transformWithoutInputWarning(adapterName: string, finding: string): string {
-  return (
+  return escapeControlCharacters(
     `[OpenAPI Adapter: ${adapterName}] inputTransforms: ${finding}, so the value injected for it is not sent. ` +
-    'Since mcp-from-openapi 2.10.0 the headers the HTTP client sets (Authorization, Accept, Content-Type, Host, ' +
-    "X-Forwarded-*) are not inputs, and an object body that takes properties it doesn't name is one 'body' input. " +
-    'Send a header with the adapter option additionalHeaders (a fixed value) or headersMapper (a value from the ' +
-    'request context), and set a body property with bodyMapper.'
+      'Since mcp-from-openapi 2.10.0 the headers the HTTP client sets (Authorization, Accept, Content-Type, Host, ' +
+      "X-Forwarded-*) are not inputs, and an object body that takes properties it doesn't name is one 'body' input. " +
+      'Send a header with the adapter option additionalHeaders (a fixed value) or headersMapper (a value from the ' +
+      'request context), and set a body property with bodyMapper.',
   );
 }
 
@@ -267,8 +265,10 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     // 3. Apply input transforms (hide inputs, inject values at runtime)
     if (this.options.inputTransforms) {
       const toolsWithEveryInput = transformedTools;
-      transformedTools = transformedTools.map((tool) => this.applyInputTransforms(tool));
+      const global = withCredentialsMarked(toolsWithEveryInput, this.options.inputTransforms.global ?? []);
+      transformedTools = transformedTools.map((tool) => this.applyInputTransforms(tool, global));
       this.warnAboutGlobalTransformsWithoutInput(toolsWithEveryInput);
+      this.warnOfPlaces(transformedTools);
     }
 
     // 4. Apply schema transforms (modify input/output schema definitions)
@@ -586,13 +586,13 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
    * - Stores transform metadata for runtime injection
    * @private
    */
-  private applyInputTransforms(tool: McpOpenAPITool): McpOpenAPITool {
+  private applyInputTransforms(tool: McpOpenAPITool, global: readonly ToolInputTransform[]): McpOpenAPITool {
     const toolInputTransforms = this.collectToolInputTransforms(tool);
-    const transforms = [...(this.options.inputTransforms?.global ?? []), ...toolInputTransforms];
-    if (transforms.length === 0) return tool;
+    const configured = [...global, ...toolInputTransforms];
+    if (configured.length === 0) return tool;
 
     // Validate input keys against reserved keys (prototype pollution protection)
-    for (const transform of transforms) {
+    for (const transform of configured) {
       if (RESERVED_KEYS.includes(transform.inputKey)) {
         throw new Error(
           `Invalid inputKey '${transform.inputKey}' in tool '${tool.name}': ` +
@@ -602,23 +602,25 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     }
 
     const inputKeysNotInTool = new Set(
-      toolInputTransforms.map((transform) => transform.inputKey).filter((inputKey) => !hasInput(tool, inputKey)),
+      toolInputTransforms.map((transform) => transform.inputKey).filter((inputKey) => !takesValue(tool, inputKey)),
     );
     for (const inputKey of inputKeysNotInTool) {
       this.logger.warn(
-        transformWithoutInputWarning(this.options.name, `tool '${tool.name}' has no input '${inputKey}'`),
+        transformWithoutInputWarning(
+          this.options.name,
+          `tool '${shortened(tool.name)}' has no input '${shortened(inputKey)}'`,
+        ),
       );
     }
 
-    const transformedInputKeys = new Set(transforms.map((t) => t.inputKey));
-
+    const transforms = transformsOfTool(tool, configured);
     this.logger.debug(`Applied ${transforms.length} input transforms to tool '${tool.name}'`);
 
     const metadataRecord = tool.metadata as unknown as Record<string, unknown>;
     const existingAdapter = metadataRecord['adapter'] as Record<string, unknown> | undefined;
     return {
       ...tool,
-      inputSchema: withoutInputs(tool, transformedInputKeys),
+      inputSchema: schemaWithoutInjected(tool, transforms),
       // Store transforms in metadata for runtime use
       metadata: {
         ...tool.metadata,
@@ -639,10 +641,17 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       (this.options.inputTransforms?.global ?? []).map((transform) => transform.inputKey),
     );
     for (const inputKey of globalInputKeys) {
-      if (!tools.some((tool) => hasInput(tool, inputKey))) {
-        this.logger.warn(transformWithoutInputWarning(this.options.name, `no tool has an input '${inputKey}'`));
+      if (!tools.some((tool) => takesValue(tool, inputKey))) {
+        this.logger.warn(
+          transformWithoutInputWarning(this.options.name, `no tool has an input '${shortened(inputKey)}'`),
+        );
       }
     }
+  }
+
+  /** Say where the injected values go, when that is not the input a transform names alone. */
+  private warnOfPlaces(tools: McpOpenAPITool[]): void {
+    for (const line of linesOfPlaces(tools)) this.logger.warn(`[OpenAPI Adapter: ${this.options.name}] ${line}`);
   }
 
   /**
