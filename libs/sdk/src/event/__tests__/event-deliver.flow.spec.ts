@@ -10,13 +10,19 @@ import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Plugin, type FlowCtxOf } from '../../common';
 import { FrontMcpContextStorage } from '../../context';
+import { isLongLivedProcess } from '../../duty/lease-store';
 import { PublicMcpError } from '../../errors';
 import { EventDeliverHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventDeliveryOutcome, type EventDeliveryRecord, type EventOutbox } from '../delivery/event-outbox';
-import { SUSPEND_AFTER_FAILURES } from '../flows/event-deliver.flow';
+import { SUSPEND_AFTER_FAILURES, SUSPEND_AFTER_MS, SUSPEND_AFTER_WAITING } from '../flows/event-deliver.flow';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
+
+jest.mock('../../duty/lease-store', () => {
+  const actual = jest.requireActual('../../duty/lease-store');
+  return { ...actual, isLongLivedProcess: jest.fn(actual.isLongLivedProcess) };
+});
 
 const SECRET = generateStandardWebhookSecret();
 const OLD_SECRET = generateStandardWebhookSecret();
@@ -63,12 +69,13 @@ describe('events:deliver', () => {
   const received: Received[] = [];
   let nextSubscription = 1;
 
-  function subscriptions(): EventSubscriptions {
-    return scope.events?.subscriptions as EventSubscriptions;
+  function subscriptions(of = scope): EventSubscriptions {
+    return of.events?.subscriptions as EventSubscriptions;
   }
 
   async function storedSubscription(
     overrides: Partial<EventSubscriptionRecord> = {},
+    of = scope,
   ): Promise<EventSubscriptionRecord> {
     const now = Date.now();
     const record: EventSubscriptionRecord = {
@@ -89,7 +96,7 @@ describe('events:deliver', () => {
       status: {},
       ...overrides,
     };
-    await subscriptions().store.upsert(record);
+    await subscriptions(of).store.upsert(record);
     return record;
   }
 
@@ -111,14 +118,25 @@ describe('events:deliver', () => {
     };
   }
 
-  function eventOutbox(): EventOutbox {
-    const scopeOutbox = scope.events?.outbox;
+  function eventOutbox(of = scope): EventOutbox {
+    const scopeOutbox = of.events?.outbox;
     if (!scopeOutbox) throw new Error('the scope has no outbox');
     return scopeOutbox;
   }
 
-  function deliver(delivery: EventDeliveryRecord): Promise<EventDeliveryOutcome> {
-    return scope.runFlowForOutput('events:deliver', { delivery });
+  function deliver(delivery: EventDeliveryRecord, signal?: AbortSignal): Promise<EventDeliveryOutcome> {
+    return scope.runFlowForOutput('events:deliver', { delivery, signal });
+  }
+
+  async function scopeWith(delivery: { timeoutMs?: number }): Promise<Scope> {
+    const { instance } = await createTestFetchServer({
+      info: { name: 'event-deliver-flow', version: '1.0.0' },
+      apps: [ShopApp],
+      plugins: [DeliveryAuditPlugin],
+      auth: { mode: 'local' } as never,
+      events: { webhook: { unsafeAllowLocalCallbacks: true, delivery } },
+    });
+    return instance.getScopes()[0] as Scope;
   }
 
   beforeAll(async () => {
@@ -134,14 +152,7 @@ describe('events:deliver', () => {
     await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
     callback = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hooks/mcp`;
 
-    const { instance } = await createTestFetchServer({
-      info: { name: 'event-deliver-flow', version: '1.0.0' },
-      apps: [ShopApp],
-      plugins: [DeliveryAuditPlugin],
-      auth: { mode: 'local' } as never,
-      events: { webhook: { unsafeAllowLocalCallbacks: true, delivery: { timeoutMs: 2000 } } },
-    });
-    scope = instance.getScopes()[0] as Scope;
+    scope = await scopeWith({ timeoutMs: 2000 });
   });
 
   beforeEach(() => {
@@ -280,7 +291,7 @@ describe('events:deliver', () => {
 
       const outcome = await deliver(deliveryTo(subscription.id));
 
-      expect(outcome).toEqual({ result: 'failed', category });
+      expect(outcome).toEqual({ result: 'failed', category, failures: 1 });
       const stored = await subscriptions().store.get(subscription.id);
       expect(stored?.status).toEqual({ lastError: category, failedSince: expect.any(Number), failures: 1 });
       expect(stored?.status.failedSince).toBeGreaterThanOrEqual(before);
@@ -298,6 +309,7 @@ describe('events:deliver', () => {
       await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({
         result: 'failed',
         category: 'connection_refused',
+        failures: 1,
       });
     });
 
@@ -310,13 +322,273 @@ describe('events:deliver', () => {
       await deliver(deliveryTo(subscription.id));
 
       await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({
+        active: true,
         status: { lastError: 'http_5xx', failedSince: 1000, failures: 5 },
       });
     });
 
-    it('suspends the subscription at the twentieth failure in a row, and waits from then on', async () => {
+    it('does not suspend the subscription for more than twenty failures within 15 minutes', async () => {
+      const subscription = await storedSubscription();
+      answerWith = 503;
+
+      for (let attempt = 0; attempt < SUSPEND_AFTER_FAILURES + 5; attempt++) {
+        await expect(deliver(deliveryTo(subscription.id))).resolves.toMatchObject({ result: 'failed' });
+      }
+
+      await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({
+        active: true,
+        status: { failures: SUSPEND_AFTER_FAILURES + 5 },
+      });
+    });
+
+    // The records of 1.15.9 and of 2.0.0-rc.2 have both fields too, written by the rule of twenty failures alone
+    it.each([
+      ['is suspended by the next failure', 'once it failed for 15 minutes', SUSPEND_AFTER_MS, false],
+      ['stays active after the next failure', 'while it failed for less', SUSPEND_AFTER_MS / 3, true],
+    ])('a stored subscription with 19 failures %s %s', async (_outcome, _when, failingForMs, active) => {
+      const failedSince = Date.now() - failingForMs;
+      const status = { lastError: 'http_5xx', failedSince, failures: SUSPEND_AFTER_FAILURES - 1 } as const;
+      const subscription = await storedSubscription({ status });
+      answerWith = 500;
+
+      await deliver(deliveryTo(subscription.id));
+
+      await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({
+        active,
+        status: { failedSince, failures: SUSPEND_AFTER_FAILURES },
+      });
+    });
+
+    it.each([
+      ['has no time of the first failure', undefined],
+      ['has one to come, of a process whose clock is ahead', Date.now() + 86_400_000],
+    ])('counts the 15 minutes from the next failure where the status %s', async (_name, failedSince) => {
+      const subscription = await storedSubscription({ status: { failedSince, failures: SUSPEND_AFTER_FAILURES } });
+      answerWith = 500;
+      const before = Date.now();
+
+      await deliver(deliveryTo(subscription.id));
+
+      const stored = await subscriptions().store.get(subscription.id);
+      expect(stored?.active).toBe(true);
+      expect(stored?.status.failedSince).toBeGreaterThanOrEqual(before);
+      expect(stored?.status.failedSince).toBeLessThanOrEqual(Date.now());
+    });
+
+    const MINUTE = 60_000;
+    const DAY = 86_400_000;
+    const MANY = SUSPEND_AFTER_WAITING + 1;
+    it.each([
+      ['suspends', 'the fifth failure in a row after a minute with 251', 4, MINUTE, MANY, MINUTE, false],
+      ['does not suspend', 'the same with 250', 4, MINUTE, SUSPEND_AFTER_WAITING, MINUTE, true],
+      ['does not suspend', 'the fourth failure', 3, MINUTE, MANY, MINUTE, true],
+      ['does not suspend', 'many failures within a minute', 50, MINUTE - 5_000, MANY, MINUTE, true],
+      ['does not suspend', 'many whose first is to come by the clock', 50, -DAY, MANY, MINUTE, true],
+      [
+        'does not suspend',
+        'failures of the day before, and others for less than a minute with 251',
+        5,
+        DAY,
+        MANY,
+        MINUTE - 1,
+        true,
+      ],
+    ])(
+      '%s the subscription at %s of its deliveries waiting',
+      async (_does, _name, failures, agoMs, waiting, failingMs, active) => {
+        const status = { failures, failedSince: Date.now() - agoMs };
+        const subscription = await storedSubscription({ status });
+        const waitingCount = jest.spyOn(eventOutbox(), 'waitingCount').mockReturnValue(waiting);
+        const failingForMs = jest.spyOn(eventOutbox(), 'failingForMs').mockReturnValue(failingMs);
+        answerWith = 503;
+
+        await deliver(deliveryTo(subscription.id));
+        const askedFor = [waitingCount, failingForMs].flatMap(({ mock }) => mock.calls.map(([id]) => id));
+        for (const spy of [waitingCount, failingForMs]) spy.mockRestore();
+
+        await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({ active });
+        expect(askedFor.filter((id) => id !== subscription.id)).toEqual([]);
+      },
+    );
+
+    it.each([
+      ['its first request', 1],
+      ['its first four requests', 4],
+    ])(
+      'gets all of 400 events at once although %s failed, and five the day before with no delivery since',
+      async (_which, failing) => {
+        const { id } = await storedSubscription({ status: { failures: 5, failedSince: Date.now() - DAY } });
+        beforeAnswer = async () => {
+          answerWith = received.length <= failing ? 503 : 200;
+        };
+
+        for (let index = 0; index < 400; index++) {
+          const webhookId = `msg_${index}`;
+          await eventOutbox().enqueue({
+            kind: 'event',
+            subscriptionId: id,
+            eventName: 'order.created',
+            body: BODY,
+            webhookId,
+          });
+        }
+        for (let look = 0; look < 1_000 && (await eventOutbox().depth()) > 0; look++) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+
+        expect(new Set(received.map(({ headers }) => headers['webhook-id'])).size).toBe(400);
+        expect(received).toHaveLength(400 + failing);
+        await expect(subscriptions().store.get(id)).resolves.toMatchObject({ active: true });
+      },
+      30_000,
+    );
+
+    it('gets all of 300 events that waited over a minute for their owner, although the first request then failed', async () => {
+      const slow = await storedSubscription();
+      const { id } = await storedSubscription({ status: { failures: 5, failedSince: Date.now() - DAY } });
+      const queue = (subscriptionId: string, webhookId: string) =>
+        eventOutbox().enqueue({
+          kind: 'event',
+          subscriptionId,
+          principalKey: slow.principalKey,
+          eventName: 'order.created',
+          body: BODY,
+          webhookId,
+        });
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      beforeAnswer = () => released;
+      for (let index = 0; index < 4; index++) await queue(slow.id, `msg_slow_${index}`);
+      while (received.length < 4) await new Promise((resolve) => setTimeout(resolve, 10));
+      for (let index = 0; index < 300; index++) await queue(id, `msg_${index}`);
+      while (eventOutbox().waitingCount(id) < 300) await new Promise((resolve) => setTimeout(resolve, 10));
+      beforeAnswer = async () => {
+        const isFirst = received.length === 5;
+        if (!isFirst) await new Promise((resolve) => setTimeout(resolve, 20));
+        answerWith = isFirst ? 503 : 200;
+      };
+      const ahead = Date.now() + MINUTE + 10_000 - performance.now();
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => Math.round(ahead + performance.now()));
+
+      release();
+      for (let look = 0; look < 1_000 && (await eventOutbox().depth()) > 0; look++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      clock.mockRestore();
+
+      expect(received).toHaveLength(4 + 300 + 1);
+      await expect(subscriptions().store.get(id)).resolves.toMatchObject({ active: true });
+    }, 30_000);
+
+    it('suspends the subscription at the twentieth failure where no process is long-lived', async () => {
+      const subscription = await storedSubscription({ status: { failures: SUSPEND_AFTER_FAILURES - 2 } });
+      jest.mocked(isLongLivedProcess).mockReturnValue(false);
+      answerWith = 503;
+
+      await deliver(deliveryTo(subscription.id));
+      await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({ active: true });
+      await deliver(deliveryTo(subscription.id));
+
+      await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({
+        active: false,
+        status: { failures: SUSPEND_AFTER_FAILURES },
+      });
+      jest.mocked(isLongLivedProcess).mockReturnValue(true);
+    });
+
+    it('counts no failure when the stop of the process ends the attempt', async () => {
+      const subscription = await storedSubscription({ status: { failures: 3 } });
+      let release: () => void = () => undefined;
+      const stop = new AbortController();
+      beforeAnswer = () => {
+        stop.abort();
+        return new Promise<void>((resolve) => (release = resolve));
+      };
+
+      await expect(deliver(deliveryTo(subscription.id), stop.signal)).resolves.toEqual({ result: 'waiting' });
+
+      await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({ status: { failures: 3 } });
+      release();
+    });
+
+    it('does not hold up the stop of the server while the callback of a failing subscription hangs', async () => {
+      const stopping = await scopeWith({});
+      const { id } = await storedSubscription({ status: { failures: 9 } }, stopping);
+      const outbox = eventOutbox(stopping);
+      const send = () =>
+        outbox.enqueue({
+          kind: 'event',
+          subscriptionId: id,
+          eventName: 'order.created',
+          body: BODY,
+          webhookId: 'msg_1',
+        });
+      const arrivals = async (count: number) => {
+        while (received.length < count) await new Promise((resolve) => setTimeout(resolve, 10));
+      };
+      answerWith = 503;
+      await send();
+      await arrivals(1);
+      let release: () => void = () => undefined;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      beforeAnswer = () => released;
+      await send();
+      await arrivals(2);
+
+      const stoppedAt = Date.now();
+      await stopping.dispose();
+
+      // An attempt has 10 seconds
+      expect(Date.now() - stoppedAt).toBeLessThan(5_000);
+      release();
+    }, 30_000);
+
+    it('starts the row anew after an acknowledged delivery', async () => {
       const subscription = await storedSubscription({
         status: { failedSince: 1000, failures: SUSPEND_AFTER_FAILURES - 1 },
+      });
+      const before = Date.now();
+
+      await deliver(deliveryTo(subscription.id));
+      answerWith = 500;
+      await deliver(deliveryTo(subscription.id));
+
+      const stored = await subscriptions().store.get(subscription.id);
+      expect(stored).toMatchObject({ active: true, status: { failures: 1 } });
+      expect(stored?.status.failedSince).toBeGreaterThanOrEqual(before);
+    });
+
+    it('starts the row anew after a refresh, which leaves only the time of the old one', async () => {
+      const subscription = await storedSubscription({ status: { lastError: 'http_5xx', failedSince: 1000 } });
+      answerWith = 500;
+      const before = Date.now();
+
+      for (let attempt = 0; attempt < SUSPEND_AFTER_FAILURES; attempt++) await deliver(deliveryTo(subscription.id));
+
+      const stored = await subscriptions().store.get(subscription.id);
+      expect(stored).toMatchObject({ active: true, status: { failures: SUSPEND_AFTER_FAILURES } });
+      expect(stored?.status.failedSince).toBeGreaterThanOrEqual(before);
+    });
+
+    it('leaves a subscription suspended that an earlier version suspended after a few seconds', async () => {
+      const suspendedSince = Date.now() - 60_000;
+      const status = {
+        lastError: 'http_5xx',
+        failedSince: suspendedSince - 2_000,
+        failures: SUSPEND_AFTER_FAILURES,
+        suspendedSince,
+      } as const;
+      const subscription = await storedSubscription({ active: false, status });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'waiting' });
+
+      expect(received).toHaveLength(0);
+      await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({ active: false, status });
+    });
+
+    it('suspends the subscription after twenty failures over 15 minutes', async () => {
+      const subscription = await storedSubscription({
+        status: { failedSince: Date.now() - SUSPEND_AFTER_MS, failures: SUSPEND_AFTER_FAILURES - 1 },
       });
       answerWith = 500;
       const before = Date.now();
@@ -325,7 +597,7 @@ describe('events:deliver', () => {
       const sentBeforeWaiting = received.length;
       const waiting = await deliver(deliveryTo(subscription.id));
 
-      expect(failing).toEqual({ result: 'failed', category: 'http_5xx' });
+      expect(failing).toEqual({ result: 'failed', category: 'http_5xx', failures: SUSPEND_AFTER_FAILURES });
       expect(waiting).toEqual({ result: 'waiting' });
       expect(received).toHaveLength(sentBeforeWaiting);
       const stored = await subscriptions().store.get(subscription.id);

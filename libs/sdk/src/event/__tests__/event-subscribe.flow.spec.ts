@@ -299,7 +299,8 @@ describe('events:subscribe', () => {
     it('reactivates a suspended subscription and replaces the owner snapshot', async () => {
       const first = await subscribe(scope, { arguments: { status: 'reactivation-case' } });
       const store = subscriptionsOf(scope).store;
-      await store.update(first.id, { active: false, status: { lastError: 'http_5xx', failedSince: 1000 } });
+      const failed = { lastError: 'http_5xx', failedSince: 1000 } as const;
+      await store.update(first.id, { active: false, status: { ...failed, failures: 20, suspendedSince: 2000 } });
       const promoted = { ...ada, user: { ...ada.user, roles: ['admin', 'auditor'] } };
 
       const second = await subscribe(scope, {
@@ -308,10 +309,10 @@ describe('events:subscribe', () => {
       });
 
       expect(second.deliveryStatus).toMatchObject({ active: true, lastError: 'http_5xx' });
-      await expect(store.get(first.id)).resolves.toMatchObject({
-        active: true,
-        subscriber: { roles: ['admin', 'auditor'] },
-      });
+      const stored = await store.get(first.id);
+      expect(stored).toMatchObject({ active: true, subscriber: { roles: ['admin', 'auditor'] } });
+      // Neither the count nor the time that suspended it: the next failure starts a new row
+      expect(stored?.status).toEqual(failed);
     });
 
     it('of a subscription whose lifetime ended starts a new one, after the old one is told it expired', async () => {

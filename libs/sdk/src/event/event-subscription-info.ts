@@ -29,13 +29,13 @@ export interface EventSubscriptionInfoBase {
 export interface EventWebhookSubscriptionDelivery {
   /** The host (and port) of the callback URL: no scheme, path, query or credentials. */
   host: string;
-  /** Failed delivery attempts in a row; an acknowledged delivery ends the count. */
+  /** Failed delivery attempts in a row; an acknowledged delivery or a refresh ends the count. */
   failures: number;
   /** When delivery was suspended, while it is. */
   suspendedSince?: number;
   lastDeliveryAt?: number;
   lastError?: EventDeliveryErrorCategory;
-  /** When the current run of failures began. */
+  /** When the current row of failures began; right after a refresh, when the one before it did. */
   failedSince?: number;
 }
 
