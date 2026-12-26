@@ -1,4 +1,5 @@
 import * as http from 'node:http';
+import { connect, type AddressInfo } from 'node:net';
 
 import { getMachineId, resetRuntimeContext } from '@frontmcp/utils';
 
@@ -887,6 +888,24 @@ describe('ExpressHostAdapter.stop() (#712)', () => {
   it('does nothing when the server never started', async () => {
     await expect(new ExpressHostAdapter().stop()).resolves.toBeUndefined();
   });
+
+  it('does not wait for a connection that never sent a request', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const adapter = new ExpressHostAdapter();
+    await adapter.start(0, '127.0.0.1');
+    const { server } = (adapter as unknown as { listener: { server: http.Server } }).listener;
+    const accepted = new Promise((resolve) => server.once('connection', resolve));
+    const spare = connect((server.address() as AddressInfo).port, '127.0.0.1');
+    const ended = new Promise((resolve) => spare.once('close', resolve));
+    await accepted;
+
+    const startedAt = Date.now();
+    await adapter.stop(20_000);
+
+    expect(Date.now() - startedAt).toBeLessThan(8_000);
+    await ended;
+    log.mockRestore();
+  }, 30_000);
 });
 
 describe('ExpressHostAdapter request errors', () => {
