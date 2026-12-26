@@ -128,6 +128,32 @@ describe('notifications/roots/list_changed', () => {
     expect(await rootsBeforeAndAfterChange(session)).toEqual(FIRST_THEN_SECOND);
   });
 
+  it('gives an open call of an in-memory client the answer it waits for when the client changes its user', async () => {
+    const signedIn = (sub: string) => ({ user: { iss: 'https://127.0.0.1:9', sub } });
+    const scope = (await FrontMcpInstance.createForGraph(config)).getScopes()[0] as Scope;
+    const server = await createInMemoryServer(scope, { authInfo: signedIn('ada') });
+    const session = rootsClient([]);
+    cleanups.push(
+      () => session.client.close(),
+      server.close,
+      () => scope.dispose(),
+    );
+    await session.client.connect(server.clientTransport);
+    const isAsked = new Promise<void>((asked) => {
+      session.client.setRequestHandler(ListRootsRequestSchema, async () => {
+        asked();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { roots: [{ uri: 'file:///workspace/first' }] };
+      });
+    });
+
+    const openCall = session.readRoots();
+    await isAsked;
+    server.setAuthInfo(signedIn('bob'));
+
+    expect(await openCall).toEqual(['file:///workspace/first']);
+  });
+
   it('clears the roots a local adapter holds for its own session, and for no other session', async () => {
     const instance = await FrontMcpInstance.createForGraph(config);
     const scope = instance.getScopes()[0] as Scope;

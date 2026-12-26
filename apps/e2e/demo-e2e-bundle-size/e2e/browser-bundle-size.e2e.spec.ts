@@ -171,7 +171,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +9,127: the work of a caller in a request that names them, shared work outside every request, and the module
 // that names a session's caller, which the chunk shares with the sign-in code, plus 1,024 bytes of room
 // Then +4,765: one rule for who a caller named in process is, and a session for each of them, plus 1,024 bytes of room
-const VITE_INITIAL_CHUNK_MAX_BYTES = 828_592;
+// Then +164: the choice of no channel that an in-process client takes to its next session, and its roots asked for again
+const VITE_INITIAL_CHUNK_MAX_BYTES = 828_756;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
