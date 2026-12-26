@@ -61,6 +61,30 @@ describe('withNote', () => {
     });
   });
 
+  it('leaves out that a call wants a script of its own', () => {
+    const ownScript = { rule: 'approval-after-effects', message: 'x needs a person', suggestion: 'Send only x' };
+
+    expect(withNote({ status: 'needs_changes', findings: [ownScript] }, 'It is over')).toEqual({
+      status: 'needs_changes',
+      findings: [finding('It is over')],
+    });
+  });
+
+  it('keeps the reason of another finding, not its suggestion', () => {
+    const overBudget = { rule: 'budget-exceeded', message: 'The budget is used up', toolName: 'x' };
+    const findings = [{ ...overBudget, suggestion: 'Send x and the calls after it' }];
+
+    expect(withNote({ status: 'denied', reason: 'no', findings }, 'It is over')).toStrictEqual({
+      status: 'denied',
+      reason: 'no. It is over',
+      findings: [overBudget],
+    });
+    expect(withNote({ status: 'needs_changes', findings }, 'It is over')).toStrictEqual({
+      status: 'needs_changes',
+      findings: [overBudget, finding('It is over')],
+    });
+  });
+
   it('asks nobody for an approval nothing goes on with, and changes nothing without a note', () => {
     const asked = { status: 'needs_approval' as const, reason: 'destructive', approval: { id: 'a', toolName: 'x' } };
 

@@ -3,7 +3,7 @@ import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 import { TOOL_CALL_ERROR_CODES } from '../errors';
 import { keptValueCallOf } from '../kept-values/kept-value-script';
 import { toPlainJson } from '../utils/plain-json';
-import { hasReachedTool } from './call-stage';
+import { toolReachedBy } from './call-stage';
 import type {
   CodeCallCallDecision,
   CodeCallCallPhase,
@@ -72,11 +72,17 @@ function scriptErrorOf(error: unknown): CodeCallScriptError {
   };
 }
 
-/** A failed call's phase: `execute` once the call flow entered its tool, whatever its code says; else from its code. */
+/**
+ * A failed call's phase: `execute` once the call flow entered its tool, whatever the error's code says; else from its
+ * code. An error whose code names no phase, such as a hook's own, is one of `access` when the tool is known not to have
+ * been reached; when that is not known, the call counts as one that may have run.
+ */
 function phaseOf(error: unknown): CodeCallCallPhase {
   const code = (error as { code?: unknown } | null | undefined)?.code;
-  const phase = (typeof code === 'string' ? PHASE_BY_ERROR_CODE[code] : undefined) ?? 'execute';
-  return hasReachedTool(error) && phase !== 'result' ? 'execute' : phase;
+  const phase = typeof code === 'string' ? PHASE_BY_ERROR_CODE[code] : undefined;
+  const reached = toolReachedBy(error);
+  if (reached && phase !== 'result') return 'execute';
+  return phase ?? (reached === false ? 'access' : 'execute');
 }
 
 /** How a call recorded by {@link RunJournal.begin} ends. */
@@ -246,6 +252,13 @@ export class RunJournal {
   get callsNotMade(): CodeCallJournalEntry[] {
     const made = new Set(this.entries.map((entry) => entry.position));
     return (this.options.replay?.recordedEntries ?? []).filter((entry) => !made.has(entry.position));
+  }
+
+  /** The calls of the whole run, by position: those of the run it replays as their record has them, and its own. */
+  get entriesOfRun(): CodeCallJournalEntry[] {
+    const { replay } = this.options;
+    const own = this.entries.filter(({ position }) => !replay?.replays(position - 1));
+    return [...(replay?.recordedEntries ?? []), ...own].sort((left, right) => left.position - right.position);
   }
 
   /** The arguments and result of a call, when `keepValues` is on. */

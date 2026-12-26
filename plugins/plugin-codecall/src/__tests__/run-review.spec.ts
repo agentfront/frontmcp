@@ -312,7 +312,7 @@ describe('RunReview', () => {
           rule: 'approval-after-effects',
           toolName: 'users.close',
           suggestion:
-            'mail.send, crm.note already ran; send only users.close and the calls after it, in a script of their own',
+            'mail.send, crm.note already ran; send only users.close and the other calls that did not run, in a new script',
         }),
       ],
     });
@@ -347,7 +347,7 @@ describe('RunReview', () => {
     });
 
     expect(decision.decision === 'needs_changes' && decision.findings[0]?.suggestion).toBe(
-      `${tools.slice(0, 10).join(', ')} and 2 more already ran; send only users.close and the calls after it, in a script of their own`,
+      `${tools.slice(0, 10).join(', ')} and 2 more already ran; send only users.close and the other calls that did not run, in a new script`,
     );
   });
 

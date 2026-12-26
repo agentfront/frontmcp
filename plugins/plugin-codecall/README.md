@@ -172,6 +172,7 @@ again and answer its calls from the record (see [Replay](#replay)). It holds the
 none of them in its record, which has the journal's metadata only, unless the run [pauses](#pause-and-resume). A `keep`
 or `recall` is journaled too, under its reserved tool name (`codecall:keep`, `codecall:recall`) with `kind` (`'keep'` or
 `'recall'`) and the `name` it kept or read; it is not a tool call, and its arguments and result never appear in a trace.
+A call that a hook refused before its tool ran failed in the `access` phase.
 
 Records are kept like result handles: encrypted under keys derived from the run id, the owner and a server secret,
 readable only by that owner (`this.get(CodeCallRunStoreToken).read(runId, this)`), until they expire. The secret is
@@ -295,9 +296,11 @@ paused run.
   got that call's refusal and went on to a later call: then the run pauses there as usual. One that is over does not
   pause, since the arguments are kept for the paused call only. The answer has no `paused` (a `needs_approval` becomes
   `needs_changes` with the finding `corrected-arguments`: nothing would use the approval) and says that the run is over,
-  which call did not run with the corrected arguments (its position and tool, never the arguments), and which calls
-  already ran. Send the calls that did not run, and only those, in a new script. A later resume of the run gets
-  `RUN_NOT_PAUSED`. Update all instances that share `runs.storage` together: this holds once each has this version.
+  which call did not run with the corrected arguments (its position and tool, never the arguments), and every call that
+  already ran. Send the calls that did not run, and only those, in a new script; any other finding, for example of a
+  budget, has no `suggestion` there. What the run kept with [`keep`](#keep-and-recall) stays: `kept` names it, and the
+  new script can `recall` it instead of keeping it again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all
+  instances that share `runs.storage` together: this holds once each has this version.
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has.
@@ -538,10 +541,10 @@ script is sent again.
 A run that cannot pause (without `runs.resume`, without an owner, on a runtime that cannot replay, or when its record
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
 without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the finding
-(`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it in a
-script of their own. A tool with `destructiveHint` too counts as one without `readOnlyHint` here. No approval is asked
-for, by elicitation either. When only tools with `readOnlyHint` ran, nobody is asked by elicitation either: the answer
-is `needs_approval` with the Approval plugin, and `denied` without it.
+(`approval-after-effects`) names those tools, which already ran, and asks for the call and the others that did not run
+in a new script. A tool with `destructiveHint` too counts as one without `readOnlyHint` here. No approval is asked for,
+by elicitation either. When only tools with `readOnlyHint` ran, nobody is asked by elicitation either: the answer is
+`needs_approval` with the Approval plugin, and `denied` without it.
 
 On protocol 2026-07-28 a person's answer to an elicitation comes with the client's retry of the request, which runs the
 script from its start. So a person is asked there only while no tool without `readOnlyHint` ran or started in the run,

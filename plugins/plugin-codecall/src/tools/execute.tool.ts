@@ -55,7 +55,7 @@ import { reviewDecisionOf, reviewResultOf, unpausedResultOf, withNote } from '..
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
-import { markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
+import { markRefusedBeforeTool, markToolReached, trackCallStage } from '../runs/call-stage';
 import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
 import {
   correctedCallNotRunOf,
@@ -232,17 +232,17 @@ export abstract class CodeCallScriptTool extends ToolContext {
         ...(answer.status === 'ok' && { resultBytes: jsonBytes(answer.result) }),
         journal: journalMetadataOf(journal.close()),
       });
-      const unpaused = withNote(
-        unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar()),
-        correctedCallNotRunOf(journal, ended.status),
-      );
+      const notRun = correctedCallNotRunOf(journal, ended.status);
+      const unpaused = notRun
+        ? withNote(ended, notRun)
+        : unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
       const paused = runs && this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source);
       run = paused?.run ?? runOf(unpaused);
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
       const result = paused && runId ? ended : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
-      const kept = keptNamesOf(run.journal);
+      const kept = keptNamesOf(journal.entriesOfRun);
       const pausedAnswer = runId && run.pause && { paused: pausedAnswerOf(run.pause) };
       return {
         ...result,
@@ -613,7 +613,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
           const sanitizedError = toolCallErrorOf(error, name);
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
-          else if (enteredTool) markReachedTool(sanitizedError);
+          markToolReached(sanitizedError, enteredTool);
 
           audit?.logToolCallFailure(executionId, name, callDepth, Date.now() - toolCallStartedAt, sanitizedError.code);
 

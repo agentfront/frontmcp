@@ -227,8 +227,22 @@ export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCa
   return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
 }
 
-/** How many calls that ran an ended run names. */
-const MAX_NAMED_CALLS = 10;
+/** Every call of `calls`, in position order, each tool named once: `calls 1, 3-14 ("orders.note"), call 2 ("orders.get")`. */
+function callsInShort(calls: readonly CodeCallJournalEntry[]): string {
+  const rangesByTool = new Map<string, Array<{ from: number; to: number }>>();
+  for (const { position, tool } of calls) {
+    const ranges = rangesByTool.get(tool) ?? [];
+    rangesByTool.set(tool, ranges);
+    const last = ranges.at(-1);
+    if (last?.to === position - 1) last.to = position;
+    else ranges.push({ from: position, to: position });
+  }
+  const named = [...rangesByTool].map(([tool, ranges]) => {
+    const positions = ranges.map(({ from, to }) => (from === to ? `${from}` : `${from}-${to}`)).join(', ');
+    return `${/^\d+$/.test(positions) ? 'call' : 'calls'} ${positions} ("${tool}")`;
+  });
+  return named.join(', ') || 'none of its calls';
+}
 
 /**
  * What the agent is told of a resumed run that is over, when the call it had corrected arguments for did not run with
@@ -238,17 +252,12 @@ const MAX_NAMED_CALLS = 10;
 export function correctedCallNotRunOf(journal: RunJournal, status: CodeCallRunStatus): string | undefined {
   const corrected = journal.replay?.correctedCall;
   if (!corrected) return undefined;
-  const calls = [...journal.entriesSoFar(), ...journal.callsNotMade].filter(
-    (entry) => entry.kind === undefined && !journal.isMoot(entry.position),
-  );
+  const calls = journal.entriesOfRun.filter(({ kind, position }) => kind === undefined && !journal.isMoot(position));
   const made = calls.find(({ position }) => position === corrected.position);
   if (made && (status === 'ok' || reachedTool(made))) return undefined;
-  const ran = calls.filter(reachedTool);
-  const named = ran.slice(0, MAX_NAMED_CALLS).map(({ position, tool }) => `call ${position} ("${tool}")`);
-  if (ran.length > named.length) named.push(`${ran.length - named.length} more`);
   return (
     `The run is over, and nothing resumes it: call ${corrected.position} ("${corrected.tool}") did not run with the ` +
-    `corrected arguments. Already ran: ${named.join(', ') || 'none of its calls'}; send only the calls that did not ` +
+    `corrected arguments. Already ran: ${callsInShort(calls.filter(reachedTool))}; send only the calls that did not ` +
     'run, in a new script'
   );
 }

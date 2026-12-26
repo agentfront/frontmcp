@@ -1,7 +1,7 @@
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { createToolCallError, SelfReferenceError, TOOL_CALL_ERROR_CODES } from '../errors';
-import { markReachedTool } from '../runs/call-stage';
+import { markToolReached } from '../runs/call-stage';
 import { journalMetadataOf, jsonBytes, reachedTool, RunJournal } from '../runs/run-journal';
 import type { CodeCallJournalEntry } from '../runs/run-record.types';
 import { RunReplay } from '../runs/run-replay';
@@ -139,13 +139,38 @@ describe('RunJournal', () => {
 
   it('records a failure in the execute phase once the call flow entered its tool, whatever its code', () => {
     const journal = new RunJournal();
-    const refusedByTool = markReachedTool(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'));
+    const refusedByTool = markToolReached(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'), true);
     journal.begin('users.update', {}).fail(refusedByTool);
     journal.begin('users.update', {}).fail(createToolCallError(TOOL_CALL_ERROR_CODES.VALIDATION, 'users.update'));
 
     const [ran, refused] = journal.close();
     expect([ran.phase, refused.phase]).toEqual(['execute', 'input']);
     expect([reachedTool(ran), reachedTool(refused)]).toEqual([true, false]);
+  });
+
+  it('records a failure whose code names no phase in the access phase when its tool was not reached', () => {
+    const journal = new RunJournal();
+    const refusedByHook = markToolReached(createToolCallError(TOOL_CALL_ERROR_CODES.EXECUTION, 'users.update'), false);
+    journal.begin('users.update', {}).fail(refusedByHook);
+
+    const [refused] = journal.close();
+    expect([refused.phase, reachedTool(refused)]).toEqual(['access', false]);
+  });
+
+  it('has the calls and kept values of the run it replays as their record has them, whatever the script does now', () => {
+    const recorded = new RunJournal({ keepResults: true });
+    recorded.begin('codecall:keep', { name: 'total', value: 1 }, 0).succeed(undefined);
+    recorded.begin('users.get', { id: 'u1' }, 2).succeed({ id: 'u1' });
+    const replay = new RunReplay({ journal: [...recorded.close()] });
+    const journal = new RunJournal({ keepResults: true, replay });
+    journal.begin('codecall:keep', { name: 'total', value: 2 }, 0).fail(new Error('another value'));
+    journal.begin('users.update', { id: 'u1' }, 1).succeed({ id: 'u1' });
+
+    expect(journal.entriesOfRun).toMatchObject([
+      { position: 1, kind: 'keep', name: 'total', outcome: 'success' },
+      { position: 2, tool: 'users.update' },
+      { position: 3, tool: 'users.get', outcome: 'success' },
+    ]);
   });
 
   it('drops the results it kept once they pass maxResultBytes, and its run can no longer be replayed', () => {
