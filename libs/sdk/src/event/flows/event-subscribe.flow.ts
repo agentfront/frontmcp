@@ -367,7 +367,8 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     const written = await this.subscriptions.store.upsert(record, expected, existing ? undefined : maxPerPrincipal);
     if (written === 'full') throw new EventResourceExhaustedError(this.codes, 'subscriptions', maxPerPrincipal);
     if (written === false) await this.adoptStored(!existing);
-    this.events.outbox?.noteRefresh(subscriptionId);
+    const { createdAt } = this.state.required.record;
+    this.events.outbox?.noteRefresh({ subscriptionId, subscriptionCreatedAt: createdAt });
   }
 
   /** Call `onSubscribe` for a new subscription only, then mark it ready; when it throws, this one is taken back. */

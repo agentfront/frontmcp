@@ -283,6 +283,18 @@ describe('events:deliver', () => {
       expect(stored?.status).toEqual({ lastError: 'http_4xx' });
       expect(stored?.active).toBe(true);
     });
+
+    it('does not end the failures in a row before it', async () => {
+      const status = { failures: 9, failedSince: Date.now() - 60_000 };
+      const subscription = await storedSubscription({ status });
+      answerWith = 413;
+
+      const outcome = await deliver(deliveryTo(subscription.id));
+
+      expect(outcome).toEqual({ result: 'dropped', reason: 'refused' });
+      const stored = await subscriptions().store.get(subscription.id);
+      expect(stored?.status).toEqual({ ...status, lastError: 'http_4xx' });
+    });
   });
 
   describe('a failed delivery', () => {
@@ -408,12 +420,13 @@ describe('events:deliver', () => {
         const failingForMs = jest.spyOn(eventOutbox(), 'failingForMs').mockReturnValue(failingMs);
         answerWith = 503;
 
-        await deliver(deliveryTo(subscription.id));
-        const askedFor = [waitingCount, failingForMs].flatMap(({ mock }) => mock.calls.map(([id]) => id));
+        const { id: subscriptionId, createdAt: subscriptionCreatedAt } = subscription;
+        await deliver(deliveryTo(subscriptionId, { subscriptionCreatedAt }));
+        const askedFor = [waitingCount, failingForMs].flatMap(({ mock }) => mock.calls.map(([asked]) => asked));
         for (const spy of [waitingCount, failingForMs]) spy.mockRestore();
 
         await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({ active });
-        expect(askedFor.filter((id) => id !== subscription.id)).toEqual([]);
+        for (const asked of askedFor) expect(asked).toMatchObject({ subscriptionId, subscriptionCreatedAt });
       },
     );
 
@@ -467,7 +480,8 @@ describe('events:deliver', () => {
       for (let index = 0; index < 4; index++) await queue(slow.id, `msg_slow_${index}`);
       while (received.length < 4) await new Promise((resolve) => setTimeout(resolve, 10));
       for (let index = 0; index < 300; index++) await queue(id, `msg_${index}`);
-      while (eventOutbox().waitingCount(id) < 300) await new Promise((resolve) => setTimeout(resolve, 10));
+      while (eventOutbox().waitingCount({ subscriptionId: id }) < 300)
+        await new Promise((resolve) => setTimeout(resolve, 10));
       beforeAnswer = async () => {
         const isFirst = received.length === 5;
         if (!isFirst) await new Promise((resolve) => setTimeout(resolve, 20));

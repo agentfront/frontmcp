@@ -310,10 +310,11 @@ describe('events:subscribe', () => {
         ctx: { authInfo: promoted, surface: 'mcp' },
       });
 
-      expect(noteRefresh.mock.calls).toEqual([[first.id]]);
+      const refreshed = noteRefresh.mock.calls;
       noteRefresh.mockRestore();
       expect(second.deliveryStatus).toMatchObject({ active: true, lastError: 'http_5xx' });
       const stored = await store.get(first.id);
+      expect(refreshed).toEqual([[{ subscriptionId: first.id, subscriptionCreatedAt: stored?.createdAt }]]);
       expect(stored).toMatchObject({ active: true, subscriber: { roles: ['admin', 'auditor'] } });
       // Neither the count nor the time that suspended it: the next failure starts a new row
       expect(stored?.status).toEqual(failed);
@@ -344,10 +345,11 @@ describe('events:subscribe', () => {
 
       const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
 
-      // Both answered it, so both processes would give its deliveries the slots of their owner again
-      expect(noteRefresh.mock.calls).toEqual([[first.id], [first.id]]);
-      noteRefresh.mockRestore();
       const stored = await subscriptionsOf(scope).store.get(first.id);
+      // Both answered it, so both processes would give its deliveries the slots of their owner again
+      const refreshed = [{ subscriptionId: first.id, subscriptionCreatedAt: stored?.createdAt }];
+      expect(noteRefresh.mock.calls).toEqual([refreshed, refreshed]);
+      noteRefresh.mockRestore();
       expect(second).toEqual(first);
       expect(first.refreshBefore).toBe(new Date(stored?.expiresAt as number).toISOString());
       expect(stored?.ready).toBe(true);

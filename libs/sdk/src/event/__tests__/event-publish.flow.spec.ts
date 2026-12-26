@@ -593,6 +593,7 @@ describe('events:publish', () => {
         arguments: { scope: 'all' },
         lastAuthorizedAt: longAgo(),
       });
+      const enqueue = jest.spyOn(eventOutbox(), 'enqueue');
 
       const result = await publisher().publish(auditLogged, { action: 'login' });
 
@@ -604,6 +605,9 @@ describe('events:publish', () => {
         expect.objectContaining({ id: revoked.id }),
         'terminated',
       );
+      const [queued] = enqueue.mock.calls.map(([delivery]) => delivery);
+      enqueue.mockRestore();
+      expect(queued).toMatchObject({ subscriptionId: revoked.id, subscriptionCreatedAt: revoked.createdAt });
       const [envelope] = await deliveries(1);
       expect(envelope.json).toEqual({
         type: 'terminated',

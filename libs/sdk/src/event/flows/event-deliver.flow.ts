@@ -303,11 +303,10 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
   private isEnoughToSuspend(failures: number, failingForMs: number): boolean {
     if (failures >= SUSPEND_AFTER_FAILURES && (failingForMs >= SUSPEND_AFTER_MS || !isLongLivedProcess())) return true;
     const { outbox } = this.events;
-    const { subscriptionId } = this.input.delivery;
-    if (!outbox || failures < FEW_FAILURES || outbox.waitingCount(subscriptionId) <= SUSPEND_AFTER_WAITING)
-      return false;
+    const { delivery } = this.input;
+    if (!outbox || failures < FEW_FAILURES || outbox.waitingCount(delivery) <= SUSPEND_AFTER_WAITING) return false;
     // Failures from before these deliveries came may be days old, and would make this one enough
-    return Math.min(failingForMs, outbox.failingForMs(subscriptionId)) >= FEW_FAILURES_MS;
+    return Math.min(failingForMs, outbox.failingForMs(delivery)) >= FEW_FAILURES_MS;
   }
 
   /**

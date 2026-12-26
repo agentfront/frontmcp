@@ -68,9 +68,12 @@ export type NewEventDelivery = Pick<
   | 'priority'
 >;
 
+/** The subscription a delivery was queued for. By its id alone, one stored anew under the same id would be meant too. */
+export type DeliverySubscription = Pick<EventDeliveryRecord, 'subscriptionId' | 'subscriptionCreatedAt'>;
+
 export type EventDeliveryOutcome =
   | { result: 'delivered' }
-  /** `replaced`: a newer subscription holds the id, of which this says nothing. */
+  /** `replaced`: a newer subscription holds the id. */
   | { result: 'dropped'; reason: 'gone' | 'replaced' | 'refused' }
   /** `failures`: how many attempts of the subscription failed in a row, this one included; unset when not known. */
   | { result: 'failed'; category: EventDeliveryErrorCategory; failures?: number }
@@ -129,7 +132,8 @@ interface SlotHolder {
 /** What decides when a delivery is attempted: whose slot it takes, and before which others of that owner. */
 interface SlotRequest {
   id: string;
-  subscriptionId: string;
+  /** Its subscription, as `subscriptionKeyOf` names it. */
+  subscription: string;
   owner: string;
   priority: EventPriority;
 }
@@ -151,6 +155,10 @@ interface SubscriptionQueue {
 interface SlotOwner extends SlotHolder {
   waiting: Record<EventPriority, WaitingAttempt[]>;
 }
+
+/** Names a subscription apart from an ended one that had its id. */
+const subscriptionKeyOf = ({ subscriptionId, subscriptionCreatedAt = 0 }: DeliverySubscription): string =>
+  `${subscriptionCreatedAt}:${subscriptionId}`;
 
 const newHolder = (): SlotHolder => ({ active: { high: 0, normal: 0 }, highInARow: 0 });
 
@@ -305,19 +313,19 @@ export class EventOutbox {
   }
 
   /** How many deliveries of a subscription wait for a slot in this process. */
-  waitingCount(subscriptionId: string): number {
-    return this.waitingOf.get(subscriptionId)?.attempts.length ?? 0;
+  waitingCount(subscription: DeliverySubscription): number {
+    return this.waitingOf.get(subscriptionKeyOf(subscription))?.attempts.length ?? 0;
   }
 
   /** How long ago an attempt of a subscription first failed while others of it waited here; 0 when none did. */
-  failingForMs(subscriptionId: string): number {
+  failingForMs(subscription: DeliverySubscription): number {
     const now = Date.now();
-    return now - (this.waitingOf.get(subscriptionId)?.firstFailureAt ?? now);
+    return now - (this.waitingOf.get(subscriptionKeyOf(subscription))?.firstFailureAt ?? now);
   }
 
   /** A refresh ended the failures of a subscription: what waits of it takes its owner's slots again, not its turn. */
-  noteRefresh(subscriptionId: string): void {
-    if (!this.failing.delete(subscriptionId)) return;
+  noteRefresh(subscription: DeliverySubscription): void {
+    if (!this.failing.delete(subscriptionKeyOf(subscription))) return;
     while (this.startNext()) continue;
   }
 
@@ -419,7 +427,8 @@ export class EventOutbox {
     const mayTakeReserved =
       kind === 'terminated' && !this.usesTimers && (this.options.settings.reservedForHighPriority ?? 0) > 0;
     const priority = record.priority === 'high' || mayTakeReserved ? 'high' : 'normal';
-    return { id, subscriptionId, owner: principalKey ?? `subscription:${subscriptionId}`, priority };
+    const owner = principalKey ?? `subscription:${subscriptionId}`;
+    return { id, subscription: subscriptionKeyOf(record), owner, priority };
   }
 
   /**
@@ -427,7 +436,7 @@ export class EventOutbox {
    * no process is long-lived: there a publish waits for its deliveries, so it would take longer the more of them fail.
    */
   private holderOf(request: SlotRequest): SlotHolder {
-    return this.usesTimers && this.failing.has(request.subscriptionId) ? this.failingHolder : this.ownerOf(request);
+    return this.usesTimers && this.failing.has(request.subscription) ? this.failingHolder : this.ownerOf(request);
   }
 
   private ownerOf({ owner }: SlotRequest): SlotOwner {
@@ -449,11 +458,11 @@ export class EventOutbox {
     return active.normal < share - (settings.reservedForHighPriority ?? 0);
   }
 
-  private takeSlot(holder: SlotHolder, { subscriptionId, priority }: SlotRequest): void {
+  private takeSlot(holder: SlotHolder, { subscription, priority }: SlotRequest): void {
     this.activeAttempts += 1;
     holder.active[priority] += 1;
     // To the end of the turns
-    if (this.failing.delete(subscriptionId)) this.failing.add(subscriptionId);
+    if (this.failing.delete(subscription)) this.failing.add(subscription);
   }
 
   /** Free a slot, then start waiting attempts until none fits. */
@@ -470,17 +479,17 @@ export class EventOutbox {
   private wait(attempt: WaitingAttempt): void {
     this.turns.push(attempt);
     this.ownerOf(attempt).waiting[attempt.priority].push(attempt);
-    const ofSubscription = this.waitingOf.get(attempt.subscriptionId);
+    const ofSubscription = this.waitingOf.get(attempt.subscription);
     if (ofSubscription) ofSubscription.attempts.push(attempt);
-    else this.waitingOf.set(attempt.subscriptionId, { attempts: [attempt] });
+    else this.waitingOf.set(attempt.subscription, { attempts: [attempt] });
   }
 
   private waitNoMore(attempt: WaitingAttempt): void {
     const ofOwner = this.ownerOf(attempt).waiting[attempt.priority];
     ofOwner.splice(ofOwner.indexOf(attempt), 1);
-    const ofSubscription = this.waitingOf.get(attempt.subscriptionId)?.attempts ?? [];
+    const ofSubscription = this.waitingOf.get(attempt.subscription)?.attempts ?? [];
     ofSubscription.splice(ofSubscription.indexOf(attempt), 1);
-    if (ofSubscription.length === 0) this.waitingOf.delete(attempt.subscriptionId);
+    if (ofSubscription.length === 0) this.waitingOf.delete(attempt.subscription);
   }
 
   /**
@@ -521,8 +530,8 @@ export class EventOutbox {
   /** The next attempt of the failing subscription whose turn it is, high priority first; undefined when none fits. */
   private nextFailing(): WaitingAttempt | undefined {
     if (!this.hasSlotFor(this.failingHolder, 'normal')) return undefined;
-    for (const subscriptionId of this.failing) {
-      const waiting = this.waitingOf.get(subscriptionId)?.attempts;
+    for (const subscription of this.failing) {
+      const waiting = this.waitingOf.get(subscription)?.attempts;
       if (waiting) return waiting.find(({ priority }) => priority === 'high') ?? waiting[0];
     }
     return undefined;
@@ -530,24 +539,23 @@ export class EventOutbox {
 
   /**
    * Keep which subscriptions fail: those with more failures in a row than an owner has slots, so that one bad moment for
-   * all of its attempts in flight is not enough. A delivery that arrives ends it, and so does a refresh. The count is
-   * the stored one, which every process adds to: one that has just started learns it with the first that fails there.
+   * all of its attempts in flight is not enough. A delivery that arrives ends it, and so does a refresh. One the
+   * callback refuses for good ends it too, although the stored count goes on: a callback that answers holds no slot.
+   * That count is the one every process adds to: one that has just started learns it with the first that fails there.
    */
-  private noteOutcome(subscriptionId: string, outcome: EventDeliveryOutcome | AttemptError): void {
+  private noteOutcome(subscription: string, outcome: EventDeliveryOutcome | AttemptError): void {
     if (outcome.result === 'error' || (outcome.result === 'waiting' && outcome.reason)) return;
-    // The attempt was for an ended subscription, whose id a newer one can have
-    if (outcome.result === 'dropped' && outcome.reason === 'replaced') return;
     if (outcome.result === 'failed' && outcome.failures === undefined) return;
     const failures = outcome.result === 'failed' ? (outcome.failures ?? 0) : 0;
-    const queue = this.waitingOf.get(subscriptionId);
+    const queue = this.waitingOf.get(subscription);
     if (queue && failures > 0) queue.firstFailureAt ??= Date.now();
     if (failures <= deliverySlotsPerSubscriber(this.options.settings)) {
       // After a stop its queue stays unattempted, whichever of the attempts in flight ends first
-      if (!this.stopped) this.failing.delete(subscriptionId);
-    } else if (!this.failing.has(subscriptionId)) {
+      if (!this.stopped) this.failing.delete(subscription);
+    } else if (!this.failing.has(subscription)) {
       const [first] = this.failing;
       if (this.failing.size >= MAX_FAILING_KNOWN) this.failing.delete(first);
-      this.failing.add(subscriptionId);
+      this.failing.add(subscription);
     }
   }
 
@@ -563,7 +571,7 @@ export class EventOutbox {
     // Kept as it is, so the next process makes the attempt at once. Not when the owner could not be checked: that is
     // stored also on a stop, as the check the next process makes depends on it
     if (signal?.aborted && outcome.result === 'waiting' && !outcome.reason) return;
-    this.noteOutcome(held.record.subscriptionId, outcome);
+    this.noteOutcome(subscriptionKeyOf(held.record), outcome);
     if (outcome.result === 'delivered' || outcome.result === 'dropped') {
       await this.options.storage.delete(RECORD_PREFIX + id);
       this.options.metrics.count(outcome.result, held.record.eventName);

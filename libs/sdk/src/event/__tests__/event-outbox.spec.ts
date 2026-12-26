@@ -503,10 +503,10 @@ describe('EventOutbox', () => {
       const attemptsOfIt = () => started().filter((id) => id === 'sub_back').length;
       const made = attemptsOfIt();
 
-      outbox.noteRefresh('sub_unknown');
+      outbox.noteRefresh({ subscriptionId: 'sub_unknown' });
       await advance(0);
       expect(hanging()).toBe(1);
-      outbox.noteRefresh('sub_back');
+      outbox.noteRefresh({ subscriptionId: 'sub_back' });
       await advance(0);
 
       // Beside the one the failing subscriptions share, the one of its owner
@@ -516,16 +516,17 @@ describe('EventOutbox', () => {
 
     it.each([
       [
-        'stay failing when a delivery of an ended one with their id is dropped',
-        { result: 'dropped', reason: 'replaced' },
-        1,
-      ],
-      [
-        'stay failing when an attempt for an ended one with their id fails',
+        'stay failing when one fails for a subscription that is no longer stored',
         { result: 'failed', category: 'timeout' },
         1,
       ],
       ['are failing no longer when one is dropped because they are gone', { result: 'dropped', reason: 'gone' }, 2],
+      ['are failing no longer when one arrives', delivered, 2],
+      [
+        'are failing no longer when the callback refuses one for good, as it answers',
+        { result: 'dropped', reason: 'refused' },
+        2,
+      ],
     ] as const)('%s', async (_case, outcome, attemptsAtOnce) => {
       const callbacks = hangingCallbacks(2, 'sub_dead', 9);
       const { attempt, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
@@ -538,6 +539,50 @@ describe('EventOutbox', () => {
 
       // One is the slot the failing subscriptions share, a second the one of the owner
       expect(hanging()).toBe(attemptsAtOnce);
+    });
+
+    it.each([
+      ['arrives', delivered],
+      ['is refused for good', { result: 'dropped', reason: 'refused' }],
+      ['is dropped', { result: 'dropped', reason: 'replaced' }],
+    ] as const)('stay failing when a delivery of an ended one with their id %s', async (_case, outcome) => {
+      const callbacks = hangingCallbacks(2, 'sub_dead', 9);
+      const { attempt, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      const ended = { subscriptionCreatedAt: NOW - MINUTE };
+      const stored = { subscriptionCreatedAt: NOW };
+      // In flight when the newer one starts to fail
+      attempt.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, settings.timeoutMs + 1_000));
+        return outcome;
+      });
+      await queue('sub_dead_0', { ...ended, principalKey: 'principal:before' });
+      for (const id of callbacks.keys()) await queue(id, stored);
+      await advance(settings.timeoutMs + 1_000);
+
+      for (const id of callbacks.keys()) await queue(id, stored);
+
+      expect(hanging()).toBe(1);
+    });
+
+    it('leave neither their failures nor what waits of them to a newer subscription with their id', async () => {
+      const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+      const { outbox, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      const ended = { subscriptionId: 'sub_dead_0', subscriptionCreatedAt: NOW - MINUTE };
+      const stored = { subscriptionId: 'sub_dead_0', subscriptionCreatedAt: NOW };
+      for (let index = 0; index < 4; index++) await queue('sub_dead_0', ended);
+      await advance(settings.timeoutMs + 1_000);
+      expect(outbox.waitingCount(ended)).toBe(2);
+      expect(outbox.failingForMs(ended)).toBe(1_000);
+
+      expect(outbox.waitingCount(stored)).toBe(0);
+      expect(outbox.failingForMs(stored)).toBe(0);
+      await queue('sub_dead_0', stored);
+      expect(hanging()).toBe(2);
+      outbox.noteRefresh(stored);
+      await queue('sub_dead_0', stored);
+
+      expect(outbox.waitingCount(stored)).toBe(1);
+      expect(outbox.waitingCount(ended)).toBe(2);
     });
 
     it('leave the slots of their owner to its other subscriptions', async () => {
@@ -704,8 +749,8 @@ describe('EventOutbox', () => {
       for (let index = 0; index < 3; index++) await queue('sub_dead_0');
       await advance(2_000);
 
-      expect(outbox.waitingCount('sub_dead_0')).toBe(1);
-      expect(outbox.failingForMs('sub_dead_0')).toBe(0);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(1);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(0);
     });
 
     it('are counted by how many of their deliveries wait for a slot, and since when they fail meanwhile', async () => {
@@ -718,21 +763,21 @@ describe('EventOutbox', () => {
       await queue('sub_dead_1');
 
       // One of the first subscription's has the slot
-      expect(outbox.waitingCount('sub_dead_0')).toBe(2);
-      expect(outbox.waitingCount('sub_dead_1')).toBe(1);
-      expect(outbox.waitingCount('sub_healthy')).toBe(0);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(2);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_1' })).toBe(1);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_healthy' })).toBe(0);
       await advance(1_500);
       await queue('sub_dead_0');
       // The first is still in flight
-      expect(outbox.failingForMs('sub_dead_0')).toBe(0);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(0);
       await advance(3 * settings.timeoutMs);
-      expect(outbox.waitingCount('sub_dead_0')).toBe(1);
-      expect(outbox.failingForMs('sub_dead_0')).toBe(2 * settings.timeoutMs + 1_500);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(1);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(2 * settings.timeoutMs + 1_500);
       // Its only one failed while none waited
-      expect(outbox.failingForMs('sub_dead_1')).toBe(0);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_1' })).toBe(0);
       await advance(2 * settings.timeoutMs);
-      expect(outbox.waitingCount('sub_dead_0')).toBe(0);
-      expect(outbox.failingForMs('sub_dead_0')).toBe(0);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(0);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(0);
     });
 
     it('are known to another process after one attempt, as the count is the stored one', async () => {
