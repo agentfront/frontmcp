@@ -47,10 +47,10 @@ const BUDGET_LINE =
   '\nBUDGETS: per-caller limits per time window, checked before each call; the calls before a stopped one already ' +
   'ran. budget-exceeded: used up until the window resets (the finding says when); with needs_approval a person may ' +
   'approve that one call, then send the same script again; with denied, after the reset send the stopped call and the ' +
-  'ones after it in a new script. approval-after-effects (needs_changes): a tool with effects already ran in this ' +
-  'script; send the stopped call and the ones after it in a script of their own. budget-unavailable: the budget store ' +
-  'failed; once it answers, send only the calls that did not run, in a new script. A call stopped as it starts fails ' +
-  'with RATE_LIMITED and the same advice.';
+  'others that did not run in a new script. approval-after-effects (needs_changes): a tool with effects already ran ' +
+  'in this script; send the stopped call and the others that did not run in a new script. budget-unavailable: the ' +
+  'budget store failed; once it answers, send only the calls that did not run, in a new script. A call stopped as it ' +
+  'starts fails with RATE_LIMITED and the same advice.';
 
 const BUDGET_PAUSED_LINE = ' With "paused", codecall.resume the run instead, once approved, reset or answered.';
 

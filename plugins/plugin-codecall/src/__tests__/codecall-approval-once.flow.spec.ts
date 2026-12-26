@@ -51,6 +51,18 @@ class MergeUserTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'users.purge',
+  description: 'Deletes a user account and its data',
+  inputSchema: { id: z.string().refine((id) => id !== 'owner', 'the owner stays') },
+  annotations: { destructiveHint: true },
+})
+class PurgeUserTool extends ToolContext {
+  async execute({ id }: { id: string }) {
+    return { purged: id };
+  }
+}
+
 /** A tool of the server that calls a CodeCall tool, and may run as a task. */
 @Tool({
   name: 'ops.close-user',
@@ -275,6 +287,7 @@ const TOOLS = [
   ReadArchiveTool,
   CloseUserTool,
   MergeUserTool,
+  PurgeUserTool,
   CloseThroughCodeCallTool,
   SeveralCallsTool,
   ReadSalaryTool,
@@ -432,6 +445,21 @@ describe('CodeCall: what one call asks a person for (2026-07-28)', () => {
 
       expect(await play([true, false])).toEqual({ asked: 2, status: 'denied' });
     });
+  });
+
+  it('asks once for a call whose arguments the tool refuses, beside one that waits for its approval', async () => {
+    const { call } = await startServer({ review: {} });
+    const args = { script: "return await parallel(['owner', 'u1'], (id) => callTool('users.purge', { id }));" };
+
+    let answer = await call('codecall.execute', args);
+    const asked: string[] = [];
+    while (answer.inputRequests && asked.length < 5) {
+      asked.push(...questionsOf(answer));
+      answer = await call('codecall.execute', args, accepting(answer));
+    }
+
+    expect(asked).toHaveLength(2);
+    expect(answer.structuredContent).toMatchObject({ status: 'tool_error' });
   });
 
   it('asks for the approval of an invoked call and of its script once each', async () => {

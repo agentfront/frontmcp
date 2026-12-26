@@ -167,6 +167,22 @@ describe('RunJournal', () => {
     expect(reachedTool(entry)).toBe(phase === 'execute');
   });
 
+  it('has the calls and kept values of the run it replays as their record has them, whatever the script does now', () => {
+    const recorded = new RunJournal({ keepResults: true });
+    recorded.begin('codecall.keep', { name: 'total', value: 1 }, 0).succeed(undefined);
+    recorded.begin('users.get', { id: 'u1' }, 2).succeed({ id: 'u1' });
+    const replay = new RunReplay({ journal: [...recorded.close()] });
+    const journal = new RunJournal({ keepResults: true, replay });
+    journal.begin('codecall.keep', { name: 'total', value: 2 }, 0).fail(new Error('another value'));
+    journal.begin('users.update', { id: 'u1' }, 1).succeed({ id: 'u1' });
+
+    expect(journal.entriesOfRun).toMatchObject([
+      { position: 1, kind: 'keep', name: 'total', outcome: 'success' },
+      { position: 2, tool: 'users.update' },
+      { position: 3, tool: 'users.get', outcome: 'success' },
+    ]);
+  });
+
   it('drops the results it kept once they pass maxResultBytes, and its run can no longer be replayed', () => {
     const replay = new RunReplay();
     replay.appliedByRuntime(true);

@@ -611,7 +611,7 @@ describe('CodeCall budgets', () => {
     const description = await executeDescriptionOf(ada);
     expect(description).toContain('| timeout | needs_changes | needs_approval | denied\n');
     expect(description).toContain('approval-after-effects (needs_changes)');
-    expect(description).toContain('send the stopped call and the ones after it in a script of their own');
+    expect(description).toContain('send the stopped call and the others that did not run in a new script');
     expect(description).toContain('BUDGETS: ');
     expect(description).toContain('the calls before a stopped one already ran');
     expect(description).toContain('budget-unavailable: the budget store failed; once it answers');

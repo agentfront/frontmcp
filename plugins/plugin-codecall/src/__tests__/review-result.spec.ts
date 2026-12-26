@@ -1,4 +1,4 @@
-import { unpausedResultOf } from '../review/review-result';
+import { unpausedResultOf, withNote } from '../review/review-result';
 import type { PendingApproval } from '../review/run-review';
 
 const pending: PendingApproval = {
@@ -21,5 +21,59 @@ describe('unpausedResultOf', () => {
 
     expect(unpausedResultOf(asked, pending, [])).toBe(asked);
     expect(unpausedResultOf({ status: 'ok', result: 1 }, pending, ['mail.send'])).toEqual({ status: 'ok', result: 1 });
+  });
+});
+
+describe('withNote', () => {
+  const finding = (message: string) => ({ rule: 'corrected-arguments', message });
+
+  it('says it where the agent reads why the run ended', () => {
+    const error = { source: 'tool' as const, message: 'Tool "x" failed', toolName: 'x' };
+
+    expect(withNote({ status: 'ok', result: 1, logs: ['a'] }, 'It is over')).toMatchObject({
+      logs: ['a', 'It is over'],
+    });
+    expect(withNote({ status: 'denied', reason: 'no' }, 'It is over')).toMatchObject({ reason: 'no. It is over' });
+    expect(withNote({ status: 'denied', reason: 'no.' }, 'It is over')).toMatchObject({ reason: 'no. It is over' });
+    expect(withNote({ status: 'tool_error', error }, 'It is over')).toMatchObject({
+      error: { message: 'Tool "x" failed. It is over', toolName: 'x' },
+    });
+    expect(withNote({ status: 'needs_changes', findings: [finding('a')] }, 'It is over')).toMatchObject({
+      findings: [finding('a'), finding('It is over')],
+    });
+  });
+
+  it('leaves out that a call wants a script of its own', () => {
+    const ownScript = { rule: 'approval-after-effects', message: 'x needs a person', suggestion: 'Send only x' };
+
+    expect(withNote({ status: 'needs_changes', findings: [ownScript] }, 'It is over')).toEqual({
+      status: 'needs_changes',
+      findings: [finding('It is over')],
+    });
+  });
+
+  it('keeps the reason of another finding, not its suggestion', () => {
+    const overBudget = { rule: 'budget-exceeded', message: 'The budget is used up', toolName: 'x' };
+    const findings = [{ ...overBudget, suggestion: 'Send x and the calls after it' }];
+
+    expect(withNote({ status: 'denied', reason: 'no', findings }, 'It is over')).toStrictEqual({
+      status: 'denied',
+      reason: 'no. It is over',
+      findings: [overBudget],
+    });
+    expect(withNote({ status: 'needs_changes', findings }, 'It is over')).toStrictEqual({
+      status: 'needs_changes',
+      findings: [overBudget, finding('It is over')],
+    });
+  });
+
+  it('asks nobody for an approval nothing goes on with, and changes nothing without a note', () => {
+    const asked = { status: 'needs_approval' as const, reason: 'destructive', approval: { id: 'a', toolName: 'x' } };
+
+    expect(withNote(asked, 'It is over')).toEqual({
+      status: 'needs_changes',
+      findings: [finding('destructive. It is over')],
+    });
+    expect(withNote(asked, undefined)).toBe(asked);
   });
 });
