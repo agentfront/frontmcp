@@ -17,6 +17,11 @@ export function refusedInput(tool: McpOpenAPITool, problem: string): InvalidInpu
   return new InvalidInputError(`${problem} (operation '${tool.name}')`);
 }
 
+/** A value of an input transform the operation can't be sent with: no call can change that. */
+export function refusedValue(tool: McpOpenAPITool, problem: string): Error {
+  return new Error(`inputTransforms: ${problem} (operation '${tool.name}')`);
+}
+
 /** A path parameter that would name another path than the operation's. */
 export function refusedPath(tool: McpOpenAPITool, key: string, problem: string): PublicMcpError {
   return new PublicMcpError(

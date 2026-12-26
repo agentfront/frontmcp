@@ -373,15 +373,30 @@ OpenapiAdapter.init({
 });
 ```
 
-An `inputKey` must name an input of the tool: a value injected for any other key is not sent. The adapter warns at
-startup (`inputTransforms: tool '<name>' has no input '<key>'`, or `no tool has an input '<key>'` for a `global` one),
-once per tool and key, and keeps starting. The headers the HTTP client sets (`Authorization`, `Accept`,
-`Content-Type`, `Host`, `X-Forwarded-*`) are not inputs, and an object body that takes properties it doesn't name is
-one `body` input; up to 1.12.2 a transform could fill them. Send such a header with `additionalHeaders` (a fixed value)
-or `headersMapper` (from the request context), and set a body property with `bodyMapper`.
+An `inputKey` is the name of a parameter or of a top-level body field of the operation, or an input of the tool. The
+injected value fills every parameter and top-level body field of that name: for an `id` in the query and in the body,
+which are the inputs `queryId` and `bodyId`, `inputKey: 'id'` fills both and `inputKey: 'queryId'` that one. For the one
+place only, no entry for `id` may apply to the tool: use `perTool` or `generator` for it, not `global`. A line at
+startup names the places. In an object body that is one `body` input (it takes properties it doesn't name), the top-level
+property is filled where the document names it, in a body of its own when the call leaves out an optional one that
+requires nothing else. Where only some variants of the body (`oneOf`, `anyOf`) name it, the value is sent only when the
+call has the name, and a line at startup says so. Set a property of a nested object, or of the items of a body that is a
+list, with `bodyMapper`. An injected list or object is left out where the request can't carry it, as in an object whose
+properties are sent under their own names. A value for the input of a security scheme goes to that credential alone:
+another parameter or body field of the name is not listed, or stays an argument of the call where the document requires
+it. Names of headers are compared without case, all others are exact, except in an object whose properties are sent as
+pairs (a query, a form or cookies): there `ID` and `id[]` count as `id`.
+
+A value injected for any other key is not sent. The adapter warns at startup
+(`inputTransforms: tool '<name>' has no input '<key>'`, or `no tool has an input '<key>'` for a `global` one), once per
+tool and key, and keeps starting. The headers the HTTP client sets (`Authorization`, `Accept`, `Content-Type`, `Host`,
+`X-Forwarded-*`) are not inputs; up to 1.12.2 a transform could fill them. Send such a header with `additionalHeaders`
+(a fixed value) or `headersMapper` (from the request context).
 
 When the model sends a value for an injected input anyway, that value is dropped before the arguments are checked and
-the injected one is sent (in 1.9.2 such a call was refused with `Unrecognized key`).
+the injected one is sent (in 1.9.2 such a call was refused with `Unrecognized key`). One property the tool still lists: a
+body field that stands inside `oneOf`, `anyOf` or `allOf`. The model's value for it is checked like any other argument,
+and then replaced.
 
 ## Generated Tool Metadata
 
