@@ -3,10 +3,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  conflictBranch,
   decideExistingBranch,
   decideLocalRun,
   findHandoffIssue,
@@ -804,13 +805,23 @@ describe('local runs: reuse, resume and refusals', () => {
 
   test('open the PR for a pushed branch with the same picks and no PR, after a failed gh pr create', () => {
     assert.deepEqual(decideLocalRun({ remote: { tree: 'a' }, fresh: 'a' }), { action: 'open-pull-request' });
-    assert.deepEqual(decideLocalRun({ remote: { tree: 'b' }, local: { tree: 'b' }, fresh: 'a' }), {
-      action: 'open-pull-request',
-    });
-    assert.deepEqual(decideLocalRun({ remote: { tree: 'b' }, local: { tree: 'c' }, fresh: 'a' }), {
-      action: 'refuse',
-      reason: 'remote-differs',
-    });
+  });
+
+  test('refuse a pushed branch that differs from the fresh picks, also when the local branch is the same as it', () => {
+    const refuse = { action: 'refuse', reason: 'remote-differs' };
+    assert.deepEqual(decideLocalRun({ remote: { tree: 'b' }, local: { tree: 'b' }, fresh: 'a' }), refuse);
+    assert.deepEqual(decideLocalRun({ remote: { tree: 'b' }, local: { tree: 'c' }, fresh: 'a' }), refuse);
+    assert.deepEqual(decideLocalRun({ remote: { tree: 'b' }, fresh: 'a' }), refuse);
+  });
+
+  test('a run that stops at a conflict leaves its picks on a branch name that is free', () => {
+    const taken =
+      (...names) =>
+      (name) =>
+        names.includes(name);
+    assert.equal(conflictBranch('fix/x', taken()), 'fix/x');
+    assert.equal(conflictBranch('fix/x', taken('fix/x')), 'fix/x-retry');
+    assert.equal(conflictBranch('fix/x', taken('fix/x', 'fix/x-retry', 'fix/x-retry-2')), 'fix/x-retry-3');
   });
 
   test('find the worktree that has a branch checked out', () => {
@@ -861,6 +872,140 @@ describe('local runs: reuse, resume and refusals', () => {
         '  node scripts/cherry-pick-stack.mjs local-pr 1686',
       ].join('\n'),
     );
+  });
+});
+
+describe('local-pr in a checkout', () => {
+  const branch = 'fix/x-cherry-pick-main';
+  let scratch;
+  let repo;
+  let env;
+
+  function git(...args) {
+    const res = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout.trim();
+  }
+
+  async function commit(file, content, message) {
+    await fs.writeFile(path.join(repo, file), content);
+    git('add', '-A');
+    git('commit', '-q', '-m', message);
+    return git('rev-parse', 'HEAD');
+  }
+
+  function localPr() {
+    const script = path.join(repo, 'scripts', 'cherry-pick-stack.mjs');
+    return spawnSync(process.execPath, [script, 'local-pr', '7'], { cwd: repo, encoding: 'utf8', env });
+  }
+
+  /** `main` and `release/1.0.x` with one PR (#7) merged to the release branch, and stand-ins for gh and yarn. */
+  beforeEach(async () => {
+    scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'cherry-pick-local-')));
+    repo = path.join(scratch, 'repo');
+    const bin = path.join(scratch, 'bin');
+    await fs.mkdir(bin);
+    env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, GH_LOG: path.join(scratch, 'gh.log') };
+    spawnSync('git', ['init', '-q', '--bare', '-b', 'main', path.join(scratch, 'origin.git')]);
+    spawnSync('git', ['clone', '-q', path.join(scratch, 'origin.git'), repo]);
+    git('config', 'user.email', 'maintainer@example.com');
+    git('config', 'user.name', 'Maintainer');
+    await fs.mkdir(path.join(repo, 'scripts'));
+    for (const file of ['cherry-pick-stack.mjs', 'cherry-pick-commits.mjs']) {
+      await fs.copyFile(path.join(__dirname, file), path.join(repo, 'scripts', file));
+    }
+    await fs.writeFile(path.join(repo, 'scripts', 'normalize-internal-versions.mjs'), '');
+    await commit('shared.txt', 'start\n', 'start');
+    git('push', '-q', 'origin', 'HEAD:refs/heads/main');
+    git('checkout', '-q', '-b', 'release/1.0.x');
+    const merged = await commit('shared.txt', 'changed by #7\n', 'fix: x (#7)');
+    git('push', '-q', 'origin', 'release/1.0.x');
+    git('fetch', '-q', 'origin');
+
+    const pullRequest = {
+      title: 'fix: x',
+      merged_at: '2026-11-04T23:22:41Z',
+      merge_commit_sha: merged,
+      base: { ref: 'release/1.0.x' },
+      head: { ref: 'fix/x' },
+      user: { login: 'octocat', id: 583231 },
+    };
+    await fs.writeFile(path.join(scratch, 'pr.json'), JSON.stringify(pullRequest));
+    const gh = [
+      '#!/bin/sh',
+      'echo "$1 $2" >> "$GH_LOG"',
+      'case "$1 $2" in',
+      '  "repo view") echo main ;;',
+      `  "api "*) cat "${path.join(scratch, 'pr.json')}" ;;`,
+      '  "pr list") ;;',
+      '  "pr create") echo https://example.test/pull/8 ;;',
+      '  "pr comment") ;;',
+      '  *) echo "unexpected: gh $*" >&2; exit 1 ;;',
+      'esac',
+      '',
+    ];
+    await fs.writeFile(path.join(bin, 'gh'), gh.join('\n'), { mode: 0o755 });
+    await fs.writeFile(path.join(bin, 'yarn'), '#!/bin/sh\n', { mode: 0o755 });
+  });
+
+  afterEach(async () => {
+    await fs.rm(scratch, { recursive: true, force: true });
+  });
+
+  async function changeMain(file, content) {
+    git('checkout', '-q', '--detach', 'origin/main');
+    await commit(file, content, `change ${file}`);
+    git('push', '-q', 'origin', 'HEAD:refs/heads/main');
+    git('checkout', '-q', 'release/1.0.x');
+  }
+
+  test('a rerun does not open a PR for a pushed branch that lacks what a fresh pick has', async () => {
+    const first = localPr();
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.stdout.trim(), 'https://example.test/pull/8');
+    git('checkout', '-q', 'release/1.0.x');
+
+    // The same picks: the PR of the pushed branch is opened. From another base: refused, and nothing is opened.
+    const again = localPr();
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stderr, /origin already has fix\/x-cherry-pick-main with these picks/);
+    git('checkout', '-q', 'release/1.0.x');
+    await changeMain('other.txt', 'new on main\n');
+    await fs.rm(env.GH_LOG);
+    const refused = localPr();
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /it differs from a fresh cherry-pick of #7/);
+    assert.ok(!(await fs.readFile(env.GH_LOG, 'utf8')).includes('pr create'));
+    assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'release/1.0.x');
+  });
+
+  for (const where of ['here', 'on origin']) {
+    test(`a conflict leaves the picks on a branch of their own when the branch exists ${where}`, async () => {
+      await changeMain('shared.txt', 'changed on main\n');
+      const kept = git('rev-parse', 'origin/release/1.0.x');
+      if (where === 'here') git('branch', branch, kept);
+      else git('push', '-q', 'origin', `${kept}:refs/heads/${branch}`);
+
+      const res = localPr();
+      assert.equal(res.status, 1);
+      assert.equal(git('symbolic-ref', '--short', 'HEAD'), `${branch}-retry`);
+      assert.equal(git('rev-parse', where === 'here' ? branch : `origin/${branch}`), kept);
+      assert.match(
+        res.stderr,
+        /fix\/x-cherry-pick-main already exists, so the picks so far are on fix\/x-cherry-pick-main-retry\./,
+      );
+      assert.match(res.stderr, /\n {2}git push origin fix\/x-cherry-pick-main-retry\n/);
+      assert.match(res.stderr, / --head fix\/x-cherry-pick-main-retry /);
+      assert.match(res.stderr, /git branch -D fix\/x-cherry-pick-main-retry\)/);
+    });
+  }
+
+  test('a conflict on a branch that is new keeps its name', async () => {
+    await changeMain('shared.txt', 'changed on main\n');
+    const res = localPr();
+    assert.equal(res.status, 1);
+    assert.equal(git('symbolic-ref', '--short', 'HEAD'), branch);
+    assert.match(res.stderr, /\n {2}git push origin fix\/x-cherry-pick-main\n/);
   });
 });
 
@@ -984,6 +1129,15 @@ describe('the cherry-pick branch on origin', () => {
     assert.deepEqual(decideExistingBranch({ sha, pullRequests: closedThenOpen, committers: [other] }), keep);
   });
 
+  test('leave a branch an open PR is based on alone, whatever became of its own PR', () => {
+    const basedOnBranch = [{ url, state: 'OPEN', headRefOid: 'its own' }];
+    const keep = { action: 'keep', reason: 'base-of-pull-request', pullRequest: url };
+    const merged = [{ url: `${url}1`, state: 'MERGED', headRefOid: sha }];
+    assert.deepEqual(decideExistingBranch({ sha, basedOnBranch, committers: [] }), keep);
+    assert.deepEqual(decideExistingBranch({ sha, basedOnBranch, committers: [WORKFLOW_COMMITTER] }), keep);
+    assert.deepEqual(decideExistingBranch({ sha, basedOnBranch, pullRequests: merged, committers: [other] }), keep);
+  });
+
   test('start over on a branch with no open PR whose commits nothing needs', () => {
     assert.deepEqual(decideExistingBranch({ sha, committers: [] }), { action: 'replace', reason: 'on-base' });
     assert.deepEqual(
@@ -1034,6 +1188,16 @@ describe('the cherry-pick branch on origin', () => {
       ].join('\n'),
     );
     const single = { kind: 'pull-request', number: 1686, branch: 'fix/x-cherry-pick-main', base: 'main' };
+    assert.equal(
+      renderBranchLeftAlone({ action: 'keep', reason: 'base-of-pull-request', pullRequest: url }, single),
+      [
+        '## Cherry-pick branch left as it is',
+        '',
+        `${url} is open against \`fix/x-cherry-pick-main\`, and deleting that branch would close it, so this run left the branch alone: it did not cherry-pick #1686, push, or open an issue.`,
+        '',
+        'If `main` still needs #1686, merge or close that PR first, or give it another base, then run `node scripts/cherry-pick-stack.mjs local-pr 1686` from a checkout of the release branch.',
+      ].join('\n'),
+    );
     assert.equal(
       renderBranchLeftAlone({ action: 'leave' }, single),
       [
@@ -1122,7 +1286,7 @@ describe('the cherry-pick branch on origin', () => {
       return git(repo, 'rev-parse', 'HEAD');
     }
 
-    function branch(pullRequests = [], kind = 'stack') {
+    function branch(pullRequests = [], basedOnBranch = [], kind = 'stack') {
       const res = spawnSync(
         process.execPath,
         [scriptPath, 'branch', kind, '1724', 'cherry-pick/stack-1724-main', 'main'],
@@ -1132,7 +1296,11 @@ describe('the cherry-pick branch on origin', () => {
           env: {
             ...process.env,
             PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-            FAKE_PRS: JSON.stringify(pullRequests),
+            FAKE_BRANCH: 'cherry-pick/stack-1724-main',
+            // GitHub answers with one page, the newest first
+            FAKE_PRS: JSON.stringify(pullRequests.slice(0, 100)),
+            FAKE_OPEN_PRS: JSON.stringify(pullRequests.filter(({ state }) => state === 'OPEN')),
+            FAKE_BASED_PRS: JSON.stringify(basedOnBranch),
           },
         },
       );
@@ -1149,9 +1317,20 @@ describe('the cherry-pick branch on origin', () => {
       git(scratch, 'clone', '-q', origin, repo);
       commitAs('test@example.com', 'start');
       git(repo, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
-      // A stand-in for gh: `gh pr list` prints the PRs the test gives it.
+      // A stand-in for gh: `gh pr list` prints the PRs the test gives it, those from the branch (all of them or the
+      // open ones) or those onto it.
       await fs.mkdir(bin);
-      await fs.writeFile(path.join(bin, 'gh'), '#!/bin/sh\nprintf "%s" "$FAKE_PRS"\n', { mode: 0o755 });
+      const answers = [
+        '#!/bin/sh',
+        'case "$*" in',
+        '  "pr list --head $FAKE_BRANCH --state all "*) printf "%s" "$FAKE_PRS" ;;',
+        '  "pr list --head $FAKE_BRANCH --state open "*) printf "%s" "$FAKE_OPEN_PRS" ;;',
+        '  "pr list --base $FAKE_BRANCH --state open "*) printf "%s" "$FAKE_BASED_PRS" ;;',
+        '  *) echo "unexpected: gh $*" >&2; exit 1 ;;',
+        'esac',
+        '',
+      ];
+      await fs.writeFile(path.join(bin, 'gh'), answers.join('\n'), { mode: 0o755 });
     });
 
     after(async () => {
@@ -1175,7 +1354,32 @@ describe('the cherry-pick branch on origin', () => {
         out.comment,
         /^## Cherry-pick PR already open\n\nhttps:\/\/github\.com\/agentfront\/frontmcp\/pull\/1727 already uses/,
       );
-      assert.deepEqual(branch([], 'pull-request').action, 'leave');
+      assert.deepEqual(branch([], [], 'pull-request').action, 'leave');
+    });
+
+    test('keep a branch whose open PR is older than a page of its closed ones', () => {
+      git(repo, 'checkout', '-q', '-B', 'leftover', 'origin/main');
+      const sha = commitAs(WORKFLOW_COMMITTER, 'picked by the workflow');
+      git(repo, 'push', '-q', '-f', 'origin', 'HEAD:refs/heads/cherry-pick/stack-1724-main');
+      const closed = Array.from({ length: 100 }, (_, i) => ({
+        url: `closed ${i}`,
+        state: 'CLOSED',
+        headRefOid: 'old',
+      }));
+      const url = 'https://github.com/agentfront/frontmcp/pull/1727';
+      const out = branch([...closed, { url, state: 'OPEN', headRefOid: sha }]);
+      assert.deepEqual([out.action, out.reason, out.pullRequest], ['keep', 'open-pull-request', url]);
+    });
+
+    test('keep the branch an open PR is based on, and print the comment naming that PR', () => {
+      const url = 'https://github.com/agentfront/frontmcp/pull/1727';
+      const out = branch([], [{ url, state: 'OPEN', headRefOid: 'its own' }]);
+      assert.deepEqual([out.action, out.reason, out.pullRequest], ['keep', 'base-of-pull-request', url]);
+      assert.ok(
+        out.comment.startsWith(
+          `## Cherry-pick branch left as it is\n\n${url} is open against \`cherry-pick/stack-1724-main\``,
+        ),
+      );
     });
 
     test("replace the workflow's own leftover with no PR, naming the head to delete", () => {
