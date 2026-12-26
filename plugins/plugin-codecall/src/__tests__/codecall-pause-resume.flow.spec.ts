@@ -17,8 +17,10 @@ import {
   LogLevel,
   LogTransport,
   LogTransportInterface,
+  Plugin,
   Tool,
   ToolContext,
+  ToolHook,
   z,
   type CallToolResult,
   type ConnectOptions,
@@ -122,6 +124,18 @@ class LookupOrderTool extends ToolContext {
   }
 }
 
+/** Holds a peek before its tool, or in it, until a test lets it go on. */
+let peekHeld: { at: 'hook' | 'tool'; until: Promise<void> } | undefined;
+const heldAt = async (place: 'hook' | 'tool') => (peekHeld?.at === place ? peekHeld.until : undefined);
+
+@Plugin({ name: 'peek-holder' })
+class PeekHolderPlugin {
+  @ToolHook.Will('execute')
+  async hold(flowCtx: { rawInput?: { request?: { params?: { name?: string } } } }) {
+    if (flowCtx.rawInput?.request?.params?.name === 'orders.peek') await heldAt('hook');
+  }
+}
+
 @Tool({
   name: 'orders.peek',
   description: 'Peeks at an order',
@@ -131,6 +145,7 @@ class LookupOrderTool extends ToolContext {
 class PeekOrderTool extends ToolContext {
   async execute(args: { id: string }) {
     calls.push({ tool: 'orders.peek', args });
+    await heldAt('tool');
     return { id: args.id };
   }
 }
@@ -185,7 +200,7 @@ function serverConfig(options: CodeCallPluginOptionsInput, elicitation = false) 
       PeekOrderTool,
       VoidOrderTool,
     ],
-    plugins: [CodeCallPlugin.init({ mode: 'codecall_only', ...options })],
+    plugins: [CodeCallPlugin.init({ mode: 'codecall_only', ...options }), PeekHolderPlugin],
   })
   class ShopApp {}
 
@@ -905,6 +920,38 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect(answer).not.toHaveProperty('paused');
     expect(onElicitation).not.toHaveBeenCalled();
     expect([called('orders.void'), called('orders.refund')]).toEqual([0, 1]);
+  });
+
+  it.each<['hook' | 'tool', string, number]>([
+    ['hook', '', 0],
+    [
+      'tool',
+      '. Still under way when the run ended: call 3 ("orders.peek"); check the effect of each before you send it again',
+      1,
+    ],
+  ])('says of a read held in a %s what still holds after the answer, when nobody is asked', async (at, note, peeks) => {
+    let endPeek: () => void = () => undefined;
+    peekHeld = { at, until: new Promise((resolve) => (endPeek = resolve)) };
+    const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
+    const config = serverConfig({ vm, runs: { storage: { type: 'memory' } }, review: { timeoutMs: 1000 } }, true);
+    const client = await open(config, `held-${at}-${runtime}`, { onElicitation });
+    const script =
+      "await callTool('orders.lookup', { number: 1 });\n" +
+      "return await parallel(['o1', 'o2'], async (id) =>\n" +
+      "  id === 'o1' ? await callTool('orders.void', { id }) : await callTool('orders.peek', { id }),\n" +
+      ');';
+
+    const answer = await call<Answer & { reason?: string }>(client, 'codecall.execute', { script });
+    endPeek();
+    peekHeld = undefined;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(answer.status).toBe('denied');
+    expect(answer.reason?.split('nobody was asked to approve it. ')[1]).toBe(
+      `"orders.lookup" already ran; send only the calls that did not run, in a new script${note}`,
+    );
+    expect(onElicitation).not.toHaveBeenCalled();
+    expect([called('orders.void'), called('orders.peek')]).toEqual([0, peeks]);
   });
 
   it('asks a person when nothing ran before the approval, and nobody after a read, when the run cannot pause', async () => {

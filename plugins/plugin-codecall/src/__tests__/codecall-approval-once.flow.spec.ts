@@ -1050,7 +1050,7 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     expect(answer.structuredContent).toMatchObject({
       status: 'denied',
       reason: expect.stringMatching(
-        /did not end in time, so the approved one did not run\. "users\.watch" already ran/,
+        /so the approved one did not run\. Send only .*\. Still under way when the run ended: call 1 \("users\.watch"\); check/,
       ),
     });
     expect(closed).toEqual([]);

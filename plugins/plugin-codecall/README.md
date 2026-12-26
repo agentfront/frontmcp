@@ -382,10 +382,14 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   pause, since the arguments are kept for the paused call only. The answer has no `paused` (a `needs_approval` becomes
   `needs_changes` with the finding `corrected-arguments`: nothing would use the approval) and says that the run is over,
   which call did not run with the corrected arguments (its position and tool, never the arguments), and every call that
-  already ran. Send the calls that did not run, and only those, in a new script; any other finding, for example of a
-  budget, has no `suggestion` there. What the run kept with [`keep`](#keep-and-recall) stays: `kept` names it, and the
-  new script can `recall` it instead of keeping it again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all
-  instances that share `runs.storage` together: this holds once each has this version.
+  already ran. A call that was in its tool as the run ended is named apart, as still under way: check its effect before
+  you send it again. Any other call that had not reached its tool by then does not run any more, and is not named. Send
+  the calls that did not run, and only those, in a new script; any other finding, for example of a budget, has no
+  `suggestion` there. The answer has no results of the calls that ran, so a script keeps what a later one may need with
+  [`keep`](#keep-and-recall). What the run kept stays for its `keep.ttlSeconds`: `kept` names it, and the new script can
+  `recall` it instead of keeping it again. `recall` gives `undefined` once the value expired, and the newer value once
+  the name was kept again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all instances that share
+  `runs.storage` together: this holds once each has this version.
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has. When a resumed run stops again and its record has no room, it is not paused, as with
@@ -693,7 +697,8 @@ with effects has run (one without `readOnlyHint`, or with `destructiveHint`: sen
 finding (`approval-after-effects`) names those tools, which already ran, and asks for the call and the others that did
 not run in a new script. No approval is asked for, by elicitation either. When only tools without effects ran, nobody is
 asked through elicitation either, since the script would stop at that call again: it waits for the Approval plugin
-(`needs_approval`), or is `denied` without it, saying which calls already ran, so the rest goes in a new script. On
+(`needs_approval`), or is `denied` without it, saying which calls already ran and which were still under way, so the
+rest goes in a new script: a call that had not reached its tool by then does not run any more. On
 protocol 2026-07-28 a person is asked in one such case: a call beside the one to approve took too long to end. The
 client's retry runs the script again, and the approved call runs if the other one ends in time, else it is `denied`.
 

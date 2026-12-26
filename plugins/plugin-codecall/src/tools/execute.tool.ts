@@ -57,6 +57,7 @@ import {
 import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import {
+  callsStillRunning,
   reviewDecisionOf,
   reviewResultOf,
   unpausedResultOf,
@@ -85,6 +86,7 @@ import {
   pendingCallOf,
   retrySourceOf,
   sentArgumentsOf,
+  stillUnderWay,
   type PausedRun,
 } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
@@ -117,6 +119,7 @@ import {
 import { hidingFromCaller, isOutOfReach, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
+import { ExecutionEndedError } from '../services/runtime/execution-gate';
 import { argumentsRefusalOf } from '../services/runtime/sequence-checks.adapter';
 import { buildToolNamespaces, extractResultFromCallToolResult, toPlainJson } from '../utils';
 import { toClientErrorMessage } from '../utils/client-error-message';
@@ -336,7 +339,8 @@ const MAX_NAMED_TOOLS = 10;
 function alreadyRanIn(journal: readonly CodeCallJournalEntry[]): string | undefined {
   const calls = new Map<string, number>();
   for (const entry of journal) {
-    if (entry.kind === undefined && reachedTool(entry)) calls.set(entry.tool, (calls.get(entry.tool) ?? 0) + 1);
+    if (entry.kind === undefined && entry.outcome !== 'unfinished' && reachedTool(entry))
+      calls.set(entry.tool, (calls.get(entry.tool) ?? 0) + 1);
   }
   if (calls.size === 0) return undefined;
   const names = [...calls].map(([tool, count]) => (count > 1 ? `"${tool}" (${count} calls)` : `"${tool}"`));
@@ -352,20 +356,27 @@ function unapprovedAttemptOf(attempt: ReviewedAttempt, reason: string, why: stri
 
 /**
  * The result of a run that ended: the `denied` of one nobody approved also names the calls that ran before, with those
- * of the run it resumed that its script left out this time. One that stays paused names none: its resume goes on from
- * them, and a new script with the calls that did not run would make the paused call too. Any result says so when the
- * call the run was resumed with corrected arguments for did not run with them.
+ * of the run it resumed that its script left out this time, and those still in their tools; no other call runs then. One
+ * that stays paused names none: its resume goes on from them, and a new script with the calls that did not run would make
+ * the paused call too. Any result says so when the call the run was resumed with corrected arguments for did not run with
+ * them.
  */
 function endedResultOf(
   result: CodeCallExecuteResult,
   { result: ended, journal, unapproved }: ReviewedAttempt,
 ): CodeCallExecuteResult {
   const notRun = correctedCallNotRunOf(journal, result.status);
-  if (notRun) return withNote(ended, notRun);
+  if (notRun) {
+    journal.callOff();
+    return withNote(ended, notRun);
+  }
   if (!unapproved || result.status !== 'denied') return result;
   const ran = alreadyRanIn([...journal.entriesSoFar(), ...(journal.replay?.callsNotMade ?? [])]);
-  if (!ran) return result;
-  return { ...result, reason: `${result.reason}. ${ran}; send only the calls that did not run, in a new script` };
+  const underWay = journal.entriesSoFar().filter((entry) => journal.isUnderWay(entry));
+  journal.callOff();
+  if (!ran && underWay.length === 0) return result;
+  const reason = `${result.reason}. ${ran ? `${ran}; send` : 'Send'} only the calls that did not run, in a new script`;
+  return { ...result, reason: underWay.length > 0 ? `${reason}. ${stillUnderWay(underWay)}` : reason };
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -1307,6 +1318,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
                 // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
                 beforeExecute: async () => {
                   if (review?.reachedNoTool(call?.callIndex)) throw new ToolNotFoundError(name);
+                  if (journal.isCalledOff) throw new ExecutionEndedError(`tool "${name}"`);
                   if (stoppedFor === undefined) await budgetedCall?.dispatch.beforeExecute();
                   if (signal?.aborted) {
                     await budgetedCall?.cancel();
@@ -1317,6 +1329,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
                     await budgetedCall?.cancel();
                     markStopped(call);
                     throw stoppedFor.signal;
+                  }
+                  // The run may have ended while the call waited for its budget
+                  if (!journal.mayEnterTool(call?.callIndex)) {
+                    await budgetedCall?.cancel();
+                    throw new ExecutionEndedError(`tool "${name}"`);
                   }
                   // The run ended before this call got here, and its request can be sent again
                   if (!this.call.reachesTool(reached, hasEffects)) {
@@ -1548,16 +1565,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
         audit?.logExecutionTimeout(executionId, script, durationMs);
         // A tool that was still running when the script ended may yet complete: say so, since
         // nothing rolls its effects back.
-        const pending = executionResult.stats?.pendingToolCalls ?? 0;
+        const stillRunning = callsStillRunning(executionResult.stats?.pendingToolCalls ?? 0);
         return {
           status: 'timeout',
           error: {
-            message:
-              `Script execution timed out after ${config.getAll().resolvedVm.timeoutMs}ms` +
-              (pending > 0
-                ? ` (${pending} tool call${pending === 1 ? ' was' : 's were'} still running; ` +
-                  'the script did not receive the result, and the effects are not rolled back)'
-                : ''),
+            message: `Script execution timed out after ${config.getAll().resolvedVm.timeoutMs}ms${stillRunning}`,
           },
         };
       }

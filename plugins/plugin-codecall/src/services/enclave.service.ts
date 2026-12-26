@@ -495,7 +495,7 @@ export default class EnclaveService {
     const cancellation = cancellationOf(signal, () => gate.close());
     try {
       if (signal?.aborted) return cancelledResult(logs);
-      const running = runner.run(script);
+      const running = runner.run(script).finally(() => gate.endScript());
       const result = await Promise.race([running, cancellation.cancelled]);
       if (!result) {
         abandoned = running;
