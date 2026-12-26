@@ -25,6 +25,8 @@ export interface InjectedPlace {
   isNamed: boolean;
   /** Whether the object takes properties the document doesn't name, and this is one of them. */
   isFreeForm?: boolean;
+  /** Whether some API reads its name as that of a credential sent beside the object, which goes before it. */
+  isOfCredential?: boolean;
   /** Whether the tool still lists the property, because a part of the object's schema (`oneOf`, `allOf`) has it. */
   isListed?: boolean;
   /** Its name in the request, where each property is sent as a pair of its own. */

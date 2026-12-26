@@ -140,10 +140,16 @@ class SentNames {
   }
 }
 
-/** A test for the names that some API reads as one of these, as a part of it, or as what it is a part of. */
-export function namesReadAs(names: readonly string[]): (name: string) => boolean {
+/**
+ * A test for the names that some API reads as one of these, as a part of it, or as what it is a part of.
+ *
+ * @param object - The `deepObject` the tested names are in: one of these that it is within is none of them
+ */
+export function namesReadAs(names: readonly string[], object?: string): (name: string) => boolean {
   const sent = new SentNames();
-  for (const name of names) sent.add(name, name);
+  for (const name of names) {
+    if (object === undefined || !isBeginningOf(name, object)) sent.add(name, name);
+  }
   return (name) => sent.ownerOf(name) !== undefined;
 }
 
@@ -189,9 +195,24 @@ export class ObjectNames {
       const isOthers = value.isInjected && other !== undefined;
       throw isOthers ? this.refusedName(other, name, value.key) : this.refusedName(value, name, owner);
     }
-    this.assertSetOnce(value, value.isInjected ? sent : sent.filter((property) => !properties.includes(property)));
+    const filled = sent.filter((property) => !properties.includes(property));
+    this.assertNoCredential(value, filled);
+    this.assertSetOnce(value, value.isInjected ? sent : filled);
     for (const property of properties) this.sent.add(nameOf(value, property), value.key);
     if (value.style === 'deepObject') this.assertPlainWithin(value, value, object);
+  }
+
+  /** Checks that no API reads a name the server fills as that of a credential. Not every one is known at startup. */
+  private assertNoCredential(value: StyledValue, filled: string[]): void {
+    const object = value.style === 'deepObject' ? value.key : undefined;
+    for (const credential of this.credentials) {
+      const isCredential = namesReadAs([credential], object);
+      const property = filled.find((name) => isCredential(nameOf(value, name)));
+      if (property === undefined) continue;
+      const shown = `'${escapeControlCharacters(property)}'`;
+      const owner = labelOf({ type: value.type, key: credential });
+      throw this.refused({ ...value, isInjected: true }, `${shown}, which is sent as part of ${owner}`);
+    }
   }
 
   /** The error for an object with a name that another value has. A call need not have given it: the default is sent too. */

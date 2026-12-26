@@ -638,7 +638,10 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
   tools a `global` value for such an input fills the input of that very name and nothing else: other parameters and body
   fields of the name stay arguments of the call (a line at startup names them). A `perTool` or `generator` transform for
   the name fills them. Where a credential is sent as a query parameter or a cookie, a property of that name in an
-  object whose properties are sent as parameters of the same kind is left out: the credential already has the name there.
+  object whose properties are sent as parameters of the same kind is left out: the credential already has the name
+  there. So is one whose name an API can read as that name (`api.key` beside `api_key`). A line at startup names the
+  transforms for them. For a credential that only the resolver of a call names, the call fails, and the error names
+  `inputTransforms`.
 - **One place only**: for a value in one of the places, no entry for the name itself may apply to the tool. Give that
   tool a `perTool` or `generator` entry for the one input (`queryId`), and the others one for `id`, instead of a
   `global` entry. A body that is one input has no such choice: every entry for the name fills its property.

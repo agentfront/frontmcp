@@ -230,20 +230,25 @@ describe('an input transform for a name the document has in more than one place'
     ]);
   });
 
-  it('leaves the schema as it is but for the name, also a list of required names that is empty then', async () => {
-    const body = { type: 'object', required: ['id'], additionalProperties: true, properties: note.properties };
+  it('leaves the schema as it is but for the name, and a list of required names that has no other', async () => {
+    const listedBody = async (required: string[]) => {
+      const body = { required, additionalProperties: true, properties: note.properties, type: 'object' };
+      const { schema } = await start({ global: [id] }, [
+        withPost('addNote', { parameters: [], requestBody: { content: { 'application/json': { schema: body } } } }),
+      ]);
+      return JSON.stringify(schema.properties['body']);
+    };
     const { schema: split } = await start({ global: [id] }, [
       operation('addNote', { ...note, required: ['id'] }, true),
     ]);
-    const { schema: whole } = await start({ global: [id] }, [
-      withPost('addNote', { parameters: [], requestBody: { content: { 'application/json': { schema: body } } } }),
-    ]);
 
-    expect(split).toMatchObject({ properties: { title: text }, required: [] });
-    expect(Object.keys(split)).toEqual(['type', 'properties', 'required', 'additionalProperties']);
-    expect(JSON.stringify(whole.properties['body'])).toMatch(
-      /^{"type":"object","required":\[\],"additionalProperties":true,"properties":{"title":{"type":"string"}}/,
+    expect(split.properties).toEqual({ title: expect.objectContaining(text) });
+    expect(Object.keys(split)).toEqual(['type', 'properties', 'additionalProperties']);
+    expect(await listedBody(['id'])).toMatch(
+      /^{"additionalProperties":true,"properties":{"title":{"type":"string"}},"type":"object"/,
     );
+    expect(await listedBody([])).toMatch(/^{"required":\[\],"additionalProperties":true,/);
+    expect(await listedBody(['title', 'id'])).toMatch(/^{"required":\["title"\],"additionalProperties":true,/);
   });
 
   it('is in no example and no default of an object the tool lists', async () => {
@@ -490,6 +495,9 @@ describe('an input transform for a name the document has in more than one place'
       ],
       ['does not name it', { type: 'object', additionalProperties: true }],
       ['takes no object', { ...open, type: 'string' }],
+      ['takes no property', { ...open, maxProperties: 0 }],
+      ['takes no property in a part', { ...open, allOf: [{ maxProperties: 0 }] }],
+      ['takes one property and has another in its default', { ...open, maxProperties: 1, default: { title: 'a' } }],
     ])('is sent in no body where the schema %s', async (_case, schema) => {
       expect(await sentBy(await inBody(schema))).toEqual({ query: '?id=7' });
     });
@@ -1076,7 +1084,7 @@ describe('an input transform for a name the document has in more than one place'
     const item = withPost('listKeys', { parameters: [], requestBody: undefined, security: [{ id: [] }] });
     const { schema } = await start(undefined, [item], { securitySchemesInInput: ['key'], staticAuth: { apiKey: 'k' } });
 
-    expect(schema.required).toEqual([]);
+    expect(schema).not.toHaveProperty('required');
   });
 
   it('is sent in the object of a form that a call leaves out, and in a form of its own', async () => {
@@ -1125,6 +1133,89 @@ describe('an input transform for a name the document has in more than one place'
     expect(await sentBy(started)).toEqual({ query: `?${name}=k` });
     expect(await sentBy(started, { filter: { title: 'a' } })).toEqual({
       query: inBrackets ? `?filter[title]=a&${name}=k` : `?title=a&${name}=k`,
+    });
+  });
+
+  it('is sent in an object a call leaves out when the document takes as many properties', async () => {
+    const team = { inputKey: 'team', inject: () => '8' };
+    const sentWith = async (maxProperties: number) => {
+      const schema = { type: 'object', properties: { id: text, team: text, title: text }, maxProperties };
+      const item = withPost('addNote', {
+        parameters: [{ name: 'all', in: 'query', schema }],
+        requestBody: { content: { 'application/json': { schema: { ...schema, additionalProperties: true } } } },
+      });
+      return sentBy(await start({ global: [id, team] }, [item]));
+    };
+
+    expect(await sentWith(2)).toEqual({ query: '?id=7&team=8', body: '{"id":"7","team":"8"}' });
+    expect(await sentWith(1)).toEqual({ query: '' });
+  });
+
+  it('leaves a body an object that the document only says by what it requires', async () => {
+    const { schema } = await start({ global: [id] }, [operation('addNote', { required: ['id'] }, true)]);
+
+    expect(schema.properties['body']).toMatchObject({ type: 'object' });
+    expect(schema.properties['body']).not.toHaveProperty('required');
+  });
+
+  describe('in an object beside a credential', () => {
+    const startSecured = (parameter: Schema, inputKey: string, name: string, options: object = {}) => {
+      const place = parameter['in'];
+      const { post: list } = withPost('listNotes', { security: [{ Key: [] }], parameters: [parameter] });
+      const spec = {
+        openapi: '3.0.3',
+        info: { title: 'Notes', version: '1.0.0' },
+        components: { securitySchemes: { Key: { type: 'apiKey', in: place, name } } },
+        paths: { '/listNotes': { get: { ...list, requestBody: undefined } } },
+      };
+      const global = [{ inputKey, inject: () => '7' }];
+      return start({ global }, [], { spec, staticAuth: { apiKey: 'k' }, ...options } as object);
+    };
+    const all = (property: string, more: Schema = { in: 'query' }): Schema => ({
+      name: 'all',
+      schema: { type: 'object', properties: { [property]: text, title: text } },
+      ...more,
+    });
+    const notFilled =
+      '[OpenAPI Adapter: notes] inputTransforms: an injected value is NOT filled in an object where its name is, or ' +
+      'can be read as, that of a credential the request has beside it:';
+
+    it.each(['api_key', 'api.key', 'API_KEY', 'api_key[]'])('is left out of the query as %s', async (name) => {
+      const started = await startSecured(all(name), name, 'api_key');
+
+      expect(started.warnings).toEqual([`${notFilled} '${name}' (listNotes: all.${name})`]);
+      expect(await sentBy(started)).toEqual({ query: '?api_key=k' });
+      expect(await sentBy(started, { all: { title: 'a' } })).toEqual({ query: '?title=a&api_key=k' });
+    });
+
+    it('is left out of the cookies, and of an object whose names are in brackets', async () => {
+      const inCookies = all('api.key', { in: 'cookie', style: 'cookie', explode: true });
+      const cookies = await startSecured(inCookies, 'api.key', 'api_key');
+      const inBrackets = await startSecured(all('Key', { in: 'query', style: 'deepObject' }), 'all[Key]', 'all[key]');
+
+      expect(await sentBy(cookies, { all: { title: 'a' } })).toEqual({ query: '', cookie: 'title=a; api_key=k' });
+      expect(await sentBy(inBrackets, { all: { title: 'a' } })).toEqual({ query: '?all[title]=a&all[key]=k' });
+    });
+
+    it('is sent in brackets beside a credential of the name before them, as the document has both', async () => {
+      const started = await startSecured(all('size', { in: 'query', style: 'deepObject' }), 'all[size]', 'All');
+
+      expect(started.warnings).toEqual([expect.stringMatching(/ an injected value fills .*: 'all\[size\]' /)]);
+      expect(await sentBy(started)).toEqual({ query: '?all[size]=7&All=k' });
+    });
+
+    it('fails the call beside one that only its resolver names, and the error names the transforms', async () => {
+      const securityResolver = async () => ({ apiKey: 'k', cookies: { session: 's' } });
+      const inCookies = all('Session', { in: 'cookie', style: 'cookie', explode: true });
+      const started = await startSecured(inCookies, 'Session', 'api_key', { securityResolver });
+      const error = await sentBy(started).catch((reason: unknown) => reason);
+
+      expect(error).toMatchObject({
+        message:
+          "inputTransforms: the value injected for cookie parameter 'all' cannot have a property 'Session', which is " +
+          "sent as part of cookie parameter 'session' (operation 'listNotes')",
+      });
+      expect(error).not.toBeInstanceOf(InvalidInputError);
     });
   });
 

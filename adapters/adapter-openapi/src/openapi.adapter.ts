@@ -92,9 +92,13 @@ function normalizeMethods(
   });
 }
 
-/** Whether a value injected for `inputKey` is sent in some place of the tool's request. */
+/**
+ * Whether the tool's request has a place for a value injected for `inputKey`. One where a credential goes before the
+ * value counts: a line of its own names it.
+ */
 function takesValue(tool: McpOpenAPITool, inputKey: string): boolean {
-  return placesOf(tool, inputKey).some(({ fill, isNamed }) => isNamed && fill !== 'never');
+  const places = placesOf(tool, inputKey);
+  return places.some(({ fill, isNamed, isOfCredential }) => isNamed && (fill !== 'never' || isOfCredential));
 }
 
 function transformWithoutInputWarning(adapterName: string, finding: string): string {

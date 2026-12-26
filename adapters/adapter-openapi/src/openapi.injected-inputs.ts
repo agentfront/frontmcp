@@ -132,7 +132,9 @@ function placesFor(
     // The request has a credential under its name also where it is no input
     const keys = tool.mapper.filter((other) => other.security && isSentBeside(other, object.entry));
     const isSentAlready = [...beside, ...keys].some(({ key }) => key === name) || formHasField(tool, object, name);
-    const isWithheld = isSentAlready || isCredential || !isInDocument;
+    const credentialKeys = keys.map(({ key }) => key);
+    const isOfCredential = namesReadAs(credentialKeys, object.prefix)(name);
+    const isWithheld = isSentAlready || isOfCredential || isCredential || !isInDocument;
     const inEvery = isInOptionalBody(tool, object.entry) ? 'withBody' : 'always';
     const fill = isWithheld ? 'never' : naming === 'always' ? inEvery : 'ifSent';
     // An input that was split is injected under another name than it is sent with
@@ -152,7 +154,8 @@ function placesFor(
       callers.push(placeIn(tool, object, name, own));
       return sentNames;
     }
-    return [{ ...placeIn(tool, object, name, own), isFreeForm, ...madeFor(tool, object) }, ...sentNames];
+    const place = { ...placeIn(tool, object, name, own), isFreeForm, isOfCredential, ...madeFor(tool, object) };
+    return [place, ...sentNames];
   });
   return { places: [...inputs, ...properties], callers };
 }
@@ -391,9 +394,12 @@ function takesObject(schema: unknown): boolean {
 /** Whether a schema takes an object with these properties alone. */
 function takesProperties(schema: unknown, names: readonly string[]): boolean {
   if (!isJsonObject(schema)) return schema !== false;
-  const { $ref, required, minProperties, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
+  const { $ref, required, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
   if ($ref !== undefined || !takesObject(schema)) return false;
-  if (typeof minProperties === 'number' && minProperties > new Set(names).size) return false;
+  const { minProperties, maxProperties } = schema;
+  const { size } = new Set(names);
+  if (typeof minProperties === 'number' && minProperties > size) return false;
+  if (typeof maxProperties === 'number' && maxProperties < size) return false;
   const needed = names.flatMap((name) => listOf(valueOf(dependentRequired, name)));
   const conditional = [schema['then'], schema['else'], ...names.map((name) => valueOf(dependentSchemas, name))];
   const takes = (part: unknown): boolean => takesProperties(part, names);
@@ -447,7 +453,7 @@ export function schemaWithoutInjected(tool: McpOpenAPITool, transforms: readonly
     }
     const object = withoutListed(input, property, how);
     const whole = tool.mapper.find((entry) => isWhole(entry) && entry.inputKey === inputKey);
-    if (whole !== undefined && isUntypedObject(object)) {
+    if (whole !== undefined && isUntypedObject(input)) {
       // A body the request has to have is sent as `null` too
       object['type'] = whole.wholeBody && whole.required ? 'object' : ['object', 'null'];
     }
@@ -494,16 +500,22 @@ export function withoutInputs(tool: McpOpenAPITool, inputKeys: ReadonlySet<strin
   return isJsonObject(schema['properties']) ? schema : { ...schema, properties: {} };
 }
 
-/** A copy of a schema whose own `properties` and `required` have only the names kept, with its keys in their order. */
+/**
+ * A copy of a schema whose own `properties` and `required` have only the names kept, with its keys in their order. A
+ * `required` that loses its last name is left out: some versions of JSON Schema take no empty one.
+ */
 function withoutNames(schema: JsonObject, isKept: (name: string) => boolean): JsonObject {
   const { properties, required } = schema;
-  return {
-    ...schema,
-    ...(isJsonObject(properties) && {
-      properties: Object.fromEntries(Object.entries(properties).filter(([name]) => isKept(name))),
-    }),
-    ...(Array.isArray(required) && { required: required.filter((name) => isKept(String(name))) }),
-  };
+  const kept: JsonObject = { ...schema };
+  if (isJsonObject(properties)) {
+    kept['properties'] = Object.fromEntries(Object.entries(properties).filter(([name]) => isKept(name)));
+  }
+  if (Array.isArray(required) && required.length > 0) {
+    const stillRequired = required.filter((name) => isKept(String(name)));
+    if (stillRequired.length > 0) kept['required'] = stillRequired;
+    else delete kept['required'];
+  }
+  return kept;
 }
 
 function withoutOwnNames({ properties: _properties, required: _required, ...schema }: JsonObject): JsonObject {
@@ -838,6 +850,7 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
   const inLists = new Map<string, string[]>();
   const inSome = new Map<string, string[]>();
   const inFreeForm = new Map<string, string[]>();
+  const besideCredential = new Map<string, string[]>();
   const withheld = new Map<string, string[]>();
   const required = new Map<string, string[]>();
   const callers = new Map<string, string[]>();
@@ -868,13 +881,14 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
         key,
         textsWhere(({ isFreeForm }) => isFreeForm === true),
       );
-      if (transform.isCredential) {
-        add(
-          withheld,
-          key,
-          textsWhere(({ fill, isNamed }) => isNamed && fill === 'never'),
-        );
-      }
+      add(
+        transform.isCredential ? withheld : besideCredential,
+        key,
+        textsWhere(
+          ({ fill, isNamed, isOfCredential = false }) =>
+            isNamed && fill === 'never' && (transform.isCredential || isOfCredential),
+        ),
+      );
       add(transform.isCredential ? required : callers, key, (transform.callersPlaces ?? []).map(textOfPlace));
       add(
         inLists,
@@ -903,6 +917,11 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
       inFreeForm,
     ),
     ...lineOf('an injected value is NOT filled in the items of a body that is a list, set it with bodyMapper', inLists),
+    ...lineOf(
+      'an injected value is NOT filled in an object where its name is, or can be read as, that of a credential the ' +
+        'request has beside it',
+      besideCredential,
+    ),
     ...lineOf(
       'the value injected for a credential is not sent in a parameter or body field of its name, which the tool does ' +
         'not list; fill one with a transform for its own input, and a property of a body that is one input with ' +
