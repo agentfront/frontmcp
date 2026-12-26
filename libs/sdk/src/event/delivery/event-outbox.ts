@@ -312,6 +312,12 @@ export class EventOutbox {
     return now - (this.waitingOf.get(subscriptionId)?.firstFailureAt ?? now);
   }
 
+  /** A refresh ended the failures of a subscription: what waits of it takes its owner's slots again, not its turn. */
+  noteRefresh(subscriptionId: string): void {
+    if (!this.failing.delete(subscriptionId)) return;
+    while (this.startNext()) continue;
+  }
+
   /** How many deliveries are stored, waiting for an attempt. */
   async depth(): Promise<number> {
     return this.options.storage.count(`${RECORD_PREFIX}*`);
@@ -518,7 +524,7 @@ export class EventOutbox {
   /**
    * Keep which subscriptions fail: those with more failures in a row than an owner has slots, so that one bad moment for
    * all of its attempts in flight is not enough. A delivery that arrives ends it, and so does a refresh. The count is
-   * the stored one, which every process adds to.
+   * the stored one, which every process adds to: one that has just started learns it with the first that fails there.
    */
   private noteOutcome(subscriptionId: string, outcome: EventDeliveryOutcome | AttemptError): void {
     if (outcome.result === 'error' || (outcome.result === 'waiting' && outcome.reason)) return;
@@ -543,8 +549,9 @@ export class EventOutbox {
     if (!held) return;
 
     const outcome = await this.outcomeOf(held.record, signal);
-    // Kept as it is, so the next process makes the attempt at once
-    if (signal?.aborted && outcome.result === 'waiting') return;
+    // Kept as it is, so the next process makes the attempt at once. Not when the owner could not be checked: that is
+    // stored also on a stop, as the check the next process makes depends on it
+    if (signal?.aborted && outcome.result === 'waiting' && !outcome.reason) return;
     this.noteOutcome(held.record.subscriptionId, outcome);
     if (outcome.result === 'delivered' || outcome.result === 'dropped') {
       await this.options.storage.delete(RECORD_PREFIX + id);

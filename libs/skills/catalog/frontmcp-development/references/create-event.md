@@ -1082,15 +1082,17 @@ Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects onl
 At most `concurrency` (16) deliveries are in flight in one process, and at most `concurrencyPerSubscriber` (a quarter
 of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the deliveries of a subscriber whose
 callbacks are slow wait for each other, not the deliveries of the others. Deliveries to failing subscriptions count
-apart, not among those of their owner.
+apart, not among those of their owner: beside its `concurrencyPerSubscriber`, an owner can have some of these in flight.
 
 A subscription counts as failing once it has more failed attempts in a row than one subscriber has slots: from the
 fifth one on by default, so one lost request is not enough. All failing subscriptions of a process share the slots of one
-subscriber, at most a quarter of `concurrency`, in turns, also while nobody else needs the rest. However many callbacks
-hang, the others keep three quarters of the slots. The share is rounded up, so with a `concurrency` of 2 they keep half,
-and with a `concurrency` of 1 there is one slot for all: a callback that hangs then holds up everyone. An acknowledged
-delivery ends it at once, and a refresh with the next attempt, which comes in its turn. A serverless runtime, where
-`publish()` waits for its deliveries, has no such share.
+subscriber, at most a quarter of `concurrency`, in turns, also while nobody else needs the rest. However many of
+them there are, the others keep three quarters of the slots. The share is rounded down, but at least one slot: with a
+`concurrency` of 2 the others keep half, and with a `concurrency` of 1 a callback that hangs holds up everyone. An
+acknowledged delivery ends it at once, and so does a refresh in the process that answers it. Another process learns of
+the refresh with its next attempt, which comes in its turn. A process that has just started counts a subscription as
+failing after the first attempt that fails there. A serverless runtime, where `publish()` waits for its deliveries, has
+no such share.
 
 ### Priority
 
@@ -1132,8 +1134,10 @@ events: { webhook: { delivery: { concurrencyPerSubscriber: 4, reservedForHighPri
 
 Normal deliveries to one owner then hold at most 3 of its 4 slots, also while no high-priority one is there. The
 reserved slot is one of the owner's, not one more, and is not kept free in the process: while `concurrency` deliveries
-are in flight, a high-priority one waits as well. In a serverless, edge or browser runtime, the `terminated` envelope of
-a subscription may take it too. At least one slot must be left for normal deliveries, or the server does not start:
+are in flight, a high-priority one waits as well. None is reserved in the share of the failing subscriptions: there a
+high-priority delivery waits for the turn of its subscription. In a serverless, edge or browser runtime, the
+`terminated` envelope of a subscription may take it too. At least one slot must be left for normal deliveries, or the
+server does not start:
 `events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ...`.
 
 ### Suspension
@@ -1714,7 +1718,7 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 | `backoffMs?`                | `number` | `1000`                                 | The wait before the second attempt; must not exceed `maxBackoffMs` |
 | `maxBackoffMs?`             | `number` | `60000`                                | The longest wait between two attempts                              |
 | `concurrency?`              | `number` | `16`                                   | How many deliveries are in flight at once in one process           |
-| `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to the subscriptions of one owner at once      |
+| `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to one owner at once, failing ones not counted |
 | `reservedForHighPriority?`  | `number` | `0`                                    | How many of those only high-priority deliveries take; not all      |
 
 `events.publishEndpoint` (see [Publishing over HTTP](#publishing-over-http)):

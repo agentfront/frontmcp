@@ -496,6 +496,22 @@ describe('EventOutbox', () => {
       expect(hanging()).toBe(2);
     });
 
+    it('take the slots of their owner again at once when this process answers the refresh', async () => {
+      const { outbox, started, hanging } = await withOneToRecover();
+      const attemptsOfIt = () => started().filter((id) => id === 'sub_back').length;
+      const made = attemptsOfIt();
+
+      outbox.noteRefresh('sub_unknown');
+      await advance(0);
+      expect(hanging()).toBe(1);
+      outbox.noteRefresh('sub_back');
+      await advance(0);
+
+      // Beside the one the failing subscriptions share, the one of its owner
+      expect(hanging()).toBe(2);
+      expect(attemptsOfIt()).toBe(made + 1);
+    });
+
     it('leave the slots of their owner to its other subscriptions', async () => {
       const callbacks = hangingCallbacks(1, 'sub_dead', 9);
       const { queue, wasAttempted } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1 });
@@ -519,6 +535,7 @@ describe('EventOutbox', () => {
 
     it.each([
       ['a quarter of the slots, where one subscriber may have them all', 8, 8, 2],
+      ['a quarter of them rounded down', 7, 7, 1],
       ['one slot, where there are fewer than four', 3, 3, 1],
       ['the slots of one subscriber, where those are fewer', 16, 2, 2],
     ])('share no more than %s', async (_name, concurrency, concurrencyPerSubscriber, share) => {
@@ -587,6 +604,50 @@ describe('EventOutbox', () => {
       const firstOnes = taken.filter(({ webhookId }) => !queued.includes(webhookId));
       expect(firstOnes.map((record) => record.attempt)).toEqual([1, 1]);
       await expect(next.outbox.depth()).resolves.toBe(0);
+    });
+
+    it('keep that their owner could not be checked, also when a stop comes meanwhile', async () => {
+      const storage = await sharedStorage();
+      const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+      const { attempt, outbox, queue } = await outboxTo(callbacks, { maxAttempts: 1 }, storage);
+      await queue('sub_dead_0');
+      await advance(settings.timeoutMs);
+      attempt.mockImplementationOnce(
+        (_record, signal) =>
+          new Promise((resolve) => {
+            signal?.addEventListener('abort', () => resolve({ result: 'waiting', reason: 'owner-unchecked' }));
+          }),
+      );
+      const webhookId = await queue('sub_dead_0');
+      await advance(1_000);
+
+      const stoppedAt = Date.now();
+      await outbox.stop();
+
+      const next = await outboxOver(storage);
+      next.outbox.start();
+      await advance(2 * OUTBOX_SWEEP_INTERVAL_MS);
+      expect(next.attempt.mock.calls.map(([record]) => record)).toEqual([
+        expect.objectContaining({ webhookId, attempt: 0, ownerWaitSince: stoppedAt }),
+      ]);
+      await next.outbox.stop();
+    });
+
+    it('do not start their minute with a delivery the callback refused for good', async () => {
+      const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+      const { attempt, outbox, queue } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      await queue('sub_dead_0');
+      await advance(settings.timeoutMs);
+      attempt.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return { result: 'dropped', reason: 'refused' };
+      });
+
+      for (let index = 0; index < 3; index++) await queue('sub_dead_0');
+      await advance(2_000);
+
+      expect(outbox.waitingCount('sub_dead_0')).toBe(1);
+      expect(outbox.failingForMs('sub_dead_0')).toBe(0);
     });
 
     it('are counted by how many of their deliveries wait for a slot, and since when they fail meanwhile', async () => {

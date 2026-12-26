@@ -27,6 +27,7 @@ import {
 } from '../../errors';
 import { EventSubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
+import { type EventOutbox } from '../delivery/event-outbox';
 import { type EventCallbackVerification } from '../subscription/event-callback-verifier';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
@@ -302,12 +303,15 @@ describe('events:subscribe', () => {
       const failed = { lastError: 'http_5xx', failedSince: 1000 } as const;
       await store.update(first.id, { active: false, status: { ...failed, failures: 20, suspendedSince: 2000 } });
       const promoted = { ...ada, user: { ...ada.user, roles: ['admin', 'auditor'] } };
+      const noteRefresh = jest.spyOn(scope.events?.outbox as EventOutbox, 'noteRefresh');
 
       const second = await subscribe(scope, {
         arguments: { status: 'reactivation-case' },
         ctx: { authInfo: promoted, surface: 'mcp' },
       });
 
+      expect(noteRefresh.mock.calls).toEqual([[first.id]]);
+      noteRefresh.mockRestore();
       expect(second.deliveryStatus).toMatchObject({ active: true, lastError: 'http_5xx' });
       const stored = await store.get(first.id);
       expect(stored).toMatchObject({ active: true, subscriber: { roles: ['admin', 'auditor'] } });

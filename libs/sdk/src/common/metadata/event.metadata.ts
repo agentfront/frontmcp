@@ -211,8 +211,8 @@ export interface EventsWebhookDeliveryOptions {
   concurrency?: number;
   /**
    * How many of them may go to the subscriptions of one owner at once, so a subscriber whose callbacks are slow does not
-   * hold back the deliveries of the others. The subscriptions whose callbacks keep failing share as many together, and
-   * never more than a quarter of `concurrency`.
+   * hold back the deliveries of the others. The subscriptions whose callbacks keep failing do not count here: all of
+   * them, whoever owns them, share as many together, at most a quarter of `concurrency` and at least 1.
    * @default a quarter of `concurrency`, at least 1
    */
   concurrencyPerSubscriber?: number;

@@ -7,8 +7,7 @@ export function deliverySlotsPerSubscriber(settings: {
   return Math.min(concurrency, concurrencyPerSubscriber ?? Math.max(1, Math.ceil(concurrency / 4)));
 }
 
-/** The slots all failing subscriptions share: those of one subscriber, and never more than a quarter of `concurrency`. */
+/** The slots all failing subscriptions share: those of one subscriber, at most a quarter of `concurrency`, at least 1. */
 export function deliverySlotsOfFailing(settings: { concurrency: number; concurrencyPerSubscriber?: number }): number {
-  const { concurrency } = settings;
-  return Math.min(deliverySlotsPerSubscriber(settings), deliverySlotsPerSubscriber({ concurrency }));
+  return Math.min(deliverySlotsPerSubscriber(settings), Math.max(1, Math.floor(settings.concurrency / 4)));
 }
