@@ -13,7 +13,9 @@ const NUL = '\u0000';
 function spellingsOf(name: string): string[] {
   const open = name.indexOf('[');
   if (open < 0) return [name];
-  if (!name.includes(']', open)) return open === 0 ? [name] : [name, name.replace('[', '_'), name.replaceAll('[', '_')];
+  if (!name.includes(']', open)) {
+    return open === 0 ? [name] : [name, `${name.slice(0, open)}_${name.slice(open + 1)}`, name.replaceAll('[', '_')];
+  }
   const untilOther = /^[^[]*(?:\[[^\]]*\])+/.exec(name)?.[0] ?? name;
   return [...new Set([name, untilOther, name.replace(/\][^[\]]*(?=\[|$)/g, ']')])];
 }
