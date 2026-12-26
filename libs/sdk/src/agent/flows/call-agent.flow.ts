@@ -40,6 +40,7 @@ import {
   InvalidOutputError,
   RateLimitError,
 } from '../../errors';
+import { ResolvedEntries } from '../../flows/resolved-entries';
 import { entryClassHooksJoin } from '../../hooks/entry-class-hooks';
 import { hooksBoundTo } from '../../hooks/hooks.utils';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
@@ -178,6 +179,9 @@ function findAgentForCall(agents: NonNullable<ScopeEntry['agents']>, toolName: s
 // Call Agent Flow
 // ============================================================================
 
+/** What `resolveHookEntryClass` found for the name of the call, also none: what the same run's `findAgent` serves. */
+const resolvedAgents = new ResolvedEntries<AgentEntry>();
+
 @Flow({
   name,
   plan,
@@ -192,7 +196,9 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
     if (call?.agent instanceof AgentEntry) return call.agent.record.provide;
     const toolName = call?.request?.params?.name;
     if (typeof toolName !== 'string' || !scope.agents) return undefined;
-    return findAgentForCall(scope.agents, toolName)?.record.provide;
+    const agent = findAgentForCall(scope.agents, toolName);
+    resolvedAgents.remember(rawInput, toolName, agent);
+    return agent?.record.provide;
   }
 
   logger = this.scopeLogger.child('CallAgentFlow');
@@ -285,7 +291,8 @@ export default class CallAgentFlow extends FlowBase<typeof name> {
 
     // Agent ID is the tool name (agents use standard tool names)
     const agentId = toolName;
-    const agent = this.input.agent ?? findAgentForCall(agents, toolName);
+    const agent =
+      this.input.agent ?? resolvedAgents.find(this.rawInput, toolName, () => findAgentForCall(agents, toolName));
 
     if (!agent) {
       this.logger.warn(`findAgent: agent "${agentId}" not found`);

@@ -400,6 +400,7 @@ export { LazyAppConfigurationError, LazyAppLoadError } from './lazy-app.errors';
 
 // Export SDK errors
 export {
+  EntryUpdatingError,
   FlowExitedWithoutOutputError,
   ServerNotFoundError,
   ConfigNotFoundError,
