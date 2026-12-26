@@ -12,14 +12,15 @@ import { escapeControlCharacters } from '@frontmcp/utils';
 import { OpenApiSpecPoller } from './openapi-spec-poller';
 import {
   linesOfPlaces,
+  linesOfRequiredNames,
   placesOf,
   schemaWithoutInjected,
-  shortened,
   transformsOfTool,
   withCredentialsMarked,
   withoutInputs,
 } from './openapi.injected-inputs';
 import type { ToolInputTransform } from './openapi.injected-places';
+import { shortened } from './openapi.names';
 import { outputSchemaOf } from './openapi.output-schema';
 import {
   formatMissingSecurityMappingsError,
@@ -269,8 +270,9 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       const global = withCredentialsMarked(toolsWithEveryInput, this.options.inputTransforms.global ?? []);
       transformedTools = transformedTools.map((tool) => this.applyInputTransforms(tool, global));
       this.warnAboutGlobalTransformsWithoutInput(toolsWithEveryInput);
-      this.warnOfPlaces(transformedTools);
+      this.warnOf(linesOfPlaces(transformedTools));
     }
+    this.warnOf(linesOfRequiredNames(transformedTools));
 
     // 4. Apply schema transforms (modify input/output schema definitions)
     if (this.options.schemaTransforms) {
@@ -650,9 +652,9 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     }
   }
 
-  /** Say where the injected values go, when that is not the input a transform names alone. */
-  private warnOfPlaces(tools: McpOpenAPITool[]): void {
-    for (const line of linesOfPlaces(tools)) this.logger.warn(`[OpenAPI Adapter: ${this.options.name}] ${line}`);
+  /** Say at startup what a host has to know of the names in a request. */
+  private warnOf(lines: string[]): void {
+    for (const line of lines) this.logger.warn(`[OpenAPI Adapter: ${this.options.name}] ${line}`);
   }
 
   /**

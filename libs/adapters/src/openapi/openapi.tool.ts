@@ -6,9 +6,7 @@ import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@fro
 
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
 import {
-  assertNoneRefused,
   setInjected,
-  shortened,
   takenNames,
   textOfPlace,
   withObjectDefaults,
@@ -17,6 +15,7 @@ import {
   type TakenNames,
 } from './openapi.injected-inputs';
 import { placesOfTransform, type OnLeftOut } from './openapi.injected-places';
+import { shortened } from './openapi.names';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -25,22 +24,22 @@ import type {
   OpenApiAdapterOptions,
   PostToolTransformContext,
 } from './openapi.types';
-import { applyAdditionalHeaders, buildRequest, parseResponse } from './openapi.utils';
+import { applyAdditionalHeaders, parseResponse, requestOf } from './openapi.utils';
 
-/** The places a warning names, each once in a process: also when the tools are built again. */
-const warnedPlaces = new Set<string>();
+/** The inputs a warning names, each once in a process: also when the tools are built again. */
+const warnedInputs = new Set<string>();
 
 /** Writes a warning for what is left out of a place of a request. */
 function warnOfLeftOut(tool: McpOpenAPITool, adapter: string, logger: FrontMcpLogger): OnLeftOut {
   return (place, text) => {
-    const shown = textOfPlace(place);
-    const key = JSON.stringify([adapter, tool.name, shown]);
-    if (warnedPlaces.has(key)) return;
-    warnedPlaces.add(key);
+    // A call can choose the name of a property, so the property is no part of the key
+    const key = JSON.stringify([adapter, tool.name, place.inputKey]);
+    if (warnedInputs.has(key)) return;
+    warnedInputs.add(key);
     const sentIn = place.sentIn ?? tool.mapper.find(({ inputKey }) => inputKey === place.inputKey)?.type;
     logger.warn(
       escapeControlCharacters(
-        `[OpenAPI Adapter: ${adapter}] '${shortened(shown)}' (${sentIn}) of '${shortened(tool.name)}': ${text}`,
+        `[OpenAPI Adapter: ${adapter}] '${shortened(textOfPlace(place))}' (${sentIn}) of '${shortened(tool.name)}': ${text}`,
       ),
     );
   };
@@ -203,9 +202,8 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     });
 
     // 3. Build request from mapper (now uses injectedInput)
-    const request = buildRequest(openapiTool, injectedInput, security, options.baseUrl, {
-      allowPathSlashes: options.allowPathSlashes,
-    });
+    const { allowPathSlashes } = options;
+    const request = requestOf(openapiTool, injectedInput, security, options.baseUrl, { allowPathSlashes }, onLeftOut);
     const { url, headers, body: requestBody } = request;
 
     // 4. Apply additional headers
@@ -476,7 +474,6 @@ async function injectTransformedValues(
   if (transforms.length === 0) return input;
 
   const places = transforms.flatMap(placesOfTransform);
-  assertNoneRefused(ctx.tool, input, taken);
   const values: InjectedValue[] = [];
   for (const transform of transforms) {
     // Prototype pollution protection: reject reserved keys

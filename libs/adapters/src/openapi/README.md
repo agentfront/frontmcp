@@ -586,6 +586,12 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
 - **One place only**: for a value in one of the places, no entry for the name itself may apply to the tool. Give that
   tool a `perTool` or `generator` entry for the one input (`queryId`), and the others one for `id`, instead of a
   `global` entry. A body that is one input has no such choice: every entry for the name fills its property.
+- **An object for a whole input**: an object injected for an object parameter of the query is sent as it is, also with
+  properties the document doesn't name. The names it is sent under are the server's: a call that sets another query
+  parameter of such a name, or a property of another object, is refused. What the document requires there, or has as the
+  default, is left out instead. Give such a parameter an entry too (`inject: () => undefined` sends nothing), so that
+  the tool doesn't list it. A property with the name of a credential that the server sends in the query is left out of
+  the object. The log has a warning the first time something is left out of an input.
 - **`null` and `undefined`**: when `inject` returns `undefined`, or `null` for a property of an object, nothing is sent
   there, and what the call sends under the name is dropped all the same.
 
@@ -1287,7 +1293,9 @@ The adapter automatically builds requests using the parameter mapper:
   (`form`, `explode: true`) an array repeats its key (`?ids=1&ids=2`) and an object sends each property as its own
   parameter. With `explode: false` the items are joined: by commas for `form`, spaces for `spaceDelimited`, pipes for
   `pipeDelimited`. `deepObject` sends `?filter[status]=open`. Up to 1.11.0 every array was sent comma-joined and an
-  object was refused.
+  object was refused. A call that gives a property the name of a query credential of the operation is refused, and so is
+  one that sets a name of an object that an `inputTransforms` entry injects ([Input transforms](#input-transforms)). A
+  value the document requires under such a name, or has as the default, is left out instead, with a warning in the log.
 - **Header parameters** → HTTP headers. A header the HTTP client, a credential or a proxy sets (`Accept`,
   `Content-Type`, `Authorization`, `Host`, `X-Forwarded-*`, ...) is not an input; send it with `additionalHeaders`,
   `headersMapper` or a security scheme.

@@ -2,10 +2,13 @@
  * An injected value fills every parameter and top-level body field of its name: with `id` in the query and in the body,
  * the tool has the inputs `queryId` and `bodyId`.
  */
+import type { McpOpenAPITool } from 'mcp-from-openapi';
+
 import { FrontMcpToolTokens } from '@frontmcp/sdk';
 
 import OpenapiAdapter from '../openapi.adapter';
 import type { OpenApiAdapterOptions } from '../openapi.types';
+import { buildRequest } from '../openapi.utils';
 import { createMockLogger } from './fixtures';
 
 type Schema = Record<string, unknown>;
@@ -153,20 +156,25 @@ describe('an input transform for a name the document has in more than one place'
     ]);
   });
 
-  it('leaves the schema as it is but for the name, also a list of required names that is empty then', async () => {
-    const body = { type: 'object', required: ['id'], additionalProperties: true, properties: note.properties };
+  it('leaves the schema as it is but for the name, and a list of required names that has no other', async () => {
+    const listedBody = async (required: string[]) => {
+      const body = { required, additionalProperties: true, properties: note.properties, type: 'object' };
+      const { schema } = await start({ global: [id] }, [
+        withPost('addNote', { parameters: [], requestBody: { content: { 'application/json': { schema: body } } } }),
+      ]);
+      return JSON.stringify(schema.properties['body']);
+    };
     const { schema: split } = await start({ global: [id] }, [
       operation('addNote', { ...note, required: ['id'] }, true),
     ]);
-    const { schema: whole } = await start({ global: [id] }, [
-      withPost('addNote', { parameters: [], requestBody: { content: { 'application/json': { schema: body } } } }),
-    ]);
 
-    expect(split).toMatchObject({ properties: { title: text }, required: [] });
-    expect(Object.keys(split)).toEqual(['type', 'properties', 'required', 'additionalProperties']);
-    expect(JSON.stringify(whole.properties['body'])).toMatch(
-      /^{"type":"object","required":\[\],"additionalProperties":true,"properties":{"title":{"type":"string"}}/,
+    expect(split.properties).toEqual({ title: expect.objectContaining(text) });
+    expect(Object.keys(split)).toEqual(['type', 'properties', 'additionalProperties']);
+    expect(await listedBody(['id'])).toMatch(
+      /^{"additionalProperties":true,"properties":{"title":{"type":"string"}},"type":"object"/,
     );
+    expect(await listedBody([])).toMatch(/^{"required":\[\],"additionalProperties":true,/);
+    expect(await listedBody(['title', 'id'])).toMatch(/^{"required":\["title"\],"additionalProperties":true,/);
   });
 
   it('is in no example and no default of an object the tool lists', async () => {
@@ -224,6 +232,155 @@ describe('an input transform for a name the document has in more than one place'
     expect(inputs).toEqual(['bodyId', 'title']);
     expect(warnings).toEqual([]);
     expect(String(url)).toBe('https://api.example.com/addNote?id=7');
+  });
+
+  describe('for a whole object of the query', () => {
+    const objectOf = (name: string) => ({ name, in: 'query', schema: { type: 'object', additionalProperties: true } });
+    const limit = { name: 'limit', in: 'query', schema: { ...text, default: '9' } };
+    const parameters = [objectOf('filter'), limit, objectOf('page')];
+    const startWith = (
+      value: object,
+      more: Schema = {},
+      options: Schema = {},
+      others: { inputKey: string; inject: () => unknown }[] = [],
+    ) =>
+      start(
+        { global: [{ inputKey: 'filter', inject: () => value }, ...others] },
+        [withPost('listNotes', { parameters, requestBody: undefined, ...more })],
+        options,
+      );
+
+    it('is sent as it is, also with the name of a parameter that the call leaves out', async () => {
+      const started = await startWith({ status: 'open', limit: 5 });
+
+      expect(started.inputs).toEqual(['limit', 'page']);
+      expect(await sentBy(started, { page: { size: '2' } })).toEqual({ query: '?status=open&limit=5&size=2' });
+    });
+
+    it('is the only one that sends its names', async () => {
+      const started = await startWith({ limit: 5 });
+
+      const refusalOf = (input: Schema) => sentBy(started, input).then(() => 'none', String);
+
+      expect(await refusalOf({ limit: '7' })).toContain(
+        "Query parameter 'limit' of operation 'listNotes' cannot be set in a call, because the server sends it: leave " +
+          "out the input 'limit'",
+      );
+      expect(await refusalOf({ page: { LIMIT: '7' } })).toContain(
+        "Query parameter 'page' of operation 'listNotes' cannot have the property 'LIMIT', because the server sends " +
+          'it: leave it out',
+      );
+      const long = `limit\n[${'0'.repeat(200)}]`;
+      expect(await refusalOf({ page: { [long]: '7' } })).toMatch(/property 'limit\\n\[0{93}\.\.\.', because/);
+    });
+
+    it.each([
+      ['a default', limit, {}, undefined],
+      // A default is among the arguments of a call that doesn't give the parameter
+      ['a default', limit, { limit: '9' }, 'limit'],
+      ['a default', { ...limit, required: true }, {}, 'limit'],
+      ['a value', { ...limit, required: true }, { limit: '7' }, 'limit'],
+      [
+        'a property',
+        { ...objectOf('page'), schema: { type: 'object', properties: { limit: text }, required: ['limit'] } },
+        { page: { limit: '7' } },
+        'page.limit',
+      ],
+      [
+        'a default for an object',
+        { ...objectOf('page'), required: true, schema: { ...objectOf('page').schema, default: { limit: '7' } } },
+        {},
+        'page.limit',
+      ],
+    ])('is sent without %s the document has or requires beside it: %#', async (_case, parameter, input, left) => {
+      const logger = createMockLogger();
+      const operationId = `list${JSON.stringify([parameter, input]).replace(/\W/g, '')}`;
+      const more = { operationId, parameters: [objectOf('filter'), parameter] };
+      const started = await startWith({ limit: 5 }, more, { logger });
+      logger.warn.mockClear();
+
+      for (let calls = 0; calls < 2; calls++) {
+        expect((await sentBy(started, input)).query === '?limit=5').toBe(true);
+      }
+      expect(logger.warn.mock.calls.flat().filter((line) => String(line).includes('left out'))).toEqual(
+        left === undefined
+          ? []
+          : [expect.stringMatching(`'${left}' .query. of .*: the value is left out, because the object injected for`)],
+      );
+    });
+
+    it('is sent beside an entry for the parameter of its name', async () => {
+      const others = [{ inputKey: 'limit', inject: () => undefined }];
+
+      for (const required of [false, true]) {
+        const more = { parameters: [objectOf('filter'), { ...limit, required }, objectOf('page')] };
+        const started = await startWith({ limit: 5 }, more, {}, others);
+        const without = await startWith({ size: 5 }, more, {}, others);
+
+        expect(started.inputs).toEqual(['page']);
+        expect(await sentBy(started)).toEqual({ query: '?limit=5' });
+        // Another object doesn't send the name
+        expect(await sentBy(without).then(({ query }) => query, String)).toContain(required ? 'is missing' : '?size=5');
+      }
+    });
+
+    it('does not stand for a parameter of its name in another place', async () => {
+      const inPath = { name: 'id', in: 'path', required: true, schema: text };
+      const others = [{ inputKey: 'id', inject: () => undefined }];
+      const started = await startWith({ id: 5 }, { parameters: [objectOf('filter'), inPath] }, {}, others);
+
+      await expect(sentBy(started)).rejects.toThrow("Required path parameter 'id'");
+    });
+
+    it('is sent without the name of a credential of the operation, and with every other name', async () => {
+      const sent = await startWith(
+        { key: 'a', 'key.name': 'b', size: 5 },
+        { security: [{ search: [] }] },
+        { staticAuth: { apiKey: 'k' } },
+      );
+
+      expect(await sentBy(sent)).toEqual({ query: '?key.name=b&size=5&key=k' });
+    });
+
+    it('is named in the message with the one of two objects that has the name', async () => {
+      const logger = createMockLogger();
+      const page = {
+        name: 'page',
+        in: 'query',
+        schema: { type: 'object', properties: { size: text }, required: ['size'] },
+      };
+      const parameters = [objectOf('filter'), objectOf('sort'), page];
+      const others = [{ inputKey: 'sort', inject: () => ({ size: 5 }) }];
+      const more = { operationId: 'listTwoObjects', parameters };
+      const started = await startWith({ status: 'open' }, more, { logger }, others);
+      logger.warn.mockClear();
+
+      expect(await sentBy(started, { page: { size: '7' } })).toEqual({ query: '?status=open&size=5' });
+      expect(logger.warn.mock.calls.flat()).toEqual([
+        expect.stringContaining("the value is left out, because the object injected for 'sort' has it"),
+      ]);
+    });
+
+    it('has one warning for each input and adapter, in one line', async () => {
+      const properties = { 'a\nb': text, limit: text };
+      const anyOf = [{ required: ['a\nb'] }, { required: ['limit'] }];
+      const page = { name: 'page', in: 'query', schema: { type: 'object', properties, anyOf } };
+      const more = { operationId: 'listLeftOut', parameters: [objectOf('filter'), page] };
+      const warningsOf = async (name: string) => {
+        const logger = createMockLogger();
+        const started = await startWith({ 'a\nb': 5, limit: 5 }, more, { name, logger });
+        logger.warn.mockClear();
+        await sentBy(started, { page: { 'a\nb': '7' } });
+        await sentBy(started, { page: { limit: '7' } });
+        return logger.warn.mock.calls.flat();
+      };
+
+      expect(await warningsOf('notes')).toEqual([expect.stringMatching(/^\[.*: notes\] 'page\.a\\nb' \(query\) of /)]);
+      expect(await warningsOf('others')).toEqual([
+        expect.stringMatching(/^\[.*: others\] 'page\.a\\nb' \(query\) of /),
+      ]);
+      expect(await warningsOf('notes')).toEqual([]);
+    });
   });
 
   it('leaves an object that another transform fills as that one gives it', async () => {
@@ -380,6 +537,9 @@ describe('an input transform for a name the document has in more than one place'
       ],
       ['does not name it', { type: 'object', additionalProperties: true }],
       ['takes no object', { ...open, type: 'string' }],
+      ['takes no property', { ...open, maxProperties: 0 }],
+      ['takes no property in a part', { ...open, allOf: [{ maxProperties: 0 }] }],
+      ['takes one property and has another in its default', { ...open, maxProperties: 1, default: { title: 'a' } }],
     ])('is sent in no body where the schema %s', async (_case, schema) => {
       expect(await sentBy(await inBody(schema))).toEqual({ query: '?id=7' });
     });
@@ -421,18 +581,22 @@ describe('an input transform for a name the document has in more than one place'
   });
 
   it('is no property of an object when the transform has the value null', async () => {
-    const started = await start({ global: [{ inputKey: 'id', inject: () => null }] }, [
+    const logger = createMockLogger();
+    const operations = [
       withPost('addNote', {
         parameters: [{ name: 'filter', in: 'query', schema: note }],
         requestBody: { content: { 'application/json': { schema: { ...note, additionalProperties: true } } } },
       }),
-    ]);
+    ];
+    const started = await start({ global: [{ inputKey: 'id', inject: () => null }] }, operations, { logger });
+    logger.warn.mockClear();
 
     expect(await sentBy(started)).toEqual({ query: '' });
     expect(await sentBy(started, { filter: { title: 'a' }, body: { title: 'b' } })).toEqual({
       query: '?title=a',
       body: '{"title":"b"}',
     });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('is left out of a header, a path and a cookie when it is a list, which they do not take', async () => {
@@ -538,6 +702,30 @@ describe('an input transform for a name the document has in more than one place'
     }
 
     expect(headers.mock.calls).toEqual([['1'], ['1'], ['1'], ['7']]);
+  });
+
+  it('is looked up once, however many inputs the tool has', () => {
+    let reads = 0;
+    const transform = {
+      inject: () => '7',
+      get inputKey() {
+        reads += 1;
+        return 'id';
+      },
+    };
+    const names = Array.from({ length: 30 }, (_, index) => `p${index}`);
+    const tool = {
+      name: 'listNotes',
+      inputSchema: { type: 'object', properties: Object.fromEntries(names.map((name) => [name, { type: 'object' }])) },
+      mapper: names.map((key) => ({ inputKey: key, type: 'query', key })),
+      metadata: { path: '/notes', method: 'get', adapter: { inputTransforms: [transform] } },
+    } as unknown as McpOpenAPITool;
+    const input = Object.fromEntries(names.map((name) => [name, { [`${name}Size`]: 'a' }]));
+
+    for (let calls = 0; calls < 2; calls++) {
+      buildRequest(tool, input, { headers: {}, query: {}, cookies: {} }, 'https://api.example.com');
+    }
+    expect(reads).toBe(1);
   });
 
   it('is tried only in the places it is set in', async () => {
@@ -692,11 +880,35 @@ describe('an input transform for a name the document has in more than one place'
     expect(ofTool).toEqual([expect.stringMatching(/ tool 'addNote' has no input 'a\\nx{98}\.\.\.', so /)]);
   });
 
+  it('is sent in an object a call leaves out when the document takes as many properties', async () => {
+    const team = { inputKey: 'team', inject: () => '8' };
+    const sentWith = async (maxProperties: number) => {
+      const schema = { type: 'object', properties: { id: text, team: text, title: text }, maxProperties };
+      const item = withPost('addNote', {
+        parameters: [{ name: 'all', in: 'query', schema }],
+        requestBody: { content: { 'application/json': { schema: { ...schema, additionalProperties: true } } } },
+      });
+      return sentBy(await start({ global: [id, team] }, [item]));
+    };
+
+    expect(await sentWith(2)).toEqual({ query: '?id=7&team=8', body: '{"id":"7","team":"8"}' });
+    expect(await sentWith(1)).toEqual({ query: '' });
+  });
+
+  it('is missing in a call when the document requires it, also with a default', async () => {
+    const parameters = [{ name: 'id', in: 'query', required: true, schema: { ...text, default: '9' } }];
+    const started = await start({ global: [{ inputKey: 'id', inject: () => undefined }] }, [
+      withPost('listNotes', { parameters, requestBody: undefined }),
+    ]);
+
+    await expect(sentBy(started)).rejects.toThrow("Required query parameter 'id' (input: 'id') is missing");
+  });
+
   it('is not asked for as the input of a credential that the server has', async () => {
     const item = withPost('listKeys', { parameters: [], requestBody: undefined, security: [{ id: [] }] });
     const { schema } = await start(undefined, [item], { securitySchemesInInput: ['key'], staticAuth: { apiKey: 'k' } });
 
-    expect(schema.required).toEqual([]);
+    expect(schema).not.toHaveProperty('required');
   });
 
   it.each<[string, string, Schema[]]>([
@@ -913,5 +1125,28 @@ describe('an input transform for a name the document has in more than one place'
       expect(linesOf(started.warnings)).toEqual([`${filled} 'id' (addNote: queryId, bodyId)`]);
       expect(await sentBy(started, { title: 'a' })).toEqual({ query: '?id=8', body: '{"id":"8","title":"a"}' });
     });
+  });
+});
+
+describe('a property of an object in the query that the document requires', () => {
+  it('is named once at startup when it has nearly the name of a credential', async () => {
+    const list = (operationId: string, names: string[], more: Schema = {}) => {
+      const properties = Object.fromEntries(['KEY', 'key', 'size'].map((name) => [name, text]));
+      const filter = { name: 'filter', in: 'query', schema: { type: 'object', properties, required: names }, ...more };
+      return withPost(operationId, { parameters: [filter], requestBody: undefined, security: [{ search: [] }] });
+    };
+    const operations = [
+      list('listNotes', ['KEY', 'size']),
+      list('listOthers', ['key', 'size']),
+      list('listAll', []),
+      list('listInBrackets', ['KEY'], { style: 'deepObject' }),
+      list('listInOneText', ['KEY'], { style: 'form', explode: false }),
+    ];
+    const { warnings } = await start(undefined, operations, { staticAuth: { apiKey: 'k' } });
+
+    expect(warnings).toEqual([
+      '[OpenAPI Adapter: notes] a property that the document requires in the query has nearly the name of a query ' +
+        "credential of the operation, and is sent as the call gives it: 'filter.KEY' (listNotes)",
+    ]);
   });
 });

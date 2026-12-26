@@ -9,8 +9,23 @@ import {
   type PairName,
   type ToolInputTransform,
 } from './openapi.injected-places';
+import {
+  canRequire,
+  isJsonObject,
+  isNameWithin,
+  isNaming,
+  listOf,
+  NAME_SEPARATOR,
+  namesReadAs,
+  namingOf,
+  requiredNamesOf,
+  shortened,
+  takesObject,
+  variantsOf,
+  withoutProperties,
+} from './openapi.names';
 import type { ExtendedToolMetadata, InputTransform } from './openapi.types';
-import { buildRequest, isGiven, queryCollision, sendsPropertyNames } from './openapi.utils';
+import { buildRequest, isGiven, sendsPropertyNames } from './openapi.utils';
 
 type JsonObject = Record<string, unknown>;
 
@@ -286,76 +301,6 @@ function isSentAsPairs({ type, wholeQuery, serialization }: ParameterMapper): bo
   return type !== 'body'; // This line sends every body as JSON
 }
 
-/** What separates the parts of a name: brackets, and to some APIs a dot too. */
-const NAME_SEPARATORS = [/\]?\[|\]/, /\]?[[.]|\]/];
-const NAME_SEPARATOR = /[[\].]/;
-const CONTROL = /\p{Cc}/u;
-const NUL = '\u0000';
-
-/**
- * What APIs read in place of a name with brackets: many leave out what follows a closed one (`ids[]x`), and to PHP one
- * that isn't closed is an underscore (`team[id`).
- */
-function spellingsOf(name: string): string[] {
-  const open = name.indexOf('[');
-  if (open < 0) return [name];
-  if (!name.includes(']', open)) return open === 0 ? [name] : [name, name.replace('[', '_'), name.replaceAll('[', '_')];
-  const untilOther = /^[^[]*(?:\[[^\]]*\])+/.exec(name)?.[0] ?? name;
-  return [...new Set([name, untilOther, name.replace(/\][^[\]]*(?=\[|$)/g, ']')])];
-}
-
-/** The parts APIs read in the name of a pair, for each way to separate them; the position in a list is none. */
-function partsAsRead(text: string, isPosition = (part: string): boolean => /^\d*$/.test(part)): string[][] {
-  return spellingsOf(text).flatMap((name) => partsOf(name, isPosition));
-}
-
-function partsOf(name: string, isPosition: (part: string) => boolean): string[][] {
-  if (!NAME_SEPARATOR.test(name)) return [[partAsRead(name)]];
-  const inner = name.replace(/^[[\].]+/, '').replace(/\]$/, '');
-  return NAME_SEPARATORS.map((separator) =>
-    inner
-      .split(separator, 32)
-      .map(partAsRead)
-      .filter((part, index) => index === 0 || !isPosition(part)),
-  );
-}
-
-function partAsRead(part: string): string {
-  return part.trim().replace(/[. ]/g, '_').toUpperCase().toLowerCase();
-}
-
-/**
- * A test for the names that some API reads as one of these, as a part of it, or as what it is a part of. APIs that end
- * a name at a NUL character are always among them.
- *
- * @param endAtControls - Whether an API can end a name at any other control character too, or leave it out
- */
-function namesReadAs(names: readonly string[], { endAtControls = true } = {}): (name: string) => boolean {
-  const byFirstPart = new Map<string, string[][]>();
-  for (const parts of names.flatMap((name) => partsAsRead(name))) {
-    byFirstPart.set(parts[0], [...(byFirstPart.get(parts[0]) ?? []), parts]);
-  }
-  const isOne = (parts: string[]): boolean =>
-    (byFirstPart.get(parts[0]) ?? []).some((others) =>
-      parts.every((part, index) => index >= others.length || part === others[index]),
-    );
-  return (name) => {
-    if (!CONTROL.test(name)) return partsAsRead(name).some(isOne);
-    const beforeNul = name.split(NUL, 1)[0];
-    const withoutControls = [name, beforeNul].map((text) => text.replace(/\p{Cc}/gu, ''));
-    const texts = [beforeNul, ...(endAtControls ? [name.split(CONTROL, 1)[0], ...withoutControls] : [])];
-    return texts.some((text) => partsAsRead(text).some(isOne));
-  };
-}
-
-/** Whether a name is that of a property of a `deepObject`, as APIs read it: `filter[size]` of `filter`. */
-function isNameWithin(name: string, object: string): boolean {
-  const [objects, names] = [object, name].map((text) => partsAsRead(text, () => false));
-  return names.some((parts) =>
-    objects.some((whole) => whole.length < parts.length && whole.every((part, index) => part === parts[index])),
-  );
-}
-
 /** Whether a parameter is sent with its name in the same place as the properties of an object. */
 function isSentBeside({ type }: ParameterMapper, object: ParameterMapper): boolean {
   return type !== 'body' && type === object.type;
@@ -365,57 +310,15 @@ function inputSchemaOf(tool: Pick<McpOpenAPITool, 'inputSchema'>, inputKey: stri
   return valueOf(tool.inputSchema?.properties, inputKey);
 }
 
-/** Whether a schema names a property for every object, or for some; `unread` when it refers to one that isn't here. */
-type Naming = 'always' | 'some' | 'unread' | undefined;
-
-function isNaming(naming: Naming): boolean {
-  return naming === 'always' || naming === 'some';
-}
-
-function namingOf(schema: unknown, name: string): Naming {
-  if (!isJsonObject(schema)) return undefined;
-  const { properties, required, dependentRequired, dependentSchemas } = schema;
-  if (isJsonObject(properties) && Object.hasOwn(properties, name)) return 'always';
-  if (listOf(required).includes(name)) return 'always';
-
-  const namingsOf = (parts: unknown[]): Naming[] => parts.map((part) => namingOf(part, name));
-  const inEvery = namingsOf(listOf(schema['allOf']));
-  // `null` beside an object, or a list of them, says nothing of the names of the object
-  const variants = [schema['anyOf'], schema['oneOf']].map((parts) => namingsOf(listOf(parts).filter(takesObject)));
-  const isInEachVariant = variants.some((parts) => parts.length > 0 && parts.every((naming) => naming === 'always'));
-  if (inEvery.includes('always') || isInEachVariant) return 'always';
-  const conditional = [schema['if'], schema['then'], schema['else'], ...valuesOf(dependentSchemas)];
-  const found = [...inEvery, ...variants.flat(), ...namingsOf(conditional)];
-  if (found.some(isNaming) || valuesOf(dependentRequired).some((names) => listOf(names).includes(name))) return 'some';
-  return schema['$ref'] !== undefined || found.includes('unread') ? 'unread' : undefined;
-}
-
-/** Whether a schema requires a property, if only of some objects, or refers to one that isn't here and may do so. */
-function canRequire(schema: unknown, name: string): boolean {
-  if (!isJsonObject(schema)) return false;
-  const { $ref, required, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
-  const names = [required, ...valuesOf(dependentRequired)].flatMap(listOf);
-  const conditional = [schema['then'], schema['else'], ...valuesOf(dependentSchemas)];
-  const parts = [...[allOf, anyOf, oneOf].flatMap(listOf), ...conditional];
-  return $ref !== undefined || names.includes(name) || parts.some((part) => canRequire(part, name));
-}
-
-/** Whether some object fits a schema, by what the schema says of types and values. */
-function takesObject(schema: unknown): boolean {
-  if (!isJsonObject(schema)) return schema !== false;
-  const { type, allOf, anyOf, oneOf } = schema;
-  if (type !== undefined && ![type].flat().includes('object')) return false;
-  const values = Object.hasOwn(schema, 'const') ? [schema['const']] : schema['enum'];
-  if (Array.isArray(values) && !values.some(isJsonObject)) return false;
-  return listOf(allOf).every(takesObject) && variantsOf(anyOf, oneOf).every((variants) => variants.some(takesObject));
-}
-
 /** Whether a schema takes an object with these properties alone. */
 function takesProperties(schema: unknown, names: readonly string[]): boolean {
   if (!isJsonObject(schema)) return schema !== false;
-  const { $ref, required, minProperties, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
+  const { $ref, required, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
   if ($ref !== undefined || !takesObject(schema)) return false;
-  if (typeof minProperties === 'number' && minProperties > new Set(names).size) return false;
+  const { minProperties, maxProperties } = schema;
+  const { size } = new Set(names);
+  if (typeof minProperties === 'number' && minProperties > size) return false;
+  if (typeof maxProperties === 'number' && maxProperties < size) return false;
   const needed = names.flatMap((name) => listOf(valueOf(dependentRequired, name)));
   const conditional = [schema['then'], schema['else'], ...names.map((name) => valueOf(dependentSchemas, name))];
   const takes = (part: unknown): boolean => takesProperties(part, names);
@@ -424,10 +327,6 @@ function takesProperties(schema: unknown, names: readonly string[]): boolean {
     [...listOf(allOf), ...conditional].every(takes) &&
     variantsOf(anyOf, oneOf).every((variants) => variants.some(takes))
   );
-}
-
-function variantsOf(...keywords: unknown[]): unknown[][] {
-  return keywords.map(listOf).filter((variants) => variants.length > 0);
 }
 
 /** Whether a schema says that an object can have properties it doesn't name. */
@@ -493,16 +392,22 @@ export function withoutInputs(tool: McpOpenAPITool, inputKeys: ReadonlySet<strin
   return isJsonObject(schema['properties']) ? schema : { ...schema, properties: {} };
 }
 
-/** A copy of a schema whose own `properties` and `required` have only the names kept, with its keys in their order. */
+/**
+ * A copy of a schema whose own `properties` and `required` have only the names kept, with its keys in their order. A
+ * `required` that loses its last name is left out: some versions of JSON Schema take no empty one.
+ */
 function withoutNames(schema: JsonObject, isKept: (name: string) => boolean): JsonObject {
   const { properties, required } = schema;
-  return {
-    ...schema,
-    ...(isJsonObject(properties) && {
-      properties: Object.fromEntries(Object.entries(properties).filter(([name]) => isKept(name))),
-    }),
-    ...(Array.isArray(required) && { required: required.filter((name) => isKept(String(name))) }),
-  };
+  const kept: JsonObject = { ...schema };
+  if (isJsonObject(properties)) {
+    kept['properties'] = Object.fromEntries(Object.entries(properties).filter(([name]) => isKept(name)));
+  }
+  if (Array.isArray(required) && required.length > 0) {
+    const stillRequired = required.filter((name) => isKept(String(name)));
+    if (stillRequired.length > 0) kept['required'] = stillRequired;
+    else delete kept['required'];
+  }
+  return kept;
 }
 
 function withoutOwnNames({ properties: _properties, required: _required, ...schema }: JsonObject): JsonObject {
@@ -556,18 +461,6 @@ export function takenNames(tool: McpOpenAPITool, input: unknown, places: readonl
     }
   }
   return taken;
-}
-
-/**
- * Checks that no object of the caller has the name of a credential that is sent beside it.
- *
- * @throws Error when one has
- */
-export function assertNoneRefused(tool: McpOpenAPITool, input: JsonObject, taken: TakenNames): void {
-  for (const [place, names] of taken) {
-    if (place.refusedFor === undefined || names.length === 0 || objectAt(input, place) === undefined) continue;
-    throw queryCollision(tool, place.refusedFor);
-  }
 }
 
 /** The caller's arguments without the values the server fills. */
@@ -767,7 +660,6 @@ function isBodySent(tool: McpOpenAPITool, input: JsonObject, values: readonly In
 
 /** What a log line shows of a list of the document's names, and of one name. */
 const MAX_NAMES_SHOWN = 10;
-const MAX_NAME_LENGTH = 100;
 
 /** What the log says at startup of values that go to another place than the input their transform names, or to none. */
 export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
@@ -860,6 +752,33 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
   ];
 }
 
+/**
+ * What the log says at startup of each property in the query that the document requires and that has nearly the name of a
+ * credential sent beside it: the document has both, so it is sent as the call gives it.
+ */
+export function linesOfRequiredNames(tools: readonly McpOpenAPITool[]): string[] {
+  const found = tools.flatMap((tool) => {
+    const inQuery = tool.mapper.filter(({ type }) => type === 'query');
+    const credentials = inQuery.filter(({ security }) => security).map(({ key }) => key);
+    const isNearly = namesReadAs(credentials);
+    return inQuery
+      .filter((entry) => !entry.security && (entry.style === 'deepObject' || sendsPropertyNames(entry)))
+      .flatMap(({ inputKey, key, style }) =>
+        [...new Set(requiredNamesOf(inputSchemaOf(tool, inputKey)))]
+          .filter((property) => {
+            const name = nameIn(style === 'deepObject' ? key : undefined, property);
+            return isNearly(name) && !credentials.includes(name);
+          })
+          .map((property) => `'${shortened(`${inputKey}.${property}`)}' (${shortened(tool.name)})`),
+      );
+  });
+  if (found.length === 0) return [];
+  const text =
+    'a property that the document requires in the query has nearly the name of a query credential of the operation, ' +
+    'and is sent as the call gives it';
+  return [escapeControlCharacters(`${text}: ${someOf(found, ', ')}`)];
+}
+
 /** What a log line shows of a place. */
 export function textOfPlace({ inputKey, property }: Pick<InjectedPlace, 'inputKey' | 'property'>): string {
   return property === undefined ? inputKey : `${inputKey}.${property}`;
@@ -870,29 +789,7 @@ function someOf(texts: string[], separator: string): string {
   return [...texts.slice(0, MAX_NAMES_SHOWN), ...(more > 0 ? [`and ${more} more`] : [])].join(separator);
 }
 
-/** A name of the document as a log line shows it. */
-export function shortened(name: string): string {
-  return name.length > MAX_NAME_LENGTH ? `${name.slice(0, MAX_NAME_LENGTH)}...` : name;
-}
-
-function withoutProperties(object: JsonObject, names: readonly string[]): JsonObject {
-  const dropped = new Set(names);
-  return Object.fromEntries(Object.entries(object).filter(([name]) => !dropped.has(name)));
-}
-
 /** The value of an object's own property. */
 function valueOf(object: unknown, property: string): unknown {
   return isJsonObject(object) && Object.hasOwn(object, property) ? object[property] : undefined;
-}
-
-function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function listOf(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function valuesOf(value: unknown): unknown[] {
-  return isJsonObject(value) ? Object.values(value) : [];
 }

@@ -2184,3 +2184,39 @@ inputTransforms: {
 ```
 
 **Automatic fix:** no
+
+## BC-097: 1.15.10: a call sets no query parameter that an injected object or a credential has the name of
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+An object in the query is sent with one name for each property (`style: form` with `explode: true`, the default, and `deepObject`). Two kinds of names in the query are the server's own, and an OpenAPI adapter tool refuses a call that sets one of them.
+
+- **The names of an object that an `inputTransforms` entry injects for a whole parameter:** the object is sent as it is. A call that sets a query parameter of such a name, or a property of another object, fails with `INVALID_QUERY_PARAMETER` (400).
+- **The names of the operation's query credentials:** a call that gives one to a property of an object fails, and the error begins with `Query parameter collision`. When the server has no value for the credential, this goes only for the name itself, in a property the object's schema does not declare.
+
+Where the document requires the parameter or property, or has the value as its default, the call does not fail: that value is left out, and so is a property of an injected object that has the name of a credential the server sends. The log has a warning the first time this happens. A Skilled OpenAPI operation has the same rule for credentials: its failed result has an `error` that begins with `request build failed:`.
+
+Every other name is unchanged. When an injected object has the name of a parameter, give that parameter an entry too: then the tool does not list it.
+
+**Before:**
+
+```typescript
+// GET /orders has the query parameters `filter` (an object of any properties) and `status`
+inputTransforms: {
+  global: [{ inputKey: 'filter', inject: () => ({ status: 'open' }) }],
+}
+```
+
+**After:**
+
+```typescript
+inputTransforms: {
+  global: [
+    { inputKey: 'filter', inject: () => ({ status: 'open' }) },
+    // the tool does not list `status`, and `filter` alone sends it
+    { inputKey: 'status', inject: () => undefined },
+  ],
+}
+```
+
+**Automatic fix:** no
