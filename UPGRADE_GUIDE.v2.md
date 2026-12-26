@@ -252,11 +252,11 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                                                                                                |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319                                                                                                                                                                                                                                                                                                                                                                                                             |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                                                                                  |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339                                                                                                    |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-342                                                                                           |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317                                                                                                                                                                                                                                                                                                                                                                |
-| Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                                                                                                                                                                                                                                                     |
 
@@ -4354,8 +4354,6 @@ message names. Where the build stops with `LazyAppConfigurationError` for a hook
 
 **Verify:** one call runs the hook once in each app and server that has the class, and the server starts without a `[hook]` warning.
 
-### Removals
-
 #### BC2-336: The status of a task goes to the client that started it
 
 **Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-336-the-status-of-a-task-goes-to-the-client-that-started-it)
@@ -4411,6 +4409,24 @@ update from a release candidate, let the retries of `idempotent` calls end.
 
 **Verify:** a job run that a user started before the update answers `get_job_status` for that user.
 
+#### BC2-342: A WebMCP call rejects with the text an MCP client gets, and a Redis cache waits 2 seconds
+
+**Package:** `@frontmcp/plugin-webmcp`, `@frontmcp/plugin-cache` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-342-a-webmcp-call-rejects-with-the-text-an-mcp-client-gets-and-a-redis-cache-waits-2-seconds)
+
+**Applies when:** a page uses `WebMcpPlugin` or `registerWebMcpTools()`, and its agent acts on the text of an error, or a server
+caches on a Redis that can take more than 2 seconds to answer:
+
+```bash
+rg -n "WebMcpPlugin|registerWebMcpTools|authContext|CachePlugin" -g 'src/**/*.{ts,tsx}'
+```
+
+**Change:** throw a `PublicMcpError` for each text an agent should read. Read every other failure in the log, under the
+error ID the agent got. For a slower Redis, set `commandTimeout` in the `config` of
+`CachePlugin` with `type: 'redis'`, or beside `type: 'global-store'`.
+
+**Verify:** a call that fails with a `PublicMcpError` rejects with its text, and one that fails with another error rejects
+with an error ID the log has. The log has no `CachePlugin cannot read` warning while Redis answers.
+
 #### BC2-347: An elicitation ends with the error its client answers
 
 **Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-347-an-elicitation-ends-with-the-error-its-client-answers)
@@ -4431,6 +4447,8 @@ if (error instanceof ElicitationTimeoutError || error instanceof McpError) retur
 
 **Verify:** the tool goes on at once when a client answers its `elicitation/create` with a JSON-RPC error, with several
 instances that relay nothing only if the error reaches the instance that asked.
+
+### Removals
 
 #### BC2-008: Skills serve only the MCP Skills extension (SEP-2640)
 
