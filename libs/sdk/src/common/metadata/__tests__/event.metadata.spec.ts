@@ -210,8 +210,6 @@ describe('events configuration', () => {
     timeoutMs: 10_000,
     maxAttempts: 5,
     retryWindowMs: 900_000,
-    backoffMs: 1_000,
-    maxBackoffMs: 60_000,
     concurrency: 16,
   };
   const webhook = {
@@ -449,7 +447,6 @@ describe('events configuration', () => {
         maxAttempts: 3,
         retryWindowMs: 900_000,
         backoffMs: 500,
-        maxBackoffMs: 60_000,
         concurrency: 4,
       });
     });
@@ -462,6 +459,15 @@ describe('events configuration', () => {
       expect(backwards.success).toBe(false);
       expect(backwards.error?.issues[0].message).toBe('events.webhook.delivery needs backoffMs <= maxBackoffMs');
       expect(eventsConfigSchema.safeParse({ webhook: { delivery: { maxAttempts: 0 } } }).success).toBe(false);
+    });
+
+    it('takes a longest wait alone, however short, and refuses a first wait over a minute without one', () => {
+      const accepts = (delivery: object) => eventsConfigSchema.safeParse({ webhook: { delivery } }).success;
+
+      expect(accepts({ maxBackoffMs: 1000 })).toBe(true);
+      expect(accepts({ backoffMs: 60_000 })).toBe(true);
+      expect(accepts({ backoffMs: 60_001 })).toBe(false);
+      expect(accepts({ backoffMs: 60_001, maxBackoffMs: 120_000 })).toBe(true);
     });
 
     it.each([
