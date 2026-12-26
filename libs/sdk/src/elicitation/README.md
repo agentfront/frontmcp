@@ -309,6 +309,25 @@ const result = await this.elicit(message, schema, { ttl: 60000 }); // 1 minute
 // If timeout, ElicitationTimeoutError is thrown
 ```
 
+The client is told with `notifications/cancelled` that its answer is not waited for any more.
+
+### McpError
+
+Thrown at once when the client answers with another error, with the client's code and message, and with the code
+`-32000` (`Connection closed`) when the client ends its session:
+
+```typescript
+import { McpError } from '@frontmcp/protocol';
+
+try {
+  await this.elicit(message, schema);
+} catch (error) {
+  if (error instanceof McpError) {
+    // The user saw no form: go on without an answer, or tell why with error.message
+  }
+}
+```
+
 ## Programmatic Access via DirectClient
 
 DirectClient supports elicitation handling for programmatic MCP access:

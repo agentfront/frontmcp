@@ -23,7 +23,7 @@ import { workloadPushCheck } from '../common/utils/workload-owner.utils';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
 import { announcesListChangeNow } from '../surface/list-change-batch';
-import { requestConnectionOf } from './request-connection';
+import { requestConnectionOf, runningRequestOn } from './request-connection';
 
 /**
  * Re-export Root from MCP SDK for convenience.
@@ -338,7 +338,9 @@ interface SessionConnection {
  */
 function inheritedFrom(session: SessionConnection | undefined, own: SessionConnection): SessionConnection {
   const { registered } = own;
-  const { clientCapabilities, clientInfo, platformType } = session?.registered ?? {};
+  const { clientCapabilities, clientInfo, platformType, inherited } = session?.registered ?? {};
+  // (One that chose no channel leaves the session those it kept for the client that comes back to it)
+  const channelNames = session?.channelNames?.size ? session.channelNames : inherited?.channelNames;
   const isDeclared = registered.clientCapabilities !== undefined || registered.clientInfo !== undefined;
   return {
     registered: {
@@ -347,11 +349,12 @@ function inheritedFrom(session: SessionConnection | undefined, own: SessionConne
       inherited: {
         client: !isDeclared,
         logLevel: own.logLevel ? undefined : session?.logLevel,
-        channelNames: own.channelNames ? undefined : session?.channelNames,
+        channelNames: own.channelNames?.size ? undefined : channelNames,
+        ownChannels: !!own.channelNames,
       },
     },
     logLevel: own.logLevel ?? session?.logLevel,
-    channelNames: own.channelNames ?? session?.channelNames,
+    channelNames: own.channelNames ?? channelNames,
   };
 }
 
@@ -368,7 +371,7 @@ function withoutInherited({ registered, logLevel, channelNames }: SessionConnect
   if (inherited?.client) forgetClient(own);
   const found = inherited?.channelNames;
   const ownNames = found && [...(channelNames ?? [])].filter((name) => !found.has(name));
-  const isUnchosen = ownNames?.length === 0 && !inherited?.ownChannels;
+  const isUnchosen = ownNames?.length === 0 && (!inherited?.ownChannels || !!channelNames?.size);
   return {
     registered: own,
     logLevel: inherited?.logLevel ? undefined : logLevel,
@@ -519,9 +522,13 @@ export interface RegisteredServer {
   cachedRoots?: Root[];
   /** Timestamp when roots were last fetched */
   rootsFetchedAt?: number;
+  /** How often the client said that its roots changed */
+  rootsChanges?: number;
+  /** Aborts when the connection leaves, which ends the questions its client has not answered; a new session does not */
+  left?: AbortController;
   /**
    * What the connection before it declared (`client`: of itself), which stays with the session when this one leaves it.
-   * `ownChannels`: the client of this one chose channels since, be it to follow one of these no more
+   * `ownChannels`: the client of this one chose for itself which of them it follows, be it none
    */
   inherited?: Omit<SessionConnection, 'registered'> & { client?: boolean; ownChannels?: boolean };
 }
@@ -671,6 +678,14 @@ export class NotificationService {
    * @returns true if the server was registered and is now unregistered, false if not found
    */
   unregisterServer(sessionId: string, server?: McpServer): boolean {
+    const registered = this.servers.get(sessionId);
+    const isUnregistered = this.freeSession(sessionId, server);
+    if (isUnregistered) registered?.left?.abort();
+    return isUnregistered;
+  }
+
+  /** Take a session from its connection, which may go on in another one: the questions to its client stay open. */
+  private freeSession(sessionId: string, server?: McpServer): boolean {
     const session = this.sessionConnection(sessionId);
     if (server !== undefined && session?.registered.server !== server) return false;
     const deleted = this.servers.delete(sessionId);
@@ -716,19 +731,19 @@ export class NotificationService {
 
   /**
    * Go on with a connection under another session id, for another caller. What the client declared, its log level and
-   * the channels it follows move; its resource subscriptions end, as the caller before made them. A session that
-   * another connection has under the same id stays with that connection.
+   * the channels it follows move; its resource subscriptions end, as the caller before made them, and its roots are
+   * asked for again. A session that another connection has under the same id stays with that connection.
    */
   moveSession(sessionId: string, newSessionId: string, server: McpServer): void {
     const connection = this.takeConnection(sessionId, server);
     if (!connection) return;
-    const registered = { ...connection.registered, sessionId: newSessionId, caller: undefined, replyTokens: undefined };
-    this.placeConnection({ ...connection, registered });
+    const { cachedRoots: _roots, rootsFetchedAt: _fetchedAt, replyTokens: _tokens, ...own } = connection.registered;
+    this.placeConnection({ ...connection, registered: { ...own, sessionId: newSessionId, caller: undefined } });
   }
 
   /** End an in-process connection. A session that another connection has under the same id stays with that one. */
   leaveSession(sessionId: string, server: McpServer): void {
-    this.takeConnection(sessionId, server);
+    this.takeConnection(sessionId, server)?.registered.left?.abort();
   }
 
   /** Register a connection for its session, or let it wait while another one has the session. */
@@ -761,7 +776,7 @@ export class NotificationService {
    */
   private takeConnection(sessionId: string, server: McpServer): SessionConnection | undefined {
     const session = this.sessionConnection(sessionId);
-    if (this.unregisterServer(sessionId, server)) return session && withoutInherited(session);
+    if (this.freeSession(sessionId, server)) return session && withoutInherited(session);
     const own = this.takeWaiting(sessionId, server);
     this.endSubscriptions(own?.registered);
     return own;
@@ -1164,11 +1179,7 @@ export class NotificationService {
       this.channelSubscriptions.set(sessionId, sessionSubs);
     }
 
-    const inherited = this.servers.get(sessionId)?.inherited;
-    if (inherited) {
-      inherited.channelNames?.delete(channelName);
-      inherited.ownChannels = true;
-    }
+    this.servers.get(sessionId)?.inherited?.channelNames?.delete(channelName);
     const isNew = !sessionSubs.has(channelName);
     sessionSubs.add(channelName);
 
@@ -1223,11 +1234,14 @@ export class NotificationService {
     }
   }
 
-  /** What a connection chooses, be it no channel, takes the place of what was chosen under the session's id before. */
+  /**
+   * What a connection chooses, be it no channel, takes the place of what was chosen under the session's id before. That
+   * is kept for the client that comes back to the session.
+   */
   private dropInheritedChannels({ sessionId, inherited }: RegisteredServer): void {
     const names = this.channelSubscriptions.get(sessionId) ?? new Set();
     for (const name of inherited?.channelNames ?? []) names.delete(name);
-    delete inherited?.channelNames;
+    if (inherited) inherited.ownChannels = true;
     this.channelSubscriptions.set(sessionId, names);
   }
 
@@ -1628,22 +1642,27 @@ export class NotificationService {
     try {
       this.logger.verbose(`Requesting roots from client for session ${sessionId.slice(0, 20)}...`);
 
-      // Send roots/list request to client
+      registered.left ??= new AbortController();
+      const { rootsChanges } = registered;
+      // Send roots/list request to client: on the stream of the running call, else on the one the client keeps open
       // The client may call the server before it answers; in a browser build that means stepping aside.
       const result = await awaitOutsideRequest(
         registered.server.request({ method: 'roots/list' }, ListRootsResultSchema, {
           timeout: options?.timeout ?? 30000,
+          signal: registered.left.signal,
+          relatedRequestId: runningRequestOn(registered.server),
         }),
       );
 
-      // Cache the result
-      registered.cachedRoots = result.roots as Root[];
-      registered.rootsFetchedAt = Date.now();
+      const roots = result.roots as Root[];
+      // Cache the result, unless the client said meanwhile that its roots changed: then it is for this call alone
+      if (registered.rootsChanges === rootsChanges) {
+        registered.cachedRoots = roots;
+        registered.rootsFetchedAt = Date.now();
+      }
 
-      this.logger.verbose(
-        `Received ${registered.cachedRoots.length} root(s) from client for session ${sessionId.slice(0, 20)}...`,
-      );
-      return registered.cachedRoots;
+      this.logger.verbose(`Received ${roots.length} root(s) from client for session ${sessionId.slice(0, 20)}...`);
+      return roots;
     } catch (error) {
       this.logger.warn(
         `Failed to list roots for session ${sessionId.slice(0, 20)}...: ${
@@ -1672,6 +1691,7 @@ export class NotificationService {
     const hadCache = registered.cachedRoots !== undefined;
     registered.cachedRoots = undefined;
     registered.rootsFetchedAt = undefined;
+    registered.rootsChanges = (registered.rootsChanges ?? 0) + 1;
 
     if (hadCache) {
       this.logger.verbose(`Invalidated roots cache for session ${sessionId.slice(0, 20)}...`);
@@ -1703,8 +1723,10 @@ export class NotificationService {
     this.unsubscribers.length = 0;
 
     // Clear server registrations, resource subscriptions, log levels, and terminated sessions
-    for (const registered of this.servers.values()) this.endSubscriptions(registered);
-    for (const { registered } of this.waitingConnections) this.endSubscriptions(registered);
+    for (const registered of this.connections()) {
+      this.endSubscriptions(registered);
+      registered.left?.abort();
+    }
     this.servers.clear();
     this.waitingConnections.length = 0;
     this.channelSubscriptions.clear();

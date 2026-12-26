@@ -6,6 +6,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { App, LogLevel, Plugin, Tool, ToolContext, type FlowCtxOf, type FrontMcpConfigInput } from '../../common';
 import { connect } from '../../direct/connect';
 import { ElicitationRequestHook, ElicitationResultHook } from '../../elicitation/hooks/elicitation.hooks';
+import { StorageElicitationStore } from '../../elicitation/store/storage-elicitation.store';
 
 const ranStages: string[] = [];
 const builtResults: unknown[] = [];
@@ -256,7 +257,12 @@ export function describeInMemoryElicitation(asyncContext: string): void {
       expect(count.structuredContent).toEqual({ action: 'accept', count: 3 });
     });
 
-    it('fails an unanswered question with ElicitationTimeoutError', async () => {
+    it.each([
+      ['', async () => undefined],
+      [', also when the store cannot delete it', () => Promise.reject(new Error('store is out of reach'))],
+      [', also when the store takes long to delete it', () => new Promise<void>(() => undefined)],
+    ])('fails an unanswered question with ElicitationTimeoutError%s', async (_store, deletePending) => {
+      const deleted = jest.spyOn(StorageElicitationStore.prototype, 'deletePending').mockImplementation(deletePending);
       const client = await connect(config(), { onElicitation: () => new Promise(() => undefined) });
 
       const result = (await client.callTool('confirm', { ttl: 50 })) as {
@@ -267,6 +273,8 @@ export function describeInMemoryElicitation(asyncContext: string): void {
 
       expect(result.isError).toBe(true);
       expect(result.content?.[0]?.text).toContain('Elicitation request timed out. The user did not respond');
+      expect(deleted).toHaveBeenCalledTimes(1);
+      deleted.mockRestore();
     });
   });
 }

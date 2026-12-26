@@ -110,44 +110,6 @@ describe('LocalTransportAdapter Elicit Handler', () => {
 
         clearTimeout(timeoutHandle);
       });
-
-      it('should not handle unrelated error codes', () => {
-        const resolveFn = jest.fn();
-        const rejectFn = jest.fn();
-        const timeoutHandle = setTimeout(() => {}, 10000);
-
-        const pendingElicit: PendingElicit = {
-          elicitId: 'test-elicit',
-          requestId: 1,
-          timeoutHandle,
-          resolve: resolveFn,
-          reject: rejectFn,
-        };
-
-        const req = {
-          body: {
-            error: {
-              code: -32601,
-              message: 'Method not found',
-            },
-          },
-        };
-
-        // Simulate handleIfElicitResult - should not handle this error
-        let handled = false;
-        if (req.body.error) {
-          const { code, message } = req.body.error;
-          if (code === -32600 && message === 'Elicitation not supported') {
-            handled = true;
-          }
-        }
-
-        expect(handled).toBe(false);
-        expect(rejectFn).not.toHaveBeenCalled();
-        expect(resolveFn).not.toHaveBeenCalled();
-
-        clearTimeout(timeoutHandle);
-      });
     });
 
     describe('when handling successful results', () => {
