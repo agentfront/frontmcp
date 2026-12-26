@@ -8,7 +8,7 @@ import type { CodeCallVmEnvironment } from '../codecall.symbol';
 import CodeCallConfig from '../providers/code-call.config';
 import { RunJournal } from '../runs/run-journal';
 import EnclaveService from '../services/enclave.service';
-import type { CodeCallRunResult, CodeCallScriptRuntime } from '../services/runtime';
+import type { CodeCallRunResult, CodeCallScriptRunSpec, CodeCallScriptRuntime } from '../services/runtime';
 
 type ToolCall = CodeCallVmEnvironment['callTool'];
 
@@ -27,14 +27,14 @@ function deferred<T>() {
 }
 
 /** A service whose scripts run in `run` instead of a sandbox, and how often a runner was disposed. */
-function serviceRunning(run: () => Promise<CodeCallRunResult>) {
+function serviceRunning(run: (spec: CodeCallScriptRunSpec) => Promise<CodeCallRunResult>) {
   const counts = { runs: 0, disposed: 0 };
   const runtime: CodeCallScriptRuntime = {
     name: 'node-vm',
-    createRunner: async () => ({
+    createRunner: async (spec) => ({
       run: () => {
         counts.runs += 1;
-        return run();
+        return run(spec);
       },
       dispose: () => {
         counts.disposed += 1;
@@ -110,6 +110,26 @@ describe('EnclaveService with the signal of a call', () => {
     end(run);
     await settle();
     expect(counts.disposed).toBe(1);
+  });
+
+  it('hands a cancelled script the failure of the call it waits for, so that it ends', async () => {
+    const answer = deferred<never>();
+    const { service, counts } = serviceRunning(async ({ toolHandler }) => {
+      const params = ['orders.get', {}, { callIndex: 0 }] as unknown as Parameters<typeof toolHandler>;
+      await toolHandler(...params).catch(() => undefined);
+      return RETURNED;
+    });
+    const cancelled = new AbortController();
+
+    const callTool = (() => answer.promise) as unknown as ToolCall;
+    const execution = service.execute('return 1;', environmentWith(callTool), undefined, undefined, cancelled.signal);
+    await settle();
+    cancelled.abort();
+    await execution;
+    answer.reject(new Error('aborted'));
+    await settle();
+
+    expect(counts).toEqual({ runs: 1, disposed: 1 });
   });
 
   it('stops listening to the signal once the script returned', async () => {

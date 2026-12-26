@@ -105,7 +105,7 @@ function reviewerToolsOf(caller: RunReviewCaller, isCallable: (tool: ToolEntry) 
 export function approvalsOf(
   caller: Pick<
     RunReviewCaller,
-    'authInfo' | 'approvalService' | 'granted' | 'onApproved' | 'onSpent' | 'approvalLedger' | 'runId'
+    'authInfo' | 'approvalService' | 'granted' | 'onApproved' | 'onSpent' | 'approvalLedger' | 'runId' | 'reviewersOnly'
   >,
   scriptHash: string,
   service?: CodeCallReviewService,
@@ -121,6 +121,7 @@ export function approvalsOf(
     onSpent: caller.onSpent,
     ledger: caller.approvalLedger,
     runId: caller.runId,
+    forRunOnly: caller.reviewersOnly,
   });
 }
 
