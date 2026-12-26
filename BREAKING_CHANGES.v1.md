@@ -2152,7 +2152,7 @@ An `inputTransforms` entry of the OpenAPI adapter names a parameter or a top-lev
 - **Schema:** the tool doesn't list the places the value fills, and drops what a call sends there. Two exceptions: a part of a body's schema (`oneOf`, `anyOf`, `allOf`) that names the field stays listed, and what a call sends there is replaced; where only some variants name it, the value is sent only when the call has the name, and a line at startup says so.
 - **Bodies that are sent now:** when a call leaves out an optional body that is one input, a body with the value alone is sent if the document requires no other property in it, also with PATCH and DELETE, and `bodyMapper` runs for it. An optional object in the query is sent the same way. In an optional body whose fields are inputs, a field that shares its name with a parameter is filled only when the call gives another field of the body, or the server has a value for each; a field that has the name alone is filled in any case, as before. GET and HEAD send no body.
 - **Objects that take any name:** in a body or query object whose schema doesn't name the field but takes any, what a call sends under the name is dropped, or replaced where the operation has the name in another place. A line at startup names these objects. Nested objects don't change.
-- **Lists and objects:** a value that is one is left out of a header, path or cookie parameter that shares the name, and of an object whose properties are sent as query parameters. What a call sends under the name is dropped there too.
+- **Values a place can't carry:** a list or an object is left out of an optional header or cookie parameter that shares the name, and of an object whose properties are sent as query parameters; a text with a line break is left out of such a header. What a call sends under the name is dropped there too. The log has a warning the first time a value is left out of an input. A required parameter is not listed either: where the server has no value it can carry, its default is sent, and without a default every call fails. Give that tool an entry for the one input the value is for, and the required one stays an argument of the call.
 - **Credentials:** a value for the input of a security scheme (`securitySchemesInInput`) goes to that credential alone, and the tool neither lists nor sends an optional parameter or body field of the same name. One the document requires stays an argument of the call, as before, and so does a field of an optional body whose fields are inputs; lines at startup name both kinds. In the adapter's other tools a `global` value fills the input of that very name, as before; other places of the name stay arguments of the call, and a line at startup names them.
 
 To change: read the lines at startup. Where one of the places is not for the value, no entry for the name itself may apply to that tool: use `perTool` or `generator` for it instead of `global`, and name the one input. Otherwise every place of the name gets the value. A body that is one input has no such choice: an entry for the name always fills its property. A `schemaTransforms` or `bodyMapper` that hides or sets the field can stay: `bodyMapper` still runs last.
@@ -2180,6 +2180,42 @@ inputTransforms: {
     if (tool.name === 'ping') return [];
     return [{ inputKey: 'userId', inject: callerId }];
   },
+}
+```
+
+**Automatic fix:** no
+
+## BC-097: 1.15.10: a call sets no query parameter that an injected object or a credential has the name of
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+An object in the query is sent with one name for each property (`style: form` with `explode: true`, the default, and `deepObject`). Two kinds of names in the query are the server's own, and an OpenAPI adapter tool refuses a call that sets one of them.
+
+- **The names of an object that an `inputTransforms` entry injects for a whole parameter:** the object is sent as it is. A call that sets a query parameter of such a name, or a property of another object, fails with `INVALID_QUERY_PARAMETER` (400).
+- **The names of the operation's query credentials:** a call that gives one to a property of an object fails, and the error begins with `Query parameter collision`. When the server has no value for the credential, this goes only for the name itself, in a property the object's schema does not declare.
+
+Where the document requires the parameter or property, or has the value as its default, the call does not fail: that value is left out, and so is a property of an injected object that has the name of a credential the server sends. The log has a warning the first time this happens. A Skilled OpenAPI operation has the same rule for credentials: its failed result has an `error` that begins with `request build failed:`.
+
+Every other name is unchanged. When an injected object has the name of a parameter, give that parameter an entry too: then the tool does not list it.
+
+**Before:**
+
+```typescript
+// GET /orders has the query parameters `filter` (an object of any properties) and `status`
+inputTransforms: {
+  global: [{ inputKey: 'filter', inject: () => ({ status: 'open' }) }],
+}
+```
+
+**After:**
+
+```typescript
+inputTransforms: {
+  global: [
+    { inputKey: 'filter', inject: () => ({ status: 'open' }) },
+    // the tool does not list `status`, and `filter` alone sends it
+    { inputKey: 'status', inject: () => undefined },
+  ],
 }
 ```
 

@@ -2,12 +2,25 @@ import type { McpOpenAPITool, ParameterMapper, SecurityResolver } from 'mcp-from
 
 import { PublicMcpError } from '@frontmcp/sdk';
 import {
+  escapeControlCharacters,
   pathParameterProblem,
   readTextWithLimit,
   ResponseTooLargeError,
   trimTrailing,
   validateBaseUrl,
 } from '@frontmcp/utils';
+
+import { injectedPropertiesOf, isInjected, type OnLeftOut } from './openapi.injected-places';
+import {
+  canRequire,
+  defaultsOf,
+  isJsonObject,
+  namesReadAs,
+  namingOf,
+  requiredNamesOf,
+  shortened,
+  withoutProperties,
+} from './openapi.names';
 
 /**
  * Request configuration for building HTTP requests
@@ -89,6 +102,134 @@ function serializeQueryParameter(mapper: ParameterMapper, value: unknown): Query
   return [[name, coerceToString(value, name, 'query')]];
 }
 
+/** The names the properties of an object are sent under in the query; none for a value sent under the parameter's own. */
+function sentNamesOf(mapper: ParameterMapper, value: unknown): { property: string; name: string }[] | undefined {
+  const isInBrackets = mapper.style === 'deepObject';
+  if (!isJsonObject(value) || !(isInBrackets || sendsPropertyNames(mapper))) return undefined;
+  return Object.keys(value)
+    .filter((property) => value[property] !== undefined)
+    .map((property) => ({ property, name: isInBrackets ? `${mapper.key}[${property}]` : property }));
+}
+
+/** The names in the query of a request that are the server's own. */
+interface ServersNames {
+  /** Whether a name is that of a credential it sends. */
+  isCredential: (name: string) => boolean;
+  /** The credential it sends that an API can read in a name. */
+  credentialOf: (name: string) => string | undefined;
+  /** The credential of the operation that a name is, as APIs read it, and that the server has no value for. */
+  missingCredentialOf: (name: string) => string | undefined;
+  /** The input whose object, filled by an input transform, is sent under a name. */
+  objectOf: (name: string) => string | undefined;
+}
+
+function serversNamesOf(tool: McpOpenAPITool, input: Record<string, unknown>, credentials: string[]): ServersNames {
+  const inQuery = tool.mapper.filter(({ type }) => type === 'query');
+  const missing = inQuery.filter(({ key, security }) => security && !credentials.includes(key)).map(({ key }) => key);
+  const credentialOf = ownerIn(credentials.map((key) => [key, key]));
+  const ofObjects = inQuery
+    .filter(({ inputKey, security }) => !security && isInjected(tool, inputKey))
+    .flatMap((mapper) => {
+      const names = sentNamesOf(mapper, parameterInputValue(tool, mapper, input)) ?? [];
+      return names.map(({ name }): [string, string] => [name, mapper.inputKey]);
+    })
+    .filter(([name]) => !credentials.includes(name));
+  return {
+    isCredential: (name) => credentials.includes(name),
+    credentialOf,
+    missingCredentialOf: ownerIn(
+      missing.map((key) => [key, key]),
+      { asWhole: true },
+    ),
+    objectOf: ownerIn(ofObjects, { asWhole: true }),
+  };
+}
+
+/** What a name stands for, by the first of these names that some API reads it as. */
+function ownerIn(
+  owners: [name: string, owner: string][],
+  options?: { asWhole: boolean },
+): (name: string) => string | undefined {
+  const isAny = namesReadAs(
+    owners.map(([name]) => name),
+    options,
+  );
+  return (name) => (isAny(name) ? owners.find(([other]) => namesReadAs([other], options)(name))?.[1] : undefined);
+}
+
+/**
+ * What is sent of a query parameter beside the names that are the server's own. A call sets none of these. What the
+ * document has under one, as a default or because it requires it, is left out, and so is a property with the name of a
+ * credential in an object of the server's. A property the document requires is no credential under another name.
+ *
+ * @returns `undefined` when nothing of the parameter is sent
+ * @throws Error when the call gives a property that an API can read as a credential of the operation
+ * @throws PublicMcpError (`INVALID_QUERY_PARAMETER`) when the call sets another name of the server's
+ */
+function withoutServersNames(
+  tool: McpOpenAPITool,
+  mapper: ParameterMapper,
+  value: unknown,
+  { isCredential, credentialOf, missingCredentialOf, objectOf }: ServersNames,
+  onLeftOut?: OnLeftOut,
+): unknown {
+  const { inputKey, key } = mapper;
+  const isServers = isInjected(tool, inputKey);
+  const schema = tool.inputSchema?.properties?.[inputKey];
+  const sent = sentNamesOf(mapper, value);
+  const inObject = (name: string) =>
+    `the value is left out, because the object injected for '${shortened(name)}' has it`;
+  if (!isJsonObject(value) || sent === undefined) {
+    const object = isServers ? undefined : objectOf(key);
+    if (object === undefined) return value;
+    if (!mapper.required && !isOneOf([specDefault(tool, inputKey)], value)) {
+      throw refusedName(
+        tool,
+        key,
+        `cannot be set in a call, because the server sends it: leave out the input '${inputKey}'`,
+      );
+    }
+    onLeftOut?.({ inputKey }, inObject(object));
+    return undefined;
+  }
+
+  const injected = injectedPropertiesOf(tool, inputKey);
+  const required = new Set(isServers ? [] : requiredNamesOf(schema));
+  const leftOut: string[] = [];
+  for (const { property, name } of sent) {
+    if (injected.has(property)) continue;
+    const isDocuments = (): boolean =>
+      isServers || canRequire(schema, property) || isOneOf(defaultsOf(schema, property), value[property]);
+    const missing = namingOf(schema, property) === undefined ? missingCredentialOf(name) : undefined;
+    if (missing !== undefined && !isDocuments()) throw queryCollision(tool, missing);
+    const isOwnName = isServers || required.has(property);
+    const credential = isOwnName && !isCredential(name) ? undefined : credentialOf(name);
+    const object = isServers || credential !== undefined ? undefined : objectOf(name);
+    if (credential === undefined && object === undefined) continue;
+    if (!isDocuments()) {
+      if (credential !== undefined) throw queryCollision(tool, credential);
+      const shown = escapeControlCharacters(shortened(property));
+      throw refusedName(tool, key, `cannot have the property '${shown}', because the server sends it: leave it out`);
+    }
+    leftOut.push(property);
+    const reason = 'the value is left out, because the server sends a credential of that name';
+    onLeftOut?.({ inputKey, property }, object === undefined ? reason : inObject(object));
+  }
+  return leftOut.length === 0 ? value : withoutProperties(value, leftOut);
+}
+
+function isOneOf(values: unknown[], value: unknown): boolean {
+  return values.some((other) => other !== undefined && JSON.stringify(other) === JSON.stringify(value));
+}
+
+function refusedName(tool: McpOpenAPITool, key: string, problem: string): PublicMcpError {
+  return new PublicMcpError(
+    `Query parameter '${key}' of operation '${tool.name}' ${problem}`,
+    'INVALID_QUERY_PARAMETER',
+    400,
+  );
+}
+
 /**
  * Append a cookie to the Cookie header.
  * Validates cookie name according to RFC 6265.
@@ -107,10 +248,6 @@ function appendCookie(headers: Headers, name: string, value: unknown): void {
   const cookiePair = `${name}=${encodeURIComponent(coerceToString(value, name, 'cookie'))}`;
   const combined = existing ? `${existing}; ${cookiePair}` : cookiePair;
   headers.set('Cookie', combined);
-}
-
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** A path, query, header or cookie parameter defined with a JSON media type (`content`), sent as its JSON text. */
@@ -203,7 +340,8 @@ export interface BuildRequestOptions {
  * @param options - Options
  * @returns Request configuration ready for fetch
  * @throws PublicMcpError (`INVALID_PATH_PARAMETER`) for a path parameter that is empty, `.` or `..`, starts with `;`, `.;`
- * or `..;`, or holds `/` or `\`
+ * or `..;`, or holds `/` or `\`, and (`INVALID_QUERY_PARAMETER`) for a query parameter, or a property of one, that is
+ * sent under a name of an object an input transform fills
  */
 export function buildRequest(
   tool: McpOpenAPITool,
@@ -211,6 +349,18 @@ export function buildRequest(
   security: Awaited<ReturnType<SecurityResolver['resolve']>>,
   baseUrl: string,
   options: BuildRequestOptions = {},
+): RequestConfig {
+  return requestOf(tool, input, security, baseUrl, options);
+}
+
+/** {@link buildRequest}, which tells of each value that is left out of the query. */
+export function requestOf(
+  tool: McpOpenAPITool,
+  input: Record<string, unknown>,
+  security: Awaited<ReturnType<SecurityResolver['resolve']>>,
+  baseUrl: string,
+  options: BuildRequestOptions,
+  onLeftOut?: OnLeftOut,
 ): RequestConfig {
   // Normalize base URL by removing trailing slash to prevent double slashes
   // Validate server URL from OpenAPI spec to prevent SSRF attacks
@@ -228,6 +378,8 @@ export function buildRequest(
   });
   let body: Record<string, unknown> | undefined;
 
+  const serversNames = serversNamesOf(tool, input, Object.keys(security.query));
+
   // Process each mapper entry
   for (const mapper of tool.mapper) {
     // Skip security parameters (already handled by SecurityResolver)
@@ -238,7 +390,9 @@ export function buildRequest(
 
     // Check required parameters
     if (value === undefined || (value === null && !jsonContent)) {
-      if (mapper.required) {
+      // The object the server fills sends the name
+      const isInObject = mapper.type === 'query' && isInjected(tool, mapper.inputKey);
+      if (mapper.required && !(isInObject && serversNames.objectOf(mapper.key) !== undefined)) {
         throw new Error(
           `Required ${mapper.type} parameter '${mapper.key}' (input: '${mapper.inputKey}') is missing for operation '${tool.name}'`,
         );
@@ -265,11 +419,14 @@ export function buildRequest(
         break;
       }
 
-      case 'query':
-        for (const [queryName, queryValue] of serializeQueryParameter(mapper, parameterValue)) {
+      case 'query': {
+        const sent = withoutServersNames(tool, mapper, parameterValue, serversNames, onLeftOut);
+        if (sent === undefined) break;
+        for (const [queryName, queryValue] of serializeQueryParameter(mapper, sent)) {
           queryParams.append(queryName, queryValue);
         }
         break;
+      }
 
       case 'header': {
         const headerValue = coerceToString(parameterValue, mapper.key, 'header');

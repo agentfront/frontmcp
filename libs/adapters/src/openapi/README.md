@@ -552,13 +552,19 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
   The same goes for an object parameter whose properties are sent as parameters of their own names, as an object in the
   query is by default (`style: form`, `explode: true`).
   A call that leaves out such a body or object sends one with the server's value, unless it's required or the
-  document requires another property in it. A GET or HEAD request has no body.
+  document requires another property in it. The document's default for it is kept, without the names the server fills;
+  when it has the name of a parameter beside the object, no object is sent, and when the call gives one of its names in
+  another object, the default isn't. A GET or HEAD request has no body.
 - **An optional body whose fields are inputs**: when no parameter has the name of the field, the body is sent with the
   server's value also when the call gives none of its fields. A field that shares its name with a parameter is filled
   only when the call gives another field of the body, or the server has a value for each.
-- **A value that is a list or an object** is sent only where the request can carry it. It is left out of a header, path
-  or cookie parameter that shares the name, and of an object whose properties are sent as query parameters. What the
-  call sends under the name is dropped there all the same.
+- **A value the request can't carry in a place** is left out there. A list or an object is left out of an optional
+  header or cookie parameter that shares the name, and of an object whose properties are sent as query parameters. A
+  text with a line break is left out of such a header. What the call sends under the name is dropped there all the same.
+  The log has a warning the first time this happens, with the input and the reason, and without the value. A parameter
+  the document requires is not listed either. When the name has several places and the server has no value this one can
+  carry, the document's default is sent; without a default, every call fails. Give that tool a `perTool` or `generator`
+  transform for the one input the value is for (`bodyId`), and the required one stays an argument of the call.
 - **Nested objects and lists**: a property of an object inside the body is another field, and the items of a body that is
   a list are not filled (a line at startup names them). Set these with `bodyMapper`.
 - **Objects that take any name**: when the document doesn't name the property in one, what a call sends under the name
@@ -580,6 +586,12 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
 - **One place only**: for a value in one of the places, no entry for the name itself may apply to the tool. Give that
   tool a `perTool` or `generator` entry for the one input (`queryId`), and the others one for `id`, instead of a
   `global` entry. A body that is one input has no such choice: every entry for the name fills its property.
+- **An object for a whole input**: an object injected for an object parameter of the query is sent as it is, also with
+  properties the document doesn't name. The names it is sent under are the server's: a call that sets another query
+  parameter of such a name, or a property of another object, is refused. What the document requires there, or has as the
+  default, is left out instead. Give such a parameter an entry too (`inject: () => undefined` sends nothing), so that
+  the tool doesn't list it. A property with the name of a credential that the server sends in the query is left out of
+  the object. The log has a warning the first time something is left out of an input.
 - **`null` and `undefined`**: when `inject` returns `undefined`, or `null` for a property of an object, nothing is sent
   there, and what the call sends under the name is dropped all the same.
 
@@ -1281,7 +1293,9 @@ The adapter automatically builds requests using the parameter mapper:
   (`form`, `explode: true`) an array repeats its key (`?ids=1&ids=2`) and an object sends each property as its own
   parameter. With `explode: false` the items are joined: by commas for `form`, spaces for `spaceDelimited`, pipes for
   `pipeDelimited`. `deepObject` sends `?filter[status]=open`. Up to 1.11.0 every array was sent comma-joined and an
-  object was refused.
+  object was refused. A call that gives a property the name of a query credential of the operation is refused, and so is
+  one that sets a name of an object that an `inputTransforms` entry injects ([Input transforms](#input-transforms)). A
+  value the document requires under such a name, or has as the default, is left out instead, with a warning in the log.
 - **Header parameters** → HTTP headers. A header the HTTP client, a credential or a proxy sets (`Accept`,
   `Content-Type`, `Authorization`, `Host`, `X-Forwarded-*`, ...) is not an input; send it with `additionalHeaders`,
   `headersMapper` or a security scheme.

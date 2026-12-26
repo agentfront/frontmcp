@@ -2,19 +2,20 @@ import { type McpOpenAPITool } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
+import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
 
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
 import {
-  assertNoneRefused,
   setInjected,
   takenNames,
+  textOfPlace,
   withObjectDefaults,
   withoutInjected,
   type InjectedValue,
   type TakenNames,
 } from './openapi.injected-inputs';
-import { placesOfTransform } from './openapi.injected-places';
+import { placesOfTransform, type OnLeftOut } from './openapi.injected-places';
+import { shortened } from './openapi.names';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -23,7 +24,26 @@ import type {
   OpenApiAdapterOptions,
   PostToolTransformContext,
 } from './openapi.types';
-import { applyAdditionalHeaders, buildRequest, parseResponse } from './openapi.utils';
+import { applyAdditionalHeaders, parseResponse, requestOf } from './openapi.utils';
+
+/** The inputs a warning names, each once in a process: also when the tools are built again. */
+const warnedInputs = new Set<string>();
+
+/** Writes a warning for what is left out of a place of a request. */
+function warnOfLeftOut(tool: McpOpenAPITool, adapter: string, logger: FrontMcpLogger): OnLeftOut {
+  return (place, text) => {
+    // A call can choose the name of a property, so the property is no part of the key
+    const key = JSON.stringify([adapter, tool.name, place.inputKey]);
+    if (warnedInputs.has(key)) return;
+    warnedInputs.add(key);
+    const sentIn = place.sentIn ?? tool.mapper.find(({ inputKey }) => inputKey === place.inputKey)?.type;
+    logger.warn(
+      escapeControlCharacters(
+        `[OpenAPI Adapter: ${adapter}] '${shortened(textOfPlace(place))}' (${sentIn}) of '${shortened(tool.name)}': ${text}`,
+      ),
+    );
+  };
+}
 
 /** JSON Schema type from Zod v4 */
 type JsonSchema = JSONSchema.JSONSchema;
@@ -45,6 +65,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
   const toolTransform = metadata.adapter?.toolTransform ?? {};
   const postToolTransform = metadata.adapter?.postToolTransform;
   const injectedPlaces = inputTransforms.flatMap(placesOfTransform);
+  const onLeftOut = warnOfLeftOut(openapiTool, options.name, logger);
 
   // Validate and parse x-frontmcp extension from OpenAPI spec
   const frontmcpValidation = validateFrontMcpExtension(metadata.frontmcp, openapiTool.name, logger);
@@ -170,7 +191,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
       env: process.env,
       tool: openapiTool,
     };
-    const injectedInput = await injectTransformedValues(input, inputTransforms, taken, transformContext);
+    const injectedInput = await injectTransformedValues(input, inputTransforms, taken, transformContext, onLeftOut);
 
     // 2. Resolve security from context, and from the input for the schemes it carries. Whether the
     // operation is authenticated is decided on the request as built (step 5b), after
@@ -181,9 +202,8 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     });
 
     // 3. Build request from mapper (now uses injectedInput)
-    const request = buildRequest(openapiTool, injectedInput, security, options.baseUrl, {
-      allowPathSlashes: options.allowPathSlashes,
-    });
+    const { allowPathSlashes } = options;
+    const request = requestOf(openapiTool, injectedInput, security, options.baseUrl, { allowPathSlashes }, onLeftOut);
     const { url, headers, body: requestBody } = request;
 
     // 4. Apply additional headers
@@ -444,6 +464,7 @@ async function injectTransformedValues(
   transforms: InputTransform[],
   taken: TakenNames,
   ctx: InputTransformContext,
+  onLeftOut: OnLeftOut,
 ): Promise<Record<string, unknown>> {
   // Validate input is a plain object to prevent prototype pollution
   if (!isPlainObject(input)) {
@@ -453,7 +474,6 @@ async function injectTransformedValues(
   if (transforms.length === 0) return input;
 
   const places = transforms.flatMap(placesOfTransform);
-  assertNoneRefused(ctx.tool, input, taken);
   const values: InjectedValue[] = [];
   for (const transform of transforms) {
     // Prototype pollution protection: reject reserved keys
@@ -467,7 +487,7 @@ async function injectTransformedValues(
   }
 
   const result = withoutInjected(withObjectDefaults(ctx.tool, input, places), places, taken);
-  setInjected(ctx.tool, result, taken, values);
+  setInjected(ctx.tool, result, taken, values, onLeftOut);
   return result;
 }
 

@@ -6,7 +6,10 @@
  */
 import type { McpOpenAPITool, ParameterMapper } from 'mcp-from-openapi';
 
-import { buildRequest } from '../openapi.utils';
+import type { OnLeftOut } from '../openapi.injected-places';
+import { buildRequest, requestOf } from '../openapi.utils';
+
+type InputSchema = NonNullable<McpOpenAPITool['inputSchema']>;
 
 const NO_SECURITY = { headers: {}, query: {}, cookies: {} };
 const BASE_URL = 'https://api.example.com';
@@ -85,6 +88,100 @@ describe('buildRequest query serialization', () => {
       expect(() => queryOf({ style: 'deepObject' }, { amount: { gte: 1 } })).toThrow(
         "query parameter 'ids' cannot be an object",
       );
+    });
+  });
+
+  describe('an object beside other query parameters', () => {
+    /** The query of a tool with these parameters, whose key is the name of their input. */
+    function queryBeside(
+      object: Partial<ParameterMapper>,
+      schema: InputSchema,
+      others: string[],
+      input: Record<string, unknown>,
+      onLeftOut?: OnLeftOut,
+      credentials: Record<string, string> = { api_key: 'secret' },
+    ): string[] {
+      const mapper = [object, ...others.map((key) => ({ key }))].map(
+        ({ key = 'filter', ...rest }): ParameterMapper => ({
+          inputKey: key,
+          key,
+          type: 'query',
+          required: false,
+          ...rest,
+        }),
+      );
+      const tool: McpOpenAPITool = {
+        name: 'listInvoices',
+        description: 'List invoices',
+        inputSchema: { type: 'object', properties: { [mapper[0].inputKey]: schema } },
+        mapper,
+        metadata: { path: '/invoices', method: 'get', servers: [{ url: BASE_URL }] },
+      };
+      const security = { ...NO_SECURITY, query: credentials };
+      const { url } = requestOf(tool, input, security, BASE_URL, {}, onLeftOut);
+      return [...new URL(url).searchParams.entries()].map((pair) => pair.join('='));
+    }
+    const open: InputSchema = { type: 'object', additionalProperties: true };
+
+    it('sends an operator on a field that is a parameter too', () => {
+      const filter = { 'created[gte]': '2026-01-01', 'price.gt': 5, status: 'open' };
+
+      expect(queryBeside({}, open, ['created', 'price'], { filter, price: 7 })).toEqual([
+        'created[gte]=2026-01-01',
+        'price.gt=5',
+        'status=open',
+        'price=7',
+        'api_key=secret',
+      ]);
+    });
+
+    it('sends a property its schema declares, also when it is a parameter too', () => {
+      const paging: InputSchema = { type: 'object', properties: { limit: { type: 'integer' } } };
+
+      for (const schema of [paging, { allOf: [paging] }, { anyOf: [paging, open] }]) {
+        expect(queryBeside({}, schema, ['limit'], { filter: { limit: 5 } })).toEqual(['limit=5', 'api_key=secret']);
+      }
+    });
+
+    it.each<[string, InputSchema, Record<string, unknown>]>([
+      ['requires', { type: 'object', properties: { api_key: {} }, required: ['api_key'] }, { api_key: 'a' }],
+      ['requires of some objects', { ...open, anyOf: [{ required: ['api_key'] }, {}] }, { api_key: 'a' }],
+      ['has a default for', { type: 'object', properties: { API_KEY: { default: 'd' } } }, { API_KEY: 'd' }],
+      ['has a default for in a part', { allOf: [{ properties: { API_KEY: { default: 'd' } } }] }, { API_KEY: 'd' }],
+      ['has in the default of the object', { ...open, default: { API_KEY: ['d'] } }, { API_KEY: ['d'] }],
+    ])('leaves out a property the document %s, where a credential has its name', (_case, schema, given) => {
+      const onLeftOut = jest.fn();
+
+      for (const told of [onLeftOut, undefined]) {
+        const sent = queryBeside({}, schema, [], { filter: { size: 1, ...given } }, told);
+
+        expect(sent.join() === 'size=1,api_key=secret').toBe(true);
+      }
+      expect(onLeftOut.mock.calls).toEqual([
+        [
+          { inputKey: 'filter', property: Object.keys(given)[0] },
+          'the value is left out, because the server sends a credential of that name',
+        ],
+      ]);
+    });
+
+    it('names the credential that a property has the name of', () => {
+      const credentials = { first: 'a', second: 'b' };
+
+      expect(() => queryBeside({}, open, [], { filter: { second: 'c' } }, undefined, credentials)).toThrow(
+        "Query parameter collision: 'second'",
+      );
+    });
+
+    it('sends the properties of a deepObject beside a parameter of nearly its name', () => {
+      const page = { key: 'page', style: 'deepObject', explode: true } as const;
+
+      expect(queryBeside(page, open, ['Page', 'size'], { page: { size: 1 }, Page: 2, size: 3 })).toEqual([
+        'page[size]=1',
+        'Page=2',
+        'size=3',
+        'api_key=secret',
+      ]);
     });
   });
 

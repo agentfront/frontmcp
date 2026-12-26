@@ -20,9 +20,9 @@ jest.mock('mcp-from-openapi', () => ({
   createSecurityContext: jest.fn((context) => context),
 }));
 
-// Mock the buildRequest and other utils
+// Mock the requestOf and other utils
 jest.mock('../openapi.utils', () => ({
-  buildRequest: jest.fn((tool, input, security, baseUrl) => ({
+  requestOf: jest.fn((tool, input, security, baseUrl) => ({
     url: `${baseUrl}${tool.metadata.path}`,
     headers: new Map([['content-type', 'application/json']]),
     body: input,
@@ -219,9 +219,9 @@ describe('createOpenApiTool - Tool Execution', () => {
         createdBy: ctx.authInfo?.user?.id,
       }));
 
-      // Need to mock buildRequest to return a body
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
+      // Need to mock requestOf to return a body
+      const { requestOf } = require('../openapi.utils');
+      requestOf.mockReturnValue({
         url: 'https://api.example.com/test',
         headers: new Map(),
         body: { name: 'Test' },
@@ -252,8 +252,8 @@ describe('createOpenApiTool - Tool Execution', () => {
         throw new Error('Body mapper failed');
       });
 
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
+      const { requestOf } = require('../openapi.utils');
+      requestOf.mockReturnValue({
         url: 'https://api.example.com/test',
         headers: new Map(),
         body: { name: 'Test' },
@@ -283,8 +283,8 @@ describe('createOpenApiTool - Tool Execution', () => {
   describe('Request Body Handling', () => {
     it('should serialize body as JSON', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
+      const { requestOf } = require('../openapi.utils');
+      requestOf.mockReturnValue({
         url: 'https://api.example.com/test',
         headers: new Map(),
         body: { data: 'test' },
@@ -318,8 +318,8 @@ describe('createOpenApiTool - Tool Execution', () => {
       const circularObj: any = { a: 1 };
       circularObj.self = circularObj;
 
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
+      const { requestOf } = require('../openapi.utils');
+      requestOf.mockReturnValue({
         url: 'https://api.example.com/test',
         headers: new Map(),
         body: circularObj,
@@ -346,8 +346,8 @@ describe('createOpenApiTool - Tool Execution', () => {
       const mockLogger = createMockLogger();
       const largeBody = { data: 'x'.repeat(1000) };
 
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
+      const { requestOf } = require('../openapi.utils');
+      requestOf.mockReturnValue({
         url: 'https://api.example.com/test',
         headers: new Map(),
         body: largeBody,
@@ -451,11 +451,11 @@ describe('createOpenApiTool - Tool Execution', () => {
   describe('Input Transforms', () => {
     it('should inject transformed values', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
+      const { requestOf } = require('../openapi.utils');
 
-      // Track what buildRequest receives
+      // Track what requestOf receives
       let receivedInput: any;
-      buildRequest.mockImplementation((tool: any, input: any) => {
+      requestOf.mockImplementation((tool: any, input: any) => {
         receivedInput = input;
         return {
           url: 'https://api.example.com/test',
@@ -639,10 +639,10 @@ describe('createOpenApiTool - Tool Execution', () => {
 
     it('should handle async transform injection', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
+      const { requestOf } = require('../openapi.utils');
 
       let receivedInput: any;
-      buildRequest.mockImplementation((tool: any, input: any) => {
+      requestOf.mockImplementation((tool: any, input: any) => {
         receivedInput = input;
         return {
           url: 'https://api.example.com/test',
@@ -688,10 +688,10 @@ describe('createOpenApiTool - Tool Execution', () => {
 
     it('should not inject undefined values', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
+      const { requestOf } = require('../openapi.utils');
 
       let receivedInput: any;
-      buildRequest.mockImplementation((tool: any, input: any) => {
+      requestOf.mockImplementation((tool: any, input: any) => {
         receivedInput = input;
         return {
           url: 'https://api.example.com/test',
@@ -736,8 +736,8 @@ describe('createOpenApiTool - Tool Execution', () => {
   describe('Content-Type Header', () => {
     it('should set content-type for body if not already set', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
+      const { requestOf } = require('../openapi.utils');
+      requestOf.mockReturnValue({
         url: 'https://api.example.com/test',
         headers: new Map(), // No content-type set
         body: { data: 'test' },
@@ -764,8 +764,8 @@ describe('createOpenApiTool - Tool Execution', () => {
 
     it('should not override existing content-type', async () => {
       const mockLogger = createMockLogger();
-      const { buildRequest } = require('../openapi.utils');
-      buildRequest.mockReturnValue({
+      const { requestOf } = require('../openapi.utils');
+      requestOf.mockReturnValue({
         url: 'https://api.example.com/test',
         headers: new Map([['content-type', 'text/plain']]), // Already set
         body: { data: 'test' },

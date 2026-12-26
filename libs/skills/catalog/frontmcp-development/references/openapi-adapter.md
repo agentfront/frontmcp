@@ -573,6 +573,11 @@ The values are shown before percent-encoding: a comma is sent as `%2C`, a space 
 brackets as `%5B` and `%5D`. An array item or object property that is itself an array or an object is refused, and a
 path, header or cookie parameter still takes a single value.
 
+A call can't give a property the name of a query credential of the operation, nor set a name of an object that an
+`inputTransforms` entry injects for a whole parameter: with `filter` injected as `{ status: 'open' }`, a call that sets
+the parameter `status` fails with `INVALID_QUERY_PARAMETER`. Give such a parameter an entry too, so that the tool doesn't
+list it. What the document requires under such a name, or has as the default, is left out, with a warning in the log.
+
 Up to 1.11.0 every array was sent comma-joined, even with the default `explode: true`, and an object was refused. An
 API that reads a comma-joined list and whose spec doesn't say `explode: false` now gets the key repeated: declare
 `explode: false` on that parameter. The operations of `@frontmcp/plugin-skilled-openapi` are sent the same way:

@@ -28,7 +28,7 @@ jest.mock('mcp-from-openapi', () => ({
 }));
 
 jest.mock('../openapi.utils', () => ({
-  buildRequest: jest.fn((tool, input, security, baseUrl) => ({
+  requestOf: jest.fn((tool, input, security, baseUrl) => ({
     url: `${baseUrl}${tool.metadata.path}`,
     headers: new Map([['x-api-key', 'STATIC_BACKEND_API_KEY']]),
     body: input,

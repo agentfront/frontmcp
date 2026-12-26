@@ -5,11 +5,27 @@ import { escapeControlCharacters } from '@frontmcp/utils';
 import {
   placesOfTransform,
   type InjectedPlace,
+  type OnLeftOut,
   type PairName,
   type ToolInputTransform,
 } from './openapi.injected-places';
+import {
+  canRequire,
+  isJsonObject,
+  isNameWithin,
+  isNaming,
+  listOf,
+  NAME_SEPARATOR,
+  namesReadAs,
+  namingOf,
+  requiredNamesOf,
+  shortened,
+  takesObject,
+  variantsOf,
+  withoutProperties,
+} from './openapi.names';
 import type { ExtendedToolMetadata, InputTransform } from './openapi.types';
-import { isGiven, isJsonContentParameter, queryCollision, sendsPropertyNames } from './openapi.utils';
+import { buildRequest, isGiven, sendsPropertyNames } from './openapi.utils';
 
 type JsonObject = Record<string, unknown>;
 
@@ -92,11 +108,15 @@ function placesFor(
     const isBodyLess = entries.length > 0 && entries.every((entry) => entry.type === 'body') && !takesBody(tool);
     const isWithBody = !isOwn && entries.some((entry) => isInOptionalBody(tool, entry));
     const fill = isWithBody ? 'withBody' : 'always';
+    const isRequired = entries.some(({ required }) => required);
+    // The tool lists no such input, so the request finds no default for it
+    const fallback = isRequired && !isOwn ? valueOf(inputSchemaOf(tool, inputKey), 'default') : undefined;
     return {
       inputKey,
       fill: isBodyLess || (isCredential && !isOwn) ? 'never' : fill,
       isNamed: !isOwn || inputSchemaOf(tool, name) !== undefined,
-      ...(!isOwn && entries.length > 0 && { maxDepth: maxDepthIn(entries[0]) }),
+      isOptional: !isOwn && (!isRequired || fallback !== undefined),
+      ...(fallback !== undefined && { fallback }),
     };
   });
 
@@ -184,7 +204,6 @@ function placeIn(object: SentObject, name: string, how: NameInObject): InjectedP
   const property = propertyOf(object, name);
   const isOther = (other: string): boolean => isNaming(namingOf(schema, other));
   const isSame = namesReadAs([name], { endAtControls: isSent || isRefused });
-  const isInPairs = isSentAsPairs(entry);
   const place: InjectedPlace = {
     inputKey: entry.inputKey,
     property,
@@ -192,9 +211,9 @@ function placeIn(object: SentObject, name: string, how: NameInObject): InjectedP
     fill,
     isNamed: isNamed && !isRefused,
     ...(isRefused && { refusedFor: name }),
-    ...(isInPairs && { maxDepth: 0 }),
+    isOptional: true,
     // Without `page.size` in the document, `page` and `page[size]` are names of the caller
-    ...(isInPairs &&
+    ...(isSentAsPairs(entry) &&
       (isSent || isRefused || !NAME_SEPARATOR.test(name)) && {
         pair: { name, prefix, isReadAs: (other: string) => isSame(nameIn(prefix, other)) && !isOther(other) },
       }),
@@ -207,15 +226,7 @@ function placeIn(object: SentObject, name: string, how: NameInObject): InjectedP
 /** Which properties the document takes an object with that the caller leaves out. */
 function madeWith(tool: McpOpenAPITool, { entry, schema }: SentObject): InjectedPlace['takesAlone'] {
   if (entry.required || (entry.type === 'body' && !takesBody(tool))) return undefined;
-  const byDefault = valueOf(schema, 'default');
-  const defaultNames = isJsonObject(byDefault) ? Object.keys(byDefault) : [];
-  return (names) => takesProperties(schema, [...names, ...defaultNames]);
-}
-
-/** How deep a value of a parameter can be: outside the query, a list or an object is refused with an error. */
-function maxDepthIn(entry: ParameterMapper): number | undefined {
-  if (entry.type === 'body' || isJsonContentParameter(entry)) return undefined;
-  return entry.type === 'query' ? 1 : 0;
+  return (names) => takesProperties(schema, names);
 }
 
 /** Whether the request has a body: `fetch` sends none with GET and HEAD. */
@@ -290,60 +301,6 @@ function isSentAsPairs({ type, wholeQuery, serialization }: ParameterMapper): bo
   return type !== 'body'; // This line sends every body as JSON
 }
 
-/** What separates the parts of a name: brackets, and to some APIs a dot too. */
-const NAME_SEPARATORS = [/\]?\[|\]/, /\]?[[.]|\]/];
-const NAME_SEPARATOR = /[[\].]/;
-const CONTROL = /\p{Cc}/u;
-const NUL = '\u0000';
-
-/** The parts APIs read in the name of a pair, for each way to separate them; the position in a list is none. */
-function partsAsRead(name: string, isPosition = (part: string): boolean => /^\d*$/.test(part)): string[][] {
-  if (!NAME_SEPARATOR.test(name)) return [[partAsRead(name)]];
-  const inner = name.replace(/^[[\].]+/, '').replace(/\]$/, '');
-  return NAME_SEPARATORS.map((separator) =>
-    inner
-      .split(separator, 32)
-      .map(partAsRead)
-      .filter((part, index) => index === 0 || !isPosition(part)),
-  );
-}
-
-function partAsRead(part: string): string {
-  return part.trim().replace(/[. ]/g, '_').toUpperCase().toLowerCase();
-}
-
-/**
- * A test for the names that some API reads as one of these, as a part of it, or as what it is a part of. APIs that end
- * a name at a NUL character are always among them.
- *
- * @param endAtControls - Whether an API can end a name at any other control character too, or leave it out
- */
-function namesReadAs(names: readonly string[], { endAtControls = true } = {}): (name: string) => boolean {
-  const byFirstPart = new Map<string, string[][]>();
-  for (const parts of names.flatMap((name) => partsAsRead(name))) {
-    byFirstPart.set(parts[0], [...(byFirstPart.get(parts[0]) ?? []), parts]);
-  }
-  const isOne = (parts: string[]): boolean =>
-    (byFirstPart.get(parts[0]) ?? []).some((others) =>
-      parts.every((part, index) => index >= others.length || part === others[index]),
-    );
-  return (name) => {
-    if (!CONTROL.test(name)) return partsAsRead(name).some(isOne);
-    const beforeNul = name.split(NUL, 1)[0];
-    const withoutControls = [name, beforeNul].map((text) => text.replace(/\p{Cc}/gu, ''));
-    const texts = [beforeNul, ...(endAtControls ? [name.split(CONTROL, 1)[0], ...withoutControls] : [])];
-    return texts.some((text) => partsAsRead(text).some(isOne));
-  };
-}
-
-/** Whether a name is that of a property of a `deepObject`, as APIs read it: `filter[size]` of `filter`. */
-function isNameWithin(name: string, object: string): boolean {
-  const [objects, names] = [object, name].map((text) => partsAsRead(text, () => false));
-  return names.some((parts) =>
-    objects.some((whole) => whole.length < parts.length && whole.every((part, index) => part === parts[index])),
-  );
-}
-
 /** Whether a parameter is sent with its name in the same place as the properties of an object. */
 function isSentBeside({ type }: ParameterMapper, object: ParameterMapper): boolean {
   return type !== 'body' && type === object.type;
@@ -353,57 +310,15 @@ function inputSchemaOf(tool: Pick<McpOpenAPITool, 'inputSchema'>, inputKey: stri
   return valueOf(tool.inputSchema?.properties, inputKey);
 }
 
-/** Whether a schema names a property for every object, or for some; `unread` when it refers to one that isn't here. */
-type Naming = 'always' | 'some' | 'unread' | undefined;
-
-function isNaming(naming: Naming): boolean {
-  return naming === 'always' || naming === 'some';
-}
-
-function namingOf(schema: unknown, name: string): Naming {
-  if (!isJsonObject(schema)) return undefined;
-  const { properties, required, dependentRequired, dependentSchemas } = schema;
-  if (isJsonObject(properties) && Object.hasOwn(properties, name)) return 'always';
-  if (listOf(required).includes(name)) return 'always';
-
-  const namingsOf = (parts: unknown[]): Naming[] => parts.map((part) => namingOf(part, name));
-  const inEvery = namingsOf(listOf(schema['allOf']));
-  // `null` beside an object, or a list of them, says nothing of the names of the object
-  const variants = [schema['anyOf'], schema['oneOf']].map((parts) => namingsOf(listOf(parts).filter(takesObject)));
-  const isInEachVariant = variants.some((parts) => parts.length > 0 && parts.every((naming) => naming === 'always'));
-  if (inEvery.includes('always') || isInEachVariant) return 'always';
-  const conditional = [schema['if'], schema['then'], schema['else'], ...valuesOf(dependentSchemas)];
-  const found = [...inEvery, ...variants.flat(), ...namingsOf(conditional)];
-  if (found.some(isNaming) || valuesOf(dependentRequired).some((names) => listOf(names).includes(name))) return 'some';
-  return schema['$ref'] !== undefined || found.includes('unread') ? 'unread' : undefined;
-}
-
-/** Whether a schema requires a property, if only of some objects, or refers to one that isn't here and may do so. */
-function canRequire(schema: unknown, name: string): boolean {
-  if (!isJsonObject(schema)) return false;
-  const { $ref, required, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
-  const names = [required, ...valuesOf(dependentRequired)].flatMap(listOf);
-  const conditional = [schema['then'], schema['else'], ...valuesOf(dependentSchemas)];
-  const parts = [...[allOf, anyOf, oneOf].flatMap(listOf), ...conditional];
-  return $ref !== undefined || names.includes(name) || parts.some((part) => canRequire(part, name));
-}
-
-/** Whether some object fits a schema, by what the schema says of types and values. */
-function takesObject(schema: unknown): boolean {
-  if (!isJsonObject(schema)) return schema !== false;
-  const { type, allOf, anyOf, oneOf } = schema;
-  if (type !== undefined && ![type].flat().includes('object')) return false;
-  const values = Object.hasOwn(schema, 'const') ? [schema['const']] : schema['enum'];
-  if (Array.isArray(values) && !values.some(isJsonObject)) return false;
-  return listOf(allOf).every(takesObject) && variantsOf(anyOf, oneOf).every((variants) => variants.some(takesObject));
-}
-
 /** Whether a schema takes an object with these properties alone. */
 function takesProperties(schema: unknown, names: readonly string[]): boolean {
   if (!isJsonObject(schema)) return schema !== false;
-  const { $ref, required, minProperties, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
+  const { $ref, required, dependentRequired, dependentSchemas, allOf, anyOf, oneOf } = schema;
   if ($ref !== undefined || !takesObject(schema)) return false;
-  if (typeof minProperties === 'number' && minProperties > new Set(names).size) return false;
+  const { minProperties, maxProperties } = schema;
+  const { size } = new Set(names);
+  if (typeof minProperties === 'number' && minProperties > size) return false;
+  if (typeof maxProperties === 'number' && maxProperties < size) return false;
   const needed = names.flatMap((name) => listOf(valueOf(dependentRequired, name)));
   const conditional = [schema['then'], schema['else'], ...names.map((name) => valueOf(dependentSchemas, name))];
   const takes = (part: unknown): boolean => takesProperties(part, names);
@@ -412,10 +327,6 @@ function takesProperties(schema: unknown, names: readonly string[]): boolean {
     [...listOf(allOf), ...conditional].every(takes) &&
     variantsOf(anyOf, oneOf).every((variants) => variants.some(takes))
   );
-}
-
-function variantsOf(...keywords: unknown[]): unknown[][] {
-  return keywords.map(listOf).filter((variants) => variants.length > 0);
 }
 
 /** Whether a schema says that an object can have properties it doesn't name. */
@@ -440,21 +351,25 @@ export function schemaWithoutInjected(tool: McpOpenAPITool, transforms: readonly
   const inputKeys = new Set(places.flatMap(({ inputKey, property }) => (property === undefined ? [inputKey] : [])));
   const schema = withoutInputs(tool, inputKeys);
   const properties = { ...(schema['properties'] as JsonObject) };
-  for (const { inputKey, property, refusedFor, isListed } of places) {
+  for (const { inputKey, property, refusedFor, isListed, fill } of places) {
     const input = valueOf(properties, inputKey);
     if (property === undefined || refusedFor !== undefined || !isJsonObject(input)) continue;
-    properties[inputKey] = withoutListed(input, property, isListed);
+    properties[inputKey] = withoutListed(input, property, { isListed, isFilled: fill !== 'never' });
   }
   return { ...schema, properties };
 }
 
-/** An object's schema without a property the server alone fills. */
-function withoutListed(schema: JsonObject, property: string, isListed = false): JsonObject {
+/** An object's schema without a property that is none of the caller's. */
+function withoutListed(
+  schema: JsonObject,
+  property: string,
+  { isListed = false, isFilled }: { isListed?: boolean; isFilled: boolean },
+): JsonObject {
   const { properties, minProperties } = schema;
   // Part of a schema can still ask for the property: then all of it stays, and the caller's value is replaced
   const listed = isListed ? { ...schema } : withoutNames(schema, (name) => name !== property);
-  // The caller can't give it any more, so it is none of the properties a call has to have
-  if (!isListed && typeof minProperties === 'number' && valueOf(properties, property) !== undefined) {
+  // The server gives it, so it is none of the properties a call has to have
+  if (!isListed && isFilled && typeof minProperties === 'number' && valueOf(properties, property) !== undefined) {
     listed['minProperties'] = Math.max(0, minProperties - 1);
   }
   return withValuesChanged(listed, (value) => withoutProperties(value, [property]));
@@ -477,16 +392,22 @@ export function withoutInputs(tool: McpOpenAPITool, inputKeys: ReadonlySet<strin
   return isJsonObject(schema['properties']) ? schema : { ...schema, properties: {} };
 }
 
-/** A copy of a schema whose own `properties` and `required` have only the names kept, with its keys in their order. */
+/**
+ * A copy of a schema whose own `properties` and `required` have only the names kept, with its keys in their order. A
+ * `required` that loses its last name is left out: some versions of JSON Schema take no empty one.
+ */
 function withoutNames(schema: JsonObject, isKept: (name: string) => boolean): JsonObject {
   const { properties, required } = schema;
-  return {
-    ...schema,
-    ...(isJsonObject(properties) && {
-      properties: Object.fromEntries(Object.entries(properties).filter(([name]) => isKept(name))),
-    }),
-    ...(Array.isArray(required) && { required: required.filter((name) => isKept(String(name))) }),
-  };
+  const kept: JsonObject = { ...schema };
+  if (isJsonObject(properties)) {
+    kept['properties'] = Object.fromEntries(Object.entries(properties).filter(([name]) => isKept(name)));
+  }
+  if (Array.isArray(required) && required.length > 0) {
+    const stillRequired = required.filter((name) => isKept(String(name)));
+    if (stillRequired.length > 0) kept['required'] = stillRequired;
+    else delete kept['required'];
+  }
+  return kept;
 }
 
 function withoutOwnNames({ properties: _properties, required: _required, ...schema }: JsonObject): JsonObject {
@@ -542,18 +463,6 @@ export function takenNames(tool: McpOpenAPITool, input: unknown, places: readonl
   return taken;
 }
 
-/**
- * Checks that no object of the caller has the name of a credential that is sent beside it.
- *
- * @throws Error when one has
- */
-export function assertNoneRefused(tool: McpOpenAPITool, input: JsonObject, taken: TakenNames): void {
-  for (const [place, names] of taken) {
-    if (place.refusedFor === undefined || names.length === 0 || objectAt(input, place) === undefined) continue;
-    throw queryCollision(tool, place.refusedFor);
-  }
-}
-
 /** The caller's arguments without the values the server fills. */
 export function withoutInjected<T>(input: T, places: readonly InjectedPlace[], taken: TakenNames): T {
   if (places.length === 0 || !isJsonObject(input)) return input;
@@ -574,15 +483,30 @@ function objectAt(input: JsonObject, { inputKey }: InjectedPlace): JsonObject | 
   return isJsonObject(object) ? object : undefined;
 }
 
-/** The object the server makes where the caller sends none: what the document says for one that is left out. */
+/**
+ * The object the server makes where the caller sends none: what the document says for one that is left out, without the
+ * names the server fills. None is made that the document or the request refuses.
+ *
+ * @param places - Every place of the tool
+ */
 function madeObject(
   tool: McpOpenAPITool,
   input: JsonObject,
-  { inputKey, takesAlone, default: byDefault }: InjectedPlace,
+  { inputKey, takesAlone, default: byDefault = {} }: InjectedPlace,
   filled: FilledProperties,
+  places: readonly InjectedPlace[],
 ): JsonObject | undefined {
-  const isLeftOut = tool.mapper.some((entry) => entry.inputKey === inputKey && !isGiven(entry, input));
-  return isLeftOut && takesAlone?.(filled.get(inputKey) ?? []) ? { ...byDefault } : undefined;
+  if (!tool.mapper.some((entry) => entry.inputKey === inputKey && !isGiven(entry, input))) return undefined;
+  const shown = { [inputKey]: byDefault };
+  const made = withoutInjected(shown, places, takenNames(tool, shown, places))[inputKey];
+  const ofServer = Object.fromEntries((filled.get(inputKey) ?? []).map((name) => [name, ANY_TEXT]));
+  const isTaken = (object: JsonObject, beside?: JsonObject): boolean => {
+    const whole = { ...object, ...ofServer };
+    return takesAlone?.(Object.keys(whole)) === true && isSendable(tool, inputKey, whole, beside);
+  };
+  if (!isTaken(made)) return undefined;
+  // What the call gives in another object goes before the default. No call keeps the server's value out with it
+  return [made, {}].find((object) => isTaken(object, input)) ?? made;
 }
 
 /** An injected value, and the places it is for. */
@@ -596,25 +520,58 @@ type FilledProperties = ReadonlyMap<string, readonly string[]>;
 
 function filledPropertiesOf(values: readonly InjectedValue[]): FilledProperties {
   const filled = new Map<string, string[]>();
-  for (const { places, value } of values) {
-    for (const place of places) {
-      const { inputKey, property, fill } = place;
-      if (property === undefined || fill !== 'always' || !canHold(place, value)) continue;
+  for (const { places } of values) {
+    for (const { inputKey, property, fill } of places) {
+      if (property === undefined || fill !== 'always') continue;
       filled.set(inputKey, [...(filled.get(inputKey) ?? []), property]);
     }
   }
   return filled;
 }
 
-/** Whether the request can carry a value in a place: no object has a property whose value is `null`. */
-function canHold({ property, maxDepth = Infinity }: InjectedPlace, value: unknown): boolean {
-  return (property === undefined || value !== null) && !isDeeper(value, maxDepth);
+/** Whether a value is sent in a place: no object has a property whose value is `null`. */
+function canHold(tool: McpOpenAPITool, { inputKey, property, isOptional }: InjectedPlace, value: unknown): boolean {
+  if (property !== undefined && value === null) return false;
+  return !isOptional || isSendable(tool, inputKey, property === undefined ? value : { [property]: value });
 }
 
-/** Whether a value has more lists or objects inside each other than these. */
-function isDeeper(value: unknown, levels: number): boolean {
-  if (levels === Infinity || typeof value !== 'object' || value === null) return false;
-  return levels === 0 || Object.values(value).some((item) => isDeeper(item, levels - 1));
+function kindOf(value: unknown): string {
+  if (Array.isArray(value)) return 'list';
+  if (typeof value === 'object') return 'object';
+  return typeof value === 'string' ? 'text' : 'value';
+}
+
+const ANY_TEXT = 'a';
+
+/**
+ * Whether the request takes a value for an input, and sends no part of it under the name of another parameter.
+ *
+ * @param beside - Other inputs of the call: the value is then sent under no name of these either
+ */
+function isSendable(tool: McpOpenAPITool, inputKey: string, value: unknown, beside: JsonObject = {}): boolean {
+  const isOwn = (entry: ParameterMapper): boolean => entry.inputKey === inputKey && !entry.security;
+  const own = tool.mapper.filter(isOwn);
+  const isInQuery = own.some(({ type }) => type === 'query');
+  const inQuery = tool.mapper.filter((entry) => isInQuery && entry.type === 'query' && !isOwn(entry));
+  const keys = inQuery.filter(({ security }) => security).map(({ key }) => [key, ANY_TEXT]);
+  const credentials = { headers: {}, query: Object.fromEntries(keys), cookies: {} };
+  const metadata = { ...tool.metadata, servers: undefined, path: '/' };
+  // A request is built for each place of a value, so it has the parameters with a value alone
+  const namesOf = (entries: ParameterMapper[], input: JsonObject): Set<string> => {
+    const mapper = entries.map((entry) => ({ ...entry, required: false }));
+    const { url, body } = buildRequest({ ...tool, mapper, metadata }, input, credentials, 'http://localhost');
+    JSON.stringify(body);
+    return new Set([...new URL(url).searchParams.keys()].filter((name) => !Object.hasOwn(credentials.query, name)));
+  };
+  try {
+    const names = namesOf(own, { [inputKey]: value });
+    if (inQuery.some(({ key }) => names.has(key))) return false;
+    const given = inQuery.filter((entry) => !entry.security && Object.hasOwn(beside, entry.inputKey));
+    const others = namesOf(given, beside);
+    return ![...names].some((name) => others.has(name));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -623,22 +580,42 @@ function isDeeper(value: unknown, levels: number): boolean {
  *
  * @param input - The arguments, without the values the server fills
  * @param taken - The names of the places in the arguments as the caller sent them
+ * @param onLeftOut - Told of each value that the request can't carry in a place
  */
 export function setInjected(
   tool: McpOpenAPITool,
   input: JsonObject,
   taken: TakenNames,
   values: readonly InjectedValue[],
+  onLeftOut: OnLeftOut,
 ): void {
-  const given = values.filter(({ value }) => value !== undefined);
+  const all = values.flatMap(({ places }) => places);
+  // Asking the request takes time, and most places are objects or parameters in which nothing is set
+  const isMeant = (place: InjectedPlace): boolean =>
+    place.fill === 'ifSent' ? Boolean(taken.get(place)?.length) : place.fill !== 'never';
+  const isHeld = (place: InjectedPlace, value: unknown): boolean => {
+    const isSent = canHold(tool, place, value);
+    if (!isSent && value !== null) {
+      onLeftOut(place, `the injected ${kindOf(value)} is left out, because the request cannot carry it there`);
+    }
+    return isSent;
+  };
+  const given = values
+    .filter(({ value }) => value !== undefined)
+    .map(({ places, value }) => ({ value, places: places.filter((place) => isMeant(place) && isHeld(place, value)) }));
   const filled = filledPropertiesOf(given);
   const setWhere = (isNow: (fill: InjectedPlace['fill']) => boolean): void => {
     for (const { places, value } of given) {
-      setValue(tool, input, taken, filled, { places: places.filter(({ fill }) => isNow(fill)), value });
+      setValue(tool, input, taken, filled, { places: places.filter(({ fill }) => isNow(fill)), value }, all);
     }
   };
   setWhere((fill) => fill === 'always' || fill === 'ifSent');
   if (isBodySent(tool, input, given)) setWhere((fill) => fill === 'withBody');
+  for (const { inputKey, fallback } of all) {
+    if (fallback === undefined) continue;
+    const isSet = tool.mapper.some((entry) => entry.inputKey === inputKey && isGiven(entry, input));
+    if (!isSet) input[inputKey] = fallback;
+  }
 }
 
 function setValue(
@@ -647,11 +624,11 @@ function setValue(
   taken: TakenNames,
   filled: FilledProperties,
   { places, value }: InjectedValue,
+  all: readonly InjectedPlace[],
 ): void {
   const sent = new Set<InjectedPlace['sentIn']>();
   for (const place of places) {
     const { inputKey, property, sentIn, fill } = place;
-    if (!canHold(place, value)) continue;
     if (property === undefined) {
       input[inputKey] = value;
       continue;
@@ -659,7 +636,7 @@ function setValue(
     // Two objects that both have the name are sent as one set of names
     if (sent.has(sentIn)) continue;
     if (fill === 'ifSent' && !taken.get(place)?.length) continue;
-    const object = objectAt(input, place) ?? madeObject(tool, input, place, filled);
+    const object = objectAt(input, place) ?? madeObject(tool, input, place, filled, all);
     if (object === undefined) continue;
     input[inputKey] = { ...object, [property]: value };
     sent.add(sentIn);
@@ -683,7 +660,6 @@ function isBodySent(tool: McpOpenAPITool, input: JsonObject, values: readonly In
 
 /** What a log line shows of a list of the document's names, and of one name. */
 const MAX_NAMES_SHOWN = 10;
-const MAX_NAME_LENGTH = 100;
 
 /** What the log says at startup of values that go to another place than the input their transform names, or to none. */
 export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
@@ -776,7 +752,35 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
   ];
 }
 
-function textOfPlace({ inputKey, property }: InjectedPlace): string {
+/**
+ * What the log says at startup of each property in the query that the document requires and that has nearly the name of a
+ * credential sent beside it: the document has both, so it is sent as the call gives it.
+ */
+export function linesOfRequiredNames(tools: readonly McpOpenAPITool[]): string[] {
+  const found = tools.flatMap((tool) => {
+    const inQuery = tool.mapper.filter(({ type }) => type === 'query');
+    const credentials = inQuery.filter(({ security }) => security).map(({ key }) => key);
+    const isNearly = namesReadAs(credentials);
+    return inQuery
+      .filter((entry) => !entry.security && (entry.style === 'deepObject' || sendsPropertyNames(entry)))
+      .flatMap(({ inputKey, key, style }) =>
+        [...new Set(requiredNamesOf(inputSchemaOf(tool, inputKey)))]
+          .filter((property) => {
+            const name = nameIn(style === 'deepObject' ? key : undefined, property);
+            return isNearly(name) && !credentials.includes(name);
+          })
+          .map((property) => `'${shortened(`${inputKey}.${property}`)}' (${shortened(tool.name)})`),
+      );
+  });
+  if (found.length === 0) return [];
+  const text =
+    'a property that the document requires in the query has nearly the name of a query credential of the operation, ' +
+    'and is sent as the call gives it';
+  return [escapeControlCharacters(`${text}: ${someOf(found, ', ')}`)];
+}
+
+/** What a log line shows of a place. */
+export function textOfPlace({ inputKey, property }: Pick<InjectedPlace, 'inputKey' | 'property'>): string {
   return property === undefined ? inputKey : `${inputKey}.${property}`;
 }
 
@@ -785,29 +789,7 @@ function someOf(texts: string[], separator: string): string {
   return [...texts.slice(0, MAX_NAMES_SHOWN), ...(more > 0 ? [`and ${more} more`] : [])].join(separator);
 }
 
-/** A name of the document as a log line shows it. */
-export function shortened(name: string): string {
-  return name.length > MAX_NAME_LENGTH ? `${name.slice(0, MAX_NAME_LENGTH)}...` : name;
-}
-
-function withoutProperties(object: JsonObject, names: readonly string[]): JsonObject {
-  const dropped = new Set(names);
-  return Object.fromEntries(Object.entries(object).filter(([name]) => !dropped.has(name)));
-}
-
 /** The value of an object's own property. */
 function valueOf(object: unknown, property: string): unknown {
   return isJsonObject(object) && Object.hasOwn(object, property) ? object[property] : undefined;
-}
-
-function isJsonObject(value: unknown): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function listOf(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-function valuesOf(value: unknown): unknown[] {
-  return isJsonObject(value) ? Object.values(value) : [];
 }
