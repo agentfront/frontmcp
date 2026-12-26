@@ -344,6 +344,17 @@ describe('RememberUpstashProvider', () => {
     });
   });
 
+  describe('a failed command', () => {
+    it('rejects with the reason', async () => {
+      const unreadable = new Error('Unable to parse response body: <html>502 Bad Gateway</html>');
+      mockKvClient.get.mockRejectedValueOnce(unreadable);
+
+      const failure = await new RememberUpstashProvider().getValue('key').catch((error: unknown) => error);
+
+      expect(String(failure)).toBe('Error: Unable to parse response body');
+    });
+  });
+
   describe('close', () => {
     it('should be a no-op', async () => {
       const provider = new RememberUpstashProvider();
