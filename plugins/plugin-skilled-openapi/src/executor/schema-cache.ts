@@ -14,6 +14,7 @@
 // Cache invalidation: entries are keyed by the operation object, so a swapped
 // bundle's operations compile afresh and the old entries are garbage collected.
 
+import { withoutUnresolvedRefs } from '@frontmcp/adapters/openapi';
 import { z } from '@frontmcp/lazy-zod';
 
 export type CompiledSchema = z.ZodTypeAny;
@@ -64,6 +65,15 @@ function compileOne(jsonSchema: Record<string, unknown> | undefined): {
 }
 
 /**
+ * What the calls of an operation are not checked against: all of its input schema, or places in it as JSON Pointers.
+ * The compiled schema is not kept, as an applied bundle can have far more operations than are ever called.
+ */
+export function uncheckedInputsOf({ inputSchema }: OperationSchemas): { all: boolean; places: string[] } {
+  const { schema, unchecked } = withoutUnresolvedRefs(inputSchema);
+  return { all: compileOne(schema as OperationSchemas['inputSchema']).failed, places: unchecked };
+}
+
+/**
  * Compiled input/output schemas of one operation, built on first access. The cache is keyed by the operation
  * object: an applied bundle brings new operation objects, so a bundle changed without a new version never
  * validates with the old schemas, and a workflow that holds the operations it started with keeps their schemas.
@@ -72,7 +82,7 @@ export function getCompiledOpSchemas(operation: OperationSchemas): CompiledOpSch
   const hit = compiled.get(operation);
   if (hit) return hit;
 
-  const input = compileOne(operation.inputSchema);
+  const input = compileOne(withoutUnresolvedRefs(operation.inputSchema).schema as OperationSchemas['inputSchema']);
   const output = compileOne(operation.outputSchema);
   const value: CompiledOpSchemas = {
     input: input.schema,

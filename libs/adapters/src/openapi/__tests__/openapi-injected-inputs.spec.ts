@@ -211,6 +211,16 @@ describe('an input transform for a name the document has in more than one place'
     await expect(sentBy(started, { body: {} })).rejects.toThrow('body');
   });
 
+  it('fills a field that the body only lists in required', async () => {
+    const schema = { type: 'object', required: ['id', 'title'], properties: { title: text } };
+    const withoutTransform = await start(undefined, [operation('addNote', schema, true)]);
+    const started = await start({ global: [id] }, [operation('addNote', schema, true)]);
+
+    expect(withoutTransform.inputs.sort()).toEqual(['bodyId', 'queryId', 'title']);
+    expect(started.inputs).toEqual(['title']);
+    expect(await sentBy(started, { title: 'a' })).toEqual({ query: '?id=7', body: '{"id":"7","title":"a"}' });
+  });
+
   it('counts among the properties a call has to give when a credential has the name', async () => {
     const schema = { ...note, additionalProperties: true, minProperties: 1 };
     const item = operation('addNote', schema, true);
@@ -232,6 +242,17 @@ describe('an input transform for a name the document has in more than one place'
     expect(inputs).toEqual(['bodyId', 'title']);
     expect(warnings).toEqual([]);
     expect(String(url)).toBe('https://api.example.com/addNote?id=7');
+  });
+
+  it('is sent for a tool whose input schema another option changes', async () => {
+    const schemaTransforms: OpenApiAdapterOptions['schemaTransforms'] = {
+      input: { global: (schema) => ({ ...schema, description: 'A note' }) },
+    };
+    const operations = [withPost('addNote', { parameters: [] })];
+    const tool = await start({ global: [id] }, operations, { schemaTransforms });
+
+    expect(tool.schema).toMatchObject({ description: 'A note' });
+    expect(await sentBy(tool, { title: 'a' })).toEqual({ query: '', body: '{"id":"7","title":"a"}' });
   });
 
   describe('for a whole object of the query', () => {

@@ -92,6 +92,7 @@ describe('breaking-changes catalog', () => {
       'BC-095',
       'BC-096',
       'BC-097',
+      'BC-098',
     ]);
   });
 

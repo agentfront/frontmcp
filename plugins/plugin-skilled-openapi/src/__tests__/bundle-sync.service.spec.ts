@@ -104,6 +104,51 @@ const buildBundle = (overrides: Partial<ResolvedBundle> = {}): ResolvedBundle =>
 });
 
 describe('BundleSyncService', () => {
+  it('warns once per operation of an applied bundle about what its calls are not checked against', async () => {
+    loggerMocks.warn.mockClear();
+    const bundle = buildBundle();
+    const [invoices] = bundle.skills;
+    const elsewhere = { $ref: 'crm.json' };
+    const many = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`p${index}`, elsewhere]));
+    const conditional = { if: { required: ['id'] }, then: { required: ['to'] } };
+    const inputSchemas = {
+      createInvoice: { properties: { 'a\nb': elsewhere, id: { type: 'string' } } },
+      listInvoices: { properties: many },
+      sendInvoice: { properties: { id: elsewhere }, ...conditional },
+      voidInvoice: conditional,
+      getInvoice: { properties: { id: { type: 'string' } } },
+    };
+    bundle.operations = Object.fromEntries(
+      Object.entries(inputSchemas).map(([operationId, inputSchema]) => [
+        operationId,
+        { ...bundle.operations['createInvoice'], operationId, inputSchema },
+      ]),
+    );
+    bundle.skills = [
+      { ...invoices, operationIds: Object.keys(inputSchemas) },
+      { ...invoices, id: 'admin' },
+    ];
+    const sync = new BundleSyncService(
+      new FakeRegistry() as unknown as SkillRegistryInterface,
+      new HiddenOpRegistry(),
+      new BundleStore(),
+      { requireSignature: false, trustedKeys: [], exposeOperationsAsInternalTools: false },
+      fakeLogger,
+    );
+
+    expect((await sync.apply(bundle)).applied).toBe(true);
+
+    const lines = loggerMocks.warn.mock.calls.map(([line]) => String(line));
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^\[bundle-sync\] operation "createInvoice" is not checked against inputSchema \/properties\/a.+b\/\$ref, only by the API$/,
+      ),
+      expect.stringMatching(/"listInvoices" .* \/properties\/p9\/\$ref, and 2 more, only by the API$/),
+      '[bundle-sync] operation "sendInvoice" is not checked against its inputSchema, only by the API',
+      '[bundle-sync] operation "voidInvoice" is not checked against its inputSchema, only by the API',
+    ]);
+  });
+
   it('applies a bundle: registers skills, populates hidden-op registry, swaps store', async () => {
     const fakeReg = new FakeRegistry();
     const hiddenOps = new HiddenOpRegistry();
@@ -502,12 +547,12 @@ describe('BundleSyncService', () => {
     it('gives clients a reason without the credentials and query of a URL in the error', async () => {
       const sync = makeSync();
       const { source } = makeDrivenSource(async () => {
-        throw new Error('fetch https://puller:s3cret@cloud.example.dev/v1/bundles?token=abc123 failed');
+        throw new Error('fetch https://puller:s3cret@cloud.example.invalid/v1/bundles?token=abc123 failed');
       });
       sync.attachSource(source);
 
       await expect(sync.ensureLoaded()).rejects.toThrow(
-        'No skill bundle is loaded: fetch https://cloud.example.dev/v1/bundles failed',
+        'No skill bundle is loaded: fetch https://cloud.example.invalid/v1/bundles failed',
       );
     });
   });
@@ -1420,7 +1465,7 @@ describe('BundleSyncService refresh, as a scheduler runs it', () => {
 
     it('on a start that serves the cached bundle because the JWKS was unavailable', async () => {
       const sync = makeSync();
-      const pullFailure = 'JWKS https://cloud.example.dev/.well-known/jwks.json responded 503';
+      const pullFailure = 'JWKS https://cloud.example.invalid/.well-known/jwks.json responded 503';
       sync.attachSource(pullingSource([{ cached: '1', pullFailure, tokenFailure: 'jwks_unavailable' }]).source);
 
       expect(await sync.start()).toEqual({
@@ -1469,7 +1514,8 @@ describe('BundleSyncService refresh, as a scheduler runs it', () => {
     const sync = makeSync();
     const token = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln';
     sync.attachSource(
-      pullingSource(['1', new Error(`pull https://ci:secret@cloud.example.dev/v1/b?sig=abc rejected ${token}`)]).source,
+      pullingSource(['1', new Error(`pull https://ci:secret@cloud.example.invalid/v1/b?sig=abc rejected ${token}`)])
+        .source,
     );
     await sync.ensureReady();
 
@@ -1477,7 +1523,7 @@ describe('BundleSyncService refresh, as a scheduler runs it', () => {
 
     expect(outcome).toMatchObject({
       status: 'failed',
-      reason: 'pull https://cloud.example.dev/v1/b rejected [token]',
+      reason: 'pull https://cloud.example.invalid/v1/b rejected [token]',
     });
   });
 
