@@ -258,9 +258,15 @@ export class RunReplay {
     return point.at - this.startedAt;
   }
 
+  /** The call this run makes with the agent's corrected arguments; undefined when it has none. */
+  get correctedCall(): CodeCallPendingCall | undefined {
+    const pending = this.source?.pending;
+    return pending?.arguments && pending.call;
+  }
+
   /** Whether the call at `callIndex` runs with the agent's corrected arguments. */
   isCorrected(callIndex: number): boolean {
-    return this.pendingAt(callIndex) && this.source?.pending?.arguments !== undefined;
+    return this.correctedCall?.position === callIndex + 1;
   }
 
   /** The arguments the call at `callIndex` runs with: the agent's corrected ones for the pending call. */
@@ -273,18 +279,18 @@ export class RunReplay {
    * call that differs from the recorded one, or from the pending one, in tool or arguments ends the run.
    */
   answerOf(call: ScriptToolCall | undefined, toolName: string, args: unknown): Promise<unknown> | undefined {
-    if (this.divergence) return Promise.reject(this.divergence);
+    const entry = call && this.recorded.get(call.callIndex);
+    if (this.divergence) return this.refusedBy(this.divergence, entry);
     if (!call) {
       this.madeLiveCall = true;
       return undefined;
     }
     this.reached(call.callIndex, toolName);
     if (!this.source) return undefined;
-    const entry = this.recorded.get(call.callIndex);
     const mismatch = entry
       ? mismatchOf(entry, toolName, args)
       : this.pendingAt(call.callIndex) && this.pendingMismatchOf(toolName, args);
-    if (mismatch) return Promise.reject(this.diverge(`call ${call.callIndex + 1} ${mismatch}`));
+    if (mismatch) return this.refusedBy(this.diverge(`call ${call.callIndex + 1} ${mismatch}`), entry);
     if (!entry) {
       this.madeLiveCall = true;
       return undefined;
@@ -352,6 +358,11 @@ export class RunReplay {
   /** How many calls of the run it replays this run has the answers of. */
   get callsReplayed(): number {
     return this.recorded.size;
+  }
+
+  /** The calls the replayed run recorded, which this run answers from the record as its script makes them again. */
+  get recordedEntries(): CodeCallJournalEntry[] {
+    return [...this.recorded.values()];
   }
 
   /** The calls of the run it replays that this run has not made so far: they ran all the same. */
@@ -477,6 +488,12 @@ export class RunReplay {
   private diverge(what: string): RunDivergedError {
     this.divergence ??= new RunDivergedError(`The run diverged from its journal: ${what}`);
     return this.divergence;
+  }
+
+  /** `divergence` as the call that has the recorded `entry` gets it: it ran only if it had when it was recorded. */
+  private refusedBy(divergence: RunDivergedError, entry: CodeCallJournalEntry | undefined): Promise<never> {
+    const error = new RunDivergedError(divergence.message);
+    return Promise.reject(markToolReached(error, entry !== undefined && reachedTool(entry)));
   }
 }
 

@@ -92,6 +92,24 @@ describe('RunStops', () => {
     expect(await stops.hold(5, false)).toBe('moot');
   });
 
+  it('names every moot answer to the journal before the run ends: with the answer that stops it, later, and at its end', async () => {
+    const named: string[] = [];
+    const journal = { ...journalOf(), moot: (callIndex: number) => named.push(`${callIndex}`) };
+    const stops = new RunStops(journal);
+    const others = [stops.hold(3, true), stops.hold(1, false)];
+
+    await stops.hold(2, true).then(() => named.push('the run stops'));
+    await Promise.all([...others, stops.hold(4, false)]);
+
+    expect(named).toEqual(['1', '3', 'the run stops', '4']);
+
+    const ended = new RunStops({ ...journal, running: () => 1 });
+    const held = ended.hold(5, true);
+    ended.close();
+    expect(named.at(-1)).toBe('5');
+    await held;
+  });
+
   it('gives every held refusal to the script together when none of them stops the run', async () => {
     const stops = new RunStops(journalOf());
 

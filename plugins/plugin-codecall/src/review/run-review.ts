@@ -63,6 +63,8 @@ const DEFAULT_REVIEW_TIMEOUT_MS = 30_000;
 /** How many earlier tools a finding names, within the length Enclave accepts for a message. */
 const MAX_NAMED_TOOLS = 10;
 const REVIEW_ERROR_NAME = 'ReviewError';
+/** The finding for a call that needs approval after tools with effects ran, in a run that cannot pause. */
+export const APPROVAL_AFTER_EFFECTS_RULE = 'approval-after-effects';
 
 function isCallRefusal(record: ReviewRecord): boolean {
   return record.phase === 'call' && (record.decision === 'denied' || record.decision === 'needs_changes');
@@ -324,9 +326,9 @@ export function approvalAfterEffectsFindings(toolName: string, repeated: readonl
   const earlier = `${repeated.slice(0, MAX_NAMED_TOOLS).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
   return [
     {
-      rule: 'approval-after-effects',
+      rule: APPROVAL_AFTER_EFFECTS_RULE,
       message: `Tool "${toolName}" needs a person's approval, but ${earlier} already ran in this script; once approved, the whole script, ${earlier} included, would run again`,
-      suggestion: `${earlier} already ran; send only ${toolName} and the calls after it, in a script of their own`,
+      suggestion: `${earlier} already ran; send only ${toolName} and the other calls that did not run, in a new script`,
       toolName,
     },
   ];
