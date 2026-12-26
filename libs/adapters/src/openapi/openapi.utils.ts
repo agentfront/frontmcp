@@ -55,8 +55,9 @@ export function queryCollision(tool: McpOpenAPITool, name: string): Error {
 
 /** Whether the properties of an object are sent as query parameters of their own names. */
 export function sendsPropertyNames(mapper: ParameterMapper): boolean {
-  const { type, style = 'form', explode = style === 'form' } = mapper;
-  return type === 'query' && style !== 'deepObject' && explode && !isJsonContentParameter(mapper);
+  const style = mapper.style ?? 'form';
+  const explode = mapper.explode ?? style === 'form';
+  return mapper.type === 'query' && style !== 'deepObject' && explode && !isJsonContentParameter(mapper);
 }
 
 /**
@@ -113,7 +114,7 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
 }
 
 /** A path, query, header or cookie parameter defined with a JSON media type (`content`), sent as its JSON text. */
-function isJsonContentParameter(mapper: ParameterMapper): boolean {
+export function isJsonContentParameter(mapper: ParameterMapper): boolean {
   const mediaType = mapper.serialization?.contentType?.split(';')[0]?.trim().toLowerCase();
   if (mapper.type === 'body' || mediaType === undefined) return false;
   return mediaType === 'application/json' || mediaType.endsWith('+json');

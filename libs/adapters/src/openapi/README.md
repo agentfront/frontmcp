@@ -547,20 +547,41 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
 - **A body that is one input**: an object body that takes properties it doesn't name (`additionalProperties`, `oneOf`) is
   one `body` input. Its top-level property of that name is filled where the document names it, and is never the
   caller's. The tool still lists it where it stands inside `oneOf`, `anyOf` or `allOf`: what the caller sends there is
-  checked like any other argument, and then replaced. The same goes for an object parameter whose properties are sent as
-  parameters of their own names, as an object in the query is by default (`style: form`, `explode: true`).
+  checked like any other argument, and then replaced. Where only some of the variants name it, the value is sent only
+  when the call has the name (a line at startup names these places).
+  The same goes for an object parameter whose properties are sent as parameters of their own names, as an object in the
+  query is by default (`style: form`, `explode: true`).
   A call that leaves out such a body or object sends one with the server's value, unless it's required or the
-  document requires another property in it.
+  document requires another property in it. A GET or HEAD request has no body.
+- **An optional body whose fields are inputs**: when no parameter has the name of the field, the body is sent with the
+  server's value also when the call gives none of its fields. A field that shares its name with a parameter is filled
+  only when the call gives another field of the body, or the server has a value for each.
+- **A value that is a list or an object** is sent only where the request can carry it. It is left out of a header, path
+  or cookie parameter that shares the name, and of an object whose properties are sent as query parameters. What the
+  call sends under the name is dropped there all the same.
 - **Nested objects and lists**: a property of an object inside the body is another field, and the items of a body that is
   a list are not filled (a line at startup names them). Set these with `bodyMapper`.
+- **Objects that take any name**: when the document doesn't name the property in one, what a call sends under the name
+  is dropped, or replaced where the operation has the name in another place (a line at startup names these objects).
 - **Names**: the names of headers are compared without case, as HTTP does. Names in the query, the path, a cookie and
   the body are exact: when an API reads the names in a JSON body without case, the document should name the field; other
   spellings of the name are still sent there, before the server's value. In an object whose properties are sent as query
   parameters, `ID` and `id[]` count as `id`.
 - **Credentials**: a value injected for the input of a security scheme (`securitySchemesInInput`) goes to that credential
-  alone. Parameters and body fields of the same name are not listed, and not sent. A `global` value for such an input
-  goes to no such field of the adapter's other tools either, except an input of that very name; a `perTool` or
-  `generator` transform for the name fills them.
+  alone. An optional parameter or body field of the same name is not listed, and not sent. One the document requires
+  stays an argument of the call: `pathWorkspace` when the scheme `workspace`, the path `/w/{workspace}` and the body
+  share the name. So does a field of an optional body whose fields are inputs (the tool doesn't know which of them the
+  document requires). Lines at startup name both kinds. A `perTool` or `generator` transform for its own input
+  (`pathWorkspace`) fills such a place, and `bodyMapper` a property of a body that is one input. In the adapter's other
+  tools a `global` value for such an input fills the input of that very name and nothing else: other parameters and body
+  fields of the name stay arguments of the call (a line at startup names them). A `perTool` or `generator` transform for
+  the name fills them. Where a credential is sent as a query parameter, a property of that name in an object whose
+  properties are sent as query parameters is left out: the credential already has the name there.
+- **One place only**: for a value in one of the places, no entry for the name itself may apply to the tool. Give that
+  tool a `perTool` or `generator` entry for the one input (`queryId`), and the others one for `id`, instead of a
+  `global` entry. A body that is one input has no such choice: every entry for the name fills its property.
+- **`null` and `undefined`**: when `inject` returns `undefined`, or `null` for a property of an object, nothing is sent
+  there, and what the call sends under the name is dropped all the same.
 
 A value injected for any other key is not sent. The adapter warns at startup, once per tool and key, for a `perTool` or
 `generator` transform whose key its tool doesn't have, and for a `global` transform whose key no tool has. The headers
