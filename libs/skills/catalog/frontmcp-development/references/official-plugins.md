@@ -235,10 +235,12 @@ runs again with the same idempotency key, then the rest of the script. Each call
 answers, and CodeCall's own question about a person's approval is kept and continued the same way. Of two retries, on
 any instance sharing the
 store, one continues the run and the other gets `RUN_NOT_PAUSED`; a retry of a run that expired or already went on is
-refused, a retry of a run `codecall.cancel` ended gets `RUN_CANCELLED`, and nothing runs again. On 2025-11-25 the same request stays linked to the run while a continuation of it
-may run, and a store that cannot read the link refuses it as retryable (`RUN_LOOKUP_FAILED`) rather than running it
-anew; a request that cannot be linked answers with the paused `runId` to continue with `codecall.resume` instead of
-the signal. Each `codecall.execute` or `codecall.resume` call in one request carries its own continuation, and the
+refused, a retry of a run `codecall.cancel` ended gets `RUN_CANCELLED`, and nothing runs again. On
+2025-11-25 the same request is linked to the run until its pause expires, and for as long as a continuation of it may
+run. After that it is a new run, from the start of the script. A store that cannot read the link refuses it as retryable
+(`RUN_LOOKUP_FAILED`) rather than running it anew; a request that cannot be linked answers with the paused `runId` to
+continue with `codecall.resume` instead of the signal. Each `codecall.execute` or `codecall.resume` call in one request
+carries its own continuation, and the
 retry gets what one answered whose run ended after a call with effects or an approval (below), or `RUN_ALREADY_ENDED`
 without `review` and `budgets`. A call that stopped for the client counts once against a budget. A run that cannot pause
 lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`, or with `destructiveHint`) besides the
