@@ -30,6 +30,22 @@ export interface RegisterWebMcpToolsOptions {
 const NO_PLUGIN_MESSAGE =
   'The server has no WebMcpPlugin on the modelContext it was given: pass it to WebMcpPlugin.init({ modelContext })';
 
+/** What an agent gets when the server could not be loaded, unless the error is one for clients. */
+const LOAD_FAILED_MESSAGE = "The page's server could not be loaded";
+
+/**
+ * The error an agent gets for a failed load: a public FrontMCP error keeps its text (told by its shape, since this
+ * file doesn't import the SDK), and any other error is a neutral message, with the error itself in the console.
+ */
+function agentErrorOfFailedLoad(error: unknown): Error {
+  const failure = error as { isPublic?: unknown; getPublicMessage?: unknown } | null | undefined;
+  if (failure?.isPublic === true && typeof failure.getPublicMessage === 'function') {
+    return new Error(String(failure.getPublicMessage()));
+  }
+  console.error(`[frontmcp:webmcp] ${LOAD_FAILED_MESSAGE}:`, error);
+  return new Error(LOAD_FAILED_MESSAGE);
+}
+
 interface PluginSync {
   listener: WebMcpSyncListener;
   /** Resolves once the plugin registered the server's tools; rejects when no plugin started on the context. */
@@ -174,11 +190,11 @@ class LazyWebMcpTools {
     return executor.execute(input, options);
   }
 
-  /** Load the server once; a failed load is tried again on the next call. */
+  /** Load the server once; a failed load is tried again on the next call. Rejects with the error for the agent. */
   private load(): Promise<void> {
     this.loading ??= this.loadThroughPlugin().catch((error: unknown) => {
       this.loading = undefined;
-      throw error;
+      throw agentErrorOfFailedLoad(error);
     });
     return this.loading;
   }

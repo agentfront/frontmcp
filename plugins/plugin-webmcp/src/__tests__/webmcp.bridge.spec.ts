@@ -6,8 +6,11 @@ import {
   FrontMcpInstance,
   InternalMcpError,
   LogLevel,
+  PublicMcpError,
+  refused,
   Tool,
   ToolContext,
+  ToolNotFoundError,
   type FrontMcpLogger,
   type ScopeEntry,
 } from '@frontmcp/sdk';
@@ -343,24 +346,12 @@ describe('WebMcpBridge', () => {
       bridge.stop();
     });
 
-    it('rejects with the public message of a server error, not its internals', async () => {
+    it.each([
+      ['thrown', () => Promise.reject(new PublicMcpError('Order is archived'))],
+      ['passed to FlowControl.fail', async () => FlowControl.fail(new PublicMcpError('Order is archived'))],
+    ])('rejects with the text of a public error %s, as an MCP client gets it', async (_case, runFlow) => {
       const { bridge, ping } = await registeredPing();
-      const serverError = Object.assign(new Error('stack trace and secrets'), {
-        getPublicMessage: () => 'Internal FrontMCP error',
-      });
-      jest.spyOn(scope, 'runFlowForOutput').mockRejectedValue(serverError);
-
-      await expect(ping.execute({}, { signal: new AbortController().signal })).rejects.toThrow(
-        /^Internal FrontMCP error$/,
-      );
-      bridge.stop();
-    });
-
-    it('rejects with the error passed to FlowControl.fail, not the empty control envelope', async () => {
-      const { bridge, ping } = await registeredPing();
-      jest.spyOn(scope, 'runFlowForOutput').mockImplementation((() => {
-        FlowControl.fail(new Error('Order is archived'));
-      }) as never);
+      jest.spyOn(scope, 'runFlowForOutput').mockImplementation(runFlow as never);
 
       await expect(ping.execute({}, { signal: new AbortController().signal })).rejects.toThrow(/^Order is archived$/);
       bridge.stop();
@@ -392,11 +383,49 @@ describe('WebMcpBridge', () => {
       bridge.stop();
     });
 
-    it('rejects with a non-Error failure as an Error', async () => {
+    it.each([
+      [
+        "a public error with what to do about it, as the 'To fix:' line",
+        () =>
+          refused('Reviews are off', { remedy: { say: 'Turn on Reviews in Settings', tool: 'settings_set' } }) as Error,
+        'Reviews are off\nTo fix: Turn on Reviews in Settings (call settings_set)',
+      ],
+      [
+        'a public protocol error',
+        () => new ToolNotFoundError('ping'),
+        new ToolNotFoundError('ping').getPublicMessage(),
+      ],
+      [
+        'a request for input, which an agent has no way to answer',
+        () =>
+          Object.assign(new PublicMcpError('Which size?', 'INPUT_REQUIRED'), { inputRequests: {}, requestState: '' }),
+        'Tool "ping" asks for input an agent can\'t give',
+      ],
+    ])('rejects with the text of %s', async (_case, makeError, text) => {
       const { bridge, ping } = await registeredPing();
-      jest.spyOn(scope, 'runFlowForOutput').mockRejectedValue('plain failure');
+      jest.spyOn(scope, 'runFlowForOutput').mockRejectedValue(makeError());
 
-      await expect(ping.execute({}, { signal: new AbortController().signal })).rejects.toThrow('plain failure');
+      const failure = await ping
+        .execute({}, { signal: new AbortController().signal })
+        .catch((error: Error) => error.message);
+
+      expect(failure).toBe(text);
+      bridge.stop();
+    });
+
+    it('names an error in the log under the id the agent got', async () => {
+      const { bridge, ping } = await registeredPing();
+      jest.spyOn(scope, 'runFlowForOutput').mockRejectedValue(new InternalMcpError('order store is closed'));
+
+      const { message } = await ping.execute({}, { signal: new AbortController().signal }).then(
+        () => new Error('resolved'),
+        (error: Error) => error,
+      );
+
+      const [, errorId] = /error ID: (\S+)$/.exec(message) ?? [];
+      expect(logger.error.mock.calls).toEqual([
+        ['Internal error: order store is closed', expect.objectContaining({ errorId, toolName: 'ping' })],
+      ]);
       bridge.stop();
     });
 

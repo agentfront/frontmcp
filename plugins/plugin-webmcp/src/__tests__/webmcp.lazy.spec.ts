@@ -1,7 +1,17 @@
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
-import { create, LogLevel, Tool, ToolContext, type DirectMcpServer } from '@frontmcp/sdk';
+import {
+  create,
+  FlowControl,
+  ListToolsHook,
+  LogLevel,
+  Plugin,
+  PublicMcpError,
+  Tool,
+  ToolContext,
+  type DirectMcpServer,
+} from '@frontmcp/sdk';
 
 import { syncListenerOf } from '../webmcp.handoff';
 import { listWebMcpTools, registerWebMcpTools, type WebMcpToolDescriptor } from '../webmcp.lazy';
@@ -118,6 +128,9 @@ describe('listWebMcpTools', () => {
   });
 });
 
+/** What an agent gets when the server could not be loaded; the page's console names the reason. */
+const LOAD_FAILED = /^The page's server could not be loaded$/;
+
 describe('registerWebMcpTools', () => {
   let modelContext: FakeModelContext;
   let server: ShopServer | undefined;
@@ -134,7 +147,14 @@ describe('registerWebMcpTools', () => {
     loads = 0;
   });
 
+  let pageConsole: jest.SpyInstance;
+
+  beforeEach(() => {
+    pageConsole = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
   afterEach(async () => {
+    pageConsole.mockRestore();
     await server?.dispose();
   });
 
@@ -239,16 +259,51 @@ describe('registerWebMcpTools', () => {
 
   it('rejects the call when loading fails, and loads again on the next call', async () => {
     let attempts = 0;
+    const reason = new Error('chunk failed to load');
     await registerWebMcpTools(modelContext, listed, async (context) => {
       attempts++;
-      if (attempts === 1) throw new Error('chunk failed to load');
+      if (attempts === 1) throw reason;
       server = await createShopServer(context);
       return server;
     });
 
-    await expect(modelContext.execute('shop.checkout')).rejects.toThrow('chunk failed to load');
+    await expect(modelContext.execute('shop.checkout')).rejects.toThrow(LOAD_FAILED);
+    expect(pageConsole.mock.calls).toEqual([[expect.stringContaining('could not be loaded'), reason]]);
     await expect(modelContext.execute('shop.checkout')).resolves.toEqual({ value: 'ordered' });
     expect(attempts).toBe(2);
+  });
+
+  it('rejects the call with the text of a public error the load failed with', async () => {
+    await registerWebMcpTools(modelContext, listed, async () => {
+      throw new PublicMcpError('Sign in to use the shop');
+    });
+
+    await expect(modelContext.execute('shop.checkout')).rejects.toThrow(/^Sign in to use the shop$/);
+    expect(pageConsole).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['thrown', () => Promise.reject(new PublicMcpError('The shop is closed'))],
+    ['passed to this.fail()', async () => FlowControl.fail(new PublicMcpError('The shop is closed'))],
+  ])("rejects the call with the text of a public error a hook of the server's list has %s", async (_case, fail) => {
+    @Plugin({ name: 'closed-shop' })
+    class ClosedShopPlugin {
+      @ListToolsHook.Will('findTools')
+      async refuse() {
+        await fail();
+      }
+    }
+    await registerWebMcpTools(modelContext, listed, (context) =>
+      create({
+        info: { name: 'shop', version: '1.0.0' },
+        tools: [CheckoutTool],
+        plugins: [ClosedShopPlugin, WebMcpPlugin.init({ modelContext: context })],
+        logging: { level: LogLevel.Off },
+      }),
+    );
+
+    await expect(modelContext.execute('shop.checkout')).rejects.toThrow(/^The shop is closed$/);
+    expect(pageConsole).not.toHaveBeenCalled();
   });
 
   it('disposes a server whose first sync failed, and registers each tool once when the next call loads again', async () => {
@@ -281,7 +336,7 @@ describe('registerWebMcpTools', () => {
       return failedServer;
     });
 
-    await expect(modelContext.execute('shop.checkout')).rejects.toThrow('listing failed');
+    await expect(modelContext.execute('shop.checkout')).rejects.toThrow(LOAD_FAILED);
     expect(failedServer.dispose).toHaveBeenCalledTimes(1);
     expect(modelContext.names()).toEqual(['shop.checkout', 'shop.get_cart', 'shop.search_products']);
 
@@ -301,7 +356,8 @@ describe('registerWebMcpTools', () => {
       return server;
     });
 
-    await expect(modelContext.execute('shop.checkout')).rejects.toThrow(/WebMcpPlugin\.init\(\{ modelContext \}\)/);
+    await expect(modelContext.execute('shop.checkout')).rejects.toThrow(LOAD_FAILED);
+    expect(String(pageConsole.mock.calls[0]?.[1])).toContain('WebMcpPlugin.init({ modelContext })');
     await expect(modelContext.execute('shop.checkout')).resolves.toEqual({ value: 'ordered' });
   });
 
