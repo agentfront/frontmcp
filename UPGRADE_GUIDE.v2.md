@@ -241,7 +241,7 @@ Find the entries of an area:
 | Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                                                                                                                                                                                                                                                                                          |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350                                                                                                                                                                                                                                                                                                                                                                                                             |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323, BC2-347                                                                                                                                                                                                                                                                                                 |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297, BC2-320                                                                                                                                                                                                                                                                                                                                                                                  |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339, BC2-343, BC2-344, BC2-345 |
@@ -4563,6 +4563,24 @@ callback hangs: watch `pendingDeliveries` of `/readyz`. Nothing else is needed.
 
 **Verify:** a callback that answers `503` for a minute gets the events published after that without a new
 `events/subscribe`.
+
+#### BC2-350: A webhook delivery outlasts a longer outage of its callback
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-350-a-webhook-delivery-outlasts-a-longer-outage-of-its-callback)
+
+**Applies when:** the server delivers events by webhook, which is on by default. The new waits are those of a server that
+does not set `backoffMs`; what waits for a refresh, and can be old, concerns every one:
+
+```bash
+rg -n "@Event\(|\bevent\(\{|backoffMs|retryWindowMs|pendingDeliveries" -g '!node_modules'
+```
+
+**Change:** nothing, unless a failed delivery has to be tried again within a second: then set `backoffMs: 1000`, for the
+waits of 1.x. The deliveries of a suspended subscription now wait for its refresh, so a receiver that must not act on an
+old event compares its `timestamp`, and an alert on `pendingDeliveries` of `/readyz` expects more of them.
+
+**Verify:** without `backoffMs`, a callback that answers `503` for two minutes gets the events of these minutes within
+seven.
 
 ### Removals
 

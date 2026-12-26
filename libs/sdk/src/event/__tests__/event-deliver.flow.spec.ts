@@ -604,10 +604,66 @@ describe('events:deliver', () => {
       } as const;
       const subscription = await storedSubscription({ active: false, status });
 
-      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'waiting' });
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'waiting', suspendedSince });
 
       expect(received).toHaveLength(0);
       await expect(subscriptions().store.get(subscription.id)).resolves.toMatchObject({ active: false, status });
+    });
+
+    it('keeps the deliveries of a suspended subscription for its refresh, and drops them when it ends instead', async () => {
+      const suspended = { active: false, status: { suspendedSince: Date.now() } };
+      const [refreshed, ended] = [await storedSubscription(suspended), await storedSubscription(suspended)];
+      const queued = { kind: 'event', eventName: 'order.created', webhookId: 'msg_kept' } as const;
+      // The first as a record without the time its subscription was stored
+      for (const [{ id }, subscriptionCreatedAt] of [[refreshed], [ended, ended.createdAt]] as const) {
+        await eventOutbox().enqueue({ ...queued, subscriptionId: id, subscriptionCreatedAt, body: BODY });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const attempts = jest.spyOn(scope, 'runFlowForOutput');
+      await eventOutbox().sweep();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      // They only wait: the sweep looks at their subscriptions
+      expect(attempts).not.toHaveBeenCalled();
+      attempts.mockRestore();
+      expect(received).toHaveLength(0);
+      await expect(eventOutbox().depth()).resolves.toBe(2);
+
+      await subscriptions().store.upsert({ ...refreshed, active: true, status: {}, updatedAt: Date.now() });
+      await subscriptions().store.delete(ended.id);
+      await eventOutbox().sweep();
+      for (let look = 0; look < 100 && (await eventOutbox().depth()) > 0; look++) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+
+      await expect(eventOutbox().depth()).resolves.toBe(0);
+      expect(received.map(({ headers }) => headers['x-mcp-subscription-id'])).toEqual([refreshed.id]);
+    });
+
+    it('drops those of an ended subscription while a newer one with its id is suspended, and keeps those of that one', async () => {
+      const ended = await storedSubscription({ active: false, status: { suspendedSince: Date.now() } });
+      const newer = { ...ended, createdAt: ended.createdAt + 1 };
+      const queue = ({ id, createdAt }: EventSubscriptionRecord) =>
+        eventOutbox().enqueue({
+          kind: 'event',
+          eventName: 'order.created',
+          webhookId: 'msg_kept',
+          subscriptionId: id,
+          subscriptionCreatedAt: createdAt,
+          body: BODY,
+        });
+      const ofEnded = await queue(ended);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await subscriptions().store.upsert(newer);
+      const ofNewer = await queue(newer);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await expect(eventOutbox().depth()).resolves.toBe(2);
+
+      await eventOutbox().sweep();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      await expect(eventOutbox().isPending(ofEnded)).resolves.toBe(false);
+      await expect(eventOutbox().isPending(ofNewer)).resolves.toBe(true);
+      expect(received).toHaveLength(0);
     });
 
     it('suspends the subscription after twenty failures over 15 minutes', async () => {
@@ -622,7 +678,7 @@ describe('events:deliver', () => {
       const waiting = await deliver(deliveryTo(subscription.id));
 
       expect(failing).toEqual({ result: 'failed', category: 'http_5xx', failures: SUSPEND_AFTER_FAILURES });
-      expect(waiting).toEqual({ result: 'waiting' });
+      expect(waiting).toEqual({ result: 'waiting', suspendedSince: expect.any(Number) });
       expect(received).toHaveLength(sentBeforeWaiting);
       const stored = await subscriptions().store.get(subscription.id);
       expect(stored?.active).toBe(false);
@@ -795,6 +851,19 @@ describe('events:deliver', () => {
       });
 
       await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'dropped', reason: 'gone' });
+      expect(received).toHaveLength(0);
+      live.mockRestore();
+    });
+
+    it('waits for a refresh when its subscription is suspended while the entry is checked', async () => {
+      const subscription = await storedSubscription({ subscriber: agent });
+      const suspendedSince = Date.now() - 1_000;
+      const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockImplementationOnce(async () => {
+        await subscriptions().store.upsert({ ...subscription, active: false, status: { suspendedSince } });
+        return true;
+      });
+
+      await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'waiting', suspendedSince });
       expect(received).toHaveLength(0);
       live.mockRestore();
     });

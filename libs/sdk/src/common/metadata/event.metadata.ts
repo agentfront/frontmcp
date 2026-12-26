@@ -7,6 +7,7 @@ import { type RawZodShape } from '../types';
 import { redisOptionsSchema, type RedisOptionsInput } from '../types/options/redis';
 import { sqliteOptionsSchema, type SqliteOptionsInput } from '../types/options/sqlite';
 import { deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
+import { DEFAULT_MAX_BACKOFF_MS } from '../utils/event-delivery-waits.utils';
 
 declare global {
   /** Declarative metadata extends for the Event decorator. */
@@ -178,7 +179,10 @@ export interface EventSubscriptionsOptions {
   maxPerPrincipal?: number;
   /** How often a publish checks a subscription's owner against the event's `authorities` again. @default 300_000 */
   reauthorizeEveryMs?: number;
-  /** How long a suspended subscription without expiry is kept before it is ended. @default 604_800_000 (7 days) */
+  /**
+   * How long a suspended subscription without expiry is kept, with its deliveries, before it is ended.
+   * @default 604_800_000 (7 days)
+   */
   suspendedTtlMs?: number;
   /** Longer than the slowest `onSubscribe`: past it, a subscribe sets an unready one up anew. @default 60_000 */
   setupLeaseMs?: number;
@@ -199,13 +203,17 @@ export interface EventsWebhookDeliveryOptions {
   /** How many times one delivery is attempted. @default 5 */
   maxAttempts?: number;
   /**
-   * How long after its first attempt a delivery is still retried; a wait for its WAG owner to be checked does not count.
+   * How long after its first attempt a delivery is still retried; a wait for its WAG owner to be checked, or for the
+   * refresh of its suspended subscription, does not count.
    * @default 900_000 (15 minutes)
    */
   retryWindowMs?: number;
-  /** The wait before the second attempt; it doubles with each attempt. @default 1_000 */
+  /**
+   * The wait before the second attempt; it doubles with each attempt. Unset, the waits are 5 s, 20 s, 80 s and 5
+   * minutes, so an outage of a few minutes loses no event.
+   */
   backoffMs?: number;
-  /** The longest wait between two attempts. @default 60_000 */
+  /** The longest wait between two attempts. @default 60_000 with `backoffMs`, else 300_000 */
   maxBackoffMs?: number;
   /** How many deliveries are in flight at once in one process. @default 16 */
   concurrency?: number;
@@ -348,14 +356,14 @@ const eventsWebhookDeliverySchema = z
     timeoutMs: positiveIntegerSchema.optional().default(10_000),
     maxAttempts: positiveIntegerSchema.optional().default(5),
     retryWindowMs: positiveIntegerSchema.optional().default(900_000),
-    backoffMs: positiveIntegerSchema.optional().default(1_000),
-    maxBackoffMs: positiveIntegerSchema.optional().default(60_000),
+    backoffMs: positiveIntegerSchema.optional(),
+    maxBackoffMs: positiveIntegerSchema.optional(),
     concurrency: positiveIntegerSchema.optional().default(16),
     concurrencyPerSubscriber: positiveIntegerSchema.optional(),
     reservedForHighPriority: z.number().int().nonnegative().optional(),
   } satisfies RawZodShape<EventsWebhookDeliveryOptions>)
   .strict()
-  .refine((delivery) => delivery.backoffMs <= delivery.maxBackoffMs, {
+  .refine(({ backoffMs = 0, maxBackoffMs = DEFAULT_MAX_BACKOFF_MS }) => backoffMs <= maxBackoffMs, {
     message: 'events.webhook.delivery needs backoffMs <= maxBackoffMs',
   })
   .refine((delivery) => (delivery.reservedForHighPriority ?? 0) < deliverySlotsPerSubscriber(delivery), {

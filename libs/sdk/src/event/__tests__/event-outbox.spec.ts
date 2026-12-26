@@ -16,7 +16,8 @@ jest.mock('@frontmcp/utils', () => {
 });
 
 const NOW = 1_800_000_000_000;
-const settings = eventsConfigSchema.parse({}).webhook.delivery;
+const defaults = eventsConfigSchema.parse({}).webhook.delivery;
+const settings = { ...defaults, backoffMs: 1_000 };
 const delivered: EventDeliveryOutcome = { result: 'delivered' };
 const failed: EventDeliveryOutcome = { result: 'failed', category: 'http_5xx' };
 
@@ -151,6 +152,38 @@ describe('EventOutbox', () => {
       expect(startedAt).toEqual([0, 1000, 3000, 7000, 15_000, 23_000, 31_000, 39_000, 47_000]);
     });
 
+    /** When the attempts of a delivery that always fails start, in seconds. */
+    async function attemptsWith(own: Partial<typeof defaults>): Promise<number[]> {
+      const { outbox, attempt } = await newOutbox({ settings: { ...defaults, ...own } });
+      const queuedAt = Date.now();
+      const startedAt: number[] = [];
+      attempt.mockImplementation(async () => {
+        startedAt.push((Date.now() - queuedAt) / 1000);
+        return failed;
+      });
+      await outbox.enqueue(delivery());
+      await advance(3_600_000);
+      return startedAt;
+    }
+
+    it('are spread over almost seven minutes where no backoffMs is set', async () => {
+      await expect(attemptsWith({})).resolves.toEqual([0, 5, 25, 105, 405]);
+    });
+
+    it('wait no longer than maxBackoffMs there too, and five minutes again before each further attempt', async () => {
+      await expect(attemptsWith({ maxBackoffMs: 30_000 })).resolves.toEqual([0, 5, 25, 55, 85]);
+      await expect(attemptsWith({ maxAttempts: 6 })).resolves.toEqual([0, 5, 25, 105, 405, 705]);
+    });
+
+    it('double from the backoffMs a server sets, up to a minute', async () => {
+      await expect(attemptsWith({ backoffMs: 5_000 })).resolves.toEqual([0, 5, 15, 35, 75]);
+      await expect(attemptsWith({ backoffMs: 40_000 })).resolves.toEqual([0, 40, 100, 160, 220]);
+    });
+
+    it('end with one when the retry window ends, not after it', async () => {
+      await expect(attemptsWith({ retryWindowMs: 60_000 })).resolves.toEqual([0, 5, 25, 60]);
+    });
+
     it('wait a random part less than the full backoff', async () => {
       const { outbox, attempt } = await newOutbox({ random: () => 0 }, [failed]);
 
@@ -215,25 +248,246 @@ describe('EventOutbox', () => {
   });
 
   describe('a delivery to a suspended subscription', () => {
-    it('waits and looks again every 30 seconds, without using its attempts', async () => {
-      const { outbox, attempt } = await newOutbox({}, [{ result: 'waiting' }, { result: 'waiting' }]);
+    const HOUR = 3_600_000;
 
-      await outbox.enqueue(delivery());
-      await advance(60_000);
+    /** An outbox over a subscription that is suspended until `refresh`; what waits for it is attempted by `answer`. */
+    async function suspendedOutbox(
+      overrides: Partial<EventOutboxOptions> = {},
+      answer: () => Promise<EventDeliveryOutcome> = async () => delivered,
+    ) {
+      const storage = await sharedStorage();
+      let suspendedSince: number | undefined = NOW;
+      const isSuspended = jest.fn(async () => suspendedSince !== undefined);
+      const attemptNow = async () => (suspendedSince === undefined ? answer() : { result: 'waiting', suspendedSince });
+      const over = async () => {
+        const harness = await outboxOver(storage, { isSuspended, ...overrides });
+        harness.attempt.mockImplementation(attemptNow as () => Promise<EventDeliveryOutcome>);
+        harness.outbox.start();
+        return harness;
+      };
+      const refresh = () => (suspendedSince = undefined);
+      const suspend = () => (suspendedSince = Date.now());
+      return { ...(await over()), isSuspended, refresh, suspend, over };
+    }
+
+    it('waits for the refresh however long it takes, without an attempt or a use of the store meanwhile', async () => {
+      const { outbox, attempt, count, storage, isSuspended, refresh } = await suspendedOutbox();
+      for (const webhookId of ['msg_1', 'msg_2', 'msg_3']) await outbox.enqueue(delivery({ webhookId }));
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+      expect(attempt).toHaveBeenCalledTimes(3);
+      isSuspended.mockClear();
+      const used = (['get', 'set', 'setIfEquals'] as const).map((operation) => jest.spyOn(storage, operation));
+
+      await advance(24 * HOUR);
 
       expect(attempt).toHaveBeenCalledTimes(3);
-      expect(attempt.mock.calls.map(([record]) => record.attempt)).toEqual([0, 0, 0]);
+      for (const operation of used) expect(operation).not.toHaveBeenCalled();
+      // One look at the subscription each time, not one for each delivery
+      expect(isSuspended).toHaveBeenCalledTimes((24 * HOUR) / OUTBOX_SWEEP_INTERVAL_MS);
+      await expect(outbox.depth()).resolves.toBe(3);
+
+      refresh();
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+      await expect(outbox.depth()).resolves.toBe(0);
+      expect(count.mock.calls.map(([counter]) => counter)).toEqual(['delivered', 'delivered', 'delivered']);
+      expect(attempt.mock.calls.every(([record]) => record.attempt === 0)).toBe(true);
+      await outbox.stop();
     });
 
-    it('is abandoned when the subscription is still suspended at the end of the retry window', async () => {
-      const { outbox, attempt, warn } = await newOutbox();
-      attempt.mockResolvedValue({ result: 'waiting' });
+    it('starts again in the order it was queued, within the slots of one subscriber', async () => {
+      const answers: Array<() => void> = [];
+      const answer = () =>
+        new Promise<EventDeliveryOutcome>((resolve) => answers.push(() => resolve({ result: 'delivered' })));
+      const { outbox, attempt, storage, refresh, over } = await suspendedOutbox({}, answer);
+      const queued = Array.from({ length: 9 }, (_, index) => `msg_${index}`);
+      for (const webhookId of queued) {
+        await outbox.enqueue(delivery({ webhookId }));
+        await advance(1);
+      }
+      await advance(HOUR);
+      attempt.mockClear();
+      const stored = await storage.keys('outbox:*');
+      jest.spyOn(storage, 'keys').mockResolvedValue([...stored].reverse());
 
+      refresh();
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+
+      expect(attempt).toHaveBeenCalledTimes(4);
+      // Those that wait for a slot are held again, so a process that starts now does not take them
+      const next = await over();
+      await advance(0);
+      expect(next.attempt).not.toHaveBeenCalled();
+      await next.outbox.stop();
+      for (let made = 0; made < queued.length; made++) {
+        answers[made]();
+        await advance(0);
+      }
+      expect(attempt.mock.calls.map(([record]) => record.webhookId)).toEqual(queued);
+      await outbox.stop();
+    });
+
+    it.each([
+      ['when the subscription was suspended', undefined, [0, 4_000, 7_000]],
+      // The first look was four seconds later
+      ['at its first look when nobody knows since when', { result: 'waiting' }, [0, 3_000]],
+    ] as const)('keeps the attempts and the retry window it had left %s', async (_case, firstLook, attemptsAt) => {
+      const patient = { ...settings, maxAttempts: 100, retryWindowMs: 10_000, maxBackoffMs: 4_000 };
+      const { outbox, attempt, count, refresh, suspend } = await suspendedOutbox(
+        { settings: patient },
+        async () => failed,
+      );
+      refresh();
       await outbox.enqueue(delivery());
-      await advance(settings.retryWindowMs + 30_000);
+      await advance(3_000);
+      expect(attempt).toHaveBeenCalledTimes(3);
+      suspend();
+      if (firstLook) attempt.mockResolvedValueOnce(firstLook);
+      await advance(HOUR);
+      expect(attempt).toHaveBeenCalledTimes(4);
+      attempt.mockClear();
+
+      refresh();
+      const startedAt: number[] = [];
+      const refreshedAt = Date.now();
+      attempt.mockImplementation(async () => {
+        startedAt.push(Date.now() - refreshedAt);
+        return failed;
+      });
+      await advance(HOUR);
+
+      const [first] = startedAt;
+      expect(startedAt.map((time) => time - first)).toEqual(attemptsAt);
+      expect(attempt.mock.calls[0][0].attempt).toBe(3);
+      expect(count).toHaveBeenLastCalledWith('abandoned', 'order.created');
+      await outbox.stop();
+    });
+
+    it('is given up when its window was over before the subscription was suspended, so a dead callback stores no more', async () => {
+      const short = { ...settings, retryWindowMs: 500 };
+      const { outbox, attempt, warn, refresh, suspend } = await suspendedOutbox(
+        { settings: short },
+        async () => failed,
+      );
+      refresh();
+      await outbox.enqueue(delivery());
+      await advance(499);
+      attempt.mockResolvedValue({ result: 'waiting', suspendedSince: NOW + 500 });
+      suspend();
+      await advance(1);
 
       await expect(outbox.depth()).resolves.toBe(0);
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('the subscription is suspended'));
+      await outbox.stop();
+    });
+
+    it('is found by the process that starts next, and started by one of two', async () => {
+      const { outbox, storage, refresh, over } = await suspendedOutbox();
+      const deliveryId = await outbox.enqueue(delivery());
+      await advance(0);
+      await outbox.stop();
+      const next = [await over(), await over()];
+
+      await advance(HOUR);
+      for (const { attempt } of next) expect(attempt).not.toHaveBeenCalled();
+      await expect(next[0].outbox.isPending(deliveryId)).resolves.toBe(true);
+
+      refresh();
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+      expect(next[0].attempt.mock.calls.length + next[1].attempt.mock.calls.length).toBe(1);
+      await expect(storage.keys('outbox:*')).resolves.toEqual([]);
+      for (const process of next) await process.outbox.stop();
+    });
+
+    it('costs a stop no use of the store, and is started by the next process although the lease was not given up', async () => {
+      const { outbox, storage, refresh, over } = await suspendedOutbox();
+      const queued = ['msg_1', 'msg_2', 'msg_3'];
+      for (const webhookId of queued) await outbox.enqueue(delivery({ webhookId }));
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+      const used = (['get', 'setIfEquals'] as const).map((operation) => jest.spyOn(storage, operation));
+
+      await outbox.stop();
+      for (const operation of used) expect(operation).not.toHaveBeenCalled();
+      const leases = await Promise.all((await storage.keys('outbox:*')).map((key) => storage.get(key)));
+      for (const stored of leases) expect(JSON.parse(stored as string).leaseUntil).toBeGreaterThan(Date.now());
+
+      refresh();
+      const next = await over();
+      await advance(0);
+      expect(next.attempt.mock.calls.map(([record]) => record.webhookId)).toEqual(queued);
+      await expect(storage.keys('outbox:*')).resolves.toEqual([]);
+      await next.outbox.stop();
+    });
+
+    it('is dropped soon after its subscription ended', async () => {
+      const { outbox, count, refresh } = await suspendedOutbox({}, async () => ({ result: 'dropped', reason: 'gone' }));
+      await outbox.enqueue(delivery());
+      await advance(HOUR);
+
+      refresh();
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+
+      await expect(outbox.depth()).resolves.toBe(0);
+      expect(count).toHaveBeenLastCalledWith('dropped', 'order.created');
+      await outbox.stop();
+    });
+
+    it('waits on while its subscription cannot be read, and holds up no other delivery', async () => {
+      const { outbox, attempt, warn, isSuspended, refresh, storage } = await suspendedOutbox();
+      for (const subscriptionId of ['sub_0001', 'sub_0002']) await outbox.enqueue(delivery({ subscriptionId }));
+      await advance(0);
+      const failure = new Error('store down');
+      refresh();
+      isSuspended.mockRejectedValueOnce(failure);
+      const other = await outboxOver(storage);
+      await other.outbox.enqueue(delivery({ subscriptionId: 'sub_other' }));
+      await other.outbox.stop();
+      attempt.mockClear();
+
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+      expect(warn.mock.calls).toEqual([[expect.stringMatching(/sub_000\d could not be read/), failure]]);
+      expect(attempt).toHaveBeenCalledTimes(2);
+
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+      await expect(outbox.depth()).resolves.toBe(0);
+      await outbox.stop();
+    });
+
+    it('has all of its window when it waited for its owner before, and then for the refresh', async () => {
+      const unchecked: EventDeliveryOutcome = { result: 'waiting', reason: 'owner-unchecked' };
+      const { outbox, attempt, refresh } = await suspendedOutbox();
+      attempt.mockResolvedValueOnce(unchecked);
+      await outbox.enqueue(delivery());
+      await advance(HOUR);
+      expect(attempt).toHaveBeenCalledTimes(2);
+
+      refresh();
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+
+      const [sent] = attempt.mock.calls[2];
+      expect(sent).toMatchObject({ attempt: 0, firstAttemptAt: NOW + HOUR + OUTBOX_SWEEP_INTERVAL_MS });
+      expect(sent.ownerWaitSince).toBeUndefined();
+      expect(sent.suspendedSince).toBeUndefined();
+      await outbox.stop();
+    });
+
+    it('waits for its owner again when both are the reason, each wait left off the window', async () => {
+      const unchecked: EventDeliveryOutcome = { result: 'waiting', reason: 'owner-unchecked' };
+      const answer = jest.fn<Promise<EventDeliveryOutcome>, []>().mockResolvedValueOnce(unchecked);
+      answer.mockResolvedValue(failed);
+      const short = { ...settings, maxAttempts: 100, retryWindowMs: 10_000 };
+      const { outbox, count, refresh } = await suspendedOutbox({ settings: short }, answer);
+      await outbox.enqueue(delivery());
+      await advance(HOUR);
+
+      refresh();
+      await advance(OUTBOX_SWEEP_INTERVAL_MS + 30_000);
+      expect(count).not.toHaveBeenCalledWith('abandoned', 'order.created');
+      await advance(HOUR);
+
+      expect(count).toHaveBeenLastCalledWith('abandoned', 'order.created');
+      // The wait for the owner, then attempts after 0, 1, 3, 7 and 10 seconds
+      expect(answer).toHaveBeenCalledTimes(6);
+      await outbox.stop();
     });
   });
 
@@ -463,14 +717,14 @@ describe('EventOutbox', () => {
     });
 
     /** Six callbacks that hang and `sub_back`, which hung too, with two deliveries that wait for its turn. */
-    async function withOneToRecover() {
+    async function withOneToRecover(concurrencyPerSubscriber = 1) {
       const callbacks = hangingCallbacks(6, 'sub_dead', 9);
       const back: Callback = { hangs: true, failures: 9 };
       callbacks.set('sub_back', back);
-      const harness = await outboxTo(callbacks, { concurrencyPerSubscriber: 1 });
+      const harness = await outboxTo(callbacks, { concurrencyPerSubscriber });
       for (const id of callbacks.keys()) await harness.queue(id);
       await advance(settings.timeoutMs + settings.backoffMs);
-      expect(harness.hanging()).toBe(1);
+      expect(harness.hanging()).toBe(concurrencyPerSubscriber);
       const waiting = [await harness.queue('sub_back'), await harness.queue('sub_back')];
       expect(waiting.map(harness.wasAttempted)).toEqual([false, false]);
       /** One attempt of each of the seven, the time in which the turn of `sub_back` comes. */
@@ -499,19 +753,45 @@ describe('EventOutbox', () => {
     });
 
     it('take the slots of their owner again at once when this process answers the refresh', async () => {
-      const { outbox, started, hanging } = await withOneToRecover();
+      const { outbox, started, hanging } = await withOneToRecover(2);
       const attemptsOfIt = () => started().filter((id) => id === 'sub_back').length;
       const made = attemptsOfIt();
 
       outbox.noteRefresh({ subscriptionId: 'sub_unknown' });
       await advance(0);
-      expect(hanging()).toBe(1);
+      expect(hanging()).toBe(2);
       outbox.noteRefresh({ subscriptionId: 'sub_back' });
       await advance(0);
 
-      // Beside the one the failing subscriptions share, the one of its owner
-      expect(hanging()).toBe(2);
-      expect(attemptsOfIt()).toBe(made + 1);
+      // Beside the two the failing subscriptions share, both of its owner
+      expect(hanging()).toBe(4);
+      expect(attemptsOfIt()).toBe(made + 2);
+    });
+
+    it('take the slots of their owner again after a refresh when they were suspended, also in another process', async () => {
+      let isRefreshed = false;
+      const isSuspended: EventOutboxOptions['isSuspended'] = async ({ subscriptionId }) =>
+        subscriptionId === 'sub_back' && !isRefreshed;
+      const slots = { ...settings, concurrencyPerSubscriber: 1 };
+      const { outbox, attempt } = await outboxOver(await sharedStorage(), { settings: slots, isSuspended });
+      attempt.mockImplementation(async ({ subscriptionId, attempt: made }, signal) => {
+        if (made === 0) return { result: 'failed', category: 'timeout', failures: 9 };
+        if (subscriptionId === 'sub_back') return isRefreshed ? delivered : { result: 'waiting' };
+        // It keeps the one slot the failing subscriptions share
+        return new Promise((resolve) => signal?.addEventListener('abort', () => resolve({ result: 'waiting' })));
+      });
+      outbox.start();
+      const backId = await outbox.enqueue(delivery({ subscriptionId: 'sub_back', principalKey: 'principal:back' }));
+      await advance(settings.backoffMs);
+      await outbox.enqueue(delivery({ subscriptionId: 'sub_dead', principalKey: 'principal:dead' }));
+      await advance(settings.backoffMs);
+      expect(attempt).toHaveBeenCalledTimes(4);
+
+      isRefreshed = true;
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+
+      await expect(outbox.isPending(backId)).resolves.toBe(false);
+      await outbox.stop();
     });
 
     it.each([
@@ -1234,15 +1514,21 @@ describe('EventOutbox', () => {
   });
 
   describe('with a store that ends with the process', () => {
-    it('does not sweep: nobody else can hold its deliveries', async () => {
-      const { outbox, storage } = await newOutbox({ durable: false });
-      const keys = jest.spyOn(storage, 'keys');
-
+    it('sweeps too, for the deliveries whose suspended subscription is refreshed', async () => {
+      const isSuspended = jest.fn().mockResolvedValue(true);
+      const waiting: EventDeliveryOutcome = { result: 'waiting', suspendedSince: NOW };
+      const { outbox, attempt } = await newOutbox({ durable: false, isSuspended }, [waiting]);
       outbox.start();
-      await outbox.sweep();
+      await outbox.enqueue(delivery());
       await advance(OUTBOX_SWEEP_INTERVAL_MS * 2);
+      expect(attempt).toHaveBeenCalledTimes(1);
 
-      expect(keys).not.toHaveBeenCalled();
+      isSuspended.mockResolvedValue(false);
+      await advance(OUTBOX_SWEEP_INTERVAL_MS);
+
+      expect(attempt).toHaveBeenCalledTimes(2);
+      await expect(outbox.depth()).resolves.toBe(0);
+      await outbox.stop();
     });
   });
 
