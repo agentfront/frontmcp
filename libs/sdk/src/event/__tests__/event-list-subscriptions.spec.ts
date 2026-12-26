@@ -8,7 +8,7 @@ import { App, event, Plugin, ScopeEntry, type FlowCtxOf } from '../../common';
 import * as sdk from '../../index';
 import { EventSubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
-import { SUSPEND_AFTER_FAILURES } from '../flows/event-deliver.flow';
+import { SUSPEND_AFTER_FAILURES, SUSPEND_AFTER_MS, SUSPEND_AFTER_WAITING } from '../flows/event-deliver.flow';
 import {
   MAX_POLL_LEASES,
   POLL_LEASE_INTERVALS,
@@ -222,6 +222,8 @@ describe('the limits of event subscriptions, from the package root', () => {
     expect(sdk.MAX_OPEN_STREAMS).toBe(MAX_OPEN_STREAMS);
     expect(sdk.SUBSCRIPTION_SWEEP_INTERVAL_MS).toBe(SUBSCRIPTION_SWEEP_INTERVAL_MS);
     expect(sdk.SUSPEND_AFTER_FAILURES).toBe(SUSPEND_AFTER_FAILURES);
+    expect(sdk.SUSPEND_AFTER_MS).toBe(SUSPEND_AFTER_MS);
+    expect(sdk.SUSPEND_AFTER_WAITING).toBe(SUSPEND_AFTER_WAITING);
     expect(sdk.pollLeaseMs(120_000)).toBe(600_000);
   });
 });

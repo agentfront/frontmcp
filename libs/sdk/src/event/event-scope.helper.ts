@@ -208,7 +208,8 @@ async function enableWebhookDelivery(
     durable,
     settings: webhook.delivery,
     // Whichever request queued, retries or finds a delivery, the attempt names no caller; it keeps the trace
-    attempt: (delivery) => ownRequest(scope, {}).run(() => scope.runFlowForOutput('events:deliver', { delivery })),
+    attempt: (delivery, signal) =>
+      ownRequest(scope, {}).run(() => scope.runFlowForOutput('events:deliver', { delivery, signal })),
     metrics: eventRegistry.metrics ?? createEventMetrics(undefined),
     logger,
   });

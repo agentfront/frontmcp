@@ -229,8 +229,8 @@ describe('Events priority E2E', () => {
     const orders = ['o-1', 'o-2', 'o-3', 'o-4', 'o-5', 'o-6', 'o-7', 'o-8'];
     const approvals = ['a-1', 'a-2', 'a-3', 'a-4'];
     const pending = orders.length + approvals.length;
-    // The server goes on retrying while it stops, for some seconds when a connection holds it up, and 20 failures in a
-    // row suspend a subscription. With four deliveries each, none gets there before a fifth attempt, 15 s after the first
+    // The server goes on retrying while it stops, and 20 failures in a row count for a suspension (it also takes 15
+    // minutes, or many deliveries that wait). With four deliveries each, no subscription gets to 20 in this test
     const halves = [{ status: 'paid' }, { status: 'shipped' }];
 
     server = await startServer(env);

@@ -27,6 +27,7 @@ import {
 } from '../../errors';
 import { EventSubscribeHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
+import { type EventOutbox } from '../delivery/event-outbox';
 import { type EventCallbackVerification } from '../subscription/event-callback-verifier';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
@@ -299,19 +300,24 @@ describe('events:subscribe', () => {
     it('reactivates a suspended subscription and replaces the owner snapshot', async () => {
       const first = await subscribe(scope, { arguments: { status: 'reactivation-case' } });
       const store = subscriptionsOf(scope).store;
-      await store.update(first.id, { active: false, status: { lastError: 'http_5xx', failedSince: 1000 } });
+      const failed = { lastError: 'http_5xx', failedSince: 1000 } as const;
+      await store.update(first.id, { active: false, status: { ...failed, failures: 20, suspendedSince: 2000 } });
       const promoted = { ...ada, user: { ...ada.user, roles: ['admin', 'auditor'] } };
+      const noteRefresh = jest.spyOn(scope.events?.outbox as EventOutbox, 'noteRefresh');
 
       const second = await subscribe(scope, {
         arguments: { status: 'reactivation-case' },
         ctx: { authInfo: promoted, surface: 'mcp' },
       });
 
+      const refreshed = noteRefresh.mock.calls;
+      noteRefresh.mockRestore();
       expect(second.deliveryStatus).toMatchObject({ active: true, lastError: 'http_5xx' });
-      await expect(store.get(first.id)).resolves.toMatchObject({
-        active: true,
-        subscriber: { roles: ['admin', 'auditor'] },
-      });
+      const stored = await store.get(first.id);
+      expect(refreshed).toEqual([[{ subscriptionId: first.id, subscriptionCreatedAt: stored?.createdAt }]]);
+      expect(stored).toMatchObject({ active: true, subscriber: { roles: ['admin', 'auditor'] } });
+      // Neither the count nor the time that suspended it: the next failure starts a new row
+      expect(stored?.status).toEqual(failed);
     });
 
     it('of a subscription whose lifetime ended starts a new one, after the old one is told it expired', async () => {
@@ -335,10 +341,15 @@ describe('events:subscribe', () => {
       raceFirstReads(subscriptionsOf(scope).store);
       holdSecondWriteUntil(subscriptionsOf(scope).store, (stored) => stored?.ready === true);
       const asked = { arguments: { status: 'race-same' } };
+      const noteRefresh = jest.spyOn(scope.events?.outbox as EventOutbox, 'noteRefresh');
 
       const [first, second] = await Promise.all([subscribe(scope, asked), subscribe(scope, asked)]);
 
       const stored = await subscriptionsOf(scope).store.get(first.id);
+      // Both answered it, so both processes would give its deliveries the slots of their owner again
+      const refreshed = [{ subscriptionId: first.id, subscriptionCreatedAt: stored?.createdAt }];
+      expect(noteRefresh.mock.calls).toEqual([refreshed, refreshed]);
+      noteRefresh.mockRestore();
       expect(second).toEqual(first);
       expect(first.refreshBefore).toBe(new Date(stored?.expiresAt as number).toISOString());
       expect(stored?.ready).toBe(true);

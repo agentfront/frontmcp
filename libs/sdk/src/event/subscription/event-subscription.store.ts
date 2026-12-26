@@ -21,8 +21,9 @@ export interface EventWebhookDelivery {
 export interface EventSubscriptionStatus {
   lastDeliveryAt?: number;
   lastError?: EventDeliveryErrorCategory;
+  /** When the row of failures began; without `failures`, the one before the last refresh. */
   failedSince?: number;
-  /** Failed delivery attempts in a row; a delivery the callback acknowledges ends the count. */
+  /** Failed delivery attempts in a row; a delivery the callback acknowledges, or a refresh, ends the count. */
   failures?: number;
   /** When delivery was suspended. */
   suspendedSince?: number;
