@@ -283,9 +283,62 @@ describe('HookRegistry order', () => {
     expect(recordedMethods.sort()).toEqual(['a', 'c', 'kept']);
   });
 
-  describe('while an app loads after startup', () => {
-    const ownedBy = (id: string) => ({ owner: { kind: 'app' as const, id, ref: Symbol(id) } });
+  const ownedBy = (id: string) => ({ owner: { kind: 'app' as const, id, ref: Symbol(id) } });
 
+  it.each<[HookMetadata['appliesTo'], string, string[]]>([
+    ['own-app', 'desk', ['desk']],
+    ['own-app', 'bank', ['shop']],
+    ['all-apps', 'desk', ['desk']],
+    ['all-apps', 'bank', ['desk']],
+    ['all-apps', 'shop', ['desk', 'shop']],
+  ])(
+    "leaves another app's uncovered-apps hook out where the same hook runs already (%s, for the entries of %s)",
+    async (appliesTo, ownerId, apps) => {
+      class Gate {
+        check() {
+          // what it checks is not under test here
+        }
+      }
+      const installedOn = (id: string, scope: HookMetadata['appliesTo']) =>
+        record('check', 0, {
+          ...ownedBy(id),
+          appliesTo: scope,
+          target: new Gate() as unknown as HookMetadata['target'],
+        });
+      const registry = hookRegistry();
+      await registry.registerHooks(false, installedOn('desk', appliesTo), installedOn('shop', 'uncovered-apps'));
+
+      const hooks = registry.getFlowHooksForOwner('tools:call-tool', ownerId);
+
+      expect(hooks.map((hook) => hook.metadata.owner?.id)).toEqual(apps);
+    },
+  );
+
+  it('has another revision once the hooks that runs get change', async () => {
+    const registry = hookRegistry();
+    const changes = async (change: () => unknown) => {
+      const before = registry.revision;
+      await change();
+      return registry.revision !== before;
+    };
+    class EntryClass {}
+
+    expect(await changes(() => registry.registerHooks(false, record('server', 0)))).toBe(true);
+    expect(await changes(() => registry.registerHooks(false))).toBe(false);
+    expect(await changes(() => registry.registerHooks(EntryClass, record('entry', 0)))).toBe(false);
+    expect(await changes(() => registry.getFlowHooks('tools:call-tool'))).toBe(false);
+
+    const release = registry.holdHooksOf('desk');
+    const held = record('desk', 0, ownedBy('desk'));
+    expect(await changes(() => registry.registerHooks(false, held))).toBe(false);
+    const ofDesk = registry.getHooks().filter((hook) => hook.metadata === held.metadata);
+    expect(await changes(() => registry.removeHooks(ofDesk))).toBe(false);
+    release();
+    expect(await changes(() => registry.removeHooks(registry.getClsHooks(EntryClass)))).toBe(false);
+    expect(await changes(() => registry.removeHooks(registry.getHooks()))).toBe(true);
+  });
+
+  describe('while an app loads after startup', () => {
     async function withTwoLoading() {
       const registry = hookRegistry();
       const release = { desk: registry.holdHooksOf('desk'), shop: registry.holdHooksOf('shop') };

@@ -1,4 +1,4 @@
-import type { FlowName, HookMetadata, ListHookSlice, ScopeEntry } from '../common';
+import type { FlowName, HookEntry, HookMetadata, ListHookSlice, ScopeEntry } from '../common';
 import { sourceMetadataOf } from './hooks.utils';
 
 /** The state a list flow's hooks read and write. */
@@ -32,12 +32,17 @@ export async function runOnOwnSlice<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   const source = sourceMetadataOf(metadata);
+  const isRunning = (hook: HookEntry) => hook.metadata === source;
+  // An update of its ESM package took it from the registry during this run: it still has its own app's items to judge
+  const isReplaced = !scope.hooks.getHooks().some(isRunning);
+  const isLeftWith = (ownerId: string | undefined) =>
+    isReplaced && (source.owner?.id === ownerId || source.appliesTo === 'uncovered-apps');
   // An entry no app owns is judged by every hook when it is served, so every hook sees it in the list too
   const runsFor = new Map<string | undefined, boolean>();
   const applies = (ownerId: string | undefined): boolean => {
     let found = runsFor.get(ownerId);
     if (found === undefined) {
-      found = scope.hooks.getFlowHooksForOwner(flow, ownerId).some((hook) => hook.metadata === source);
+      found = scope.hooks.getFlowHooksForOwner(flow, ownerId).some(isRunning) || isLeftWith(ownerId);
       runsFor.set(ownerId, found);
     }
     return found;

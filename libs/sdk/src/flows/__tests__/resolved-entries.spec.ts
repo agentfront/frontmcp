@@ -42,6 +42,15 @@ describe('ResolvedEntries', () => {
     expect(resolved.peek('list_orders', 'list_orders')).toBeUndefined();
   });
 
+  it('forgets the entry when the key resolves to none any more', () => {
+    const resolved = new ResolvedEntries<typeof entry>();
+    const rawInput = {};
+    resolved.remember(rawInput, 'list_orders', entry);
+    resolved.remember(rawInput, 'list_orders', undefined);
+
+    expect(resolved.take(rawInput, 'list_orders')).toBeUndefined();
+  });
+
   it('keeps nothing for a raw input that is not an object', () => {
     const resolved = new ResolvedEntries<typeof entry>();
 

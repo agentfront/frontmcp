@@ -34,9 +34,9 @@ export const HookPhase = {
  *
  * - `'own-app'` (default): only the entries of the app the plugin is installed on.
  * - `'uncovered-apps'`: those, plus the entries of any other app for which no instance of the
- *   same hook (same class and method) runs, from that app or from a server-level plugin. Meant
- *   for gates that metadata on an entry asks for, such as approval or feature flags, so an entry
- *   in an app without the plugin is not left ungated.
+ *   same hook (same class and method) runs, from that app, from a server-level plugin or, as an
+ *   `'all-apps'` hook, from another app. Meant for gates that metadata on an entry asks for, such as
+ *   approval or feature flags, so an entry in an app without the plugin is not left ungated.
  * - `'all-apps'`: the entries of every app in the scope, as a server-level plugin's hook, whether or not
  *   their app has an instance of the same hook (then both run). Unlike `@Plugin({ scope: 'server' })`, it
  *   applies to this hook alone, and it reaches the apps of the scope it is registered in only: a standalone

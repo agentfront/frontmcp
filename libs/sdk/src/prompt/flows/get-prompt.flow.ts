@@ -137,8 +137,8 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     }
     if (prompt && (await loadAppOfPlaceholder(scope, prompt, 'prompts')))
       prompt = lookupPrompt(scope.prompts, promptName);
-    if (!prompt) return undefined;
     resolvedPrompts.remember(rawInput, promptName, prompt);
+    if (!prompt) return undefined;
     return appOwnerIdOf(scope.prompts.lineageOf(prompt) ?? [], prompt.owner);
   }
 

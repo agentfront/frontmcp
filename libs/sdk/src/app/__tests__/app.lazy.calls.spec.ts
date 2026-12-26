@@ -10,7 +10,11 @@ import {
   FlowHooksOf,
   LogLevel,
   Plugin,
+  Prompt,
+  PromptContext,
   Provider,
+  Resource,
+  ResourceContext,
   Skill,
   Tool,
   ToolContext,
@@ -399,6 +403,37 @@ describe('calls to a lazy app', () => {
     );
   });
 
+  it('refuses an app with a plugin for the whole server before it builds the plugin', async () => {
+    const built = jest.fn();
+
+    @Plugin({ name: 'server-audit', scope: 'server', oncePerServer: 'it patches fetch' })
+    class ServerAuditPlugin {
+      constructor() {
+        built();
+      }
+
+      @(FlowHooksOf('tools:call-tool').Will('parseInput'))
+      audit() {
+        built();
+      }
+    }
+    @Plugin({ name: 'audits', plugins: [ServerAuditPlugin] })
+    class AuditsPlugin {}
+
+    @App({ id: 'billing', name: 'Billing', plugins: [AuditsPlugin], tools: [billingEntries.ChargeTool] })
+    class AuditedBillingApp {}
+
+    const lazy = billingImport({ AuditedBillingApp });
+    const client = await open(lazy);
+    for (const cents of [1, 2]) await client.callTool('charge', { customer: 'acme', cents });
+
+    expect(built).not.toHaveBeenCalled();
+    expect(lazy).toHaveBeenCalledTimes(1);
+    expect(capturedLogs.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/cannot be lazy: plugin "server-audit" has scope 'server'/),
+    );
+  });
+
   it('keeps the hooks of a tool class it shares with an app that loaded while the refused one was imported', async () => {
     const ran: string[] = [];
 
@@ -645,6 +680,67 @@ describe('the startup checks of a lazy app loaded by a call', () => {
     expect(textOf(first)).toContain('exported');
     expect(second).toEqual(expect.objectContaining({ isError: true }));
     expect(textOf(second)).toMatch(/rate limit/i);
+  });
+
+  describe('while the storage of the rate limits is down', () => {
+    const hooked = (flow: 'tools:call-tool' | 'resources:read-resource' | 'prompts:get-prompt') =>
+      FlowHooksOf(flow).Will('execute') as MethodDecorator;
+    @Tool({ name: 'pay', inputSchema: {}, rateLimit: { maxRequests: 100, windowMs: 60_000 } })
+    class PayTool extends ToolContext {
+      @hooked('tools:call-tool')
+      check() {
+        // only that the class has a hook matters
+      }
+      async execute() {
+        return 'paid';
+      }
+    }
+    @Resource({ name: 'rates', uri: 'billing://rates' })
+    class RatesResource extends ResourceContext {
+      @hooked('resources:read-resource')
+      check() {
+        // only that the class has a hook matters
+      }
+      async execute(uri: string) {
+        return { contents: [{ uri, text: 'the rates' }] };
+      }
+    }
+    @Prompt({ name: 'remind', arguments: [] })
+    class RemindPrompt extends PromptContext {
+      @hooked('prompts:get-prompt')
+      check() {
+        // only that the class has a hook matters
+      }
+      async execute() {
+        return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text: 'remind them' } }] };
+      }
+    }
+    @App({ id: 'billing', name: 'Billing', tools: [PayTool], resources: [RatesResource], prompts: [RemindPrompt] })
+    class HookedApp {}
+
+    it.each<[string, string, (client: DirectClient) => Promise<unknown>]>([
+      ['tool', 'paid', (client) => client.callTool('pay', {})],
+      ['resource', 'the rates', (client) => client.readResource('billing://rates')],
+      ['prompt', 'remind them', (client) => client.getPrompt('remind')],
+    ])('imports the app once for each request of a %s whose class has a hook', async (_kind, answer, request) => {
+      const lazy = billingImport({ HookedApp });
+      const client = await connect(lazyServer(lazy, { manifest: await buildManifest(lazyServer(lazy)) }));
+      const { GuardStorageUnavailableError } = jest.requireActual<typeof import('@frontmcp/guard')>('@frontmcp/guard');
+      guardManagers.mockRejectedValue(new GuardStorageUnavailableError('redis', new Error('ECONNREFUSED')));
+      lazy.mockClear();
+
+      for (const imports of [1, 2]) {
+        const refused = await request(client).catch((error: Error) => error);
+        expect(refused instanceof Error ? refused.message : textOf(refused)).toMatch(/could not be loaded/);
+        expect(lazy).toHaveBeenCalledTimes(imports);
+      }
+      guardManagers.mockImplementation(jest.requireActual('@frontmcp/guard').createGuardManager);
+
+      expect(textOf(await request(client))).toContain(answer);
+      expect(lazy).toHaveBeenCalledTimes(3);
+      await client.close();
+      capturedLogs.length = 0;
+    });
   });
 
   it('refuses to load an app with metadata no installed plugin enforces', async () => {

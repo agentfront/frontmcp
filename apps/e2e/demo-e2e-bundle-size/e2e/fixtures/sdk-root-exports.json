@@ -146,6 +146,7 @@
   "EncryptionContextNotSetError": "class",
   "EncryptionKeyNotConfiguredError": "class",
   "EntryUnavailableError": "class",
+  "EntryUpdatingError": "class",
   "EntryValidationError": "class",
   "ErrorHandler": "class",
   "EsmCacheError": "class",

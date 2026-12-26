@@ -566,6 +566,7 @@ export default class Server {}
 | `App "x" cannot be lazy: ...`                        | The app has something its lists need its code for, or that startup sets up | Remove `lazy` to import it at startup, or move what the message names to an app that is not lazy         |
 | `App "x" does not match frontmcp.manifest.json`      | The app changed since the manifest was built                               | Run `frontmcp build` again; until then the app's own entries are listed once it loads                    |
 | `LAZY_APP_LOAD_FAILED` on a call                     | The app's import or initialization failed                                  | Read the cause in the server log and do what the remedy says: call again, call another app first, or fix |
+| `ENTRY_UPDATING` on a call                           | The server's apps or ESM packages kept changing while it was looked up     | Nothing of the call ran: send it again                                                                   |
 
 ## Examples
 

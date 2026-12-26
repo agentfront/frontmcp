@@ -268,6 +268,47 @@ describe('the hooks of a provider, when a hook switches the tool', () => {
     await expect(runsOfSwitchedCall({ ofOther: [WideMeter] })).resolves.toEqual(['count']);
   });
 
+  it.each([
+    ['findTool', 'Did'],
+    ['useToolHooks', 'Will'],
+    ['useToolHooks', 'Around'],
+  ] as const)('run one once that switches the tool itself (%s, %s)', async (stage, type) => {
+    const at = (options: { appliesTo?: 'all-apps' } = {}) => ToolHook[type](stage, options) as MethodDecorator;
+    class Route {
+      @at()
+      async route(ctx: Ctx, next?: () => Promise<void>) {
+        runs.push(`route:${ctx.state.tool?.name}`);
+        const { tools } = ctx.get(ScopeEntry);
+        const other = tools.getTools(true).find((tool: ToolEntry) => tool.name === 'other');
+        if (other) ctx.state.set('tool', other);
+        await next?.();
+      }
+    }
+    @Plugin({ name: 'wide-route' })
+    class WideRoute extends Route {
+      @at({ appliesTo: 'all-apps' })
+      override async route(ctx: Ctx, next?: () => Promise<void>) {
+        await super.route(ctx, next);
+      }
+    }
+    @Tool({ name: 'other', inputSchema: {} })
+    class OtherTool extends PlainTool {}
+    @App({ id: 'plain', name: 'Plain', tools: [PlainTool], plugins: [WideRoute] })
+    class PlainApp {}
+    @App({ id: 'other', name: 'Other', tools: [OtherTool] })
+    class OtherApp {}
+    const server = await FrontMcpInstance.createDirect({
+      info: { name: 'provider-hooks', version: '1.0.0' },
+      apps: [PlainApp, OtherApp],
+      logging: { level: LogLevel.Off },
+    });
+    runs.length = 0;
+    await server.callTool('plain', {}, CALLER);
+    await server.dispose();
+
+    expect(runs).toEqual(['route:plain']);
+  });
+
   it('run one when the stage runs again, once the one that stood in for it left with the first tool', async () => {
     class Trace {
       @ToolHook.Around('useToolHooks')

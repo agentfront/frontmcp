@@ -142,8 +142,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
     let match = await resolveResourceForUri(scope.resources, uri, () => loadRemoteAppCapabilities(scope));
     if (match && (await loadAppOfPlaceholder(scope, match.instance, 'resources')))
       match = await resolveResourceForUri(scope.resources, uri);
-    if (!match) return undefined;
     resolvedResources.remember(rawInput, uri, match);
+    if (!match) return undefined;
     return appOwnerIdOf(scope.resources.lineageOf(match.instance) ?? [], match.instance.owner);
   }
 
