@@ -8,7 +8,7 @@ import { principalKeyOf } from '../elicitation/questions/question-subject';
 
 /** Who owns a subscription: the key its identity is derived from, and the caller as the server knows them now. */
 export interface EventSubscriberIdentity {
-  /** `principal:<iss>#<sub>`, or `principal:<sub>` when the token names no issuer. */
+  /** The caller's `principalKeyOf()`: `principal:<iss>#<sub>`, and its other forms. */
   principalKey: string;
   subscriber: EventSubscriber;
 }
