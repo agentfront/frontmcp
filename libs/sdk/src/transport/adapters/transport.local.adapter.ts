@@ -471,9 +471,9 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
    */
   protected awaitElicitAnswer<T>(
     store: ElicitationStore,
-    question: { elicitId: string; requestId: RequestId; relatedRequestId: RequestId; ttl: number },
+    question: { elicitId: string; questionId?: string; requestId: RequestId; relatedRequestId: RequestId; ttl: number },
   ): Promise<ElicitResult<T>> {
-    const { elicitId, requestId, relatedRequestId, ttl } = question;
+    const { elicitId, questionId, requestId, relatedRequestId, ttl } = question;
     const { sessionId } = this.key;
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -492,7 +492,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
       const fail = (error: unknown) =>
         end(
           () => reject(error),
-          () => store.deletePending(sessionId, elicitId),
+          () => store.deletePending(sessionId, elicitId, questionId),
         );
       /** Wait no more, and tell the client so. */
       const giveUp = (error: unknown) => {
@@ -506,7 +506,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
       this.pendingElicit = pending;
 
       // The session names the key of an encrypted store
-      store.subscribeResult(elicitId, answer, sessionId).then((unsub) => {
+      store.subscribeResult(elicitId, answer, sessionId, questionId).then((unsub) => {
         unsubscribe = unsub;
         // The question ended before this subscription was made
         if (settled) void cleanUpElicitation(this.logger, elicitId, unsub);
@@ -549,7 +549,7 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
       if (store) {
         const pending = await store.getPending(sessionId);
         if (pending) {
-          await store.publishResult(pending.elicitId, sessionId, { status: 'cancel' });
+          await store.publishResult(pending.elicitId, sessionId, { status: 'cancel' }, pending.questionId);
         }
       }
 

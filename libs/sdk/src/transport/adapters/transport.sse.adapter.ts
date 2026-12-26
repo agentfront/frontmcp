@@ -1,5 +1,6 @@
 import { type ZodType } from '@frontmcp/lazy-zod';
 import { type RequestId } from '@frontmcp/protocol';
+import { randomUUID } from '@frontmcp/utils';
 
 import { type ServerResponse } from '../../common';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
@@ -149,6 +150,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     // Generate elicit ID if not provided or empty
     const elicitId = elicitationId || `elicit-${this.newRequestId}`;
     const requestId = this.newRequestId;
+    const questionId = randomUUID();
     const sessionId = this.key.sessionId;
     const expiresAt = Date.now() + ttl;
 
@@ -162,6 +164,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
       message,
       mode,
       requestId,
+      questionId,
     });
 
     // Build request params based on mode
@@ -184,6 +187,6 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
     // Send the elicitation/create request
     await this.transport.send(rpcRequest(requestId, 'elicitation/create', params));
 
-    return this.awaitElicitAnswer(store, { elicitId, requestId, relatedRequestId, ttl });
+    return this.awaitElicitAnswer(store, { elicitId, questionId, requestId, relatedRequestId, ttl });
   }
 }

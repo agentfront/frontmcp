@@ -184,6 +184,7 @@ export default class ElicitationRequestFlow extends FlowBase<typeof name> {
       message,
       mode,
       requestedSchema,
+      questionId: randomUUID(),
       ...(requestId === undefined ? {} : { requestId }),
     };
 
