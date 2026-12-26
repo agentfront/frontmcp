@@ -789,6 +789,9 @@ come to together, by Enclave's estimate, and the size of its result, which is 50
 results count with `'interpreter'` only. A script over the limit ends with an error that names the option. It is not a
 limit of the server's process, so raise it only as far as your scripts need.
 
+A resumed run works under the `vm` options of the server that resumes it. Servers that share `runs.storage` need the same
+ones: a run paused under a higher limit can otherwise end at the lower one while its recorded calls are replayed.
+
 Time, steps, tool calls, memory and, on Cloudflare, the platform's own CPU and memory limits are all finite on purpose.
 They're part of how CodeCall runs scripts safely. A sandbox can't be promised unbreakable, and none of these limits
 can be removed.

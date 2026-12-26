@@ -630,8 +630,8 @@ No preset gives scripts `console`: only an explicit `vm.allowConsole: true` does
 2. **VM configuration**
    - Start from preset defaults.
    - Apply `vm` overrides; the options schema refuses contradictions (a `maxSteps` unlike `maxToolCalls`, an
-     interpreter budget with `'node-vm'`) and values out of range, and the plugin refuses a `vm.runtime` the
-     deployment can't run when it starts.
+     interpreter budget other than `memoryLimitBytes` with `'node-vm'`) and values out of range, and the plugin refuses
+     a `vm.runtime` the deployment can't run when it starts.
    - Construct the Enclave options with:
      - Globals `callTool`, `getTool`, `codecallContext`, `console` with `vm.allowConsole: true`, optional `mcpLog` / `mcpNotify`.
      - No `require` or other Node internals.
