@@ -51,6 +51,18 @@ class MergeUserTool extends ToolContext {
   }
 }
 
+@Tool({
+  name: 'users.purge',
+  description: 'Deletes a user account and its data',
+  inputSchema: { id: z.string().refine((id) => id !== 'owner', 'the owner stays') },
+  annotations: { destructiveHint: true },
+})
+class PurgeUserTool extends ToolContext {
+  async execute({ id }: { id: string }) {
+    return { purged: id };
+  }
+}
+
 /** A tool of the server that calls a CodeCall tool, and may run as a task. */
 @Tool({
   name: 'ops.close-user',
@@ -275,6 +287,7 @@ const TOOLS = [
   ReadArchiveTool,
   CloseUserTool,
   MergeUserTool,
+  PurgeUserTool,
   CloseThroughCodeCallTool,
   SeveralCallsTool,
   ReadSalaryTool,
@@ -290,7 +303,7 @@ interface Answer {
   resultType?: string;
   inputRequests?: Record<string, { params: { message: string } }>;
   requestState?: string;
-  structuredContent?: { status?: string; result?: unknown; answers?: unknown[] };
+  structuredContent?: { status?: string; result?: unknown; answer?: unknown; answers?: unknown[] };
   task?: { taskId: string };
   status?: string;
 }
@@ -432,6 +445,21 @@ describe('CodeCall: what one call asks a person for (2026-07-28)', () => {
 
       expect(await play([true, false])).toEqual({ asked: 2, status: 'denied' });
     });
+  });
+
+  it('asks once for a call whose arguments the tool refuses, beside one that waits for its approval', async () => {
+    const { call } = await startServer({ review: {} });
+    const args = { script: "return await parallel(['owner', 'u1'], (id) => callTool('users.purge', { id }));" };
+
+    let answer = await call('codecall.execute', args);
+    const asked: string[] = [];
+    while (answer.inputRequests && asked.length < 5) {
+      asked.push(...questionsOf(answer));
+      answer = await call('codecall.execute', args, accepting(answer));
+    }
+
+    expect(asked).toHaveLength(2);
+    expect(answer.structuredContent).toMatchObject({ status: 'tool_error' });
   });
 
   it('asks for the approval of an invoked call and of its script once each', async () => {
@@ -1022,7 +1050,7 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
     expect(answer.structuredContent).toMatchObject({
       status: 'denied',
       reason: expect.stringMatching(
-        /did not end in time, so the approved one did not run\. "users\.watch" already ran/,
+        /so the approved one did not run\. Send only .*\. Still under way when the run ended: call 1 \("users\.watch"\); check/,
       ),
     });
     expect(closed).toEqual([]);
@@ -1053,6 +1081,29 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
       expect(alone.rounds).toHaveLength(1);
       expect(alone.answer.structuredContent).toMatchObject({ status: 'ok', result: { closed: 'u1' } });
     });
+
+    it.each(['directly', 'in a tool of the server'])(
+      'runs an approved call once beside one nobody is asked about, %s',
+      async (way) => {
+        const server = await startServer({ review: {}, runs });
+        const script = "await parallel(['u1', 'u2'], (id) => callTool('users.close', { id }));\nreturn 1;";
+        const execute = { tool: 'codecall.execute', args: { script } };
+        const [name, args] = way === 'directly' ? [execute.tool, execute.args] : ['ops.close-user', execute];
+        const retry = accepting(await server.call(name, args));
+
+        const { structuredContent } = await server.call(name, args, retry);
+        for (let time = 0; time < 2; time++) await server.call(name, args, retry);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(structuredContent?.answer ?? structuredContent).toMatchObject({
+          status: 'denied',
+          reason: expect.stringMatching(
+            /nobody was asked to approve it\. (?:"users\.close" already ran|Send only .*\. Still under way when the run ended: call 1 \("users\.close"\))/,
+          ),
+        });
+        expect(closed).toEqual(['u1']);
+      },
+    );
 
     it.each(['Date.now()', 'Math.random()'])('asks once about a call whose arguments come from %s', async (value) => {
       const server = await startServer({ review: {}, runs });

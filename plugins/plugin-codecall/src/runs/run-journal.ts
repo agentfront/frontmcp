@@ -130,6 +130,9 @@ export class RunJournal {
   private readonly unsettledStartTimes = new Map<CodeCallJournalEntry, number>();
   private readonly values = new Map<CodeCallJournalEntry, RunCallValues>();
   private readonly mootPositions = new Set<number>();
+  private readonly unheardPositions = new Set<number>();
+  private readonly enteredPositions = new Set<number>();
+  private calledOff = false;
   private readonly changeWaiters = new Set<() => void>();
   private closed = false;
   private keptResultBytes = 0;
@@ -143,6 +146,7 @@ export class RunJournal {
       changed: () => this.changed(),
       arrivals: () => this.options.replay?.callsSeen ?? this.entries.length,
       replaying: () => (this.options.replay?.callsToCome.length ? this.options.replay.callsReplayed : 0),
+      moot: (callIndex) => this.markUnheard(callIndex + 1),
     });
   }
 
@@ -212,8 +216,8 @@ export class RunJournal {
   }
 
   /**
-   * Marks the call at `position` moot: a `needs_approval` of another call stopped the run before the script got its
-   * answer, so its call is asked again on resume rather than answered from the record.
+   * Marks the call at `position` moot: a signal the client must handle stopped the run before the call finished, so its
+   * call is asked again on resume rather than answered from the record.
    */
   markMoot(position: number): void {
     this.mootPositions.add(position);
@@ -222,6 +226,44 @@ export class RunJournal {
   /** Whether the call at `position` is moot (see {@link markMoot}). */
   isMoot(position: number): boolean {
     return this.mootPositions.has(position);
+  }
+
+  /**
+   * Records that the script never got the refusal of the call at `position`: a `needs_approval` of another call stopped
+   * the run first.
+   */
+  private markUnheard(position: number): void {
+    this.unheardPositions.add(position);
+  }
+
+  /** Whether the script never got the refusal of the call at `position` (see {@link markUnheard}). */
+  isUnheard(position: number): boolean {
+    return this.unheardPositions.has(position);
+  }
+
+  /** Whether no further call enters its tool (see {@link callOff}). */
+  get isCalledOff(): boolean {
+    return this.calledOff;
+  }
+
+  /** Asked as the call at `callIndex` is about to enter its tool, which may act from then on: false after {@link callOff}. */
+  mayEnterTool(callIndex: number | undefined): boolean {
+    if (this.calledOff) return false;
+    if (callIndex !== undefined) this.enteredPositions.add(callIndex + 1);
+    return true;
+  }
+
+  /**
+   * Keeps every call that has not entered its tool yet from it, for an answer that says that these did not run. A run
+   * that pauses has none: each of its calls ended.
+   */
+  callOff(): void {
+    this.calledOff = true;
+  }
+
+  /** Whether the run ended with this call in its tool, which may still go on: what it did is not known. */
+  isUnderWay({ outcome, position }: CodeCallJournalEntry): boolean {
+    return outcome === 'unfinished' && this.enteredPositions.has(position);
   }
 
   /** How many calls are running in their tools now. */
@@ -259,6 +301,13 @@ export class RunJournal {
   /** The entries so far, without closing the journal. */
   entriesSoFar(): readonly CodeCallJournalEntry[] {
     return this.entries;
+  }
+
+  /** The calls of the whole run, by position: those of the run it replays as their record has them, and its own. */
+  get entriesOfRun(): CodeCallJournalEntry[] {
+    const { replay } = this.options;
+    const own = this.entries.filter(({ position }) => !replay?.replays(position - 1));
+    return [...(replay?.recordedEntries ?? []), ...own].sort((left, right) => left.position - right.position);
   }
 
   /** The arguments and result of a call, when `keepValues` is on. */
