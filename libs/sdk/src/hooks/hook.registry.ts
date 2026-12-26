@@ -12,7 +12,7 @@ import {
   type ScopeEntry,
   type Token,
 } from '../common';
-import { isSameHookPoint } from '../common/decorators/class-hooks';
+import { isSameHookPoint, placeOf } from '../common/decorators/class-hooks';
 import { UnsupportedHookOwnerKindError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
@@ -63,10 +63,6 @@ export function hookClassOf(hook: HookEntry): unknown {
   if (hook.metadata.static || typeof target !== 'object') return target;
   return (target as object).constructor;
 }
-
-/** The place a hook's options give it on its stage. JSON has no infinite numbers, so `priority` is in it as text. */
-const placeOf = ({ priority = 0, before = [], after = [] }: HookMetadata) =>
-  JSON.stringify([String(priority), before, after]);
 
 /**
  * Two registrations of one hook of the same class (e.g. one plugin installed on two apps). A class can have two hooks on
@@ -243,11 +239,6 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     };
   }
 
-  /** Whether an app other than `appId` is loading, whose hooks are held. */
-  isLoadingBeside(appId: string): boolean {
-    return [...this.loads].some((load) => load.appId !== appId);
-  }
-
   /** This registry with the held hooks of app `appId` too, or of every app: what the checks of a loading app read. */
   withHeldHooks(appId?: string): HookRegistryView {
     const isShown = (owner: string) => appId === undefined || owner === appId;
@@ -365,12 +356,14 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     //    hook applies to this owner by 1-3 (so a gate an entry asks for is never skipped just
     //    because the plugin sits on a different app)
     const ownHooks = allHooks.filter((hook) => appliesToOwner(hook, ownerId));
-    if (!allHooks.some((hook) => hook.metadata.appliesTo === 'uncovered-apps')) return ownHooks;
+    const isForUncovered = (hook: HookEntry) => hook.metadata.appliesTo === 'uncovered-apps';
+    if (!allHooks.some(isForUncovered)) return ownHooks;
     const own = new Set(ownHooks);
+    // A subclass can declare its base class's hook again for every app: both stay, as the base class's can have to run
+    // before others of the class, and the run skips the second (`mergeHookMetasIntoStageMap`)
+    const covering = ownHooks.filter(isForUncovered);
     return allHooks.filter(
-      (hook) =>
-        own.has(hook) ||
-        (hook.metadata.appliesTo === 'uncovered-apps' && !ownHooks.some((ownHook) => isSameHook(ownHook, hook))),
+      (hook) => own.has(hook) || (isForUncovered(hook) && !covering.some((ownHook) => isSameHook(ownHook, hook))),
     );
   }
 

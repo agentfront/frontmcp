@@ -676,6 +676,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     };
     const answer = (output: FlowOutputOf<Name> | undefined) => (trace ? withHookTrace(output, trace) : output);
 
+    const ran = new Set<HookMetadata>();
     const materializeAndMerge = async (
       newHooks: Array<Pick<HookEntry, 'metadata'>>,
       opts?: { orderStart?: number },
@@ -700,7 +701,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
           stages = cloneStageMap(baseStages);
           ownsStages = true;
         }
-        mergeHookMetasIntoStageMap(FlowClass, stages, metas, start, runHook);
+        mergeHookMetasIntoStageMap(FlowClass, stages, metas, start, runHook, ran);
         if (opts?.orderStart === undefined) orderBase += metas.length;
       }
     };
@@ -729,6 +730,8 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
         for (const key of Object.keys(stages)) {
           stages[key] = stages[key].filter((entry) => !leaving.has(sourceMetadataOf(entry.hook)));
         }
+        // One that left does not stand in for a hook that stays
+        for (const hook of ran) if (leaving.has(sourceMetadataOf(hook))) ran.delete(hook);
       }
       const joiningOwnerHooks = joining.filter((hook) => nextOwnerHooks.includes(hook));
       await materializeAndMerge(await bindContextHookTargets(joiningOwnerHooks, bindRun), {

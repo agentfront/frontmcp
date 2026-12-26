@@ -75,7 +75,7 @@ import type { HaManager } from '../ha';
 import type { HealthService } from '../health';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
 import HookRegistry from '../hooks/hook.registry';
-import { normalizeHooksFromCls, serverProviderHooks } from '../hooks/hooks.utils';
+import { declaredProviderHooks, normalizeHooksFromCls } from '../hooks/hooks.utils';
 import { type JobExecutionManager } from '../job/execution/job-execution.manager';
 import type { JobsConfig, WorkflowEventListening } from '../job/job-scope.helper';
 import type JobRegistry from '../job/job.registry';
@@ -805,8 +805,10 @@ export class Scope extends ScopeEntry {
     const serverProviders = serverProvidersOn(this.metadata.providers ?? [], this.globalProviders.container);
     const serverHooks = [
       // The shared ones' hooks run on the one instance every scope uses
-      ...(this.sharedServerProviders ? serverProviderHooks(this.sharedServerProviders, serverProviders, scopeRef) : []),
-      ...serverProviderHooks(this.scopeProviders, serverProviders, scopeRef),
+      ...(this.sharedServerProviders
+        ? declaredProviderHooks(this.sharedServerProviders, serverProviders, scopeRef)
+        : []),
+      ...declaredProviderHooks(this.scopeProviders, serverProviders, scopeRef),
     ];
     if (serverHooks.length > 0) await this.scopeHooks.registerHooks(false, ...serverHooks);
     this.logger.verbose('HookRegistry initialized');

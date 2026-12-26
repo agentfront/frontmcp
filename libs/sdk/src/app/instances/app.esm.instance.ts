@@ -337,11 +337,14 @@ export class AppEsmInstance extends AppEntry<RemoteAppMetadata> {
   }
 
   private async registerEntries(version: EsmPackageVersion): Promise<void> {
-    const { tools, resources, prompts, agents, skills, jobs, workflows } = version.entries;
+    const { hooks, tools, resources, prompts, agents, skills, jobs, workflows } = version.entries;
+    // Before the entries, so that no call reaches one without them, and awaited after, so that no call misses the entries
+    const hooksReady = this.scopeProviders.getActiveScope().hooks.registerHooks(false, ...hooks);
     for (const tool of tools) this._tools.registerToolInstance(tool);
     for (const resource of resources) this._resources.registerResourceInstance(resource);
     for (const prompt of prompts) this._prompts.registerPromptInstance(prompt);
     if (agents) this._agents.adoptFromChild(agents, agents.owner);
+    await hooksReady;
     if (skills) await this._skills.adoptFromChild(skills, skills.owner);
     if (jobs.length > 0 || workflows.length > 0) {
       const scope = this.scopeProviders.getActiveScope();
@@ -350,12 +353,17 @@ export class AppEsmInstance extends AppEntry<RemoteAppMetadata> {
   }
 
   private unregisterEntries(version: EsmPackageVersion): void {
-    const { tools, resources, prompts, agents, skills } = version.entries;
+    const { hooks, tools, resources, prompts, agents, skills } = version.entries;
     for (const tool of tools) this._tools.unregisterToolInstance(tool.record.provide);
     for (const resource of resources) this._resources.unregisterResourceInstance(resource.record.provide);
     for (const prompt of prompts) this._prompts.unregisterPromptInstance(prompt.record.provide);
     if (agents) this._agents.removeChild(agents);
     if (skills) this._skills.removeChild(skills);
+    if (hooks.length > 0) {
+      const registered = this.scopeProviders.getActiveScope().hooks;
+      const ofVersion = new Set(hooks.map(({ metadata }) => metadata));
+      registered.removeHooks(registered.getHooks().filter(({ metadata }) => ofVersion.has(metadata)));
+    }
     this.jobWithdrawals.get(version)?.();
     this.jobWithdrawals.delete(version);
   }

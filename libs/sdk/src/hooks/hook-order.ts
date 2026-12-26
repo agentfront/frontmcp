@@ -11,14 +11,15 @@ function declaringClassOf(hook: HookMetadata): unknown {
   return target && typeof target === 'object' ? target.constructor : undefined;
 }
 
-function classNameOf(hook: HookMetadata): string {
+/** The name of the class that declares a hook. */
+export function hookClassName(hook: HookMetadata): string {
   const cls = declaringClassOf(hook);
   return typeof cls === 'function' ? cls.name : '';
 }
 
 /** The name the dev trace and the order messages give a hook's owner: its plugin's `name`, else its class's name. */
 export function hookOwnerName(hook: HookMetadata): string {
-  return hook.pluginName || classNameOf(hook);
+  return hook.pluginName || hookClassName(hook);
 }
 
 function hookIdOf(hook: HookMetadata): string {
@@ -27,7 +28,7 @@ function hookIdOf(hook: HookMetadata): string {
 
 /** Whether `target`, from another hook's `before` or `after`, names `hook`. */
 function namesHook(target: string, hook: HookMetadata): boolean {
-  return [hook.pluginName, classNameOf(hook)].some(
+  return [hook.pluginName, hookClassName(hook)].some(
     (name) => !!name && (target === name || target === `${name}.${hook.method}`),
   );
 }

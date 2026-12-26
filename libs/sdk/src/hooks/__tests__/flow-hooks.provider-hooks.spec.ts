@@ -172,3 +172,38 @@ describe('hooks declared on providers', () => {
     expect(b.seen).toEqual(['will:traced']);
   });
 });
+
+describe('a hook of a provider that is given on under its base class', () => {
+  class Bill {
+    @ToolHook.Did('execute')
+    count(ctx: FlowCtxOf<'tools:call-tool'>) {
+      runs.push(`bill:${ctx.state.tool?.name}`);
+    }
+  }
+  class Meter extends Bill {}
+
+  it.each([
+    [ProviderScope.GLOBAL, ProviderScope.GLOBAL],
+    [ProviderScope.CONTEXT, ProviderScope.CONTEXT],
+    [ProviderScope.GLOBAL, ProviderScope.CONTEXT],
+  ])('runs once per call (%s, given on as %s)', async (scope, scopeOfBill) => {
+    const useFactory = (meter: Meter) => meter;
+    const providers = [
+      { provide: Meter, name: 'meter', useClass: Meter, scope },
+      { provide: Bill, name: 'bill', inject: () => [Meter] as const, useFactory, scope: scopeOfBill },
+    ];
+    @App({ id: 'billed', name: 'Billed', providers, tools: [PlainTool] })
+    class BilledApp {}
+    const server = await FrontMcpInstance.createDirect({
+      info: { name: 'provider-hooks', version: '1.0.0' },
+      apps: [BilledApp],
+      logging: { level: LogLevel.Off },
+    });
+    runs.length = 0;
+
+    await server.callTool('plain', {}, CALLER);
+
+    expect(runs).toEqual(['bill:plain']);
+    await server.dispose();
+  });
+});

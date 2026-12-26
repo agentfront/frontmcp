@@ -5,6 +5,7 @@ import { frontMcpPluginMetadataSchema, type PluginMetadata } from '../metadata';
 import { FrontMcpPluginTokens } from '../tokens';
 import { registerEnforcedMetadataKeys } from '../utils/enforced-metadata.utils';
 import { PARSE_ONCE } from '../utils/parse-once';
+import { markHooksShared } from './class-hooks';
 
 /**
  * Decorator that marks a class as a McpPlugin and provides metadata
@@ -33,6 +34,7 @@ function FrontMcpPlugin(providedMetadata: PluginMetadata): ClassDecorator {
     }
 
     Reflect.defineMetadata(FrontMcpPluginTokens.type, true, target);
+    markHooksShared(target);
     for (const property in metadata) {
       Reflect.defineMetadata(FrontMcpPluginTokens[property] ?? property, metadata[property], target);
     }

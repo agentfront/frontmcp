@@ -3,13 +3,18 @@ import 'reflect-metadata';
 import { Provider } from '../../common/decorators';
 import type { HookEntry, ScopeEntry } from '../../common/entries';
 import { type HookType, type ProviderType } from '../../common/interfaces';
-import { ProviderScope, type HookContextRun, type HookMetadata } from '../../common/metadata';
+import { ProviderScope, type HookContextRun, type HookMetadata, type HookOptions } from '../../common/metadata';
 import { HookKind, type HookRecord } from '../../common/records';
 import { ToolHook } from '../../index';
 import ProviderRegistry from '../../provider/provider.registry';
 import { hookRunsOf } from '../hook-order';
 import HookRegistry, { UNKNOWN_ENTRY_OWNER } from '../hook.registry';
-import { bindContextHookTargets, normalizeHooksFromProviders, serverProviderHooks } from '../hooks.utils';
+import {
+  bindContextHookTargets,
+  declaredProviderHooks,
+  normalizeHooksFromCls,
+  normalizeHooksFromProviders,
+} from '../hooks.utils';
 
 @Provider({ name: 'context-audit', scope: ProviderScope.CONTEXT })
 class ContextAudit {
@@ -40,8 +45,65 @@ function entry(metadata: Partial<HookMetadata>): Pick<HookEntry, 'metadata'> {
   };
 }
 
+describe('normalizeHooksFromCls', () => {
+  const isAdmin = () => true;
+
+  /** A class whose base class declares the hook with `base`, and which declares it again with `own`. */
+  function declaringTwice(base: HookOptions<unknown>, own: HookOptions<unknown>) {
+    class Base {
+      @ToolHook.Will('execute', { filter: isAdmin, ...base })
+      record() {
+        // not run here
+      }
+      @ToolHook.Will('execute')
+      other() {
+        // not run here
+      }
+    }
+    class Audit extends Base {
+      @ToolHook.Will('execute', { appliesTo: 'all-apps', ...own })
+      override record() {
+        // not run here
+      }
+    }
+    return Audit;
+  }
+
+  const sharedBy = (cls: unknown) =>
+    normalizeHooksFromCls(cls)
+      .filter(({ metadata }) => metadata.method === 'record')
+      .map(({ metadata }) => metadata.declaredAgain);
+
+  it.each<[HookOptions<unknown>, HookOptions<unknown>]>([
+    [{}, {}],
+    [{ priority: 5 }, { priority: 5 }],
+    [{ before: ['a', 'b'] }, { before: ['b', 'a', 'b'] }],
+    [{ after: ['a', 'b'] }, { after: ['b', 'a'] }],
+  ])('relates the hooks a class declares again for the same place, %j and %j', (base, own) => {
+    const hooks = normalizeHooksFromCls(declaringTwice(base, own));
+    const [first, second] = sharedBy(declaringTwice(base, own));
+
+    expect(first).toEqual(expect.any(Object));
+    expect(second).toBe(first);
+    expect(hooks.find(({ metadata }) => metadata.method === 'other')?.metadata.declaredAgain).toBeUndefined();
+  });
+
+  it.each<[HookOptions<unknown>, HookOptions<unknown>]>([
+    [{}, { priority: 5 }],
+    [{ before: ['a'] }, { after: ['a'] }],
+  ])('relates none at another place, %j and %j', (base, own) => {
+    expect(sharedBy(declaringTwice(base, own))).toEqual([undefined, undefined]);
+  });
+
+  it('relates no hooks of two registrations of the class', () => {
+    const Audit = declaringTwice({}, {});
+
+    expect(sharedBy(Audit)[0]).not.toBe(sharedBy(Audit)[0]);
+  });
+});
+
 describe('normalizeHooksFromProviders', () => {
-  it('collects instance hooks of CONTEXT providers with a per-run target, and keeps static hooks as they are', async () => {
+  it('collects instance hooks of CONTEXT providers with a per-run target, and static hooks on their class', async () => {
     const providers = new ProviderRegistry([ContextAudit, GlobalAudit]);
     await providers.ready;
 
@@ -49,7 +111,6 @@ describe('normalizeHooksFromProviders', () => {
     const byMethod = new Map(records.map((record) => [record.metadata.method, record.metadata]));
 
     expect(byMethod.get('onInstance')?.contextTarget).toEqual(expect.any(Function));
-    expect(byMethod.get('onClass')?.contextTarget).toBeUndefined();
     expect(byMethod.get('onClass')?.target).toBe(ContextAudit);
     expect(byMethod.get('audit')?.target).toBeInstanceOf(GlobalAudit);
     providers.dispose();
@@ -74,13 +135,13 @@ describe('normalizeHooksFromProviders', () => {
   });
 });
 
-describe('serverProviderHooks', () => {
+describe('declaredProviderHooks', () => {
   it('returns nothing when the server declares no providers', async () => {
     const providers = new ProviderRegistry([GlobalAudit]);
     await providers.ready;
 
-    expect(serverProviderHooks(providers, undefined, { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
-    expect(serverProviderHooks(providers, [], { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
+    expect(declaredProviderHooks(providers, undefined, { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
+    expect(declaredProviderHooks(providers, [], { kind: 'scope', id: 's', ref: GlobalAudit })).toEqual([]);
     providers.dispose();
   });
 
@@ -89,7 +150,7 @@ describe('serverProviderHooks', () => {
     await providers.ready;
     const owner = { kind: 'scope' as const, id: 's', ref: GlobalAudit };
 
-    const hooks = serverProviderHooks(providers, [GlobalAudit], owner);
+    const hooks = declaredProviderHooks(providers, [GlobalAudit], owner);
 
     expect(hooks.map((h) => h.metadata.owner)).toEqual([owner]);
     providers.dispose();
@@ -102,20 +163,12 @@ describe('bindContextHookTargets', () => {
     await expect(bindContextHookTargets(hooks, RUN)).resolves.toEqual(hooks);
   });
 
-  it('binds each CONTEXT provider hook to the instance of the run, and drops one without an instance', async () => {
+  it('binds each CONTEXT provider hook to the instance of the run', async () => {
     const instance = { name: 'instance' };
     const resolved = jest.fn(async () => instance);
-    const missing = jest.fn(async () => undefined);
     const plain = entry({ method: 'plain' });
 
-    const bound = await bindContextHookTargets(
-      [
-        plain,
-        entry({ method: 'resolved', contextTarget: resolved }),
-        entry({ method: 'missing', contextTarget: missing }),
-      ],
-      RUN,
-    );
+    const bound = await bindContextHookTargets([plain, entry({ method: 'resolved', contextTarget: resolved })], RUN);
 
     expect(bound.map((hook) => hook.metadata.method)).toEqual(['plain', 'resolved']);
     expect(bound[1].metadata.target).toBe(instance);
@@ -273,15 +326,6 @@ describe('HookRegistry order', () => {
       ]);
       release.desk();
       expect(shown('shop')).toEqual(['server', 'desk', 'shop']);
-    });
-
-    it('knows whether another app is loading beside it', async () => {
-      const { registry, release } = await withTwoLoading();
-
-      expect(registry.isLoadingBeside('desk')).toBe(true);
-      release.shop();
-      expect(registry.isLoadingBeside('desk')).toBe(false);
-      expect(registry.isLoadingBeside('shop')).toBe(true);
     });
 
     it('holds them until each load of the app ended', async () => {

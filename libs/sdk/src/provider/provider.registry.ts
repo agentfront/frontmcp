@@ -44,6 +44,7 @@ import {
 } from '../errors';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import { isManifestMode } from '../front-mcp/manifest-mode.flag';
+import { refuseUnknownHooks } from '../hooks/entry-class-hooks';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { Scope } from '../scope';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
@@ -168,6 +169,8 @@ export default class ProviderRegistry
   readonly shutdownHookTimeoutMs: number;
   private readyHooksRun?: Promise<unknown[]>;
   private shutdownHooksRun?: Promise<void>;
+  /** Whether {@link dispose} ran: what was built on this registry is gone. */
+  isDisposed = false;
 
   constructor(
     list: ProviderType[],
@@ -538,18 +541,36 @@ export default class ProviderRegistry
   }
 
   /**
-   * The CONTEXT-scoped providers defined here whose class is known before any instance exists
-   * (`useClass` and class-token providers), so the hooks their class declares can be registered.
+   * The CONTEXT-scoped providers defined here whose class is known before any instance exists, so the hooks their
+   * class declares can be registered. A factory builds the class in `provide`; one without is read once it built its
+   * instance (`refuseUnknownHooks`).
    */
   getContextScopedClasses(): Array<{ token: Token; cls: Ctor<unknown> }> {
     const out: Array<{ token: Token; cls: Ctor<unknown> }> = [];
     for (const [token, rec] of this.defs) {
       if (this.getProviderScope(rec) !== ProviderScope.CONTEXT) continue;
-      if (rec.kind === ProviderKind.CLASS) out.push({ token, cls: rec.useClass as Ctor<unknown> });
-      else if (rec.kind === ProviderKind.CLASS_TOKEN) out.push({ token, cls: rec.provide as Ctor<unknown> });
+      const cls: unknown =
+        rec.kind === ProviderKind.CLASS
+          ? rec.useClass
+          : rec.kind === ProviderKind.VALUE
+            ? (rec.useValue as object | null | undefined)?.constructor
+            : rec.provide;
+      if (isClass(cls)) out.push({ token, cls: cls as Ctor<unknown> });
     }
     return out;
   }
+
+  /** What each value and factory defined here gave by the end of startup: a CONTEXT-scoped factory gives nothing yet. */
+  getProvidedInstances(): Array<{ token: Token; instance: unknown }> {
+    const out: Array<{ token: Token; instance: unknown }> = [];
+    for (const [token, rec] of this.defs) {
+      if (rec.kind === ProviderKind.VALUE) out.push({ token, instance: rec.useValue });
+      if (rec.kind !== ProviderKind.FACTORY || this.getProviderScope(rec) === ProviderScope.CONTEXT) continue;
+      out.push({ token, instance: this.instances.get(token) });
+    }
+    return out;
+  }
+
   discoveryDeps(rec: ProviderRecord): Token[] {
     // A factory's dependencies registered here or in a parent registry, so their scope is checked too
     const registered = {
@@ -742,6 +763,8 @@ export default class ProviderRegistry
           const val = isPromise(out)
             ? await this.withTimeout(out, this.asyncTimeoutMs, `${tokenName(token)}.useFactory(...)`)
             : out;
+          // One it was given has its hooks from the provider it is of
+          if (!args.includes(val)) refuseUnknownHooks(rec, val);
           store.set(token, val);
           return;
         }
@@ -1192,6 +1215,7 @@ export default class ProviderRegistry
    * ```
    */
   dispose(): void {
+    this.isDisposed = true;
     for (const child of [...this.childRegistries]) child.dispose();
     this.parentProviders?.childRegistries.delete(this);
     this.stopSessionCleanup();
@@ -1425,6 +1449,8 @@ export default class ProviderRegistry
           const val = isPromise(out)
             ? await this.withTimeout(out, this.asyncTimeoutMs, `${tokenName(token)}.useFactory(...)`)
             : out;
+          // One it was given has its hooks from the provider it is of
+          if (!args.includes(val)) refuseUnknownHooks(rec, val);
           store.set(token, val);
           return;
         }

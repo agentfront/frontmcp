@@ -74,6 +74,10 @@ against /properties/code/pattern of the input schema, only by the API`.
 A mistake in the document (`type: int`, `enum: []`, a pattern that JavaScript can't read) is left out of the tool, and
 another warning names its place in the document: `[OpenAPI Adapter: petstore] The spec has
 mistakes in its schemas, so a tool can take a value that only the API refuses (/paths/~1pets/get/parameters/0/schema/type)`.
+A `summary` or `description` of an operation that is no text is named the same way, and the tool is made as if it were
+absent (since 2.0). A `pattern` matches whole Unicode characters, as JSON Schema wants (since 2.0), or, if it is
+only valid without that, as a plain JavaScript regular expression. One that is only valid with it, such as
+`[\u{1F600}-\u{1F64F}]`, is left to the API: the warning about unchecked arguments names it.
 `format` is not enforced (an annotation in JSON Schema 2020-12), a `oneOf` passes when any branch matches, and a
 credential argument (`securitySchemesInInput`) may be left out when the server supplies the credential. A required
 parameter with a spec `default` that the model leaves out is sent with that default (up to 1.9.2 the call failed with

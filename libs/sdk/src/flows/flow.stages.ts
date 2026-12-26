@@ -1,8 +1,11 @@
 import { type HookMetadata } from '../common';
 import { hooksOfClass, staticTargetOf } from '../common/decorators/class-hooks';
+import { HookTargetNotDefinedError } from '../errors';
 import { InvalidHookFlowError } from '../errors/mcp.error';
 import { notAFunctionMessage } from '../hooks/entry-class-hooks';
-import { hookOwnerName, orderByConstraints } from '../hooks/hook-order';
+import { hookClassName, hookOwnerName, orderByConstraints } from '../hooks/hook-order';
+import { sourceMetadataOf } from '../hooks/hooks.utils';
+import { runsOnOwnSlice } from '../hooks/own-app-slices';
 
 export type StageEntry<C> = {
   /** `next` is passed only to an Around hook: it runs the rest of the stage. */
@@ -109,12 +112,26 @@ export function collectFlowHookMap<C>(FlowClass: any): StageMap<C> {
   return table;
 }
 
+/**
+ * Whether `hook` is `earlier` declared again by the class, in one registration of it: where both let a call through, the
+ * method runs once, as the earlier one. Another registration, such as the same class on another app, is never one, nor
+ * is a hook of a list flow that gets items the earlier one did not.
+ */
+function isRepeatOf(earlier: HookMetadata, hook: HookMetadata, isListFlow: boolean): boolean {
+  return (
+    earlier.declaredAgain === hook.declaredAgain &&
+    (!isListFlow || !runsOnOwnSlice(earlier) || earlier.appliesTo === hook.appliesTo)
+  );
+}
+
+/** Adds the hooks `metas` to `table`. `ran` holds the hooks of the run that ran when their stage last did. */
 export function mergeHookMetasIntoStageMap<C>(
   FlowClass: any,
   table: StageMap<C>,
   metas: HookMetadata[],
   orderStart = 100_000,
   runHook: HookRunner = runAdmittedHook,
+  ran: Set<HookMetadata> = new Set(),
 ) {
   let order = orderStart;
 
@@ -122,9 +139,13 @@ export function mergeHookMetasIntoStageMap<C>(
     .map((m, i) => ({ m, i }))
     .sort((a, b) => (a.m.priority ?? 0) - (b.m.priority ?? 0) || a.i - b.i)
     .map((x) => x.m);
+  const isListFlow = !!FlowClass?.listHookSlices;
 
-  for (const m of sorted) {
+  for (const [index, m] of sorted.entries()) {
     const resolved = resolveStageKey(m.type, m.stage);
+    const repeated = m.declaredAgain
+      ? sorted.slice(0, index).filter((earlier) => isRepeatOf(earlier, m, isListFlow))
+      : [];
 
     const entry: StageEntry<C> = {
       hook: m,
@@ -133,22 +154,29 @@ export function mergeHookMetasIntoStageMap<C>(
       method: async (ctx: any, next = NO_NEXT) => {
         const skipHook = () => (m.type === 'around' ? next() : undefined);
         const target = m.target;
-        if (!target) {
-          console.warn(`[flow] Hook target is missing for method ${m.method}`);
-          return skipHook();
-        }
+        if (!target) throw new HookTargetNotDefinedError(m.method);
         const impl: unknown =
           typeof (m as any).method === 'function'
             ? (m as any).method
             : target[(m.key ?? m.method) as keyof typeof target];
 
         // The startup check sees no field of an entry class, and does not call a getter
-        if (typeof impl !== 'function') throw new InvalidHookFlowError(notAFunctionMessage(hookOwnerName(m), m));
+        if (typeof impl !== 'function') {
+          const source = sourceMetadataOf(m);
+          // What a factory gave can be of another class than the provider's
+          const declaring = source === m ? hookOwnerName(m) : hookClassName(source);
+          throw new InvalidHookFlowError(notAFunctionMessage(declaring, m));
+        }
 
         return runHook(
           { stage: resolved, target, metadata: m },
           {
-            admitted: async () => !m.filter || !!(await m.filter(ctx)),
+            admitted: async () => {
+              ran.delete(m);
+              if (repeated.some((earlier) => ran.has(earlier)) || (m.filter && !(await m.filter(ctx)))) return false;
+              ran.add(m);
+              return true;
+            },
             run: async () => (m.type === 'around' ? impl.call(target, ctx, next) : impl.call(target, ctx)),
             skip: async () => skipHook(),
           },

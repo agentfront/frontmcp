@@ -5928,6 +5928,35 @@ await this.get(RememberEraserToken).eraseOwner({ userId: '1042' });
 
 **Automatic fix:** no
 
+## BC2-338: A hook on a class that runs none stops the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Flow hooks run on a plugin, a provider, an entry class (`@Tool`, `@Resource`, `@Prompt`, `@Agent`, `@Job`) and a flow. Those of an ESM package's providers run for the calls of its app, and those of an `@Agent`'s own `providers` for the calls of its tools. One on a class of another kind (`@App`, `@FrontMcp`, `@Skill`, `@Adapter`, `@Channel`, `@Workflow`, `@Event`, `@HttpRoute`, `@LogTransport`), declared or inherited, stops the server at startup with `InvalidHookFlowError`, which names the class and the hook. A provider with `scope: ProviderScope.CONTEXT` and `useFactory` gives its hooks through the class in `provide`. Where `provide` is something else, a symbol say, and the factory builds an instance of a class with hooks, the call that builds it fails with `ProviderConstructionError` (`PROVIDER_CONSTRUCTION_FAILED`), which names the class, the hook and the provider. A call also fails, with an error that names the provider, where `provide` is a class with hooks and the factory gives no instance to run them on, such as `undefined`. One with `useValue`, or with `scope: ProviderScope.GLOBAL`, that gives none stops the server at startup with `InvalidHookFlowError`. To change: move the hook to a provider or a plugin of the app, register such a factory as `{ provide: TheClass, useFactory }`, and let it give an instance of the class each time. To replace a class with hooks by one without, use `useClass`.
+
+**Before:**
+
+```typescript
+@App({ id: 'crm', name: 'CRM', tools: [LookupTool] })
+class CrmApp {
+  @ToolHook.Did('execute') count() {} // 2.0 refuses to start: an @App class runs no hooks
+}
+```
+
+**After:**
+
+```typescript
+@Provider({ name: 'usage' })
+class Usage {
+  @ToolHook.Did('execute') count() {}
+}
+
+@App({ id: 'crm', name: 'CRM', tools: [LookupTool], providers: [Usage] })
+class CrmApp {}
+```
+
+**Automatic fix:** no
+
 ## BC2-339: An issuer is one, with a slash at its end or without
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
