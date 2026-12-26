@@ -36,10 +36,18 @@ module.exports = {
     // One @frontmcp/utils for the plugin and the SDK source, so a mocked `#async-context` reaches both
     '^@frontmcp/utils$': '<rootDir>/../../libs/utils/src/index.ts',
     '^@frontmcp/utils/crypto/node$': '<rootDir>/../../libs/utils/src/crypto/node.ts',
+    // The example imports the plugin by its published name
+    '^@frontmcp/plugin-webmcp$': '<rootDir>/src/index.ts',
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/plugin-webmcp',
-  collectCoverageFrom: ['src/**/*.ts', '!src/**/*.spec.ts', '!src/**/*.d.ts', '!src/**/__tests__/**'],
+  collectCoverageFrom: [
+    'src/**/*.ts',
+    '!src/**/*.spec.ts',
+    '!src/**/*.d.ts',
+    '!src/**/__tests__/**',
+    '!src/**/index.ts',
+  ],
   coverageThreshold: {
     global: {
       statements: 95,

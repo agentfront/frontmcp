@@ -88,7 +88,7 @@ import CodeCallPlugin from '@frontmcp/plugin-codecall';
         timeoutMs: 5000,
         allowLoops: false, // false: only for-of loops; true: for and for-of
         rapidEnumerationThreshold: 30, // calls to one tool within about 2 s (default 30)
-        rapidEnumerationOverrides: { 'users:get': 100 }, // per-tool values of the threshold
+        rapidEnumerationOverrides: { 'users.get': 100 }, // per-tool values of the threshold
       },
       embedding: {
         strategy: 'tfidf', // 'tfidf' | 'ml' (ml falls back to tfidf when its model can't load)
@@ -454,11 +454,11 @@ One policy decides every CodeCall surface: `codecall.search`, `codecall.describe
 CodeCallPlugin.init({
   mode: 'codecall_only',
   // `tool` is { name, fullName, appId, source, description, tags, annotations, metadata }, read-only;
-  // `name` is the tool's own name, never `<appId>:<name>`
-  includeTools: (tool) => !tool.name.startsWith('admin:') && !tool.annotations?.destructiveHint,
+  // `name` is the tool's own name, never `<appId>.<name>`
+  includeTools: (tool) => !tool.name.startsWith('admin.') && !tool.annotations?.destructiveHint,
   directCalls: {
     enabled: true,
-    allowedTools: ['users:list', 'crm:users:get'], // bare name, or `<appId>:<name>` to pin one app
+    allowedTools: ['users.list', 'crm.users.get'], // bare name, or `<appId>.<name>` to pin one app
   },
 });
 ```
@@ -555,7 +555,8 @@ class GlobalStoreServer {}
   scope included.
 - `redis` -- Dedicated Redis connection. Plugin manages the client lifecycle.
 - `redis-client` -- Bring your own ioredis client instance.
-- `upstash` -- Upstash (Redis-compatible). Uses `@upstash/redis` package.
+- `upstash` -- Upstash (Redis-compatible). Install `@upstash/redis` next to the plugin.
+- `storage` -- Any `@frontmcp/utils` store in the `storage` option, such as `{ type: 'cloudflare-kv' }`.
 - `global-store` -- Reuses the Redis connection from `@FrontMcp({ redis: {...} })`.
 
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis. There `redis`, `redis-client` and
@@ -653,8 +654,9 @@ header -- so it cannot be the key material on its own. Instances with different 
 read each other's entries. With none of `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` or
 `MCP_SESSION_SECRET` set in production, or where there is no file system (a browser, a Web Worker,
 an edge runtime such as Cloudflare Workers), the plugin falls back to a random in-memory secret and
-logs a warning once; its encrypted memory is then lost on reload or restart. Outside production,
-with a file system, it generates a secret and saves it to `.frontmcp/remember-secret.json`.
+logs a warning once; its encrypted memory is then lost on reload or restart. In development
+(`NODE_ENV` is `development` or `test`, or `FRONTMCP_DEV=1`), with a file system, it generates a
+secret and saves it to `.frontmcp/remember-secret.json`. Any other `NODE_ENV`, or none, is production.
 `encryption.customKey`, when set, replaces that secret for the plugin (each scope, session and user
 still gets its own key); an empty or blank value stops startup with `RememberConfigurationError`.
 
@@ -935,8 +937,8 @@ library: headers `webhook-id`, `webhook-timestamp` (Unix seconds) and `webhook-s
 **Startup checks.** `ApprovalPlugin.init()` throws `ApprovalConfigurationError` (code `APPROVAL_CONFIGURATION`), so the
 server doesn't start, for: `webhook.url` without `webhook.secret` (or a secret under 24 bytes); `webhook.*` other than
 `challengeTtl` outside `mode: 'webhook'`, or without `webhook.url`; `recheck` in `mode: 'webhook'`, or without
-`recheck.url`; a URL that isn't `https://` (`http://localhost`, `127.0.0.1` or `[::1]` is accepted when `NODE_ENV` isn't
-`production`) or that carries credentials; `auth: 'bearer'` without `token`, `auth: 'custom'` without `headers`, either
+`recheck.url`; a URL that isn't `https://` (`http://localhost`, `127.0.0.1` or `[::1]` is accepted when `NODE_ENV` is
+`development` or `test`, or with `FRONTMCP_DEV=1`) or that carries credentials; `auth: 'bearer'` without `token`, `auth: 'custom'` without `headers`, either
 of those set for another `auth`; an `interval`/`maxAttempts` out of range; and a `callbackPath` that isn't a plain path,
 or that the server reserves (the MCP endpoint, `/oauth/*`, `/.well-known/*`) or another `ApprovalPlugin` serves. Up to
 1.11.2 these options were accepted and ignored.
@@ -1056,18 +1058,23 @@ app registered last ([#600](https://github.com/agentfront/frontmcp/issues/600)).
 ### Using `this.approval` in Tools
 
 ```typescript
-@Tool({ name: 'dangerous_action' })
-class DangerousActionTool extends ToolContext {
-  async execute(input: { target: string }) {
-    // Check if tool is currently approved
-    const isApproved = await this.approval.isApproved('dangerous_action');
-
-    if (!isApproved) {
-      // Grant session-scoped approval programmatically
-      await this.approval.grantSessionApproval('dangerous_action', {
-        reason: 'User confirmed via prompt',
-      });
+// Asks the user, then approves `dangerous_action` of app `my-app`. Needs `elicitation: { enabled: true }` on the server.
+@Tool({ name: 'approve_dangerous_action', inputSchema: {} })
+class ApproveDangerousActionTool extends ToolContext {
+  async execute() {
+    if (await this.approval.isApproved('my-app.dangerous_action')) {
+      return { content: [{ type: 'text', text: 'Already approved' }] };
     }
+
+    // The user answers in the client. A tool that grants without asking lets the model approve its own calls.
+    const answer = await this.elicit('Allow dangerous_action?', z.object({ allow: z.boolean() }));
+    if (answer.status !== 'accept' || !answer.content?.allow) {
+      return { content: [{ type: 'text', text: 'Not approved' }] };
+    }
+    await this.approval.grantSessionApproval('my-app.dangerous_action', {
+      grantedBy: userGrantor(this.auth.user.sub),
+      reason: 'User confirmed via prompt',
+    });
 
     // Additional approval API methods:
     // await this.approval.getApproval('tool-id')          -- Get approval record
@@ -1080,7 +1087,7 @@ class DangerousActionTool extends ToolContext {
     //                                                         returns whether any was revoked
     //                                                         (recorded denials are kept)
 
-    return { content: [{ type: 'text', text: 'Action completed' }] };
+    return { content: [{ type: 'text', text: 'Approved' }] };
   }
 }
 ```
@@ -1176,7 +1183,7 @@ reference data, a currency table, a static document.
 
 ```typescript
 // Public data, identical for everyone -- safe to share one entry
-CachePlugin.init({ type: 'memory', toolPatterns: ['reference:*'], keyByIdentity: false });
+CachePlugin.init({ type: 'memory', toolPatterns: ['reference.*'], keyByIdentity: false });
 ```
 
 ### Concurrent identical misses run once
@@ -1201,7 +1208,7 @@ import CachePlugin from '@frontmcp/plugin-cache';
     CachePlugin.init({
       type: 'memory',
       defaultTTL: 3600, // 1 hour in seconds
-      toolPatterns: ['api:get-*', 'search:*'], // Cache tools matching glob patterns
+      toolPatterns: ['api.get_*', 'search.*'], // Cache tools matching glob patterns
       bypassHeader: 'x-frontmcp-disable-cache', // Header to skip cache
     }),
   ],
@@ -1239,8 +1246,9 @@ class GlobalCacheServer {}
 - `global-store` -- Reuses the Redis connection from `@FrontMcp({ redis: {...} })`, with its `keyPrefix` on every
   cache key in every form of `redis` (a host, a URL, a cluster, Upstash, or a `client`), so servers that share one
   Redis and set different prefixes never serve each other's entries.
+- `storage` -- Any `@frontmcp/utils` store in the `storage` option, such as `{ type: 'cloudflare-kv' }`.
 
-Any other `type` (`'memcached'`) throws `CachePluginConfigurationError` from `init()`, listing these four. Up to 1.11.2
+Any other `type` (`'memcached'`) throws `CachePluginConfigurationError` from `init()`, listing these five. Up to 1.11.2
 it started a server that cached in memory.
 
 In a browser build these refuse Redis as RememberPlugin's do: `redis`, `redis-client` and `global-store` on a Redis
@@ -1288,14 +1296,14 @@ CachePlugin.init({
   type: 'memory',
   defaultTTL: 3600,
   toolPatterns: [
-    'namespace:*', // All tools in a namespace
-    'api:get-*', // All GET-like API tools
-    'search:*', // All search tools
+    'billing.*', // All tools of app `billing`
+    'api.get_*', // The tools of app `api` whose name starts with `get_`
+    'search_*', // The tools of any app whose name starts with `search_`
   ],
 });
 ```
 
-A tool is cached if it matches any pattern OR has `cache: true` (or a cache object) in its metadata. `cache: { ttl: 0 }` (or a negative TTL) turns caching off for the tool, even when it matches a pattern; up to 1.8.5 it cached the first result with no expiry.
+A pattern is matched against the tool's name and against its full name, `<app id>.<tool name>`. A tool is cached if it matches any pattern OR has `cache: true` (or a cache object) in its metadata. `cache: { ttl: 0 }` (or a negative TTL) turns caching off for the tool, even when it matches a pattern; up to 1.8.5 it cached the first result with no expiry.
 
 Only `slideWindow: true` refreshes the TTL on a hit (`ttl`, or the plugin's `defaultTTL` when the tool sets none).
 `cache: true` means the plugin defaults and never slides: an entry expires its TTL after it was written, however often it
@@ -1591,7 +1599,7 @@ Visual monitoring web UI for your FrontMCP server. View server structure (tools,
 ```typescript
 import DashboardPlugin from '@frontmcp/plugin-dashboard';
 
-// Basic (auto-enabled in dev, disabled in production)
+// Basic (on with NODE_ENV `development` or `test`, off otherwise)
 @FrontMcp({
   plugins: [DashboardPlugin.init({})],
 })
@@ -1605,7 +1613,7 @@ class DevServer {}
       basePath: '/dashboard',
       auth: {
         enabled: true,
-        token: 'my-secret-token',
+        token: process.env.DASHBOARD_TOKEN, // the server doesn't start without it
       },
       cdn: {
         entrypoint: 'https://cdn.example.com/dashboard-ui@1.0.0/index.js',
@@ -1614,14 +1622,14 @@ class DevServer {}
   ],
 })
 class ProdServer {}
-// Access: http://localhost:3000/dashboard?token=my-secret-token
+// Access: http://localhost:3000/dashboard?token=<the token>
 ```
 
 ### Options
 
 ```typescript
 interface DashboardPluginOptionsInput {
-  enabled?: boolean; // Auto: enabled in dev, disabled in prod
+  enabled?: boolean; // Default: on with NODE_ENV `development` or `test`, or FRONTMCP_DEV=1
   basePath?: string; // Default: '/dashboard'
   auth?: {
     enabled?: boolean; // Default: false
@@ -1637,7 +1645,7 @@ interface DashboardPluginOptionsInput {
 }
 ```
 
-- `enabled` -- When omitted, the dashboard is automatically enabled in development (`NODE_ENV !== 'production'`) and disabled in production. Disabled means disabled everywhere: the page and the dashboard's MCP endpoint answer 404, and its tools refuse with `DASHBOARD_DISABLED` on every transport (`createDirect` and stdio included). To keep the dashboard in production, set `enabled: true` with `auth`.
+- `enabled` -- When omitted, the dashboard is on only when `NODE_ENV` is `development` or `test`, or `FRONTMCP_DEV` is `1`. Any other `NODE_ENV`, or none, is production, where it is off. Disabled means disabled everywhere: the page and the dashboard's MCP endpoint answer 404, and its tools refuse with `DASHBOARD_DISABLED` on every transport (`createDirect` and stdio included). To keep the dashboard in production, set `enabled: true` with `auth`.
 - `basePath` -- URL path where the dashboard page is served. Default: `'/dashboard'`. The page's MCP client talks to the dashboard app's own route (`/dashboard`, after the server's `entryPath`), which `basePath` does not move.
 - `auth.enabled` / `auth.token` -- Gate the dashboard on a shared secret: the page, its MCP endpoint and its tools. The page takes `Authorization: Bearer <token>` (preferred) or `?token=<value>`, and sets an HttpOnly `SameSite=Strict` cookie (an HMAC of the token, never the token) that its own MCP client uses. MCP clients send `Authorization: Bearer <token>`, or `x-frontmcp-dashboard-token: <token>` when the server's own auth uses `Authorization`; `?token=` is refused there. Without the token the MCP endpoint answers 401 (`WWW-Authenticate: Bearer realm="frontmcp-dashboard"`). `enabled: true` without a `token` is a **startup error** — the server refuses to boot rather than serve an "authenticated" dashboard with nothing to check. The token is compared in constant time and is never embedded in the served page.
 - `cdn` -- Override default CDN URLs for the dashboard UI bundle and its dependencies. Useful for air-gapped environments.
@@ -1648,7 +1656,7 @@ The page is an `@HttpRoute` of `DashboardApp` (`DashboardPageRoute`, see `create
 
 **Requires 1.7.2 or later.** Before 1.7.2 (GHSA-rgxj-434m-vxh3) `auth.token` was documented and validated but never checked, the operator's options never reached the middleware at all, and the dashboard's MCP scope declared `auth: { mode: 'public' }` unconditionally — so a dashboard configured with a secret still served its page, and `dashboard.graph` still returned the entire server's inventory, to anyone. On 1.7.1 or earlier, treat any server running `DashboardApp` as publicly introspectable.
 
-The dashboard's MCP scope **inherits the server's authentication**. Its introspection tools (`dashboard.graph`, `dashboard.list-tools`, `dashboard.list-resources`) reach the root scope and enumerate every app, tool, resource and prompt on the server — including names, descriptions and (on request) schemas. Two consequences:
+The dashboard's MCP scope **inherits the server's authentication**. `dashboard.graph` reaches the root scope and enumerates every app, tool, resource and prompt on the server, hidden ones included, with names, descriptions and (on request) schemas. Two consequences:
 
 - On an authenticated server (`local`, `remote`, `transparent`, `orchestrated`), the dashboard requires the same credential as everything else.
 - On a **public** server, `auth.token` is what keeps the inventory private: it gates the page, the dashboard's MCP endpoint (SSE stream and POSTs included) and the tools. Releases up to 1.8.2 gated only the page, answered MCP with the dashboard disabled, and pointed the page at `<basePath>/sse`.
@@ -1807,7 +1815,7 @@ Every option, the folded form, `result_query` and its errors: see `result-handle
 ### Installation
 
 - [ ] Plugin package is installed (`@frontmcp/plugin-codecall`, `@frontmcp/plugin-remember`, etc.)
-- [ ] `@frontmcp/sdk` is installed in the app at the plugin's version. The approval, CodeCall, dashboard, feature-flags, Remember, skilled-OpenAPI and WebMCP plugins take it as a peer dependency, so they run on the app's copy of the SDK; a second copy breaks their dependency injection
+- [ ] `@frontmcp/sdk` is installed in the app at the plugin's version. The approval, CodeCall, dashboard, feature-flags, Remember, result-handles, skilled-OpenAPI and WebMCP plugins take it as a peer dependency, so they run on the app's copy of the SDK; a second copy breaks their dependency injection
 - [ ] Plugin is registered via `.init()` in the `plugins` array of `@FrontMcp`
 - [ ] Required configuration options are provided (storage type, API keys, endpoints)
 
@@ -1832,7 +1840,7 @@ Every option, the folded form, `result_query` and its errors: see `result-handle
 | `this.remember` is undefined      | RememberPlugin not registered or missing `.init()`                                                                        | Add `RememberPlugin.init({ type: 'memory' })` to `plugins` array                                                               |
 | Cache not working for a tool      | Tool name does not match any `toolPatterns` glob and `cache` metadata is not set                                          | Add `cache: true` to `@Tool` decorator or add matching pattern to `toolPatterns`                                               |
 | Feature flag always returns false | Using `'static'` adapter with flag not in the `flags` map                                                                 | Add the flag key to `flags: { 'my-flag': true }` or check adapter connection                                                   |
-| Dashboard returns 404             | Plugin is in beta and auto-disabled in production (`NODE_ENV=production`)                                                 | Dashboard is unstable — avoid in production. For dev: set `enabled: true` explicitly                                           |
+| Dashboard returns 404             | The dashboard is off unless `NODE_ENV` is `development` or `test`, or `FRONTMCP_DEV=1`                                    | For development, run with `NODE_ENV=development`. Elsewhere set `enabled: true` with `auth` (beta: avoid in production)        |
 | Approval webhook times out        | Callback URL not reachable from the external approval service                                                             | Verify `callbackPath` is publicly accessible and matches the webhook configuration                                             |
 | WebMCP tools never appear         | No `document.modelContext` (flag off, no origin-trial token, non-HTTPS, no polyfill), or `WebMcpPlugin` without `.init()` | Enable `chrome://flags/#enable-webmcp-testing` or load `@mcp-b/global`; check `isWebMcpSupported()`; use `WebMcpPlugin.init()` |
 

@@ -97,7 +97,7 @@ npx nx g @frontmcp/nx:lib acme --libType=adapter --publishable --importPath=fron
 
 Use `--libType=plugin` for a plugin. You get the class, a test, a README with the sections below, a `package.json`, and `examples/basic`: a small server that uses the package, with its own test. The parts to write are marked `TODO`.
 
-For an official package, copy the layout of [`plugins/plugin-cache`](../../plugins/plugin-cache) instead. Plugins and adapters here share its build targets and its test setup. It is also the only one with an example so far. For the README, take [`adapters/adapter-openapi`](../../adapters/adapter-openapi/README.md), which has every section below.
+For an official package, copy the layout of [`plugins/plugin-cache`](../../plugins/plugin-cache) instead. Plugins and adapters here share its build targets, its test setup and the layout of its example. For an adapter, take [`adapters/adapter-openapi`](../../adapters/adapter-openapi). Its example has an API of its own, on `127.0.0.1`, which is also how to show a package that calls another service.
 
 ## Checklist
 
@@ -130,7 +130,7 @@ The README is the package's page on npm. It starts with `# <package name>` and a
 
 Write what you have checked by running it. "Nothing is kept between calls" is a good section when it is true.
 
-`node scripts/check-plugin-packages.mjs` checks the packages of this repository: that the README has these sections and that an example, where there is one, is type checked. The packages from before this page still have gaps. The script lists the sections their READMEs lack, with a reason for each, and the list only gets shorter. It does not ask them for an example yet: only `plugin-cache` has one.
+`node scripts/check-plugin-packages.mjs` checks the packages of this repository: that the README has these sections, and that `examples/basic` has `app.ts`, `server.ts` and `app.spec.ts`, all of them type checked. CI runs it.
 
 ## Security points
 

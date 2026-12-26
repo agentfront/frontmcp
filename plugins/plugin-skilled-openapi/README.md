@@ -49,6 +49,9 @@ import { FrontMcp } from '@frontmcp/sdk';
 export default class Server {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-skilled-openapi/examples/basic) is a
+small server you can run, with an API of its own, a rule on an operation, and a test.
+
 `requireSignature: false` lets an unsigned bundle load while you develop. In production, sign the bundle in CI, list the
 public key in `trustedKeys`, and set `unprotectedOps: 'deny'`; see [Security](#security). For the credentials, see
 [Credentials](#credentials).
@@ -696,6 +699,23 @@ and `explode: false` joins it with commas. A body is sent in the media type its 
 every body was sent as JSON, and only a query took lists and objects. Up to 1.11.0 a description-only response compiled
 to `{ "type": "null" }`, which every JSON answer failed, and every array was sent comma-joined.
 
+## Several callers
+
+The bundle is the same for every caller, and the plugin keeps no answers. Each caller sees and runs only what the rules
+of the skills and operations allow it. What the API sees of the caller depends on the auth binding:
+
+| The binding's credential                           | The account the API sees                                                                     | A caller without one                                                    |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `credentials`                                      | One account for all callers, so your rules are the only thing that tells callers apart       | Uses it too, where the rules allow it                                   |
+| A `SkilledOpenApiCredentialResolver`               | The one your resolver returns for this caller                                                | Is what your resolver decides. When it returns nothing, nothing is sent |
+| [`authProviders`](#each-callers-own-credential)    | The caller's own                                                                             | Is asked to connect the provider, or to sign in. Nothing is sent        |
+| `passthroughCallerToken: true` on a bearer binding | The caller's own: the token it sent to this server, if its `aud` or `resource` names the API | The call fails, and nothing is sent                                     |
+
+A caller without an identity can run every operation without a rule. With `unprotectedOps: 'deny'` it can run only
+those marked `public: true`.
+
+The requests to one host share `outbound.maxConcurrencyPerHost`, whoever calls.
+
 ## Browser
 
 The plugin also runs in a web page, in a server the SDK's browser `create()` builds, so an agent in the page can use
@@ -791,6 +811,28 @@ the server to be ready, and a request applies a bundle that failed to apply agai
 
 See [What the checks protect against](https://frontmcp.dev/reference/plugins/skilled-openapi#what-the-checks-protect-against)
 for the full model.
+
+## Limits
+
+| Limit                                          | Default                      | Option                                                                 |
+| ---------------------------------------------- | ---------------------------- | ---------------------------------------------------------------------- |
+| Calls of one script                            | 25                           | None                                                                   |
+| Time of one script                             | 8 seconds                    | None                                                                   |
+| Steps of one script, outside a page            | 2,000,000                    | None                                                                   |
+| What a script returns                          | 8,388,608 characters of JSON | None                                                                   |
+| Time of one request to the API                 | 30 seconds                   | `outbound.defaultTimeoutMs`, `timeoutMs` of an operation               |
+| Size of one answer of the API                  | 256 KB                       | `outbound.defaultMaxResponseBytes`, `maxResponseBytes` of an operation |
+| Requests in flight to one host, in one process | 10                           | `outbound.maxConcurrencyPerHost`                                       |
+| The API's error body in an error               | 2 KB, the rest is cut        | `outbound.errorBodies` leaves it out                                   |
+| Skills `search_skill` returns                  | 20                           | Its `limit`, at most 50                                                |
+| Skills one `load_skill` call loads             | 10                           | None                                                                   |
+| The question `confirm` asks                    | 8,192 characters             | None                                                                   |
+
+- A request over `maxConcurrencyPerHost` waits for its turn. The time it waits counts against the script's 8 seconds.
+- An answer that is too large fails the call. Redirects aren't followed.
+- A server runs one Skilled OpenAPI plugin, and a bundle comes from one source.
+- `verifyProvenance` of the `npm` source isn't available yet, and `sourceConflictPolicy` has no effect.
+- Some JSON Schema keywords aren't checked, see [The four tools](#the-four-tools).
 
 ## Docs
 

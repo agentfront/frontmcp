@@ -39,7 +39,7 @@ class ApiApp {}
     CachePlugin.init({
       type: 'memory',
       defaultTTL: 3600,
-      toolPatterns: ['api:get-*', 'search:*'],
+      toolPatterns: ['api.list_*', 'search_*'],
       bypassHeader: 'x-frontmcp-disable-cache',
     }),
     FeatureFlagPlugin.init({
