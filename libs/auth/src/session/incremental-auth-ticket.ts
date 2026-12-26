@@ -22,6 +22,8 @@
 
 import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
+import { isAssertionGrantToken } from '../assertion-grants/assertion-grants.tokens';
+import { GrantFromAssertionError } from '../errors/auth-internal.errors';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import { isGrantTimes, type GrantTimes } from './grant-times';
 import { openPendingLogin, sealPendingLogin, type PendingLoginState } from './pending-login';
@@ -79,6 +81,7 @@ function profileBinding(jti: string): string {
  * @param input - the verified subject, the target app, and optional context.
  * @param secret - the server signing secret (HMAC key).
  * @returns a compact base64url token string suitable for a URL query param.
+ * @throws GrantFromAssertionError when `claims` are those of a token issued for an assertion grant.
  */
 export function signIncrementalAuthTicket(
   input: {
@@ -104,6 +107,8 @@ export function signIncrementalAuthTicket(
   },
   secret: string,
 ): string {
+  // What verification refuses is not signed either
+  if (isAssertionGrantToken(input.claims ?? {})) throw new GrantFromAssertionError();
   const jti = randomUUID();
   const claims = input.claims && Object.keys(input.claims).length > 0 ? input.claims : undefined;
   const hasProfile = input.email !== undefined || input.name !== undefined || claims !== undefined;
@@ -149,7 +154,8 @@ export function signIncrementalAuthTicket(
  * @param secret - the server signing secret (must match the signing secret).
  * @param now - current time (epoch ms), injectable for tests. @default Date.now()
  * @returns the verified payload, or null when the signature is invalid, the
- *   token is malformed, or it has expired.
+ *   token is malformed, it has expired, or its claims are those of an assertion
+ *   grant's token, which no grant is expanded for.
  */
 export function verifyIncrementalAuthTicket(
   token: string,
@@ -193,6 +199,7 @@ export function verifyIncrementalAuthTicket(
   if (now >= payload.exp) {
     return null; // expired
   }
+  if (isAssertionGrantToken(openIncrementalAuthTicketProfile(payload, secret)?.claims ?? {})) return null;
   return payload;
 }
 

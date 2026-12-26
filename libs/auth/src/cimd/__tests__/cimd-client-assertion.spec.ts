@@ -20,7 +20,7 @@ import {
   type ClientAssertionRefusal,
 } from '../cimd.errors';
 import { CimdService } from '../cimd.service';
-import type { ClientMetadataDocument } from '../cimd.types';
+import { clientMetadataDocumentSchema, type ClientMetadataDocument } from '../cimd.types';
 
 jest.mock('node:dns', () => ({ promises: { lookup: jest.fn() } }));
 // The DNS answers here are public addresses no test dials: a pinned request goes to the mocked `fetch`.
@@ -419,5 +419,37 @@ describe('CimdService.assertSupportedClient — token endpoint auth methods', ()
 
     expect(thrown).toBeInstanceOf(CimdValidationError);
     expect((thrown as CimdValidationError).message).toContain(message);
+  });
+});
+
+describe('A client document without the authorization code grant', () => {
+  const service = new CimdService();
+  const JWT_BEARER = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
+  const redeemsOnly: Partial<ClientMetadataDocument> = {
+    token_endpoint_auth_method: 'private_key_jwt',
+    jwks_uri: JWKS_URI,
+    grant_types: [JWT_BEARER],
+    response_types: [],
+  };
+
+  it('is accepted for the jwt-bearer grant, and refused for any other and at the authorization endpoint', () => {
+    expect(() => service.assertSupportedClient(document(redeemsOnly), JWT_BEARER)).not.toThrow();
+    for (const grantType of [undefined, 'authorization_code', 'refresh_token']) {
+      expect(() => service.assertSupportedClient(document(redeemsOnly), grantType)).toThrow(CimdValidationError);
+    }
+  });
+
+  it('still has to declare an authentication this server supports', () => {
+    const withSecret = document({ ...redeemsOnly, token_endpoint_auth_method: 'client_secret_basic' });
+    expect(() => service.assertSupportedClient(withSecret, JWT_BEARER)).toThrow('only "none" or "private_key_jwt"');
+  });
+
+  it('may leave out redirect URIs, which a client with that grant may not', () => {
+    const parse = (fields: Record<string, unknown>) =>
+      clientMetadataDocumentSchema.safeParse({ client_id: CLIENT_ID, client_name: 'Agent', ...fields });
+
+    expect(parse({ grant_types: [JWT_BEARER], response_types: [] }).data).toMatchObject({ redirect_uris: [] });
+    expect(parse({ grant_types: ['authorization_code', JWT_BEARER] }).success).toBe(false);
+    expect(parse({}).success).toBe(false);
   });
 });

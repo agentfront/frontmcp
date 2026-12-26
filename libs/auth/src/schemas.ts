@@ -44,6 +44,7 @@ export * from './utils/www-authenticate.utils';
 export * from './authorities/authorities.context';
 export * from './assertion-grants/assertion-grants.constants';
 export * from './assertion-grants/assertion-grants.config';
+export * from './assertion-grants/assertion-grants.tenants';
 export * from './assertion-grants/assertion-grants.types';
 export * from './assertion-grants/wag/wag.constants';
 export * from './assertion-grants/wag/wag.types';

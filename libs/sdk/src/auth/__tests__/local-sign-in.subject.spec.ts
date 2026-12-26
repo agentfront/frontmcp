@@ -1,6 +1,7 @@
 /**
- * Local sign-in without an `authenticate` verifier: the typed email is marked `email_verified: false` in the token,
- * and a configured provider names the user by the account linked, not by the typed email.
+ * Local sign-in without an `authenticate` verifier: the typed email is marked `email_verified: false` in the token, and
+ * so is one its provider does not call verified. A configured provider names the user by the account linked, not by the
+ * typed email.
  * `federatedAuth.subjectFrom: 'email'` names the user by the typed email, as 1.x did. What an `authenticate` verifier
  * returns holds for a sign-in that goes on to a provider too.
  */
@@ -44,8 +45,8 @@ const servers: TestFetchServer[] = [];
 const realFetch = globalThis.fetch;
 
 /** The provider account each upstream code signs in to. */
-const accounts: Record<string, { sub: string; email?: string; name?: string }> = {
-  'code-nour': { sub: 'gh|nour', email: 'nour@example.com', name: 'Nour' },
+const accounts: Record<string, { sub: string; email?: string; email_verified?: boolean; name?: string }> = {
+  'code-nour': { sub: 'gh|nour', email: 'nour@example.com', email_verified: true, name: 'Nour' },
   'code-omar': { sub: 'gh|omar', email: 'omar@example.com', name: 'Omar' },
   'code-lina': { sub: 'gh|lina' },
   'code-gitlab-omar': { sub: 'gl|omar', email: 'omar@gitlab.example.com', name: 'Omar GitLab' },
@@ -191,6 +192,8 @@ describe('local sign-in without a verifier', () => {
     expect(omar['sub']).toBe('gh|omar');
     expect(nour['email']).toBe('nour@example.com');
     expect(nour).not.toHaveProperty('email_verified');
+    // GitHub does not say whether this one is verified
+    expect(omar['email_verified']).toBe(false);
   });
 
   it('names each user by the provider account with requireEmail: false, not one shared subject', async () => {
@@ -248,6 +251,8 @@ describe('local sign-in without a verifier', () => {
     expect(omar['sub']).toBe('gh|omar');
     expect(nour['email']).toBe('nour@example.com');
     expect(nour).not.toHaveProperty('email_verified');
+    // GitHub does not say whether this one is verified
+    expect(omar['email_verified']).toBe(false);
   });
 
   it("with subjectFrom: 'provider', takes the email and name only from the provider that named the user", async () => {
