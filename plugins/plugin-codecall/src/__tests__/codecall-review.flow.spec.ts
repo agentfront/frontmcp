@@ -458,7 +458,8 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
             rule: 'approval-after-effects',
             toolName: 'users.close',
             message: expect.stringContaining('but mail.send already ran in this script'),
-            suggestion: 'mail.send already ran; send only users.close and the calls after it, in a script of their own',
+            suggestion:
+              'mail.send already ran; send only users.close and the other calls that did not run, in a new script',
           },
         ],
       });

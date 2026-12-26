@@ -89,7 +89,7 @@ function reachedToolOf({ scope, config, surface, directCall }: ReachingCaller, n
 /** The approvals people granted this caller for this script, which the review and the budgets read. */
 export function approvalsOf(
   caller: ReachingCaller &
-    Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId'>,
+    Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId' | 'reviewersOnly'>,
   scriptHash: string,
   service?: CodeCallReviewService,
 ): ReviewApprovals {
@@ -103,6 +103,7 @@ export function approvalsOf(
     fullNameOf: (toolName) => reachedToolOf(caller, toolName)?.fullName,
     ledger: caller.approvalLedger,
     runId: caller.runId,
+    forRunOnly: caller.reviewersOnly,
   });
 }
 
