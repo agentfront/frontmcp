@@ -1,6 +1,7 @@
 // The `http.userContent` listener: static files beside the MCP listener, served through Express.
 import { realpath, stat } from 'node:fs/promises';
 import * as http from 'node:http';
+import type { Socket } from 'node:net';
 import * as path from 'node:path';
 
 import express from 'express';
@@ -22,6 +23,9 @@ const {
 } = hostKit();
 
 const SERVER_DRAIN_MS = 5_000;
+
+/** How often the stopping listener looks for connections that have nothing left to answer. */
+const DRAIN_LOOK_MS = 250;
 
 /** The policy sent unless one of the developer's is enforced: each file gets an opaque origin, and its scripts run. */
 const DEFAULT_USER_CONTENT_CSP = 'sandbox allow-scripts';
@@ -60,6 +64,8 @@ type HostValidation = ReturnType<typeof createHostValidationMiddleware>;
 /** The `http.userContent` listener: static files under `root`, and a 404 for everything else, MCP and API routes included. */
 export class UserContentListener {
   private httpServer?: http.Server;
+  /** The open connections of `httpServer`: Node has no public list of them. */
+  private connections = new Set<Socket>();
   private hostValidation?: HostValidation;
 
   constructor(
@@ -92,6 +98,11 @@ export class UserContentListener {
 
     const server = http.createServer(this.createApp(root, realRoot, this.responseHeaders()));
     this.httpServer = server;
+    const open = (this.connections = new Set<Socket>());
+    server.on('connection', (socket) => {
+      open.add(socket);
+      socket.once('close', () => open.delete(socket));
+    });
     server.keepAliveTimeout = 75_000;
 
     if (socketPath) {
@@ -135,18 +146,35 @@ export class UserContentListener {
     return this.httpServer?.address();
   }
 
-  /** Stop accepting connections and give requests in flight `drainMs` to finish, as the MCP listener does. */
+  /**
+   * Stop accepting connections and give requests in flight `drainMs` to finish, as the MCP listener does: a copy of
+   * `drainAndClose()` in the SDK, which says why each step is there. Change both together.
+   */
   async stop(drainMs = SERVER_DRAIN_MS): Promise<void> {
-    const server = this.httpServer;
+    const { httpServer: server, connections } = this;
     if (!server) return;
     this.httpServer = undefined;
+    const { closeIdleConnections } = server;
+    const closeIdle = (): void => {
+      if ([...connections].every((socket) => socket.writableLength === 0)) closeIdleConnections.call(server);
+    };
+    server.closeIdleConnections = closeIdle;
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-    server.closeIdleConnections();
+    let hasEnded = false;
+    const closeUnused = (): void => {
+      if (hasEnded) return;
+      closeIdle();
+      for (const socket of connections) if (socket.bytesRead === 0) socket.destroy();
+    };
+    const look = setInterval(() => setImmediate(closeUnused), DRAIN_LOOK_MS);
     const forceClose = setTimeout(() => server.closeAllConnections(), drainMs);
     try {
       await closed;
     } finally {
+      hasEnded = true;
+      clearInterval(look);
       clearTimeout(forceClose);
+      delete (server as Partial<http.Server>).closeIdleConnections;
     }
   }
 
