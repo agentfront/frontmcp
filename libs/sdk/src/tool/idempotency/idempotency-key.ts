@@ -1,4 +1,4 @@
-import { isAnonymousSubject, issuerTenantSubjectKey, tenantOf } from '@frontmcp/auth';
+import { isAnonymousSubject, issuerTenantSubjectKey, normalizeIssuer, tenantOf } from '@frontmcp/auth';
 import { sha256Hex } from '@frontmcp/utils';
 
 import { IDEMPOTENCY_KEY_META, MAX_IDEMPOTENCY_KEY_LENGTH } from '../../common/metadata/idempotency.metadata';
@@ -70,7 +70,7 @@ export function idempotencyOwner(
     const tokenHash = token && isClientId ? sha256Hex(token) : undefined;
     // A token without an `iss` has an issuer without a name, which a user no issuer names has not
     if (caller.keptIssuer === '') return ownerOf(kind, '', tenant, sub, tokenHash);
-    const name = issuerTenantSubjectKey(caller.issuer, tenant, sub);
+    const name = issuerTenantSubjectKey(normalizeIssuer(caller.issuer), tenant, sub);
     return isClientId ? ownerOf(kind, name, tokenHash) : `user:${name}`;
   }
   if (!nonEmptyString(verifiedSessionId)) return undefined;

@@ -2,7 +2,9 @@
  * Tests for TaskRegistry — abort tracking + server capability projection.
  */
 
+import { onConnection } from '../../notification/request-connection';
 import { TaskRegistry } from '../task.registry';
+import { type TaskRecord } from '../task.types';
 
 describe('TaskRegistry', () => {
   describe('abort tracking', () => {
@@ -29,6 +31,34 @@ describe('TaskRegistry', () => {
       reg.untrack('t-2');
       expect(reg.runningCount()).toBe(0);
       expect(reg.abort('t-2')).toBe(false);
+    });
+  });
+
+  describe('connectionOf', () => {
+    const [desk, other] = [{ name: 'desk' }, { name: 'other' }] as never[];
+    const requestOn = (connection: never) => ({ transport: onConnection({}, connection) });
+    const taskOf = (taskId: string, ttlMs = 60_000) => ({ taskId, expiresAt: Date.now() + ttlMs }) as TaskRecord;
+
+    it('is the connection of the first request of a task, until the task is forgotten', () => {
+      const reg = new TaskRegistry();
+      const task = taskOf('t-1');
+      expect(reg.connectionOf(task, undefined)).toBeUndefined();
+      expect(reg.connectionOf(task, requestOn(desk))).toBe(desk);
+      expect(reg.connectionOf(task, requestOn(other))).toBe(desk);
+      expect(reg.connectionOf(task, undefined)).toBe(desk);
+
+      reg.forgetConnection('t-1');
+      expect(reg.connectionOf(task, requestOn(other))).toBe(other);
+    });
+
+    it('keeps none of a task that expired', () => {
+      const reg = new TaskRegistry();
+      const expired = taskOf('t-1', -1);
+      reg.connectionOf(expired, requestOn(desk));
+      reg.connectionOf(taskOf('t-2'), requestOn(other));
+
+      expect(reg.connectionOf(expired, undefined)).toBeUndefined();
+      expect(reg.connectionOf(taskOf('t-2'), undefined)).toBe(other);
     });
   });
 

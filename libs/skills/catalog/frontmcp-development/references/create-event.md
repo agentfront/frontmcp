@@ -309,8 +309,9 @@ with:
 
 A subscription is identified by its owner, its callback URL, the event name and its arguments: the `id` is `sub_` and
 32 hex characters derived from them, never taken from the request. The owner is the signed-in caller,
-`principal:<iss>#<sub>` (`principal:<sub>` when the token names no issuer). Arguments are compared after the event's
-`inputSchema` parsed them and in canonical JSON, so another key order is the same subscription.
+`principal:<iss>#<sub>` (`issuerless-principal:<sub>` when the token has no `iss`, `principal:<sub>` for a user a host
+names in process without one). Arguments are compared after the event's `inputSchema` parsed them and in canonical
+JSON, so another key order is the same subscription.
 
 Subscribing again with the same identity refreshes the subscription instead of creating a second one. A refresh:
 

@@ -20,9 +20,12 @@ import type { DirectClient } from '../../direct';
 import { connect } from '../../direct/connect';
 import { PublicMcpError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { type SessionCaller } from '../../notification/notification.service';
 import { type Scope } from '../../scope/scope.instance';
 
 const replies: Array<{ channel: string; text: string; meta?: Record<string, string> }> = [];
+/** A reply that does not go out. */
+const UNSENT = 'unsent';
 
 function twoWayChannel(name: string) {
   @Channel({ name, source: { type: 'manual' }, twoWay: true })
@@ -32,6 +35,7 @@ function twoWayChannel(name: string) {
     }
 
     override async onReply(text: string, meta?: Record<string, string>): Promise<void> {
+      if (text === UNSENT) throw new PublicMcpError('The chat is offline', 'CHAT_OFFLINE', 503);
       replies.push({ channel: name, text, meta });
     }
   }
@@ -140,11 +144,37 @@ describe('channel-reply', () => {
         reply_token,
       });
 
-      expect(textOf(result)).toContain('successfully');
       expect(replies.map(({ meta }) => meta)).toEqual([{ chat_id: 'c-1', source: 'support-chat' }]);
-      expect(scope.channelNotifications?.answeredBy(sessionId, reply_token)).toBeUndefined();
-      scope.notifications.unregisterServer(sessionId);
-      expect(scope.channelNotifications?.answeredBy(sessionId, reply_token)?.content).toBe('Where is my order?');
+      expect(textOf(result)).toContain('successfully');
+    } finally {
+      await close();
+    }
+  });
+
+  it('keeps the newest 256 tokens of a connection, one that is given back among them', async () => {
+    const { scope, close } = await serveClient();
+    try {
+      const received = fakeSession(scope, 'desk', ['support-chat']);
+      const send = async (count: number) => {
+        for (let i = 0; i < count; i++) await scope.channelNotifications!.send('support-chat', `Message ${i}`);
+      };
+      const take = (index: number) =>
+        scope.channelNotifications?.takeAnswered('desk', 'support-chat', received[index].meta['reply_token']);
+      await send(256);
+      const [first, second] = [take(0), take(1)];
+      await send(2);
+
+      first?.giveBack();
+      second?.giveBack();
+
+      expect(scope.notifications.getRegisteredServer('desk')?.replyTokens?.size).toBe(256);
+      expect([0, 1, 2, 3, 4].map((index) => take(index)?.content)).toEqual([
+        'Message 0',
+        'Message 1',
+        undefined,
+        undefined,
+        'Message 4',
+      ]);
     } finally {
       await close();
     }
@@ -161,8 +191,11 @@ describe('channel-reply', () => {
       await scope.channelNotifications!.send('support-chat', 'Where is my order?', { chat_id: 'c-1' });
       await settle();
       const reply_token = received[0].meta['reply_token'];
-      const answered = (sessionId: string) =>
-        scope.channelNotifications?.answeredBy(sessionId, reply_token, server)?.content;
+      const answered = (sessionId: string) => {
+        const message = scope.channelNotifications?.takeAnswered(sessionId, 'support-chat', reply_token, server);
+        message?.giveBack();
+        return message?.content;
+      };
       expect(answered('desk')).toBe('Where is my order?');
 
       scope.notifications.moveSession('desk', 'desk-of-the-next', server);
@@ -173,6 +206,47 @@ describe('channel-reply', () => {
       await close();
     }
   });
+
+  it('takes one reply to a message, and another try after onReply() failed', async () => {
+    const { scope, client, received, close } = await serveClient();
+    try {
+      await scope.channelNotifications!.send('support-chat', 'Where is my order?', { chat_id: 'c-1' });
+      await settle();
+      const { reply_token } = received[0].meta;
+      const reply = async (text: string) =>
+        textOf(await client.callTool('channel-reply', { channel_name: 'support-chat', text, reply_token }));
+
+      expect(await reply(UNSENT)).toContain('The chat is offline');
+      expect(await reply('On it')).toContain('successfully');
+      expect(await reply('And another')).toContain('each message is answered once');
+      expect(replies.map(({ text }) => text)).toEqual(['On it']);
+    } finally {
+      await close();
+    }
+  });
+
+  it.each([
+    ['an anonymous client signs in', { scopes: [] }, { user: { sub: 'ada' }, scopes: [] }, undefined],
+    ['the client signs in as somebody else', { user: { sub: 'ada' } }, { user: { sub: 'bob' } }, undefined],
+    ['the client renews its token', { user: { sub: 'ada', exp: 1 } }, { user: { sub: 'ada', exp: 2 } }, 'Order?'],
+  ] as Array<[string, SessionCaller, SessionCaller, string | undefined]>)(
+    'a message is answered by the caller it was sent to: %s',
+    async (_what, before, after, content) => {
+      const { scope, close } = await serveClient();
+      try {
+        const received = fakeSession(scope, 'desk', ['support-chat']);
+        scope.notifications.setCaller('desk', before);
+        await scope.channelNotifications!.send('support-chat', 'Order?', { chat_id: 'c-1' });
+        await settle();
+        scope.notifications.setCaller('desk', after);
+
+        const { reply_token } = received[0].meta;
+        expect(scope.channelNotifications?.takeAnswered('desk', 'support-chat', reply_token)?.content).toBe(content);
+      } finally {
+        await close();
+      }
+    },
+  );
 
   it('refuses a reply without a reply_token, and nothing is sent', async () => {
     const { client, close } = await serveClient();

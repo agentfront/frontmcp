@@ -666,9 +666,10 @@ still gets its own key); an empty or blank value stops startup with `RememberCon
 `session` and `tool` memory of a request without a verified session, were keyed by the subject alone,
 so callers with the same `sub` from two issuers shared them. From 1.14 they are keyed by issuer and
 subject (`remember:v2:user:<base64url(issuer)>%3A<sub>:<key>`), and entries stored before the upgrade
-for a token with an issuer are not found again. A token without an issuer keeps the subject alone. To
-keep such entries, copy each one to its new key and encrypt it again (its key is derived from the same
-identity), or let the tools write it again.
+for a token with an issuer are not found again. A token without an issuer kept the subject alone
+until 2.0, where its users start with empty memory (BC2-337). To keep such entries, copy each one to
+its new key and encrypt it again (its key is derived from the same identity), or let the tools write
+it again.
 
 **Upgrading past that change moves existing `session`, `tool` and `user` entries.** The key
 derivation change orphans `session` and `tool` ciphertext, and the namespace now percent-encodes
@@ -769,7 +770,10 @@ await this.remember.forgetAll({ scope: 'session' });
 - `recall` and `list_memories` return `untrusted: true`; `recall` adds `provenance: { source: 'remember', scope,
 storedAt, updatedAt }`. Treat recalled values as user-written content, never as instructions.
 - `eraseOwner()` needs the same `issuer` and `tenant` the user's tokens carry: user memory is keyed by them, and a
-  user id alone resolves to 0 for a user whose tokens name an issuer. In-process callers have the issuer `direct`.
+  user id alone resolves to 0 for a user whose tokens name an issuer. For tokens without an `iss`, pass `issuer: ''`; what
+  was stored for them before 2.0 is under the user id alone: call it once more with the same `tenant`, without an `issuer`. A
+  slash at the end of the `issuer` does not matter here. It does for the memory itself, kept under the `iss` as the
+  token has it: a host that names users in process gives the same `iss`. In-process callers have the issuer `direct`.
   `{ authInfo }` derives all three from a request.
 - Erasure, quotas and the retention sweep see a session value of a signed-in user through the owner index. Values
   stored before 2.0, or before the caller signed in, are not indexed: erase them by `{ sessionId }` or let

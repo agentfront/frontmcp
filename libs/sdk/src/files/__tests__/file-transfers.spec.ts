@@ -186,10 +186,11 @@ describe('FileTransfers', () => {
   });
 
   it('accepts an upload requestState once for a tool unsafe to repeat, and again for a safe one', async () => {
-    const signal = await uploadRequestOf(transfers, { file: pdfInput() });
-    await putInto(transfers, signal.uploads[0].path, PDF);
+    // (Read once, as the server does for its answer: each read signs a state of its own)
+    const { uploads, requestState } = await uploadRequestOf(transfers, { file: pdfInput() });
+    await putInto(transfers, uploads[0].path, PDF);
     const retry = (unsafeToRepeat: boolean) =>
-      transfers.resolve(call({ file: pdfInput() }, { exchange: exchangeFor(signal.requestState), unsafeToRepeat }));
+      transfers.resolve(call({ file: pdfInput() }, { exchange: exchangeFor(requestState), unsafeToRepeat }));
 
     await retry(false);
     await retry(false);

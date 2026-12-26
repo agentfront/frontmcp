@@ -22,6 +22,7 @@ import {
   TaskNotFoundError,
   TaskStoreNotInitializedError,
 } from '../../errors';
+import { TaskNotifier } from '../helpers/task-notifier';
 import { taskOwnerOf } from '../task-owner';
 import { isTerminal, toWireShape } from '../task.types';
 
@@ -97,12 +98,14 @@ export default class TasksCancelFlow extends FlowBase<typeof name> {
     const store = this.scope.taskStore;
     const registry = this.scope.tasks;
     if (!store || !registry) throw new TaskStoreNotInitializedError();
-    const { taskId, sessionId } = this.state.required;
+    const { taskId, sessionId, authInfo } = this.state.required;
 
     const existing = await store.get(taskId, sessionId);
     if (!existing) throw new TaskNotFoundError(taskId);
     if (isTerminal(existing.status)) throw new TaskAlreadyTerminalError(existing.status);
 
+    // Before the run ends and its connection is forgotten
+    const connection = registry.connectionOf(existing, authInfo);
     // Transition to cancelled FIRST, then signal executors. The store refuses it when the task settled meanwhile.
     const updated = await store.update(taskId, sessionId, {
       status: 'cancelled',
@@ -142,11 +145,8 @@ export default class TasksCancelFlow extends FlowBase<typeof name> {
       this.logger.warn('publishTerminal failed', { taskId, error: err instanceof Error ? err.message : String(err) });
     }
     // Notify client via notifications/tasks/status (best-effort).
-    this.scope.notifications.sendNotificationToSession(
-      sessionId,
-      'notifications/tasks/status',
-      toWireShape(updated) as unknown as Record<string, unknown>,
-    );
+    new TaskNotifier(this.scope.notifications, this.logger).sendStatus(updated, connection);
+    registry.forgetConnection(taskId);
 
     this.respond(toWireShape(updated));
   }

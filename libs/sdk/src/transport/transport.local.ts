@@ -66,8 +66,8 @@ export class LocalTransporter implements Transporter {
     }
   }
 
-  /** Run a widget's `ui/callServerTool` call with a signal that ends it with the session or when the client cancels it. */
-  runWidgetCall<T>(requestId: RequestId, call: (signal?: AbortSignal) => Promise<T>): Promise<T> {
+  /** Run a widget's `ui/callServerTool` call on its connection, with a signal that ends it with the session or on cancel. */
+  runWidgetCall<T>(requestId: RequestId, call: (signal?: AbortSignal, transport?: object) => Promise<T>): Promise<T> {
     return this.adapter instanceof TransportStreamableHttpAdapter
       ? this.adapter.runWidgetCall(requestId, call)
       : call();

@@ -65,11 +65,13 @@ export function runTaskInBackground(params: RunTaskParams): Promise<void> {
 async function executeTask(params: RunTaskParams): Promise<void> {
   const { record, cleanedRequestParams, ctx, scope, store, registry, notifier, logger } = params;
   const { taskId, sessionId } = record;
+  const connection = registry.connectionOf(record, (ctx as { authInfo?: object }).authInfo);
 
   // Bootstrap runs inside the try/finally guard so a failing subscribeCancel()
   // still releases the registry slot and we can record a terminal failure.
   const controller = registry.trackRunning(taskId);
   let unsubscribeCancel: (() => Promise<void>) | undefined;
+  let isCancelledElsewhere = false;
 
   // Preserve the original context INSTANCE (not a plain-object spread) so
   // prototype-backed behavior — e.g. plugins that attach `this.remember` to
@@ -83,6 +85,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
   try {
     unsubscribeCancel = await store.subscribeCancel(taskId, sessionId, () => {
       if (!controller.signal.aborted) {
+        isCancelledElsewhere = true;
         controller.abort('tasks/cancel');
       }
     });
@@ -134,7 +137,7 @@ async function executeTask(params: RunTaskParams): Promise<void> {
           taskId,
           keys: Object.keys(failure.inputRequests),
         });
-        notifier.sendStatus(paused);
+        notifier.sendStatus(paused, connection);
         return;
       }
       outcome = failedRunOutcome(err, cleanedRequestParams, logger);
@@ -157,7 +160,10 @@ async function executeTask(params: RunTaskParams): Promise<void> {
       return;
     }
     await store.publishTerminal(settled);
-    notifier.sendStatus(settled);
+    // A `tasks/cancel` in this process tells the client itself
+    const isToldByCancel = !updated && controller.signal.aborted && !isCancelledElsewhere;
+    if (!isToldByCancel) notifier.sendStatus(settled, connection);
+    registry.forgetConnection(taskId);
   } catch (err) {
     // Any failure below the inner try/catch (store.get/update/publishTerminal,
     // subscribeCancel bootstrap, notifier) lands here. Log, then best-effort
@@ -182,7 +188,8 @@ async function executeTask(params: RunTaskParams): Promise<void> {
         } catch {
           // best effort — publish failure is already logged by the store
         }
-        notifier.sendStatus(failed);
+        notifier.sendStatus(failed, connection);
+        registry.forgetConnection(taskId);
       }
     } catch {
       // If even the bookkeeping write fails, there's nothing more we can do.

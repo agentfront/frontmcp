@@ -2,6 +2,7 @@ import { createMemoryStorage } from '@frontmcp/utils';
 
 import { FlowControl } from '../../../common/interfaces/flow.interface';
 import { ToolCredentialsRequiredError } from '../../../errors';
+import { onConnection } from '../../../notification/request-connection';
 import { MrtrExchange } from '../../../transport/mcp-20260728/mrtr';
 import { StorageTaskStore } from '../../store/storage-task.store';
 import { TaskRegistry } from '../../task.registry';
@@ -24,6 +25,63 @@ function newTask(taskId: string): TaskRecord {
     request: { method: 'tools/call', params: { name: 'export_report', arguments: {} } },
   };
 }
+
+describe('the status of a task', () => {
+  const desk = { name: 'desk' } as never;
+  const record = newTask('task-of-the-desk');
+  const registry = new TaskRegistry();
+  let store: StorageTaskStore;
+
+  beforeEach(async () => {
+    const storage = createMemoryStorage({ prefix: 'mcp:task:' });
+    await storage.connect();
+    store = new StorageTaskStore(storage);
+    await store.createWithinLimit(record, 1);
+  });
+
+  afterEach(async () => {
+    await store.destroy();
+  });
+
+  /** What is told about the task, and to whom, when its tool does this. */
+  async function toldOf(tool: () => Promise<unknown>) {
+    const sendStatus = jest.fn();
+    await runTaskInBackground({
+      record,
+      cleanedRequestParams: record.request.params,
+      ctx: { authInfo: { transport: onConnection({}, desk) } },
+      scope: { runFlowForOutput: async () => (await tool(), { content: [] }) } as never,
+      store,
+      registry,
+      notifier: { sendStatus } as unknown as TaskNotifier,
+    });
+    return sendStatus.mock.calls.map(([{ status }, connection]) => [status, connection]);
+  }
+
+  it('goes to the connection the task was started on, which is forgotten then', async () => {
+    expect(await toldOf(async () => undefined)).toEqual([['completed', desk]]);
+    expect(registry.connectionOf(record, undefined)).toBeUndefined();
+  });
+
+  it('goes there too when the end of the task could not be stored at first', async () => {
+    jest.spyOn(store, 'update').mockRejectedValueOnce(new Error('The store is away'));
+
+    expect(await toldOf(async () => undefined)).toEqual([['failed', desk]]);
+    expect(registry.connectionOf(record, undefined)).toBeUndefined();
+  });
+
+  it('is told once for a cancelled task: by the cancel in this process, else by the run', async () => {
+    const cancel = () => store.update(record.taskId, OWNER, { status: 'cancelled' });
+
+    expect(await toldOf(async () => (await cancel(), registry.abort(record.taskId, 'tasks/cancel')))).toEqual([]);
+
+    await store.delete(record.taskId, OWNER);
+    await store.createWithinLimit(record, 1);
+    expect(await toldOf(async () => (await cancel(), store.publishCancel(record.taskId, OWNER)))).toEqual([
+      ['cancelled', desk],
+    ]);
+  });
+});
 
 describe('runTaskInBackground when its own bookkeeping fails', () => {
   const previousNodeEnv = process.env['NODE_ENV'];

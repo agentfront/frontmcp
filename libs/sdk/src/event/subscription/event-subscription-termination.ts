@@ -40,28 +40,40 @@ export function refusedAccessError(dialect: EventDialect, reason: string): Event
 }
 
 /**
- * End a subscription the server no longer serves: remove it, tell its event and the `events:ended` hooks, and tell its
- * callback when the dialect does.
+ * End a subscription the server no longer serves: remove it, store the notice for its callback when the dialect has
+ * one, and tell its event and the `events:ended` hooks. The notice comes first: once the subscription is gone nothing
+ * sends it later, and the hooks of a server can take their time.
  */
 export async function terminateEventSubscription(args: TerminateEventSubscriptionArgs): Promise<void> {
   const { subscriptions, outbox, metrics, logger, subscription, error } = args;
   // Only the refused snapshot: a refresh or a new subscription stored under its id since is left alone
   const removed = await subscriptions?.store.delete(subscription.id, subscription);
   if (!removed || !subscriptions || !outbox) return;
-  await subscriptions.notifyUnsubscribed(removed, 'terminated');
-  await subscriptions.notifyEnded({ record: removed, reason: 'terminated', termination: error });
   metrics?.count('terminated', removed.eventName);
   logger.warn(
     `Subscription ${removed.id} to event "${removed.eventName}" is terminated: ${error.message} ` +
       `(${String(error.data['reason'])})`,
   );
-  if (!EVENT_DIALECTS[removed.dialect].sendsControlEnvelopes) return;
-  const { url, secret, previousSecret, previousSecretUntil } = removed.delivery;
+  try {
+    if (EVENT_DIALECTS[removed.dialect].sendsControlEnvelopes) await enqueueNotice(outbox, removed, error);
+  } finally {
+    await subscriptions.notifyUnsubscribed(removed, 'terminated');
+    await subscriptions.notifyEnded({ record: removed, reason: 'terminated', termination: error });
+  }
+}
+
+/** Store the `terminated` envelope for the callback of a subscription that was removed. */
+async function enqueueNotice(
+  outbox: Pick<EventOutbox, 'enqueue'>,
+  { id, principalKey, eventName, delivery }: EventSubscriptionRecord,
+  error: EventTerminationError,
+): Promise<void> {
+  const { url, secret, previousSecret, previousSecretUntil } = delivery;
   await outbox.enqueue({
     kind: 'terminated',
-    subscriptionId: removed.id,
-    principalKey: removed.principalKey,
-    eventName: removed.eventName,
+    subscriptionId: id,
+    principalKey,
+    eventName,
     body: JSON.stringify({ type: 'terminated', error }),
     webhookId: generateWebhookMessageId('terminated'),
     target: { url, secret, previousSecret, previousSecretUntil },

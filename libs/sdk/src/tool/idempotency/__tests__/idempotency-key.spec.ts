@@ -126,6 +126,7 @@ describe('idempotency keys', () => {
     const acme = idempotencyOwner(caller('https://idp.example', 'acme'));
 
     expect(acme).toBe(idempotencyOwner(caller('https://idp.example', 'acme')));
+    expect(acme).toBe(idempotencyOwner(caller('https://idp.example/', 'acme')));
     expect(acme).not.toBe(idempotencyOwner(caller('https://idp.example', 'globex')));
     expect(acme).not.toBe(idempotencyOwner(caller('https://idp.example')));
     expect(acme).not.toBe(idempotencyOwner(caller('https://other-idp.example', 'acme')));

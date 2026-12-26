@@ -328,6 +328,37 @@ describe('NotificationService.moveSession', () => {
     expect(answers(authInfo)).toEqual([undefined, undefined, 'unknown']);
   });
 
+  it('asks the client of a request for its roots, also while another connection has its session', async () => {
+    const clientWith = (name: string) =>
+      ({
+        notification: jest.fn(),
+        request: jest.fn().mockResolvedValue({ roots: [{ uri: `file:///${name}` }] }),
+      }) as never;
+    const [desk, next] = [clientWith('desk'), clientWith('next')];
+    const authInfo = { transport: onConnection({}, desk) };
+    const names = async (of?: object) =>
+      (await service.listRoots('second', { authInfo: of })).map(({ uri }) => uri.slice(8)).join();
+    service.registerServer('second', next);
+    service.setClientCapabilities('second', { roots: {} });
+    service.enterSession('second', desk, { scopes: [] });
+    expect([service.supportsRoots('second', authInfo), await names(authInfo)]).toEqual([false, '']);
+
+    service.setClientCapabilities('second', { roots: {} }, desk);
+    expect([service.supportsRoots('second', authInfo), await names(authInfo), await names()]).toEqual([
+      true,
+      'desk',
+      'next',
+    ]);
+    service.invalidateRootsCache('second', desk);
+    expect([service.getCachedRoots('second', authInfo), service.getCachedRoots('second')]).toEqual([
+      undefined,
+      [{ uri: 'file:///next' }],
+    ]);
+
+    service.leaveSession('second', desk);
+    expect([service.supportsRoots('second', authInfo), await names(authInfo)]).toEqual([false, '']);
+  });
+
   it('gives a session that is unregistered to the connection that waits for it, and ends a terminated one for all', () => {
     const other = { notification: jest.fn(), request: jest.fn() } as never;
     service.enterSession('first', other, { scopes: [] });

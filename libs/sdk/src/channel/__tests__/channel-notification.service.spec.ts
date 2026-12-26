@@ -142,7 +142,7 @@ describe('ChannelNotificationService broadcast', () => {
     expect(sent.map(([sessionId]) => sessionId)).toEqual(sessionIds);
     const tokens = sent.map(([, , params]) => params.meta['reply_token']);
     expect(new Set(tokens).size).toBe(3);
-    sent.forEach(([sessionId], index) => expect(service.answeredBy(sessionId, tokens[index])).toBeDefined());
+    sent.forEach(([sessionId], index) => expect(service.takeAnswered(sessionId, 'desk', tokens[index])).toBeDefined());
   });
 });
 

@@ -15,6 +15,7 @@ import { awaitOutsideRequest } from '@frontmcp/utils';
 
 import { appGrantOf } from '../auth/authorized-apps.utils';
 import { decidedPrincipalOf } from '../auth/caller-identity';
+import { principalScopeIdentity } from '../auth/session-scope-identity';
 import type { SentChannelNotification } from '../channel/channel-notification.service';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
 import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
@@ -445,6 +446,11 @@ export function isSameCaller(left: SessionCaller | undefined, right: SessionCall
   return left === right || JSON.stringify(left) === JSON.stringify(right);
 }
 
+/** Whether two callers a session kept are one signed-in caller, whatever their claims, or both anonymous. */
+function isSamePerson(left: SessionCaller | undefined, right: SessionCaller): boolean {
+  return principalScopeIdentity(callerAuthInfoOf(left)) === principalScopeIdentity(callerAuthInfoOf(right));
+}
+
 /** Whether a session's caller was last seen with credentials that have since expired. */
 export function hasExpiredCaller(session: Pick<RegisteredServer, 'caller'>): boolean {
   const expiresAt = session.caller?.expiresAt;
@@ -501,7 +507,7 @@ export interface RegisteredServer {
   platformEnv?: unknown;
   /** The URIs of the resources whose updates the connection's client subscribed to */
   resourceUris?: Set<string>;
-  /** The channel messages the connection's client may answer, by the reply token each was sent with */
+  /** The channel messages the connection's caller may still answer, by the reply token each was sent with */
   replyTokens?: Map<string, SentChannelNotification>;
   /** Client capabilities from the initialize request */
   clientCapabilities?: ClientCapabilities;
@@ -1492,6 +1498,8 @@ export class NotificationService {
   setCaller(sessionId: string, caller: SessionCaller, server?: McpServer): boolean {
     const registered = this.registeredFor(sessionId, server);
     if (!registered || (registered.isInProcess && !server)) return false;
+    // A channel message is answered by the caller it was sent to
+    if (registered.replyTokens && !isSamePerson(registered.caller, caller)) registered.replyTokens = undefined;
     registered.caller = caller;
     return true;
   }
@@ -1570,10 +1578,11 @@ export class NotificationService {
    * Check if a session's client supports roots listing.
    *
    * @param sessionId - The session to check
+   * @param authInfo - The auth info of the request that asks (see {@link getClientCapabilities})
    * @returns true if the client supports roots
    */
-  supportsRoots(sessionId: string): boolean {
-    const capabilities = this.getClientCapabilities(sessionId);
+  supportsRoots(sessionId: string, authInfo?: object): boolean {
+    const capabilities = this.getClientCapabilities(sessionId, authInfo);
     return capabilities?.roots !== undefined;
   }
 
@@ -1588,17 +1597,22 @@ export class NotificationService {
    * @param options - Options for the request
    * @param options.forceRefresh - If true, bypass the cache and fetch fresh roots
    * @param options.timeout - Timeout in milliseconds (default: 30000)
+   * @param options.authInfo - The auth info of the request that asks, whose client is asked, also while another
+   * connection has the session; no client once it closed. Without it, the client that has the session is asked
    * @returns Array of roots from the client
    */
-  async listRoots(sessionId: string, options?: { forceRefresh?: boolean; timeout?: number }): Promise<Root[]> {
-    const registered = this.servers.get(sessionId);
+  async listRoots(
+    sessionId: string,
+    options?: { forceRefresh?: boolean; timeout?: number; authInfo?: object },
+  ): Promise<Root[]> {
+    const registered = this.registeredFor(sessionId, requestConnectionOf(options?.authInfo));
     if (!registered) {
       this.logger.warn(`Cannot list roots for unregistered session: ${sessionId.slice(0, 20)}...`);
       return [];
     }
 
     // Check if client supports roots
-    if (!this.supportsRoots(sessionId)) {
+    if (registered.clientCapabilities?.roots === undefined) {
       this.logger.verbose(`Client for session ${sessionId.slice(0, 20)}... does not support roots`);
       return [];
     }
@@ -1646,10 +1660,11 @@ export class NotificationService {
    * Call this when receiving `notifications/roots/list_changed` from the client.
    *
    * @param sessionId - The session whose roots cache should be invalidated
+   * @param server - The client's connection, when another one may have the session (in process)
    * @returns true if the session was found and cache was invalidated
    */
-  invalidateRootsCache(sessionId: string): boolean {
-    const registered = this.servers.get(sessionId);
+  invalidateRootsCache(sessionId: string, server?: McpServer): boolean {
+    const registered = this.registeredFor(sessionId, server);
     if (!registered) {
       return false;
     }
@@ -1668,10 +1683,11 @@ export class NotificationService {
    * Get the cached roots for a session without fetching from the client.
    *
    * @param sessionId - The session to query
+   * @param authInfo - The auth info of the request that asks (see {@link getClientCapabilities})
    * @returns Cached roots, or undefined if not cached
    */
-  getCachedRoots(sessionId: string): Root[] | undefined {
-    return this.servers.get(sessionId)?.cachedRoots;
+  getCachedRoots(sessionId: string, authInfo?: object): Root[] | undefined {
+    return this.registeredFor(sessionId, requestConnectionOf(authInfo))?.cachedRoots;
   }
 
   /**

@@ -216,5 +216,21 @@ describe('webhook subscriptions stored before owner keys had the tenant', () => 
       await expect(subscriptions.store.get(record.id)).resolves.toBeDefined();
       expect((await settled()).map((body) => body.name)).toContain('order.created');
     });
+
+    it('ends one of an owner whose token has no issuer, unless its key says so', async () => {
+      const { store } = subscriptionsOf(scope);
+      const owner = { sub: 'nour', principalIssuer: '' };
+      const earlier = await stored(scope, { owner, principalKey: 'principal:nour' });
+      const again = await stored(scope, { owner, principalKey: 'issuerless-principal:nour' });
+      const ofTheHost = await stored(scope, { owner: { sub: 'nour' }, principalKey: 'principal:nour' });
+
+      for (const orderId of ['o-6', 'o-7']) await scope.events?.publisher?.publish('order.created', { orderId });
+
+      const kept = (await store.listByEvent('order.created')).map(({ id }) => id);
+      expect([earlier, again, ofTheHost].map(({ id }) => kept.includes(id))).toEqual([false, true, true]);
+      const types = (await settled()).map((body) => body.type ?? body.name);
+      expect(types.filter((type) => type === 'terminated')).toHaveLength(1);
+      expect(types.filter((type) => type === 'order.created')).toHaveLength(kept.length * 2);
+    });
   });
 });

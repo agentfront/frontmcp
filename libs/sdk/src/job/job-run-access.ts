@@ -1,4 +1,4 @@
-import { isAnonymousSubject, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { isAnonymousSubject, normalizeIssuer, type AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { base64urlEncode, randomBytes, sha256Base64url, timingSafeEqual } from '@frontmcp/utils';
 
 import { appIdOfEntry, isAppGranted } from '../auth/app-grant';
@@ -65,13 +65,20 @@ export function runOwnerOf(
   };
 }
 
+/** Whether two issuers are one, however each is written: with a slash at the end or without. None is only none. */
+function isSameIssuer(left: string | undefined, right: string | undefined): boolean {
+  return left === right || (!!left && !!right && normalizeIssuer(left) === normalizeIssuer(right));
+}
+
 /** Whether a stored owner is this caller: the same subject, issuer and tenant (none matches only none). */
 function isSameOwner(
   owner: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'>,
   caller: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant'>,
 ): boolean {
   return (
-    owner.ownerSub === caller.ownerSub && owner.ownerIss === caller.ownerIss && owner.ownerTenant === caller.ownerTenant
+    owner.ownerSub === caller.ownerSub &&
+    isSameIssuer(owner.ownerIss, caller.ownerIss) &&
+    owner.ownerTenant === caller.ownerTenant
   );
 }
 

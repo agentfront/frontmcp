@@ -1,3 +1,4 @@
+import { normalizeIssuer } from '@frontmcp/auth';
 import { getHostname, randomUUID, runRequestExclusive } from '@frontmcp/utils';
 
 import { type ScopeEntry } from '../../common';
@@ -1647,7 +1648,8 @@ function callerKeyOf(
   record: Pick<JobRunRecord, 'ownerSub' | 'ownerIss' | 'ownerTenant' | 'sessionId'>,
 ): string | undefined {
   const { ownerIss, ownerTenant, ownerSub } = record;
-  if (ownerSub) return `owner:${JSON.stringify([ownerIss, ownerTenant, ownerSub])}`;
+  const issuer = ownerIss && normalizeIssuer(ownerIss);
+  if (ownerSub) return `owner:${JSON.stringify([issuer, ownerTenant, ownerSub])}`;
   const sessionId = callerSessionOf(record.sessionId);
   return sessionId ? `session:${sessionId}` : undefined;
 }

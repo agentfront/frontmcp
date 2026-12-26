@@ -39,6 +39,12 @@ export interface SentChannelNotification {
   audience?: ChannelAudience;
 }
 
+/** A message a session answers now, whose reply token is used up. */
+export interface AnsweredChannelMessage extends SentChannelNotification {
+  /** Let the token be used again, after a reply that did not go out. */
+  giveBack: () => void;
+}
+
 /** What the `channels:send-notification` flow takes. */
 export interface ChannelSendInput {
   channelName: string;
@@ -238,13 +244,23 @@ export class ChannelNotificationService {
   }
 
   /**
-   * The message a session answers with a reply token: the channel it came from and its `meta` as sent, without the
-   * token. Undefined when the session was never sent that token, or has dropped it.
+   * Take the message of a channel that a session answers with a reply token: its content and its `meta` as sent, without
+   * the token. A message is answered once. Undefined when the channel never sent the session's caller that token, and
+   * when it is used up or dropped.
    *
    * @param connection - The connection that answers, when another one may have the session (in process)
    */
-  answeredBy(sessionId: string, replyToken: string, connection?: McpServer): SentChannelNotification | undefined {
-    return this.notificationService.getRegisteredServer(sessionId, connection)?.replyTokens?.get(replyToken);
+  takeAnswered(
+    sessionId: string,
+    channelName: string,
+    replyToken: string,
+    connection?: McpServer,
+  ): AnsweredChannelMessage | undefined {
+    const tokens = this.notificationService.getRegisteredServer(sessionId, connection)?.replyTokens;
+    const message = tokens?.get(replyToken);
+    if (!tokens || message?.meta.source !== channelName) return undefined;
+    tokens.delete(replyToken);
+    return { ...message, giveBack: () => this.keepReplyToken(tokens, replyToken, message) };
   }
 
   /** Send to one session; a message of a two-way channel carries a reply token bound to that session. */
@@ -267,9 +283,18 @@ export class ChannelNotificationService {
   private mintReplyToken(registered: RegisteredServer, message: SentChannelNotification): string {
     const tokens = (registered.replyTokens ??= new Map());
     const token = randomUUID();
+    this.keepReplyToken(tokens, token, message);
+    return token;
+  }
+
+  /** Keep a token as the newest of its connection, and drop the oldest past the limit. */
+  private keepReplyToken(
+    tokens: Map<string, SentChannelNotification>,
+    token: string,
+    message: SentChannelNotification,
+  ): void {
     tokens.set(token, message);
     if (tokens.size > MAX_REPLY_TOKENS_PER_SESSION) tokens.delete(tokens.keys().next().value as string);
-    return token;
   }
 
   private takesReplies(channelName: string): boolean {
