@@ -143,7 +143,8 @@ type PresetDefaults = Omit<
 
 /**
  * The `vm` options with every default applied. Expects options the schema has parsed, which refuses the
- * contradictions (a `maxSteps` unlike `maxToolCalls`, an interpreter budget with `'node-vm'`).
+ * contradictions (a `maxSteps` unlike `maxToolCalls`, an interpreter budget other than `memoryLimitBytes` with
+ * `'node-vm'`).
  */
 export function resolveVmOptions(vmOptions?: CodeCallVmOptions): ResolvedCodeCallVmOptions {
   const preset: CodeCallVmPreset = vmOptions?.preset ?? 'secure';
