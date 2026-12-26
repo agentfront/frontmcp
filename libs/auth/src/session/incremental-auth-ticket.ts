@@ -22,7 +22,8 @@
 
 import { randomUUID, signData, verifyData } from '@frontmcp/utils';
 
-import { assertNamesNoGrantEntry, isAssertionGrantToken } from '../assertion-grants/assertion-grants.tokens';
+import { isAssertionGrantToken } from '../assertion-grants/assertion-grants.tokens';
+import { GrantFromAssertionError } from '../errors/auth-internal.errors';
 import { qualifiedUser, type UserStoreOwner } from '../utils/user-store-owner';
 import { isGrantTimes, type GrantTimes } from './grant-times';
 import { openPendingLogin, sealPendingLogin, type PendingLoginState } from './pending-login';
@@ -106,7 +107,8 @@ export function signIncrementalAuthTicket(
   },
   secret: string,
 ): string {
-  assertNamesNoGrantEntry(input.claims);
+  // What verification refuses is not signed either
+  if (isAssertionGrantToken(input.claims ?? {})) throw new GrantFromAssertionError();
   const jti = randomUUID();
   const claims = input.claims && Object.keys(input.claims).length > 0 ? input.claims : undefined;
   const hasProfile = input.email !== undefined || input.name !== undefined || claims !== undefined;

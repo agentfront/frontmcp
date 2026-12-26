@@ -296,6 +296,21 @@ describe('assistants that redeem ID-JAGs', () => {
     expect(requested).toContain(chat.clientId);
   });
 
+  it('answers a client alike for every ID-JAG that no provider signed, whatever is wrong with it', async () => {
+    const server = await crmServer();
+    const issuer = workspace('ws_acme');
+    const withoutEntry = await redeem(server, chat, await idJag(chat, workspace('ws_other')));
+
+    const byAnotherKey = { ...chat.clientKeys, jwk: chat.providerKeys.jwk };
+    const byAnotherAlgorithm = { ...assistant.clientKeys, jwk: chat.providerKeys.jwk };
+    for (const signer of [byAnotherKey, byAnotherAlgorithm]) {
+      expect(await redeem(server, chat, await idJag(chat, issuer, {}, signer))).toEqual(withoutEntry);
+    }
+    const [header, payload] = (await idJag(chat, issuer)).split('.');
+    expect(await redeem(server, chat, `${header}.${payload}.!!!`)).toEqual(withoutEntry);
+    expect(withoutEntry).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
+  });
+
   it('refuses a client that signs its client assertion with another key, or brings none', async () => {
     const server = await crmServer();
     const withOtherKey = { client_assertion: await clientAssertion({ ...chat, clientKeys: chat.providerKeys }) };

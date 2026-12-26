@@ -38,8 +38,9 @@ export interface IdJagGrantEntry extends AssertionGrantKeySource {
   /** The tenant for each `aud_tenant` value an ID-JAG may carry; one with no value, or another, is refused. */
   audTenants?: Record<string, string>;
   /**
-   * The tenants its ID-JAGs may name themselves, in `tenant` or in another claim `auth.tenant` reads. Unset, they may
-   * name none; the provider of remote mode may then name any in that other claim.
+   * The tenants its ID-JAGs may name themselves: in `tenant`, or in a claim the token keeps (`email`, `name`, `sub`)
+   * that a function `auth.tenant` reads. Unset, they may name none; the provider of remote mode may then name any in
+   * such a claim.
    */
   tenants?: string[];
   /**

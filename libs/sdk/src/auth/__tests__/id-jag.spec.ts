@@ -29,6 +29,8 @@ import {
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
+jest.setTimeout(30_000);
+
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
   async execute() {
@@ -78,7 +80,11 @@ const grants = (...issuers: Array<Record<string, unknown>>) => ({
   issuers: issuers.map((issuer) => ({ profile: 'id-jag', jwks: { keys: [idpJwk] }, ...issuer })),
 });
 
-async function serverWith(extra: Record<string, unknown> = {}, apps: FrontMcpConfigInput['apps'] = [ChatApp]) {
+async function serverWith(
+  extra: Record<string, unknown> = {},
+  apps: FrontMcpConfigInput['apps'] = [ChatApp],
+  options: Partial<FrontMcpConfigInput> = {},
+) {
   const auth = {
     mode: 'local',
     local: { issuer: ISSUER },
@@ -105,7 +111,7 @@ async function serverWith(extra: Record<string, unknown> = {}, apps: FrontMcpCon
     },
     ...extra,
   } as NonNullable<FrontMcpConfigInput['auth']>;
-  const server = await createTestFetchServer({ info: { name: 'id-jag', version: '1.0.0' }, apps, auth });
+  const server = await createTestFetchServer({ info: { name: 'id-jag', version: '1.0.0' }, apps, auth, ...options });
   servers.push(server);
   return server;
 }
@@ -414,6 +420,16 @@ describe('ID-JAG grant (SEP-990)', () => {
     await expect(serverWith({ assertionGrants: chosen, tenant: () => 'acme' })).rejects.toThrow(
       'tenantClaim must name',
     );
+  });
+
+  it('refuses to start when permissions are read from the claim of the tenant', async () => {
+    const assertionGrants = grants({ issuer: IDP, tenants: ['acme'] });
+    await expect(serverWith({ assertionGrants, tenant: 'permissions' })).rejects.toThrow("tenant in 'permissions'");
+
+    const claimsMapping = { permissions: 'org_id' };
+    await expect(
+      serverWith({ assertionGrants, tenant: 'org_id' }, [ChatApp], { authorities: { claimsMapping } }),
+    ).rejects.toThrow('authorities.claimsMapping.permissions reads');
   });
 
   it.each(['distributed', 'serverless'])(

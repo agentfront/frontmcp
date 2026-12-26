@@ -3,8 +3,31 @@ import {
   checkIncrementalSignIn,
   incrementalAuthRequiresSignIn,
   isSameSubject,
+  namesGrantToExpand,
   signInCanNameTicketUser,
 } from '../incremental-sign-in';
+
+describe('namesGrantToExpand', () => {
+  const local = { mode: 'local', incrementalAuth: {} };
+  const signedIn = { sub: 'dana', frontmcp_server: 'chat', frontmcp_grant_start: 1_700_000_000 };
+
+  it('finds the grant of a sign-in, and that of a token this server did not issue', () => {
+    expect(namesGrantToExpand(signedIn, local)).toBe(true);
+    expect(namesGrantToExpand({ sub: 'dana' }, local)).toBe(true);
+  });
+
+  it('finds none in a token of this server without its start', () => {
+    const { frontmcp_grant_start: _start, ...earlier } = signedIn;
+    expect(namesGrantToExpand(earlier, local)).toBe(false);
+    expect(namesGrantToExpand(earlier, { mode: 'local', incrementalAuth: { requireSignIn: false } })).toBe(false);
+  });
+
+  it('finds one for an anonymous caller only where nobody is asked to sign in', () => {
+    const anonymous = { sub: 'anon:1', frontmcp_server: 'chat' };
+    expect(namesGrantToExpand(anonymous, local)).toBe(false);
+    expect(namesGrantToExpand(anonymous, { mode: 'local', incrementalAuth: { requireSignIn: false } })).toBe(true);
+  });
+});
 
 describe('incrementalAuthRequiresSignIn', () => {
   it('asks for a sign-in in local or remote mode with incremental auth on, unless requireSignIn is false', () => {

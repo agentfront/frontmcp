@@ -620,7 +620,7 @@ sequenceDiagram
 
 #### Signing in to add an app
 
-The `authUrl` carries a signed, single-use ticket for the user who called the tool, bound to the client whose session got it: another client that presents it is refused (`access_denied`). Opened in the browser that signed this user in on this server (the signed-in-browser cookie of `connect.requireSignedInBrowser`), it adds the app to that user's grant without signing in again. Elsewhere `incrementalAuth.requireSignIn` (true by default since 2.0, BC2-219) asks for a sign-in: local mode shows its sign-in page and runs the configured login, remote mode sends the browser to the identity provider, and the app is added only when the user who signed in is the user the link was made for; anyone else gets an error page and no code, and the link stays used. In local mode a link for a user that a provider named is refused, as the sign-in page cannot sign that user in. The configured login is `authenticate()` when it is set. Without it, it is the built-in email form, which takes the typed email as the user and checks nothing, so anyone who types that user's email completes the link (with `requireEmail: false` and no email, every sign-in is the `anonymousSubject`): set `authenticate()` for a sign-in that proves who the user is. With `authenticate()`, a user needs the same subject on every sign-in: return `sub`, or set `login.subject: { strategy: 'per-account', fromField }` (with `ignoreCase: true` when the same account may be typed in capitals or small letters). With the default per-session subject every sign-in is a new user, and the link's own user gets an error page that names this. The sign-in a link asks for sets no signed-in-browser cookie. `requireSignIn: false` keeps the 1.x page, where whoever opens the link first, within its 5 minutes, adds the app without signing in; the server warns at startup while it is set. A link names a user only for a token that names the start of its grant (`frontmcp_grant_start`), as the token of every sign-in does: for any other token this server issued, such as one from before an upgrade to 2.0 or that of an anonymous caller (`allowDefaultPublic`), it asks for an ordinary sign-in. With `requireSignIn: false` an anonymous caller adds the app without one.
+The `authUrl` carries a signed, single-use ticket for the user who called the tool, bound to the client whose session got it: another client that presents it is refused (`access_denied`). Opened in the browser that signed this user in on this server (the signed-in-browser cookie of `connect.requireSignedInBrowser`), it adds the app to that user's grant without signing in again. Elsewhere `incrementalAuth.requireSignIn` (true by default since 2.0, BC2-219) asks for a sign-in: local mode shows its sign-in page and runs the configured login, remote mode sends the browser to the identity provider, and the app is added only when the user who signed in is the user the link was made for; anyone else gets an error page and no code, and the link stays used. In local mode a link for a user that a provider named is refused, as the sign-in page cannot sign that user in. The configured login is `authenticate()` when it is set. Without it, it is the built-in email form, which takes the typed email as the user and checks nothing, so anyone who types that user's email completes the link (with `requireEmail: false` and no email, every sign-in is the `anonymousSubject`): set `authenticate()` for a sign-in that proves who the user is. With `authenticate()`, a user needs the same subject on every sign-in: return `sub`, or set `login.subject: { strategy: 'per-account', fromField }` (with `ignoreCase: true` when the same account may be typed in capitals or small letters). With the default per-session subject every sign-in is a new user, and the link's own user gets an error page that names this. The sign-in a link asks for sets no signed-in-browser cookie. `requireSignIn: false` keeps the 1.x page, where whoever opens the link first, within its 5 minutes, adds the app without signing in; the server warns at startup while it is set. The token of every sign-in names the start of its grant (`frontmcp_grant_start`). A token of this server without it, such as one from before an upgrade to 2.0 or that of an anonymous caller (`allowDefaultPublic`), gets a link that names no user and asks for an ordinary sign-in. The server knows its own tokens by `frontmcp_server`, which they carry since 1.15.5: the token of an older version gets the same link as that of a sign-in. With `requireSignIn: false` an anonymous caller adds the app without one.
 
 ```typescript
 auth: {
@@ -927,9 +927,9 @@ const auth: AuthOptionsInput = {
 | `subjects`                     | `'provider'` | `'server'` says that the provider has the same people under the same subjects as this server               |
 | `tenant`                       | -            | The tenant of every person of this entry                                                                   |
 | `audTenants`                   | -            | The tenant for each `aud_tenant` value; an unknown value, or none, is refused                              |
-| `tenants`                      | -            | The tenants the provider may name itself, in `tenant` or in the claim `auth.tenant` reads                  |
+| `tenants`                      | -            | The tenants the provider may name itself, in `tenant` or where a function `auth.tenant` reads them         |
 | `organization`                 | -            | The customer the entry belongs to; entries that name one tenant need the same value                        |
-| `apps`                         | none         | All the apps its people reach with `incrementalAuth` on: a refused call has no link to add one             |
+| `apps`                         | none         | The apps its people reach with `incrementalAuth` on, besides public ones: a refused call adds none         |
 | `accessTokenTtlSeconds`        | 3600         | Lifetime of the access token, at most 3600                                                                 |
 | `maxAssertionLifetimeSeconds`  | 600          | Longest `exp - iat` of an accepted ID-JAG, at most 3600                                                    |
 | `allowPublicClients`           | `false`      | Accept a client that does not authenticate                                                                 |
@@ -945,7 +945,8 @@ names this server (a trailing slash, the letter case of the host and a default p
 token storage after every other check, until the ID-JAG has expired. Several instances need a storage with a conditional
 write that they share (Redis, SQLite): the server does not start with a storage without one, or with memory in a
 `distributed` or `serverless` deployment, unless `assertionGrants.allowPerInstanceReplay: true` accepts that each instance
-records its own.
+records its own. A record in memory lasts as long as the process: with Redis or SQLite, an ID-JAG that was used stays used
+after a restart.
 
 **Errors.** The client gets the OAuth error, the server log has the reason (`Identity assertion refused at token endpoint:
 <reason>`), without the assertion, the subject or the email.
@@ -954,6 +955,7 @@ records its own.
 | --------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `invalid_request`     | The request names no `client_id`, or authenticates the client in two ways                                   |
 | `invalid_target`      | The request's `resource` names another server                                                               |
+| `invalid_scope`       | The request asks for scopes, and none is both in the ID-JAG and in `allowedScopes`; the ID-JAG stays unused |
 | `invalid_client`      | The client is unknown, did not authenticate, or its document cannot be used                                 |
 | `unauthorized_client` | The client did not declare the jwt-bearer grant                                                             |
 | `invalid_grant`       | Any other refusal, also a used ID-JAG (`already_used` in the log) and a storage outage (`use_not_recorded`) |
@@ -977,13 +979,20 @@ with it names the client itself.
   refused.
 - `audTenants`: a provider that serves several tenants names one in `aud_tenant`, the ID you gave that customer. The map
   says which tenant each value stands for.
-- `tenants`: the provider names the tenant itself, in `tenant` or in the claim `auth.tenant` reads, and may name these. The
-  provider of remote mode names any in that other claim unless its entry has a list.
+- `tenants`: the provider names the tenant itself, and may name these: in `tenant`, or in a claim the token keeps
+  (`email`, `name`, `sub`) that a function `auth.tenant` reads. The provider of remote mode names any in such a claim
+  unless its entry has a list.
 
-With none of them, the entry's people have no tenant, and an ID-JAG that names one is refused. `tenant` and `audTenants`
-are written to the claim a string `auth.tenant` names; when it is a function, `assertionGrants.tenantClaim` names the claim.
-The server does not start when `auth.tenant` would not read the tenant back. An ID-JAG that leaves its person without a
-tenant is refused where the server serves nobody without one (`auth.tenantRequired`, on by default with `auth.tenant`).
+With none of them, the entry's people have no tenant, and an ID-JAG that names one is refused. The token carries the
+tenant in the claim a string `auth.tenant` names, and no other claim of the ID-JAG is copied there: where `auth.tenant` is
+`'org_id'`, an ID-JAG that says `org_id` and not `tenant` names none. When `auth.tenant` is a function,
+`assertionGrants.tenantClaim` names the claim (needed for `tenant` and `audTenants`, `tenant` by default for `tenants`).
+The server does not start when that claim has another meaning: tokens use it for another value, or scopes, roles,
+permissions or the user are read from it, by default or through `authorities.claimsMapping`. Nor does it start when
+`auth.tenant` would not read an entry's `tenant` or `audTenants` back. A function may read `tenants` elsewhere, such as in
+the domain of `email`; an ID-JAG that names one in `tenant` that the function does not read is refused. So is an ID-JAG
+that leaves its person without a tenant where the server serves nobody without one (`auth.tenantRequired`, on by default
+with `auth.tenant`).
 
 A tenant belongs to one organization. Two entries may name the same tenant only when both have the same `organization`: the
 customer's name in your own words, compared as text and never sent anywhere. So ChatGPT and Claude of one customer share a
@@ -995,15 +1004,19 @@ they are marked. FrontMCP never finds a person by email.
 
 **Apps.** With `incrementalAuth` on, the entry's `apps` are all that its tokens reach, those of a `wag` entry too. A call
 into another app is refused without a page to authorize it: the text says that the organization's administrator decides
-which apps the account can use. No ticket, authorization code or refresh token is made from such a token.
+which apps the account can use. No ticket, authorization code or refresh token is made from such a token. An app with
+`auth: { mode: 'public' }` is open to these tokens too, as to those of a sign-in that left it out, unless
+`incrementalAuth.skippedAppBehavior` is `'require-auth'`.
 
-**When an entry ends.** A token names the entry it was issued under (in `id_jag`, with a digest keyed by `JWT_SECRET` that
-says nothing about the entry), and each request compares it with the entries configured now, without any lookup. Remove the entry and its tokens end at once. A change of who the entry names or what
-its tokens may do (its keys, prefix, tenants, organization, apps, `subjects`, `allowPublicClients`) ends them too, and the
-client gets a new one with its next ID-JAG; `id` and the two lifetimes are free to change. During a rolling deployment that
-changes an entry, instances of the two versions refuse each other's tokens until all run the same entries; a changed
-`JWT_SECRET` ends the tokens as well. Webhook subscriptions of a person end when their provider has no entry any more; jobs
-and tasks that already run go on.
+**When an entry ends.** A token names the entry it was issued under (in `id_jag`, with a digest keyed by `JWT_SECRET`
+that says nothing about the entry), and each request compares it with the entries configured now, without any lookup.
+Remove the entry and its tokens end at once. A change of who the entry names or what its tokens may do (its keys,
+prefix, tenants, organization, apps, `subjects`, `allowPublicClients`) ends them too, and the client gets a new one with
+its next ID-JAG; `id` and the two lifetimes are free to change. During a rolling deployment that changes an entry,
+instances of the two versions refuse each other's tokens until all run the same entries; a changed `JWT_SECRET` ends the
+tokens as well. An entry put back exactly as it was serves its unexpired tokens again, and so does a release candidate
+of 2.0 you go back to, which checks no entry: change `JWT_SECRET` first to end them. Webhook subscriptions of a person
+end when their provider has no entry any more; jobs and tasks that already run go on.
 
 #### ChatGPT, Claude and Okta
 
@@ -1024,7 +1037,10 @@ Copy each value from the provider's page or console rather than from here: these
 - Several workspaces of ChatGPT share one key set. The issuer tells them apart: give each workspace an entry of its own.
 - ChatGPT offers managed authorization in beta, for selected published plugins in Business and Enterprise workspaces.
   Claude offers auto-connect on Team and Enterprise plans, for custom connectors to your own server too.
-- `scope` may be missing in an ID-JAG. Its token then has no scopes.
+- Set `allowedScopes` to the scopes your tools need, which the server also publishes as `scopes_supported`. Unset, it is
+  `openid profile email offline_access`, and a client that asks for others alone gets `invalid_scope`: Claude names scopes in
+  its request, the example in ChatGPT's documentation names none.
+- `scope` may be missing in an ID-JAG. Its token then has no scopes, whatever the request asks for.
 
 ### Workload Authorization Grants
 

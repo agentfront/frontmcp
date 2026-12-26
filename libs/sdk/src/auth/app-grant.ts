@@ -2,10 +2,8 @@
 import {
   credentialUserOwner,
   grantTimesOfToken,
-  incrementalAuthRequiresSignIn,
-  isAnonymousSubject,
   isAssertionGrantToken,
-  isIssuedWithoutGrantStart,
+  namesGrantToExpand,
   signInClaimsOf,
   signIncrementalAuthTicket,
   subjectIdIssuerOf,
@@ -165,7 +163,7 @@ function mintIncrementalTicket(
 
   const auth = scope.auth as { signingSecret?: string; userStoreIssuer?: string } | undefined;
   const secret = auth?.signingSecret;
-  if (!secret || !namesGrantToExpand(scope, user)) return undefined;
+  if (!secret || !namesGrantToExpand(user as Record<string, unknown>, scope.auth?.options)) return undefined;
   // Only a server with a signing secret verified this token with its own key, so its `sub_id` is its own claim.
   const subjectIssuer = subjectIdIssuerOf(user as Record<string, unknown>);
   const subjectOrigin = subjectIdOriginOf(user as Record<string, unknown>);
@@ -194,14 +192,4 @@ function mintIncrementalTicket(
     },
     secret,
   );
-}
-
-/**
- * Whether a caller's link may add an app to what they have. A token of this server without the start of a grant, as an
- * earlier version issued them, has none, so its link is an ordinary sign-in. An anonymous caller never signed in: their
- * link adds the app where `requireSignIn: false` asks nobody to, and is an ordinary sign-in elsewhere.
- */
-function namesGrantToExpand(scope: Pick<ScopeEntry, 'auth'>, user: NonNullable<AuthInfo['user']>): boolean {
-  if (!isIssuedWithoutGrantStart(user as Record<string, unknown>)) return true;
-  return isAnonymousSubject(user.sub) && !incrementalAuthRequiresSignIn(scope.auth?.options);
 }

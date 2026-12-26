@@ -175,8 +175,10 @@ export class IdJagRedeemer {
     if (claims.cnf !== undefined && !provesKeyOf(claims, request.dpopJkt)) throw new IdJagError('key_not_proven');
 
     const scopes = this.scopesOf(claims, request.requestedScopes);
+    this.refuseNoScope(claims, scopes, request);
     const tokenClaims = this.tokenClaimsOf(verified, request, scopes);
     await this.recordUse(entry, claims);
+    this.refuseExpired(claims);
     return this.issue(entry, tokenClaims, scopes, request.dpopJkt);
   }
 
@@ -241,7 +243,31 @@ export class IdJagRedeemer {
     return requested.length === 0 ? granted : granted.filter((scope) => requested.includes(scope));
   }
 
-  /** The claims of the token, refused when they name a reserved subject or a tenant the entry's people may not have. */
+  /**
+   * Refuse a request for scopes of which the ID-JAG's give none (RFC 6749 §5.2), while the ID-JAG is unused: a response
+   * cannot say that a token has none. One whose provider names no scopes gives a token without any, whatever is asked.
+   */
+  private refuseNoScope(
+    { scope }: IdJagClaims,
+    granted: readonly string[],
+    { requestedScopes, clientId }: IdJagRedemptionRequest,
+  ): void {
+    if (requestedScopes.length === 0 || granted.length > 0 || typeof scope !== 'string' || scope === '') return;
+    this.deps.logger.warn(
+      'Identity assertion refused at token endpoint: it gives none of the requested scopes, or auth.allowedScopes ' +
+        'has none of them',
+      { client: wagLogValue(clientId) },
+    );
+    throw new TokenErrorAnswer({
+      error: 'invalid_scope',
+      error_description: 'None of the requested scopes can be granted',
+    });
+  }
+
+  /**
+   * The claims of the token but its times, refused when they name a reserved subject or a tenant the entry's people may
+   * not have.
+   */
   private tokenClaimsOf(
     { entry, claims, tenant }: IdJagVerification,
     request: IdJagRedemptionRequest,
@@ -253,7 +279,8 @@ export class IdJagRedeemer {
     if (subject === undefined || namesClient || isAnonymousSubject(subject) || this.deps.isReservedSubject(subject)) {
       throw new IdJagError('reserved_subject');
     }
-    const issuedAt = Math.floor(this.now() / 1000);
+    // The one of its `tenants` the provider names is written where `auth.tenant` reads it, like one the entry chose
+    const chosenTenant = tenant ?? (this.options.tenant === undefined ? undefined : claims.tenant);
     const tokenClaims = {
       ...idJagAccessTokenClaims({
         entry,
@@ -262,38 +289,35 @@ export class IdJagRedeemer {
         clientId: request.clientId,
         scopes,
         asserted: claims,
-        ...(tenant !== undefined && { tenant: { claim: this.tenantClaim(), value: tenant } }),
+        ...(chosenTenant !== undefined && { tenant: { claim: this.tenantClaim(), value: chosenTenant } }),
         ...(this.options.incrementalAuth && { authorizedApps: entry.apps ?? [] }),
         ...(request.dpopJkt !== undefined && { dpopJkt: request.dpopJkt }),
         issuingServer: this.deps.issuingServer,
       }),
       iss: request.issuer,
       aud: request.audience,
-      iat: issuedAt,
-      exp: issuedAt + ttlSecondsOf(entry),
       jti: randomUUID(),
     };
-    this.refuseOtherTenant(entry, tokenClaims, tenant);
+    this.refuseOtherTenant(entry, tokenClaims, chosenTenant);
     return tokenClaims;
   }
 
+  /** Where the token carries its tenant; startup refuses a claim that has another meaning. */
   private tenantClaim(): string {
-    const claim = wagTenantClaimFor(this.options.grants, this.options.tenant);
-    // Startup refuses an entry with a tenant and no claim to carry it
-    if (claim === undefined) throw new IdJagError('wrong_tenant');
-    return claim;
+    return wagTenantClaimFor(this.options.grants, this.options.tenant) ?? 'tenant';
   }
 
   /**
-   * What `auth.tenant` reads from the token must be the tenant the entry chose, or one its provider may name. A token
-   * without a tenant is not issued where the server would refuse it at each request (`auth.tenantRequired`).
+   * What `auth.tenant` reads from the token must be the tenant the entry or the ID-JAG named, or one the provider may
+   * name. A token without a tenant is not issued where the server would refuse it at each request
+   * (`auth.tenantRequired`).
    */
   private refuseOtherTenant(entry: IdJagGrantEntry, tokenClaims: Record<string, unknown>, chosen?: string): void {
     const { tenant: resolver, tenantRequired, ownIssuer } = this.options;
     if (chosen !== undefined) {
-      if (resolver === undefined || resolveTenant(tokenClaims, resolver) !== chosen)
-        throw new IdJagError('wrong_tenant');
-      return;
+      if (resolver !== undefined && resolveTenant(tokenClaims, resolver) === chosen) return;
+      const cause = new Error('auth.tenant reads another tenant from the token than the one named for it, or none');
+      throw new IdJagError('wrong_tenant', { cause });
     }
     const options = { tenant: resolver, tenantRequired, ownIssuer: ownIssuer?.() };
     const { accepted, unlistedTenant } = idJagTokenTenantOf(entry, tokenClaims, options);
@@ -307,19 +331,20 @@ export class IdJagRedeemer {
     });
   }
 
+  /** Time passes after the signature is checked, while the client's document is fetched and the use is recorded. */
+  private refuseExpired({ exp = 0 }: IdJagClaims): void {
+    if (exp + ID_JAG_CLOCK_TOLERANCE_SECONDS <= this.now() / 1000) throw new IdJagError('expired');
+  }
+
   /**
    * Record that the ID-JAG was used, or refuse it: used before, or not recordable now. The record outlives the ID-JAG
    * by the clock tolerance of an instance whose clock is behind.
    */
   private async recordUse(entry: IdJagGrantEntry, claims: IdJagClaims): Promise<void> {
-    const now = this.now() / 1000;
-    const expiresAt = claims.exp ?? 0;
-    // Time passed since the signature was checked: the client's document may have been fetched meanwhile
-    if (expiresAt + ID_JAG_CLOCK_TOLERANCE_SECONDS <= now) throw new IdJagError('expired');
     const key = `${REPLAY_KEY_PREFIX}${sha256Base64url(JSON.stringify([entry.issuer, claims.jti]))}`;
     let isFirstUse: boolean;
     try {
-      const ttlSeconds = wagReplayTtlSeconds(expiresAt, now, ID_JAG_CLOCK_TOLERANCE_SECONDS);
+      const ttlSeconds = wagReplayTtlSeconds(claims.exp ?? 0, this.now() / 1000, ID_JAG_CLOCK_TOLERANCE_SECONDS);
       isFirstUse = await claimWagKey(await this.deps.store(), key, ttlSeconds);
     } catch (error) {
       throw new IdJagError('use_not_recorded', { cause: error });
@@ -327,13 +352,16 @@ export class IdJagRedeemer {
     if (!isFirstUse) throw new IdJagError('already_used');
   }
 
+  /** Sign the token. Its lifetime starts here, not when the record of the ID-JAG's use was asked for. */
   private async issue(
     entry: IdJagGrantEntry,
     tokenClaims: Record<string, unknown>,
     scopes: readonly string[],
     dpopJkt: string | undefined,
   ): Promise<IdJagTokenResponse> {
-    const accessToken = await this.deps.sign(tokenClaims);
+    const issuedAt = Math.floor(this.now() / 1000);
+    const ttlSeconds = ttlSecondsOf(entry);
+    const accessToken = await this.deps.sign({ ...tokenClaims, iat: issuedAt, exp: issuedAt + ttlSeconds });
     this.deps.logger.info('Token issued for an identity assertion', {
       issuer: entry.issuer,
       client: wagLogValue(tokenClaims['client_id']),
@@ -341,7 +369,7 @@ export class IdJagRedeemer {
     return {
       access_token: accessToken,
       token_type: dpopJkt === undefined ? 'Bearer' : 'DPoP',
-      expires_in: ttlSecondsOf(entry),
+      expires_in: ttlSeconds,
       ...(scopes.length > 0 && { scope: scopes.join(' ') }),
     };
   }

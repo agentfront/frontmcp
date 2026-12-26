@@ -78,8 +78,8 @@ export function grantTimesOfToken(tokenClaims: Readonly<Record<string, unknown>>
 }
 
 /**
- * Whether this server signed a token (`frontmcp_server`) that names no start of a grant: one of no sign-in (an anonymous
- * caller, a client of its own), or one an earlier version issued.
+ * Whether this server signed a token (`frontmcp_server`, on its tokens since 1.15.5) that names no start of a grant: one
+ * of no sign-in (an anonymous caller, a client of its own), or one that a version before 2.0 issued.
  */
 export function isIssuedWithoutGrantStart(tokenClaims: Readonly<Record<string, unknown>>): boolean {
   return tokenClaims[ISSUING_SERVER_CLAIM] !== undefined && epochMsOf(tokenClaims[GRANT_START_CLAIM]) === undefined;
