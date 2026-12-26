@@ -137,8 +137,14 @@ describe('Events priority E2E', () => {
     });
   }
 
-  /** A client of `ada`, subscribed to the orders and to the approvals, which one owner's slots are shared by. */
-  async function subscribedClient(to: TestServer): Promise<McpTestClient> {
+  /**
+   * A client of `ada`, subscribed to the orders, once for each of `orderFilters`, and to the approvals, which one
+   * owner's slots are shared by.
+   */
+  async function subscribedClient(
+    to: TestServer,
+    orderFilters: Array<{ status?: string }> = [{}],
+  ): Promise<McpTestClient> {
     const token = await tokenFactory.createTestToken({ sub: 'ada', claims: { roles: [] } });
     const client = await McpTestClient.create({
       baseUrl: to.info.baseUrl,
@@ -146,12 +152,13 @@ describe('Events priority E2E', () => {
       auth: { token },
     }).buildAndConnect();
     clients.push(client);
-    for (const name of ['order.created', 'approval.needed']) {
+    const toOrders = orderFilters.map((filter) => ({ name: 'order.created', arguments: filter }));
+    for (const subscription of [...toOrders, { name: 'approval.needed' }]) {
       const reply = (await client.raw.request({
         jsonrpc: '2.0',
         id: `events-${nextRequestId++}`,
         method: 'events/subscribe',
-        params: { name, delivery: { url: callbackUrl, secret } },
+        params: { ...subscription, delivery: { url: callbackUrl, secret } },
       })) as RpcReply;
       if (reply.error) throw new Error(`events/subscribe failed: ${reply.error.message}`);
     }
@@ -222,11 +229,16 @@ describe('Events priority E2E', () => {
     const orders = ['o-1', 'o-2', 'o-3', 'o-4', 'o-5', 'o-6', 'o-7', 'o-8'];
     const approvals = ['a-1', 'a-2', 'a-3', 'a-4'];
     const pending = orders.length + approvals.length;
+    // The server goes on retrying while it stops, for some seconds when a connection holds it up, and 20 failures in a
+    // row suspend a subscription. With four deliveries each, none gets there before a fifth attempt, 15 s after the first
+    const halves = [{ status: 'paid' }, { status: 'shipped' }];
 
     server = await startServer(env);
-    const before = await subscribedClient(server);
+    const before = await subscribedClient(server, halves);
     callback.failing = true;
-    await Promise.all(orders.map((orderId) => before.tools.call('place-order', { orderId })));
+    await Promise.all(
+      orders.map((orderId, index) => before.tools.call('place-order', { orderId, ...halves[index % 2] })),
+    );
     await Promise.all(approvals.map((orderId) => before.tools.call('request-approval', { orderId })));
     await callback.waitFor(pending);
     await before.disconnect();

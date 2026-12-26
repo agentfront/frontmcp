@@ -4,6 +4,7 @@
  */
 import * as fs from 'node:fs';
 import * as http from 'node:http';
+import { connect, type Socket } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -446,6 +447,77 @@ describe('UserContentListener', () => {
 
       await expect(request(target, { path: '/frame.html' })).rejects.toMatchObject({ code: 'ECONNREFUSED' });
     });
+
+    it('answers a request in flight, and then waits neither for its connection nor for one without a request', async () => {
+      const { port } = await start();
+      const [client, spare] = [connect(port, '127.0.0.1'), connect(port, '127.0.0.1')];
+      const ended = Promise.all([client, spare].map((socket) => new Promise((done) => socket.once('close', done))));
+      let received = '';
+      client.setEncoding('utf8').on('data', (chunk: string) => (received += chunk));
+      client.write('GET /frame.html HTTP/1.1\r\n');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      const startedAt = Date.now();
+      const stopped = listener?.stop(20_000);
+      // Longer than the listener goes between two looks at its connections
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      client.write(`Host: localhost:${port}\r\n\r\n`);
+      await stopped;
+
+      expect(Date.now() - startedAt).toBeLessThan(8_000);
+      await ended;
+      expect(received).toContain('<p>frame</p>');
+    }, 30_000);
+
+    it.each([
+      ['ends during the stop', false],
+      ['ended just before the stop', true],
+    ])(
+      'sends the last bytes of an answer that %s to a client that takes them later',
+      async (_when, endedBefore) => {
+        const target = await start();
+        const { httpServer } = listener as unknown as { httpServer: http.Server };
+        let release = (): void => undefined;
+        const released = new Promise<void>((resolve) => (release = resolve));
+        httpServer.once('connection', (socket: Socket) => {
+          // What the listener sends waits in its socket, as with a slow client once the buffers of the system are full
+          const [write, writev] = [socket._write.bind(socket), socket._writev?.bind(socket)];
+          socket._write = (chunk, encoding, done) => void released.then(() => write(chunk, encoding, done));
+          socket._writev = (chunks, done) => void released.then(() => writev?.(chunks, done));
+        });
+        const requested = new Promise<http.ServerResponse>((resolve) =>
+          httpServer.once('request', (_req, res: http.ServerResponse) => resolve(res)),
+        );
+        const answer = request(target, { path: '/frame.html' });
+        const response = await requested;
+        if (endedBefore) await new Promise((resolve) => response.once('prefinish', resolve));
+
+        const stopped = listener?.stop(20_000);
+        // Longer than the listener goes between two looks at its connections
+        setTimeout(release, 700);
+
+        await expect(answer).resolves.toMatchObject({ status: 200, body: '<p>frame</p>' });
+        await stopped;
+      },
+      30_000,
+    );
+
+    it('keeps no closed connection, and leaves no timer running', async () => {
+      const target = await start();
+      const { httpServer, connections } = listener as unknown as { httpServer: http.Server; connections: Set<Socket> };
+      const closed = new Promise((resolve) =>
+        httpServer.once('connection', (socket: Socket) => socket.once('close', resolve)),
+      );
+      await request(target, { path: '/frame.html' });
+      await closed;
+      expect(connections.size).toBe(0);
+
+      const looks = jest.spyOn(httpServer, 'closeIdleConnections');
+      await listener?.stop(20_000);
+      looks.mockClear();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      expect(looks).not.toHaveBeenCalled();
+    }, 30_000);
 
     it('is safe before start and twice', async () => {
       const idle = new UserContentListener({ port: 0, root });

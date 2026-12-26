@@ -2,7 +2,7 @@
 // DNS-rebinding allow-list they derive, how they answer a request that failed, and how they listen and stop. Neither
 // Express nor node:http objects are needed to load this module.
 import type * as http from 'node:http';
-import type { AddressInfo, Server } from 'node:net';
+import type { AddressInfo, Server, Socket } from 'node:net';
 
 import { getRuntimeContext } from '@frontmcp/utils';
 
@@ -35,6 +35,9 @@ import {
 import { writeHttpResponse } from '../server.validation';
 
 export const SERVER_DRAIN_MS = 5_000;
+
+/** How often a stopping server looks for connections that have nothing left to answer. */
+const DRAIN_LOOK_MS = 250;
 
 /**
  * Default request body size for the Express host. Lifts body-parser's silent
@@ -384,7 +387,7 @@ export class HttpListener {
     onBound: OnListenerBound,
     announce: (message: string) => void = (message) => console.log(message),
   ): Promise<boolean> {
-    const server = this.createServer();
+    const server = withConnections(this.createServer());
     this.server = server;
 
     if (typeof portOrSocketPath === 'string') {
@@ -451,7 +454,7 @@ export class HttpListener {
   private async holdLoopbackPartner(owner: http.Server, boundAddress: string, port: number): Promise<LoopbackPartner> {
     const partnerAddress = loopbackPartnerOf(boundAddress);
     if (!partnerAddress) return 'absent';
-    const partner = this.createServer();
+    const partner = withConnections(this.createServer());
     const failure = await new Promise<string | undefined>((resolve) => {
       partner.on('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? 'an error'));
       partner.listen(port, partnerAddress, () => resolve(undefined));
@@ -474,7 +477,7 @@ export class HttpListener {
   }
 
   /**
-   * Stop accepting connections, close idle keep-alive connections, and give requests in
+   * Stop accepting connections, close those with nothing left to answer, and give requests in
    * flight `drainMs` to finish before closing what is left (SSE streams never finish) (#712).
    */
   async close(drainMs: number): Promise<void> {
@@ -489,13 +492,61 @@ export class HttpListener {
 /** The listen errors of a machine that has no such address, IPv6 loopback switched off for one. */
 const NO_SUCH_ADDRESS: ReadonlySet<string> = new Set(['EADDRNOTAVAIL', 'EAFNOSUPPORT']);
 
+/** The open connections of each server a listener made: Node has no public list of them. */
+const openConnections = new WeakMap<http.Server, Set<Socket>>();
+
+/** Keeps a list of the open connections of `server`, for `drainAndClose()`. */
+function withConnections(server: http.Server): http.Server {
+  if (openConnections.has(server)) return server;
+  const open = new Set<Socket>();
+  const keep = (socket: Socket): void => {
+    open.add(socket);
+    socket.once('close', () => open.delete(socket));
+  };
+  server.on('connection', keep);
+  // Over TLS the socket above has read the handshake: this one counts what came after it.
+  server.on('secureConnection', keep);
+  openConnections.set(server, open);
+  return server;
+}
+
+/**
+ * Stops `server` once nothing is left to answer, at the latest after `drainMs`. `UserContentListener` of
+ * `@frontmcp/host-express` has a copy, as `hostKit()` does not hand this out: change both together.
+ */
 async function drainAndClose(server: http.Server, drainMs: number): Promise<void> {
+  const open = openConnections.get(server) ?? new Set<Socket>();
+  const { closeIdleConnections } = server;
+  const hadItsOwn = Object.hasOwn(server, 'closeIdleConnections');
+  // Node counts a connection as idle from `res.end()` on, also while a slow client still has to get most of the answer.
+  // Its `close()` calls this too. A node:http2 server has neither this nor `closeAllConnections()`.
+  const closeIdle = (): void => {
+    if ([...open].every((socket) => socket.writableLength === 0)) closeIdleConnections?.call(server);
+  };
+  server.closeIdleConnections = closeIdle;
   const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-  server.closeIdleConnections();
-  const forceClose = setTimeout(() => server.closeAllConnections(), drainMs);
+  // Two kinds of connection would hold the server up until `drainMs`: one whose request was answered since, and one that
+  // never sent any, as `fetch` and browsers keep in reserve (up to Node 25 that one does not count as idle).
+  let hasEnded = false;
+  const closeUnused = (): void => {
+    // Put off below, it may come after the end of the stop, when the server may listen again and have new connections.
+    if (hasEnded) return;
+    closeIdle();
+    for (const socket of open) if (socket.bytesRead === 0) socket.destroy();
+  };
+  // `setImmediate` runs after the sockets were read: a request that came in while the event loop was busy is answered.
+  const look = setInterval(() => setImmediate(closeUnused), DRAIN_LOOK_MS);
+  const forceClose = setTimeout(() => {
+    if (server.closeAllConnections) server.closeAllConnections();
+    else for (const socket of open) socket.destroy();
+  }, drainMs);
   try {
     await closed;
   } finally {
+    hasEnded = true;
+    clearInterval(look);
     clearTimeout(forceClose);
+    if (hadItsOwn) server.closeIdleConnections = closeIdleConnections;
+    else delete (server as Partial<http.Server>).closeIdleConnections;
   }
 }
