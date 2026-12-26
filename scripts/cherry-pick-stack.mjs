@@ -32,8 +32,8 @@
  * cherry-pick PR, or of the issue for a conflict, as JSON; `render comment` prints the comment for the stack's top PR.
  *
  * `branch` says, as JSON, what the workflow does with its cherry-pick branch when origin has it already (see
- * `decideExistingBranch`): it never deletes a branch an open PR uses, and prints the comment for a branch it leaves
- * alone. `<base>` is the branch the pick is made onto, fetched as origin/<base>.
+ * `decideExistingBranch`): it never deletes a branch an open PR uses or is based on, and prints the comment for a
+ * branch it leaves alone. `<base>` is the branch the pick is made onto, fetched as origin/<base>.
  *
  * `workflow-files` prints the files under .github/workflows/ that HEAD changes compared with the base ref, one per
  * line. GitHub Actions' own token can't push those, so the workflow then hands the cherry-pick to a maintainer
@@ -47,10 +47,10 @@
  * work in the checkout this script is in: run them from the root of a clean checkout of agentfront/frontmcp, on a
  * branch that already has the merged change (for example an up-to-date release/<line>.x). They refuse a dirty
  * working tree, pick onto a detached HEAD, and then: push a new branch; push a leftover local branch that holds the
- * same picks; open the PR for a pushed branch that holds them and has no PR yet; or refuse a branch that differs,
- * saying how to remove it. They never force-push, stop at a conflict, try `gh pr create` and `gh pr comment` up to
- * three times on a failure that looks transient, and show yarn's output only when it fails. `--dry-run` prints the
- * steps without running them.
+ * same picks; open the PR for a pushed branch that holds exactly them and has no PR yet; or refuse a branch that
+ * differs, saying how to remove it. They never force-push. A conflict stops them, with the picks so far on a branch
+ * the run made. They try `gh pr create` and `gh pr comment` up to three times on a failure that looks transient, and
+ * show yarn's output only when it fails. `--dry-run` prints the steps without running them.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
@@ -523,18 +523,22 @@ export const WORKFLOW_COMMITTER = 'agentfront[bot]@users.noreply.github.com';
 
 /**
  * What the workflow does with its cherry-pick branch when origin may have it already. `sha` is the branch's head on
- * origin ('' for none), `pullRequests` the PRs from it (`gh pr list --head <branch> --state all --json
+ * origin ('' for none), `pullRequests` the PRs from it, `basedOnBranch` the open PRs onto it (`gh pr list --json
  * url,state,headRefOid`) and `committers` the committer emails of its commits the base lacks.
  *
- * `create`: no such branch. `keep`: an open PR uses it (a cherry-pick opened with `local`, or by an earlier run), so
- * the run leaves it and its PR alone. `replace`: nothing on it would be lost, as the base has its commits, its merged
- * PR carried them, or they are all the workflow's own leftover picks, so the run deletes it and starts over, as it
- * always did. `leave`: it holds someone else's commits and no open PR, so the run leaves it alone too.
+ * `create`: no such branch. `keep`: an open PR uses it (a cherry-pick opened with `local`, or by an earlier run) or is
+ * stacked on it, so the run leaves it and that PR alone. `replace`: nothing on it would be lost, as the base has its
+ * commits, its merged PR carried them, or they are all the workflow's own leftover picks, so the run deletes it and
+ * starts over, as it always did. `leave`: it holds someone else's commits and no open PR, so the run leaves it alone
+ * too.
  */
-export function decideExistingBranch({ sha = '', pullRequests = [], committers = [] }) {
+export function decideExistingBranch({ sha = '', pullRequests = [], basedOnBranch = [], committers = [] }) {
   if (!sha) return { action: 'create' };
   const open = pullRequests.find((pullRequest) => pullRequest.state === 'OPEN');
   if (open) return { action: 'keep', reason: 'open-pull-request', pullRequest: open.url };
+  if (basedOnBranch.length > 0) {
+    return { action: 'keep', reason: 'base-of-pull-request', pullRequest: basedOnBranch[0].url };
+  }
   if (committers.length === 0) return { action: 'replace', reason: 'on-base' };
   if (pullRequests.some((pullRequest) => pullRequest.state === 'MERGED' && pullRequest.headRefOid === sha)) {
     return { action: 'replace', reason: 'merged' };
@@ -544,12 +548,21 @@ export function decideExistingBranch({ sha = '', pullRequests = [], committers =
 }
 
 /** The comment a run that left the branch alone posts on the merged PR, or on the stack's top PR. */
-export function renderBranchLeftAlone({ action, pullRequest = null }, { kind, number, branch, base }) {
+export function renderBranchLeftAlone({ action, reason, pullRequest = null }, { kind, number, branch, base }) {
   const subject = kind === 'stack' ? `stack #${number}` : `#${number}`;
   const rerun =
     kind === 'stack'
       ? rerunHint(number)
       : `run \`${localCommand('pull-request', number)}\` from a checkout of the release branch`;
+  if (reason === 'base-of-pull-request') {
+    return [
+      '## Cherry-pick branch left as it is',
+      '',
+      `${pullRequest} is open against \`${branch}\`, and deleting that branch would close it, so this run left the branch alone: it did not cherry-pick ${subject}, push, or open an issue.`,
+      '',
+      `If \`${base}\` still needs ${subject}, merge or close that PR first, or give it another base, then ${rerun}.`,
+    ].join('\n');
+  }
   if (action === 'keep') {
     return [
       '## Cherry-pick PR already open',
@@ -577,6 +590,13 @@ function remoteHead(branch) {
   return line ? line.split('\t')[0] : '';
 }
 
+/** The PRs from a branch (`--head`) or onto it (`--base`) in one state, the newest 100. */
+function listPullRequests(side, branch, state) {
+  const fields = 'url,state,headRefOid';
+  const listed = run('gh', ['pr', 'list', side, branch, '--state', state, '--limit', '100', '--json', fields]);
+  return JSON.parse(listed || '[]');
+}
+
 /** What `decideExistingBranch` needs, read from origin and GitHub. Any failure stops the run before it deletes. */
 function existingBranchFacts(branch, base) {
   const sha = remoteHead(branch);
@@ -585,19 +605,13 @@ function existingBranchFacts(branch, base) {
   const committers = run('git', ['log', '--format=%ce', `origin/${base}..${sha}`])
     .split('\n')
     .filter(Boolean);
-  const listed = run('gh', [
-    'pr',
-    'list',
-    '--head',
-    branch,
-    '--state',
-    'all',
-    '--limit',
-    '100',
-    '--json',
-    'url,state,headRefOid',
-  ]);
-  return { sha, committers, pullRequests: JSON.parse(listed || '[]') };
+  return {
+    sha,
+    committers,
+    // The open ones are asked for on their own: a page of every PR ever made from the branch may lack one of them
+    pullRequests: [...listPullRequests('--head', branch, 'open'), ...listPullRequests('--head', branch, 'all')],
+    basedOnBranch: listPullRequests('--base', branch, 'open'),
+  };
 }
 
 // Local runs: `local` and `local-pr`.
@@ -619,9 +633,9 @@ export function decideLocalRun({ remote = null, local = null, openPullRequest = 
   if (remote && openPullRequest) return { action: 'done', url: openPullRequest };
   if (fresh === undefined) return { action: 'pick' };
   if (remote) {
-    // A run whose push worked and whose `gh pr create` failed: open the PR for what is already pushed.
-    const same = remote.tree === fresh || (local !== null && remote.tree === local.tree);
-    return same ? { action: 'open-pull-request' } : { action: 'refuse', reason: 'remote-differs' };
+    // A run whose push worked and whose `gh pr create` failed: open the PR for what is already pushed. Only when it
+    // is what this run picked: a branch pushed for other PRs, or from an older base, lacks some of it.
+    return remote.tree === fresh ? { action: 'open-pull-request' } : { action: 'refuse', reason: 'remote-differs' };
   }
   if (local) {
     // A run interrupted before its push: the leftover branch holds the same picks.
@@ -729,7 +743,14 @@ function repinMessage(defaultBranch, releaseBranch) {
   ];
 }
 
-/** What to do when a local run stops at a conflict: nothing was pushed, and HEAD is the cherry-pick branch. */
+/** The branch a run that stops at a conflict leaves its picks on: `branch`, or a name like it when that is taken. */
+export function conflictBranch(branch, isTaken) {
+  let name = branch;
+  for (let attempt = 1; isTaken(name); attempt += 1) name = `${branch}-retry${attempt === 1 ? '' : `-${attempt}`}`;
+  return name;
+}
+
+/** What to do when a local run stops at a conflict: nothing was pushed, and HEAD is `branch`, which this run made. */
 export function renderLocalConflict({ kind, number, branch, base, defaultBranch, result, title, selected = [] }) {
   const { conflict } = result;
   const picked = result.picked.map((pullRequest) => `#${pullRequest.number}`).join(', ');
@@ -893,13 +914,14 @@ async function pickAndPublish({ kind, number, selected = [], branch, base, defau
   run('git', ['checkout', '--quiet', '--detach', `origin/${base}`]);
   const picked = pick();
   if (picked.conflict) {
-    if (before.local) {
-      console.error(`\nA local branch ${branch} already exists, so the picks so far stay on this detached HEAD.`);
-      console.error(`Keep them with \`git switch -c ${branch}-retry\`, or go back with \`git checkout ${startedOn}\`.`);
-    } else {
-      run('git', ['switch', '--quiet', '-c', branch]);
-    }
-    console.error(`\n${renderLocalConflict({ kind, number, branch, base, defaultBranch, selected, ...picked })}`);
+    const pickedOn = conflictBranch(
+      branch,
+      (name) => treeOf(`refs/heads/${name}`) || treeOf(`refs/remotes/origin/${name}`),
+    );
+    run('git', ['switch', '--quiet', '-c', pickedOn]);
+    if (pickedOn !== branch) console.error(`\n${branch} already exists, so the picks so far are on ${pickedOn}.`);
+    const conflict = { kind, number, branch: pickedOn, base, defaultBranch, selected, ...picked };
+    console.error(`\n${renderLocalConflict(conflict)}`);
     process.exitCode = 1;
     return null;
   }
