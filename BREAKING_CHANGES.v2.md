@@ -6184,3 +6184,25 @@ import { SUSPEND_AFTER_FAILURES, SUSPEND_AFTER_MS } from '@frontmcp/sdk'; // 20 
 ```
 
 **Automatic fix:** no
+
+## BC2-350: A webhook delivery outlasts a longer outage of its callback
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a webhook delivery is attempted five times within 15 seconds, so an outage of its callback of half a minute loses events. In 2.0 the waits between the attempts are 5 seconds, 20 seconds, 80 seconds and 5 minutes, each less a random part of up to half, on a server that does not set `events.webhook.delivery.backoffMs`: the fifth attempt is made about 3.4 to 6.75 minutes after the first. A delivery whose first attempt failed arrives later, as the second one is made after 2.5 to 5 seconds, not after half a second to one, and it is stored for longer: at one event a second about 310 deliveries while a callback refuses, where 1.x held about 7 before it suspended the subscription. With `backoffMs` set, the wait starts there and doubles with each attempt up to `maxBackoffMs` (60 seconds), as in 1.x. `maxBackoffMs` alone shortens the new waits. A wait no longer goes past the end of `retryWindowMs`: the last attempt is made then. The deliveries of a suspended subscription wait for its next `events/subscribe` in 2.0, and that time does not count against `retryWindowMs`; in 1.x they are given up 15 minutes after their first attempt, also while the subscription is suspended. They start within 30 seconds after the refresh (on a serverless runtime during a later `publish()`), in the order they were queued, so a callback can get events as old as its subscription, and until then they count in `pendingDeliveries` of `/readyz`: up to about 1,600 for each event a second for a callback that hangs for hours while its client refreshes the subscription. They are dropped when the subscription ends. To change: a server that wants the waits of 1.x sets `backoffMs: 1000`. A receiver that must not act on an old event compares its `timestamp`.
+
+**Before:**
+
+```typescript
+// 1.x: waits of 1, 2, 4 and 8 seconds between the five attempts
+const events = { webhook: { delivery: { maxAttempts: 5 } } };
+```
+
+**After:**
+
+```typescript
+// 2.0: waits of 5, 20, 80 and 300 seconds; for those of 1.x, set backoffMs
+const events = { webhook: { delivery: { maxAttempts: 5, backoffMs: 1000 } } };
+```
+
+**Automatic fix:** no

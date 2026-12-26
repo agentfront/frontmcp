@@ -474,6 +474,31 @@ describe('EventReplays', () => {
       await replays.stop();
     });
 
+    it('reads on while one delivery is tried again and all after it are done', async () => {
+      const { replays, event, check, records, acknowledge } = await harness();
+      records.set('sub_0001', subscription({ replay: { cursor: '0', watermark: '0', pending: [] } }));
+      check.mockImplementation((_arguments, cursor) => ({
+        events: [{ data: { ticketId: 't-1' } }],
+        cursor: String(Number(cursor) + 1),
+      }));
+      const reads = MAX_PENDING_BATCHES + 10;
+
+      await replays.start([event]);
+      for (let read = 1; read <= reads; read++) {
+        await jest.advanceTimersByTimeAsync(read === 1 ? 0 : INTERVAL_MS);
+        if (read > 1) acknowledge(`dlv_${read}`);
+      }
+      expect(check).toHaveBeenCalledTimes(reads);
+      expect(records.get('sub_0001')?.replay?.watermark).toBe('0');
+
+      acknowledge('dlv_1');
+      check.mockImplementation((_arguments, cursor) => ({ events: [], cursor }));
+      await jest.advanceTimersByTimeAsync(INTERVAL_MS);
+      const position = String(reads);
+      expect(records.get('sub_0001')?.replay).toEqual({ cursor: position, watermark: position, pending: [] });
+      await replays.stop();
+    });
+
     it('logs a turn that fails and runs the next one', async () => {
       const { replays, event, check, records, update, warn } = await harness();
       records.set('sub_0001', subscription({ replay: { cursor: '1', watermark: '1', pending: [] } }));
@@ -966,6 +991,27 @@ describe('EventReplays', () => {
       await replays.refresh(subscription({ replay }), replay);
 
       expect(records.get('sub_0001')?.replay).toEqual({ cursor: '4', watermark: '4', pending: [] });
+    });
+
+    it('settles a finished batch into the unfinished one before it, and moves the watermark past both with that one', async () => {
+      const { replays, enqueue, acknowledge } = await harness();
+      const pending: EventReplayState['pending'] = [];
+      for (const cursor of ['2', '3', '4', '5']) {
+        pending.push({ cursor, deliveryIds: [await enqueue({} as NewEventDelivery)] });
+      }
+      const replay = { cursor: '5', watermark: '1', pending };
+      acknowledge('dlv_2', 'dlv_4');
+
+      const step = await replays.refresh(subscription(), replay);
+      const settled = [
+        { cursor: '3', deliveryIds: ['dlv_1'] },
+        { cursor: '5', deliveryIds: ['dlv_3'] },
+      ];
+      expect(step.replay).toEqual({ cursor: '5', watermark: '1', pending: settled });
+
+      acknowledge('dlv_1');
+      const { replay: next } = await replays.refresh(subscription(), step.replay);
+      expect(next).toEqual({ cursor: '5', watermark: '3', pending: [settled[1]] });
     });
 
     it('keeps the position the loop reached meanwhile instead of writing an older one', async () => {
