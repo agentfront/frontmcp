@@ -15,6 +15,7 @@ import {
 } from '../security';
 import { isCallAllowed, toolsWithheldByAuthorities } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
+import { EffectsOfRun, type EffectsSoFar } from './effects-of-run';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
 import { NO_APPROVAL_OF_ARGUMENTS, ReviewRules, type ApprovalCall, type ReviewedTool } from './review-rules';
 import type CodeCallReviewService from './review.service';
@@ -89,7 +90,10 @@ function reachedToolOf({ scope, config, surface, directCall }: ReachingCaller, n
 /** The approvals people granted this caller for this script, which the review and the budgets read. */
 export function approvalsOf(
   caller: ReachingCaller &
-    Pick<RunReviewCaller, 'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId' | 'reviewersOnly'>,
+    Pick<
+      RunReviewCaller,
+      'authInfo' | 'approvalService' | 'granted' | 'approvalLedger' | 'runId' | 'journal' | 'reviewersOnly'
+    >,
   scriptHash: string,
   service?: CodeCallReviewService,
 ): ReviewApprovals {
@@ -104,6 +108,7 @@ export function approvalsOf(
     ledger: caller.approvalLedger,
     runId: caller.runId,
     forRunOnly: caller.reviewersOnly,
+    isOver: () => caller.journal?.isClosed === true,
   });
 }
 
@@ -136,20 +141,36 @@ function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): C
   return entries;
 }
 
+/** Whether a tool call reached its tool, or had not ended as the run did, wherever it was. */
+function mayHaveRun(journal: RunJournal | undefined, entry: CodeCallJournalEntry): boolean {
+  return entry.kind === undefined && (reachedTool(entry) || journal?.isOnItsWay(entry) === true);
+}
+
+/** The effects of the calls of `entries`, by whether they ended. */
+function effectsIn(caller: RunReviewCaller, entries: readonly CodeCallJournalEntry[]): EffectsSoFar {
+  const ran = new Set<string>();
+  const started = new Set<string>();
+  const calledOff = new Set<string>();
+  for (const entry of entries) {
+    if (onlyReads(reachedToolOf(caller, entry.tool)?.metadata.annotations)) continue;
+    if (entry.outcome === 'unfinished') started.add(entry.tool);
+    else (reachedTool(entry) ? ran : calledOff).add(entry.tool);
+  }
+  const without = (tools: Set<string>, ...others: Array<Set<string>>) =>
+    [...tools].filter((tool) => !others.some((other) => other.has(tool)));
+  return { ran: [...ran], started: without(started, ran), calledOff: without(calledOff, ran, started) };
+}
+
 /**
- * The tools that do not only read (see {@link onlyReads}) whose calls reached the tool in the run so far, in the order
- * they first ran; given the call that is starting, its own entry is left out.
+ * The tools that do not only read (see {@link onlyReads}) whose calls reached the tool in the run so far, or have not
+ * ended; given the call that is starting, its own entry is left out.
  */
-export function effectsSoFarOf(
-  caller: RunReviewCaller,
-  isReadOnly = (name: string) => onlyReads(reachedToolOf(caller, name)?.metadata.annotations),
-): (starting?: JournaledCall) => string[] {
-  return (starting) => {
-    const ranTools = entriesBefore(caller.journal, starting)
-      .filter((entry) => entry.kind === undefined && reachedTool(entry))
-      .map((entry) => entry.tool);
-    return [...new Set(ranTools)].filter((name) => !isReadOnly(name));
-  };
+export function effectsSoFarOf(caller: RunReviewCaller): (starting?: JournaledCall) => EffectsSoFar {
+  return (starting) =>
+    effectsIn(
+      caller,
+      entriesBefore(caller.journal, starting).filter((entry) => mayHaveRun(caller.journal, entry)),
+    );
 }
 
 /** The review of one script for this caller: its rules, the server's reviewers and the approvals people granted. */
@@ -157,6 +178,7 @@ export async function createRunReview(
   service: CodeCallReviewService,
   caller: RunReviewCaller,
   scriptHash: string,
+  effects = new EffectsOfRun(effectsSoFarOf(caller)),
 ): Promise<RunReview> {
   const { options } = service;
   const withheld = await toolsWithheldByAuthorities(caller.scope, caller.authInfo);
@@ -185,12 +207,12 @@ export async function createRunReview(
   // The `destructive` rule judges a call with its arguments
   const judgesAtCall = options.rules !== false && options.rules.destructive && !options.rules.availability;
   const approvals = approvalsOf(caller, scriptHash, service);
-  const effectsSoFar = effectsSoFarOf(caller, (name) => onlyReads(toolOf(name)?.annotations));
   return new RunReview({
     rules,
     hasApprovalChannel,
-    effectsSoFar,
+    effects,
     canPause: caller.canPause,
+    onApprovedCall: (callIndex) => caller.journal?.markApproved(callIndex),
     spendsAtScriptReview: caller.directCall === true,
     replaysRecord: caller.reviewersOnly === true || caller.journal?.replay?.replaysRun === true,
     ...(caller.reviewersOnly && { noApprovalReason: NO_APPROVAL_OF_ARGUMENTS }),

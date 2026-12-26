@@ -146,6 +146,21 @@ describe('ApprovalStorageStore', () => {
       expect(mockStorage.keys).toHaveBeenCalled();
     });
 
+    it('should run the next cleanup after one the store failed', async () => {
+      store = new ApprovalStorageStore({ cleanupIntervalSeconds: 60 });
+      await store.initialize();
+      mockStorage.keys.mockRejectedValueOnce(new Error('connection refused'));
+
+      // Jest fails the test for a rejection nobody handles
+      await jest.advanceTimersByTimeAsync(60000);
+      expect(mockStorage.keys).toHaveBeenCalledTimes(1);
+      expect(mockStorage.mget).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(60000);
+
+      expect(mockStorage.keys).toHaveBeenCalledTimes(2);
+      expect(mockStorage.mget).toHaveBeenCalledTimes(1);
+    });
+
     it('should not set up cleanup interval if disabled', async () => {
       store = new ApprovalStorageStore({ cleanupIntervalSeconds: 0 });
       await store.initialize();

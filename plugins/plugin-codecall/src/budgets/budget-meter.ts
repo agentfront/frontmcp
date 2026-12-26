@@ -3,7 +3,8 @@ import type { ReviewDecision, ReviewOptions } from '@enclave-vm/core/worker';
 import { principalScopeIdentity, PublicMcpError, type FrontMcpLogger } from '@frontmcp/sdk';
 
 import type { CodeCallBudget } from '../codecall.types';
-import type { JournaledCall, ReviewCallerContext } from '../review/create-run-review';
+import type { ReviewCallerContext } from '../review/create-run-review';
+import { EffectsOfRun, whatRan } from '../review/effects-of-run';
 import type { CodeCallApprovalReference, ReviewApprovals } from '../review/review-approvals';
 import { NO_APPROVAL_CHANNEL } from '../review/review-rules';
 import { needsOwnScript, type PendingApproval } from '../review/run-review';
@@ -32,8 +33,6 @@ const IF_PAUSED = '; if the result has "paused", codecall:resume the run then in
 
 /** A script can name any string as a tool; a finding shows at most this much of it. */
 const MAX_TOOL_NAME_CHARS = 128;
-/** How many tools that already ran a finding names. */
-const MAX_NAMED_TOOLS = 10;
 const UNAVAILABLE_REASON =
   'The budgets could not be checked, so the call did not run; a window reset does not fix this';
 const REFUSED_BY_PERSON = 'a person refused to approve it';
@@ -79,6 +78,7 @@ function exceededDecision(
   toolName: string,
   deniedBecause: string | undefined,
   pausable: boolean,
+  effects: EffectsOfRun,
 ): BudgetDecision {
   const shownName = toolName.slice(0, MAX_TOOL_NAME_CHARS);
   const decision = deniedBecause ? 'denied' : budget.onExceeded;
@@ -86,7 +86,8 @@ function exceededDecision(
     `Budget "${budget.name}" is used up: this caller reached ${budget.limit} ${UNIT_BY_COUNT[budget.counts]} ` +
     `in its ${budget.windowSeconds}-second window, which resets in ${resetsInSeconds} seconds, ` +
     `so the call to ${shownName} did not run${deniedBecause ? `; ${deniedBecause}` : ''}`;
-  const suggestion = `${SUGGESTION_BY_DECISION[decision]}${pausable ? IF_PAUSED : ''}`;
+  const advice = `${SUGGESTION_BY_DECISION[decision]}${pausable ? IF_PAUSED : ''}`;
+  const suggestion = decision === 'denied' ? effects.say((_, unfinished) => `${advice}${unfinished}`) : advice;
   return {
     decision,
     reason,
@@ -95,10 +96,20 @@ function exceededDecision(
 }
 
 /** Once the store answers, only the calls that did not run may be sent again: the ones before may have had effects. */
-function unavailableDecision(toolName: string, ranBefore: readonly string[], pausable: boolean): BudgetDecision {
-  const ran =
-    ranBefore.length > 0 ? `${ranBefore.slice(0, MAX_NAMED_TOOLS).join(', ')} already ran in this script` : '';
-  const before = ran || 'Calls before this one in the script may already have run';
+function unavailableDecision(
+  call: BudgetCall,
+  effects: EffectsOfRun,
+  atDispatch: boolean,
+  pausable: boolean,
+): BudgetDecision {
+  const suggestion = effects.say(
+    (soFar, unfinished) => {
+      const did = whatRan(soFar);
+      const before = did ? `${did} in this script` : 'Calls before this one in the script may already have run';
+      return `${before}; once the budget store answers, send only the calls that did not run, in a new script${pausable ? IF_PAUSED : ''}${unfinished}`;
+    },
+    atDispatch ? call : undefined,
+  );
   return {
     decision: 'denied',
     reason: UNAVAILABLE_REASON,
@@ -106,8 +117,8 @@ function unavailableDecision(toolName: string, ranBefore: readonly string[], pau
       {
         rule: BUDGET_UNAVAILABLE_RULE,
         message: UNAVAILABLE_REASON,
-        suggestion: `${before}; once the budget store answers, send only the calls that did not run, in a new script${pausable ? IF_PAUSED : ''}`,
-        toolName: toolName.slice(0, MAX_TOOL_NAME_CHARS),
+        suggestion,
+        toolName: call.toolName.slice(0, MAX_TOOL_NAME_CHARS),
       },
     ],
   };
@@ -120,10 +131,12 @@ export interface BudgetApprovals {
   grantedByPerson: Set<string>;
   /** Whether a person can approve: the Approval plugin is installed, or the client can answer an elicitation. */
   canApprove: boolean;
-  /** The tools with effects that already ran in this run, which approving a later call would run again. */
-  effectsSoFar?: (starting?: JournaledCall) => readonly string[];
+  /** The tools with effects this run already called, which approving a later call would run again. */
+  effects?: EffectsOfRun;
   /** Whether the run can pause at the call at `callIndex`, so `codecall:resume` runs it without the calls before it. */
   canPause?: (callIndex?: number) => boolean;
+  /** Called as the call at `callIndex` starts to claim the approvals that let it go on over a budget, at its tool. */
+  onApprovedCall?: (callIndex: number) => void;
   /** Whether the name is a tool this caller may call; a name that is not gets its own refusal, never a budget's. */
   reachesTool?: (toolName: string) => boolean;
 }
@@ -155,13 +168,16 @@ export class BudgetMeter {
   /** A count that could not be kept closes the rest of the run, since the stored counts are now short. */
   private countLost = false;
   private readonly pendingByCallIndex = new Map<number | undefined, PendingApproval>();
+  private readonly effects: EffectsOfRun;
 
   constructor(
     private readonly store: CodeCallBudgetStore,
     private readonly caller: string,
     private readonly approval: BudgetApprovals,
     private readonly logger?: FrontMcpLogger,
-  ) {}
+  ) {
+    this.effects = approval.effects ?? new EffectsOfRun();
+  }
 
   /** The approvals this run's calls wait for. */
   get pendingApprovals(): Iterable<PendingApproval> {
@@ -250,19 +266,21 @@ export class BudgetMeter {
     if (exceeded.length === 0) return { decision: ALLOW };
     const pausable = this.canPauseAt(call);
     const denying = exceeded.find(({ budget }) => budget.onExceeded === 'denied');
-    if (denying) return { decision: exceededDecision(denying, call.toolName, undefined, pausable) };
-    if (!this.approval.canApprove) {
-      return { decision: exceededDecision(exceeded[0], call.toolName, NO_APPROVAL_CHANNEL, pausable) };
-    }
+    const decisionOver = (over: ExceededBudget, deniedBecause?: string) =>
+      exceededDecision(over, call.toolName, deniedBecause, pausable, this.effects);
+    if (denying) return { decision: decisionOver(denying) };
+    if (!this.approval.canApprove) return { decision: decisionOver(exceeded[0], NO_APPROVAL_CHANNEL) };
     const grants: Array<{ over: ExceededBudget; reference: CodeCallApprovalReference; claim: GrantClaim }> = [];
     for (const over of exceeded) {
       const reference = this.approval.approvals.budgetReferenceFor(call, over.budget.name);
       const claim = await this.unspentGrantOf(reference);
-      if (claim === 'denied') return { decision: exceededDecision(over, call.toolName, REFUSED_BY_PERSON, pausable) };
+      if (claim === 'denied') return { decision: decisionOver(over, REFUSED_BY_PERSON) };
       if (!claim) return this.waitForApproval(over, reference, call, claimed !== undefined, pausable);
       grants.push({ over, reference, claim });
     }
     if (!claimed) return { decision: ALLOW };
+    // Before the first claim: should the run end meanwhile, the call goes on, as its grant is being spent
+    if (call.callIndex !== undefined) this.approval.onApprovedCall?.(call.callIndex);
     for (const { over, reference, claim } of grants) {
       const release = await claim();
       if (!release) return this.waitForApproval(over, reference, call, true, pausable);
@@ -282,11 +300,13 @@ export class BudgetMeter {
     atDispatch: boolean,
     pausable: boolean,
   ): BudgetVerdict {
-    const repeated = pausable ? [] : (this.approval.effectsSoFar?.(atDispatch ? call : undefined) ?? []);
-    if (repeated.length > 0) return { decision: needsOwnScript(call.toolName, repeated) };
+    const starting = atDispatch ? call : undefined;
+    if (!pausable && this.effects.any(starting)) {
+      return { decision: needsOwnScript(call.toolName, this.effects, starting) };
+    }
     const pending = { reference, call: { toolName: call.toolName, args: call.args } };
     this.pendingByCallIndex.set(call.callIndex, pending);
-    return { decision: exceededDecision(over, call.toolName, undefined, pausable), pending };
+    return { decision: exceededDecision(over, call.toolName, undefined, pausable, this.effects), pending };
   }
 
   private canPauseAt(call: BudgetCall): boolean {
@@ -316,8 +336,7 @@ export class BudgetMeter {
 
   /** The answer when the budgets cannot be checked, naming the tools with effects that already ran in the run. */
   private unavailable(call: BudgetCall, atDispatch: boolean): BudgetVerdict {
-    const ranBefore = this.approval.effectsSoFar?.(atDispatch ? call : undefined) ?? [];
-    return { decision: unavailableDecision(call.toolName, ranBefore, this.canPauseAt(call)) };
+    return { decision: unavailableDecision(call, this.effects, atDispatch, this.canPauseAt(call)) };
   }
 
   /** Gives back what an admission took; one that cannot be given back closes the rest of the run. */

@@ -260,10 +260,10 @@ the run took them, also where the answer says that the server could not note the
 in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`. The answer is a `codecall:execute` result, which
 may pause again. A resume with corrected arguments makes its call with exactly these, or not at all: a run that stops
 for another call while that one did not run is over (no `paused`), unless the script got that call's refusal and went on
-to a later call, and the answer names the call that did not run, every one that ran, those still in their tools as the
-run ended (check their effect before you send them again) and, in `kept`, what the run kept. Send only the calls that
-did not run, in a new script, which can `recall` what is still kept. An approval the reviewers want
-for corrected arguments counts for that run only. `codecall:status` reads a run, and `codecall:cancel` ends a paused
+to a later call, and the answer names the call that did not run, every one that ran, those still in their tools, or on
+their way there with an approval they had used, as the run ended (check their effect before you send them again) and, in
+`kept`, what the run kept. Send only the calls that did not run, in a new script, which can `recall` what is still kept. An approval
+the reviewers want for corrected arguments counts for that run only. `codecall:status` reads a run, and `codecall:cancel` ends a paused
 one. A run resumes once (a claim in `runs.storage`), only for its owner, within `runs.pause.waitSeconds` and
 `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call (its script review failed or
 refused it) stays paused, and its answer has `paused` again: resume it, or `codecall:cancel` it before you send the
@@ -369,7 +369,12 @@ Approval plugin's grants need too, or an idempotent tool. `budgets.storage` need
 so a `toolCalls` budget refuses every call there and the limit of a `recordsChanged` budget does not apply. A
 call whose arguments come from `Date` or `Math.random()` is another one on each retry: write the value into the script. An approved script runs again from the start, so a call that needs approval after a tool
 without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
-script of its own, or run the earlier calls separately. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
+script of its own, or run the earlier calls separately. After an answer of the review or a budget, a call that had not
+entered its tool does not run any more, and the answer names it, and apart from it the calls still in their tools
+(`Still under way when the run ended: …`), with any that used an approval, which goes on: check their effect before you
+send them again. A failed script, a failed tool
+or a `timeout` leaves the calls beside it to go on, and names each that had not ended as still under way; one still in its
+review does not run, and is named as one that did not. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
 client calls directly (listed outside `codecall_only`) are not reviewed yet.
 
 ### Per-Tool CodeCall Metadata

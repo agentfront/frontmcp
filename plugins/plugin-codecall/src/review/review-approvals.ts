@@ -63,6 +63,8 @@ export interface ReviewApprovalsOptions {
   runId?: string;
   /** Whether the approvals are for that run only: those of the corrected call of a paused run. */
   forRunOnly?: boolean;
+  /** Whether the run is over: a call still asked about does not run, so it spends no approval. */
+  isOver?: () => boolean;
 }
 
 const APPROVAL_ID_PREFIX = 'codecall:approval:';
@@ -150,7 +152,7 @@ export class ReviewApprovals {
 
   private grantedInRequest(reference: CodeCallApprovalReference, consume: boolean): boolean {
     const { granted } = this.options;
-    if (!granted.has(reference.id)) return false;
+    if (!granted.has(reference.id) || (consume && this.options.isOver?.())) return false;
     if (consume && reference.toolName) granted.delete(reference.id);
     return true;
   }
@@ -168,6 +170,7 @@ export class ReviewApprovals {
       const maxCalls = maxCallsOf(record, defaultMaxCalls);
       if (maxCalls === 0) continue;
       const { grantKey, countsUntil } = this.grantOf(approvalId, record);
+      if (consume && this.options.isOver?.()) return false;
       const hasCallLeft = consume
         ? await ledger.spendCall(grantKey, maxCalls, countsUntil)
         : (await ledger.callsOf(grantKey)) < maxCalls;

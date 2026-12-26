@@ -1,7 +1,7 @@
 import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 
 import { TOOL_CALL_ERROR_CODES } from '../errors';
-import { keptValueCallOf } from '../kept-values/kept-value-script';
+import { isKeptValueCall, keptValueCallOf } from '../kept-values/kept-value-script';
 import { toPlainJson } from '../utils/plain-json';
 import { toolReachedBy } from './call-stage';
 import type {
@@ -124,6 +124,9 @@ export class RunJournal {
   private readonly values = new Map<CodeCallJournalEntry, RunCallValues>();
   private readonly mootPositions = new Set<number>();
   private readonly enteredPositions = new Set<number>();
+  private readonly approvedPositions = new Set<number>();
+  private readonly calledOffPositions = new Set<number>();
+  private readonly toolsInReview = new Map<number, string>();
   private calledOff = false;
   private readonly changeWaiters = new Set<() => void>();
   private closed = false;
@@ -161,6 +164,8 @@ export class RunJournal {
       durationMs: 0,
     });
     this.unsettledStartTimes.set(entry, Date.now());
+    // Without its number, nobody can say when a call enters its tool
+    if (callIndex === undefined) this.enteredPositions.add(entry.position);
     if (this.options.keepValues && !keptValueCall.kind) this.values.set(entry, { arguments: args });
     const keptArguments = keptValueCall.kind ? undefined : this.argumentsToKeep(tool, args, callIndex);
     this.options.observer?.callStarted(entry);
@@ -190,6 +195,11 @@ export class RunJournal {
     };
   }
 
+  /** Whether the run ended, so that nothing changes an entry any more. */
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
   /** Whether the journal keeps what replaying its run needs: the runtime records its reads, and its results fit. */
   get replayable(): boolean {
     return !this.resultsDropped && this.options.replay?.recordsReads === true;
@@ -213,32 +223,82 @@ export class RunJournal {
     return this.mootPositions.has(position);
   }
 
-  /** Whether no further call enters its tool (see {@link callOff}). */
-  get isCalledOff(): boolean {
-    return this.calledOff;
+  /** Notes that the review, and the budgets, are asked about the call at `callIndex`. In memory only: it has no entry yet. */
+  markInReview(callIndex: number, tool: string): void {
+    if (!isKeptValueCall(tool)) this.toolsInReview.set(callIndex + 1, journalToolNameOf(tool));
   }
 
-  /** Asked as the call at `callIndex` is about to enter its tool, which may act from then on: false after {@link callOff}. */
+  /** Notes that the run ended as the review of the call at `callIndex` failed: the run's answer is about that call. */
+  markReviewFailed(callIndex: number): void {
+    this.toolsInReview.delete(callIndex + 1);
+  }
+
+  /** The calls the run ended on before their review did: none has an entry, and none gets to its tool. */
+  get callsInReview(): Array<Pick<CodeCallJournalEntry, 'position' | 'tool'>> {
+    const withEntry = new Set(this.entries.map(({ position }) => position));
+    return [...this.toolsInReview]
+      .filter(([position]) => !withEntry.has(position))
+      .map(([position, tool]) => ({ position, tool }));
+  }
+
+  /**
+   * Notes that the call at `callIndex` used a person's approval: it runs once, also after {@link callOff}. Not one that
+   * was called off by then: the run's answer says that it did not run.
+   */
+  markApproved(callIndex: number): void {
+    if (!this.calledOff) this.approvedPositions.add(callIndex + 1);
+  }
+
+  /** Whether the call at `callIndex` is kept from its tool, since the run is over (see {@link callOff}). */
+  isCalledOff(callIndex: number | undefined): boolean {
+    return this.calledOff && !(callIndex !== undefined && this.goesOn(callIndex + 1));
+  }
+
+  /** Asked as the call at `callIndex` is about to enter its tool, which may act from then on (see {@link isCalledOff}). */
   mayEnterTool(callIndex: number | undefined): boolean {
-    if (this.calledOff) return false;
+    if (this.isCalledOff(callIndex)) return false;
     if (callIndex !== undefined) this.enteredPositions.add(callIndex + 1);
     return true;
   }
 
+  /** Whether the call goes on once the run is over: it entered its tool, or used an approval. */
+  private goesOn(position: number): boolean {
+    return this.enteredPositions.has(position) || this.approvedPositions.has(position);
+  }
+
   /**
-   * Keeps every call that has not entered its tool yet from it, for an answer that says that these did not run. A run
-   * that pauses has none: each of its calls ended.
+   * Keeps every call that has not entered its tool yet from it, for an answer that says that these did not run. Such a
+   * call is recorded as one refused before its tool. One that used an approval still enters its tool: that answer of a
+   * person counts once.
    */
   callOff(): void {
     this.calledOff = true;
+    for (const entry of this.entries.filter((call) => this.isOnItsWay(call))) {
+      this.calledOffPositions.add(entry.position);
+      const isOpen = this.settle(entry);
+      entry.outcome = 'failure';
+      entry.phase = 'access';
+      if (isOpen) this.ended(entry);
+    }
   }
 
-  /** Whether the run ended with this call in its tool, which may still go on: what it did is not known. */
+  /** Whether the call ended before its run did, by itself. */
+  hasEnded({ outcome, position }: CodeCallJournalEntry): boolean {
+    return outcome !== 'unfinished' && !this.calledOffPositions.has(position);
+  }
+
+  /** Whether the run ended with this call in its tool, or approved on its way there: what it does is not known. */
   isUnderWay({ outcome, position }: CodeCallJournalEntry): boolean {
-    return outcome === 'unfinished' && this.enteredPositions.has(position);
+    return outcome === 'unfinished' && this.goesOn(position);
   }
 
-  /** How many calls are running in their tools now. */
+  /** Whether the run ended before this tool call got to its tool: it does not run once {@link callOff} is called. */
+  isOnItsWay({ kind, outcome, position }: CodeCallJournalEntry): boolean {
+    if (this.calledOffPositions.has(position)) return true;
+    return kind === undefined && outcome === 'unfinished' && !this.goesOn(position);
+  }
+
+  /** How many calls have not ended: those in their tools, and those on their way to one. */
   running(): number {
     return this.unsettledStartTimes.size;
   }

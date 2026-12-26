@@ -50,13 +50,18 @@ import {
   reviewContextOf,
   type RunReviewCaller,
 } from '../review/create-run-review';
+import { EffectsOfRun } from '../review/effects-of-run';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
 import {
   callsStillRunning,
+  isReviewResult,
   reviewDecisionOf,
   reviewResultOf,
+  saysOfCalls,
   unpausedResultOf,
+  withCallsNow,
   withNote,
+  withUnfinishedCalls,
 } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
@@ -69,6 +74,7 @@ import {
   pausedAnswerOf,
   pausedRunOf,
   retrySourceOf,
+  unfinishedCallsOf,
   type PausedRun,
 } from '../runs/run-pause';
 import type { CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
@@ -117,10 +123,36 @@ interface ReviewedAttempt {
   journal: RunJournal;
   review?: RunReview;
   budgets?: BudgetMeter;
-  /** The tools that are not read-only and reached their tool in the run, in the order they first did. */
-  effectsSoFar: () => readonly string[];
+  /** The tools that are not read-only and that the run called, and what its findings say of them. */
+  effects: EffectsOfRun;
+  /** Whether this caller can discover the tool, so that an answer may name it for a call that did not get there. */
+  maySee: (tool: string) => boolean;
   /** The calls that reached the host in the attempts before this one, after a person approved. */
   callsBefore?: number;
+}
+
+/**
+ * The result of a run that ended, with what it says of the run's calls as they stand now. One that failed names those
+ * that had not ended. After an answer of the review or the budgets, and any other that says which calls to send, of the
+ * calls that had not reached their tools only one that used an approval runs; after another failure they go on. Any
+ * result says so when the call the run was resumed with corrected arguments for did not run with them.
+ */
+function endedResultOf(
+  result: CodeCallExecuteResult,
+  { result: ended, journal, effects, maySee }: ReviewedAttempt,
+): CodeCallExecuteResult {
+  const notRun = correctedCallNotRunOf(journal, result.status, maySee);
+  if (notRun) {
+    journal.callOff();
+    return withNote(withCallsNow(ended, effects), notRun);
+  }
+  const isSaid = saysOfCalls(result, effects);
+  if (!isSaid && !isReviewResult(result)) {
+    return withUnfinishedCalls(result, unfinishedCallsOf(journal, maySee, { callsGoOn: true }));
+  }
+  const unfinished = unfinishedCallsOf(journal, maySee);
+  journal.callOff();
+  return isSaid ? withCallsNow(result, effects, unfinished) : withUnfinishedCalls(result, unfinished);
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -222,7 +254,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     let runId: string | undefined;
     try {
       attempt = await this.runApproved(input, scriptHash, newJournal, resumed?.source);
-      const { result: ended, journal, review, budgets } = attempt;
+      const { result: ended, journal, review, budgets, effects } = attempt;
       const madeNoCall = !attempt.callsBefore && journal.close().length === 0;
       if (resumed && madeNoCall && (await this.keptPaused(resumed))) {
         const howToGoOn = `the run was not resumed: codecall:resume it once the review allows it, or ${CANCEL_FIRST}`;
@@ -239,15 +271,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
         ...(answer.status === 'ok' && { resultBytes: jsonBytes(answer.result) }),
         journal: journalMetadataOf(journal.close()),
       });
-      const notRun = correctedCallNotRunOf(journal, ended.status);
-      if (notRun) journal.callOff();
-      const unpaused = notRun
-        ? withNote(ended, notRun)
-        : unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
+      const unpaused = endedResultOf(unpausedResultOf(ended, pendingApprovalOf(attempt), effects), attempt);
       const paused = runs && this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source);
       run = paused?.run ?? runOf(unpaused);
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
-      const result = paused && runId ? ended : unpaused;
+      const result = paused && runId ? withCallsNow(ended, effects) : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
       const kept = keptNamesOf(journal.entriesOfRun);
@@ -302,7 +330,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       if (attempt.result.status !== 'needs_approval' || !pending) break;
       const next = retrySourceOf(attempt.result.status, attempt.journal, replayed);
       if (!this.goesOnWithAnswer(attempt, next !== undefined, source)) {
-        const unpaused = unpausedResultOf(attempt.result, pending, attempt.effectsSoFar());
+        const unpaused = unpausedResultOf(attempt.result, pending, attempt.effects);
         if (unpaused === attempt.result) {
           const isResumeByRetry = source !== undefined && isAnsweredByRetry(this.tryGetContext());
           const unasked = isResumeByRetry ? NOT_ASKED_ON_RESUME_REASON : NOT_PAUSED_REASON;
@@ -342,7 +370,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
    */
   private goesOnWithAnswer(attempt: ReviewedAttempt, canRetry: boolean, source: RunReplaySource | undefined): boolean {
     if (!isAnsweredByRetry(this.tryGetContext())) return canRetry;
-    if (source !== undefined || attempt.effectsSoFar().length > 0) return false;
+    if (source !== undefined || attempt.effects.any()) return false;
     return canRetry || attempt.journal.replayable;
   }
 
@@ -382,19 +410,27 @@ export abstract class CodeCallScriptTool extends ToolContext {
       journal,
       canPause: () => pausableSoFar(journal),
     };
-    const review = reviewService ? await createRunReview(reviewService, caller, scriptHash) : undefined;
+    const effects = new EffectsOfRun(effectsSoFarOf(caller));
+    const review = reviewService ? await createRunReview(reviewService, caller, scriptHash, effects) : undefined;
     const approval = {
       approvals: approvalsOf(caller, scriptHash, reviewService),
       grantedByPerson: approvedByPerson,
       canApprove: caller.approvalService !== undefined || canElicit,
-      effectsSoFar: effectsSoFarOf(caller),
+      effects,
       canPause: (callIndex?: number) => pausableSoFar(journal, callIndex),
+      onApprovedCall: (callIndex: number) => journal.markApproved(callIndex),
       reachesTool: (toolName: string) =>
         this.checkToolPolicy(toolName, caller.surface).allowed && (caller.allowedTools?.has(toolName) ?? true),
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
-    const result = await this.runScript(input, journal, review, budgets);
-    return { result, journal, review, budgets, effectsSoFar: () => approval.effectsSoFar() };
+    // `getTool` answers synchronously, so the tools the caller's authorities or `enabled` withhold are judged now.
+    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
+    const maySee = (toolName: string) => {
+      const access = this.checkToolPolicy(toolName, caller.surface);
+      return access.allowed && !withheld.has(access.entry.fullName);
+    };
+    const result = await this.runScript(input, journal, withheld, review, budgets);
+    return { result, journal, review, budgets, effects, maySee };
   }
 
   /** The run's spans while observability traces requests, else none. */
@@ -463,6 +499,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
   private async runScript(
     input: ExecuteToolInput,
     journal: RunJournal,
+    withheld: ReadonlySet<string>,
     review?: RunReview,
     budgets?: BudgetMeter,
   ): Promise<CodeCallExecuteResult> {
@@ -485,8 +522,6 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
     // Set up the VM environment with tool integration
     const allowedToolSet = allowedTools ? new Set(allowedTools) : null;
-    // `getTool` answers synchronously, so the tools the caller's authorities or `enabled` withhold are judged now.
-    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
 
     const environment: CodeCallVmEnvironment = {
       callTool: async <TInput, TResult>(
@@ -572,7 +607,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
                 if (review?.refusedAtReview(call?.callIndex)) throw new ToolNotFoundError(name);
-                if (journal.isCalledOff) throw new ExecutionEndedError(`tool "${name}"`);
+                if (journal.isCalledOff(call?.callIndex)) throw new ExecutionEndedError(`tool "${name}"`);
                 await budgetedCall?.dispatch.beforeExecute();
                 // The run may have ended while the call waited for its budget
                 if (!journal.mayEnterTool(call?.callIndex)) {

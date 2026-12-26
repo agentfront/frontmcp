@@ -552,6 +552,7 @@ export function journaledReviewHooks({ pre, post, ...options }: ReviewOptions, j
           journal.refuse(input.toolName, input.args, input.callIndex, recorded);
         if (recorded) return recorded;
         const args = replay ? replay.argumentsFor(input.callIndex, input.args) : input.args;
+        journal.markInReview(input.callIndex, input.toolName);
         const asked = stops.asked();
         let decision: ReviewDecision;
         try {

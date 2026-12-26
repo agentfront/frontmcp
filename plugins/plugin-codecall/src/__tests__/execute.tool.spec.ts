@@ -1231,5 +1231,35 @@ describe('ExecuteTool', () => {
       expect(callSpan.end).toHaveBeenCalledTimes(1);
       expect(runSpan.endWithError).toHaveBeenCalledWith('runtime_error');
     });
+
+    it('ends the span of a call that did not run, as the run ended first, as failed before its tool', async () => {
+      const { tool, callSpan } = withTelemetry(
+        jest.fn(async (_script: string, _environment: unknown, journal: RunJournal) => {
+          journal.begin('users.get', { id: 1 }, 0);
+          journal.close();
+          return {
+            success: false,
+            timedOut: false,
+            logs: [],
+            review: {
+              decisions: [
+                { phase: 'call', toolName: 'users.delete', callIndex: 1, decision: 'review_failed', durationMs: 1 },
+              ],
+            },
+          };
+        }),
+      );
+
+      const result = await tool.execute({ script: 'return 1;' });
+
+      expect(result).toMatchObject({
+        status: 'review_failed',
+        error: { message: expect.stringContaining('Did not run, as the run ended first: call 1') },
+      });
+      expect(callSpan.setAttributes).toHaveBeenCalledWith(
+        expect.objectContaining({ 'codecall.call.outcome': 'failure', 'codecall.call.phase': 'access' }),
+      );
+      expect(callSpan.endWithError).toHaveBeenCalledWith('failed in the access phase');
+    });
   });
 });

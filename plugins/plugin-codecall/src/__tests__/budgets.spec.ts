@@ -10,12 +10,14 @@ import {
   budgetCallerOf,
   BudgetMeter,
   withBudgets,
+  type BudgetApprovals,
   type BudgetCall,
 } from '../budgets/budget-meter';
 import { CodeCallBudgetStore } from '../budgets/budget-store';
 import { codeCallBudgetsOptionsSchema, type CodeCallBudget } from '../codecall.types';
 import { createToolCallError, TOOL_CALL_ERROR_CODES, type ToolCallErrorCode } from '../errors';
 import { effectsSoFarOf, type RunReviewCaller } from '../review/create-run-review';
+import { EffectsOfRun } from '../review/effects-of-run';
 import {
   ReviewApprovals,
   type ApprovalRecordView,
@@ -78,9 +80,14 @@ function approvalsWith(states: Record<string, ApprovalRecordView['state']>, gran
 function meterFor(
   store: CodeCallBudgetStore,
   caller: string,
-  { approvals = approvalsWith({}, Date.now()), grantedByPerson = new Set<string>(), canApprove = true } = {},
+  {
+    approvals = approvalsWith({}, Date.now()),
+    grantedByPerson = new Set<string>(),
+    canApprove = true,
+    onApprovedCall,
+  }: Partial<BudgetApprovals> = {},
 ): BudgetMeter {
-  return new BudgetMeter(store, caller, { approvals, grantedByPerson, canApprove });
+  return new BudgetMeter(store, caller, { approvals, grantedByPerson, canApprove, onApprovedCall });
 }
 
 const referenceOf = (budget: string, call: BudgetCall = ARCHIVE) =>
@@ -336,7 +343,7 @@ describe('budget counts', () => {
       approvals: approvalsWith({}, Date.now()),
       grantedByPerson: new Set(),
       canApprove: true,
-      effectsSoFar: () => ['tickets.archive'],
+      effects: new EffectsOfRun(() => ({ ran: ['tickets.archive'], started: [], calledOff: [] })),
     });
 
     const verdict = await ada.check(ARCHIVE);
@@ -548,6 +555,23 @@ describe('budget approvals', () => {
     expect(await decisionOf(ada)).toMatchObject({ decision: 'needs_approval' });
   });
 
+  it('tells of a call that uses an approval right before it claims the grant, and of no other', async () => {
+    const grantedByPerson = new Set([recordsReference().id]);
+    const grantsLeft: number[] = [];
+    const onApprovedCall = jest.fn(() => void grantsLeft.push(grantedByPerson.size));
+    const ada = meterFor(store, 'subject:ada', { grantedByPerson, onApprovedCall });
+
+    await ada.check(ARCHIVE);
+    expect(onApprovedCall).not.toHaveBeenCalled();
+    jest.spyOn(store, 'reserveCall').mockResolvedValueOnce({ exceeded: [], release: async () => undefined });
+    await ada.startCall(ARCHIVE).dispatch.beforeExecute();
+    expect(onApprovedCall).not.toHaveBeenCalled();
+    await ada.startCall(ARCHIVE).dispatch.beforeExecute();
+
+    expect(onApprovedCall.mock.calls).toEqual([[ARCHIVE.callIndex]]);
+    expect(grantsLeft).toEqual([1]);
+  });
+
   it('gives back the grant a call spent when it is called off before its tool starts', async () => {
     const grantedByPerson = new Set([recordsReference().id]);
     const ada = meterFor(store, 'subject:ada', { grantedByPerson });
@@ -754,13 +778,13 @@ describe('a call stopped as it starts, with the run journal', () => {
     journal = new RunJournal();
   });
 
-  const effectsSoFar = () => effectsSoFarOf({ journal } as unknown as RunReviewCaller, () => false);
+  const effectsSoFar = () => effectsSoFarOf({ journal, scope: {} } as unknown as RunReviewCaller);
   const meterWithJournal = () =>
     new BudgetMeter(store, 'subject:ada', {
       approvals: approvalsWith({}, Date.now()),
       grantedByPerson: new Set(),
       canApprove: true,
-      effectsSoFar: effectsSoFar(),
+      effects: new EffectsOfRun(effectsSoFar()),
     });
 
   it("asks for an approval for the run's first call, whose own unfinished entry is not an earlier effect", async () => {
@@ -784,7 +808,7 @@ describe('a call stopped as it starts, with the run journal', () => {
         approvals: approvalsWith({}, Date.now()),
         grantedByPerson: new Set(),
         canApprove: true,
-        effectsSoFar: effectsSoFar(),
+        effects: new EffectsOfRun(effectsSoFar()),
         canPause: (callIndex) => pausableSoFar(journal, callIndex),
       }).startCall({ ...ARCHIVE, callIndex: 0 });
     };
@@ -854,9 +878,19 @@ describe('a call stopped as it starts, with the run journal', () => {
     journal.begin(ARCHIVE.toolName, ARCHIVE.args);
     journal.begin(ARCHIVE.toolName, ARCHIVE.args);
 
-    expect(effectsSoFar()(ARCHIVE)).toEqual([ARCHIVE.toolName]);
+    expect(effectsSoFar()(ARCHIVE)).toEqual({ ran: [], started: [ARCHIVE.toolName], calledOff: [] });
     journal.close();
-    expect(effectsSoFar()()).toEqual([ARCHIVE.toolName]);
+    expect(effectsSoFar()()).toEqual({ ran: [], started: [ARCHIVE.toolName], calledOff: [] });
+  });
+
+  it('tells a call that the run called off before its tool from one in its tool', () => {
+    journal.begin(ARCHIVE.toolName, ARCHIVE.args, 0);
+    journal.begin('tickets.export', {}, 1);
+    journal.mayEnterTool(1);
+
+    journal.callOff();
+
+    expect(effectsSoFar()()).toEqual({ ran: [], started: ['tickets.export'], calledOff: [ARCHIVE.toolName] });
   });
 
   it('counts a tool whose result was refused once it ran, and not one a rate limit stopped', () => {
@@ -865,7 +899,7 @@ describe('a call stopped as it starts, with the run journal', () => {
     failed('tickets.export', TOOL_CALL_ERROR_CODES.RESULT_TOO_LARGE);
     failed('tickets.close', TOOL_CALL_ERROR_CODES.RATE_LIMITED);
 
-    expect(effectsSoFar()()).toEqual(['tickets.export']);
+    expect(effectsSoFar()()).toEqual({ ran: ['tickets.export'], started: [], calledOff: [] });
   });
 });
 
