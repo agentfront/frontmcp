@@ -232,23 +232,60 @@ describe('NotificationService.moveSession', () => {
     expect(service.getChannelSubscriptions('second')).toEqual([]);
   });
 
-  it('gives a client over a network that comes back the channels it had, also those another one followed no more', () => {
+  it.each([
+    ['leaves one of the two it found', ['orders', 'alerts']],
+    ['leaves one that nobody follows', []],
+  ])('gives the channels of its next session to a connection that %s, as that is no choice of its own', (_, found) => {
     const other = { notification: jest.fn(), request: jest.fn() } as never;
-    service.subscribeChannel('first', 'orders');
-    service.unregisterServer('first', server);
-    service.registerServer('first', server);
+    service.subscribeAllChannels('first', found, server);
+    service.enterSession('first', other, { scopes: [] });
+    service.leaveSession('first', server);
+    service.unsubscribeChannel('first', 'orders');
+    service.enterSession('second', server, { scopes: [] });
+    service.subscribeChannel('second', 'refunds');
+
+    service.moveSession('first', 'second', other);
+    service.leaveSession('second', server);
+
+    expect(service.getChannelSubscriptions('second')).toEqual(['refunds']);
+  });
+
+  it('gives a client over a network the channels it had each time it comes back, also those another one left', () => {
+    const other = { notification: jest.fn(), request: jest.fn() } as never;
     service.subscribeChannel('first', 'orders');
     service.enterSession('first', other, { scopes: [] });
     service.unregisterServer('first', server);
     service.unsubscribeChannel('first', 'orders');
-    expect(service.getChannelSubscriptions('first')).toEqual([]);
 
-    service.registerServer('first', server);
-    expect(service.getChannelSubscriptions('first')).toEqual(['orders']);
+    for (let time = 1; time <= 3; time++) {
+      service.registerServer('first', server);
+      expect(service.getChannelSubscriptions('first')).toEqual(['orders']);
 
-    service.unregisterServer('first', server);
-    expect(service.getRegisteredServer('first')?.server).toBe(other);
-    expect(service.getChannelSubscriptions('first')).toEqual([]);
+      service.unregisterServer('first', server);
+      expect(service.getRegisteredServer('first')?.server).toBe(other);
+      expect(service.getChannelSubscriptions('first')).toEqual([]);
+    }
+  });
+
+  it.each([
+    ['goes on under another session', 'second'],
+    ['had to wait for its session', 'desk'],
+  ])('asks a connection for its roots again once it %s', async (_name, sessionId) => {
+    const request = jest.fn().mockResolvedValue({ roots: [{ uri: 'file:///workspace' }] });
+    const other = { notification: jest.fn(), request } as never;
+    service.enterSession('desk', other, { scopes: [] });
+    service.setClientCapabilities('desk', { roots: { listChanged: true } });
+    for (const _call of [1, 2]) await service.listRoots('desk');
+    expect(request).toHaveBeenCalledTimes(1);
+
+    if (sessionId === 'second') service.moveSession('desk', 'second', other);
+    else {
+      service.registerServer('desk', server);
+      service.unregisterServer('desk', server);
+    }
+
+    expect(await service.listRoots(sessionId)).toEqual([{ uri: 'file:///workspace' }]);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('leaves what the client before it declared with the session, and what it declares itself is all it has', () => {

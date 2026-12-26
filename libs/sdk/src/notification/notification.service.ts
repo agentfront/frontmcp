@@ -349,7 +349,9 @@ function inheritedFrom(session: SessionConnection | undefined, own: SessionConne
       inherited: {
         client: !isDeclared,
         logLevel: own.logLevel ? undefined : session?.logLevel,
-        channelNames: own.channelNames ? undefined : session?.channelNames,
+        // (One that chose no channel keeps those of the session for the client that comes back to it)
+        channelNames: own.channelNames?.size ? undefined : session?.channelNames,
+        ownChannels: !!own.channelNames,
       },
     },
     logLevel: own.logLevel ?? session?.logLevel,
@@ -364,13 +366,16 @@ function forgetClient(registered: RegisteredServer): void {
   delete registered.platformType;
 }
 
-/** A connection that leaves its session for another one, or to wait for it, with what its own client declared. */
+/**
+ * A connection that leaves its session for another one, or to wait for it, with what its own client declared. Its roots
+ * are asked for again: they may be other ones for its next caller, and a change goes unnoticed while it waits.
+ */
 function withoutInherited({ registered, logLevel, channelNames }: SessionConnection): SessionConnection {
-  const { inherited, ...own } = registered;
+  const { inherited, cachedRoots: _roots, rootsFetchedAt: _fetchedAt, ...own } = registered;
   if (inherited?.client) forgetClient(own);
   const found = inherited?.channelNames;
   const ownNames = found && [...(channelNames ?? [])].filter((name) => !found.has(name));
-  const isUnchosen = ownNames?.length === 0 && !inherited?.ownChannels;
+  const isUnchosen = ownNames?.length === 0 && (!inherited?.ownChannels || !!channelNames?.size);
   return {
     registered: own,
     logLevel: inherited?.logLevel ? undefined : logLevel,
@@ -513,7 +518,7 @@ export interface RegisteredServer {
   rootsFetchedAt?: number;
   /**
    * What the connection before it declared (`client`: of itself), which stays with the session when this one leaves it.
-   * `ownChannels`: the client of this one chose channels since, be it to follow one of these no more
+   * `ownChannels`: the client of this one chose for itself which of them it follows, be it none
    */
   inherited?: Omit<SessionConnection, 'registered'> & { client?: boolean; ownChannels?: boolean };
 }
@@ -730,8 +735,8 @@ export class NotificationService {
   moveSession(sessionId: string, newSessionId: string, server: McpServer): void {
     const connection = this.takeConnection(sessionId, server);
     if (!connection) return;
-    const { cachedRoots: _roots, rootsFetchedAt: _fetchedAt, ...own } = connection.registered;
-    this.placeConnection({ ...connection, registered: { ...own, sessionId: newSessionId, caller: undefined } });
+    const registered = { ...connection.registered, sessionId: newSessionId, caller: undefined };
+    this.placeConnection({ ...connection, registered });
   }
 
   /** End an in-process connection. A session that another connection has under the same id stays with that one. */
@@ -1204,11 +1209,7 @@ export class NotificationService {
       this.channelSubscriptions.set(sessionId, sessionSubs);
     }
 
-    const inherited = this.servers.get(sessionId)?.inherited;
-    if (inherited) {
-      inherited.channelNames?.delete(channelName);
-      inherited.ownChannels = true;
-    }
+    this.servers.get(sessionId)?.inherited?.channelNames?.delete(channelName);
     const isNew = !sessionSubs.has(channelName);
     sessionSubs.add(channelName);
 

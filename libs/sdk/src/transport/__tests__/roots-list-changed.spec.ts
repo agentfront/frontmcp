@@ -128,9 +128,10 @@ describe('notifications/roots/list_changed', () => {
     expect(await rootsBeforeAndAfterChange(session)).toEqual(FIRST_THEN_SECOND);
   });
 
-  it('leaves an open call of an in-memory client its answer when the client signs in meanwhile', async () => {
+  it('gives an open call of an in-memory client the answer it waits for when the client changes its user', async () => {
+    const signedIn = (sub: string) => ({ user: { iss: 'https://127.0.0.1:9', sub } });
     const scope = (await FrontMcpInstance.createForGraph(config)).getScopes()[0] as Scope;
-    const server = await createInMemoryServer(scope);
+    const server = await createInMemoryServer(scope, { authInfo: signedIn('ada') });
     const session = rootsClient([]);
     cleanups.push(
       () => session.client.close(),
@@ -148,7 +149,7 @@ describe('notifications/roots/list_changed', () => {
 
     const openCall = session.readRoots();
     await isAsked;
-    server.setAuthInfo({ user: { iss: 'https://127.0.0.1:9', sub: 'ada' } });
+    server.setAuthInfo(signedIn('bob'));
 
     expect(await openCall).toEqual(['file:///workspace/first']);
   });
