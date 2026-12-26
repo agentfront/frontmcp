@@ -7,7 +7,7 @@
 import { getMetadata } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
-import { collectAppMetadata } from '../app/app.utils';
+import { collectAppMetadata, refuseAppHooks } from '../app/app.utils';
 import {
   isDecoratedAgentClass,
   isDecoratedJobClass,
@@ -21,7 +21,6 @@ import {
 import { getDecoratorConfig } from '../common/decorators/front-mcp.decorator';
 import type { AppType } from '../common/interfaces';
 import { FrontMcpLocalAppTokens } from '../common/tokens/app.tokens';
-import { refuseClassHooks } from '../hooks/entry-class-hooks';
 
 /**
  * The manifest that ESM packages export to declare their MCP primitives. An `App.esm()` app serves every kind as a
@@ -234,9 +233,9 @@ function hasManifestPrimitives(obj: Record<string, unknown>): boolean {
 
 /** The manifest of an @App class: its entries, under its name. */
 function manifestOfApp(cls: AppType): FrontMcpPackageManifest {
-  refuseClassHooks('App', cls as Function);
-  const metadata = collectAppMetadata(cls) as unknown as Record<string, unknown>;
-  return { ...collectNamedExports(metadata), version: '0.0.0' };
+  const metadata = collectAppMetadata(cls);
+  refuseAppHooks(cls, metadata);
+  return { ...collectNamedExports(metadata as unknown as Record<string, unknown>), version: '0.0.0' };
 }
 
 /** The manifest of a @FrontMcp server: its own entries and those of its @App classes, under its `info`. */

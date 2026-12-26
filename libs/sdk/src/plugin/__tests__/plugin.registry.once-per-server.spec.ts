@@ -276,10 +276,14 @@ describe('PluginRegistry — a plugin installed once per server (oncePerServer)'
       const contact = await server.call('contact');
       await server.dispose();
 
-      for (const refused of together) {
-        expect(refused).toContain('LAZY_APP_LOAD_FAILED');
-        expect(refused).not.toContain('restart the server');
-      }
+      const [ofBilling, ofCrm] = together;
+      expect(ofBilling).toContain('"retryable":true');
+      expect(ofCrm).toContain('"retryable":false');
+      expect(ofCrm).toContain(
+        'Another lazy app of this server is still loading, and this one is imported again only if that fails. ' +
+          'The server log names it.',
+      );
+      expect(ofCrm).not.toMatch(/billing/i);
       expect(contact).toContain('found');
       expect(logged).toContainEqual(
         expect.stringContaining('(a call imports it again if app "billing", which has the plugin, fails to load)'),

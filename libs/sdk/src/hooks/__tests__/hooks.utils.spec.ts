@@ -15,6 +15,7 @@ import {
   normalizeHooksFromCls,
   normalizeHooksFromProviders,
 } from '../hooks.utils';
+import { hookClassOf } from '../provider-class-hooks';
 
 @Provider({ name: 'context-audit', scope: ProviderScope.CONTEXT })
 class ContextAudit {
@@ -179,8 +180,8 @@ describe('bindContextHookTargets', () => {
 
 class ContextClass {}
 
-describe('ProviderRegistry.getContextScopedClasses', () => {
-  it('lists the CONTEXT-scoped providers whose class is known', async () => {
+describe('ProviderRegistry.getContextProviders', () => {
+  it('lists the CONTEXT-scoped providers, whose hooks are those of the class they promise', async () => {
     const registry = new ProviderRegistry([
       { name: 'class', provide: ContextClass, useClass: ContextClass, scope: ProviderScope.CONTEXT } as ProviderType,
       ContextAudit,
@@ -195,10 +196,11 @@ describe('ProviderRegistry.getContextScopedClasses', () => {
     ]);
     await registry.ready;
 
-    expect(registry.getContextScopedClasses().map(({ cls }) => cls)).toEqual(
-      expect.arrayContaining([ContextClass, ContextAudit]),
-    );
-    expect(registry.getContextScopedClasses()).toHaveLength(2);
+    expect(registry.getContextProviders().map(({ def }) => hookClassOf(def))).toEqual([
+      ContextClass,
+      ContextAudit,
+      undefined,
+    ]);
     registry.dispose();
   });
 });

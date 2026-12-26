@@ -44,7 +44,7 @@ import {
 } from '../errors';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import { isManifestMode } from '../front-mcp/manifest-mode.flag';
-import { refuseUnknownHooks } from '../hooks/entry-class-hooks';
+import { refuseUnknownHooks } from '../hooks/provider-class-hooks';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { Scope } from '../scope';
 import { STATELESS_SESSION_ID } from '../transport/transport.types';
@@ -540,35 +540,11 @@ export default class ProviderRegistry
     return this.instances; // exposed as ReadonlyMap in the type
   }
 
-  /**
-   * The CONTEXT-scoped providers defined here whose class is known before any instance exists, so the hooks their
-   * class declares can be registered. A factory builds the class in `provide`; one without is read once it built its
-   * instance (`refuseUnknownHooks`).
-   */
-  getContextScopedClasses(): Array<{ token: Token; cls: Ctor<unknown> }> {
-    const out: Array<{ token: Token; cls: Ctor<unknown> }> = [];
-    for (const [token, rec] of this.defs) {
-      if (this.getProviderScope(rec) !== ProviderScope.CONTEXT) continue;
-      const cls: unknown =
-        rec.kind === ProviderKind.CLASS
-          ? rec.useClass
-          : rec.kind === ProviderKind.VALUE
-            ? (rec.useValue as object | null | undefined)?.constructor
-            : rec.provide;
-      if (isClass(cls)) out.push({ token, cls: cls as Ctor<unknown> });
-    }
-    return out;
-  }
-
-  /** What each value and factory defined here gave by the end of startup: a CONTEXT-scoped factory gives nothing yet. */
-  getProvidedInstances(): Array<{ token: Token; instance: unknown }> {
-    const out: Array<{ token: Token; instance: unknown }> = [];
-    for (const [token, rec] of this.defs) {
-      if (rec.kind === ProviderKind.VALUE) out.push({ token, instance: rec.useValue });
-      if (rec.kind !== ProviderKind.FACTORY || this.getProviderScope(rec) === ProviderScope.CONTEXT) continue;
-      out.push({ token, instance: this.instances.get(token) });
-    }
-    return out;
+  /** The CONTEXT-scoped providers defined here: each run builds their instances. */
+  getContextProviders(): Array<{ token: Token; def: ProviderRecord }> {
+    return [...this.defs]
+      .filter(([, def]) => this.getProviderScope(def) === ProviderScope.CONTEXT)
+      .map(([token, def]) => ({ token, def }));
   }
 
   discoveryDeps(rec: ProviderRecord): Token[] {
@@ -763,9 +739,7 @@ export default class ProviderRegistry
           const val = isPromise(out)
             ? await this.withTimeout(out, this.asyncTimeoutMs, `${tokenName(token)}.useFactory(...)`)
             : out;
-          // One it was given has its hooks from the provider it is of
-          if (!args.includes(val)) refuseUnknownHooks(rec, val);
-          store.set(token, val);
+          keepBuilt(token, rec, val, args, store);
           return;
         }
         case ProviderKind.CLASS: {
@@ -778,7 +752,7 @@ export default class ProviderRegistry
             const val = isPromise(out)
               ? await this.withTimeout(out, this.asyncTimeoutMs, `${klass.name}.with(...)`)
               : out;
-            store.set(token, val);
+            keepBuilt(token, rec, val, deps, store);
           } else {
             const instance = new (klass as Ctor<any>)(...deps);
             const init = (instance as any)?.init;
@@ -786,7 +760,7 @@ export default class ProviderRegistry
               const ret = init.call(instance);
               if (isPromise(ret)) await this.withTimeout(ret, this.asyncTimeoutMs, `${klass.name}.init()`);
             }
-            store.set(token, instance);
+            keepBuilt(token, rec, instance, deps, store);
           }
           return;
         }
@@ -800,7 +774,7 @@ export default class ProviderRegistry
             const val = isPromise(out)
               ? await this.withTimeout(out, this.asyncTimeoutMs, `${klass.name}.with(...)`)
               : out;
-            store.set(token, val);
+            keepBuilt(token, rec, val, deps, store);
           } else {
             const instance = new (klass as Ctor<any>)(...deps);
             const init = (instance as any)?.init;
@@ -808,7 +782,7 @@ export default class ProviderRegistry
               const ret = init.call(instance);
               if (isPromise(ret)) await this.withTimeout(ret, this.asyncTimeoutMs, `${klass.name}.init()`);
             }
-            store.set(token, instance);
+            keepBuilt(token, rec, instance, deps, store);
           }
           return;
         }
@@ -1449,9 +1423,7 @@ export default class ProviderRegistry
           const val = isPromise(out)
             ? await this.withTimeout(out, this.asyncTimeoutMs, `${tokenName(token)}.useFactory(...)`)
             : out;
-          // One it was given has its hooks from the provider it is of
-          if (!args.includes(val)) refuseUnknownHooks(rec, val);
-          store.set(token, val);
+          keepBuilt(token, rec, val, args, store);
           return;
         }
         case ProviderKind.CLASS:
@@ -1467,7 +1439,7 @@ export default class ProviderRegistry
             const val = isPromise(out)
               ? await this.withTimeout(out, this.asyncTimeoutMs, `${klass.name}.with(...)`)
               : out;
-            store.set(token, val);
+            keepBuilt(token, rec, val, deps, store);
           } else {
             const instance = new (klass as Ctor<any>)(...deps);
             const init = (instance as any)?.init;
@@ -1475,7 +1447,7 @@ export default class ProviderRegistry
               const ret = init.call(instance);
               if (isPromise(ret)) await this.withTimeout(ret, this.asyncTimeoutMs, `${klass.name}.init()`);
             }
-            store.set(token, instance);
+            keepBuilt(token, rec, instance, deps, store);
           }
           return;
         }
@@ -1556,6 +1528,19 @@ export default class ProviderRegistry
 
     throw new ProviderNotAvailableError(tokenName(token), 'not found in views. Ensure it was built via buildViews()');
   }
+}
+
+/** Keep in `store` what a CONTEXT-scoped provider gave, unless that is of a class whose hooks would never run. */
+function keepBuilt(
+  token: Token,
+  provider: ProviderRecord,
+  instance: unknown,
+  given: readonly unknown[],
+  store: Map<Token, unknown>,
+): void {
+  // One it was given has its hooks from the provider it is of
+  if (!given.includes(instance)) refuseUnknownHooks(provider, instance);
+  store.set(token, instance);
 }
 
 /** Where a request context keeps the CONTEXT instances built for a caller that has no verified session. */

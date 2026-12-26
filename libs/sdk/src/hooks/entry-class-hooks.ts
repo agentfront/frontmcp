@@ -1,16 +1,7 @@
 // file: libs/sdk/src/hooks/entry-class-hooks.ts
 
-import { tokenName } from '@frontmcp/di';
-
-import {
-  type FlowName,
-  type FlowPhase,
-  type HookMetadata,
-  type HookRecord,
-  type ProviderRecord,
-  type Token,
-} from '../common';
-import { hooksOfClass, isSameHookPoint } from '../common/decorators/class-hooks';
+import { type FlowName, type FlowPhase, type HookMetadata, type HookRecord } from '../common';
+import { hooksOfClass } from '../common/decorators/class-hooks';
 import { InvalidHookFlowError } from '../errors/mcp.error';
 
 /** A flow's plan: its stages by phase. */
@@ -91,7 +82,8 @@ export function describeUnreachableEntryClassHooks(
   return problems;
 }
 
-function hookLabel({ static: isStatic, method, type, stage, flow }: HookMetadata): string {
+/** A hook as the errors about hooks that never run name it. */
+export function hookLabel({ static: isStatic, method, type, stage, flow }: HookMetadata): string {
   return `${isStatic ? 'static ' : ''}${method}() (${type} '${String(stage)}' of ${flow})`;
 }
 
@@ -102,48 +94,6 @@ export function refuseClassHooks(kind: string, cls: Function): void {
   throw new InvalidHookFlowError(
     `The @${kind} class "${cls.name}" declares hooks that would never run: ${hooks.map(hookLabel).join(', ')}. ` +
       `Declare them on a provider or a plugin instead.`,
-  );
-}
-
-/** The classes whose instances {@link refuseUnknownHooks} found to have no hook it does not know. */
-const knownInstanceClasses = new WeakMap<ProviderRecord, WeakSet<Function>>();
-
-/**
- * Refuses an instance the factory of a CONTEXT-scoped provider built when its class has hooks: the class is known only
- * now, and the hooks a flow runs are registered at startup, from the class in `provide` when there is one.
- */
-export function refuseUnknownHooks(provider: ProviderRecord, instance: unknown): void {
-  const cls: unknown = typeof instance === 'object' && instance !== null ? instance.constructor : undefined;
-  if (typeof cls !== 'function' || cls === provider.provide) return;
-  const known = knownInstanceClasses.get(provider) ?? new WeakSet<Function>();
-  if (known.has(cls)) return;
-  const registered = typeof provider.provide === 'function' ? hooksOfClass(provider.provide) : [];
-  const unknown = hooksOfClass(cls).filter((hook) => !registered.includes(hook));
-  if (unknown.length > 0) {
-    throw new InvalidHookFlowError(
-      `The class "${cls.name}" declares hooks that would never run: ${unknown.map(hookLabel).join(', ')}. The factory ` +
-        `of a CONTEXT-scoped provider builds it, so its hooks are not known when the server starts. ` +
-        `Give the provider the class: { provide: ${cls.name}, useFactory }.`,
-    );
-  }
-  knownInstanceClasses.set(provider, known.add(cls));
-}
-
-/**
- * Refuses what a provider's factory or value gave when it lacks hooks that the class in `provide` declares: a flow runs
- * the hooks of the instance, so those would be ignored without a word. A host that wants none names another class
- * (`useClass`).
- */
-export function refuseMissingHooks(token: Token, instance: unknown): void {
-  const declared = typeof token === 'function' ? hooksOfClass(token) : [];
-  if (declared.length === 0) return;
-  const cls: unknown = typeof instance === 'object' && instance !== null ? instance.constructor : undefined;
-  const found = typeof cls === 'function' ? hooksOfClass(cls) : [];
-  const missing = declared.filter((hook) => !found.some((other) => isSameHookPoint(other, hook)));
-  if (missing.length === 0) return;
-  throw new InvalidHookFlowError(
-    `The provider "${tokenName(token)}" declares hooks that would never run: ${missing.map(hookLabel).join(', ')}. ` +
-      `Its factory or value gave no instance of the class.`,
   );
 }
 

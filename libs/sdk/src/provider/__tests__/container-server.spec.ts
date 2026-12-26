@@ -28,7 +28,7 @@ import {
 import { type DirectMcpServer } from '../../direct/direct.types';
 import { ContainerDisposedError, ContainerProviderScopeError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
-import { createContainer, type FrontMcpContainer } from '../create-container';
+import { createContainer, type CreateContainerOptions, type FrontMcpContainer } from '../create-container';
 
 const phases: string[] = [];
 let built = { settings: 0, ledger: 0, only: 0 };
@@ -66,6 +66,16 @@ class OnlyInContainer {
     audited.push(String(ctx.state.tool?.name));
   }
 }
+
+/** Stands in for {@link OnlyInContainer}, with a hook of its own instead. */
+class Counted {
+  @ToolHook.Did('execute')
+  count() {
+    audited.push('counted');
+  }
+}
+
+const silenced = { name: 'counted', provide: OnlyInContainer, useClass: Counted };
 
 let slowReadyDone = false;
 
@@ -125,6 +135,19 @@ class InstancesTool extends ToolContext {
 
 @App({ name: 'Billing', providers: [Ledger], tools: [InstancesTool] })
 class BillingApp {}
+
+@Tool({ name: 'ping', inputSchema: {} })
+class PingTool extends ToolContext {
+  async execute() {
+    return 'pong';
+  }
+}
+
+@App({ name: 'Ping', tools: [PingTool] })
+class PingApp {}
+
+@App({ name: 'Counted', providers: [silenced], tools: [PingTool] })
+class CountedApp {}
 
 let requestStates = 0;
 
@@ -240,6 +263,20 @@ describe('a server started on an existing container', () => {
 
     await instancesOf(server);
     expect(audited).toEqual(['instances']);
+  });
+
+  it.each<[string, Partial<CreateContainerOptions>, Partial<FrontMcpConfigInput>]>([
+    ["the server's list and the container's", { providers: [silenced] }, { providers: [silenced] }],
+    ["the container's list only", { providers: [silenced] }, { providers: [] }],
+    ["the app's list", { providers: [], apps: [CountedApp] }, { providers: [], apps: [CountedApp] }],
+  ])('runs the hooks of the class useClass puts in place of another, listed in %s', async (_list, on, config) => {
+    const made = await container({ apps: [], ...on });
+    const server = await serve(serverConfig(made, { apps: [PingApp], ...config }));
+
+    await server.callTool('ping', {});
+
+    expect(made.get(OnlyInContainer)).toBeInstanceOf(Counted);
+    expect(audited).toEqual(['counted']);
   });
 
   it('shares one container between two servers, and readies its providers once, in the first that serves', async () => {

@@ -1,9 +1,21 @@
 import { ProviderScope, tokenName, type Token } from '@frontmcp/di';
 
-import type { ProviderType } from '../common';
+import type { ProviderMetadata, ProviderRecord, ProviderType } from '../common';
 import { ContainerProviderScopeError } from '../errors';
-import type { ContainerHandle } from './container-handle';
+import type { BuiltProviders, ContainerHandle } from './container-handle';
 import { normalizeProvider } from './provider.utils';
+
+/** Where the metadata of a borrowed provider keeps the container's record of it. */
+const BUILT_FROM = Symbol('built-from');
+
+interface BorrowedMetadata extends ProviderMetadata {
+  readonly [BUILT_FROM]?: ProviderRecord;
+}
+
+/** The record a provider's instance was built from: the container's for a borrowed one, else `provider` itself. */
+export function builtFrom(provider: ProviderRecord): ProviderRecord {
+  return (provider.metadata as BorrowedMetadata | undefined)?.[BUILT_FROM] ?? provider;
+}
 
 /** Where a borrowed instance goes in a provider list, before the instances are put in the container's build order. */
 const BORROWED_SLOT = Symbol('borrowed-slot');
@@ -16,10 +28,11 @@ const BORROWED_SLOT = Symbol('borrowed-slot');
  */
 export function borrowProviders(
   list: readonly ProviderType[],
-  built: ReadonlyMap<Token, unknown> | undefined,
+  container: BuiltProviders | undefined,
   addOthers: boolean,
 ): ProviderType[] {
-  if (!built || built.size === 0) return [...list];
+  const built = container?.getAllSingletons();
+  if (!container || !built?.size) return [...list];
   const borrowedNames = new Map<Token, string>();
   const slotTokens: Token[] = [];
   const providers: Array<ProviderType | typeof BORROWED_SLOT> = list.map((item) => {
@@ -46,7 +59,14 @@ export function borrowProviders(
     if (item !== BORROWED_SLOT) return item;
     const token = slotTokens[nextSlot++];
     const name = borrowedNames.get(token) ?? tokenName(token);
-    return { name, provide: token, scope: ProviderScope.GLOBAL, useValue: built.get(token) };
+    const { def, instance } = container.getProviderInfo(token);
+    return {
+      name,
+      provide: token,
+      scope: ProviderScope.GLOBAL,
+      useValue: instance,
+      metadata: { [BUILT_FROM]: def },
+    };
   });
 }
 

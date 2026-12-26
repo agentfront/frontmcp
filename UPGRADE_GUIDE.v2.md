@@ -4396,21 +4396,25 @@ Have clients subscribe again when their callback gets the `terminated` notice.
 
 #### BC2-338: A hook on a class that runs none stops the server
 
-**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-338-a-hook-on-a-class-that-runs-none-stops-the-server)
+**Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-338-a-hook-on-a-class-that-runs-none-stops-the-server)
 
 **Applies when:** a class decorated with `@App`, `@FrontMcp`, `@Skill`, `@Adapter`, `@Channel`, `@Workflow`, `@Event`,
-`@HttpRoute` or `@LogTransport` has a hook of its own or of a base class, a provider has a `useFactory` or `useValue`
-and a class with hooks, or the providers of an ESM package or of an `@Agent` have hooks, which run for its calls:
+`@HttpRoute`, `@LogTransport` or `@AuthProvider` has a hook of its own or of a base class, a provider of a class with
+hooks has a `useFactory`, a `useValue` or a static `with()`, or the providers of an ESM package or of an `@Agent` have
+hooks, which run for its calls:
 
 ```bash
-rg -n "\.(Will|Did|Around|Stage|Finally)\(|useFactory|useValue" -g '*.ts' -g '!node_modules'
+rg -n "\.(Will|Did|Around|Stage|Finally)\(|useFactory|useValue|@AsyncWith" -g '*.ts' -g '!node_modules'
 ```
 
 **Change:** move the hook to a provider or a plugin of the app. Register the factory for the class it builds,
 `{ provide: RequestGuard, useFactory, scope: ProviderScope.CONTEXT }`, and give an instance of that class each time, not
-`undefined`.
+`undefined`. Under a symbol the server starts, and then `tools/list` and every call fail where the factory is one of the
+server's `providers`, or the calls of its app. To replace the class by one without hooks, use
+`{ provide: RequestGuard, useClass: NoGuard }`, on a container too.
 
-**Verify:** the server starts without `InvalidHookFlowError`, and a call runs without `ProviderConstructionError`.
+**Verify:** the server starts without `InvalidHookFlowError`, and `tools/list` and a call run without
+`ProviderConstructionError`.
 
 #### BC2-339: An issuer is one, with a slash at its end or without
 

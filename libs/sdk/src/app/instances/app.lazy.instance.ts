@@ -35,6 +35,7 @@ import {
 import { dutyMetadataOf } from '../../common/metadata/duty.resolved';
 import { workerMetadataOf } from '../../common/metadata/worker.resolved';
 import { LazyAppConfigurationError, LazyAppLoadError } from '../../errors/lazy-app.errors';
+import { InvalidHookFlowError } from '../../errors/mcp.error';
 import { DuplicatePluginError, UnenforcedMetadataError } from '../../errors/plugin.errors';
 import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
 import { manifestPromptOf, manifestResourceOf, manifestToolOf, ownersOf } from '../../manifest/build-server-manifest';
@@ -80,14 +81,18 @@ interface LoadFailure {
   readonly error: unknown;
   /** Whether a call imports the app again after all: what stood in the way changed. */
   isOver(): boolean;
-  /** Whether that can still happen. */
-  mayEnd(): boolean;
-  /** When the app is imported again, for the server's operator. */
-  readonly nextImport: string;
+  /** The other lazy apps whose load decides that; without one, only a fix of the app's code and a restart do. */
+  readonly wait?: {
+    readonly apps: readonly AppLazyInstance[];
+    /** When a call imports the app again, for the server's operator. */
+    log(apps: string): string;
+    /**
+     * What the caller reads. It names no app, which the caller may not be allowed to see, and proposes no call to load
+     * one: such a call can have effects.
+     */
+    readonly say: string;
+  };
 }
-
-/** A failure the app's code must fix. */
-const FIX_AND_RESTART = { isOver: () => false, mayEnd: () => false, nextImport: 'restart the server once it is fixed' };
 
 /**
  * An app whose code is imported on its first call. Until then the entries `frontmcp.manifest.json` lists for it are
@@ -112,6 +117,8 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   private loading?: Promise<void>;
   /** A failure the next call does not retry, answered to every call until it is over. */
   private failure?: LoadFailure;
+  /** When a call imports the app again, as the log says it. */
+  private loggedNextImport?: string;
 
   constructor(record: AppRecord, scopeProviders: ProviderRegistry) {
     super(record);
@@ -159,9 +166,30 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
     return this.scopeProviders.getActiveScope();
   }
 
-  /** Whether a later call may import the app, after a failure too. */
-  get retryable(): boolean {
-    return this.failure?.mayEnd() ?? true;
+  /** Whether the next call imports the app, after a failure too. */
+  private get retryable(): boolean {
+    return this.failure?.isOver() ?? true;
+  }
+
+  /** Whether a call may load the app, now or once an app it waits for is loaded; an app of `asking` waits for it. */
+  private mayLoad(asking: Set<AppLazyInstance>): boolean {
+    if (asking.has(this) || this.metadata.enabled === false) return false;
+    asking.add(this);
+    return this.retryable || !!this.failure?.wait?.apps.some((app) => app.mayLoad(asking));
+  }
+
+  /** The apps the failure waits for, of those a call may still load. */
+  private awaitedApps(): AppLazyInstance[] {
+    return this.failure?.wait?.apps.filter((app) => !app.loaded && app.mayLoad(new Set([this]))) ?? [];
+  }
+
+  loadError(): LazyAppLoadError {
+    const { failure } = this;
+    const { name } = this.metadata;
+    if (!failure || failure.isOver()) return new LazyAppLoadError(name, true);
+    // Another app was loaded since, or failed for good
+    if (this.nextImport() !== this.loggedNextImport) this.logFailure(failure.error);
+    return new LazyAppLoadError(name, false, this.awaitedApps().length > 0 ? failure.wait?.say : undefined);
   }
 
   /**
@@ -216,34 +244,55 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
     } catch (error) {
       if (app) await this.discard(app, hooksBefore);
       this.failure = this.failureOf(error, mayBringGuards);
-      if (this.listed && !scope.isDisposed) {
-        const next = this.failure?.nextImport ?? 'the next call imports it again';
-        scope.logger.error(`App "${this.id}" could not be loaded (${next}): ${messageOf(error)}`);
-      }
+      this.logFailure(error);
       throw error;
     } finally {
       releaseHooks();
     }
   }
 
-  /** The other lazy apps of the server that a call may still load. */
+  /** Tells the server's operator why a call is refused, and when one imports the app again. */
+  private logFailure(error: unknown): void {
+    const { scope } = this;
+    if (!this.listed || scope.isDisposed) return;
+    this.loggedNextImport = this.nextImport();
+    scope.logger.error(`App "${this.id}" could not be loaded (${this.loggedNextImport}): ${messageOf(error)}`);
+  }
+
+  /** When a call imports the app again. */
+  private nextImport(): string {
+    if (this.retryable) return 'the next call imports it again';
+    // Whether an `EnabledSource` is on is asked for each request
+    const apps = this.awaitedApps().map(({ id, metadata: { enabled } }) => {
+      return typeof enabled === 'object' ? `"${id}" (which may be switched off)` : `"${id}"`;
+    });
+    const { wait } = this.failure ?? {};
+    return wait && apps.length > 0 ? wait.log(apps.join(' or ')) : 'restart the server once it is fixed';
+  }
+
+  /** The other lazy apps of the server that a call may still load, without this one. */
   private lazyAppsToCome(): AppLazyInstance[] {
     return this.scope.apps.getApps().filter((app): app is AppLazyInstance => {
-      return app instanceof AppLazyInstance && app !== this && app.listed !== undefined && app.retryable;
+      return app instanceof AppLazyInstance && app.listed !== undefined && app.mayLoad(new Set([this]));
     });
   }
 
   /** The failure `error` is, unless the next call may simply import the app again. */
   private failureOf(error: unknown, mayBringGuards: readonly AppLazyInstance[]): LoadFailure | undefined {
-    if (error instanceof LazyAppConfigurationError) return { error, ...FIX_AND_RESTART };
+    if (error instanceof LazyAppConfigurationError || error instanceof InvalidHookFlowError) {
+      return { error, isOver: () => false };
+    }
     if (error instanceof UnenforcedMetadataError) {
-      if (mayBringGuards.length === 0) return { error, ...FIX_AND_RESTART };
-      const names = mayBringGuards.map(({ id }) => `"${id}"`).join(' or ');
       return {
         error,
         isOver: () => mayBringGuards.some(({ loaded }) => loaded),
-        mayEnd: () => true,
-        nextImport: `a call imports it again once lazy app ${names} is loaded, which may bring the guard`,
+        wait: {
+          apps: mayBringGuards,
+          log: (apps) =>
+            `a call imports it again once lazy app ${apps} is loaded, which may bring the guard; ` +
+            'a call to one of its tools, resources or prompts loads it',
+          say: 'Another lazy app of this server has to be loaded first. The server log names it.',
+        },
       };
     }
     if (error instanceof DuplicatePluginError) return this.failureOfDuplicate(error);
@@ -252,19 +301,21 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
 
   /** The app installs a plugin a server can install once: twice itself, or beside what holds the plugin already. */
   private failureOfDuplicate(error: DuplicatePluginError): LoadFailure | undefined {
-    if (error.isBySameApp) return { error, ...FIX_AND_RESTART };
+    if (error.isBySameApp) return { error, isOver: () => false };
     const holder = oncePerServerInstallOf(this.scope, error.pluginName);
     if (!holder) return undefined;
-    const isOver = () => holder.providers.isDisposed;
     const { owner } = holder;
     const holdingApp = this.scope.apps.getApps().find(({ id }) => owner?.kind === 'app' && id === owner.id);
-    const isLoading = () => holdingApp instanceof AppLazyInstance && holdingApp.loaded === undefined;
-    if (!isLoading()) return { error, ...FIX_AND_RESTART, isOver };
     return {
       error,
-      isOver,
-      mayEnd: () => isOver() || isLoading(),
-      nextImport: `a call imports it again if app "${holdingApp?.id}", which has the plugin, fails to load`,
+      isOver: () => holder.providers.isDisposed,
+      wait: {
+        apps: holdingApp instanceof AppLazyInstance ? [holdingApp] : [],
+        log: (app) => `a call imports it again if app ${app}, which has the plugin, fails to load`,
+        say:
+          'Another lazy app of this server is still loading, and this one is imported again only if that fails. ' +
+          'The server log names it.',
+      },
     };
   }
 
@@ -497,7 +548,7 @@ function appClassOf(imported: unknown, appId: string): AppType {
 function placeholderToolClass(app: LazyAppLoader): Type<ToolContext> {
   return class LazyToolPlaceholder extends ToolContext {
     async execute(): Promise<never> {
-      throw new LazyAppLoadError(app.metadata.name, app.retryable);
+      throw app.loadError();
     }
   };
 }
@@ -505,7 +556,7 @@ function placeholderToolClass(app: LazyAppLoader): Type<ToolContext> {
 function placeholderResourceClass(app: LazyAppLoader): Type<ResourceContext> {
   return class LazyResourcePlaceholder extends ResourceContext {
     async execute(): Promise<ReadResourceResult> {
-      throw new LazyAppLoadError(app.metadata.name, app.retryable);
+      throw app.loadError();
     }
   };
 }
@@ -513,7 +564,7 @@ function placeholderResourceClass(app: LazyAppLoader): Type<ResourceContext> {
 function placeholderPromptClass(app: LazyAppLoader): Type<PromptContext> {
   return class LazyPromptPlaceholder extends PromptContext {
     async execute(): Promise<GetPromptResult> {
-      throw new LazyAppLoadError(app.metadata.name, app.retryable);
+      throw app.loadError();
     }
   };
 }

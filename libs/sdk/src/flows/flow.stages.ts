@@ -141,10 +141,12 @@ export function mergeHookMetasIntoStageMap<C>(
     .map((x) => x.m);
   const isListFlow = !!FlowClass?.listHookSlices;
 
-  for (const [index, m] of sorted.entries()) {
+  for (const m of sorted) {
     const resolved = resolveStageKey(m.type, m.stage);
+    const steps = (table[resolved] ??= []);
+    // Of this call, or added when the run started: a hook can join it when another one switches the entry
     const repeated = m.declaredAgain
-      ? sorted.slice(0, index).filter((earlier) => isRepeatOf(earlier, m, isListFlow))
+      ? steps.map(({ hook }) => hook).filter((earlier) => isRepeatOf(earlier, m, isListFlow))
       : [];
 
     const entry: StageEntry<C> = {
@@ -184,7 +186,7 @@ export function mergeHookMetasIntoStageMap<C>(
       },
     };
 
-    (table[resolved] ??= []).push(entry);
+    steps.push(entry);
   }
 
   sortStageMap(table);
