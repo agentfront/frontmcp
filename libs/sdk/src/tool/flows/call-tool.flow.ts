@@ -347,7 +347,7 @@ function outputSnapshot(output: unknown): unknown {
   }
 }
 
-/** Tools `resolveHookOwnerId` found, reused by the same run's `findTool`. */
+/** What `resolveHookOwnerId` found for the name of the call, also none: the tool the same run's stages serve. */
 const resolvedTools = new ResolvedEntries<ToolEntry>();
 
 /** The undeclared key paths already reported per tool, so the 'warn' policy names each one once. */
@@ -397,7 +397,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   static override resolveHookEntryClass(rawInput: unknown, scope: ScopeEntry): Token | undefined {
     const toolName = (rawInput as { request?: { params?: { name?: unknown } } } | undefined)?.request?.params?.name;
     if (typeof toolName !== 'string') return undefined;
-    return (resolvedTools.peek(rawInput, toolName) ?? lookupTool(scope, toolName))?.record.provide;
+    return resolvedTools.find(rawInput, toolName, () => lookupTool(scope, toolName))?.record.provide;
   }
 
   logger = this.scopeLogger.child('CallToolFlow');
@@ -529,7 +529,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Stale only for a tool the list the caller used named; a name it never saw is answered as unknown (#1704)
     const listedName =
       listedSurface !== undefined ? surface?.wasListedIn(listedSurface, name) : surface?.wasListed(sessionId, name);
-    const tool = resolvedTools.peek(this.rawInput, name) ?? lookupTool(this.scope, name);
+    const tool = resolvedTools.find(this.rawInput, name, () => lookupTool(this.scope, name));
     // A tool the client is never listed is answered as one that does not exist, whatever list the call names
     const hidden =
       tool && (await hiddenToolReason(this.scope as Scope, tool, { ctx: this.input.ctx, args: this.toolInput }));
@@ -575,7 +575,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     const { name } = this.state.required.input;
     // Agent invocations (use-agent:*) are routed to agents:call-agent flow
     // by the call-tool-request handler, so they won't reach here
-    const tool = resolvedTools.take(this.rawInput, name) ?? lookupTool(this.scope, name);
+    const tool = resolvedTools.find(this.rawInput, name, () => lookupTool(this.scope, name));
 
     // When the resolution came through the alias rather than the original
     // request name, log a one-time deprecation hint so callers can migrate
@@ -602,8 +602,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       const unavailable = allUnfiltered.find(
         (t) => exactNames.includes(t.fullName) || exactNames.includes(t.name) || toolAliasesOf(t).includes(name),
       );
+      // One that a lookup finds now was registered since this run started: it is available, and the next request finds it
+      const isBlocked = unavailable !== undefined && !lookupTool(this.scope, name);
       // A client is answered as for an unknown tool, so a tool hidden from it does not leak (#1704)
-      if (unavailable && isOfferedOnSurface(unavailable.metadata.availableWhen, callSurface) && !this.isClientCall()) {
+      if (isBlocked && isOfferedOnSurface(unavailable.metadata.availableWhen, callSurface) && !this.isClientCall()) {
         // Issue #417 — the structured error names the axes that blocked the call, judged for the
         // call's own surface (none for in-process dispatch), as the prompt and resource flows do.
         const error = entryUnavailableError('Tool', name, unavailable.metadata.availableWhen, callSurface);

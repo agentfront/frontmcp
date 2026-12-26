@@ -266,6 +266,7 @@ describe('compileSchemaCheck', () => {
 
   describe('a property name that patterns are matched with', () => {
     const longest = 'x'.repeat(1024);
+    const other = `${longest}y`;
     const patternProperties = { '^x+$': { type: 'number' } };
     const forms: [string, Json][] = [
       ['of a closed object', { patternProperties, additionalProperties: false }],
@@ -290,6 +291,18 @@ describe('compileSchemaCheck', () => {
           },
         ],
       });
+    });
+
+    it.each<[string, Json]>([
+      ['a list', { type: 'object', propertyNames: { enum: ['id'] } }],
+      ['a list beside patterns', { patternProperties, properties: { [other]: {} }, propertyNames: { enum: ['id'] } }],
+      ['a limit of the schema itself', { type: 'object', propertyNames: { maxLength: 1024 } }],
+      ['a limit of a choice', { type: 'object', propertyNames: { anyOf: [{ enum: ['id'] }, { maxLength: 1024 }] } }],
+      ['a pattern of the names', { type: 'object', propertyNames: { pattern: '^y+$' } }],
+    ])('is named as it is where something else refuses it: %s', (_kind, schema) => {
+      const checked = checkValue(compileSchemaCheck(schema).schema, { [other]: 1 });
+
+      expect(checked).toEqual({ ok: false, problems: [{ path: [other], message: 'Invalid key in record' }] });
     });
 
     it('does not take a time out of proportion to the name', () => {

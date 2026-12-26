@@ -30,8 +30,10 @@ function isAppHook(hook: HookEntry): boolean {
   return kind === 'app' || kind === 'agent';
 }
 
+type HookWithMetadata = Pick<HookEntry, 'metadata'>;
+
 /** Whether a hook runs for an entry of `ownerId` by its owner alone. */
-function appliesToOwner(hook: HookEntry, ownerId: string): boolean {
+function appliesToOwner(hook: HookWithMetadata, ownerId: string): boolean {
   const hookOwner = hook.metadata.owner;
   // Include hooks with no owner (global hooks)
   if (!hookOwner) return true;
@@ -57,7 +59,7 @@ function appliesToOwner(hook: HookEntry, ownerId: string): boolean {
 export type HookRegistryView = Pick<HookRegistry, 'getHooks' | 'getFlowHooksForOwner' | 'getEntryHooks'>;
 
 /** The class that declared a hook: instances of one plugin class installed in several places share it. */
-export function hookClassOf(hook: HookEntry): unknown {
+export function hookClassOf(hook: HookWithMetadata): unknown {
   const { target } = hook.metadata;
   if (target === null || target === undefined) return undefined;
   if (hook.metadata.static || typeof target !== 'object') return target;
@@ -68,7 +70,7 @@ export function hookClassOf(hook: HookEntry): unknown {
  * Two registrations of one hook of the same class (e.g. one plugin installed on two apps). A class can have two hooks on
  * one member for one flow, type and stage: they are the same where they run for the same calls, in the same place.
  */
-function isSameHook(a: HookEntry, b: HookEntry): boolean {
+function isSameHook(a: HookWithMetadata, b: HookWithMetadata): boolean {
   const cls = hookClassOf(a);
   return (
     cls !== undefined &&
@@ -84,11 +86,17 @@ function isSameHook(a: HookEntry, b: HookEntry): boolean {
  * again for every app does not where it is of the same registration: that one runs for the owner anyway, once
  * (`mergeHookMetasIntoStageMap`), and the first of the two can have to run before others of the class.
  */
-function isCoveredBy(ownHooks: readonly HookEntry[], hook: HookEntry): boolean {
+function isCoveredBy(ownHooks: readonly HookWithMetadata[], hook: HookWithMetadata): boolean {
   const { declaredAgain } = hook.metadata;
   const same = ownHooks.filter((ownHook) => isSameHook(ownHook, hook));
   const isDeclaredAgain = same.some(({ metadata }) => !!declaredAgain && metadata.declaredAgain === declaredAgain);
   return same.length > 0 && !isDeclaredAgain;
+}
+
+/** Whether `hook` runs for an entry of `ownerId`, whose own hooks are `ownHooks`. */
+function runsForOwner(hook: HookWithMetadata, ownerId: string, ownHooks: readonly HookWithMetadata[]): boolean {
+  if (appliesToOwner(hook, ownerId)) return true;
+  return hook.metadata.appliesTo === 'uncovered-apps' && !isCoveredBy(ownHooks, hook);
 }
 
 export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord, HookType[]> {
@@ -389,10 +397,18 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     //    hook applies to this owner by 1-3 (so a gate an entry asks for is never skipped just
     //    because the plugin sits on a different app)
     const ownHooks = allHooks.filter((hook) => appliesToOwner(hook, ownerId));
-    const isForUncovered = (hook: HookEntry) => hook.metadata.appliesTo === 'uncovered-apps';
-    if (!allHooks.some(isForUncovered)) return ownHooks;
-    const own = new Set(ownHooks);
-    return allHooks.filter((hook) => own.has(hook) || (isForUncovered(hook) && !isCoveredBy(ownHooks, hook)));
+    return allHooks.filter((hook) => runsForOwner(hook, ownerId, ownHooks));
+  }
+
+  /**
+   * Whether `hook`, which an update of its package took from the registry while a run has it, would run for the entries
+   * of `ownerId` beside the hooks registered now.
+   */
+  wouldRunFor(hook: Pick<HookEntry, 'metadata'>, flow: FlowName, ownerId: string | undefined): boolean {
+    if (!ownerId) return true;
+    const ownHooks = this.withoutHeld(this.hooksByFlow.get(flow) ?? []).filter((own) => appliesToOwner(own, ownerId));
+    if (runsForOwner(hook, ownerId, ownHooks)) return true;
+    return this.inherited?.registry.wouldRunFor(hook, flow, this.inherited.ownerId) ?? false;
   }
 
   /**

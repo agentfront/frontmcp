@@ -106,7 +106,7 @@ interface CompletionReference {
   resource?: ResourceEntry;
 }
 
-/** References `resolveHookOwnerId` found, reused by the same run's `findReference`. */
+/** What `resolveHookOwnerId` found for the reference, also none: what the same run's `findReference` serves. */
 const resolvedReferences = new ResolvedEntries<CompletionReference>();
 
 /** The prompt or resource a completion refers to, when the scope serves one. */
@@ -158,7 +158,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
       reference = findCompletionReference(scope, ref);
     }
     const { prompt, resource } = reference;
-    resolvedReferences.remember(rawInput, referenceKeyOf(ref), prompt || resource ? reference : undefined);
+    resolvedReferences.remember(rawInput, referenceKeyOf(ref), reference);
     if (prompt) return appOwnerIdOf(scope.prompts.lineageOf(prompt) ?? [], prompt.owner);
     return resource ? appOwnerIdOf(scope.resources.lineageOf(resource) ?? [], resource.owner) : undefined;
   }
@@ -215,8 +215,8 @@ export default class CompleteFlow extends FlowBase<typeof name> {
   async findReference() {
     this.logger.verbose('findReference:start');
     const { ref } = this.state.required;
-    const found =
-      resolvedReferences.take(this.rawInput, referenceKeyOf(ref)) ?? findCompletionReference(this.scope, ref);
+    const lookUp = () => findCompletionReference(this.scope, ref);
+    const found = resolvedReferences.find(this.rawInput, referenceKeyOf(ref), lookUp) ?? {};
     const prompt =
       found.prompt && ref.type === 'ref/prompt'
         ? grantedPrompt(this.scope, found.prompt, ref.name, this.authInfo)

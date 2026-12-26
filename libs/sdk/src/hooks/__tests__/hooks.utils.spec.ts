@@ -314,6 +314,40 @@ describe('HookRegistry order', () => {
     },
   );
 
+  it.each<[HookMetadata['appliesTo'], string[]]>([
+    ['own-app', ['desk']],
+    ['uncovered-apps', ['desk', 'bank']],
+    ['all-apps', ['desk', 'shop', 'bank']],
+  ])('knows the owners a hook that left it would run for (%s)', async (appliesTo, ownerIds) => {
+    class Gate {
+      check() {
+        // what it checks is not under test here
+      }
+    }
+    const installedOn = (id: string, scope?: HookMetadata['appliesTo']) =>
+      record('check', 0, { ...ownedBy(id), appliesTo: scope, target: new Gate() as unknown as HookMetadata['target'] });
+    const registry = hookRegistry();
+    await registry.registerHooks(false, installedOn('shop'), installedOn('desk', appliesTo));
+    const left = registry.getHooks()[1];
+    const owners = (runs: (ownerId: string) => boolean) => ['desk', 'shop', 'bank'].filter(runs);
+    const hooksFor = (ownerId: string): HookMetadata[] =>
+      registry.getFlowHooksForOwner('tools:call-tool', ownerId).map(({ metadata }) => metadata as HookMetadata);
+    const runBefore = owners((ownerId) => hooksFor(ownerId).includes(left.metadata));
+
+    registry.removeHooks([left]);
+
+    expect(runBefore).toEqual(ownerIds);
+    expect(owners((ownerId) => registry.wouldRunFor(left, 'tools:call-tool', ownerId))).toEqual(ownerIds);
+    expect(registry.wouldRunFor(left, 'tools:call-tool', undefined)).toBe(true);
+    // An agent's own registry has the hooks of the agent's app too
+    const ofAgent = (ownerId: string) => {
+      const agentRegistry = hookRegistry();
+      agentRegistry.inheritFrom(registry, ownerId);
+      return agentRegistry.wouldRunFor(left, 'tools:call-tool', 'agent');
+    };
+    expect(owners(ofAgent)).toEqual(appliesTo === 'own-app' ? ['desk'] : ['desk', 'shop', 'bank']);
+  });
+
   it('has another revision once the hooks that runs get change', async () => {
     const registry = hookRegistry();
     const changes = async (change: () => unknown) => {

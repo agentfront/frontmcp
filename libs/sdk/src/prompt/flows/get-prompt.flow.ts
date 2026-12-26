@@ -114,7 +114,7 @@ const name = 'prompts:get-prompt' as const;
 export const promptClassHooksJoin = entryClassHooksJoin({ flow: name, plan, contextStage: 'createPromptContext' });
 const { Stage } = FlowHooksOf<'prompts:get-prompt'>(name);
 
-/** Prompts `resolveHookOwnerId` found, reused by the same run's `findPrompt`. */
+/** What `resolveHookOwnerId` found for the name of the request, also none: what the same run's `findPrompt` serves. */
 const resolvedPrompts = new ResolvedEntries<PromptEntry>();
 
 @Flow({
@@ -146,7 +146,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
   static override resolveHookEntryClass(rawInput: unknown, scope: ScopeEntry): Token | undefined {
     const promptName = (rawInput as { request?: { params?: { name?: unknown } } } | undefined)?.request?.params?.name;
     if (typeof promptName !== 'string') return undefined;
-    return (resolvedPrompts.peek(rawInput, promptName) ?? lookupPrompt(scope.prompts, promptName))?.record.provide;
+    return resolvedPrompts.find(rawInput, promptName, () => lookupPrompt(scope.prompts, promptName))?.record.provide;
   }
 
   logger = this.scopeLogger.child('GetPromptFlow');
@@ -245,7 +245,7 @@ export default class GetPromptFlow extends FlowBase<typeof name> {
     const { name } = this.state.required.input;
     this.logger.verbose(`findPrompt: looking for prompt with name "${name}"`);
 
-    const found = resolvedPrompts.take(this.rawInput, name) ?? lookupPrompt(this.scope.prompts, name);
+    const found = resolvedPrompts.find(this.rawInput, name, () => lookupPrompt(this.scope.prompts, name));
 
     if (!found) {
       this.logger.warn(`findPrompt: prompt "${name}" not found`);

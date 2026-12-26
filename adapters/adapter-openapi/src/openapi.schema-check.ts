@@ -29,10 +29,15 @@ export function compileSchemaCheck(jsonSchema: unknown): SchemaCheck {
 /** Stands beside `pattern` and `patternProperties`, so that `z.fromJSONSchema` hands the schema it made of them on. */
 const HAS_PATTERN = 'x-frontmcp-has-pattern';
 
+/** Stands beside the limit of {@link withMatchedNames}, whose refusal gets the message {@link TOO_LONG_TO_MATCH}. */
+const LIMITS_NAME = 'x-frontmcp-limits-name';
+const TOO_LONG_TO_MATCH = 'x-frontmcp-too-long-to-match';
+
 /** `z.fromJSONSchema` compiles every pattern without Unicode: a schema it registers gets those of {@link regExpOf}. */
 const patternRegistry = {
-  add(schema: z.ZodTypeAny, { [HAS_PATTERN]: hasPattern, ...meta }: Json): void {
+  add(schema: z.ZodTypeAny, { [HAS_PATTERN]: hasPattern, [LIMITS_NAME]: limitsName, ...meta }: Json): void {
     if (hasPattern) usePatternsAsRead(schema);
+    if (limitsName) markNameLimit(schema);
     if (Object.keys(meta).length > 0) z.globalRegistry.add(schema, meta);
   },
 };
@@ -45,7 +50,15 @@ interface SchemaParts {
   right?: z.ZodTypeAny;
   keyType?: z.ZodTypeAny;
   options?: z.ZodTypeAny[];
-  checks?: { _zod: { def: { check: string; format?: string; pattern?: RegExp; abort?: boolean } } }[];
+  checks?: {
+    _zod: { def: { check: string; format?: string; pattern?: RegExp; abort?: boolean; error?: () => string } };
+  }[];
+}
+
+function markNameLimit(schema: z.ZodTypeAny): void {
+  for (const { _zod: check } of (schema._zod.def as SchemaParts).checks ?? []) {
+    if (check.def.check === 'max_length') check.def.error = () => TOO_LONG_TO_MATCH;
+  }
 }
 
 function usePatternsAsRead(schema: z.ZodTypeAny, seen = new Set<z.ZodTypeAny>()): void {
@@ -90,9 +103,9 @@ type Issues = z.ZodError['issues'];
 function problemsOf(issues: Issues): SchemaProblem[] {
   return issues.flatMap((issue): SchemaProblem[] => {
     const { path, message } = issue;
-    // As `maxLength` counts them: an emoji is one character
-    const nameLength = issue.code === 'invalid_key' ? [...String(path.at(-1))].length : 0;
-    if (nameLength > MAX_MATCHED_NAME_LENGTH) {
+    if (issue.code === 'invalid_key' && isTooLongToMatch(issue)) {
+      // As `maxLength` counts them: an emoji is one character
+      const nameLength = [...String(path.at(-1))].length;
       const length = `a property name of ${nameLength} characters is longer than the ${MAX_MATCHED_NAME_LENGTH}`;
       return [{ path: path.slice(0, -1), message: `${length} that the patterns of the schema are matched with` }];
     }
@@ -100,6 +113,13 @@ function problemsOf(issues: Issues): SchemaProblem[] {
     if (branches.length !== 1) return [{ path, message }];
     return problemsOf(branches[0]).map((problem) => ({ ...problem, path: [...path, ...problem.path] }));
   });
+}
+
+/** Whether the limit of {@link withMatchedNames} refused a property name, not another keyword. */
+function isTooLongToMatch(issue: Issues[number]): boolean {
+  if (issue.message === TOO_LONG_TO_MATCH) return true;
+  if (issue.code === 'invalid_key') return (issue.issues as Issues).some(isTooLongToMatch);
+  return issue.code === 'invalid_union' && issue.errors.flat().some((of) => isTooLongToMatch(of as Issues[number]));
 }
 
 function isOtherType([first]: Issues): boolean {
@@ -595,7 +615,7 @@ function withMatchedNames(schema: Json): Json {
   const patterns = Object.keys((schema['patternProperties'] ?? {}) as Json);
   if (patterns.length === 0) return { ...schema };
   const { additionalProperties, propertyNames, ...open } = schema;
-  const matched = { type: 'string', maxLength: MAX_MATCHED_NAME_LENGTH };
+  const matched = { type: 'string', maxLength: MAX_MATCHED_NAME_LENGTH, [LIMITS_NAME]: true };
   const isClosed = additionalProperties === false;
   const names = {
     anyOf: [

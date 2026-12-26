@@ -123,7 +123,7 @@ const name = 'resources:read-resource' as const;
 export const resourceClassHooksJoin = entryClassHooksJoin({ flow: name, plan, contextStage: 'createResourceContext' });
 const { Stage } = FlowHooksOf<'resources:read-resource'>(name);
 
-/** Resources `resolveHookOwnerId` matched, reused by the same run's `findResource`. */
+/** What `resolveHookOwnerId` matched for the URI of the read, also none: what the same run's `findResource` serves. */
 const resolvedResources = new ResolvedEntries<{ instance: ResourceEntry; params: Record<string, string> }>();
 
 @Flow({
@@ -151,7 +151,8 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
   static override resolveHookEntryClass(rawInput: unknown, scope: ScopeEntry): Token | undefined {
     const uri = (rawInput as { request?: { params?: { uri?: unknown } } } | undefined)?.request?.params?.uri;
     if (typeof uri !== 'string') return undefined;
-    return (resolvedResources.peek(rawInput, uri) ?? scope.resources.findResourceForUri(uri))?.instance.record.provide;
+    return resolvedResources.find(rawInput, uri, () => scope.resources.findResourceForUri(uri))?.instance.record
+      .provide;
   }
 
   logger = this.scopeLogger.child('ReadResourceFlow');
@@ -263,8 +264,9 @@ export default class ReadResourceFlow extends FlowBase<typeof name> {
 
     // Try to find a resource that matches this URI
     // First try exact URI match, then template matching
-    const match =
-      resolvedResources.take(this.rawInput, uri) ?? (await resolveResourceForUri(this.scope.resources, uri));
+    const match = await resolvedResources.find(this.rawInput, uri, () =>
+      resolveResourceForUri(this.scope.resources, uri),
+    );
 
     if (!match) {
       this.logger.warn(`findResource: resource for URI "${loggedUri}" not found`);

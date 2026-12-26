@@ -33,10 +33,10 @@ export async function runOnOwnSlice<T>(
 ): Promise<T> {
   const source = sourceMetadataOf(metadata);
   const isRunning = (hook: HookEntry) => hook.metadata === source;
-  // An update of its ESM package took it from the registry during this run: it still has its own app's items to judge
+  // An update of its ESM package took it from the registry during this run: it still judges the items it is there for
   const isReplaced = !scope.hooks.getHooks().some(isRunning);
   const isLeftWith = (ownerId: string | undefined) =>
-    isReplaced && (source.owner?.id === ownerId || source.appliesTo === 'uncovered-apps');
+    isReplaced && scope.hooks.wouldRunFor({ metadata: source }, flow, ownerId);
   // An entry no app owns is judged by every hook when it is served, so every hook sees it in the list too
   const runsFor = new Map<string | undefined, boolean>();
   const applies = (ownerId: string | undefined): boolean => {
