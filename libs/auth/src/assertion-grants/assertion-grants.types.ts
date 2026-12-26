@@ -26,10 +26,40 @@ export interface IdJagGrantEntry extends AssertionGrantKeySource {
    */
   subjects?: 'provider' | 'server';
   /**
-   * The tenants its ID-JAGs may name, in `tenant` or in another claim `auth.tenant` reads, none shared with another
-   * `id-jag` entry; unset, they may name none. The provider of remote mode may name any in that other claim, unless set.
+   * Find the provider's keys through its metadata (OpenID Connect Discovery, then RFC 8414), read again within the hour.
+   * Not with `jwks` or `jwksUri`.
+   */
+  discovery?: boolean;
+  /**
+   * The tenant of every person this entry names. An ID-JAG that names another one, in `aud_tenant` or `tenant`, is
+   * refused. Set one of `tenant`, `audTenants` and `tenants`; with none, the entry's people have no tenant.
+   */
+  tenant?: string;
+  /** The tenant for each `aud_tenant` value an ID-JAG may carry; one with no value, or another, is refused. */
+  audTenants?: Record<string, string>;
+  /**
+   * The tenants its ID-JAGs may name themselves, in `tenant` or in another claim `auth.tenant` reads. Unset, they may
+   * name none; the provider of remote mode may then name any in that other claim.
    */
   tenants?: string[];
+  /**
+   * The customer this provider belongs to, in your own words. A tenant belongs to one organization: two `id-jag`
+   * entries that name the same tenant fail startup unless both have the same `organization`.
+   */
+  organization?: string;
+  /** The apps its people's tokens reach when incremental authorization is on (default none). */
+  apps?: string[];
+  /** Access token lifetime (default 3600, max 3600). */
+  accessTokenTtlSeconds?: number;
+  /** The longest an accepted ID-JAG may live, `exp - iat` (default 600, max 3600). */
+  maxAssertionLifetimeSeconds?: number;
+  /**
+   * Accept a client that does not authenticate (a public client, known by its `client_id` alone), so whoever holds an
+   * unused ID-JAG can redeem it. Without it, such a client needs an ID-JAG bound to a key it proves with DPoP, and is
+   * told the same for an issuer that has an entry and one that has none; with it, anyone can tell that this one has.
+   * @default false
+   */
+  allowPublicClients?: boolean;
 }
 
 /** One trusted issuer of JWT authorization grants under one profile, discriminated by `profile`. */
@@ -63,17 +93,13 @@ export interface AssertionGrantsOptions {
    */
   registry?: WagRegistryOptions;
   /**
-   * Accept a replay store that holds a used `jti` in this instance only (no conditional write, or memory in a
-   * distributed or serverless deployment); logs one warning (default false: such a store fails startup). With it,
-   * `maxAgents` counts agents in the shared token storage without a lock (per instance when there is none), and static
-   * entry ids are recorded without a lock and read back.
-   * @experimental
+   * Accept a token storage that records a used assertion (`jti`) in this instance only (no conditional write, or memory
+   * in a distributed or serverless deployment), so each instance accepts it once; logs one warning (default false: such
+   * a storage fails startup). For `wag` entries, `maxAgents` then counts agents in the shared token storage without a
+   * lock (per instance when there is none), and static entry ids are recorded without a lock and read back.
    */
   allowPerInstanceReplay?: boolean;
-  /**
-   * The claim a WAG token carries its tenant in, needed when `auth.tenant` is a function.
-   * @experimental
-   */
+  /** The claim a token carries the tenant of its entry in, needed when `auth.tenant` is a function. */
   tenantClaim?: string;
   /**
    * A static documentation URL added as `error_uri` to the refusals an administrator of this server must act on.
@@ -99,14 +125,16 @@ export interface AssertionGrantEntryFields extends AssertionGrantKeySource {
   issuer: string;
   /** A stored entry's revision; a configured entry has none. */
   version?: number;
-  /** Find the keys through the issuer's metadata (a `wag` entry). */
+  /** Find the keys through the issuer's metadata. */
   discovery?: boolean;
   subjectPrefix?: string;
   tenants?: readonly string[];
-  /** The one tenant an entry of another profile gives every token it issues. */
+  /** The one tenant an entry gives every token it issues. */
   tenant?: string;
-  /** The tenants an entry of another profile maps `aud_tenant` values to. */
+  /** The tenants an entry maps `aud_tenant` values to. */
   audTenants?: Readonly<Record<string, string>>;
+  /** The customer an `id-jag` entry's provider belongs to. */
+  organization?: string;
   /** The claim that tells apart the entries of one profile on one issuer. */
   match?: unknown;
 }

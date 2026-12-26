@@ -27,6 +27,8 @@ export interface EventSubscriber {
    * @experimental
    */
   workload?: { entry: string; issuer: string };
+  /** The `auth.assertionGrants` entry of a person an ID-JAG named, as their token names it, whatever `claims` hold. */
+  idJagEntry?: { entry: string; issuer: string };
 }
 
 /** An occurrence whose `data` has the type of the event's `payloadSchema`. */

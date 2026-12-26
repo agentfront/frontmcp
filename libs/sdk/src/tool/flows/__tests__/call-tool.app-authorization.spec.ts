@@ -122,6 +122,7 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
             authorized_apps: ['notes'],
             sub_id: { format: 'opaque', id: 'u1' },
             frontmcp_server: 'demo',
+            frontmcp_grant_start: 1_900_000_000,
             sid: undefined,
             org_id: 'acme',
             plan: { tier: 'pro' },

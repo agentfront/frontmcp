@@ -14,33 +14,69 @@ import {
 } from '../assertion-grants/assertion-grants.header';
 import { assertionGrantCacheKey, findAssertionGrantEntry } from '../assertion-grants/assertion-grants.lookup';
 import type { AssertionGrantEntryFields, IdJagGrantEntry } from '../assertion-grants/assertion-grants.types';
+import { wagTimeRefusal } from '../assertion-grants/wag/wag.claims';
+import { WAG_SIGNING_ALGORITHMS } from '../assertion-grants/wag/wag.constants';
+import { WagKeySource, type WagKeySourceDeps } from '../assertion-grants/wag/wag.keys';
+import { WagError } from '../assertion-grants/wag/wag.refusals';
 import { loadJose } from '../jwks/jose.loader';
 import { isSecureIdJagUrl } from './id-jag.config';
-import { ID_JAG_JWT_TYPE } from './id-jag.constants';
+import {
+  ID_JAG_CLOCK_TOLERANCE_SECONDS,
+  ID_JAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS,
+  ID_JAG_JWT_TYPE,
+} from './id-jag.constants';
+import { idJagTenantFor, isIdJagEntry } from './id-jag.token';
 
 export * from './id-jag.config';
 export * from './id-jag.constants';
 
-const CLOCK_TOLERANCE_SECONDS = 30;
+/** The refusals a client is told by name; see {@link IdJagRefusal}. */
+const REFUSALS_NAMED_TO_CLIENTS = [
+  'malformed',
+  'wrong_type',
+  'untrusted_issuer',
+  'invalid_signature',
+  'expired',
+  'wrong_audience',
+  'missing_claim',
+  'client_mismatch',
+  'wrong_resource',
+  'wrong_tenant',
+  'unsupported_algorithm',
+  'unsupported_header',
+] as const;
+
+/** The refusals only the server log names: the client learns that its ID-JAG was refused. */
+type IdJagLoggedRefusal =
+  | 'issued_in_future'
+  | 'lifetime_exceeded'
+  | 'key_fetch_failed'
+  | 'already_used'
+  | 'use_not_recorded'
+  | 'key_not_proven'
+  | 'reserved_subject';
+
+/** What a client is told of an ID-JAG it may not learn more about. */
+export const ID_JAG_REFUSED_DESCRIPTION = 'The identity assertion was refused';
+
+/** What a client is told of a refusal that is not named to it, where that says more than that it was refused. */
+const REFUSAL_TEXTS: Partial<Record<IdJagRefusal, string>> = {
+  key_not_proven: 'The identity assertion is bound to a key the request did not prove',
+  reserved_subject: 'The identity assertion names a reserved subject',
+};
 
 /** Why an ID-JAG was refused; the token endpoint answers each with `invalid_grant`. */
-export type IdJagRefusal =
-  | 'malformed'
-  | 'wrong_type'
-  | 'untrusted_issuer'
-  | 'invalid_signature'
-  | 'expired'
-  | 'wrong_audience'
-  | 'missing_claim'
-  | 'client_mismatch'
-  | 'wrong_resource'
-  | 'wrong_tenant'
-  | 'unsupported_algorithm'
-  | 'unsupported_header';
+export type IdJagRefusal = (typeof REFUSALS_NAMED_TO_CLIENTS)[number] | IdJagLoggedRefusal;
 
+/** A refused ID-JAG: `message` is what the client is told, `reason` and `cause` are for the server log. */
 export class IdJagError extends Error {
-  constructor(readonly reason: IdJagRefusal) {
-    super(`The identity assertion was refused: ${reason}`);
+  constructor(
+    readonly reason: IdJagRefusal,
+    options?: { cause?: unknown },
+  ) {
+    const isNamed = (REFUSALS_NAMED_TO_CLIENTS as readonly string[]).includes(reason);
+    const text = REFUSAL_TEXTS[reason] ?? ID_JAG_REFUSED_DESCRIPTION;
+    super(isNamed ? `${text}: ${reason}` : text, options);
     this.name = 'IdJagError';
   }
 }
@@ -70,10 +106,18 @@ export interface IdJagCheck {
   isThisResource(resource: string): boolean;
 }
 
-/** A verified ID-JAG and the entry whose keys verified it. */
+/** A verified ID-JAG, the entry whose keys verified it, and the tenant that entry puts its person in. */
 export interface IdJagVerification {
   claims: IdJagClaims;
   entry: IdJagGrantEntry;
+  tenant?: string;
+}
+
+/** An ID-JAG as read before its signature is checked: claims nothing vouches for yet, and the entry its `iss` names. */
+export interface UnverifiedIdJag {
+  claims: JWTPayload;
+  /** Undefined when no entry takes it: {@link IdJagVerifier.verify} refuses it as `untrusted_issuer`. */
+  entry: IdJagGrantEntry | undefined;
 }
 
 /** The entries of `auth.assertionGrants`: the verifier reads only those of the `id-jag` profile. */
@@ -86,7 +130,11 @@ export class IdJagVerifier {
   private readonly keySets = new Map<string, JWTVerifyGetKey>();
   private readonly idJagEntries: readonly IdJagGrantEntry[];
 
-  constructor(private readonly options: IdJagEntries) {
+  constructor(
+    private readonly options: IdJagEntries,
+    /** The network pieces and clock of `discovery`, replaced in tests only. */
+    private readonly deps: WagKeySourceDeps = {},
+  ) {
     this.idJagEntries = options.issuers.filter(isIdJagEntry);
   }
 
@@ -105,80 +153,122 @@ export class IdJagVerifier {
     return posesAsAnother ? undefined : subject;
   }
 
-  /** Verify an ID-JAG (draft §4.4.1) under its one entry's keys; it may be presented again until it expires. */
-  async verify(check: IdJagCheck): Promise<IdJagVerification> {
-    const { assertion } = check;
+  /** Read an ID-JAG without checking its signature: enough to refuse a request before any key is fetched. */
+  async read(assertion: string): Promise<UnverifiedIdJag> {
     const headerCheck = await checkAssertionHeader(assertion);
     if ('refusal' in headerCheck) throw new IdJagError(refusalOfHeader(headerCheck.refusal));
     if (headerCheck.header.profile !== ID_JAG_PROFILE) throw new IdJagError('wrong_type');
     const jose = await loadJose();
-
-    let unverified: JWTPayload;
+    let claims: JWTPayload;
     try {
-      unverified = jose.decodeJwt(assertion);
+      claims = jose.decodeJwt(assertion);
     } catch {
       throw new IdJagError('malformed');
     }
-    const found = this.entryFor(unverified);
+    return { claims, entry: this.foundFor(claims)?.entry };
+  }
+
+  /**
+   * Verify an ID-JAG (draft §4.4.1) under its one entry's keys. Whether it was presented before is not checked here:
+   * see `IdJagRedeemer`, which records its use once every check passed.
+   */
+  async verify(check: IdJagCheck): Promise<IdJagVerification> {
+    const { entry, position } = this.entryFor((await this.read(check.assertion)).claims);
+    const jose = await loadJose();
 
     let payload: JWTPayload;
     try {
-      ({ payload } = await jose.jwtVerify(assertion, await this.keysOf(found.entry, found.position), {
+      ({ payload } = await jose.jwtVerify(check.assertion, await this.keysOf(entry, position), {
         algorithms: [...ASSERTION_SIGNING_ALGORITHMS],
         typ: ID_JAG_JWT_TYPE,
-        issuer: found.entry.issuer,
+        issuer: entry.issuer,
         requiredClaims: ['exp', 'iat', 'jti', 'sub', 'aud'],
-        clockTolerance: CLOCK_TOLERANCE_SECONDS,
+        clockTolerance: ID_JAG_CLOCK_TOLERANCE_SECONDS,
+        currentDate: new Date(this.now()),
       }));
     } catch (error) {
-      throw new IdJagError(refusalFor(error));
+      throw new IdJagError(refusalFor(error), { cause: error });
     }
-    if (this.entryFor(payload).entry !== found.entry) throw new IdJagError('untrusted_issuer');
+    if (this.entryFor(payload).entry !== entry) throw new IdJagError('untrusted_issuer');
 
     const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
     if (audiences.length !== 1 || audiences[0] !== check.audience) throw new IdJagError('wrong_audience');
     if (!nonEmpty(payload.sub) || !nonEmpty(payload.jti) || !nonEmpty(payload['client_id'])) {
       throw new IdJagError('missing_claim');
     }
+    const timeRefusal = this.timeRefusal(entry, payload);
+    if (timeRefusal) throw new IdJagError(timeRefusal);
     if (payload['client_id'] !== check.clientId) throw new IdJagError('client_mismatch');
     const resources = payload['resource'] === undefined ? [] : [payload['resource']].flat();
     if (resources.some((resource) => typeof resource !== 'string' || !check.isThisResource(resource))) {
       throw new IdJagError('wrong_resource');
     }
-    if (payload['tenant'] !== undefined && !this.mayNameTenant(found.entry, payload['tenant'])) {
-      throw new IdJagError('wrong_tenant');
-    }
-    return { claims: payload as IdJagClaims, entry: found.entry };
+    const tenant = idJagTenantFor(entry, payload);
+    if ('refusal' in tenant) throw new IdJagError(tenant.refusal);
+    return {
+      claims: payload as IdJagClaims,
+      entry,
+      ...(tenant.tenant !== undefined && { tenant: tenant.tenant }),
+    };
   }
 
-  /** The one `id-jag` entry on the claims' `iss`, and its position among all entries. */
-  private entryFor(claims: JWTPayload): { entry: IdJagGrantEntry; position: number } {
+  /** Why the lifetime of an ID-JAG is refused: too long for its entry, or issued later than now. */
+  private timeRefusal(entry: IdJagGrantEntry, { exp, iat }: JWTPayload): IdJagRefusal | undefined {
+    const wholeSeconds = (value: unknown) => (typeof value === 'number' ? Math.floor(value) : value);
+    const refusal = wagTimeRefusal(
+      { exp: wholeSeconds(exp), iat: wholeSeconds(iat) },
+      {
+        now: Math.floor(this.now() / 1000),
+        maxAssertionLifetimeSeconds: entry.maxAssertionLifetimeSeconds ?? ID_JAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS,
+        toleranceSeconds: ID_JAG_CLOCK_TOLERANCE_SECONDS,
+      },
+    );
+    if (refusal === undefined || refusal === 'expired' || refusal === 'lifetime_exceeded') return refusal;
+    return refusal === 'iat_in_future' ? 'issued_in_future' : 'missing_claim';
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /** The one `id-jag` entry on the claims' `iss`, and its position among all entries; undefined without one. */
+  private foundFor(claims: JWTPayload): { entry: IdJagGrantEntry; position: number } | undefined {
     const found = findAssertionGrantEntry(this.options.issuers, ID_JAG_PROFILE, claims);
-    if ('refusal' in found || !isIdJagEntry(found.entry)) throw new IdJagError('untrusted_issuer');
+    if ('refusal' in found || !isIdJagEntry(found.entry)) return undefined;
     return { entry: found.entry, position: found.position };
   }
 
-  /** Whether `entry` may name `tenant`: one it lists. */
-  private mayNameTenant(entry: IdJagGrantEntry, tenant: unknown): boolean {
-    return nonEmpty(tenant) && entry.tenants?.includes(tenant) === true;
+  private entryFor(claims: JWTPayload): { entry: IdJagGrantEntry; position: number } {
+    const found = this.foundFor(claims);
+    if (!found) throw new IdJagError('untrusted_issuer');
+    return found;
   }
 
   private async keysOf(entry: IdJagGrantEntry, position: number): Promise<JWTVerifyGetKey> {
     const cacheKey = assertionGrantCacheKey(entry, position);
     const cached = this.keySets.get(cacheKey);
     if (cached) return cached;
-    const jose = await loadJose();
-    if (!entry.jwks && !isSecureIdJagUrl(entry.jwksUri ?? '')) throw new IdJagError('untrusted_issuer');
-    const keys = entry.jwks
-      ? jose.createLocalJWKSet(entry.jwks)
-      : jose.createRemoteJWKSet(new URL(entry.jwksUri ?? ''));
+    const keys = await this.keySourceOf(entry);
     this.keySets.set(cacheKey, keys);
     return keys;
   }
-}
 
-function isIdJagEntry(entry: AssertionGrantEntryFields): entry is IdJagGrantEntry {
-  return entry.profile === ID_JAG_PROFILE;
+  private async keySourceOf(entry: IdJagGrantEntry): Promise<JWTVerifyGetKey> {
+    const jose = await loadJose();
+    if (entry.jwks) return jose.createLocalJWKSet(entry.jwks);
+    if (entry.discovery === true && entry.jwksUri === undefined) return this.discoveredKeysOf(entry);
+    if (!isSecureIdJagUrl(entry.jwksUri ?? '')) throw new IdJagError('untrusted_issuer');
+    return jose.createRemoteJWKSet(new URL(entry.jwksUri ?? ''));
+  }
+
+  /** The keys the issuer's metadata names, fetched only from the public addresses its hosts resolve to. */
+  private discoveredKeysOf({ issuer }: IdJagGrantEntry): JWTVerifyGetKey {
+    // A local identity provider is configured by its own http loopback address; no other issuer reaches this machine
+    const allowLoopback = issuer.startsWith('http:') && isSecureIdJagUrl(issuer);
+    const context = allowLoopback ? { production: false } : {};
+    const algorithms = [...WAG_SIGNING_ALGORITHMS];
+    return new WagKeySource({ issuer, discovery: true, allowLoopback, algorithms }, context, this.deps).getKey;
+  }
 }
 
 /** The `error_description` for an ID-JAG sent to a server with no id-jag entry. */
@@ -198,9 +288,15 @@ function nonEmpty(value: unknown): value is string {
 }
 
 function refusalFor(error: unknown): IdJagRefusal {
+  if (error instanceof IdJagError) return error.reason;
+  if (error instanceof WagError) {
+    return error.reason === 'key_fetch_failed' ? 'key_fetch_failed' : 'unsupported_algorithm';
+  }
   const { code, claim } = error as { code?: string; claim?: string };
   if (code === 'ERR_JWT_EXPIRED') return 'expired';
   if (code === 'ERR_JWT_CLAIM_VALIDATION_FAILED') return claim === 'typ' ? 'wrong_type' : 'missing_claim';
   if (code === 'ERR_JWS_INVALID' || code === 'ERR_JWT_INVALID') return 'malformed';
+  // What fetching a `jwksUri` fails with: a timeout, an answer that is no key set, or an error of `fetch` itself
+  if (code === undefined || code === 'ERR_JWKS_TIMEOUT' || code === 'ERR_JOSE_GENERIC') return 'key_fetch_failed';
   return 'invalid_signature';
 }

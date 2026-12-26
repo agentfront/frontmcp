@@ -1191,8 +1191,8 @@ export interface TransparentAuthOptionsInterface {
    * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
    * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
    * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
-   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
-   * ones its ID-JAGs may name.
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` names count for its issuer too, and are the only
+   * ones its people may be in.
    * @default none: only the server's own issuer names tenants
    */
   issuerTenants?: IssuerTenants;
@@ -1290,8 +1290,8 @@ export interface LocalAuthOptionsInterface {
    * nor for `authorities.claimsMapping.tenantId`. A tenant is compared as `tenant` returns it. The other issuers are
    * `providerConfig.additionalIssuers`, any with `providerConfig.verifyIssuer: false` (`''` to a function, for a token
    * without an `iss`), and in local mode the providers that sign its users in. A function gets the issuer without a
-   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` lists count for its issuer too, and are the only
-   * ones its ID-JAGs may name.
+   * trailing slash. The tenants an `id-jag` entry of `assertionGrants` names count for its issuer too, and are the only
+   * ones its people may be in.
    * @default none: only the server's own issuer names tenants
    */
   issuerTenants?: IssuerTenants;

@@ -8,6 +8,7 @@ import {
   RESERVED_SUBJECT_NAMESPACES,
   WORKLOAD_SUBJECT_NAMESPACE,
 } from './assertion-grants.constants';
+import { assertionGrantTenantsOf } from './assertion-grants.tenants';
 import type { AssertionGrantEntryFields, AssertionGrantKeySource } from './assertion-grants.types';
 
 const ENTRY_ID = /^[a-z0-9-]{1,64}$/;
@@ -110,24 +111,34 @@ export function assertionGrantSubjectConflict(entries: readonly AssertionGrantEn
 /** Why two `id-jag` entries could put their users in one tenant, or undefined: see the checks below. */
 export function assertionGrantTenantConflict(entries: readonly AssertionGrantEntryFields[]): string | undefined {
   const idJagEntries = entries.filter((entry) => entry.profile === ID_JAG_PROFILE);
-  // id-jag entries list disjoint tenants
-  const listedBy = new Map<string, string>();
+  // A tenant belongs to one organization: entries share it only when each names that same organization
+  const namedBy = new Map<string, AssertionGrantEntryFields>();
   for (const entry of idJagEntries) {
-    for (const tenant of new Set(entry.tenants ?? [])) {
-      const other = listedBy.get(tenant);
-      if (other !== undefined) return `tenant '${tenant}' is listed by both ${other} and ${entryLabel(entry)}`;
-      listedBy.set(tenant, entryLabel(entry));
+    for (const tenant of assertionGrantTenantsOf(entry) ?? []) {
+      const other = namedBy.get(tenant);
+      if (other !== undefined && !isOfOneOrganization(other, entry)) {
+        return (
+          `tenant '${tenant}' is listed by both ${entryLabel(other)} and ${entryLabel(entry)}; ` +
+          'when both are providers of one organization, give both the same organization'
+        );
+      }
+      namedBy.set(tenant, entry);
     }
   }
-  // Once an entry of another profile names a tenant, every id-jag entry lists its own
+  // Once an entry of another profile names a tenant, every id-jag entry names its own
   const namesTenant = entries.find(
     (entry) => entry.profile !== ID_JAG_PROFILE && (entry.tenant !== undefined || entry.audTenants !== undefined),
   );
-  const unlisted = idJagEntries.find((entry) => entry.tenants === undefined);
+  const unlisted = idJagEntries.find((entry) => assertionGrantTenantsOf(entry) === undefined);
   if (namesTenant && unlisted) {
     return `${entryLabel(namesTenant)} names a tenant, so every id-jag entry lists its tenants; ${entryLabel(unlisted)} lists none`;
   }
   return undefined;
+}
+
+/** Whether two entries say that they are providers of the same organization; one that names none stands alone. */
+function isOfOneOrganization(left: AssertionGrantEntryFields, right: AssertionGrantEntryFields): boolean {
+  return left.organization !== undefined && left.organization === right.organization;
 }
 
 /** Why these entries cannot be used together, or undefined: the first refusal of the checks above. */

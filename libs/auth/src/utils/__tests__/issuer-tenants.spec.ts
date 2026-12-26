@@ -34,6 +34,17 @@ describe('mayIssuerNameTenant', () => {
     expect(mayIssuerNameTenant({ assertionGrants: { issuers } }, 'https://other.example.com', 'globex')).toBe(false);
   });
 
+  it('counts the tenant or audTenants of an id-jag entry too', () => {
+    const issuers = [
+      { profile: 'id-jag', issuer: PARTNER, audTenants: { 'ws-1': 'globex' } },
+      { profile: 'id-jag', issuer: 'https://other.example.com', tenant: 'acme' },
+    ];
+
+    expect(mayIssuerNameTenant({ assertionGrants: { issuers } }, PARTNER, 'globex')).toBe(true);
+    expect(mayIssuerNameTenant({ assertionGrants: { issuers } }, PARTNER, 'ws-1')).toBe(false);
+    expect(mayIssuerNameTenant({ assertionGrants: { issuers } }, 'https://other.example.com', 'acme')).toBe(true);
+  });
+
   it('allows no tenant without either', () => {
     expect(mayIssuerNameTenant({}, PARTNER, 'acme')).toBe(false);
     expect(mayIssuerNameTenant(undefined, PARTNER, 'acme')).toBe(false);

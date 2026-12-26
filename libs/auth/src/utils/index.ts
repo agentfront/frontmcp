@@ -64,6 +64,7 @@ export { secretFromEnv } from './secret-env';
 export {
   grantTimeClaims,
   grantTimesOfToken,
+  isIssuedWithoutGrantStart,
   isReservedJwtClaim,
   isUnverifiedEmail,
   signInClaimsOf,

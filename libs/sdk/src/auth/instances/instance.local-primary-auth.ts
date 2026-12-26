@@ -20,24 +20,27 @@ import {
   grantTimeClaims,
   grantTimesOf,
   idJagClaimsSayWhoseUser,
-  IdJagError,
-  IdJagVerifier,
+  idJagEntryKeys,
+  IdJagLiveEntries,
+  IdJagRedeemer,
+  idJagTenantSetupProblem,
   incrementalAuthRequiresSignIn,
   InMemoryAuthorizationStore,
   InMemoryConsentStore,
   InMemoryFederatedAuthSessionStore,
   InMemoryOrchestratedTokenStore,
-  isAnonymousSubject,
   isAssertionGrantAddressPinned,
+  isAssertionGrantToken,
   isGrantRedeemedError,
+  isIdJagToken,
   isOwnResource,
   isPersistentTokenStorage,
+  isRecordOfAssertionGrant,
   isRedisTokenStorage,
   isReservedJwtClaim,
   isReservedPersonSubject,
   isSqliteTokenStorage,
   issuerSubjectIdentifier,
-  isUnverifiedEmail,
   isWorkloadSubject,
   JwksService,
   JWT_BEARER_GRANT_TYPE,
@@ -45,6 +48,7 @@ import {
   meetsRecordedClientAuth,
   providerAddressProblem,
   providerNamesOtherIssuers,
+  redeemsIdJags,
   refreshTokenFamilyOfCode,
   requiresSignedInBrowser,
   reservePrincipalClaims,
@@ -61,14 +65,11 @@ import {
   tokenStorageKeyHashSecret,
   tokenVerifyFailureOf,
   unforwardedTenantClaim,
-  UNLISTED_TENANT_MESSAGE,
-  unlistedIdJagTenantOf,
   unverifiedLocalSignIn,
   vaultSecretFromEnv,
   verifyClientAssertion,
   verifyDpopProof,
   verifyPkce,
-  WAG_GRANT_PROFILE,
   WagRegistry,
   wagRegistryMacKey,
   type AssertionGrantsOptions,
@@ -82,6 +83,10 @@ import {
   type GrantSubject,
   type GrantSubjectPolicy,
   type GrantTimes,
+  type IdJagClientCheck,
+  type IdJagEntryKeyOf,
+  type IdJagRedemptionRequest,
+  type IdJagTokenError,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -93,7 +98,6 @@ import {
   type TokenRefreshCallback,
   type TokenStorageConfig,
   type OrchestratedTokenStore as TokenStore,
-  type TokenTenantOptions,
   type UnverifiedSignInOptions,
   type VerifyResult,
   type WagStore,
@@ -123,6 +127,7 @@ import {
   ProviderScope,
   resourceUriMatches,
   type AuthOptionsInput,
+  type EventSubscriber,
   type FrontMcpLogger,
   type JWK,
   type ScopeEntry,
@@ -147,6 +152,7 @@ import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
+import { AssertionGrantStartupError, prepareAssertionReplayStore } from '../assertion-replay-store';
 import { isIncrementalAuthEnabled } from '../authorized-apps.utils';
 import { CimdService } from '../cimd';
 import { createCredentialsProviders } from '../credentials';
@@ -571,7 +577,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * would write and read back its own nonce and both would win.
    */
   private ticketReplayStorage?: Promise<StorageAdapter>;
-  private idJagVerifier?: IdJagVerifier;
+  private idJagRedeemerImpl?: IdJagRedeemer;
+  private idJagLiveEntriesImpl?: IdJagLiveEntries;
+  private idJagEntryKeyImpl?: IdJagEntryKeyOf;
 
   /**
    * Per-session encrypted credential vault (Checkpoint 3b). Backs
@@ -760,6 +768,25 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Whether the claims of a token of this server say whose user its person is ({@link idJagClaimsSayWhoseUser}). */
   saysWhoseUser(claims: Readonly<Record<string, unknown>>): boolean {
     return idJagClaimsSayWhoseUser(claims, this.assertionGrantsOptions?.issuers ?? [], this.ownSubjectIssuer());
+  }
+
+  /** The `id-jag` entries configured now, which the tokens issued under them are checked against. */
+  private get idJagLiveEntries(): IdJagLiveEntries {
+    this.idJagLiveEntriesImpl ??= new IdJagLiveEntries(this.assertionGrantsOptions?.issuers ?? [], this.idJagEntryKey);
+    return this.idJagLiveEntriesImpl;
+  }
+
+  private get idJagEntryKey(): IdJagEntryKeyOf {
+    return (this.idJagEntryKeyImpl ??= idJagEntryKeys(this.secret));
+  }
+
+  /**
+   * Whether a stored owner may still stand for a person an ID-JAG named: only while the issuer their token was issued
+   * under has an entry. A changed entry ends the token, and leaves the work its people started. An owner that a release
+   * candidate stored names no entry, so nothing says that it still has one.
+   */
+  mayKeepAssertedOwner({ claims, idJagEntry }: Pick<EventSubscriber, 'claims' | 'idJagEntry'>): boolean {
+    return idJagEntry === undefined ? !isIdJagToken(claims) : this.idJagLiveEntries.hasIssuer(idJagEntry.issuer);
   }
 
   /** Who named a stored grant's subject; a grant stored without it is read by mode (see the docs on upgrading). */
@@ -1099,11 +1126,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     });
   }
 
-  /** Whether this server redeems assertion grants and the token's `gty` names one; verification checks the claim. */
+  /** Whether this server redeems assertion grants and the token says it is from one; verification checks the claim. */
   isAssertionGrantToken(token: string): boolean {
-    if (!this.assertionGrantsOptions) return false;
-    const gty = decodeJwtPayloadSafe(token)?.['gty'];
-    return gty === JWT_BEARER_GRANT_TYPE || gty === WAG_GRANT_PROFILE;
+    return this.assertionGrantsOptions !== undefined && isAssertionGrantToken(decodeJwtPayloadSafe(token) ?? {});
   }
 
   /** The resource an assertion grant's token is for: the request's resource, on the pinned issuer's origin if pinned. */
@@ -1822,10 +1847,10 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // A code issued before a namespace was reserved for workloads or clients is not redeemed for a person, nor is one
     // that adds an app to a grant which ended since
     const grantEnded = grantHasEnded(grantTimesOf(codeRecord));
-    if (grantEnded || this.isReservedPersonSubject(codeRecord.userSub)) {
-      this.logger.warn(
-        `Authorization code refused: ${grantEnded ? 'its grant has ended' : 'its subject is in a reserved namespace'}`,
-      );
+    const isReserved = this.isReservedPersonSubject(codeRecord.userSub);
+    if (grantEnded || isReserved || isRecordOfAssertionGrant(codeRecord)) {
+      const reason = isReserved ? 'its subject is in a reserved namespace' : 'it is not from a sign-in';
+      this.logger.warn(`Authorization code refused: ${grantEnded ? 'its grant has ended' : reason}`);
       await this.authorizationStore.deleteAuthorizationCode(code);
       if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {
         await this.discardPendingProviderTokens(codeRecord.pendingAuthId);
@@ -1994,7 +2019,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       const cimd = this.cimdService;
       if (cimd?.enabled && cimd.isCimdClientId(clientId)) {
         const { metadata } = await cimd.resolveClientMetadata(clientId);
-        if (metadata) cimd.assertSupportedClient(metadata);
+        if (metadata) cimd.assertSupportedClient(metadata, grantType);
         if (metadata?.token_endpoint_auth_method === 'private_key_jwt') {
           await cimd.verifyClientAssertion(metadata, {
             audiences: [],
@@ -2137,9 +2162,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return { error: 'invalid_dpop_proof', error_description: 'The refresh token is bound to another DPoP key' };
     }
 
-    // No grant for a reserved namespace issues refresh tokens, so a family for such a subject ends here
-    if (this.isReservedPersonSubject(tokenRecord.userSub)) {
-      this.logger.warn('Refresh token refused: its subject is in a reserved namespace');
+    // No grant for a reserved namespace, and no assertion grant, issues refresh tokens, so such a family ends here
+    const isReserved = this.isReservedPersonSubject(tokenRecord.userSub);
+    if (isReserved || isRecordOfAssertionGrant(tokenRecord)) {
+      const reason = isReserved ? 'its subject is in a reserved namespace' : 'it is not from a sign-in';
+      this.logger.warn(`Refresh token refused: ${reason}`);
       await this.revokeRefreshTokenAndFamily(refreshToken);
       return { error: 'invalid_grant', error_description: 'Refresh token is invalid or expired' };
     }
@@ -2378,34 +2405,49 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return (this.options as { tenant?: TenantResolver }).tenant;
   }
 
-  /** The store used WAG `jti` values and admitted agents are recorded in; set at startup. */
-  private wagStore?: WagStore;
+  /** The store used assertions (`jti`) and admitted WAG agents are recorded in; set at startup. */
+  private assertionStore?: WagStore;
   private wagSharedAgentStore?: WagStore;
   private wagRedeemerImpl?: WagRedeemer;
   /** The store-backed registry of `wag` entries (`auth.assertionGrants.registry`); set at startup. */
   private wagRegistryImpl?: WagRegistry;
 
   /**
-   * With a `wag` entry or the registry: refuse a tenant setup the server could not read back, say WAG support is
-   * experimental, probe the replay store, choose where `jti` records live, bind each static WAG entry id, and open the
-   * registry.
+   * With `auth.assertionGrants`: refuse a tenant setup the server could not read back from its tokens, and choose the
+   * store that records each used assertion once for every instance; then what WAG needs besides.
    */
-  private async initializeWagStore(): Promise<void> {
+  private async initializeAssertionGrants(): Promise<void> {
     const grants = this.assertionGrantsOptions;
-    if (!grants || !this.hasWagEntries()) return;
+    if (!grants) return;
+    const problem = idJagTenantSetupProblem(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
+    if (problem !== undefined) throw new AssertionGrantStartupError(problem);
+    if (this.hasWagEntries()) await this.initializeWagStore(grants);
+    else if (redeemsIdJags(grants.issuers)) this.assertionStore = await this.prepareAssertionStore(grants);
+  }
+
+  private prepareAssertionStore(grants: AssertionGrantsOptions): Promise<StorageAdapter> {
+    return prepareAssertionReplayStore({
+      persistent: this.storageAdapter,
+      allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
+      deployment: getRuntimeContext().deployment,
+      logger: this.logger,
+      createMemory: () => this.createAssertionMemoryStore(),
+    });
+  }
+
+  /**
+   * With a `wag` entry or the registry: refuse a tenant setup the server could not read back, say WAG support is
+   * experimental, choose where `jti` records live, bind each static WAG entry id, and open the registry.
+   */
+  private async initializeWagStore(grants: AssertionGrantsOptions): Promise<void> {
     const wag = await loadWagModules();
     wag.checkWagTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
     wag.checkWagRegistryTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
     wag.announceWagSupport(this.logger, this.dpopOptions?.required === true);
     const entries = wag.wagEntriesOf(grants);
-    const store = await wag.prepareWagReplayStore({
-      persistent: this.storageAdapter,
-      allowPerInstanceReplay: grants.allowPerInstanceReplay === true,
-      deployment: getRuntimeContext().deployment,
-      logger: this.logger,
-      createMemory: () => this.createWagMemoryStore(),
-      agentCapEntry: entries.find((entry) => entry.maxAgents !== undefined)?.id,
-    });
+    const store = await this.prepareAssertionStore(grants);
+    const agentCapEntry = entries.find((entry) => entry.maxAgents !== undefined)?.id;
+    if (agentCapEntry !== undefined) await wag.checkCompareAndSet(store, agentCapEntry);
     await wag.bindStaticWagEntries(
       {
         store: this.storageAdapter ?? store,
@@ -2414,7 +2456,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       },
       entries,
     );
-    this.wagStore = store;
+    this.assertionStore = store;
     // Replay kept in memory next to a shared store without conditional writes (KV): agents are admitted there
     if (
       this.storageAdapter &&
@@ -2445,7 +2487,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       persistent: this.storageAdapter,
       deployment: getRuntimeContext().deployment,
       logger: this.logger,
-      memory: async () => (replayStore instanceof MemoryStorageAdapter ? replayStore : this.createWagMemoryStore()),
+      memory: async () =>
+        replayStore instanceof MemoryStorageAdapter ? replayStore : this.createAssertionMemoryStore(),
     });
     const { createAuthoritiesEngine } = await import('../../front-mcp/authorities-engine.js');
     const fallbackEngine = createAuthoritiesEngine({});
@@ -2505,10 +2548,11 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Whether a token this server issued may still be used: a WAG token only while its entry is live, failing closed.
-   * @experimental
+   * Whether a token this server issued may still be used: one of an assertion grant only while its entry is live. An
+   * ID-JAG's token ends once its entry is removed or changed; a WAG token fails closed when the registry can't be read.
    */
   async isIssuedTokenLive(claims: Record<string, unknown>): Promise<boolean> {
+    if (isIdJagToken(claims)) return this.idJagLiveEntries.isLive(claims);
     const { workload } = detectPrincipal(claims, { issuedHere: true });
     return workload === undefined || this.isWorkloadEntryLive(workload);
   }
@@ -2538,11 +2582,17 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /** A dedicated in-memory store that never drops a live key before its TTL. */
-  private async createWagMemoryStore(): Promise<StorageAdapter> {
+  private async createAssertionMemoryStore(): Promise<StorageAdapter> {
     const memory = new MemoryStorageAdapter();
     await memory.connect();
     this.storageClosers.push(() => memory.disconnect());
     return memory;
+  }
+
+  private async readyAssertionStore(): Promise<WagStore> {
+    await this.ready;
+    if (!this.assertionStore) throw new Error('The store of used assertions is not ready');
+    return this.assertionStore;
   }
 
   private async wagRedeemer(): Promise<WagRedeemer> {
@@ -2558,17 +2608,13 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       },
       {
         logger: wag.redactingLogger(this.logger),
-        store: async () => {
-          await this.ready;
-          if (!this.wagStore) throw new Error('The WAG replay store is not ready');
-          return this.wagStore;
-        },
+        store: () => this.readyAssertionStore(),
         sharedAgentStore: async () => {
           await this.ready;
           return this.wagSharedAgentStore;
         },
         limiter: () => this.ownRateLimiter(),
-        sign: (claims) => this.signWagToken(claims),
+        sign: (claims) => this.signAssertionGrantToken(claims),
         issuingServer: issuingServerClaim(this.serverName),
         ...(grants.registry !== undefined && {
           registry: {
@@ -2597,8 +2643,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return (await this.wagRedeemer()).redeem(request);
   }
 
-  /** Sign a WAG access token whose claims, `iss`, `iat`, `exp` and `jti` included, are already built. */
-  private async signWagToken(claims: Record<string, unknown>): Promise<string> {
+  /** Sign an assertion grant's access token whose claims, `iss`, `iat`, `exp` and `jti` included, are already built. */
+  private async signAssertionGrantToken(claims: Record<string, unknown>): Promise<string> {
     const { SignJWT } = await loadJose();
     return new SignJWT({ ...claims })
       .setProtectedHeader(this.tokenKeys.protectedHeader())
@@ -2639,135 +2685,66 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4): the client authenticates as
-   * registered (a public client by its id alone), the ID-JAG is verified for it, and the access token names the
-   * ID-JAG's subject (after its entry's `subjectPrefix`) with the identity provider that named it (`sub_id`, unless its
-   * entry says that the subjects are this server's own), its client, and the ID-JAG's scopes within `allowedScopes`.
-   * Its audience is this server. No refresh token: the client presents the ID-JAG again (§4.4.3).
+   * Redeem an ID-JAG (SEP-990, draft-ietf-oauth-identity-assertion-authz-grant §4.4) once: the client authenticates as
+   * registered here or as its document declares, the ID-JAG is verified for it, and the access token names the ID-JAG's
+   * subject (after its entry's `subjectPrefix`) with the identity provider that named it (`sub_id`, unless its entry
+   * says that the subjects are this server's own), its client, and the ID-JAG's scopes within `allowedScopes`. Its
+   * audience is this server. No refresh token: the client asks its identity provider for a new ID-JAG.
    */
-  async issueIdJagToken(request: {
-    clientId: string;
-    clientSecret?: string;
-    clientAssertion: ClientAssertionInput;
-    assertion: string;
-    requestedScopes: string[];
-    audience: string;
-    issuer: string;
-    isThisResource(resource: string): boolean;
-    dpopJkt?: string;
-  }): Promise<TokenResponse | { error: string; error_description: string }> {
-    const options = this.assertionGrantsOptions;
-    if (!options) {
-      return { error: 'unsupported_grant_type', error_description: 'This server does not accept identity assertions' };
-    }
-    const authenticated = await this.authenticateIdJagClient(request);
-    if (authenticated) return authenticated;
-
-    this.idJagVerifier ??= new IdJagVerifier(options);
-    const verifier = this.idJagVerifier;
-    let verified: Awaited<ReturnType<IdJagVerifier['verify']>>;
-    try {
-      verified = await verifier.verify({
-        assertion: request.assertion,
-        audience: request.issuer,
-        clientId: request.clientId,
-        isThisResource: request.isThisResource,
-      });
-    } catch (err) {
-      if (!(err instanceof IdJagError)) throw err;
-      this.logger.warn(`Identity assertion refused at token endpoint: ${err.reason}`);
-      return { error: 'invalid_grant', error_description: err.message };
-    }
-    const { claims, entry } = verified;
-    if (claims.cnf !== undefined && (claims.cnf.jkt === undefined || claims.cnf.jkt !== request.dpopJkt)) {
-      return {
-        error: 'invalid_grant',
-        error_description: 'The identity assertion is bound to a key the request did not prove',
-      };
-    }
-
-    const subject = verifier.subjectOf(entry, claims.sub);
-    if (subject === undefined || isAnonymousSubject(subject) || this.isReservedPersonSubject(subject)) {
-      return { error: 'invalid_grant', error_description: 'The identity assertion names a reserved subject' };
-    }
-    const allowedScopes = (this.options as { allowedScopes?: string[] }).allowedScopes;
-    const assertedScopes = grantScopes(claims.scope?.split(' ') ?? [], allowedScopes);
-    const scopes = request.requestedScopes.length
-      ? assertedScopes.filter((scope) => request.requestedScopes.includes(scope))
-      : assertedScopes;
-
-    const tokenClaims = {
-      sub: subject,
-      ...(entry.subjects !== 'server' && {
-        [SUBJECT_ID_CLAIM]: issuerSubjectIdentifier(normalizeIssuer(entry.issuer), subject),
-      }),
-      client_id: request.clientId,
-      gty: JWT_BEARER_GRANT_TYPE,
-      scope: scopes.join(' '),
-      ...(claims.email !== undefined && { email: claims.email }),
-      ...(isUnverifiedEmail(claims) && { email_verified: false }),
-      ...(claims.name !== undefined && { name: claims.name }),
-      ...(claims.tenant !== undefined && { tenant: claims.tenant }),
-      ...(request.dpopJkt !== undefined && { cnf: { jkt: request.dpopJkt } }),
-      ...issuingServerClaim(this.serverName),
-    };
-    const tenant = unlistedIdJagTenantOf(
-      entry,
-      { ...tokenClaims, iss: request.issuer, aud: request.audience },
-      { tenant: (this.options as TokenTenantOptions).tenant, ownIssuer: this.ownSubjectIssuer() },
-    );
-    if (tenant !== undefined) {
-      this.logger.warn(`Identity assertion refused at token endpoint: ${UNLISTED_TENANT_MESSAGE}`, {
-        issuer: entry.issuer,
-        tenant,
-      });
-      return { error: 'invalid_grant', error_description: new IdJagError('wrong_tenant').message };
-    }
-
-    const { SignJWT } = await loadJose();
-    const accessToken = await new SignJWT(tokenClaims)
-      .setProtectedHeader(this.tokenKeys.protectedHeader())
-      .setIssuedAt()
-      .setIssuer(request.issuer)
-      .setAudience(request.audience)
-      .setExpirationTime(`${this.accessTokenTtlSeconds}s`)
-      .setJti(randomUUID())
-      .sign(await this.tokenKeys.signingKey());
-    this.logger.info(`Token issued for an identity assertion to client: ${request.clientId}`);
-    return {
-      access_token: accessToken,
-      token_type: request.dpopJkt === undefined ? 'Bearer' : 'DPoP',
-      expires_in: this.accessTokenTtlSeconds,
-      ...(scopes.length > 0 ? { scope: scopes.join(' ') } : {}),
-    };
+  async redeemIdJag(
+    request: IdJagRedemptionRequest & { clientSecret?: string; clientAssertion: ClientAssertionInput },
+  ): Promise<TokenResponse | IdJagTokenError> {
+    const client = await this.idJagClientCheck(request);
+    return 'error' in client ? client : this.idJagRedeemer().redeem(request, client);
   }
 
-  /** Authenticate the client of a jwt-bearer request as registered: undefined when it may redeem an ID-JAG. */
-  private async authenticateIdJagClient(request: {
+  private idJagRedeemer(): IdJagRedeemer {
+    return (this.idJagRedeemerImpl ??= new IdJagRedeemer(
+      {
+        grants: this.assertionGrantsOptions ?? { issuers: [] },
+        allowedScopes: (this.options as { allowedScopes?: string[] }).allowedScopes,
+        tenant: this.tenantResolver(),
+        tenantRequired: (this.options as { tenantRequired?: boolean }).tenantRequired,
+        ownIssuer: () => this.ownSubjectIssuer(),
+        incrementalAuth: isIncrementalAuthEnabled(this.options as Parameters<typeof isIncrementalAuthEnabled>[0]),
+      },
+      {
+        logger: this.logger,
+        store: () => this.readyAssertionStore(),
+        sign: (claims) => this.signAssertionGrantToken(claims),
+        entryKey: this.idJagEntryKey,
+        issuingServer: issuingServerClaim(this.serverName),
+        isReservedSubject: (subject) => this.isReservedPersonSubject(subject),
+      },
+    ));
+  }
+
+  /** How the client of an ID-JAG request is authenticated; an error for one neither registered nor known by a URL. */
+  private async idJagClientCheck(request: {
     clientId: string;
     clientSecret?: string;
     clientAssertion: ClientAssertionInput;
-  }): Promise<{ error: string; error_description: string } | undefined> {
+  }): Promise<IdJagClientCheck | IdJagTokenError> {
+    const { clientId, clientAssertion } = request;
     const invalidClient = { error: 'invalid_client', error_description: 'Client authentication failed' };
-    const registered = await this.dcrClientRegistry.load(request.clientId);
-    const isCimdClient = !!this.cimdService?.enabled && this.cimdService.isCimdClientId(request.clientId);
-    if (!registered && !isCimdClient) {
+    const registered = await this.dcrClientRegistry.load(clientId);
+    const readsDocument = !!this.cimdService?.enabled && this.cimdService.isCimdClientId(clientId);
+    if (!registered && !readsDocument) {
       this.logger.warn('Client authentication failed at token endpoint (jwt-bearer): unknown client');
       return invalidClient;
     }
-    if (registered && registered.token_endpoint_auth_method !== 'none') {
-      if (!(await this.authenticatesClient(registered, request))) {
+    const authenticate = async () => {
+      const isConfidential = registered !== undefined && registered.token_endpoint_auth_method !== 'none';
+      if (isConfidential && !(await this.authenticatesClient(registered, request))) {
         this.logger.warn('Client authentication failed at token endpoint (jwt-bearer)');
         return invalidClient;
       }
-    }
-    const declared = await this.checkDeclaredGrant(
-      request.clientId,
-      JWT_BEARER_GRANT_TYPE,
-      request.clientAssertion,
-      registered,
-    );
-    return 'error' in declared ? declared : undefined;
+      const declared = await this.checkDeclaredGrant(clientId, JWT_BEARER_GRANT_TYPE, clientAssertion, registered);
+      if ('error' in declared) return declared;
+      return { authenticated: isConfidential || (declared.authMethod ?? 'none') !== 'none' };
+    };
+    const presentsCredentials = request.clientSecret !== undefined || clientAssertion.assertion !== undefined;
+    return { readsDocument, presentsCredentials, authenticate };
   }
 
   /** The failed sign-ins and client secrets of the last minutes, by kind and address; each instance counts its own. */
@@ -2925,7 +2902,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Swap in persistent (Redis/SQLite) stores when configured. Runs before the
     // server signals ready, so flows always see the final store instances.
     await this.initializeStores();
-    await this.initializeWagStore();
+    await this.initializeAssertionGrants();
 
     // Bridge declarative `auth.providers` (local-mode multi-provider
     // orchestration) into the upstream-provider registry so the federated

@@ -695,6 +695,7 @@ export {
   // Sign-in policy
   grantTimeClaims,
   grantTimesOfToken,
+  isIssuedWithoutGrantStart,
   isReservedJwtClaim,
   isUnverifiedEmail,
   signInClaimsOf,
