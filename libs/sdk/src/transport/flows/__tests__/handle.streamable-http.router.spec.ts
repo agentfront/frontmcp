@@ -6,7 +6,7 @@
  * - initialize (POST with initialize method)
  * - message (generic JSON-RPC methods)
  * - extApps (ui/* methods)
- * - elicitResult (POST with valid elicitation result body)
+ * - elicitResult (POST with a JSON-RPC response: the client's answer to a question of the server)
  */
 
 import { classifyStreamableHttpRequest, stateSchema } from '../handle.streamable-http.flow';
@@ -111,6 +111,16 @@ describe('HandleStreamableHttpFlow - router stage', () => {
         body: { jsonrpc: '2.0', id: 1, result: { action: 'accept', content: {} } },
       });
       expect(result).toEqual({ requestType: 'elicitResult' });
+    });
+
+    it.each([
+      ['a result', { id: 1, result: { roots: [] } }, { requestType: 'elicitResult' }],
+      ['an empty result', { id: 'ping-1', result: {} }, { requestType: 'elicitResult' }],
+      ['an error', { id: 1, error: { code: -32601, message: 'Method not found' } }, { requestType: 'elicitResult' }],
+      ['a result without an id', { result: { roots: [] } }, { error: 'Invalid Request' }],
+      ['an id alone', { id: 1 }, { error: 'Invalid Request' }],
+    ])('should route the answer to another question as elicitResult: %s', (_what, message, expected) => {
+      expect(classifyStreamableHttpRequest({ method: 'POST', body: { jsonrpc: '2.0', ...message } })).toEqual(expected);
     });
 
     it('should return error for POST with no method', () => {

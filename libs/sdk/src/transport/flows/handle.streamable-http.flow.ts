@@ -1,6 +1,13 @@
 import type { StoredSession } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { CallToolResultSchema, ElicitResultSchema, RequestSchema, type RequestId } from '@frontmcp/protocol';
+import {
+  CallToolResultSchema,
+  ElicitResultSchema,
+  isJSONRPCErrorResponse,
+  isJSONRPCResultResponse,
+  RequestSchema,
+  type RequestId,
+} from '@frontmcp/protocol';
 
 import { publicSessionExpiresAt } from '../../auth/flows/session.verify.flow';
 import { createSessionId } from '../../auth/session/utils/session-id.utils';
@@ -159,6 +166,11 @@ export function classifyStreamableHttpRequest(params: {
 
   if (jsonRpcMethod && RequestSchema.safeParse(body).success) {
     return { requestType: 'message' };
+  }
+
+  // What the client answers to another question of the server (`roots/list`, `ping`) goes the same way
+  if (isJSONRPCResultResponse(body) || isJSONRPCErrorResponse(body)) {
+    return { requestType: 'elicitResult' };
   }
 
   return { error: 'Invalid Request' };

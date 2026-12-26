@@ -2,10 +2,12 @@ import { type ZodType } from '@frontmcp/lazy-zod';
 import {
   ElicitResultSchema,
   EmptyResultSchema,
+  McpError,
   type McpServer,
   type RequestId,
   type StreamableHTTPServerTransport,
 } from '@frontmcp/protocol';
+import { randomUUID } from '@frontmcp/utils';
 
 import { type SSEServerTransport } from '#sse-transport';
 
@@ -37,6 +39,17 @@ import { createMcpServer } from '../mcp-server.factory';
 import { STATELESS_SESSION_ID, type TransportKey, type TransportType } from '../transport.types';
 import { type RecreateableSSEServerTransport } from './sse-transport';
 import { type RecreateableStreamableHTTPServerTransport } from './streamable-http-transport';
+
+interface ServerQuestions {
+  /** The count from which the MCP SDK numbers the questions of a server */
+  _requestMessageId: number;
+  /** The questions that the server itself waits for, by their ids: an elicitation is none of them (a private map) */
+  _responseHandlers?: Map<number, unknown>;
+}
+
+function questionsOf(server: McpServer): ServerQuestions {
+  return server as unknown as ServerQuestions;
+}
 
 /**
  * Merge multiple capability fragments while preserving keys inside
@@ -115,7 +128,6 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     this.initSessionPayload = payload;
   }
 
-  #requestId = 1;
   ready: Promise<void>;
   server: McpServer;
 
@@ -157,6 +169,14 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
    * Override in subclasses that track initialization state.
    */
   get isInitialized(): boolean {
+    return false;
+  }
+
+  /**
+   * Whether a request is still to be answered on an open stream of its own, where a question that belongs to it goes too.
+   * A transport with one stream for everything says it is not.
+   */
+  isAnswering(_requestId: RequestId): boolean {
     return false;
   }
 
@@ -274,6 +294,8 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     });
 
     this.server = createMcpServer(info, serverOptions);
+    // Counted from a number of its own, so that a late answer to another connection of the session finds no question here
+    questionsOf(this.server)._requestMessageId = Number.parseInt(randomUUID().slice(0, 7), 16);
     const handlers = createMcpHandlers({
       scope: this.scope,
       serverOptions,
@@ -296,8 +318,9 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     return this.key.type === 'stateless-http';
   }
 
+  /** The id of a question this transport sends itself, in the one count of all the questions of its server. */
   get newRequestId(): RequestId {
-    return this.#requestId++;
+    return questionsOf(this.server)._requestMessageId++;
   }
 
   /**
@@ -497,16 +520,21 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
     const requestId: unknown = req.body?.id;
     if (typeof requestId !== 'string' && typeof requestId !== 'number') return false;
     if (this.pendingElicit && this.pendingElicit.requestId !== requestId) return false;
-    // First, check for error response (client doesn't support elicitation)
-    // This still needs the local pendingElicit for backwards compatibility
+    // The server waits for this one itself: it answers another question, such as `roots/list`, whatever it holds
+    if (this.server && questionsOf(this.server)._responseHandlers?.has(Number(requestId))) return false;
+    // An error ends the question, on the node that asked it. The tool gets it as from a client in process
     if (this.pendingElicit && req.body.error) {
-      const { code, message } = req.body.error;
-      if (code === -32600 && message === 'Elicitation not supported') {
-        clearTimeout(this.pendingElicit.timeoutHandle);
-        this.pendingElicit.reject(new ElicitationNotSupportedError());
-        this.pendingElicit = undefined;
-        return true;
-      }
+      const { code, message, data } = req.body.error;
+      const { elicitId, timeoutHandle, reject } = this.pendingElicit;
+      const isUnsupported = code === -32600 && message === 'Elicitation not supported';
+      clearTimeout(timeoutHandle);
+      reject(isUnsupported ? new ElicitationNotSupportedError() : new McpError(code, message, data));
+      this.pendingElicit = undefined;
+      // A later answer under its id finds no question
+      this.elicitStore?.deletePending(this.key.sessionId, elicitId).catch((error: Error) => {
+        this.logger.warn('Failed to delete an elicitation that ended with an error', { error: error.message });
+      });
+      return true;
     }
 
     // Parse the elicit result from the client

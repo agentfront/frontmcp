@@ -343,6 +343,10 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     return this.transport.isInitialized || this.transport.hasPendingInitState;
   }
 
+  override isAnswering(requestId: RequestId): boolean {
+    return this.transport.hasStreamOf(requestId);
+  }
+
   override get hasOpenStreams(): boolean {
     return this.transport.openStreamCount > 0 || this.widgetCalls.size > 0;
   }

@@ -359,6 +359,42 @@ describe('NotificationService.moveSession', () => {
     expect([service.supportsRoots('second', authInfo), await names(authInfo)]).toEqual([false, '']);
   });
 
+  it.each([
+    ['has its session', 'it leaves'],
+    ['has its session', 'the service ends'],
+    ['waits for it', 'it leaves'],
+    ['waits for it', 'the service ends'],
+  ])('asks the client of a connection that %s, also under another id, until %s', async (place, end) => {
+    const answers: Array<(uri: string) => void> = [];
+    const desk = {
+      notification: jest.fn(),
+      request: (_question: object, _schema: unknown, { signal }: { signal: AbortSignal }) =>
+        new Promise((resolve, reject) => {
+          signal.throwIfAborted();
+          signal.addEventListener('abort', () => reject(signal.reason));
+          answers.push((uri) => resolve({ roots: [{ uri }] }));
+        }),
+    } as never;
+    const ask = (sessionId: string) =>
+      service.listRoots(sessionId, { authInfo: { transport: onConnection({}, desk) }, forceRefresh: true });
+    if (place === 'waits for it') for (const id of ['second', 'third']) service.registerServer(id, server);
+    service.enterSession('second', desk, { scopes: [] });
+    service.setClientCapabilities('second', { roots: {} }, desk);
+
+    const before = ask('second');
+    service.moveSession('second', 'third', desk);
+    const after = ask('third');
+    answers[0]('file:///before');
+    answers[1]('file:///after');
+    expect([await before, await after]).toEqual([[{ uri: 'file:///before' }], [{ uri: 'file:///after' }]]);
+
+    service.invalidateRootsCache('third', desk);
+    const last = ask('third');
+    if (end === 'it leaves') service.leaveSession('third', desk);
+    else await service.destroy();
+    expect(await last).toEqual([]);
+  });
+
   it('gives a session that is unregistered to the connection that waits for it, and ends a terminated one for all', () => {
     const other = { notification: jest.fn(), request: jest.fn() } as never;
     service.enterSession('first', other, { scopes: [] });

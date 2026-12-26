@@ -8,9 +8,15 @@
  * This class extends the MCP SDK's transport to expose a public API for
  * session recreation, avoiding the need to access private properties.
  */
-import { StreamableHTTPServerTransport } from '@frontmcp/protocol';
+import { StreamableHTTPServerTransport, type RequestId } from '@frontmcp/protocol';
 
 import { InvalidTransportSessionError } from '../../errors/transport.errors';
+
+/** Where the MCP SDK's transport keeps its open streams, and the one that answers each request. */
+interface OpenStreams {
+  _streamMapping?: Map<string, unknown>;
+  _requestToStreamMapping?: Map<RequestId, string>;
+}
 
 export interface StreamableHTTPServerTransportOptions {
   /**
@@ -87,6 +93,13 @@ export class RecreateableStreamableHTTPServerTransport extends StreamableHTTPSer
   /** How many responses and `GET` streams of the session are open. */
   get openStreamCount(): number {
     return (this as any)._webStandardTransport?._streamMapping?.size ?? 0;
+  }
+
+  /** Whether the stream that carries the answer to a request is open. */
+  hasStreamOf(requestId: RequestId): boolean {
+    const { _webStandardTransport: web } = this as unknown as { _webStandardTransport?: OpenStreams };
+    const streamId = web?._requestToStreamMapping?.get(requestId);
+    return streamId !== undefined && web?._streamMapping?.has(streamId) === true;
   }
 
   /**
