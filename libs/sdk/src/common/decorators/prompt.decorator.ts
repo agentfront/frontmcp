@@ -14,6 +14,7 @@ import { PromptKind, type PromptEsmTargetRecord, type PromptRemoteRecord } from 
 import { extendedPromptMetadata, FrontMcpPromptTokens } from '../tokens';
 import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
+import { markHooksShared } from './class-hooks';
 
 /**
  * Decorator that marks a class as a McpPrompt module and provides metadata
@@ -23,6 +24,7 @@ function FrontMcpPrompt(providedMetadata: PromptMetadata): ClassDecorator {
     const metadata = frontMcpPromptMetadataSchema.parse(providedMetadata, PARSE_ONCE);
 
     Reflect.defineMetadata(FrontMcpPromptTokens.type, true, target);
+    markHooksShared(target);
 
     const extended: Record<string, unknown> = {};
     for (const property in metadata) {

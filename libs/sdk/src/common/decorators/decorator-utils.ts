@@ -198,11 +198,22 @@ if (!(Symbol as { metadata?: symbol }).metadata) {
 }
 
 /** Both symbols: a class compiled before another library defined `Symbol.metadata` has the registered one. */
-function metadataObjectsOf(ctor: Function): object[] {
+export function metadataObjectsOf(ctor: Function): object[] {
   const symbols = new Set([(Symbol as { metadata?: symbol }).metadata, Symbol.for('Symbol.metadata')]);
   return [...symbols]
     .map((symbol): unknown => symbol && Object.getOwnPropertyDescriptor(ctor, symbol)?.value)
     .filter((metadata): metadata is object => typeof metadata === 'object' && metadata !== null);
+}
+
+/** By key, the records kept by function, on `globalThis` so two copies of the SDK in one process read each other's. */
+const RECORDS_BY_MEMBER = Symbol.for('frontmcp:member-records');
+
+function recordsByMember<T>(key: PropertyKey): WeakMap<Function, T[]> {
+  const holder = globalThis as { [RECORDS_BY_MEMBER]?: Map<PropertyKey, WeakMap<Function, unknown[]>> };
+  const stores = (holder[RECORDS_BY_MEMBER] ??= new Map());
+  const store = stores.get(key) ?? new WeakMap<Function, unknown[]>();
+  stores.set(key, store);
+  return store as WeakMap<Function, T[]>;
 }
 
 /**
@@ -212,9 +223,11 @@ function metadataObjectsOf(ctor: Function): object[] {
  * class does.
  */
 export class MemberMetadataStore<T> {
-  private readonly byMember = new WeakMap<Function, T[]>();
+  private readonly byMember: WeakMap<Function, T[]>;
 
-  constructor(private readonly key: PropertyKey) {}
+  constructor(private readonly key: PropertyKey) {
+    this.byMember = recordsByMember(key);
+  }
 
   /** Keep `record`, or return false when there is nothing to keep it by: a field, without a metadata object. */
   store(member: unknown, { metadata }: TC39MemberContext, record: T): boolean {

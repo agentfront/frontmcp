@@ -25,6 +25,7 @@ import { FlowExitedWithoutOutputError } from '../errors';
 import FlowRegistry from '../flows/flow.registry';
 import { checkHookOrder, hookRunsOf } from '../hooks/hook-order';
 import HookRegistry from '../hooks/hook.registry';
+import { declaredProviderHooks } from '../hooks/hooks.utils';
 import PluginRegistry from '../plugin/plugin.registry';
 import GetPromptFlow from '../prompt/flows/get-prompt.flow';
 import PromptsListFlow from '../prompt/flows/prompts-list.flow';
@@ -211,6 +212,9 @@ export class AgentScope {
       id: this.id,
       ref: this.agentOwner.ref,
     };
+    // Before plugins load, as an app's: the providers a plugin exports hook through the plugin
+    const providerHooks = declaredProviderHooks(this.agentProviders, this.metadata.providers, pluginOwner);
+    if (providerHooks.length > 0) await this.agentHooks.registerHooks(false, ...providerHooks);
     this.agentPlugins = new PluginRegistry(this.agentProviders, this.metadata.plugins ?? [], pluginOwner);
     await this.agentPlugins.ready;
 

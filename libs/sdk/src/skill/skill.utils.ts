@@ -21,6 +21,7 @@ import {
 import { type SkillContent, type SkillExampleInfo, type SkillReferenceInfo } from '../common/interfaces';
 import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils/external-entry.utils';
 import { InvalidInstructionSourceError, InvalidSkillError, SkillInstructionFetchError } from '../errors';
+import { refuseClassHooks } from '../hooks/entry-class-hooks';
 
 /**
  * Collect skill metadata from a decorated class.
@@ -72,6 +73,7 @@ export function normalizeSkill(item: unknown): SkillRecord {
       const className = (item as object).constructor?.name ?? String(item);
       throw new InvalidSkillError(className, 'Class must be decorated with @Skill decorator and have a name property.');
     }
+    refuseClassHooks('Skill', item);
     const callerDir = getMetadata(skillCallerDir, item as SkillType) as string | undefined;
     return {
       kind: SkillKind.CLASS_TOKEN,

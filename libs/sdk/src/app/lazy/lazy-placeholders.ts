@@ -2,16 +2,15 @@ import type { ScopeEntry } from '../../common/entries/scope.entry';
 import type { ListChangedKind } from '../../common/interfaces/flow.interface';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
-import { LazyAppLoadError } from '../../errors/lazy-app.errors';
+import type { LazyAppLoadError } from '../../errors/lazy-app.errors';
 import { isEntryEnabled, switchesOf, type SwitchedEntry } from '../../surface/entry-enabled';
 
 /** What a request needs from the lazy app a placeholder entry stands for. */
 export interface LazyAppLoader {
-  readonly metadata: { readonly name: string };
   /** Imports and initializes the app, once, however many callers wait for it. */
   load(): Promise<void>;
-  /** Whether the next call imports the app again after a failed load. */
-  readonly retryable: boolean;
+  /** The answer to a call after a failed load: what has to happen before a call imports the app again. */
+  loadError(): LazyAppLoadError;
 }
 
 const appOfPlaceholder = new WeakMap<object, LazyAppLoader>();
@@ -55,5 +54,5 @@ function requestContextOf(scope: ScopeEntry): FrontMcpContext | undefined {
 /** The `checkAppLoaded` stage: an entry that is on and still a placeholder belongs to an app that failed to load. */
 export function assertAppLoaded(entry: object): void {
   const app = lazyAppOf(entry);
-  if (app) throw new LazyAppLoadError(app.metadata.name, app.retryable);
+  if (app) throw app.loadError();
 }

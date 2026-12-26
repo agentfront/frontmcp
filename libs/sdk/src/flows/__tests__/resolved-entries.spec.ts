@@ -2,52 +2,47 @@ import { ResolvedEntries } from '../resolved-entries';
 
 describe('ResolvedEntries', () => {
   const entry = { name: 'list_orders' };
+  const other = { name: 'get_order' };
+  const lookUp = jest.fn(() => other);
 
-  it('hands the entry kept for a run to that run once', () => {
-    const resolved = new ResolvedEntries<typeof entry>();
-    const rawInput = {};
+  beforeEach(() => lookUp.mockClear());
 
-    resolved.remember(rawInput, 'list_orders', entry);
-
-    expect(resolved.take(rawInput, 'list_orders')).toBe(entry);
-    expect(resolved.take(rawInput, 'list_orders')).toBeUndefined();
-  });
-
-  it('does not hand an entry to another run', () => {
-    const resolved = new ResolvedEntries<typeof entry>();
-    resolved.remember({}, 'list_orders', entry);
-
-    expect(resolved.take({}, 'list_orders')).toBeUndefined();
-  });
-
-  it('does not hand out an entry resolved from another key', () => {
+  it('hands the entry kept for a run to each stage of that run', () => {
     const resolved = new ResolvedEntries<typeof entry>();
     const rawInput = {};
     resolved.remember(rawInput, 'list_orders', entry);
 
-    expect(resolved.take(rawInput, 'get_order')).toBeUndefined();
-    expect(resolved.take(rawInput, 'list_orders')).toBeUndefined();
+    expect(resolved.find(rawInput, 'list_orders', lookUp)).toBe(entry);
+    expect(resolved.find(rawInput, 'list_orders', lookUp)).toBe(entry);
+    expect(lookUp).not.toHaveBeenCalled();
   });
 
-  it('lets the run peek at the entry without taking it (#701)', () => {
+  it('looks up what another run, or another key of the run, asks for', () => {
     const resolved = new ResolvedEntries<typeof entry>();
     const rawInput = {};
     resolved.remember(rawInput, 'list_orders', entry);
 
-    expect(resolved.peek(rawInput, 'get_order')).toBeUndefined();
-    expect(resolved.peek(rawInput, 'list_orders')).toBe(entry);
-    expect(resolved.peek(rawInput, 'list_orders')).toBe(entry);
-    expect(resolved.take(rawInput, 'list_orders')).toBe(entry);
-    expect(resolved.peek(rawInput, 'list_orders')).toBeUndefined();
-    expect(resolved.peek('list_orders', 'list_orders')).toBeUndefined();
+    expect(resolved.find({}, 'list_orders', lookUp)).toBe(other);
+    expect(resolved.find(rawInput, 'get_order', lookUp)).toBe(other);
+    expect(resolved.find(rawInput, 'list_orders', lookUp)).toBe(entry);
+  });
+
+  it('keeps that a key resolved to none, also where it resolved to an entry before', () => {
+    const resolved = new ResolvedEntries<typeof entry>();
+    const rawInput = {};
+    resolved.remember(rawInput, 'list_orders', entry);
+    resolved.remember(rawInput, 'list_orders', undefined);
+
+    expect(resolved.find(rawInput, 'list_orders', lookUp)).toBeUndefined();
+    expect(lookUp).not.toHaveBeenCalled();
   });
 
   it('keeps nothing for a raw input that is not an object', () => {
     const resolved = new ResolvedEntries<typeof entry>();
-
     resolved.remember('list_orders', 'list_orders', entry);
+    resolved.remember(null, 'list_orders', entry);
 
-    expect(resolved.take('list_orders', 'list_orders')).toBeUndefined();
-    expect(resolved.take(undefined, 'list_orders')).toBeUndefined();
+    expect(resolved.find('list_orders', 'list_orders', lookUp)).toBe(other);
+    expect(resolved.find(null, 'list_orders', lookUp)).toBe(other);
   });
 });

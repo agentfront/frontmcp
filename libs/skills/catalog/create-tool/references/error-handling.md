@@ -114,6 +114,7 @@ All from `@frontmcp/sdk`. The two roots: `PublicMcpError` (message reaches the c
 | `InvalidMethodError`    | `'INVALID_METHOD'`                                | 400  | Wrong protocol method called                                      |
 | `UnauthorizedError`     | `'UNAUTHORIZED'` (-32001 JSON-RPC)                | 401  | Missing credentials                                               |
 | `EntryUnavailableError` | `'ENTRY_UNAVAILABLE'` (-32003 JSON-RPC)           | 403  | `availableWhen` mismatch at call time                             |
+| `EntryUpdatingError`    | `'ENTRY_UPDATING'`                                | 503  | Apps or packages kept changing during the lookup: send it again   |
 | `FeatureOffError`       | `'FEATURE_OFF'` (-32003 JSON-RPC)                 | 403  | The tool, resource or prompt's `enabled` is off                   |
 | `StaleToolListError`    | `'STALE_TOOL_LIST'` (an `isError` result)         | 409  | A call to a tool the caller's older list named and that is gone   |
 | `RateLimitError`        | `'RATE_LIMIT_EXCEEDED'` (-32603), `retryAfterMs`  | 429  | Rate-limit fired                                                  |

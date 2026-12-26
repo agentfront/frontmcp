@@ -5928,6 +5928,35 @@ await this.get(RememberEraserToken).eraseOwner({ userId: '1042' });
 
 **Automatic fix:** no
 
+## BC2-338: A hook on a class that runs none stops the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Flow hooks run on a plugin, a provider, an entry class (`@Tool`, `@Resource`, `@Prompt`, `@Agent`, `@Job`) and a flow. Those of an ESM package's providers run for the calls of its app, and those of an `@Agent`'s own `providers` for the calls of its tools. One on a class of another kind (`@App`, `@FrontMcp`, `@Skill`, `@Adapter`, `@Channel`, `@Workflow`, `@Event`, `@HttpRoute`, `@LogTransport`, `@AuthProvider`), declared or inherited, stops the server at startup with `InvalidHookFlowError`, which names the class and the hook. The hooks of a provider are those of the class it names: the one in `useClass`, else the one in `provide`. Its value, factory or static `with()` has to give an instance with those hooks, one of a subclass say. Where one instance serves every request (`useValue`, or `scope: ProviderScope.GLOBAL`), another one, or `undefined`, stops the server at startup with `InvalidHookFlowError`, and `frontmcp build` with it. A build does not run the factory of a `storeProvider()`, so only the server finds that one. With `scope: ProviderScope.CONTEXT` the instance comes with the request, and a call that builds it fails instead: with `ProviderConstructionError` (`PROVIDER_CONSTRUCTION_FAILED`), which names the class, the hook and the provider, where the factory or `with()` gives an instance of a class whose hooks are not those of the class the provider names, such as one under a symbol; and with an error that names the provider or its hook where it gives nothing to run them on. To change: move the hook to a provider or a plugin of the app. Register such a factory for the class it builds, `{ provide: TheClass, useFactory }`, or `{ provide: TheClass, useFactory: () => Other.with() }` for the `with()` of another class, and let it give an instance of the class each time. A `CONTEXT` factory under a symbol that builds a class with hooks does not stop the server at startup: listed on the server (`@FrontMcp({ providers })`), it makes `tools/list` and every call fail, listed on an app the calls of that app. Those hooks never run, and nothing says so where no call builds it, as for one that a plugin lists without exporting or using it. To replace a class with hooks by one without, use `{ provide: TheClass, useClass: ClassWithoutHooks }`, on a container (`@FrontMcp({ container })`) too. In the tools of an OpenAPI document, a property name that `patternProperties` has to decide about, because the `properties` and `required` beside it don't have it, is refused when it is longer than 1,024 characters, also in an object that allows other names (`@frontmcp/adapter-openapi`).
+
+**Before:**
+
+```typescript
+@App({ id: 'crm', name: 'CRM', tools: [LookupTool] })
+class CrmApp {
+  @ToolHook.Did('execute') count() {} // 2.0 refuses to start: an @App class runs no hooks
+}
+```
+
+**After:**
+
+```typescript
+@Provider({ name: 'usage' })
+class Usage {
+  @ToolHook.Did('execute') count() {}
+}
+
+@App({ id: 'crm', name: 'CRM', tools: [LookupTool], providers: [Usage] })
+class CrmApp {}
+```
+
+**Automatic fix:** no
+
 ## BC2-339: An issuer is one, with a slash at its end or without
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
