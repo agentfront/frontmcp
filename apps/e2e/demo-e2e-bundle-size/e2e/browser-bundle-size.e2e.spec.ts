@@ -262,10 +262,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +760 for both: task status and roots questions sent by connection
   // Then +346 for both: roots questions sent on the stream of their call, and their answers over Streamable HTTP
   // Then +245 with the WebMCP plugin: an error reads the same before and after the server is loaded
-  // Then +4,450 and +4,459: hooks of factories, packages, agents and shared instances, and startup errors for hooks
+  // Then +4,222 and +4,231: hooks of factories, packages, agents and shared instances, and startup errors for hooks
   // that never run
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_560_043 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_567_879 },
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_559_815 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_567_651 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

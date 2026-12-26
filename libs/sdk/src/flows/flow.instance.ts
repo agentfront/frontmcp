@@ -43,7 +43,7 @@ import {
 } from '../hooks/hook-observers';
 import { hookOwnerName } from '../hooks/hook-order';
 import type HookRegistry from '../hooks/hook.registry';
-import { bindContextHookTargets, sourceMetadataOf, staticHooksFor } from '../hooks/hooks.utils';
+import { bindContextHookTargets, sourceMetadataOf, staticHooksFor, type HookInstances } from '../hooks/hooks.utils';
 import { runOnOwnSlice, runsOnOwnSlice } from '../hooks/own-app-slices';
 import type ProviderRegistry from '../provider/provider.registry';
 import { corsPreflightOptions } from '../server/middleware/cors-preflight-mark';
@@ -638,12 +638,14 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
 
     // A hook declared on a CONTEXT-scoped provider runs on this run's instance of that provider.
     const bindRun = { sessionKey, contextProviders: mergedDeps, contextSource: this.globalProviders };
+    const hookInstances: HookInstances = new Map();
     const ownerHooks: readonly HookEntry[] = this.hooks.getFlowHooksForOwner(name, hookOwnerId) ?? [];
     // The next order in the registry tier, for the registry hooks of an entry a hook switches to
     let registryHookOrder = REGISTRY_HOOK_ORDER_START + ownerHooks.length;
     const initialInjectedHooks = await bindContextHookTargets(
       ownerHooks as HookEntry<FlowInputOf<Name>, Name, FlowStagesOf<Name>, FlowCtxOf<Name>>[],
       bindRun,
+      hookInstances,
     );
 
     let contextReady = false;
@@ -734,7 +736,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
         for (const hook of ran) if (leaving.has(sourceMetadataOf(hook))) ran.delete(hook);
       }
       const joiningOwnerHooks = joining.filter((hook) => nextOwnerHooks.includes(hook));
-      await materializeAndMerge(await bindContextHookTargets(joiningOwnerHooks, bindRun), {
+      await materializeAndMerge(await bindContextHookTargets(joiningOwnerHooks, bindRun, hookInstances), {
         orderStart: registryHookOrder,
       });
       registryHookOrder += joiningOwnerHooks.length;

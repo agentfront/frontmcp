@@ -260,13 +260,16 @@ now on.` with the remedy to run `frontmcp build` again, and clients get `list_ch
 - **A failed import**: the call is answered `LAZY_APP_LOAD_FAILED` (`LazyAppLoadError`, `App "Billing" could not be
 loaded`, with a remedy), the server keeps serving, and the next call imports the app again; the log has the cause.
   What the failed attempt set up is undone first: the hooks it registered are removed and its providers get
-  `onShutdown()`. A failure the app's code must fix (`LazyAppConfigurationError`, such as `cannot be lazy`, or
-  `UnenforcedMetadataError`) is not retried: every call gets it, with the remedy to fix the app and restart. Only an
-  `UnenforcedMetadataError` while the server has other lazy apps to load is, since the plugin of one may enforce the
-  metadata: every call gets the error until one of them is loaded, and the next call then imports the app again. The log
-  names those apps. A lazy app with a `oncePerServer` plugin that the server or another app has installed gets every call
-  answered with the error too, as long as that install stays (`DuplicatePluginError`, whose message in the log names
-  both). An import that finishes after the server began shutting down does not start the app.
+  `onShutdown()`. A failure the app's code must fix (`LazyAppConfigurationError`, such as `cannot be lazy`,
+  `InvalidHookFlowError` for a hook that would never run, or `UnenforcedMetadataError`) is not retried: every call gets
+  it, with the remedy to fix the app and restart. Only an `UnenforcedMetadataError` while the server has other lazy apps
+  that a call can load is, since the plugin of one may enforce the metadata: every call gets the error until one of them
+  is loaded, and the next call then imports the app again. Until then the error has `retryable: false`, and its remedy
+  says that another lazy app has to be loaded first. The answer names none, as its caller may not see that app; the
+  server log names them, once, for you to load one: a call to one of its tools, resources or prompts does. A lazy app
+  with a `oncePerServer` plugin that the server or another app has installed gets every call answered with the error
+  too, as long as that install stays (`DuplicatePluginError`, whose message in the log names both). An import that
+  finishes after the server began shutting down does not start the app.
 - **Its hooks start with it**: they run for no call, and enforce nothing for another app, until the app is loaded.
 - **Where the manifest comes from**: `@FrontMcp({ manifest })`, a path (relative to the file that declares the
   server) or the manifest object itself (what a Worker or browser build imports); else `frontmcp.manifest.json` next
@@ -562,7 +565,7 @@ export default class Server {}
 | `App "x" is lazy, and no frontmcp.manifest.json ...` | A production server with a lazy app found no manifest that lists it        | Run `frontmcp build` and ship the manifest next to the entry, or pass `@FrontMcp({ manifest })`          |
 | `App "x" cannot be lazy: ...`                        | The app has something its lists need its code for, or that startup sets up | Remove `lazy` to import it at startup, or move what the message names to an app that is not lazy         |
 | `App "x" does not match frontmcp.manifest.json`      | The app changed since the manifest was built                               | Run `frontmcp build` again; until then the app's own entries are listed once it loads                    |
-| `LAZY_APP_LOAD_FAILED` on a call                     | The app's import or initialization failed                                  | Read the cause in the server log; a failure other than a configuration error is retried on the next call |
+| `LAZY_APP_LOAD_FAILED` on a call                     | The app's import or initialization failed                                  | Read the cause in the server log and do what the remedy says: call again, call another app first, or fix |
 
 ## Examples
 

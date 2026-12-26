@@ -681,13 +681,18 @@ describe('the startup checks of a lazy app loaded by a call', () => {
     class DeskApp {}
 
     /** Billing beside `desk`, whose plugin approves payouts, and reports, all lazy. */
-    const lazyApps = async (billing: () => Promise<unknown>, desk: () => Promise<unknown> = async () => DeskApp) => {
+    const lazyApps = async (
+      billing: () => Promise<unknown>,
+      desk: () => Promise<unknown> = async () => DeskApp,
+      others: object[] = [{ id: 'reports', name: 'Reports', lazy: async () => ({ ReportsApp }) }],
+      deskSwitch: { enabled?: boolean | EnabledSource } = {},
+    ) => {
       const config = (extra: Partial<FrontMcpConfigInput> = {}) =>
         lazyServer(billing, {
           apps: [
             { id: 'billing', name: 'Billing', lazy: billing },
-            { id: 'desk', name: 'Desk', lazy: desk },
-            { id: 'reports', name: 'Reports', lazy: async () => ({ ReportsApp }) },
+            { id: 'desk', name: 'Desk', lazy: desk, ...deskSwitch },
+            ...others,
           ],
           ...extra,
         } as Partial<FrontMcpConfigInput>);
@@ -695,8 +700,13 @@ describe('the startup checks of a lazy app loaded by a call', () => {
       capturedLogs.length = 0;
       return connect(config({ manifest: listed }));
     };
-    const failuresOfBilling = () =>
-      capturedLogs.map(({ message }) => message).filter((message) => message.startsWith('App "billing" could not'));
+    const failuresOf = (app: string) =>
+      capturedLogs.map(({ message }) => message).filter((message) => message.startsWith(`App "${app}" could not`));
+    /** What the caller reads, without the stack trace a development server adds. */
+    const answerOf = (result: unknown) => {
+      return JSON.stringify(result, (key, value: unknown) => (key === 'stack' ? undefined : value));
+    };
+    const WAITS = 'Another lazy app of this server has to be loaded first. The server log names it.';
 
     afterEach(() => {
       capturedLogs.length = 0;
@@ -714,14 +724,41 @@ describe('the startup checks of a lazy app loaded by a call', () => {
       await client.close();
 
       for (const refused of early) {
-        expect(textOf(refused)).toContain('LAZY_APP_LOAD_FAILED');
-        expect(textOf(refused)).not.toContain('restart the server');
+        expect(refused).toEqual(
+          expect.objectContaining({
+            _meta: expect.objectContaining({
+              code: 'LAZY_APP_LOAD_FAILED',
+              app: 'Billing',
+              retryable: false,
+              remedy: { say: WAITS },
+            }),
+          }),
+        );
       }
       expect(textOf(signed)).toContain('signed');
       expect(textOf(paid)).toContain('paid');
       expect(billing).toHaveBeenCalledTimes(2);
-      expect(failuresOfBilling()).toEqual([
+      expect(failuresOf('billing')).toEqual([
         expect.stringContaining('(a call imports it again once lazy app "desk" or "reports" is loaded'),
+      ]);
+    });
+
+    it('names the apps it waits for in the log alone, once', async () => {
+      const off = switchSource(false);
+      const client = await lazyApps(billingImport({ GuardedBillingApp }), undefined, undefined, { enabled: off });
+
+      const answers = [answerOf(await client.callTool('payout', {})), answerOf(await client.callTool('payout', {}))];
+      await client.close();
+
+      for (const answer of answers) {
+        expect(answer).toContain(WAITS);
+        expect(answer).not.toMatch(/desk|reports|waitsFor/i);
+      }
+      expect(failuresOf('billing')).toEqual([
+        expect.stringContaining(
+          '(a call imports it again once lazy app "desk" (which may be switched off) or "reports" is loaded, which may ' +
+            'bring the guard; a call to one of its tools, resources or prompts loads it)',
+        ),
       ]);
     });
 
@@ -742,11 +779,62 @@ describe('the startup checks of a lazy app loaded by a call', () => {
 
       expect(textOf(refused)).toContain('restart the server');
       expect(billing).toHaveBeenCalledTimes(3);
-      expect(failuresOfBilling()).toEqual([
+      expect(failuresOf('billing')).toEqual([
         expect.stringContaining('once lazy app "desk" or "reports" is loaded'),
         expect.stringContaining('once lazy app "reports" is loaded'),
         expect.stringContaining('restart the server once it is fixed'),
       ]);
+    });
+
+    it('does not wait for one that is switched off, which no call loads', async () => {
+      const client = await lazyApps(
+        billingImport({ GuardedBillingApp }),
+        undefined,
+        [{ id: 'reports', name: 'Reports', enabled: false, lazy: async () => ({ ReportsApp }) }],
+        { enabled: false },
+      );
+
+      const refused = await client.callTool('payout', {});
+      await client.close();
+
+      expect(refused).toEqual(
+        expect.objectContaining({ _meta: expect.objectContaining({ app: 'Billing', retryable: false }) }),
+      );
+      expect(textOf(refused)).toContain('restart the server');
+      expect(failuresOf('billing')).toEqual([expect.stringContaining('restart the server once it is fixed')]);
+    });
+
+    it('does not wait for one that waits for it, or that failed for good', async () => {
+      @Tool({ name: 'sign', description: 'Sign a payout', inputSchema: {}, ...APPROVAL })
+      class SealedSignTool extends SignTool {}
+
+      @App({ id: 'desk', name: 'Desk', tools: [SealedSignTool] })
+      class SealedDeskApp {}
+
+      @Skill({ name: 'reporting', description: 'How to report', instructions: 'Export the report.' })
+      class ReportingSkill {}
+
+      @App({ id: 'reports', name: 'Reports', tools: [ExportReportTool], skills: [ReportingSkill] })
+      class RefusedReportsApp {}
+
+      const isListed = { value: true };
+      const billing = billingImport({ GuardedBillingApp });
+      const desk = async () => (isListed.value ? DeskApp : SealedDeskApp);
+      const reports = async () => (isListed.value ? ReportsApp : RefusedReportsApp);
+      const client = await lazyApps(billing, desk, [{ id: 'reports', name: 'Reports', lazy: reports }]);
+      isListed.value = false;
+
+      const waiting: boolean[] = [];
+      for (const tool of ['payout', 'sign', 'payout', 'export_report', 'payout', 'sign', 'payout']) {
+        waiting.push(answerOf(await client.callTool(tool, {})).includes(WAITS));
+      }
+      await client.close();
+
+      expect(waiting).toEqual([true, true, true, false, false, false, false]);
+      const forGood = expect.stringContaining('(restart the server once it is fixed)');
+      expect(failuresOf('billing')).toEqual([expect.stringContaining('app "desk" or "reports" is loaded'), forGood]);
+      // Billing waits for reports too, so a call may still load it
+      expect(failuresOf('desk')).toEqual([expect.stringContaining('app "billing" or "reports" is loaded'), forGood]);
     });
   });
 });

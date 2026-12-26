@@ -1,4 +1,4 @@
-import { isClass, tokenName, type Token } from '@frontmcp/di';
+import { isClass, ProviderKind, tokenName, type Token } from '@frontmcp/di';
 
 import {
   HookKind,
@@ -23,7 +23,9 @@ import { InvalidHookFlowError } from '../errors/mcp.error';
 import { ProviderConstructionError } from '../errors/provider.errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
-import { notAFunctionMessage, refuseMissingHooks } from './entry-class-hooks';
+import { isStoreNotOpened } from '../provider/store.provider';
+import { notAFunctionMessage } from './entry-class-hooks';
+import { hookClassOf } from './provider-class-hooks';
 
 /** The hooks a class declares and inherits, with either kind of decorator. */
 export function collectHook(cls: Token): HookMetadata[] {
@@ -114,20 +116,23 @@ export function normalizeHooksFromProviders(
   registration: object = {},
 ): HookRecord[] {
   const records: HookRecord[] = [];
-  for (const { token, instance } of providers.getProvidedInstances()) {
-    if (!only || only.has(token)) refuseMissingHooks(token, instance);
-  }
-  const singletons = [...providers.getAllSingletons()].filter(([token]) => !only || only.has(token));
   // One instance can be provided under several tokens
-  for (const instance of new Set(singletons.map(([, instance]) => instance))) {
-    if (typeof instance !== 'object' || instance === null) continue;
-    const provided = { registration, instance };
-    for (const record of normalizeHooksFromCls(instance)) {
+  const seen = new Set<unknown>();
+  for (const [token, instance] of providers.getAllSingletons()) {
+    if (only && !only.has(token)) continue;
+    const cls = hookClassOf(providers.getProviderInfo(token).def, { instance });
+    if (!cls || seen.has(instance)) continue;
+    seen.add(instance);
+    const provided = { registration, instance: instance as object };
+    // A build runs no flow: the hooks of a store it does not open are only checked
+    for (const record of normalizeHooksFromCls(isStoreNotOpened(instance) ? cls : instance)) {
       records.push({ ...record, metadata: { ...record.metadata, provided } });
     }
   }
-  for (const { token, cls } of providers.getContextScopedClasses()) {
+  for (const { token, def } of providers.getContextProviders()) {
     if (only && !only.has(token)) continue;
+    const cls = hookClassOf(def, def.kind === ProviderKind.VALUE ? { instance: def.useValue } : undefined);
+    if (!cls) continue;
     // One for the provider's hooks, which then run on one instance (`bindContextHookTargets`)
     const contextTarget = contextInstanceOf(providers, token);
     for (const record of normalizeHooksFromCls(cls)) {
@@ -218,18 +223,21 @@ async function isLeftToAnother(
   return false;
 }
 
+/** The instance each provider of a flow run gave for its hooks: one that depends on the request builds one per ask. */
+export type HookInstances = Map<HookMetadata['contextTarget'], object>;
+
 /**
- * Give each hook declared on a CONTEXT-scoped provider the instance of that provider for this flow run;
- * other hooks are returned as they are. A hook on an instance that several providers gave is returned once.
+ * Give each hook declared on a CONTEXT-scoped provider the instance of that provider for this flow run, kept in
+ * `instances` for the hooks that join it later; other hooks are returned as they are. A hook on an instance that several
+ * providers gave is returned once.
  */
 export async function bindContextHookTargets<T extends Pick<HookEntry, 'metadata'>>(
   hooks: readonly T[],
   run: HookContextRun,
+  instances: HookInstances = new Map(),
 ): Promise<Array<T | Pick<HookEntry, 'metadata'>>> {
   if (!hooks.some((hook) => hook.metadata.contextTarget)) return [...hooks];
   const bound: Array<T | Pick<HookEntry, 'metadata'>> = [];
-  // A provider that depends on the request is built each time it is asked for
-  const instances = new Map<HookMetadata['contextTarget'], object>();
   const instanceOf = async ({ contextTarget, provided }: HookMetadata) => {
     if (!contextTarget) return provided?.instance;
     const instance = instances.get(contextTarget) ?? (await contextTarget(run));
