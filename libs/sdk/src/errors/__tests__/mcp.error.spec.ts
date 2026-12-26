@@ -80,6 +80,39 @@ describe('MCP Error Handling', () => {
       expect(error.getPublicMessage()).toContain('(61 more issues not shown)');
     });
 
+    it('counts a list of nested issues that two unions share once', () => {
+      const ordinary = Array.from({ length: 20 }, (_, index) => ({
+        path: ['tags', index],
+        message: 'Expected string',
+      }));
+      const errors = [
+        [{ path: ['street'], message: 'Expected string' }],
+        [{ path: ['city'], message: 'Expected string' }],
+      ];
+      const error = new InvalidInputError('Invalid tool input', [
+        ...ordinary,
+        { code: 'invalid_union', path: ['home'], message: 'Invalid input', errors },
+        { code: 'invalid_union', path: ['work'], message: 'Invalid input', errors },
+      ]);
+
+      expect(error.omittedValidationErrors).toBe(4);
+      expect(error.getPublicMessage()).toContain('(4 more issues not shown)');
+    });
+
+    it('counts none of a shared list that its details already show', () => {
+      const branch = Array.from({ length: 12 }, (_, index) => ({ path: [index], message: 'Expected string' }));
+      const errors = [branch];
+      const error = new InvalidInputError('Invalid tool input', [
+        { code: 'invalid_union', path: ['home'], message: 'Invalid input', errors },
+        { code: 'invalid_union', path: ['work'], message: 'Invalid input', errors },
+        { code: 'invalid_union', path: ['other'], message: 'Invalid input', errors },
+      ]);
+
+      const kept = error.validationErrors as Array<{ errors: unknown[][] }>;
+      expect(kept.map((union) => union.errors[0].length)).toEqual([12, 6]);
+      expect(error.omittedValidationErrors).toBe(1);
+    });
+
     it('bounds the length of the validation details in its message', () => {
       const error = new InvalidInputError('Invalid tool input', [{ path: ['note'], message: 'x'.repeat(100_000) }]);
 
