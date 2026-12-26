@@ -1,3 +1,5 @@
+import type { ReviewFinding } from '@enclave-vm/core/worker';
+
 import type {
   CodeCallDeniedResult,
   CodeCallExecuteResult,
@@ -5,7 +7,12 @@ import type {
   CodeCallNeedsChangesResult,
   CodeCallReviewFailedResult,
 } from '../tools/execute.schema';
-import { approvalAfterEffectsFindings, type CodeCallReviewOutcome, type PendingApproval } from './run-review';
+import {
+  APPROVAL_AFTER_EFFECTS_RULE,
+  approvalAfterEffectsFindings,
+  type CodeCallReviewOutcome,
+  type PendingApproval,
+} from './run-review';
 
 /** A `codecall:execute` result the review gave. */
 export type CodeCallReviewResult =
@@ -84,8 +91,19 @@ export function unpausedResultOf(
 }
 
 /**
+ * The `findings` of a run that is over, without what they say to send: the run's note says that. An
+ * `approval-after-effects` says nothing else.
+ */
+function withoutAdvice(findings: readonly ReviewFinding[] = []): ReviewFinding[] {
+  return findings
+    .filter(({ rule }) => rule !== APPROVAL_AFTER_EFFECTS_RULE)
+    .map(({ suggestion: _advice, ...finding }) => finding);
+}
+
+/**
  * `result` of a run that is over, with `note` where the agent reads why; an `ok` result says it in its log. A
- * `needs_approval` becomes `needs_changes`: nothing goes on once that approval is given.
+ * `needs_approval` becomes `needs_changes`: nothing goes on once that approval is given. The note alone says which
+ * calls to send.
  */
 export function withNote(result: CodeCallExecuteResult, note: string | undefined): CodeCallExecuteResult {
   if (note === undefined) return result;
@@ -94,11 +112,15 @@ export function withNote(result: CodeCallExecuteResult, note: string | undefined
     case 'ok':
       return { ...result, logs: [...(result.logs ?? []), note] };
     case 'denied':
-      return { ...result, reason: noted(result.reason) };
+      return {
+        ...result,
+        reason: noted(result.reason),
+        ...(result.findings && { findings: withoutAdvice(result.findings) }),
+      };
     case 'needs_approval':
     case 'needs_changes': {
       const message = result.status === 'needs_approval' ? noted(result.reason) : note;
-      const findings = [...(result.findings ?? []), { rule: 'corrected-arguments', message }];
+      const findings = [...withoutAdvice(result.findings), { rule: 'corrected-arguments', message }];
       return { status: 'needs_changes', findings };
     }
     default:
