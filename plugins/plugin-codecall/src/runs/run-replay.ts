@@ -261,6 +261,12 @@ export class RunReplay {
     return point.at - this.startedAt;
   }
 
+  /** The call this run makes with the agent's corrected arguments; undefined when it has none. */
+  get correctedCall(): CodeCallPendingCall | undefined {
+    const pending = this.source?.pending;
+    return pending?.arguments && pending.call;
+  }
+
   /** The arguments the call at `callIndex` runs with: the agent's corrected ones for the pending call. */
   argumentsFor<T>(callIndex: number, args: T): T | Record<string, unknown> {
     return (this.pendingAt(callIndex) && this.source?.pending?.arguments) || args;

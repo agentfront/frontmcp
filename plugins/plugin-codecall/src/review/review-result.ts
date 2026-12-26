@@ -83,6 +83,29 @@ export function unpausedResultOf(
   };
 }
 
+/**
+ * `result` of a run that is over, with `note` where the agent reads why; an `ok` result says it in its log. A
+ * `needs_approval` becomes `needs_changes`: nothing goes on once that approval is given.
+ */
+export function withNote(result: CodeCallExecuteResult, note: string | undefined): CodeCallExecuteResult {
+  if (note === undefined) return result;
+  const noted = (why: string) => `${why.replace(/\.$/, '')}. ${note}`;
+  switch (result.status) {
+    case 'ok':
+      return { ...result, logs: [...(result.logs ?? []), note] };
+    case 'denied':
+      return { ...result, reason: noted(result.reason) };
+    case 'needs_approval':
+    case 'needs_changes': {
+      const message = result.status === 'needs_approval' ? noted(result.reason) : note;
+      const findings = [...(result.findings ?? []), { rule: 'corrected-arguments', message }];
+      return { status: 'needs_changes', findings };
+    }
+    default:
+      return { ...result, error: { ...result.error, message: noted(result.error.message) } } as typeof result;
+  }
+}
+
 /** The run record's `reviewDecision` for a reviewed run: its review status, or `allow`. */
 export function reviewDecisionOf(result: CodeCallExecuteResult): string {
   return REVIEW_STATUSES.has(result.status) ? result.status : 'allow';

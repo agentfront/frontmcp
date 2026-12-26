@@ -130,6 +130,7 @@ export class RunJournal {
       changed: () => this.changed(),
       arrivals: () => this.options.replay?.callsSeen ?? this.entries.length,
       replaying: () => (this.callsNotMade.length > 0 ? (this.options.replay?.recordedEntries.length ?? 0) : 0),
+      moot: (callIndex) => this.markMoot(callIndex + 1),
     });
   }
 
@@ -193,7 +194,7 @@ export class RunJournal {
 
   /**
    * Marks the call at `position` moot: a `needs_approval` of another call stopped the run before the script got its
-   * answer, so its call is asked again on resume rather than answered from the record.
+   * answer.
    */
   markMoot(position: number): void {
     this.mootPositions.add(position);

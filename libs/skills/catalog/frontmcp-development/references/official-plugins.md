@@ -258,11 +258,15 @@ paused one runs nothing: the answer is `denied` with `paused`, and its reason sa
 for a later call with the same arguments as an earlier one, and for the arguments of a resume that was refused before
 the run took them, also where the answer says that the server could not note them. Arguments the record has no room for
 in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`. The answer is a `codecall:execute` result, which
-may pause again. `codecall:status` reads a run, and `codecall:cancel` ends a paused one. A run resumes once (a claim in
-`runs.storage`), only for its owner, within `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each).
-A resumed run that ends before any call (its script review failed or refused it) stays paused, and its answer has
-`paused` again: resume it, or `codecall:cancel` it before you send the calls that did not run in a new script. Lines the
-run logged before the pause are not written to the server's log again.
+may pause again. A resume with corrected arguments makes its call with exactly these, or not at all: a run that stops
+for another call while that one did not run is over (no `paused`), unless the script got that call's refusal and went on
+to a later call, and the answer names the call that did not run and those that ran. Send only the calls that did not
+run, in a new script. An approval the reviewers want for corrected arguments counts for that run only. `codecall:status`
+reads a run, and `codecall:cancel` ends a paused one. A run resumes once (a claim in `runs.storage`), only for its
+owner, within `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends
+before any call (its script review failed or refused it) stays paused, and its answer has `paused` again: resume it, or
+`codecall:cancel` it before you send the calls that did not run in a new script. Lines the run logged before the pause
+are not written to the server's log again.
 
 ```typescript
 CodeCallPlugin.init({

@@ -49,13 +49,12 @@ function stoppedAtOf(
 
 /**
  * Whether a call beside the paused one leaves the run pausable: it settled, and a resume can answer it from the
- * record or ask it again. One before the paused call is answered from the record, as the script got it, so it must be
- * replayable; one after it that ran is answered from the record, and one that did not run, or a moot one, is asked
- * again (the script never went on from its answer).
+ * record or ask it again. One before the paused call is answered from the record, also a refused one whose refusal the
+ * script never got, so it must be replayable; one after it that ran is answered from the record, and one that did not
+ * run is asked again (the script never went on from its answer).
  */
-function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEntry, journal: RunJournal): boolean {
+function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEntry): boolean {
   if (entry.outcome === 'unfinished') return false;
-  if (journal.isMoot(entry.position)) return true;
   if (entry.position > pending.position) return !reachedTool(entry) || isReplayable(entry);
   return isReplayable(entry);
 }
@@ -64,12 +63,7 @@ function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEnt
 function keptBeside(journal: RunJournal, pending: CodeCallJournalEntry): CodeCallJournalEntry[] {
   return journal
     .entriesSoFar()
-    .filter(
-      (entry) =>
-        entry !== pending &&
-        !journal.isMoot(entry.position) &&
-        (entry.position < pending.position || reachedTool(entry)),
-    );
+    .filter((entry) => entry !== pending && (entry.position < pending.position || reachedTool(entry)));
 }
 
 /** Where a resume of the run paused at `pending` replays: up to the call, or the last call after it the record keeps. */
@@ -89,6 +83,17 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
 }
 
 /**
+ * Whether the corrected arguments the run was resumed with are for another call than `pending`, one that did not run and
+ * whose answer the script never got. A pause keeps those of its own call only, and a call that has corrected arguments
+ * is made with these or not at all, so such a run ends instead of pausing.
+ */
+function losesCorrection(journal: RunJournal, pending: CodeCallJournalEntry, kept: CodeCallJournalEntry[]): boolean {
+  const corrected = journal.replay?.correctedCall;
+  if (!corrected || corrected.position === pending.position) return false;
+  return journal.isMoot(corrected.position) || !kept.some(({ position }) => position === corrected.position);
+}
+
+/**
  * The call a run stopped before, when the run can pause there (see {@link stoppedAtOf}): every call of the run settled
  * (a `parallel()`'s calls beside it too), the calls before it are answered again as the script got them (none of them
  * another `needs_approval`), replaying the calls a resume answers from the record stays clear of Enclave's detectors,
@@ -101,8 +106,9 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
-  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
-  const { lastIndex, prefix } = replayExtentOf(journal, pending);
+  if (!beside.every((entry) => pausableBeside(entry, pending))) return undefined;
+  const { kept, lastIndex, prefix } = replayExtentOf(journal, pending);
+  if (losesCorrection(journal, pending, kept)) return undefined;
   return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;
 }
 
@@ -219,6 +225,32 @@ export function correctedPauseOf(pause: CodeCallRunPause, args: Record<string, u
 /** What the run's resumes sent so far, with the arguments the pause keeps, which an earlier version did not note. */
 export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCallRunPause) {
   return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
+}
+
+/** How many calls that ran an ended run names. */
+const MAX_NAMED_CALLS = 10;
+
+/**
+ * What the agent is told of a resumed run that is over, when the call it had corrected arguments for did not run with
+ * them: that call, and those that ran, so that a new script does not make them again. Undefined when that call ran, when
+ * the script got its refusal and went on to its end, or when the run had no corrected arguments.
+ */
+export function correctedCallNotRunOf(journal: RunJournal, status: CodeCallRunStatus): string | undefined {
+  const corrected = journal.replay?.correctedCall;
+  if (!corrected) return undefined;
+  const calls = [...journal.entriesSoFar(), ...journal.callsNotMade].filter(
+    (entry) => entry.kind === undefined && !journal.isMoot(entry.position),
+  );
+  const made = calls.find(({ position }) => position === corrected.position);
+  if (made && (status === 'ok' || reachedTool(made))) return undefined;
+  const ran = calls.filter(reachedTool);
+  const named = ran.slice(0, MAX_NAMED_CALLS).map(({ position, tool }) => `call ${position} ("${tool}")`);
+  if (ran.length > named.length) named.push(`${ran.length - named.length} more`);
+  return (
+    `The run is over, and nothing resumes it: call ${corrected.position} ("${corrected.tool}") did not run with the ` +
+    `corrected arguments. Already ran: ${named.join(', ') || 'none of its calls'}; send only the calls that did not ` +
+    'run, in a new script'
+  );
 }
 
 /** What the agent is told about a paused run. */

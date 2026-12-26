@@ -61,6 +61,8 @@ export interface ReviewApprovalsOptions {
   ledger?: CodeCallApprovalLedger;
   /** The run the approvals are for, which holds a grant of its whole script for itself and its resumes. */
   runId?: string;
+  /** Whether the approvals are for that run only: those of the corrected call of a paused run. */
+  forRunOnly?: boolean;
 }
 
 const APPROVAL_ID_PREFIX = 'codecall:approval:';
@@ -83,17 +85,22 @@ function maxCallsOf(record: ApprovalRecordView, otherwise: number): number {
 export class ReviewApprovals {
   constructor(private readonly options: ReviewApprovalsOptions) {}
 
+  /** What every approval of the script names; those for one run only name that run too. */
+  private get scriptSubject(): Record<string, string> {
+    const { scriptHash, policyVersion, runId, forRunOnly } = this.options;
+    return { scriptHash, policyVersion, ...(forRunOnly && runId !== undefined && { runId }) };
+  }
+
   /** The reference for a call, or for the whole script when a reviewer asked for approval of it. */
   referenceFor(call?: { toolName: string; args: unknown }): CodeCallApprovalReference {
-    const { scriptHash, policyVersion } = this.options;
-    if (!call) return { id: approvalIdOf({ scriptHash, policyVersion }) };
+    if (!call) return { id: approvalIdOf(this.scriptSubject) };
     const argumentsHash = argumentsHashOf(call.args);
-    const tool = this.calledToolOf(call.toolName);
+    const subject = { ...this.scriptSubject, ...this.calledToolOf(call.toolName) };
     return {
-      id: approvalIdOf({ scriptHash, policyVersion, ...tool, argumentsHash }),
+      id: approvalIdOf({ ...subject, argumentsHash }),
       toolName: call.toolName,
       argumentsHash,
-      anyArgumentsId: approvalIdOf({ scriptHash, policyVersion, ...tool }),
+      anyArgumentsId: approvalIdOf(subject),
     };
   }
 
