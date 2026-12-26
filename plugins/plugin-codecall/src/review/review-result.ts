@@ -1,3 +1,5 @@
+import type { ReviewFinding } from '@enclave-vm/core/worker';
+
 import type {
   CodeCallDeniedResult,
   CodeCallExecuteResult,
@@ -5,7 +7,12 @@ import type {
   CodeCallNeedsChangesResult,
   CodeCallReviewFailedResult,
 } from '../tools/execute.schema';
-import { approvalAfterEffectsFindings, type CodeCallReviewOutcome, type PendingApproval } from './run-review';
+import {
+  APPROVAL_AFTER_EFFECTS_RULE,
+  approvalAfterEffectsFindings,
+  type CodeCallReviewOutcome,
+  type PendingApproval,
+} from './run-review';
 
 /** A `codecall:execute` result the review gave. */
 export type CodeCallReviewResult =
@@ -81,6 +88,58 @@ export function unpausedResultOf(
     status: 'needs_changes',
     findings: approvalAfterEffectsFindings(pending.call.toolName, effects),
   };
+}
+
+/**
+ * The `findings` of a run that is over, without what they say to send: the run's note says that. An
+ * `approval-after-effects` says nothing else.
+ */
+function withoutAdvice(findings: readonly ReviewFinding[] = []): ReviewFinding[] {
+  return findings
+    .filter(({ rule }) => rule !== APPROVAL_AFTER_EFFECTS_RULE)
+    .map(({ suggestion: _advice, ...finding }) => finding);
+}
+
+const CALLS_STILL_RUNNING = / \(\d+ tool calls? (?:was|were) still running; .*\)$/;
+
+/** What a `timeout` says after its reason of the `count` calls that had not ended: nothing rolls their effects back. */
+export function callsStillRunning(count: number): string {
+  if (count === 0) return '';
+  return (
+    ` (${count} tool call${count === 1 ? ' was' : 's were'} still running; ` +
+    'the script did not receive the result, and the effects are not rolled back)'
+  );
+}
+
+/**
+ * `result` of a run that is over, with `note` where the agent reads why; an `ok` result says it in its log. A
+ * `needs_approval` becomes `needs_changes`: nothing goes on once that approval is given. The note alone says which
+ * calls to send, and which were still in their tools, so a `timeout` does not count them: it counts those too that had
+ * not reached their tools, which do not run any more.
+ */
+export function withNote(result: CodeCallExecuteResult, note: string | undefined): CodeCallExecuteResult {
+  if (note === undefined) return result;
+  const noted = (why: string) => `${why.replace(/\.$/, '')}. ${note}`;
+  switch (result.status) {
+    case 'ok':
+      return { ...result, logs: [...(result.logs ?? []), note] };
+    case 'denied':
+      return {
+        ...result,
+        reason: noted(result.reason),
+        ...(result.findings && { findings: withoutAdvice(result.findings) }),
+      };
+    case 'needs_approval':
+    case 'needs_changes': {
+      const message = result.status === 'needs_approval' ? noted(result.reason) : note;
+      const findings = [...withoutAdvice(result.findings), { rule: 'corrected-arguments', message }];
+      return { status: 'needs_changes', findings };
+    }
+    case 'timeout':
+      return { ...result, error: { message: noted(result.error.message.replace(CALLS_STILL_RUNNING, '')) } };
+    default:
+      return { ...result, error: { ...result.error, message: noted(result.error.message) } } as typeof result;
+  }
 }
 
 /** The run record's `reviewDecision` for a reviewed run: its review status, or `allow`. */

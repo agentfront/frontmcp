@@ -172,6 +172,7 @@ again and answer its calls from the record (see [Replay](#replay)). It holds the
 none of them in its record, which has the journal's metadata only, unless the run [pauses](#pause-and-resume). A `keep`
 or `recall` is journaled too, under its reserved tool name (`codecall:keep`, `codecall:recall`) with `kind` (`'keep'` or
 `'recall'`) and the `name` it kept or read; it is not a tool call, and its arguments and result never appear in a trace.
+A call that a hook refused before its tool ran failed in the `access` phase.
 
 Records are kept like result handles: encrypted under keys derived from the run id, the owner and a server secret,
 readable only by that owner (`this.get(CodeCallRunStoreToken).read(runId, this)`), until they expire. The secret is
@@ -275,10 +276,11 @@ paused run.
 - **Corrected arguments.** They go to the server's reviewers first (`reviewer`, `provider`), as the one-call script
   `codecall:invoke` would send them. Any answer of the reviewers but `allow`, and a review that fails, leave the run
   paused, and the answer has `paused`. When they want a person's approval, the Approval plugin can grant it, and the run
-  is then resumed without `arguments`; without the plugin the answer is `denied`. When the caller may not call the tool
-  with them, no reviewer and no person is asked: the answer is `denied`, or, on a server without reviewers,
-  `tool_error`, since the call then fails as it runs. The run keeps the corrected arguments through all of these: a
-  later resume without `arguments` sends them to the reviewers again, and never makes the call as the script had it.
+  is then resumed without `arguments`; without the plugin the answer is `denied`. The approval is for this run: no other
+  run and no `codecall:invoke` uses it, and it ends with the run. When the caller may not call the tool with them, no
+  reviewer and no person is asked: the answer is `denied`, or, on a server without reviewers, `tool_error`, since the
+  call then fails as it runs. The run keeps the corrected arguments through all of these: a later resume without
+  `arguments` sends them to the reviewers again, and never makes the call as the script had it.
 - **The call they are for.** Corrected arguments are for one call. With `position` it is the call at that position.
   Without it, arguments the run was sent before are for the call they were first sent for, and new ones for the call the
   run is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with
@@ -289,6 +291,19 @@ paused run.
   When the server could not note the arguments of a refused resume, the answer says so: send them again only with
   `position`. Update every instance that shares `runs.storage` before clients rely on `position`, and stop relying on it
   before you roll one back: versions up to 1.15.9 do not read it.
+- **Run with these, or not at all.** A resume with corrected arguments makes its call with exactly these, or does not
+  make it. A resumed run that stops for another call, while the corrected one did not run, is over, unless the script
+  got that call's refusal and went on to a later call: then the run pauses there as usual. One that is over does not
+  pause, since the arguments are kept for the paused call only. The answer has no `paused` (a `needs_approval` becomes
+  `needs_changes` with the finding `corrected-arguments`: nothing would use the approval) and says that the run is over,
+  which call did not run with the corrected arguments (its position and tool, never the arguments), and every call that
+  already ran. A call that was in its tool as the run ended is named apart, as still under way: check its effect before
+  you send it again. A call that had not reached its tool by then does not run any more, and is not named. Send the calls
+  that did not run, and only those, in a new script; any other finding, for example of a budget, has no `suggestion`
+  there. What the run kept with [`keep`](#keep-and-recall) stays for its `keep.ttlSeconds`: `kept` names it, and the new
+  script can `recall` it instead of keeping it again. `recall` gives `undefined` once the value expired, and the newer
+  value once the name was kept again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all instances that share
+  `runs.storage` together: this holds once each has this version.
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has.
@@ -326,7 +341,9 @@ first:
   Enclave stops the run there: another call's answer the script never got is moot, and its call did not run. A
   resume asks those calls again, live, so the next resume may pause at the next call that needs approval: one
   approval at a time, each call run once. Calls after the paused one that did not reach their tool (refused, or moot)
-  are always asked again on resume; a refusal before it that the script caught is answered again from the record.
+  are always asked again on resume. A call before it that the call flow refused before its tool ran (its input, or a
+  budget as it started) is not, and needs no second approval: the script gets that refusal from the record, also when it
+  had not got it yet. A refusal before the paused call that the script caught is answered from the record too.
 - **A refusal the script got.** A call the call flow refused before its tool ran (its input, or a budget as it
   started), or a call-phase `needs_changes` or `denied`, goes to the script, which may catch it. The run pauses there
   only when the script ended with it, uncaught, alone or in the failed `parallel()`'s error that lists its whole
@@ -527,10 +544,10 @@ script is sent again.
 A run that cannot pause (without `runs.resume`, without an owner, on a runtime that cannot replay, or when its record
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
 without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the finding
-(`approval-after-effects`) names those tools, which already ran, and asks for the call and the calls after it in a
-script of their own. A tool with `destructiveHint` too counts as one without `readOnlyHint` here. No approval is asked
-for, by elicitation either. When only tools with `readOnlyHint` ran, nobody is asked by elicitation either: the answer
-is `needs_approval` with the Approval plugin, and `denied` without it.
+(`approval-after-effects`) names those tools, which already ran, and asks for the call and the others that did not run
+in a new script. A tool with `destructiveHint` too counts as one without `readOnlyHint` here. No approval is asked for,
+by elicitation either. When only tools with `readOnlyHint` ran, nobody is asked by elicitation either: the answer is
+`needs_approval` with the Approval plugin, and `denied` without it.
 
 On protocol 2026-07-28 a person's answer to an elicitation comes with the client's retry of the request, which runs the
 script from its start. So a person is asked there only while no tool without `readOnlyHint` ran or started in the run,

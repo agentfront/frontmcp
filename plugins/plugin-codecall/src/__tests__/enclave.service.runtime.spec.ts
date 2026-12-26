@@ -375,6 +375,36 @@ describe('EnclaveService host functions and tool calls', () => {
     expect(env.mcpNotify).not.toHaveBeenCalled();
   });
 
+  it('hands a script how a call ended while it runs, and not once it is over', async () => {
+    const late: Array<() => void> = [];
+    const callTool = jest.fn((name: string) =>
+      name === 'now'
+        ? Promise.reject(new Error('failed'))
+        : new Promise((resolve, reject) => {
+            late.push(name === 'failsLater' ? () => reject(new Error('failed late')) : () => resolve(1 as never));
+          }),
+    ) as CodeCallVmEnvironment['callTool'];
+    const caught = jest.fn();
+    const settled = jest.fn();
+    const runtime = fakeRuntime('interpreter', async ({ toolHandler }) => {
+      await callToolHandler(toolHandler, 'now', {}).catch(caught);
+      void callToolHandler(toolHandler, 'failsLater', {}, 1).then(settled, settled);
+      void callToolHandler(toolHandler, 'endsLater', {}, 2).then(settled, settled);
+      return okResult('over');
+    });
+    const service = new EnclaveService(configWith({ runtime: 'interpreter' }), undefined, {
+      interpreter: runtime,
+      'node-vm': unusedRuntime('node-vm'),
+    });
+
+    await expect(service.execute('return 1;', environment({ callTool }))).resolves.toMatchObject({ result: 'over' });
+    for (const end of late) end();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(caught).toHaveBeenCalledWith(expect.objectContaining({ message: 'failed' }));
+    expect(settled).not.toHaveBeenCalled();
+  });
+
   it('closes the host side when the run fails', async () => {
     let captured: CodeCallScriptRunSpec | undefined;
     const runtime = fakeRuntime('interpreter', async (spec) => {

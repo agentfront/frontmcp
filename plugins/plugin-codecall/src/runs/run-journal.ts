@@ -3,7 +3,7 @@ import { canonicalJson, sha256Hex } from '@frontmcp/utils';
 import { TOOL_CALL_ERROR_CODES } from '../errors';
 import { keptValueCallOf } from '../kept-values/kept-value-script';
 import { toPlainJson } from '../utils/plain-json';
-import { hasReachedTool } from './call-stage';
+import { toolReachedBy } from './call-stage';
 import type {
   CodeCallCallDecision,
   CodeCallCallPhase,
@@ -72,11 +72,17 @@ function scriptErrorOf(error: unknown): CodeCallScriptError {
   };
 }
 
-/** A failed call's phase: `execute` once the call flow entered its tool, whatever its code says; else from its code. */
+/**
+ * A failed call's phase: `execute` once the call flow entered its tool, whatever the error's code says; else from its
+ * code. An error whose code names no phase, such as a hook's own, is one of `access` when the tool is known not to have
+ * been reached; when that is not known, the call counts as one that may have run.
+ */
 function phaseOf(error: unknown): CodeCallCallPhase {
   const code = (error as { code?: unknown } | null | undefined)?.code;
-  const phase = (typeof code === 'string' ? PHASE_BY_ERROR_CODE[code] : undefined) ?? 'execute';
-  return hasReachedTool(error) && phase !== 'result' ? 'execute' : phase;
+  const phase = typeof code === 'string' ? PHASE_BY_ERROR_CODE[code] : undefined;
+  const reached = toolReachedBy(error);
+  if (reached && phase !== 'result') return 'execute';
+  return phase ?? (reached === false ? 'access' : 'execute');
 }
 
 /** How a call recorded by {@link RunJournal.begin} ends. */
@@ -117,6 +123,8 @@ export class RunJournal {
   private readonly unsettledStartTimes = new Map<CodeCallJournalEntry, number>();
   private readonly values = new Map<CodeCallJournalEntry, RunCallValues>();
   private readonly mootPositions = new Set<number>();
+  private readonly enteredPositions = new Set<number>();
+  private calledOff = false;
   private readonly changeWaiters = new Set<() => void>();
   private closed = false;
   private keptResultBytes = 0;
@@ -130,6 +138,7 @@ export class RunJournal {
       changed: () => this.changed(),
       arrivals: () => this.options.replay?.callsSeen ?? this.entries.length,
       replaying: () => (this.callsNotMade.length > 0 ? (this.options.replay?.recordedEntries.length ?? 0) : 0),
+      moot: (callIndex) => this.markMoot(callIndex + 1),
     });
   }
 
@@ -193,7 +202,7 @@ export class RunJournal {
 
   /**
    * Marks the call at `position` moot: a `needs_approval` of another call stopped the run before the script got its
-   * answer, so its call is asked again on resume rather than answered from the record.
+   * answer.
    */
   markMoot(position: number): void {
     this.mootPositions.add(position);
@@ -202,6 +211,26 @@ export class RunJournal {
   /** Whether the call at `position` is moot (see {@link markMoot}). */
   isMoot(position: number): boolean {
     return this.mootPositions.has(position);
+  }
+
+  /** Asked as the call at `callIndex` is about to enter its tool, which may act from then on: false after {@link callOff}. */
+  mayEnterTool(callIndex: number | undefined): boolean {
+    if (this.calledOff) return false;
+    if (callIndex !== undefined) this.enteredPositions.add(callIndex + 1);
+    return true;
+  }
+
+  /**
+   * Keeps every call that has not entered its tool yet from it, for an answer that says that these did not run. A run
+   * that pauses has none: each of its calls ended.
+   */
+  callOff(): void {
+    this.calledOff = true;
+  }
+
+  /** Whether the run ended with this call in its tool, which may still go on: what it did is not known. */
+  isUnderWay({ outcome, position }: CodeCallJournalEntry): boolean {
+    return outcome === 'unfinished' && this.enteredPositions.has(position);
   }
 
   /** How many calls are running in their tools now. */
@@ -245,6 +274,13 @@ export class RunJournal {
   get callsNotMade(): CodeCallJournalEntry[] {
     const made = new Set(this.entries.map((entry) => entry.position));
     return (this.options.replay?.recordedEntries ?? []).filter((entry) => !made.has(entry.position));
+  }
+
+  /** The calls of the whole run, by position: those of the run it replays as their record has them, and its own. */
+  get entriesOfRun(): CodeCallJournalEntry[] {
+    const { replay } = this.options;
+    const own = this.entries.filter(({ position }) => !replay?.replays(position - 1));
+    return [...(replay?.recordedEntries ?? []), ...own].sort((left, right) => left.position - right.position);
   }
 
   /** The arguments and result of a call, when `keepValues` is on. */

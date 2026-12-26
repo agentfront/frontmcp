@@ -24,7 +24,7 @@ const UNIT_BY_COUNT: Record<CodeCallBudget['counts'], string> = {
 const SUGGESTION_BY_DECISION: Record<CodeCallBudget['onExceeded'], string> = {
   needs_approval: 'A person can approve this call; otherwise send it again once the window resets',
   denied:
-    'Once the window resets, send this call and the ones after it in a new script, not the calls that already ran',
+    'Once the window resets, send this call and the others that did not run in a new script, not the calls that already ran',
 };
 
 /** What a suggestion adds where the run can pause at the call: resuming it stands in for a new script. */

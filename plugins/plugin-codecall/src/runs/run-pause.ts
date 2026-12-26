@@ -1,6 +1,7 @@
 import { randomUUID } from '@frontmcp/utils';
 
 import type { CodeCallRunsOptions } from '../codecall.types';
+import { keptNamesOf } from '../kept-values/kept-value-script';
 import { argumentsHashOf, reachedTool, type RunJournal } from './run-journal';
 import type { CodeCallRunInput } from './run-record.store';
 import type { CodeCallJournalEntry, CodeCallRunPause, CodeCallRunStatus } from './run-record.types';
@@ -49,13 +50,12 @@ function stoppedAtOf(
 
 /**
  * Whether a call beside the paused one leaves the run pausable: it settled, and a resume can answer it from the
- * record or ask it again. One before the paused call is answered from the record, as the script got it, so it must be
- * replayable; one after it that ran is answered from the record, and one that did not run, or a moot one, is asked
- * again (the script never went on from its answer).
+ * record or ask it again. One before the paused call is answered from the record, also a refused one whose refusal the
+ * script never got, so it must be replayable; one after it that ran is answered from the record, and one that did not
+ * run is asked again (the script never went on from its answer).
  */
-function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEntry, journal: RunJournal): boolean {
+function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEntry): boolean {
   if (entry.outcome === 'unfinished') return false;
-  if (journal.isMoot(entry.position)) return true;
   if (entry.position > pending.position) return !reachedTool(entry) || isReplayable(entry);
   return isReplayable(entry);
 }
@@ -64,12 +64,7 @@ function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEnt
 function keptBeside(journal: RunJournal, pending: CodeCallJournalEntry): CodeCallJournalEntry[] {
   return journal
     .entriesSoFar()
-    .filter(
-      (entry) =>
-        entry !== pending &&
-        !journal.isMoot(entry.position) &&
-        (entry.position < pending.position || reachedTool(entry)),
-    );
+    .filter((entry) => entry !== pending && (entry.position < pending.position || reachedTool(entry)));
 }
 
 /** Where a resume of the run paused at `pending` replays: up to the call, or the last call after it the record keeps. */
@@ -89,6 +84,17 @@ function replayExtentOf(journal: RunJournal, pending: CodeCallJournalEntry): Rep
 }
 
 /**
+ * Whether the corrected arguments the run was resumed with are for another call than `pending`, one that did not run and
+ * whose answer the script never got. A pause keeps those of its own call only, and a call that has corrected arguments
+ * is made with these or not at all, so such a run ends instead of pausing.
+ */
+function losesCorrection(journal: RunJournal, pending: CodeCallJournalEntry, kept: CodeCallJournalEntry[]): boolean {
+  const corrected = journal.replay?.correctedCall;
+  if (!corrected || corrected.position === pending.position) return false;
+  return journal.isMoot(corrected.position) || !kept.some(({ position }) => position === corrected.position);
+}
+
+/**
  * The call a run stopped before, when the run can pause there (see {@link stoppedAtOf}): every call of the run settled
  * (a `parallel()`'s calls beside it too), the calls before it are answered again as the script got them (none of them
  * another `needs_approval`), replaying the calls a resume answers from the record stays clear of Enclave's detectors,
@@ -101,8 +107,9 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
-  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
-  const { lastIndex, prefix } = replayExtentOf(journal, pending);
+  if (!beside.every((entry) => pausableBeside(entry, pending))) return undefined;
+  const { kept, lastIndex, prefix } = replayExtentOf(journal, pending);
+  if (losesCorrection(journal, pending, kept)) return undefined;
   return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;
 }
 
@@ -219,6 +226,53 @@ export function correctedPauseOf(pause: CodeCallRunPause, args: Record<string, u
 /** What the run's resumes sent so far, with the arguments the pause keeps, which an earlier version did not note. */
 export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCallRunPause) {
   return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
+}
+
+/** Every call of `calls`, in position order, each tool named once: `calls 1, 3-14 ("orders.note"), call 2 ("orders.get")`. */
+function callsInShort(calls: readonly CodeCallJournalEntry[]): string {
+  const rangesByTool = new Map<string, Array<{ from: number; to: number }>>();
+  for (const { position, tool } of calls) {
+    const ranges = rangesByTool.get(tool) ?? [];
+    rangesByTool.set(tool, ranges);
+    const last = ranges.at(-1);
+    if (last?.to === position - 1) last.to = position;
+    else ranges.push({ from: position, to: position });
+  }
+  const named = [...rangesByTool].map(([tool, ranges]) => {
+    const positions = ranges.map(({ from, to }) => (from === to ? `${from}` : `${from}-${to}`)).join(', ');
+    return `${/^\d+$/.test(positions) ? 'call' : 'calls'} ${positions} ("${tool}")`;
+  });
+  return named.join(', ') || 'none of its calls';
+}
+
+/**
+ * What the agent is told of a resumed run that is over, when the call it had corrected arguments for did not run with
+ * them: that call, those that ran, so that a new script does not make them again, and those still in their tools. The
+ * others did not run once the journal's `callOff()` is called with it. Undefined when that call ran, when the script got
+ * its refusal and went on to its end, or when the run had no corrected arguments.
+ */
+export function correctedCallNotRunOf(journal: RunJournal, status: CodeCallRunStatus): string | undefined {
+  const corrected = journal.replay?.correctedCall;
+  if (!corrected) return undefined;
+  const calls = journal.entriesOfRun.filter(({ kind, position }) => kind === undefined && !journal.isMoot(position));
+  const ran = calls.filter((entry) => entry.outcome !== 'unfinished' && reachedTool(entry));
+  const underWay = calls.filter((entry) => journal.isUnderWay(entry));
+  const made = calls.find(({ position }) => position === corrected.position);
+  if (made && (status === 'ok' || ran.includes(made) || underWay.includes(made))) return undefined;
+  const notes = [
+    `The run is over, and nothing resumes it: call ${corrected.position} ("${corrected.tool}") did not run with the ` +
+      `corrected arguments. Already ran: ${callsInShort(ran)}; send only the calls that did not run, in a new script`,
+  ];
+  if (underWay.length > 0) {
+    const named = callsInShort(underWay);
+    notes.push(`Still under way when the run ended: ${named}; check the effect of each before you send it again`);
+  }
+  if (keptNamesOf(journal.entriesOfRun).length > 0) {
+    notes.push(
+      'A value that "kept" names can expire or be replaced: recall(name) then gives undefined or the newer value',
+    );
+  }
+  return notes.join('. ');
 }
 
 /** What the agent is told about a paused run. */

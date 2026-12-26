@@ -51,13 +51,26 @@ import {
   type RunReviewCaller,
 } from '../review/create-run-review';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
-import { reviewDecisionOf, reviewResultOf, unpausedResultOf } from '../review/review-result';
+import {
+  callsStillRunning,
+  reviewDecisionOf,
+  reviewResultOf,
+  unpausedResultOf,
+  withNote,
+} from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
-import { markReachedTool, markRefusedBeforeTool, trackCallStage } from '../runs/call-stage';
+import { markRefusedBeforeTool, markToolReached, trackCallStage } from '../runs/call-stage';
 import { journalMetadataOf, jsonBytes, RunJournal } from '../runs/run-journal';
-import { pausableSoFar, pausedAnswerOf, pausedRunOf, retrySourceOf, type PausedRun } from '../runs/run-pause';
+import {
+  correctedCallNotRunOf,
+  pausableSoFar,
+  pausedAnswerOf,
+  pausedRunOf,
+  retrySourceOf,
+  type PausedRun,
+} from '../runs/run-pause';
 import type { CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
 import { CodeCallRunStoreToken, type CodeCallRunPause } from '../runs/run-record.types';
 import { RUN_DIVERGED, RunReplay, type RunReplaySource } from '../runs/run-replay';
@@ -76,6 +89,7 @@ import {
 import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
+import { ExecutionEndedError } from '../services/runtime/execution-gate';
 import { buildToolNamespaces, extractResultFromCallToolResult, toPlainJson } from '../utils';
 import { toClientErrorMessage } from '../utils/client-error-message';
 import {
@@ -225,14 +239,18 @@ export abstract class CodeCallScriptTool extends ToolContext {
         ...(answer.status === 'ok' && { resultBytes: jsonBytes(answer.result) }),
         journal: journalMetadataOf(journal.close()),
       });
-      const unpaused = unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
+      const notRun = correctedCallNotRunOf(journal, ended.status);
+      if (notRun) journal.callOff();
+      const unpaused = notRun
+        ? withNote(ended, notRun)
+        : unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
       const paused = runs && this.pausedRunOf(runs, runOf(ended), ended.status, journal, input, resumed?.source);
       run = paused?.run ?? runOf(unpaused);
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
       const result = paused && runId ? ended : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
-      const kept = keptNamesOf(run.journal);
+      const kept = keptNamesOf(journal.entriesOfRun);
       const pausedAnswer = runId && run.pause && { paused: pausedAnswerOf(run.pause) };
       return {
         ...result,
@@ -554,6 +572,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
                 if (review?.refusedAtReview(call?.callIndex)) throw new ToolNotFoundError(name);
+                if (!journal.mayEnterTool(call?.callIndex)) throw new ExecutionEndedError(`tool "${name}"`);
                 await budgetedCall?.dispatch.beforeExecute();
                 enteredTool = true;
               },
@@ -603,7 +622,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
           const sanitizedError = toolCallErrorOf(error, name);
           if (failedInputValidation() || budgetedCall?.refusal) markRefusedBeforeTool(sanitizedError);
-          else if (enteredTool) markReachedTool(sanitizedError);
+          markToolReached(sanitizedError, enteredTool);
 
           audit?.logToolCallFailure(executionId, name, callDepth, Date.now() - toolCallStartedAt, sanitizedError.code);
 
@@ -736,16 +755,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
         audit?.logExecutionTimeout(executionId, script, durationMs);
         // A tool that was still running when the script ended may yet complete: say so, since
         // nothing rolls its effects back.
-        const pending = executionResult.stats?.pendingToolCalls ?? 0;
+        const stillRunning = callsStillRunning(executionResult.stats?.pendingToolCalls ?? 0);
         return {
           status: 'timeout',
           error: {
-            message:
-              `Script execution timed out after ${config.getAll().resolvedVm.timeoutMs}ms` +
-              (pending > 0
-                ? ` (${pending} tool call${pending === 1 ? ' was' : 's were'} still running; ` +
-                  'the script did not receive the result, and the effects are not rolled back)'
-                : ''),
+            message: `Script execution timed out after ${config.getAll().resolvedVm.timeoutMs}ms${stillRunning}`,
           },
         };
       }

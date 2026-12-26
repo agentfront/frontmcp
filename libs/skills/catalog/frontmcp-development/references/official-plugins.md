@@ -209,9 +209,9 @@ return value's size in bytes, and a journal with
 one entry per tool call: `position` (from 1, in the order the host's tool handler was entered, the same on both
 runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `outcome` (`success`, `failure`, or
 `unfinished` when the run ended first), `phase` for a failure (`access`, `input`, `limit`, `execute`, `result` or
-`review`; `execute` once the call flow entered the tool, whatever its error's code; `result` for a result refused after
-its tool ran; `review` for a call a call-phase decision of the review or a budget refused before it reached its tool),
-`durationMs` and `resultBytes`. A call's result is kept
+`review`; `execute` once the call flow entered the tool, whatever its error's code; `access` also for a call a hook
+refused before that; `result` for a result refused after its tool ran; `review` for a call a call-phase decision of the
+review or a budget refused before it reached its tool), `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, together with its arguments when the tool has `authorities`, and only while both fit in
 `runs.maxRecordBytes` for the whole run: raise it for scripts with large arguments or results.
 
@@ -258,11 +258,16 @@ paused one runs nothing: the answer is `denied` with `paused`, and its reason sa
 for a later call with the same arguments as an earlier one, and for the arguments of a resume that was refused before
 the run took them, also where the answer says that the server could not note them. Arguments the record has no room for
 in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`. The answer is a `codecall:execute` result, which
-may pause again. `codecall:status` reads a run, and `codecall:cancel` ends a paused one. A run resumes once (a claim in
-`runs.storage`), only for its owner, within `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each).
-A resumed run that ends before any call (its script review failed or refused it) stays paused, and its answer has
-`paused` again: resume it, or `codecall:cancel` it before you send the calls that did not run in a new script. Lines the
-run logged before the pause are not written to the server's log again.
+may pause again. A resume with corrected arguments makes its call with exactly these, or not at all: a run that stops
+for another call while that one did not run is over (no `paused`), unless the script got that call's refusal and went on
+to a later call, and the answer names the call that did not run, every one that ran, those still in their tools as the
+run ended (check their effect before you send them again) and, in `kept`, what the run kept. Send only the calls that
+did not run, in a new script, which can `recall` what is still kept. An approval the reviewers want
+for corrected arguments counts for that run only. `codecall:status` reads a run, and `codecall:cancel` ends a paused
+one. A run resumes once (a claim in `runs.storage`), only for its owner, within `runs.pause.waitSeconds` and
+`runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call (its script review failed or
+refused it) stays paused, and its answer has `paused` again: resume it, or `codecall:cancel` it before you send the
+calls that did not run in a new script. Lines the run logged before the pause are not written to the server's log again.
 
 ```typescript
 CodeCallPlugin.init({
