@@ -11,6 +11,7 @@ import {
 import { type FrontMcpLogger } from '../../common';
 import { type EventPriority, type EventsConfig } from '../../common/metadata/event.metadata';
 import { deliverySlotsOfFailing, deliverySlotsPerSubscriber } from '../../common/utils/event-delivery-slots.utils';
+import { deliveryWaitMs } from '../../common/utils/event-delivery-waits.utils';
 import { deserializeAndDecrypt, encryptAndSerialize } from '../../elicitation/store/elicitation-encryption';
 import { type EventMetrics } from './event-metrics';
 
@@ -39,10 +40,12 @@ export interface EventDeliveryRecord {
   /** How many attempts were made. */
   attempt: number;
   nextAttemptAt: number;
-  /** Where the retry window starts; moved on by the time the delivery waited for its owner to be checked. */
+  /** Where the retry window starts; moved on by a wait for its owner to be checked, and by a suspension. */
   firstAttemptAt: number;
   /** When the delivery began waiting for its owner to be checked; set only while it waits. */
   ownerWaitSince?: number;
+  /** When its subscription was suspended; set only while the delivery is parked, held by no process until a refresh. */
+  suspendedSince?: number;
   /** The process that holds the delivery until `leaseUntil`. */
   leaseOwner: string;
   leaseUntil: number;
@@ -78,10 +81,10 @@ export type EventDeliveryOutcome =
   /** `failures`: how many attempts of the subscription failed in a row, this one included; unset when not known. */
   | { result: 'failed'; category: EventDeliveryErrorCategory; failures?: number }
   /**
-   * No answer to count: the subscription is suspended, its owner's WAG entry could not be checked (`owner-unchecked`),
-   * or the stop of the process ended the attempt.
+   * No answer to count: the subscription is suspended (since `suspendedSince`), its owner's WAG entry could not be
+   * checked (`owner-unchecked`), or the stop of the process ended the attempt.
    */
-  | { result: 'waiting'; reason?: 'owner-unchecked' };
+  | { result: 'waiting'; reason?: 'owner-unchecked'; suspendedSince?: number };
 
 export interface EventOutboxOptions {
   /** The storage of the subscription store: the outbox keeps its records under `outbox:`. */
@@ -93,6 +96,8 @@ export interface EventOutboxOptions {
   settings: EventsConfig['webhook']['delivery'];
   /** Makes one attempt of a delivery; `signal` ends one to a failing callback when the process stops. */
   attempt: (delivery: EventDeliveryRecord, signal?: AbortSignal) => Promise<EventDeliveryOutcome>;
+  /** Whether a subscription is still suspended: its deliveries wait until it is not. @default each sweep tries them */
+  isSuspended?: (subscription: DeliverySubscription) => Promise<boolean>;
   metrics: EventMetrics;
   logger: FrontMcpLogger;
   /** @default Math.random */
@@ -100,12 +105,12 @@ export interface EventOutboxOptions {
 }
 
 const RECORD_PREFIX = 'outbox:';
-/** How often deliveries another process left behind are looked for. */
+/** How often deliveries another process left behind, and parked ones that may go on, are looked for. */
 export const OUTBOX_SWEEP_INTERVAL_MS = 30_000;
 /** How long after an attempt could have ended its lease is still held. */
 const LEASE_MARGIN_MS = 30_000;
-/** How long a delivery to a suspended subscription waits before it looks again. */
-const SUSPENDED_RECHECK_MS = 30_000;
+/** How long a delivery whose owner could not be checked waits before it looks again. */
+const OWNER_RECHECK_MS = 30_000;
 /** How many high-priority attempts of one owner are started in a row while a normal one of theirs waits. */
 const MAX_HIGH_PRIORITY_IN_A_ROW = 4;
 /** How many due deliveries a sweep collects to put in order before it starts them, so a long list delays none for long. */
@@ -136,6 +141,12 @@ interface SlotRequest {
   subscription: string;
   owner: string;
   priority: EventPriority;
+}
+
+/** A delivery that waits until its suspended subscription is refreshed. */
+interface ParkedDelivery extends SlotRequest, DeliverySubscription {
+  /** Its `firstAttemptAt`: they start again in the order they were queued. */
+  queuedAt: number;
 }
 
 /** An attempt that waits for a slot. */
@@ -213,6 +224,8 @@ export class EventOutbox {
   private readonly failingHolder = newHolder();
   /** Ends the attempts in the slots of the failing subscriptions when the process stops. */
   private readonly failingEnded = new AbortController();
+  /** The parked deliveries the last sweep found, by id, so the next one does not read them again. */
+  private parked = new Map<string, ParkedDelivery>();
   private sweepTimer?: ReturnType<typeof setInterval>;
   private lastSweepAt = 0;
   private stopped = false;
@@ -252,9 +265,9 @@ export class EventOutbox {
     return this.options.storage.exists(RECORD_PREFIX + deliveryId);
   }
 
-  /** Look for deliveries on a timer, where the process is long-lived and the storage is shared. */
+  /** Look for deliveries on a timer, where the process is long-lived. */
   start(): void {
-    if (!this.usesTimers || !this.options.durable) return;
+    if (!this.usesTimers) return;
     this.sweepInBackground();
     this.sweepTimer = setInterval(() => this.sweepInBackground(), OUTBOX_SWEEP_INTERVAL_MS);
     this.sweepTimer.unref?.();
@@ -266,10 +279,12 @@ export class EventOutbox {
     await this.sweep(now);
   }
 
-  /** Take the deliveries nobody holds: those whose lease expired, and this process's own that no timer runs. */
+  /**
+   * Take the deliveries nobody holds: those whose lease expired, this process's own that no timer runs, and last the
+   * parked ones whose subscription is suspended no more. For the others only their subscription is read, once.
+   */
   async sweep(now = Date.now()): Promise<void> {
     this.lastSweepAt = now;
-    if (!this.options.durable && this.usesTimers) return;
     const keys = await this.options.storage.keys(`${RECORD_PREFIX}*`);
     const batches: Promise<void>[] = [];
     const due: SlotRequest[] = [];
@@ -280,27 +295,66 @@ export class EventOutbox {
       else await attempts;
     };
     let startBy = 0;
+    const collect = (request: SlotRequest) => {
+      if (due.length === 0) startBy = Date.now() + MAX_COLLECTING_MS;
+      due.push(request);
+    };
+    const startWhenFull = async () => {
+      if (due.length >= MAX_DUE_COLLECTED || (due.length > 0 && Date.now() >= startBy)) await startBatch(due.splice(0));
+    };
+    const parked = new Map<string, ParkedDelivery>();
     try {
       for (const key of keys) {
-        if (due.length >= MAX_DUE_COLLECTED || (due.length > 0 && Date.now() >= startBy)) {
-          await startBatch(due.splice(0));
-        }
+        await startWhenFull();
         const id = key.slice(RECORD_PREFIX.length);
         if (this.timers.has(id) || this.inFlight.has(id)) continue;
-        const claimed = await this.claim(id, now);
-        if (!claimed) continue;
-        if (claimed.nextAttemptAt <= now) {
-          if (due.length === 0) startBy = Date.now() + MAX_COLLECTING_MS;
-          due.push(this.slotRequestOf(claimed));
-        } else if (this.usesTimers) {
-          this.schedule(id, claimed.nextAttemptAt - now);
+        const known = this.parked.get(id);
+        if (known) {
+          parked.set(id, known);
+          continue;
         }
+        const stored = await this.read(id);
+        if (!stored) continue;
+        const { subscriptionId, subscriptionCreatedAt, suspendedSince, firstAttemptAt: queuedAt } = stored.record;
+        if (suspendedSince !== undefined) {
+          const request = this.slotRequestOf(stored.record);
+          parked.set(id, { ...request, subscriptionId, subscriptionCreatedAt, queuedAt });
+          continue;
+        }
+        const claimed = await this.claim(stored, now);
+        if (!claimed) continue;
+        if (claimed.nextAttemptAt <= now) collect(this.slotRequestOf(claimed));
+        else if (this.usesTimers) this.schedule(id, claimed.nextAttemptAt - now);
+      }
+      this.parked = parked;
+      for (const request of await this.suspendedNoMore([...parked.values()])) {
+        await startWhenFull();
+        parked.delete(request.id);
+        if (await this.takeParked(request.id, now)) collect(request);
       }
     } finally {
       // Also when the store failed on the way: what was taken so far is this process's to attempt
       await startBatch(due);
     }
     await Promise.all(batches);
+  }
+
+  /**
+   * Those whose subscription is suspended no more, or gone, in the order they were queued. Those of one that cannot be
+   * read wait for the next sweep, without holding up the others.
+   */
+  private async suspendedNoMore(parked: ParkedDelivery[]): Promise<ParkedDelivery[]> {
+    const suspended = new Set<string>();
+    for (const [subscription, one] of new Map(parked.map((delivery) => [delivery.subscription, delivery]))) {
+      const isSuspended = await Promise.resolve(this.options.isSuspended?.(one)).catch((error: unknown) => {
+        this.logger.warn(`Suspended subscription ${one.subscriptionId} could not be read; its deliveries wait`, error);
+        return true;
+      });
+      if (isSuspended) suspended.add(subscription);
+    }
+    return parked
+      .filter(({ subscription }) => !suspended.has(subscription))
+      .sort((one, other) => one.queuedAt - other.queuedAt);
   }
 
   /** Start due deliveries, each owner's high-priority ones first; waits for the attempts only where no timer runs. */
@@ -360,7 +414,10 @@ export class EventOutbox {
     if (!this.options.durable) return;
     const keys = await this.options.storage.keys(`${RECORD_PREFIX}*`);
     for (const key of keys) {
-      const stored = await this.read(key.slice(RECORD_PREFIX.length));
+      const id = key.slice(RECORD_PREFIX.length);
+      // The next process takes a parked one whoever has its lease, and there may be thousands
+      if (this.parked.has(id)) continue;
+      const stored = await this.read(id);
       if (stored?.record.leaseOwner !== this.ownerId) continue;
       await this.replace(stored, { ...stored.record, leaseUntil: 0 });
     }
@@ -595,7 +652,8 @@ export class EventOutbox {
 
   /**
    * Keep a delivery for a later attempt, or give it up when its attempts or its retry window are used. One whose owner
-   * could not be checked is kept until the check is made, and the time it waits does not count against its window.
+   * could not be checked is kept until the check is made, and one of a suspended subscription is parked until a
+   * refresh; the time it waits does not count against its window.
    */
   private async retryOrAbandon(held: StoredDelivery, outcome: UnfinishedOutcome, startedAt: number): Promise<void> {
     const { settings, metrics, storage } = this.options;
@@ -607,7 +665,10 @@ export class EventOutbox {
     // An owner wait ends when this attempt's check was made: all of it, between sweeps too, is left off the window
     const ownerWaitMs = !waitsForOwner && record.ownerWaitSince !== undefined ? startedAt - record.ownerWaitSince : 0;
     const firstAttemptAt = record.firstAttemptAt + Math.max(0, ownerWaitMs);
-    const windowIsOver = !waitsForOwner && now - firstAttemptAt >= settings.retryWindowMs;
+    // The window stands still while the subscription is suspended, from the start of it
+    const isSuspended = isWaiting && !waitsForOwner;
+    const usedUntil = isSuspended ? Math.max(firstAttemptAt, outcome.suspendedSince ?? now) : now;
+    const windowIsOver = !waitsForOwner && usedUntil - firstAttemptAt >= settings.retryWindowMs;
     if (attemptsMade >= settings.maxAttempts || windowIsOver) {
       await storage.delete(RECORD_PREFIX + record.id);
       metrics.count('abandoned', record.eventName);
@@ -618,7 +679,14 @@ export class EventOutbox {
       return;
     }
 
-    const waitMs = isWaiting ? SUSPENDED_RECHECK_MS : this.backoffMs(attemptsMade);
+    if (isSuspended) {
+      await this.replace(held, { ...record, firstAttemptAt, ownerWaitSince: undefined, suspendedSince: usedUntil });
+      return;
+    }
+
+    // The last attempt is made when the window ends, not after it
+    const windowLeftMs = firstAttemptAt + settings.retryWindowMs - now;
+    const waitMs = isWaiting ? OWNER_RECHECK_MS : Math.min(this.backoffMs(attemptsMade), windowLeftMs);
     const nextAttemptAt = now + waitMs;
     const next = {
       ...record,
@@ -633,11 +701,9 @@ export class EventOutbox {
     if (this.usesTimers) this.schedule(record.id, waitMs);
   }
 
-  /** The wait before the next attempt: it doubles with each attempt up to the maximum, less a random part of half. */
+  /** The wait before the next attempt, less a random part of up to half. */
   private backoffMs(attemptsMade: number): number {
-    const { backoffMs, maxBackoffMs } = this.options.settings;
-    const exponential = Math.min(maxBackoffMs, backoffMs * 2 ** (attemptsMade - 1));
-    return Math.round(exponential * (0.5 + this.random() * 0.5));
+    return Math.round(deliveryWaitMs(this.options.settings, attemptsMade) * (0.5 + this.random() * 0.5));
   }
 
   /** When a lease taken for an attempt at `attemptAt` ends: after the attempt can no longer be running. */
@@ -646,13 +712,21 @@ export class EventOutbox {
   }
 
   /** Take a delivery whose lease expired, or that this process already holds; undefined when another holds it. */
-  private async claim(id: string, now: number): Promise<EventDeliveryRecord | undefined> {
-    const stored = await this.read(id);
-    if (!stored) return undefined;
+  private async claim(stored: StoredDelivery, now: number): Promise<EventDeliveryRecord | undefined> {
     if (stored.record.leaseOwner === this.ownerId) return stored.record;
     if (stored.record.leaseUntil > now) return undefined;
     const claimed = { ...stored.record, leaseOwner: this.ownerId, leaseUntil: this.leaseEnd(now) };
     return (await this.replace(stored, claimed))?.record;
+  }
+
+  /** Take a parked delivery, the time it was parked left off its window; false when another took it. */
+  private async takeParked(id: string, now: number): Promise<boolean> {
+    const stored = await this.read(id);
+    if (stored?.record.suspendedSince === undefined) return false;
+    const { suspendedSince, ...record } = stored.record;
+    const firstAttemptAt = record.firstAttemptAt + Math.max(0, now - suspendedSince);
+    const taken = { ...record, firstAttemptAt, leaseOwner: this.ownerId, leaseUntil: this.leaseEnd(now) };
+    return (await this.replace(stored, taken)) !== undefined;
   }
 
   /** Replace a stored delivery only when it is still the one that was read. */

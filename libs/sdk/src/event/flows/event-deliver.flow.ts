@@ -45,7 +45,11 @@ const outputSchema = z.discriminatedUnion('result', [
     category: EventDeliveryErrorCategorySchema,
     failures: z.number().optional(),
   }),
-  z.object({ result: z.literal('waiting'), reason: z.literal('owner-unchecked').optional() }),
+  z.object({
+    result: z.literal('waiting'),
+    reason: z.literal('owner-unchecked').optional(),
+    suspendedSince: z.number().optional(),
+  }),
 ]);
 
 const stateSchema = z.object({
@@ -150,7 +154,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       return;
     }
     if (!subscription.active) {
-      this.state.set('outcome', { result: 'waiting' });
+      this.state.set('outcome', { result: 'waiting', suspendedSince: subscription.status.suspendedSince });
       return;
     }
     this.state.set({ subscription, target: subscription.delivery });
@@ -198,7 +202,7 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       // A refresh replaced the checked snapshot (a refused one was not ended): the next attempt checks the refresh
       this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
     } else if (!current.active) {
-      this.state.set('outcome', { result: 'waiting' });
+      this.state.set('outcome', { result: 'waiting', suspendedSince: current.status.suspendedSince });
     } else {
       this.state.set({ subscription: current, target: current.delivery });
     }

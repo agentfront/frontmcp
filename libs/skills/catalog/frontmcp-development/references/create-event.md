@@ -1070,9 +1070,11 @@ it calls in response should be safe to call twice. Events can arrive out of orde
 ### Retries
 
 A delivery is attempted up to `webhook.delivery.maxAttempts` (5) times within `retryWindowMs` (15 minutes) of its
-first attempt. The wait before the next attempt starts at `backoffMs` (1 second), doubles with each attempt up to
-`maxBackoffMs` (60 seconds), and is shortened by a random part of up to half. A delivery that used its attempts or
-its window is abandoned, and logged:
+first attempt. The waits between them are 5 seconds, 20 seconds, 80 seconds and 5 minutes, each shortened by a random
+part of up to half, so a callback that refuses deliveries for three minutes gets them all afterwards. On a server that
+sets `backoffMs`, the wait starts there and doubles with each attempt, up to `maxBackoffMs` (60 seconds). A wait never
+goes past the end of the window: the last attempt is made then. A delivery that used its attempts or its window is
+abandoned, and logged:
 `Delivery dlv_… of event "order.created" to subscription sub_… is abandoned after 5 attempt(s): http_5xx`.
 A delivery whose owner's WAG entry cannot be checked (the registry cannot be read) waits, looking again every 30
 seconds, without using an attempt; it is kept past its window, and the time it waited does not count against it. A
@@ -1143,8 +1145,11 @@ server does not start:
 ### Suspension
 
 A subscription is suspended when at least 20 attempts in a row failed and the first of them failed at least 15 minutes
-ago: `deliveryStatus.active` is `false`, and its pending deliveries wait, looking again every 30 seconds until their
-retry window ends. The next `events/subscribe` for the same subscription reactivates it.
+ago: `deliveryStatus.active` is `false`, and its pending deliveries wait. The next `events/subscribe` for the same
+subscription reactivates it, and they start within 30 seconds, in the order they were queued and in the slots of their
+owner. A serverless or edge runtime has no timer: there they start with a later `publish()`. The time they waited does
+not count against their retry window, so a client that comes back after a day gets events that are a day old: a receiver
+reads `timestamp` before it acts on one. They are dropped when the subscription ends instead.
 
 - An acknowledged delivery ends the row, and so does a refresh: the next failure starts a new one. A subscription that
   is refreshed more often than every 15 minutes is therefore suspended only while many of its deliveries wait.
@@ -1238,7 +1243,8 @@ A pending delivery is a record in the same store as the subscriptions, removed w
   it; when that process stops it releases what it holds, and when it dies another process takes the delivery over
   once its lease ran out (the attempt's time, plus `timeoutMs`, plus 30 seconds). Every process looks for such
   deliveries when it starts and every 30 seconds. A stop waits for the attempts in flight, but ends those to
-  [failing](#retries) subscriptions: a receiver may get such a delivery again, with the same `webhook-id`.
+  [failing](#retries) subscriptions: a receiver may get such a delivery again, with the same `webhook-id`. A delivery of
+  a suspended subscription is held by none: it waits for the refresh in the store.
 - **Serverless and edge runtimes** start no timers: the first attempt is made before `publish()` returns, and a
   retry runs during a later `publish()`, at most one look every 30 seconds.
 
@@ -1711,16 +1717,16 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 
 `events.webhook.delivery`:
 
-| Field                       | Type     | Default                                | Notes                                                              |
-| --------------------------- | -------- | -------------------------------------- | ------------------------------------------------------------------ |
-| `timeoutMs?`                | `number` | `10000`                                | How long a callback has to answer one delivery                     |
-| `maxAttempts?`              | `number` | `5`                                    | How many times one delivery is attempted                           |
-| `retryWindowMs?`            | `number` | `900000` (15 minutes)                  | How long after its first attempt a delivery is still retried       |
-| `backoffMs?`                | `number` | `1000`                                 | The wait before the second attempt; must not exceed `maxBackoffMs` |
-| `maxBackoffMs?`             | `number` | `60000`                                | The longest wait between two attempts                              |
-| `concurrency?`              | `number` | `16`                                   | How many deliveries are in flight at once in one process           |
-| `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to one owner at once, failing ones not counted |
-| `reservedForHighPriority?`  | `number` | `0`                                    | How many of those only high-priority deliveries take; not all      |
+| Field                       | Type     | Default                                 | Notes                                                                                                          |
+| --------------------------- | -------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `timeoutMs?`                | `number` | `10000`                                 | How long a callback has to answer one delivery                                                                 |
+| `maxAttempts?`              | `number` | `5`                                     | How many times one delivery is attempted                                                                       |
+| `retryWindowMs?`            | `number` | `900000` (15 minutes)                   | How long after its first attempt a delivery is still retried, not counting while its subscription is suspended |
+| `backoffMs?`                | `number` | waits of 5 s, 20 s, 80 s and 5 minutes  | The wait before the second attempt, doubled with each further one; must not exceed `maxBackoffMs`              |
+| `maxBackoffMs?`             | `number` | `60000` with `backoffMs`, else `300000` | The longest wait between two attempts                                                                          |
+| `concurrency?`              | `number` | `16`                                    | How many deliveries are in flight at once in one process                                                       |
+| `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1  | How many of them go to one owner at once, failing ones not counted                                             |
+| `reservedForHighPriority?`  | `number` | `0`                                     | How many of those only high-priority deliveries take; not all                                                  |
 
 `events.publishEndpoint` (see [Publishing over HTTP](#publishing-over-http)):
 

@@ -426,16 +426,19 @@ export class EventReplays {
     });
   }
 
-  /** Move the watermark past each leading batch whose deliveries are all acknowledged, dropped or abandoned. */
+  /**
+   * Move the watermark past each leading batch whose deliveries are all acknowledged, dropped or abandoned. One behind
+   * an unfinished batch is settled into that: a single delivery that is tried again does not stop the reading.
+   */
   private async settled(replay: EventReplayState): Promise<EventReplayState> {
-    const pending = [...replay.pending];
+    const pending: EventReplayState['pending'] = [];
     let { watermark } = replay;
-    while (pending.length > 0) {
-      const [oldest] = pending;
-      const stillPending = await Promise.all(oldest.deliveryIds.map((id) => this.options.outbox.isPending(id)));
-      if (stillPending.some(Boolean)) break;
-      watermark = oldest.cursor;
-      pending.shift();
+    for (const batch of replay.pending) {
+      const stillPending = await Promise.all(batch.deliveryIds.map((id) => this.options.outbox.isPending(id)));
+      const unfinished = pending.at(-1);
+      if (stillPending.some(Boolean)) pending.push(batch);
+      else if (unfinished) pending[pending.length - 1] = { ...unfinished, cursor: batch.cursor };
+      else watermark = batch.cursor;
     }
     return { ...replay, watermark, pending };
   }
