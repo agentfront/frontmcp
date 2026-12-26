@@ -52,7 +52,7 @@ import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
   ],
 })
 class MyApp {}
-// Generated tools: petstore:addPet, petstore:getPetById, petstore:deletePet, etc.
+// Generated tools: addPet, getPetById, deletePet, etc. (`petstore.addPet` when another tool has the name `addPet`)
 ```
 
 For full configuration, authentication, security, and advanced features, see the [`openapi-adapter`](openapi-adapter.md) reference.
@@ -68,11 +68,11 @@ For full configuration, authentication, security, and advanced features, see the
 
 ## Common Patterns
 
-| Pattern              | Correct                                                                      | Incorrect                                    | Why                                                                      |
-| -------------------- | ---------------------------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------ |
-| Adapter registration | `OpenapiAdapter.init({ ... })` in `adapters` array                           | Placing adapter in `plugins` array           | Adapters go in `adapters`, not `plugins`; they serve different purposes  |
-| Tool naming          | Tools auto-named as `<name>.<operationId>` using adapter `name` as namespace | Expecting flat names like `listPets`         | Adapter name is prepended to prevent collisions across multiple adapters |
-| Multiple APIs        | Register separate `OpenapiAdapter.init()` calls with unique `name` values    | Using the same `name` for different adapters | Duplicate names cause tool naming collisions                             |
+| Pattern              | Correct                                                                             | Incorrect                                    | Why                                                                         |
+| -------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------- |
+| Adapter registration | `OpenapiAdapter.init({ ... })` in `adapters` array                                  | Placing adapter in `plugins` array           | Adapters go in `adapters`, not `plugins`; they serve different purposes     |
+| Tool naming          | Call a tool by its `operationId` (`listPets`), or by the name `tools/list` gives it | Expecting `petstore.listPets` for every tool | The adapter's `name` is put in front only when two tools have the same name |
+| Multiple APIs        | Register separate `OpenapiAdapter.init()` calls with unique `name` values           | Using the same `name` for different adapters | Duplicate names cause tool naming collisions                                |
 
 ## Reference
 

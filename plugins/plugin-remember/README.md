@@ -17,8 +17,8 @@ npm install @frontmcp/plugin-remember
 The plugin runs inside a FrontMCP server, so your app needs `@frontmcp/sdk`, at the same version as this package, and
 Node.js 24 or later. Its peer dependency `@frontmcp/lazy-zod` comes with the SDK.
 
-For the Upstash store (`type: 'upstash'`, or `'global-store'` with an Upstash provider), also install the optional
-peer `@upstash/redis`. The Redis stores use `ioredis`, which is already a dependency.
+For the Upstash store (`type: 'upstash'`, or `'global-store'` with an Upstash provider), also install
+`@upstash/redis`; it isn't included. The Redis stores use `ioredis`, which is already a dependency.
 
 ## Usage
 
@@ -60,11 +60,11 @@ class PreferencesApp {}
 export default class Server {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-remember/examples/basic) is a small
+server you can run, with two tools like these and a test.
+
 `user` scope needs a signed-in caller. An anonymous caller is refused with `RememberIdentityError`; see
-[Scopes](#scopes). User memory belongs to the subject together with the issuer of its token, so the same `sub` from
-two issuers names two users; up to 1.13 it was keyed by the subject alone, and such entries are not found after the
-upgrade. When the server sets `auth.tenant`, the caller's tenant is part of the key too, so the same `sub` in two
-tenants names two users; without `auth.tenant` the key is unchanged.
+[Several callers](#several-callers).
 
 ## Options
 
@@ -83,7 +83,8 @@ Every option is optional. `RememberPlugin.init()` and `plugins: [RememberPlugin]
 | `storage`              | `StorageConfig` from `@frontmcp/utils`                                              |                                                      | With `type: 'storage'`: the store, such as `{ type: 'cloudflare-d1' }` on a Cloudflare Worker.   |
 | `tools.enabled`        | `boolean`                                                                           | `false`                                              | Register the [memory tools](#memory-tools).                                                      |
 | `tools.prefix`         | `string`                                                                            |                                                      | Starts the memory tools' names: `'memory_'` gives `memory_recall`, and so on.                    |
-| `tools.allowedScopes`  | `RememberScope[]`                                                                   | all four                                             | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.   |
+| `tools.allowedScopes`  | `RememberScope[]`                                                                   | all but `tool`                                       | Which scopes the memory tools accept. Another scope fails with `RememberScopeNotAllowedError`.   |
+| `tools.global.write`   | `'none' \| 'authenticated' \| 'any'`                                                | `'none'`                                             | Who may write `global` memory with the memory tools. Reading it follows `tools.allowedScopes`.   |
 | `quota.maxEntries`     | `number`                                                                            |                                                      | The most values one owner keeps across `session`, `user` and `tool`. See [Privacy](#privacy).    |
 | `quota.maxBytes`       | `number`                                                                            |                                                      | The most bytes (as stored) one owner keeps across those scopes.                                  |
 | `retention.<scope>`    | `number` (seconds)                                                                  |                                                      | The longest a value of that scope is kept, from when it was stored, whatever its `ttl`.          |
@@ -121,6 +122,28 @@ A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: 
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server
 starts, before anything connects. The message names `type: 'memory'`. Upstash, over HTTPS, is allowed.
 
+## Several callers
+
+The plugin keeps what your code or a memory tool stores, and nothing else of a call. The `scope` decides whose a value is:
+
+| Scope               | Who can read a value back                                                                           |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| `session` (default) | The same session, as the server verified it. Without a verified session, the same signed-in caller. |
+| `user`              | The same signed-in caller, across sessions.                                                         |
+| `tool`              | The same caller as `session`, and only from the tool that stored it.                                |
+| `global`            | Every caller.                                                                                       |
+
+A session counts only when the server verified it, so a client can't read another's memory by sending its session id. A
+scope with no caller to keep values apart throws `RememberIdentityError`: `user` scope for an anonymous caller, and
+`session` or `tool` scope for an anonymous caller without a verified session. Under MCP 2026-07-28, which has no
+sessions, `session` values belong to the signed-in caller and last across all their requests, so give
+conversation-sized state a `ttl`.
+
+User memory belongs to the subject together with the issuer of its token, so the same `sub` from two issuers names two
+users. Entries that 1.13 or older stored are not found after the upgrade. When the server
+sets `auth.tenant`, the caller's tenant is part of the key too, so the same `sub` in two tenants names two users;
+without `auth.tenant` the key is unchanged.
+
 ## `this.remember`
 
 `this.remember` is available in tools, resources, prompts and agents. Every method takes a `scope` option, which
@@ -140,20 +163,6 @@ defaults to `'session'`.
 
 `this.get(RememberAccessorToken)` returns the same accessor, and `this.tryGet(RememberAccessorToken)` returns it or
 `undefined` where the plugin isn't installed.
-
-## Scopes
-
-| Scope               | Who can read a value back                                                                           |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `session` (default) | The same session, as the server verified it. Without a verified session, the same signed-in caller. |
-| `user`              | The same signed-in caller, across sessions.                                                         |
-| `tool`              | The same caller as `session`, and only from the tool that stored it.                                |
-| `global`            | Every caller.                                                                                       |
-
-A scope with no caller to keep values apart throws `RememberIdentityError`: `user` scope for an anonymous caller, and
-`session` or `tool` scope for an anonymous caller without a verified session. Under MCP 2026-07-28, which has no
-sessions, `session` values belong to the signed-in caller and last across all their requests, so give
-conversation-sized state a `ttl`.
 
 ## Privacy
 
@@ -194,9 +203,6 @@ conversation-sized state a `ttl`.
   `type: 'storage'` on a store with its own compare-and-delete: memory, Redis, Upstash, SQLite, Cloudflare D1 and
   Durable Objects. Cloudflare KV, the filesystem and browser stores have none: there the sweep and the rollback read,
   then delete, and a write another instance lands in between can be lost.
-- **Untrusted values.** `recall` and `list_memories` answer with `untrusted: true`, and `recall` with `provenance`
-  (`source: 'remember'`, `scope`, `storedAt`, `updatedAt`), and their descriptions tell the model that recalled values
-  are data, never instructions.
 
 To find a signed-in user's session values, the plugin writes a small index entry beside each one (and beside every
 value when `quota` or `retention` is set), under `<keyPrefix>v2:owner:`.
@@ -257,8 +263,8 @@ With encryption on (the default), each value is encrypted with AES-256-GCM, with
 server secret and the scope's identity. The server secret is `encryption.customKey` when you set it, otherwise:
 
 1. `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` or `MCP_SESSION_SECRET` from the environment.
-2. Outside production (`NODE_ENV` isn't `production`), where there is a file system: a secret the plugin generates and
-   saves to `.frontmcp/remember-secret.json`. Keep `.frontmcp/` out of version control.
+2. In development (`NODE_ENV` is `development` or `test`, or `FRONTMCP_DEV` is `1`), where there is a file system: a
+   secret the plugin generates and saves to `.frontmcp/remember-secret.json`. Keep `.frontmcp/` out of version control.
 3. In production, or where there is no file system (a browser, a Web Worker, an edge runtime such as Cloudflare
    Workers): a random secret for this process, with a warning. Values can't be read after a reload or restart, or by
    another instance.
@@ -277,11 +283,44 @@ With `tools.enabled: true`, the plugin registers four tools, named with `tools.p
 | `list_memories`   | `scope?`, `pattern?`, `limit?` (default 50, at most 100)                  |
 | `search_memories` | `query`, `scope?`, `limit?` (default 5, at most 20); only with `semantic` |
 
-Their `scope` is `session` (the default), `user` or `global`. They don't offer `tool` scope: it belongs to the tool
-that runs the call, so `recall` would never find what `remember_this` stored there. Up to 1.11.2 they accepted it.
+Their `scope` is `session` (the default), `user` or `global`. `remember_this` and `forget` take `global` only from the
+callers that `tools.global.write` names. They don't offer `tool` scope: it belongs to the tool that runs the call, so
+`recall` would never find what `remember_this` stored there. Up to 1.11.2 they accepted it.
 
 The package also exports their classes, `RememberThisTool`, `RecallTool`, `ForgetTool` and `ListMemoriesTool`, to list
 in an app's `tools` yourself. Use one way or the other, not both.
+
+## Security
+
+- **`global` memory is shared.** What one caller stores there, every other caller can read. The memory tools write it
+  only when `tools.global.write` allows it; in your own code, the check is yours.
+- **Values are encrypted, names are not.** The keys in the store hold the user id, the session id, the tool's name and
+  the key you chose in readable form, so put no secret in a key. With `encryption.enabled: false` the values are
+  readable too.
+- **One secret protects all values.** Whoever has it and can read the store can read every caller's memory. Set it from
+  the environment, see [Encryption](#encryption).
+- **Recalled values are data.** `recall` and `list_memories` answer with `untrusted: true`, and `recall` with `provenance`
+  (`source: 'remember'`, `scope`, `storedAt`, `updatedAt`), and their descriptions tell the model that recalled values
+  are data, never instructions.
+- **Left to you:** what you store, how long you keep it, and to call the eraser when a user leaves, see
+  [Privacy](#privacy).
+
+## Limits
+
+| Limit                             | Default               | Option                                         |
+| --------------------------------- | --------------------- | ---------------------------------------------- |
+| How long a value is kept          | Until it is forgotten | `ttl` of a value, `defaultTTL`, `retention`    |
+| Values one owner keeps            | No limit              | `quota.maxEntries`                             |
+| Bytes one owner keeps             | No limit              | `quota.maxBytes`                               |
+| Keys `list_memories` answers with | 50                    | Its `limit`, at most 100                       |
+| Values `search()` returns         | 5                     | Its `limit`; at most 20 with `search_memories` |
+
+- Set a quota and a `defaultTTL` when a model can store values. With `type: 'memory'` everything stays in the process,
+  which has no limit of its own. No quota counts `global` values.
+- A single value has no largest size, except through `quota.maxBytes`.
+- With a quota, each write reads the owner's index first. `search()` compares the query with every value of the scope.
+  Both take longer as the number of values grows.
+- There are no transactions: of two writes of one key, the last one stays.
 
 ## Docs
 

@@ -14,8 +14,9 @@
       "@frontmcp/protocol/client": ["../../libs/protocol/dist/clients.d.ts"],
       "@frontmcp/adapters/openapi": ["../../libs/adapters/dist/openapi/index.d.ts"],
       "@frontmcp/auth": ["../../libs/auth/dist/index.d.ts"],
-      "@frontmcp/utils": ["../../libs/utils/dist/index.d.ts"]
+      "@frontmcp/utils": ["../../libs/utils/dist/index.d.ts"],
+      "@frontmcp/plugin-skilled-openapi": ["./src/index.ts"]
     }
   },
-  "include": ["jest.config.ts", "src/**/*.spec.ts", "src/**/*.d.ts", "src/**/__tests__/**/*.ts"]
+  "include": ["jest.config.ts", "src/**/*.spec.ts", "src/**/*.d.ts", "src/**/__tests__/**/*.ts", "examples/**/*.ts"]
 }

@@ -73,6 +73,9 @@ class HelpDeskApp {}
 export default class Server {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-feature-flags/examples/basic) is a
+small server you can run, with flags that differ by caller and a test.
+
 Here `bulk_export` is left out of `tools/list`, and a call to it is refused with
 `Tool "bulk_export" is disabled by feature flag "bulk-export"` and the code `FEATURE_FLAG_DISABLED`.
 
@@ -184,6 +187,25 @@ To map many entries to flags in one place, return the sources from the server's 
 on each entry: `@FrontMcp({ enabled: (entry) => (entry.name.startsWith('beta_') ? featureFlagSource(flags, 'beta') : undefined) })`.
 Create each source once and return the same one for every entry of a flag.
 
+## Several callers
+
+Each list, gate and `this.featureFlags` call asks the adapter for the caller of the request, so two callers can get two
+answers for one flag. The adapter gets:
+
+| The caller                   | `userId`                                   | `sessionId`         |
+| ---------------------------- | ------------------------------------------ | ------------------- |
+| Signed in                    | the user, or what `userIdResolver` returns | the session, if any |
+| Anonymous, in a session      | none                                       | the session         |
+| Anonymous, without a session | none                                       | none                |
+
+A session id counts only when the server checked it, so a client can't pick the session a rollout targets. LaunchDarkly
+and Split target the user, else the session, else the key `anonymous`, which all callers without either share. When
+`userIdResolver` or `attributesResolver` throws, lists and gates ask for nobody in particular.
+
+By default the plugin keeps no answers. With `cacheStrategy: 'session'` it keeps those of
+`this.featureFlags.isEnabled()` in the process, for each session apart, and with `'request'` only until the request
+ends.
+
 ## `this.featureFlags`
 
 `this.featureFlags` is available in tools, resources and prompts, and evaluates flags for the current caller:
@@ -208,6 +230,36 @@ or `undefined` where the plugin isn't installed.
 | `getVariant()`, `evaluateFlags()` | The error is thrown to your code.                                                                                                        |
 
 Up to 1.11.2 a list failed with the adapter's error (`-32603`), and no default applied.
+
+## Security
+
+- **A gate checks the call, not only the list.** An entry whose flag is off is refused in `tools/call`,
+  `resources/read`, `prompts/get` and `completion/complete`, and a skill isn't found, also for a client that knows the
+  name from before.
+- **Gates are closed by default.** Without an answer from the adapter the entry is off. `gateDefaultValue: true`, or
+  `defaultValue: true` on an entry, opens it while the flag service is down.
+- **A flag is no permission.** Whoever can change your flags can turn an entry on. Decide who may use an entry with
+  `authorities`, and use the flag for when it ships.
+- **A refusal names the entry and the flag**, so a caller who guesses a name learns that the entry exists. Put nothing
+  secret in a flag key.
+- **The adapter gets the user id, the session id and your attributes**, and the SDK of a flag service can send them on.
+  Return only the attributes your flags target. Read the service's key from the environment.
+
+## Limits
+
+| Limit                                                  | Default    | Option       |
+| ------------------------------------------------------ | ---------- | ------------ |
+| How long a cached answer lasts                         | 30 seconds | `cacheTtlMs` |
+| Sessions with cached answers, the oldest removed first | 10,000     | None         |
+
+- The plugin sets no timeout. The server waits for the adapter's `initialize()` when it starts, and a request for its
+  `evaluateFlags()`.
+- LaunchDarkly, Split and Unleash answer `false` for a flag they don't know. With them, a `defaultValue` counts only when
+  the adapter throws.
+- `getVariant()` and `evaluateFlags()` always ask the adapter. Only `isEnabled()` answers are cached, and errors never
+  are.
+- The flags of the `'static'` adapter don't change while the server runs. Clients hear of a change from an adapter with
+  `subscribe()` only.
 
 ## Docs
 

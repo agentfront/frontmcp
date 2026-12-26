@@ -53,14 +53,15 @@ class MyApp {}
   http: { port: 3000 },
 })
 class MyServer {}
-// Generated tools: petstore:addPet, petstore:getPetById, petstore:deletePet, etc.
+// Generated tools: addPet, getPetById, deletePet, etc. (`petstore.addPet` when another tool has the name `addPet`)
 ```
 
 The package is `@frontmcp/adapter-openapi`. `@frontmcp/adapters`, the meta-package, re-exports it, so an app that
 imports `OpenapiAdapter` from `@frontmcp/adapters` or `@frontmcp/adapters/openapi` gets the same class and needs no
 change.
 
-Each OpenAPI operation becomes a tool named `<adapter-name>:<operationId>`. A call is checked against the
+Each OpenAPI operation becomes a tool named by its `operationId`. When another tool has that name, it is listed as
+`<adapter name>.<operationId>`. A call is checked against the
 operation's schema before any request goes out: a value outside an `enum` or a missing required field fails with
 `Invalid arguments for tool '<name>': <field>: <problem>` (up to 1.9.1 such arguments were sent as given).
 Every limit counts, also in a part of the schema without a `type`, beside a `$ref`, `enum` or `const`, and in combined
@@ -719,7 +720,7 @@ Every `mcp-from-openapi` load option reaches the loader; up to 1.9.1 `overlays` 
 | Pattern              | Correct                                                                                                         | Incorrect                                                                                                           | Why                                                                                                     |
 | -------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Adapter registration | `OpenapiAdapter.init({ ... })` in `adapters` array                                                              | Placing adapter in `plugins` array                                                                                  | Adapters go in `adapters`, not `plugins`                                                                |
-| Tool naming          | Tools auto-named as `<name>:<operationId>`                                                                      | Expecting flat names like `listPets`                                                                                | Adapter name prevents collisions                                                                        |
+| Tool naming          | Call a tool by its `operationId`, or by the name `tools/list` gives it                                          | Expecting `petstore.listPets` for every tool                                                                        | The adapter's `name` is put in front only when two tools have the same name                             |
 | Auth configuration   | `staticAuth: { jwt: process.env.API_TOKEN! }`                                                                   | Hardcoding secrets: `staticAuth: { jwt: 'sk-xxx' }`                                                                 | Always use environment variables                                                                        |
 | Spec source          | Use `url` for hosted specs or `spec` for inline                                                                 | Using both `url` and `spec` simultaneously                                                                          | Only one source; `spec` takes precedence                                                                |
 | Multiple APIs        | Separate `OpenapiAdapter.init()` with unique `name` values                                                      | Same `name` for different adapters                                                                                  | Duplicate names cause tool collisions                                                                   |
@@ -737,7 +738,7 @@ Every `mcp-from-openapi` load option reaches the loader; up to 1.9.1 `overlays` 
 
 ### Runtime
 
-- [ ] Generated tools appear in `tools/list` with `<name>:<operationId>` naming
+- [ ] Generated tools appear in `tools/list` under their `operationId`
 - [ ] Auth headers are sent correctly on API calls
 - [ ] Spec polling refreshes tool definitions at the configured interval
 - [ ] Invalid spec URL produces a clear startup error

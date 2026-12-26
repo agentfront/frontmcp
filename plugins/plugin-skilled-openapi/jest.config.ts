@@ -14,6 +14,8 @@ module.exports = {
     '^@frontmcp/auth$': '<rootDir>/../../libs/auth/src/index.ts',
     '^@frontmcp/auth/schemas$': '<rootDir>/../../libs/auth/src/schemas.ts',
     '^@frontmcp/utils$': '<rootDir>/../../libs/utils/src/index.ts',
+    // The example imports the plugin by its published name
+    '^@frontmcp/plugin-skilled-openapi$': '<rootDir>/src/index.ts',
   },
   transform: {
     '^.+\\.[tj]s$': [

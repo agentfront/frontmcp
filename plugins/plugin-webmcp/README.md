@@ -30,6 +30,9 @@ const server = await create({
 });
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-webmcp/examples/basic) is a server
+for such a page, with a script that prints its list of tools and a test. Both run without a browser.
+
 Register the plugin with `WebMcpPlugin.init()`, with or without options; `plugins: [WebMcpPlugin]` uses the defaults.
 Install it once: it offers every tool the server lists, whichever app it's registered on.
 
@@ -56,16 +59,26 @@ All optional.
 | `modelContext` | `ModelContext`                                 | `document.modelContext`            | The context to register with: a polyfill, or a test double.                               |
 | `result`       | `'structured' \| 'content' \| 'both'`          | `'structured'`                     | What a call resolves to (see [Results](#how-tools-are-translated)).                       |
 
-Without `authContext`, every call comes from an anonymous caller, so a tool that refuses anonymous callers refuses
-agents too. To let agents act as the person using the page, pass that user, for example
-`authContext: () => ({ user: { sub: userId, roles: ['agent'] } })`.
+## Several callers
+
+A page has one visitor, and the agents in the browser call for that visitor. `authContext` says who that is:
+
+- **Without `authContext`** every call comes from an anonymous caller, so a tool that refuses anonymous callers refuses
+  agents too.
+- **With `authContext`** agents act as the person using the page, for example
+  `authContext: () => ({ user: { sub: userId, roles: ['agent'] } })`. A function is asked again for every call, so an
+  agent acts as the user of that moment.
 
 Each caller has a session of its own on the page, told apart by issuer (a `user.iss` that is not the server's own),
 tenant (`extra.tenant`) and subject (`extra.userId`, else `extra.sub`, else `user.sub`), and finds it again when
-`authContext` names it again. A caller without a subject is told apart by the `token` and the tenant, so a new token starts a new session: name the
+`authContext` names it again. A page that names its user later starts their session then: what it kept before stays with
+the page's own. The sessions end with the page: a reload starts new ones.
+
+A caller without a subject is told apart by the `token` and the tenant, so a new token starts a new session: name the
 user to keep it. Such a caller is anonymous, as `anon:webmcp:<hash>`. Callers given a `user` without a `sub`, and no
-`token` or tenant, count as one. A page that names its user later starts their session then: what it kept before stays
-with the page's own. A `sessionId` you give is used as it is. One caller per session id: what is kept for a session, approvals and
+`token` or tenant, count as one.
+
+A `sessionId` you give is used as it is. Give each caller another one: what is kept for a session, approvals and
 credentials included, belongs to whoever uses it.
 
 ## Choosing which tools agents see
@@ -175,7 +188,29 @@ Where `document.modelContext` is missing, the plugin does nothing and the server
 `document.modelContext` before creating the server, such as
 [`@mcp-b/global`](https://www.npmjs.com/package/@mcp-b/global), or pass one as `modelContext`.
 
-WebMCP exposes tools only: resources and prompts stay MCP-only.
+## Security
+
+- **The server in the page trusts the page.** The plugin takes `authContext` as it is and checks no token. The visitor
+  can read and change everything in the page, so authorities there decide what agents are offered, not what reaches
+  your backend: the backend must authorize each request itself. Put no server secret in the page.
+- **Any agent in the browser can call a registered tool**, an extension included. The plugin doesn't know which agent
+  calls, and asks nobody. A tool with `destructiveHint: true` is marked `consequentialHint`, and whether the user is
+  asked is up to the browser. To ask in every browser, ask in the tool or on the page.
+- **The same rules as for other clients.** Each call runs the server's flow, so authorities, hooks and rate limits
+  apply. `include` only decides what is offered through WebMCP.
+- **`exposedTo` offers the tools to other origins.** Name only origins you trust.
+- **Text from elsewhere is data.** Mark a tool whose answers hold such text with `openWorldHint: true`, so the browser
+  gets `untrustedContentHint`.
+
+## Limits
+
+- **Tools only.** WebMCP has no resources and prompts, so they stay MCP-only.
+- **Names** are cut to 128 characters.
+- **No limits of its own.** The plugin sets no timeout and no largest answer. The `timeout` and the rate limits of a
+  tool apply, and an agent that cancels a call aborts it.
+- **A new caller sees the old list until the tools change.** When `authContext` returns another caller, a call already
+  runs as the new one, but the registered tools stay until the server's tools change.
+- **A draft.** WebMCP changes, and most browsers don't have it, see [Browser support](#browser-support).
 
 ## Docs
 

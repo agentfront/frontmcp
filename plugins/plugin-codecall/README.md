@@ -60,6 +60,9 @@ class HelpDeskApp {}
 export default class Server {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-codecall/examples/basic) is a small
+server you can run, with a tool no script reaches and a test.
+
 `tools/list` now shows only the `codecall.*` tools. Registered on one app, CodeCall still hides every app's tools
 (unless you set `appIds`), and its tools search and call every app's tools.
 
@@ -159,6 +162,41 @@ CodeCallPlugin.init({
 });
 ```
 
+## Several callers
+
+A script starts fresh each time. What stays on the server between calls belongs to one owner: the session and the
+signed-in caller of the call that made it.
+
+| Kept                                        | Who can use it                                                                                                | A caller with neither                      |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| [Run records](#run-records) and paused runs | The session and caller that started the run                                                                   | No record is kept, and the run can't pause |
+| [Values a script keeps](#keep-and-recall)   | The session and caller that kept them                                                                         | `keep` and `recall` are refused            |
+| [Counts of a budget](#budgets)              | Nobody reads them. A signed-in caller has one count across its sessions, an anonymous one has one per session | All such calls share one count             |
+| [Approvals](#approvals)                     | The caller they were granted to, through the Approval plugin                                                  | See that plugin's README                   |
+
+For another caller, a run or a kept value doesn't exist: the answer is the same as for an id that was never made.
+
+## Security
+
+- **A script has the rights of its caller.** Each call it makes goes through the server's own call flow, with the
+  caller's `authorities`, the input check, the hooks and the rate limits. Search, `codecall.describe` and the script's
+  tool list leave out what the caller may not use, see [Modes](#modes).
+- **You decide what CodeCall may reach.** In the default mode that is every tool, also one that deletes. Keep a tool
+  out with `codecall: { enabledInCodeCall: false }` or `includeTools`, or start from none with
+  `mode: 'codecall_opt_in'`. CodeCall never calls its own tools, tools with `visibility: 'hidden'` or `'internal'`, or
+  tools for an MCP Apps page only.
+- **`mode` and `appIds` decide what is listed.** They are no permission. A tool that `tools/list` doesn't show can
+  still be found and called through CodeCall, unless its rules or the settings above refuse it.
+- **A script reaches your tools and nothing else.** It has no network, files, environment or modules. It gets `console`
+  only with `vm.allowConsole: true`. It does run in the server's process: see
+  [Runtime and process boundary](#runtime-and-process-boundary) for what contains a process-wide failure.
+- **Tools can be combined.** A script can read with one tool and send the result with another. Turn on
+  [`review`](#review) to stop that or to ask a person, and [`budgets`](#budgets) to limit what a caller does across
+  scripts.
+- **Errors hold no internals.** Stack frames and absolute paths are removed from the errors of scripts and tools.
+- **Set `MCP_CODECALL_SECRET`** when several instances share a store: run records and kept values are encrypted under
+  it.
+
 ## Limits
 
 - **Script time and calls.** Under the default `secure` preset, a script times out after 3.5 seconds (`vm.timeoutMs`)
@@ -174,7 +212,7 @@ CodeCallPlugin.init({
   when the plugin starts; `frontmcp upgrade` renames it. `vm.maxToolCalls` must be an integer from 1 to 100,000.
 - **Calls to one tool.** More than `vm.rapidEnumerationThreshold` calls (default 30) to one tool within about 2
   seconds stop the script with `[RAPID_ENUMERATION]`; calls made through `parallel()` count. Set per-tool values with
-  `vm.rapidEnumerationOverrides` (`{ 'users:get': 100 }`). The sandbox's message says "in 5s", but it keeps only the
+  `vm.rapidEnumerationOverrides` (`{ 'users.get': 100 }`). The sandbox's message says "in 5s", but it keeps only the
   last 2 seconds of calls.
 - **Embedding model.** With `embedding.strategy: 'ml'`, CodeCall loads a local model (`Xenova/all-MiniLM-L6-v2` by
   default), downloading it into `embedding.cacheDir` if it isn't there. When the model can't be loaded or used
@@ -440,10 +478,10 @@ at that call, the calls that completed before it and beside it with their result
   storage, one continues the run and the other is refused with `RUN_NOT_PAUSED`. A retry whose run expired or already
   went on is refused (`RUN_NOT_FOUND`, `RUN_NOT_PAUSED`), one whose run `codecall.cancel` ended gets `RUN_CANCELLED`,
   and nothing runs again. A retry whose
-  replay does not match the record ends `RunDivergedError` before any call runs live. On 2025-11-25 the same request
-  is linked to the run until its pause expires, and for as long as a continuation of it may run: meanwhile it is
-  refused (`RUN_NOT_PAUSED`) once the run is being continued, went on or ended, and when the store cannot read the
-  link it is refused as retryable (`RUN_LOOKUP_FAILED`), never run anew. `codecall.cancel` removes the link. After
+  replay does not match the record ends `RunDivergedError`, and no call after the point of the mismatch runs. On
+  2025-11-25 the same request is linked to the run until its pause expires, and for as long as a continuation of it may
+  run: meanwhile it is refused (`RUN_NOT_PAUSED`) once the run is being continued, went on or ended, and when the
+  store cannot read the link it is refused as retryable (`RUN_LOOKUP_FAILED`), never run anew. `codecall.cancel` removes the link. After
   that it is a new run. A continuation
   that ends before any call (its script review refused it) keeps the run paused and linked, with the corrected
   arguments a `codecall.resume` sent, so the next retry runs the call as corrected.
@@ -466,7 +504,7 @@ script reads it back with `recall`:
 
 ```js
 // Script 1
-const overdue = await callTool('invoices:list', { status: 'overdue' });
+const overdue = await callTool('invoices.list', { status: 'overdue' });
 await keep('overdue', overdue.items);
 return overdue.items.length;
 

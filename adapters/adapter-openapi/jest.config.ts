@@ -31,6 +31,11 @@ module.exports = {
     ],
   },
   transformIgnorePatterns: ['node_modules/(?!(jose|entities|mcp-from-openapi|@apidevtools/json-schema-ref-parser)/)'],
+  moduleNameMapper: {
+    ...require('../../jest.imports-mapper'),
+    // The example imports the adapter by its published name
+    '^@frontmcp/adapter-openapi$': '<rootDir>/src/index.ts',
+  },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/adapter-openapi',
   collectCoverageFrom: [

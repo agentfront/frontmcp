@@ -115,7 +115,7 @@ class DeleteDataTool extends ToolContext {
       return { deleted: false, reason: 'Confirmation required' };
     }
 
-    const isApproved = await this.approval.isApproved('delete_data');
+    const isApproved = await this.approval.isApproved('core.delete_data');
     if (!isApproved) {
       return { deleted: false, reason: 'Awaiting approval' };
     }

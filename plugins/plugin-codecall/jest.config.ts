@@ -14,6 +14,8 @@ module.exports = {
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',
     '^@frontmcp/plugin-cache$': '<rootDir>/../plugin-cache/src/index.ts',
     '^@frontmcp/plugin-approval$': '<rootDir>/../plugin-approval/src/index.ts',
+    // The example imports the plugin by its published name
+    '^@frontmcp/plugin-codecall$': '<rootDir>/src/index.ts',
   },
   transform: {
     '^.+\\.[tj]s$': [
@@ -44,6 +46,8 @@ module.exports = {
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/plugin-codecall',
+  // `index.ts` only re-exports; the example loads it
+  coveragePathIgnorePatterns: ['/node_modules/', '<rootDir>/src/index.ts'],
   coverageThreshold: {
     global: {
       statements: 90,
