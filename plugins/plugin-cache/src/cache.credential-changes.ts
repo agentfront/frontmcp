@@ -2,18 +2,21 @@ import type { CredentialChangeEvent, FrontMcpLogger } from '@frontmcp/sdk';
 import { trimTrailing } from '@frontmcp/utils';
 
 import { callerGenerationKey, identifyCaller, identitiesOfUser, type CallerSource } from './cache.keys';
+import { PausedRetry, StoreOutages } from './cache.store-outage';
 import type { CacheStoreInterface } from './cache.types';
 
 /**
  * Invalidates the cache entries of a caller whose `authProviders` credentials were set, rotated, revoked or deleted, as
  * `{ caller: 'current' }` does, on every instance that shares the store. It fails closed: until the store renews the
  * caller's generation (a store without generations never does), this instance neither reads nor stores their entries,
- * and each of their calls tries the renewal again.
+ * and their calls try the renewal again, one at a time and with a pause after a try that failed.
  */
 export class CredentialChangeInvalidation {
   /** The caller generations a change still has to renew, each with the number of the last change that asked. */
   private readonly pending = new Map<string, number>();
   private changes = 0;
+  private readonly outages: StoreOutages;
+  private readonly retry = new PausedRetry();
 
   /**
    * @param currentCaller - The caller of the request the change is made in, if any
@@ -23,10 +26,12 @@ export class CredentialChangeInvalidation {
     private readonly store: CacheStoreInterface,
     private readonly currentCaller: () => CallerSource | undefined,
     private readonly generationTtl: () => number | undefined,
-    private readonly logger: FrontMcpLogger,
+    logger: FrontMcpLogger,
     /** The issuers a user named without one may be kept under: the server's own, direct calls' and a page's. */
     private readonly ownIssuers: () => readonly string[] = () => [],
-  ) {}
+  ) {
+    this.outages = new StoreOutages((message, details) => logger.warn(message, details));
+  }
 
   /** Invalidate the entries of the callers a change is about. */
   readonly onChange = async (event: CredentialChangeEvent): Promise<void> => {
@@ -40,13 +45,13 @@ export class CredentialChangeInvalidation {
   /** Whether a call of this caller may read and store cache entries: no change of theirs waits for a renewal. */
   async allows(...callerIdentities: readonly string[]): Promise<boolean> {
     const waits = () => callerIdentities.some((identity) => this.pending.has(callerGenerationKey(identity)));
-    if (waits()) await this.renewPending();
+    if (waits()) await this.retry.attempt(() => this.renewPending());
     return !waits();
   }
 
-  /** Renew every pending generation. */
-  private async renewPending(): Promise<void> {
-    if (this.pending.size === 0) return;
+  /** Renew every pending generation; whether the store took them. */
+  private async renewPending(): Promise<boolean> {
+    if (this.pending.size === 0) return true;
     const renewing = [...this.pending];
     const generationKeys = renewing.map(([key]) => key);
     try {
@@ -54,11 +59,11 @@ export class CredentialChangeInvalidation {
       await this.store.renewGenerations(generationKeys, this.generationTtl());
       // A change that came while this renewal ran needs a renewal of its own
       for (const [key, change] of renewing) if (this.pending.get(key) === change) this.pending.delete(key);
+      this.outages.worked('credentials');
+      return true;
     } catch (error) {
-      this.logger.warn(
-        `CachePlugin could not invalidate the entries of ${generationKeys.length} caller(s) whose authProviders ` +
-          `credentials changed, so it skips the cache for them until it can: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      this.outages.failed('credentials', error);
+      return false;
     }
   }
 }

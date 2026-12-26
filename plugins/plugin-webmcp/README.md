@@ -107,8 +107,8 @@ export class AdminReset extends ToolContext {
 
 ## How tools are translated
 
-- **Names.** Names become WebMCP-valid. Characters outside `[A-Za-z0-9_.-]` become `_` (so `app:tool` becomes
-  `app_tool`), names are cut to 128 characters, and collisions get `_2`, `_3`, …
+- **Names.** Names become WebMCP-valid. Characters outside `[A-Za-z0-9_.-]` become `_` (a name with its app, such as
+  `shop.search`, stays as it is), names are cut to 128 characters, and collisions get `_2`, `_3`, …
 - **Annotations.** MCP's `readOnlyHint` maps to `readOnlyHint`. An explicit `destructiveHint: true` maps to
   `consequentialHint`, and an explicit `openWorldHint: true` to `untrustedContentHint`.
 - **Results.** An agent reads the whole result as text, so by default it gets each result once. With
@@ -118,7 +118,11 @@ export class AdminReset extends ToolContext {
   when there is one, so text that says more and images are kept. `'content'` always resolves to `{ content }`, and
   `'both'` to `{ content, structuredContent }` as an MCP client gets them (the shape up to 1.9.4). `_meta` is never
   included.
-- **Errors.** An error result (`isError`), or an error from the server, rejects with its message.
+- **Errors.** An error result (`isError`) rejects with its text. An error of the server rejects with the public message
+  an MCP client gets: a `PublicMcpError` keeps its text, and any other error is a neutral message with an error id. The
+  log has the error itself under that id. The agent gets that neutral message in development too. Throw a
+  `PublicMcpError`, also from `authContext` or a hook, for text the agent should read; its `remedy` follows as a
+  `To fix:` line.
 
 ## Registering tools before the server loads
 
@@ -170,8 +174,10 @@ void registerWebMcpTools(resolveDocumentModelContext(), tools, (modelContext) =>
   `modelContext` it is given to `WebMcpPlugin.init()`.
 - `registerWebMcpTools(modelContext, tools, loadServer, { exposedTo? })` registers the list at once. The first call
   loads the server with `loadServer` (once, however many calls arrive together) and runs through the plugin; a failed
-  load rejects that call (a server it built is disposed, and the listed tools stay), and the next call tries again.
-  From then on the plugin registers and unregisters tools as the server's tools change, and `server.dispose()`
+  load rejects that call with a neutral message (a server it built is disposed, and the listed tools stay), names the
+  reason in the page's console, and the next call tries again. A load that fails with a `PublicMcpError` rejects with its
+  text and its `To fix:` line instead.
+  Once the server is loaded the plugin registers and unregisters tools as the server's tools change, and `server.dispose()`
   unregisters them. A listed tool the loaded server lacks is unregistered. Without a `modelContext` (no WebMCP) it does
   nothing.
 - `@frontmcp/plugin-webmcp/register` does not import `@frontmcp/sdk`; it is a few kilobytes. It exports

@@ -1,8 +1,8 @@
 import { z } from '@frontmcp/lazy-zod';
-import { Tool, ToolContext, type ScopeEntry } from '@frontmcp/sdk';
+import { Tool, ToolContext } from '@frontmcp/sdk';
 
 import { assertDashboardToolAccess } from '../auth/dashboard-access';
-import { ParentScopeToken } from '../dashboard.symbol';
+import { toolsListedToCaller } from '../shared/caller-listing';
 import { containsText } from '../shared/name-filter';
 
 /**
@@ -36,12 +36,13 @@ export const listToolsOutputSchema = z.object({
 export type ListToolsOutput = z.output<typeof listToolsOutputSchema>;
 
 /**
- * Tool to list all tools available in the monitored server (parent scope).
+ * Tool to list the server's tools, as `tools/list` gives them to the caller: at the server's endpoint, and at that of each
+ * app that uses the server's `auth`.
  */
 @Tool({
   name: 'dashboard.list-tools',
   description:
-    'List all tools registered in the monitored FrontMCP server. Returns tool names, descriptions, and optionally schemas.',
+    'List the tools of the FrontMCP server that you may use. Returns tool names, descriptions, and optionally schemas.',
   inputSchema: listToolsInputSchema,
   outputSchema: listToolsOutputSchema,
   annotations: {
@@ -52,43 +53,17 @@ export default class ListToolsTool extends ToolContext {
   async execute(input: ListToolsInput): Promise<ListToolsOutput> {
     assertDashboardToolAccess(this);
 
-    // Try to get parent scope, fall back to current scope
-    const parentScope = this.tryGet(ParentScopeToken) as ScopeEntry | undefined;
-    const targetScope = parentScope || this.scope;
-
-    // Get tools from the target scope
-    let allTools: Array<{
-      name: string;
-      fullName: string;
-      metadata?: { description?: string; tags?: string[] };
-      inputSchema?: unknown;
-      outputSchema?: unknown;
-    }> = [];
-
-    try {
-      allTools = targetScope.tools?.getTools?.(input.includePlugins ?? true) || [];
-    } catch {
-      // Tools registry may not be available
-    }
-
-    if (input.filter) {
-      const matches = containsText(input.filter);
-      allTools = allTools.filter((t) => matches(t.name) || matches(t.fullName));
-    }
-
-    // Map to output format
-    const tools = allTools.map((tool) => ({
-      name: tool.name,
-      fullName: tool.fullName,
-      description: tool.metadata?.description,
-      tags: tool.metadata?.tags,
-      ...(input.includeSchemas
-        ? {
-            inputSchema: tool.inputSchema,
-            outputSchema: tool.outputSchema,
-          }
-        : {}),
-    }));
+    const matches = input.filter ? containsText(input.filter) : () => true;
+    const tools = (await toolsListedToCaller(this))
+      .filter(({ entry }) => input.includePlugins || entry?.owner.kind !== 'plugin')
+      .filter(({ listed, fullName }) => matches(listed.name) || matches(fullName))
+      .map(({ entry, listed, fullName }) => ({
+        name: listed.name,
+        fullName,
+        description: listed.description,
+        tags: entry?.metadata.tags,
+        ...(input.includeSchemas ? { inputSchema: listed.inputSchema, outputSchema: listed.outputSchema } : {}),
+      }));
 
     return {
       tools,

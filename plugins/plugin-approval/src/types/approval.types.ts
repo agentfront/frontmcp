@@ -93,7 +93,7 @@ export interface WebhookPayload {
   /** The secret the callback sends back to decide this request. Keep it out of logs */
   codeVerifier: string;
 
-  /** Tool being approved: `<app id>:<tool name>` */
+  /** Tool being approved: `<app id>.<tool name>` */
   toolId: string;
 
   /** Tool name */

@@ -9,6 +9,7 @@ import {
   type InvalidationSource,
   type ValidatedInputs,
 } from './cache.keys';
+import { reasonOf } from './cache.store-outage';
 import type { CacheInvalidation, CacheStoreInterface } from './cache.types';
 
 /** Why an invalidation API refused to run: `invalidation` is off. */
@@ -62,8 +63,12 @@ export class CacheAccessor {
       validatedInputs: this.invalidation.validatedInputs,
     };
     const generationKeys = await generationKeysOfTargets(targetList, source);
-    if (generationKeys.length > 0)
+    if (generationKeys.length === 0) return;
+    try {
       await this.store.renewGenerations?.(generationKeys, this.invalidation.generationTtl());
+    } catch (error) {
+      throw reasonOf(error);
+    }
   }
 }
 
