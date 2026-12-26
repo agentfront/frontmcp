@@ -20,6 +20,7 @@ import {
   withCredentialsMarked,
   withoutInputs,
 } from './openapi.injected-inputs';
+import type { ToolInputTransform } from './openapi.injected-places';
 import { outputSchemaOf } from './openapi.output-schema';
 import {
   formatMissingSecurityMappingsError,
@@ -38,7 +39,6 @@ import {
   type SchemaDescriptionContext,
   type SchemaTransformContext,
   type SchemaTransformFn,
-  type ToolInputTransform,
   type ToolTransform,
 } from './openapi.types';
 

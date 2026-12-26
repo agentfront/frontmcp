@@ -8,13 +8,14 @@ import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
 import {
   assertNoneRefused,
-  placesOfTransform,
   setInjected,
   takenNames,
   withObjectDefaults,
   withoutInjected,
+  type InjectedValue,
   type TakenNames,
 } from './openapi.injected-inputs';
+import { placesOfTransform } from './openapi.injected-places';
 import { buildRequestHead } from './openapi.request';
 import { encodeBody, withBody } from './openapi.request-body';
 import { requestErrorOf, withoutUserInfo } from './openapi.request-url';
@@ -26,7 +27,6 @@ import type {
   InputTransformContext,
   OpenApiAdapterOptions,
   PostToolTransformContext,
-  ToolInputTransform,
 } from './openapi.types';
 import { applyAdditionalHeaders, parseResponse } from './openapi.utils';
 
@@ -423,7 +423,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  */
 async function injectTransformedValues(
   input: unknown,
-  transforms: ToolInputTransform[],
+  transforms: InputTransform[],
   taken: TakenNames,
   ctx: InputTransformContext,
 ): Promise<Record<string, unknown>> {
@@ -436,8 +436,7 @@ async function injectTransformedValues(
 
   const places = transforms.flatMap(placesOfTransform);
   assertNoneRefused(ctx.tool, input, taken);
-  const result = withoutInjected(withObjectDefaults(ctx.tool, input, places), places, taken);
-
+  const values: InjectedValue[] = [];
   for (const transform of transforms) {
     // Prototype pollution protection: reject reserved keys
     if (RESERVED_KEYS.includes(transform.inputKey)) {
@@ -446,10 +445,11 @@ async function injectTransformedValues(
       );
     }
 
-    const value = await safeInject(transform, ctx);
-    if (value !== undefined) setInjected(ctx.tool, result, taken, placesOfTransform(transform), value);
+    values.push({ places: placesOfTransform(transform), value: await safeInject(transform, ctx) });
   }
 
+  const result = withoutInjected(withObjectDefaults(ctx.tool, input, places), places, taken);
+  setInjected(ctx.tool, result, taken, values);
   return result;
 }
 

@@ -13,6 +13,10 @@ export interface Form {
   encoding?: unknown;
   /** The schema of each field the document declares. */
   declared: ReadonlyMap<string, unknown>;
+  /** The properties the server fills in each field that is an object. */
+  injected?: ReadonlyMap<string | undefined, readonly string[] | undefined>;
+  /** The fields the server fills. */
+  filled?: readonly string[];
   /** The names of the credentials in the same place. */
   credentials?: readonly string[];
 }
@@ -83,7 +87,7 @@ function contentOf(
   encoding: FieldEncoding | undefined,
   item: unknown,
 ): unknown {
-  const itemValue: StyledValue = { type: field.type, key: field.key, schema: undefined };
+  const itemValue: StyledValue = { type: field.type, key: field.key, schema: undefined, isInjected: field.isInjected };
   if (isBinary(item)) {
     if (form.isMultipart) return item;
     throw refusedInput(tool, `${labelOf(field)} cannot be a file, which only multipart/form-data carries`);
@@ -99,7 +103,13 @@ function contentOf(
 }
 
 function fieldOf(form: Form, name: string): StyledValue {
-  const field = { type: form.type, key: name, schema: form.declared.get(name) };
+  const field = {
+    type: form.type,
+    key: name,
+    schema: form.declared.get(name),
+    injected: form.injected?.get(name),
+    isInjected: form.filled?.includes(name),
+  };
   const encoding = encodingOf(form, name);
   if (!encoding || !isStyled(encoding)) return { ...field, explode: false };
   const { style, explode, allowReserved } = encoding;
