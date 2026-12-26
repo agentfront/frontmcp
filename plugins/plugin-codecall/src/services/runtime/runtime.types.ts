@@ -82,7 +82,7 @@ export interface CodeCallScriptRunSpec {
   maxCallDepth?: number;
   /** Interpreter cap on unfinished calls (interpreter only). */
   maxPendingCalls?: number;
-  /** Per-run allocation/serialization budget in bytes. */
+  /** Per-run memory limit in bytes, and the most the result may serialize to; the runtime's default when unset. */
   memoryLimitBytes?: number;
   /** Output sanitization limits for tool results and the script's return value. */
   maxSanitizeDepth: number;
