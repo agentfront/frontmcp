@@ -39,7 +39,7 @@ async function sharedStorage(): Promise<NamespacedStorage> {
 
 interface Harness {
   outbox: EventOutbox;
-  attempt: jest.Mock<Promise<EventDeliveryOutcome>, [EventDeliveryRecord]>;
+  attempt: jest.Mock<Promise<EventDeliveryOutcome>, [EventDeliveryRecord, AbortSignal?]>;
   count: jest.Mock;
   warn: jest.Mock;
   storage: NamespacedStorage;
@@ -50,7 +50,7 @@ async function outboxOver(
   overrides: Partial<EventOutboxOptions> = {},
   outcomes: EventDeliveryOutcome[] = [],
 ): Promise<Harness> {
-  const attempt = jest.fn<Promise<EventDeliveryOutcome>, [EventDeliveryRecord]>();
+  const attempt = jest.fn<Promise<EventDeliveryOutcome>, [EventDeliveryRecord, AbortSignal?]>();
   for (const outcome of outcomes) attempt.mockResolvedValueOnce(outcome);
   attempt.mockResolvedValue(delivered);
   const count = jest.fn();
@@ -330,6 +330,521 @@ describe('EventOutbox', () => {
       await advance(0);
 
       expect(attempt).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('failing subscriptions', () => {
+    const MINUTE = 60_000;
+    /** The callback of each subscription: whether it hangs until its attempt times out, and how often it failed in a row. */
+    interface Callback {
+      hangs: boolean;
+      failures: number;
+    }
+
+    /** An outbox whose attempts take as long as a callback that hangs, and end and count as in `events:deliver`. */
+    async function outboxTo(
+      callbacks: Map<string, Callback>,
+      slots: Partial<EventOutboxOptions['settings']> = {},
+      storage?: NamespacedStorage,
+      durable = true,
+    ) {
+      const used = storage ?? (await sharedStorage());
+      const harness = await outboxOver(used, { settings: { ...settings, ...slots }, durable });
+      const inFlight = new Map<string, number>();
+      harness.attempt.mockImplementation(async ({ subscriptionId }, signal) => {
+        const callback = callbacks.get(subscriptionId) ?? { hangs: false, failures: 0 };
+        if (!callback.hangs) {
+          callback.failures = 0;
+          return delivered;
+        }
+        inFlight.set(subscriptionId, (inFlight.get(subscriptionId) ?? 0) + 1);
+        const isEnded = await new Promise<boolean>((resolve) => {
+          setTimeout(() => resolve(false), settings.timeoutMs);
+          signal?.addEventListener('abort', () => resolve(true));
+        });
+        inFlight.set(subscriptionId, (inFlight.get(subscriptionId) ?? 0) - 1);
+        if (isEnded) return { result: 'waiting' };
+        callback.failures += 1;
+        return { result: 'failed', category: 'timeout', failures: callback.failures };
+      });
+      let queued = 0;
+      /** Queue a delivery to a subscription, by default with an owner of its own; gives its `webhook-id`. */
+      const queue = async (subscriptionId: string, overrides: Partial<NewEventDelivery> = {}) => {
+        const webhookId = `msg_${++queued}`;
+        const principalKey = `principal:${subscriptionId}`;
+        await harness.outbox.enqueue(delivery({ subscriptionId, principalKey, webhookId, ...overrides }));
+        await advance(0);
+        return webhookId;
+      };
+      /** The deliveries attempted so far, by subscription, in the order their attempts started. */
+      const started = () => harness.attempt.mock.calls.map(([record]) => record.subscriptionId);
+      const wasAttempted = (webhookId: string) =>
+        harness.attempt.mock.calls.some(([record]) => record.webhookId === webhookId);
+      /** How many attempts are in flight to callbacks that hang. */
+      const hanging = () => [...inFlight.values()].reduce((sum, count) => sum + count, 0);
+      return { ...harness, queue, started, wasAttempted, hanging };
+    }
+
+    /** Callbacks that hang, with this many failures so far, of `prefix_0`, `prefix_1` and so on. */
+    const hangingCallbacks = (count: number, prefix = 'sub_dead', failures = 0) =>
+      new Map<string, Callback>(
+        Array.from({ length: count }, (_, index) => [`${prefix}_${index}`, { hangs: true, failures }]),
+      );
+
+    it('share the slots of one subscriber, so the others are served at once while many callbacks hang', async () => {
+      const callbacks = hangingCallbacks(20);
+      const { queue, wasAttempted, hanging } = await outboxTo(callbacks);
+      const share = Math.ceil(settings.concurrency / 4);
+
+      for (let second = 0; second < 15 * 60; second += 10) {
+        if (second % 30 === 0) for (const id of callbacks.keys()) await queue(id);
+        // Until each of them failed five times they are not known to fail, and hold every slot
+        if (second >= 120) {
+          expect(hanging()).toBeLessThanOrEqual(share);
+          expect(wasAttempted(await queue('sub_healthy'))).toBe(true);
+        }
+        await advance(10_000);
+      }
+    }, 60_000);
+
+    it('get their slots in turns, however many deliveries wait for one of them', async () => {
+      const callbacks = hangingCallbacks(3, 'sub', 1);
+      const { attempt, queue, started } = await outboxTo(callbacks, { concurrency: 4, concurrencyPerSubscriber: 1 });
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(settings.timeoutMs);
+
+      for (let index = 0; index < 4; index++) await queue('sub_0');
+      await queue('sub_1');
+      const routine = await queue('sub_2');
+      const urgent = await queue('sub_2', { priority: 'high' });
+      const before = started().length;
+      await advance(11 * settings.timeoutMs);
+
+      const turns = started().slice(before);
+      for (let index = 0; index + 3 <= turns.length; index += 3) {
+        expect(turns.slice(index, index + 3).sort()).toEqual(['sub_0', 'sub_1', 'sub_2']);
+      }
+      expect(turns.length).toBeGreaterThanOrEqual(9);
+      const order = attempt.mock.calls.map(([record]) => record.webhookId);
+      expect(order.find((id) => id === urgent || id === routine)).toBe(urgent);
+    });
+
+    it('all get to the failures that suspend them', async () => {
+      const callbacks = hangingCallbacks(30);
+      const { queue } = await outboxTo(callbacks);
+
+      // 30 subscriptions, 20 failures each, 4 at a time: 25 minutes, and the first minutes with every slot
+      for (let minute = 0; minute < 26; minute++) {
+        for (const id of callbacks.keys()) await queue(id);
+        await advance(MINUTE);
+      }
+
+      expect(Math.min(...[...callbacks.values()].map(({ failures }) => failures))).toBeGreaterThanOrEqual(20);
+    }, 60_000);
+
+    it('are those with more failures in a row than one subscriber has slots', async () => {
+      const callbacks = hangingCallbacks(3);
+      const slots = { concurrency: 9, concurrencyPerSubscriber: 2, maxAttempts: 1 };
+      const { queue, hanging } = await outboxTo(callbacks, slots);
+      const queueAll = async () => {
+        for (const id of callbacks.keys()) for (let index = 0; index < 2; index++) await queue(id);
+      };
+
+      await queueAll();
+      expect(hanging()).toBe(6);
+      await advance(settings.timeoutMs);
+      // Two failures each: one bad moment for both of the slots a subscriber has
+      await queueAll();
+      expect(hanging()).toBe(6);
+      await advance(settings.timeoutMs);
+
+      await queueAll();
+      expect(hanging()).toBe(2);
+    });
+
+    /** Six callbacks that hang and `sub_back`, which hung too, with two deliveries that wait for its turn. */
+    async function withOneToRecover() {
+      const callbacks = hangingCallbacks(6, 'sub_dead', 9);
+      const back: Callback = { hangs: true, failures: 9 };
+      callbacks.set('sub_back', back);
+      const harness = await outboxTo(callbacks, { concurrencyPerSubscriber: 1 });
+      for (const id of callbacks.keys()) await harness.queue(id);
+      await advance(settings.timeoutMs + settings.backoffMs);
+      expect(harness.hanging()).toBe(1);
+      const waiting = [await harness.queue('sub_back'), await harness.queue('sub_back')];
+      expect(waiting.map(harness.wasAttempted)).toEqual([false, false]);
+      /** One attempt of each of the seven, the time in which the turn of `sub_back` comes. */
+      const roundMs = 7 * settings.timeoutMs;
+      return { ...harness, back, waiting, roundMs };
+    }
+
+    it('take the slots of their owner again once a delivery arrives, with all that waits', async () => {
+      const { back, waiting, roundMs, queue, wasAttempted } = await withOneToRecover();
+
+      back.hangs = false;
+      await advance(roundMs);
+
+      expect(waiting.map(wasAttempted)).toEqual([true, true]);
+      expect(wasAttempted(await queue('sub_back'))).toBe(true);
+    });
+
+    it('take the slots of their owner again once a refresh ended the count', async () => {
+      const { back, roundMs, hanging } = await withOneToRecover();
+
+      back.failures = 0;
+      await advance(roundMs);
+
+      // The one the failing subscriptions share, and the one of its owner
+      expect(hanging()).toBe(2);
+    });
+
+    it('take the slots of their owner again at once when this process answers the refresh', async () => {
+      const { outbox, started, hanging } = await withOneToRecover();
+      const attemptsOfIt = () => started().filter((id) => id === 'sub_back').length;
+      const made = attemptsOfIt();
+
+      outbox.noteRefresh({ subscriptionId: 'sub_unknown' });
+      await advance(0);
+      expect(hanging()).toBe(1);
+      outbox.noteRefresh({ subscriptionId: 'sub_back' });
+      await advance(0);
+
+      // Beside the one the failing subscriptions share, the one of its owner
+      expect(hanging()).toBe(2);
+      expect(attemptsOfIt()).toBe(made + 1);
+    });
+
+    it.each([
+      [
+        'stay failing when one fails for a subscription that is no longer stored',
+        { result: 'failed', category: 'timeout' },
+        1,
+      ],
+      ['are failing no longer when one is dropped because they are gone', { result: 'dropped', reason: 'gone' }, 2],
+      ['are failing no longer when one arrives', delivered, 2],
+      [
+        'are failing no longer when the callback refuses one for good, as it answers',
+        { result: 'dropped', reason: 'refused' },
+        2,
+      ],
+    ] as const)('%s', async (_case, outcome, attemptsAtOnce) => {
+      const callbacks = hangingCallbacks(2, 'sub_dead', 9);
+      const { attempt, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(settings.timeoutMs);
+
+      attempt.mockResolvedValueOnce(outcome);
+      await queue('sub_dead_0');
+      for (const id of callbacks.keys()) await queue(id);
+
+      // One is the slot the failing subscriptions share, a second the one of the owner
+      expect(hanging()).toBe(attemptsAtOnce);
+    });
+
+    it.each([
+      ['arrives', delivered],
+      ['is refused for good', { result: 'dropped', reason: 'refused' }],
+      ['is dropped', { result: 'dropped', reason: 'replaced' }],
+    ] as const)('stay failing when a delivery of an ended one with their id %s', async (_case, outcome) => {
+      const callbacks = hangingCallbacks(2, 'sub_dead', 9);
+      const { attempt, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      const ended = { subscriptionCreatedAt: NOW - MINUTE };
+      const stored = { subscriptionCreatedAt: NOW };
+      // In flight when the newer one starts to fail
+      attempt.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, settings.timeoutMs + 1_000));
+        return outcome;
+      });
+      await queue('sub_dead_0', { ...ended, principalKey: 'principal:before' });
+      for (const id of callbacks.keys()) await queue(id, stored);
+      await advance(settings.timeoutMs + 1_000);
+
+      for (const id of callbacks.keys()) await queue(id, stored);
+
+      expect(hanging()).toBe(1);
+    });
+
+    it('leave neither their failures nor what waits of them to a newer subscription with their id', async () => {
+      const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+      const { outbox, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      const ended = { subscriptionId: 'sub_dead_0', subscriptionCreatedAt: NOW - MINUTE };
+      const stored = { subscriptionId: 'sub_dead_0', subscriptionCreatedAt: NOW };
+      for (let index = 0; index < 4; index++) await queue('sub_dead_0', ended);
+      await advance(settings.timeoutMs + 1_000);
+      expect(outbox.waitingCount(ended)).toBe(2);
+      expect(outbox.failingForMs(ended)).toBe(1_000);
+
+      expect(outbox.waitingCount(stored)).toBe(0);
+      expect(outbox.failingForMs(stored)).toBe(0);
+      await queue('sub_dead_0', stored);
+      expect(hanging()).toBe(2);
+      outbox.noteRefresh(stored);
+      await queue('sub_dead_0', stored);
+
+      expect(outbox.waitingCount(stored)).toBe(1);
+      expect(outbox.waitingCount(ended)).toBe(2);
+    });
+
+    it('leave the slots of their owner to its other subscriptions', async () => {
+      const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+      const { queue, wasAttempted } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1 });
+      const ofAda = { principalKey: 'principal:ada' };
+      await queue('sub_dead_0', ofAda);
+      await advance(settings.timeoutMs);
+      await queue('sub_dead_0', ofAda);
+
+      expect(wasAttempted(await queue('sub_healthy', ofAda))).toBe(true);
+
+      // Also when that slot was taken, and theirs wait for longer
+      callbacks.set('sub_slow', { hangs: true, failures: 0 });
+      await queue('sub_slow', ofAda);
+      await advance(1_000);
+      for (let index = 0; index < 3; index++) await queue('sub_dead_0', ofAda);
+      const waiting = await queue('sub_healthy', ofAda);
+      expect(wasAttempted(waiting)).toBe(false);
+      await advance(settings.timeoutMs - 1_000);
+      expect(wasAttempted(waiting)).toBe(true);
+    });
+
+    it.each([
+      ['a quarter of the slots, where one subscriber may have them all', 8, 8, 2],
+      ['a quarter of them rounded down', 7, 7, 1],
+      ['one slot, where there are fewer than four', 3, 3, 1],
+      ['the slots of one subscriber, where those are fewer', 16, 2, 2],
+    ])('share no more than %s', async (_name, concurrency, concurrencyPerSubscriber, share) => {
+      const callbacks = hangingCallbacks(4, 'sub_dead', 20);
+      const { queue, hanging } = await outboxTo(callbacks, { concurrency, concurrencyPerSubscriber });
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(3 * settings.timeoutMs);
+
+      for (const id of callbacks.keys()) await queue(id);
+
+      expect(hanging()).toBe(share);
+    });
+
+    it('take a slot kept for high-priority deliveries too, as they share it with nobody else', async () => {
+      const callbacks = hangingCallbacks(4, 'sub_dead', 9);
+      const { queue, hanging } = await outboxTo(callbacks, { reservedForHighPriority: 3 });
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(settings.timeoutMs);
+
+      for (const id of callbacks.keys()) await queue(id);
+
+      expect(hanging()).toBe(4);
+    });
+
+    it.each([
+      ['throws', new Error('store down')],
+      ['waits for the check of its owner', { result: 'waiting', reason: 'owner-unchecked' } as const],
+    ])('stay failing after an attempt that %s', async (_name, outcome) => {
+      const callbacks = hangingCallbacks(3, 'sub_dead', 9);
+      const { attempt, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(settings.timeoutMs);
+
+      attempt.mockImplementationOnce(async () => {
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      });
+      await queue('sub_dead_0');
+      for (const id of callbacks.keys()) await queue(id);
+
+      expect(hanging()).toBe(1);
+    });
+
+    it('do not hold up a stop, and the next process makes their attempts at once', async () => {
+      const storage = await sharedStorage();
+      const callbacks = hangingCallbacks(2, 'sub_dead', 9);
+      const { attempt, outbox, queue, hanging } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1 }, storage);
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(settings.timeoutMs + settings.backoffMs);
+      const queued: string[] = [];
+      for (const id of callbacks.keys()) for (let index = 0; index < 5; index++) queued.push(await queue(id));
+      expect(hanging()).toBe(1);
+      const made = attempt.mock.calls.length;
+
+      const stoppedAt = Date.now();
+      await outbox.stop();
+      expect(Date.now()).toBe(stoppedAt);
+      expect(attempt).toHaveBeenCalledTimes(made);
+
+      const next = await outboxOver(storage);
+      await next.outbox.sweep(Date.now());
+      await advance(0);
+      const taken = next.attempt.mock.calls.map(([record]) => record);
+      expect(taken.map(({ webhookId }) => webhookId)).toEqual(expect.arrayContaining(queued));
+      // The attempt the stop ended counts for nothing
+      const firstOnes = taken.filter(({ webhookId }) => !queued.includes(webhookId));
+      expect(firstOnes.map((record) => record.attempt)).toEqual([1, 1]);
+      await expect(next.outbox.depth()).resolves.toBe(0);
+    });
+
+    it.each([
+      ['arrives', delivered, 500, 500],
+      ['fails', { result: 'failed', category: 'timeout', failures: 11 }, 500, 500],
+      ['hangs', delivered, settings.timeoutMs, 1_000],
+    ] as const)(
+      'get a moment from a stop when no other process can go on, and what waits gets no attempt: one %s',
+      async (_case, outcome, takesMs, stopTakesMs) => {
+        const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+        const { attempt, outbox, queue } = await outboxTo(callbacks, { concurrencyPerSubscriber: 2 }, undefined, false);
+        await queue('sub_dead_0');
+        await advance(settings.timeoutMs);
+        attempt.mockClear();
+        attempt.mockImplementation(
+          (_record, signal) =>
+            new Promise((resolve) => {
+              setTimeout(() => resolve(outcome), takesMs);
+              signal?.addEventListener('abort', () => resolve({ result: 'waiting' }));
+            }),
+        );
+        for (let index = 0; index < 4; index++) await queue('sub_dead_0');
+
+        const stoppedAt = Date.now();
+        const stopped = outbox.stop().then(() => Date.now() - stoppedAt);
+        await advance(settings.timeoutMs);
+
+        await expect(stopped).resolves.toBe(stopTakesMs);
+        expect(attempt).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it('keep that their owner could not be checked, also when a stop comes meanwhile', async () => {
+      const storage = await sharedStorage();
+      const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+      const { attempt, outbox, queue } = await outboxTo(callbacks, { maxAttempts: 1 }, storage);
+      await queue('sub_dead_0');
+      await advance(settings.timeoutMs);
+      attempt.mockImplementationOnce(
+        (_record, signal) =>
+          new Promise((resolve) => {
+            signal?.addEventListener('abort', () => resolve({ result: 'waiting', reason: 'owner-unchecked' }));
+          }),
+      );
+      const webhookId = await queue('sub_dead_0');
+      await advance(1_000);
+
+      const stoppedAt = Date.now();
+      await outbox.stop();
+
+      const next = await outboxOver(storage);
+      next.outbox.start();
+      await advance(2 * OUTBOX_SWEEP_INTERVAL_MS);
+      expect(next.attempt.mock.calls.map(([record]) => record)).toEqual([
+        expect.objectContaining({ webhookId, attempt: 0, ownerWaitSince: stoppedAt }),
+      ]);
+      await next.outbox.stop();
+    });
+
+    it('do not start their minute with a delivery the callback refused for good', async () => {
+      const callbacks = hangingCallbacks(1, 'sub_dead', 9);
+      const { attempt, outbox, queue } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      await queue('sub_dead_0');
+      await advance(settings.timeoutMs);
+      attempt.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        return { result: 'dropped', reason: 'refused' };
+      });
+
+      for (let index = 0; index < 3; index++) await queue('sub_dead_0');
+      await advance(2_000);
+
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(1);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(0);
+    });
+
+    it('are counted by how many of their deliveries wait for a slot, and since when they fail meanwhile', async () => {
+      const callbacks = hangingCallbacks(2, 'sub_dead', 9);
+      const { outbox, queue } = await outboxTo(callbacks, { concurrencyPerSubscriber: 1, maxAttempts: 1 });
+      for (const id of callbacks.keys()) await queue(id);
+      await advance(settings.timeoutMs);
+
+      for (let index = 0; index < 3; index++) await queue('sub_dead_0');
+      await queue('sub_dead_1');
+
+      // One of the first subscription's has the slot
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(2);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_1' })).toBe(1);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_healthy' })).toBe(0);
+      await advance(1_500);
+      await queue('sub_dead_0');
+      // The first is still in flight
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(0);
+      await advance(3 * settings.timeoutMs);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(1);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(2 * settings.timeoutMs + 1_500);
+      // Its only one failed while none waited
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_1' })).toBe(0);
+      await advance(2 * settings.timeoutMs);
+      expect(outbox.waitingCount({ subscriptionId: 'sub_dead_0' })).toBe(0);
+      expect(outbox.failingForMs({ subscriptionId: 'sub_dead_0' })).toBe(0);
+    });
+
+    it('are known to another process after one attempt, as the count is the stored one', async () => {
+      const storage = await sharedStorage();
+      const callbacks = hangingCallbacks(8, 'sub_dead', 9);
+      const { queue, hanging } = await outboxTo(callbacks, {}, storage);
+
+      for (const id of callbacks.keys()) await queue(id);
+      expect(hanging()).toBe(8);
+      await advance(settings.timeoutMs);
+      for (const id of callbacks.keys()) await queue(id);
+
+      expect(hanging()).toBe(4);
+    });
+
+    it('get each attempt once from two processes that take over what waits long in the other', async () => {
+      const storage = await sharedStorage();
+      const callbacks = hangingCallbacks(12);
+      const [one, two] = [await outboxTo(callbacks, {}, storage), await outboxTo(callbacks, {}, storage)];
+      for (const { outbox } of [one, two]) outbox.start();
+
+      for (let second = 0; second < 5 * 60; second += 30) {
+        for (const id of callbacks.keys()) await one.queue(id);
+        await advance(30_000);
+      }
+      const made = [one, two].map(({ attempt }) =>
+        attempt.mock.calls.map(([record]) => `${record.webhookId} ${record.attempt}`),
+      );
+      await Promise.all([one.outbox.stop(), two.outbox.stop(), advance(30 * MINUTE)]);
+
+      expect(made[1].length).toBeGreaterThan(0);
+      expect(new Set(made.flat()).size).toBe(made.flat().length);
+    }, 60_000);
+
+    it('are forgotten beyond the 10,000 last, and an owner once nothing of it is left', async () => {
+      const callbacks = hangingCallbacks(10_010, 'sub_dead', 9);
+      const { outbox } = await outboxTo(callbacks, {
+        concurrency: 20_000,
+        concurrencyPerSubscriber: 1,
+        maxAttempts: 1,
+      });
+      const kept = outbox as unknown as { failing: Set<string>; owners: Map<string, unknown> };
+
+      for (const id of callbacks.keys()) await outbox.enqueue(delivery({ subscriptionId: id, principalKey: id }));
+      await advance(0);
+      expect(kept.owners.size).toBe(10_010);
+      await advance(settings.timeoutMs);
+
+      expect(kept.owners.size).toBe(0);
+      expect(kept.failing.size).toBe(10_000);
+      expect(kept.failing.has('sub_dead_0')).toBe(false);
+    }, 60_000);
+
+    it('share nothing where no process is long-lived, as a publish waits for its deliveries there', async () => {
+      jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
+      const callbacks = hangingCallbacks(8, 'sub_dead', 9);
+      const { outbox, hanging } = await outboxTo(callbacks);
+      const publishTo = (id: string) => outbox.enqueue(delivery({ subscriptionId: id, principalKey: id }));
+      const first = Promise.all([...callbacks.keys()].map(publishTo));
+      await advance(settings.timeoutMs);
+      await first;
+
+      void Promise.all([...callbacks.keys()].map(publishTo));
+      await advance(0);
+
+      expect(hanging()).toBe(8);
+      await advance(settings.timeoutMs);
     });
   });
 
@@ -745,6 +1260,8 @@ describe('EventOutbox', () => {
       void stopped.then(() => (isStopped = true));
       await advance(0);
       expect(isStopped).toBe(false);
+      // Only those to failing callbacks are ended
+      expect(attempt.mock.calls[0][1]?.aborted ?? false).toBe(false);
 
       finish(failed);
       await stopped;

@@ -463,8 +463,8 @@ holds on their own.
 Reach `scope.events` without casts: a tool or a resource reads `this.scope.events`, a flow hook
 `ctx.get(ScopeEntry).events` (the flow's own `scope` is protected), a provider takes `ScopeEntry` in `inject`. The limits are exported from `@frontmcp/sdk`: `POLL_LEASE_MIN_MS` (5 minutes),
 `POLL_LEASE_INTERVALS` (5), `pollLeaseMs(nextPollMs)` (the lease of a poll interval), `POLL_LEASE_SWEEP_INTERVAL_MS`,
-`MAX_POLL_LEASES` and `MAX_OPEN_STREAMS` (per process), `SUBSCRIPTION_SWEEP_INTERVAL_MS` (the webhook expiry sweep)
-and `SUSPEND_AFTER_FAILURES` (20).
+`MAX_POLL_LEASES` and `MAX_OPEN_STREAMS` (per process), `SUBSCRIPTION_SWEEP_INTERVAL_MS` (the webhook expiry sweep),
+`SUSPEND_AFTER_FAILURES` (20), `SUSPEND_AFTER_MS` (15 minutes) and `SUSPEND_AFTER_WAITING` (250 deliveries).
 
 ```typescript
 import { EventEndedHook, Plugin, ScopeEntry, type FlowCtxOf } from '@frontmcp/sdk';
@@ -1081,7 +1081,18 @@ delivery whose subscription is gone is dropped, also when one with the same id w
 Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects only to a public address over `https`.
 At most `concurrency` (16) deliveries are in flight in one process, and at most `concurrencyPerSubscriber` (a quarter
 of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the deliveries of a subscriber whose
-callbacks are slow wait for each other, not the deliveries of the others.
+callbacks are slow wait for each other, not the deliveries of the others. Deliveries to failing subscriptions count
+apart, not among those of their owner: beside its `concurrencyPerSubscriber`, an owner can have some of these in flight.
+
+A subscription counts as failing once it has more failed attempts in a row than one subscriber has slots: from the
+fifth one on by default, so one lost request is not enough. All failing subscriptions of a process share the slots of one
+subscriber, at most a quarter of `concurrency`, in turns, also while nobody else needs the rest. However many of
+them there are, the others keep three quarters of the slots. The share is rounded down, but at least one slot: with a
+`concurrency` of 2 the others keep half, and with a `concurrency` of 1 a callback that hangs holds up everyone. An
+acknowledged delivery ends it at once, and so does a refresh in the process that answers it. Another process learns of
+the refresh with its next attempt, which comes in its turn. A process that has just started counts a subscription as
+failing after the first attempt that fails there. A serverless runtime, where `publish()` waits for its deliveries, has
+no such share.
 
 ### Priority
 
@@ -1103,7 +1114,7 @@ await this.events.publish('job.progress', { jobId, state: 'failed' }, { priority
 - When a slot is free, a waiting high-priority delivery starts before the waiting normal ones of the same owner. Within
   a priority, deliveries start in the order they came.
 - After four high-priority deliveries in a row, a waiting normal one is started, so normal events are never held back
-  for good.
+  for good. A failing subscription has no such rule: in its turn, a high-priority delivery always goes first.
 - It orders the deliveries of one owner only: another owner's get their slots as if there were no priorities.
   `concurrency` and `concurrencyPerSubscriber` hold for high priority too.
 - It is stored with the delivery, so it holds for retries, after a restart, and in another process that takes the
@@ -1123,15 +1134,28 @@ events: { webhook: { delivery: { concurrencyPerSubscriber: 4, reservedForHighPri
 
 Normal deliveries to one owner then hold at most 3 of its 4 slots, also while no high-priority one is there. The
 reserved slot is one of the owner's, not one more, and is not kept free in the process: while `concurrency` deliveries
-are in flight, a high-priority one waits as well. In a serverless, edge or browser runtime, the `terminated` envelope of
-a subscription may take it too. At least one slot must be left for normal deliveries, or the server does not start:
+are in flight, a high-priority one waits as well. None is reserved in the share of the failing subscriptions: there a
+high-priority delivery waits for the turn of its subscription. In a serverless, edge or browser runtime, the
+`terminated` envelope of a subscription may take it too. At least one slot must be left for normal deliveries, or the
+server does not start:
 `events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ...`.
 
 ### Suspension
 
-After 20 failed attempts in a row, a subscription is suspended: `deliveryStatus.active` is `false`, and its pending
-deliveries wait, looking again every 30 seconds until their retry window ends. The next `events/subscribe` for the
-same subscription reactivates it. An acknowledged delivery ends the count.
+A subscription is suspended when at least 20 attempts in a row failed and the first of them failed at least 15 minutes
+ago: `deliveryStatus.active` is `false`, and its pending deliveries wait, looking again every 30 seconds until their
+retry window ends. The next `events/subscribe` for the same subscription reactivates it.
+
+- An acknowledged delivery ends the row, and so does a refresh: the next failure starts a new one. A subscription that
+  is refreshed more often than every 15 minutes is therefore suspended only while many of its deliveries wait.
+- Nothing else ends the row, so earlier failures count too: five from yesterday that no delivery followed, and fifteen
+  today, suspend it. Without them, it stays active after an outage of less than 15 minutes, but for the next case.
+- While more than 250 deliveries of the subscription wait for a slot in one process, five failures in a row are enough,
+  once attempts have failed for a minute while deliveries waited: a callback that hangs would fill the store. At one
+  event a second that is after about 4 minutes with one process, and later with several, as each counts what waits in it.
+- On a serverless runtime, where `publish()` waits for each attempt, 20 failures in a row are enough.
+- With many callbacks failing at once the 20 attempts take longer, as they share a quarter of the slots (see
+  [Retries](#retries)). Their deliveries stay stored meanwhile: `/readyz` shows them as `pendingDeliveries`.
 
 A subscription without expiry that stayed suspended for longer than `subscriptions.suspendedTtlMs` (7 days) is ended
 the next time its event is published: `onUnsubscribe(..., 'terminated')` runs, and a SEP-3415 subscription's callback
@@ -1208,11 +1232,13 @@ serverless, edge or browser runtime is not. They are offered by poll.`
 
 A pending delivery is a record in the same store as the subscriptions, removed when it is done, dropped or abandoned.
 
-- **Memory** (the default): pending deliveries end with the process.
+- **Memory** (the default): pending deliveries end with the process. A stop gives the attempts to
+  [failing](#retries) subscriptions 1 second, and does not attempt what waits for them.
 - **`events.store.sqlite` or `events.store.redis`**: they survive a restart. The process that queued a delivery holds
   it; when that process stops it releases what it holds, and when it dies another process takes the delivery over
   once its lease ran out (the attempt's time, plus `timeoutMs`, plus 30 seconds). Every process looks for such
-  deliveries when it starts and every 30 seconds.
+  deliveries when it starts and every 30 seconds. A stop waits for the attempts in flight, but ends those to
+  [failing](#retries) subscriptions: a receiver may get such a delivery again, with the same `webhook-id`.
 - **Serverless and edge runtimes** start no timers: the first attempt is made before `publish()` returns, and a
   retry runs during a later `publish()`, at most one look every 30 seconds.
 
@@ -1693,7 +1719,7 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 | `backoffMs?`                | `number` | `1000`                                 | The wait before the second attempt; must not exceed `maxBackoffMs` |
 | `maxBackoffMs?`             | `number` | `60000`                                | The longest wait between two attempts                              |
 | `concurrency?`              | `number` | `16`                                   | How many deliveries are in flight at once in one process           |
-| `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to the subscriptions of one owner at once      |
+| `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1 | How many of them go to one owner at once, failing ones not counted |
 | `reservedForHighPriority?`  | `number` | `0`                                    | How many of those only high-priority deliveries take; not all      |
 
 `events.publishEndpoint` (see [Publishing over HTTP](#publishing-over-http)):
@@ -1882,7 +1908,7 @@ event are served one after another in a browser build without `AsyncContext`, th
 | A `meta` key arrives with `_` in it                            | Claude Code drops a key with anything but letters, digits and underscores              | Name the key that way: `deploy_version`                                                 |
 | `Delivery ... is abandoned` in the log                         | The callback failed every attempt in the retry window                                  | Fix the callback; read the category at the end of the line                              |
 | An urgent event arrives after a burst of others                | Deliveries to one owner start in the order they came                                   | Set `priority: 'high'` on it, and `reservedForHighPriority` if callbacks are slow       |
-| `Subscription ... is suspended` in the log                     | 20 failed deliveries in a row                                                          | Fix the callback, then subscribe again to reactivate                                    |
+| `Subscription ... is suspended` in the log                     | 20 failed attempts in a row for 15 minutes, or five while over 250 deliveries wait     | Fix the callback, then subscribe again to reactivate                                    |
 | The signature does not verify at the receiver                  | It signs a re-serialized body, or uses another secret                                  | Verify over the raw body bytes with the secret sent in `events/subscribe`               |
 | A webhook subscription to an event with `check()` gets nothing | The runtime is serverless, edge or a browser, or `check()` throws                      | Run a long-lived process; read the log for `check() of event ... failed`                |
 | A delivered body has a `cursor` behind its own item            | The watermark never passes an unacknowledged delivery                                  | Persist it as it is: a resubscribe replays from it, at least once                       |

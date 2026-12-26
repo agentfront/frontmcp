@@ -65,13 +65,14 @@ export async function terminateEventSubscription(args: TerminateEventSubscriptio
 /** Store the `terminated` envelope for the callback of a subscription that was removed. */
 async function enqueueNotice(
   outbox: Pick<EventOutbox, 'enqueue'>,
-  { id, principalKey, eventName, delivery }: EventSubscriptionRecord,
+  { id, createdAt, principalKey, eventName, delivery }: EventSubscriptionRecord,
   error: EventTerminationError,
 ): Promise<void> {
   const { url, secret, previousSecret, previousSecretUntil } = delivery;
   await outbox.enqueue({
     kind: 'terminated',
     subscriptionId: id,
+    subscriptionCreatedAt: createdAt,
     principalKey,
     eventName,
     body: JSON.stringify({ type: 'terminated', error }),
