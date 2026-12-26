@@ -369,7 +369,12 @@ Approval plugin's grants need too, or an idempotent tool. `budgets.storage` need
 so a `toolCalls` budget refuses every call there and the limit of a `recordsChanged` budget does not apply. A
 call whose arguments come from `Date` or `Math.random()` is another one on each retry: write the value into the script. An approved script runs again from the start, so a call that needs approval after a tool
 without `readOnlyHint` already ran in the script gets `needs_changes` (`approval-after-effects`): send that call in a
-script of its own, or run the earlier calls separately. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
+script of its own, or run the earlier calls separately. After an answer of the review or a budget, a call that had not
+entered its tool does not run any more, and the answer names it, and apart from it the calls still in their tools
+(`Still under way when the run ended: …`), with any that used an approval, which goes on: check their effect before you
+send them again. A failed script, a failed tool
+or a `timeout` leaves the calls beside it to go on, and names each that had not ended as still under way; one still in its
+review does not run, and is named as one that did not. `codecall:invoke` is reviewed the same way, as the one-call script it stands for. Tools a
 client calls directly (listed outside `codecall_only`) are not reviewed yet.
 
 ### Per-Tool CodeCall Metadata

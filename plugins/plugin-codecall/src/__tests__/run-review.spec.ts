@@ -1,6 +1,7 @@
 import { analyzeScript, type PreReviewInput, type ReviewDecision, type ReviewRecord } from '@enclave-vm/core/worker';
 
 import { codeCallReviewRulesSchema } from '../codecall.types';
+import { EffectsOfRun } from '../review/effects-of-run';
 import { ReviewApprovals, type ApprovalServiceView } from '../review/review-approvals';
 import { ReviewRules } from '../review/review-rules';
 import { refusalsEndedWith, reviewOutcomeOf, RunReview, type CodeCallPreReviewer } from '../review/run-review';
@@ -31,7 +32,7 @@ function reviewWith(options: {
   approvals?: ReviewApprovals;
   rules?: boolean;
   timeoutMs?: number;
-  effectsSoFar?: () => readonly string[];
+  ran?: readonly string[];
   canPause?: () => boolean;
   hasApprovalChannel?: boolean;
   replaysRecord?: boolean;
@@ -49,7 +50,7 @@ function reviewWith(options: {
     approvals: options.approvals ?? approvalsWith(),
     timeoutMs: options.timeoutMs,
     hasApprovalChannel: options.hasApprovalChannel ?? true,
-    effectsSoFar: options.effectsSoFar,
+    effects: options.ran && new EffectsOfRun(() => ({ ran: options.ran ?? [], started: [], calledOff: [] })),
     canPause: options.canPause,
     replaysRecord: options.replaysRecord,
   });
@@ -295,7 +296,7 @@ describe('RunReview', () => {
   });
 
   it('asks for a script of its own, not an approval, for a call after tools with effects ran', async () => {
-    const review = reviewWith({ rules: true, effectsSoFar: () => ['mail.send', 'crm.note'] });
+    const review = reviewWith({ rules: true, ran: ['mail.send', 'crm.note'] });
 
     const decision = await review.pre({
       phase: 'call',
@@ -320,7 +321,7 @@ describe('RunReview', () => {
   });
 
   it('asks for the approval after tools with effects ran in a run that can pause there', async () => {
-    const review = reviewWith({ rules: true, effectsSoFar: () => ['mail.send'], canPause: () => true });
+    const review = reviewWith({ rules: true, ran: ['mail.send'], canPause: () => true });
 
     const decision = await review.pre({
       phase: 'call',
@@ -336,7 +337,7 @@ describe('RunReview', () => {
 
   it('names at most ten earlier tools', async () => {
     const tools = Array.from({ length: 12 }, (_, index) => `tool.${index}`);
-    const review = reviewWith({ rules: true, effectsSoFar: () => tools });
+    const review = reviewWith({ rules: true, ran: tools });
 
     const decision = await review.pre({
       phase: 'call',
@@ -352,7 +353,7 @@ describe('RunReview', () => {
   });
 
   it('still asks for approval before the script runs, whatever ran in other runs', async () => {
-    const review = reviewWith({ rules: true, effectsSoFar: () => ['mail.send'] });
+    const review = reviewWith({ rules: true, ran: ['mail.send'] });
 
     const decision = await review.pre(scriptInput("return await callTool('users.close', { id: 'u1' });"));
 

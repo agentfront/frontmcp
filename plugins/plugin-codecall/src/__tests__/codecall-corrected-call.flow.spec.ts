@@ -218,8 +218,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
   });
 
   it.each<[Place, string, number]>([
-    ['hook', '', 0],
-    ['budget', '', 0],
+    ['hook', '. Did not run, as the run ended first: call 2 ("labels.mail")', 0],
+    ['budget', '. Did not run, as the run ended first: call 2 ("labels.mail")', 0],
     [
       'tool',
       '. Still under way when the run ended: call 2 ("labels.mail"); check the effect of each before you send it again',

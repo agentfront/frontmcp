@@ -54,8 +54,8 @@ function stoppedAtOf(
  * script never got, so it must be replayable; one after it that ran is answered from the record, and one that did not
  * run is asked again (the script never went on from its answer).
  */
-function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEntry): boolean {
-  if (entry.outcome === 'unfinished') return false;
+function pausableBeside(entry: CodeCallJournalEntry, pending: CodeCallJournalEntry, journal: RunJournal): boolean {
+  if (!journal.hasEnded(entry)) return false;
   if (entry.position > pending.position) return !reachedTool(entry) || isReplayable(entry);
   return isReplayable(entry);
 }
@@ -107,7 +107,7 @@ export function pendingCallOf(status: CodeCallRunStatus, journal: RunJournal): C
   const pending = stoppedAtOf(status, journal, replay);
   if (!pending) return undefined;
   const beside = journal.entriesSoFar().filter((entry) => entry !== pending);
-  if (!beside.every((entry) => pausableBeside(entry, pending))) return undefined;
+  if (!beside.every((entry) => pausableBeside(entry, pending, journal))) return undefined;
   const { kept, lastIndex, prefix } = replayExtentOf(journal, pending);
   if (losesCorrection(journal, pending, kept)) return undefined;
   return replay.replaysWithinDetectors(lastIndex, prefix) ? pending : undefined;
@@ -228,9 +228,12 @@ export function sentArgumentsOf({ call, arguments: kept, sentArguments }: CodeCa
   return kept ? { [argumentsHashOf(kept)]: call.position, ...sentArguments } : sentArguments;
 }
 
-/** Every call of `calls`, in position order, each tool named once: `calls 1, 3-14 ("orders.note"), call 2 ("orders.get")`. */
-function callsInShort(calls: readonly CodeCallJournalEntry[]): string {
-  const rangesByTool = new Map<string, Array<{ from: number; to: number }>>();
+/**
+ * Every call of `calls`, in position order, each tool named once: `calls 1, 3-14 ("orders.note"), call 2 ("orders.get")`.
+ * One without its tool's name is told by its position.
+ */
+function callsInShort(calls: ReadonlyArray<{ position: number; tool?: string }>): string {
+  const rangesByTool = new Map<string | undefined, Array<{ from: number; to: number }>>();
   for (const { position, tool } of calls) {
     const ranges = rangesByTool.get(tool) ?? [];
     rangesByTool.set(tool, ranges);
@@ -240,18 +243,61 @@ function callsInShort(calls: readonly CodeCallJournalEntry[]): string {
   }
   const named = [...rangesByTool].map(([tool, ranges]) => {
     const positions = ranges.map(({ from, to }) => (from === to ? `${from}` : `${from}-${to}`)).join(', ');
-    return `${/^\d+$/.test(positions) ? 'call' : 'calls'} ${positions} ("${tool}")`;
+    return `${/^\d+$/.test(positions) ? 'call' : 'calls'} ${positions}${tool === undefined ? '' : ` ("${tool}")`}`;
   });
   return named.join(', ') || 'none of its calls';
 }
 
 /**
- * What the agent is told of a resumed run that is over, when the call it had corrected arguments for did not run with
- * them: that call, those that ran, so that a new script does not make them again, and those still in their tools. The
- * others did not run once the journal's `callOff()` is called with it. Undefined when that call ran, when the script got
- * its refusal and went on to its end, or when the run had no corrected arguments.
+ * What the agent is told of the calls that had not ended as the run did: those in review, which never run, those on their
+ * way to their tools, which do not run once the journal's `callOff()` is called, those in their tools or approved, and
+ * the values a `keep` was still writing, which can replace what a new script keeps under that name. Empty when each call
+ * ended. With `callsGoOn` nothing is called off, so the calls on their way are under way too. `maySee` tells the tools
+ * this caller can discover: a call that did not get to another one is told without its name.
  */
-export function correctedCallNotRunOf(journal: RunJournal, status: CodeCallRunStatus): string | undefined {
+export function unfinishedCallsOf(
+  journal: RunJournal,
+  maySee: (tool: string) => boolean,
+  { callsGoOn = false }: { callsGoOn?: boolean } = {},
+): string {
+  const calls = journal.entriesSoFar();
+  const onItsWay = (entry: CodeCallJournalEntry) => journal.isOnItsWay(entry);
+  const told = ({ position, tool }: { position: number; tool: string }) => ({
+    position,
+    ...(maySee(tool) && { tool }),
+  });
+  const didNotRun = [...(callsGoOn ? [] : calls.filter(onItsWay)), ...journal.callsInReview]
+    .sort((left, right) => left.position - right.position)
+    .map(told);
+  const underWay = calls
+    .filter((entry) => journal.isUnderWay(entry) || (callsGoOn && onItsWay(entry)))
+    .map((entry) => (onItsWay(entry) ? told(entry) : entry));
+  const notes: string[] = [];
+  if (didNotRun.length > 0) notes.push(`Did not run, as the run ended first: ${callsInShort(didNotRun)}`);
+  if (underWay.length > 0) {
+    notes.push(
+      `Still under way when the run ended: ${callsInShort(underWay)}; check the effect of each before you send it again`,
+    );
+  }
+  const beingKept = calls.filter(({ kind, outcome }) => kind === 'keep' && outcome === 'unfinished');
+  if (beingKept.length > 0) {
+    const names = [...new Set(beingKept.map(({ name }) => JSON.stringify(name ?? '')))].join(', ');
+    notes.push(`Still being kept when the run ended: ${names}; a new script needs another name for it`);
+  }
+  return notes.join('. ');
+}
+
+/**
+ * What the agent is told of a resumed run that is over, when the call it had corrected arguments for did not run with
+ * them: that call, those that ran, so that a new script does not make them again, and those that had not ended (see
+ * {@link unfinishedCallsOf}). Undefined when that call ran, when the script got its refusal and went on to its end, or
+ * when the run had no corrected arguments.
+ */
+export function correctedCallNotRunOf(
+  journal: RunJournal,
+  status: CodeCallRunStatus,
+  maySee: (tool: string) => boolean,
+): string | undefined {
   const corrected = journal.replay?.correctedCall;
   if (!corrected) return undefined;
   const calls = journal.entriesOfRun.filter(({ kind, position }) => kind === undefined && !journal.isMoot(position));
@@ -263,10 +309,8 @@ export function correctedCallNotRunOf(journal: RunJournal, status: CodeCallRunSt
     `The run is over, and nothing resumes it: call ${corrected.position} ("${corrected.tool}") did not run with the ` +
       `corrected arguments. Already ran: ${callsInShort(ran)}; send only the calls that did not run, in a new script`,
   ];
-  if (underWay.length > 0) {
-    const named = callsInShort(underWay);
-    notes.push(`Still under way when the run ended: ${named}; check the effect of each before you send it again`);
-  }
+  const unfinished = unfinishedCallsOf(journal, maySee);
+  if (unfinished) notes.push(unfinished);
   if (keptNamesOf(journal.entriesOfRun).length > 0) {
     notes.push(
       'A value that "kept" names can expire or be replaced: recall(name) then gives undefined or the newer value',

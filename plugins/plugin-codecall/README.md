@@ -298,13 +298,13 @@ paused run.
   `needs_changes` with the finding `corrected-arguments`: nothing would use the approval) and says that the run is over,
   which call did not run with the corrected arguments (its position and tool, never the arguments), and every call that
   already ran. A call that was in its tool as the run ended is named apart, as still under way: check its effect before
-  you send it again. Any other call that had not reached its tool by then does not run any more, and is not named. Send
-  the calls that did not run, and only those, in a new script; any other finding, for example of a budget, has no
-  `suggestion` there. The answer has no results of the calls that ran, so a script keeps what a later one may need with
-  [`keep`](#keep-and-recall). What the run kept stays for its `keep.ttlSeconds`: `kept` names it, and the new script can
-  `recall` it instead of keeping it again. `recall` gives `undefined` once the value expired, and the newer value once
-  the name was kept again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all instances that share
-  `runs.storage` together: this holds once each has this version.
+  you send it again. Any other call that had not reached its tool by then does not run any more, and is named among
+  those that did not run. Send the calls that did not run, and only those, in a new script; any other finding, for
+  example of a budget, has no `suggestion` there. The answer has no results of the calls that ran, so a script keeps
+  what a later one may need with [`keep`](#keep-and-recall). What the run kept stays for its `keep.ttlSeconds`: `kept`
+  names it, and the new script can `recall` it instead of keeping it again. `recall` gives `undefined` once the value
+  expired, and the newer value once the name was kept again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all
+  instances that share `runs.storage` together: this holds once each has this version.
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has.
@@ -545,10 +545,29 @@ script is sent again.
 A run that cannot pause (without `runs.resume`, without an owner, on a runtime that cannot replay, or when its record
 would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
 without `readOnlyHint` has run (sending an email, say), the answer is `needs_changes`, not `needs_approval`: the finding
-(`approval-after-effects`) names those tools, which already ran, and asks for the call and the others that did not run
-in a new script. A tool with `destructiveHint` too counts as one without `readOnlyHint` here. No approval is asked for,
-by elicitation either. When only tools with `readOnlyHint` ran, nobody is asked by elicitation either: the answer is
-`needs_approval` with the Approval plugin, and `denied` without it.
+(`approval-after-effects`) names those tools, says which already ran and which only started, as they stand when the
+answer goes out, and asks for the call and the others that did not run in a new script. A tool with `destructiveHint`
+too counts as one without `readOnlyHint` here. No approval is asked for, by elicitation either. When only tools with
+`readOnlyHint` ran, nobody is asked by elicitation either: the answer is `needs_approval` with the Approval plugin, and
+`denied` without it.
+
+An answer of the review or of a [budget](#budgets) ends the run: a call that had not entered its tool by then does not
+run any more. The answer names those calls and, apart from them, the ones still in their tools, with position and tool,
+never the arguments: `Did not run, as the run ended first: call 3 ("orders.note")` and `Still under way when the run
+ended: call 1 ("orders.refund"); check the effect of each before you send it again`. They are at the end of the
+`suggestion` that says which calls to send, else in the `reason` of a `denied` or a `needs_approval`, in the
+`error.message` of a `review_failed`, or in a finding of its own, `unfinished-calls`. A value a [`keep`](#keep-and-recall)
+was still writing is named there too, and can still replace what is kept under its name. A call on its way to a tool the
+caller cannot discover is told by its position alone. A call that used an approval goes on, since that approval counts
+once, and is named as still under way.
+
+A failed script, a failed tool or a `timeout` leaves the calls beside it to go on, also into their tools. Its
+`error.message` names each call that had not ended as still under way, in the same words: check its effect before you
+send the script again. Where the message says which calls to send, the same holds as for an answer of the review.
+
+Whatever ends the run, a call that is still in its review by then, the check of the budgets before it and the look for
+its approval included, does not run, and is named as one that did not. Its approval stays, but for one case: when the
+run ends just as the use of the approval is counted, the use stays spent, and a person is asked again.
 
 On protocol 2026-07-28 a person's answer to an elicitation comes with the client's retry of the request, which runs the
 script from its start. So a person is asked there only while no tool without `readOnlyHint` ran or started in the run,
@@ -714,10 +733,10 @@ async execute({ ids }: { ids: string[] }) {
   Upstash or SQLite, or memory for a single instance.
 - **A store that fails closes.** When the budgets can't be checked (the counts or an approval can't be read), the call
   is `denied` (`budget-unavailable`), and once a count couldn't be kept, or a refused call couldn't be taken back off
-  the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names
-  the tools with effects that already ran in the script and tells the agent to send only the calls that did not run,
-  in a new script, once the store answers, or to resume a run that paused there; a call stopped as it starts carries
-  the same advice in its error.
+  the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names the
+  tools with effects that already ran or started in the script and tells the agent to send only the calls that did not
+  run, in a new script, once the store answers, or to resume a run that paused there; a call stopped as it starts
+  carries the same advice in its error.
 
 ## Runtime and process boundary
 
