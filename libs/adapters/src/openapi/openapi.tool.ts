@@ -465,7 +465,7 @@ async function injectTransformedValues(
     }
 
     const value = await safeInject(transform, ctx);
-    if (value !== undefined) setInjected(result, taken, placesOfTransform(transform), value);
+    if (value !== undefined) setInjected(ctx.tool, result, taken, placesOfTransform(transform), value);
   }
 
   return result;

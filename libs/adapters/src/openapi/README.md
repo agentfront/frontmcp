@@ -546,10 +546,11 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
 
 - **A body that is one input**: an object body that takes properties it doesn't name (`additionalProperties`, `oneOf`) is
   one `body` input. Its top-level property of that name is filled where the document names it, and is never the
-  caller's. The tool still lists it where it stands inside `oneOf`, `anyOf` or `allOf`, and does not use
-  what the caller sends there. The same goes for an object
-  parameter whose properties are sent as parameters of their own names, as an
-  object in the query is by default (`style: form`, `explode: true`).
+  caller's. The tool still lists it where it stands inside `oneOf`, `anyOf` or `allOf`: what the caller sends there is
+  checked like any other argument, and then replaced. The same goes for an object parameter whose properties are sent as
+  parameters of their own names, as an object in the query is by default (`style: form`, `explode: true`).
+  A call that leaves out such a body or object sends one with the server's value, unless it's required or the
+  document requires another property in it.
 - **Nested objects and lists**: a property of an object inside the body is another field, and the items of a body that is
   a list are not filled (a line at startup names them). Set these with `bodyMapper`.
 - **Names**: the names of headers are compared without case, as HTTP does. Names in the query, the path, a cookie and
@@ -557,7 +558,9 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
   spellings of the name are still sent there, before the server's value. In an object whose properties are sent as query
   parameters, `ID` and `id[]` count as `id`.
 - **Credentials**: a value injected for the input of a security scheme (`securitySchemesInInput`) goes to that credential
-  alone. Parameters and body fields of the same name are not listed, and not sent.
+  alone. Parameters and body fields of the same name are not listed, and not sent. A `global` value for such an input
+  goes to no such field of the adapter's other tools either, except an input of that very name; a `perTool` or
+  `generator` transform for the name fills them.
 
 A value injected for any other key is not sent. The adapter warns at startup, once per tool and key, for a `perTool` or
 `generator` transform whose key its tool doesn't have, and for a `global` transform whose key no tool has. The headers

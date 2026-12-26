@@ -78,7 +78,9 @@ export interface InjectedPlace {
   isListed?: boolean;
   /** Its name in the request, where each property is sent as a pair of its own. */
   pair?: PairName;
-  /** The document's default for a required object, which is sent when the caller leaves it out. */
+  /** Whether the object is made for the value when the caller sends none. */
+  isMade?: boolean;
+  /** The document's default for the object: sent for a required one the caller leaves out, and in one that is made. */
   default?: Record<string, unknown>;
 }
 
@@ -95,7 +97,7 @@ export interface PairName {
 export interface ToolInputTransform extends InputTransform {
   /** Each input and top-level property of its name: `queryId` and `bodyId` for `id`, or `id` in the input `body`. */
   places?: InjectedPlace[];
-  /** Whether `inputKey` is the input of a security scheme: its value goes to no other place. */
+  /** Whether `inputKey` is the input of a security scheme, here or in another tool: its value goes to no other place. */
   isCredential?: boolean;
 }
 
