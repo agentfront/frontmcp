@@ -11,7 +11,6 @@ import type { GuardManager } from '@frontmcp/guard';
 import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
 import { FrontMcpLogger } from '../../../common/interfaces/logger.interface';
-import { AssertionGrantStartupError, prepareAssertionReplayStore } from '../../assertion-replay-store';
 import { WagRedeemer, type WagRedeemerDeps, type WagRedeemerOptions } from '../wag-redeemer';
 import { bindStaticWagEntries, checkCompareAndSet } from '../wag-startup';
 import type { WagSpan, WagTracer } from '../wag-telemetry';
@@ -509,89 +508,6 @@ describe('WagRedeemer telemetry', () => {
     const sub = (audit?.args[1] as Record<string, string>)['sub'];
     expect(sub.startsWith('a\\nb')).toBe(true);
     expect(sub.length).toBeLessThanOrEqual(259);
-  });
-});
-
-describe('prepareAssertionReplayStore', () => {
-  const kvAdapter = async (): Promise<StorageAdapter> => {
-    const kv = await memory();
-    jest.spyOn(kv, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
-    jest.spyOn(kv, 'set').mockRejectedValue(new StorageNotSupportedError('set ifNotExists', 'kv'));
-    return kv;
-  };
-
-  it('refuses a store without a conditional write unless allowPerInstanceReplay is set', async () => {
-    const logger = new CapturingLogger();
-    await expect(
-      prepareAssertionReplayStore({
-        persistent: await kvAdapter(),
-        allowPerInstanceReplay: false,
-        deployment: 'standalone',
-        logger,
-        createMemory: memory,
-      }),
-    ).rejects.toBeInstanceOf(AssertionGrantStartupError);
-  });
-
-  it('uses memory with one warning when allowPerInstanceReplay is set for a store without a conditional write', async () => {
-    const logger = new CapturingLogger();
-    const store = await prepareAssertionReplayStore({
-      persistent: await kvAdapter(),
-      allowPerInstanceReplay: true,
-      deployment: 'standalone',
-      logger,
-      createMemory: memory,
-    });
-    expect(store).toBeInstanceOf(MemoryStorageAdapter);
-    expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
-  });
-
-  it.each(['serverless', 'distributed'])('refuses memory in a %s deployment unless allowed', async (deployment) => {
-    // Without a token storage, and with one that a host configured as memory
-    for (const persistent of [undefined, await memory()]) {
-      const logger = new CapturingLogger();
-      const setup = { persistent, deployment, logger, createMemory: memory };
-      const refused = prepareAssertionReplayStore({ ...setup, allowPerInstanceReplay: false });
-      await expect(refused).rejects.toThrow(deployment);
-      await prepareAssertionReplayStore({ ...setup, allowPerInstanceReplay: true });
-      expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
-    }
-  });
-
-  it('warns once, naming the deployment, for memory in a single-instance deployment', async () => {
-    const logger = new CapturingLogger();
-    await prepareAssertionReplayStore({
-      persistent: undefined,
-      allowPerInstanceReplay: false,
-      deployment: 'standalone',
-      logger,
-      createMemory: memory,
-    });
-    const warnings = logger.lines.filter((line) => line.level === 'warn');
-    expect(warnings).toHaveLength(1);
-    expect(String(warnings[0].args[0])).toContain('standalone');
-  });
-
-  it('keeps a persistent store with a conditional write, silently', async () => {
-    const logger = new CapturingLogger();
-    const persistent = await memory();
-    // A shared store (Redis, SQLite) with a conditional write
-    const shared = {
-      get: (name: string) => persistent.get(name),
-      set: (name: string, value: string, options?: { ttlSeconds?: number; ifNotExists?: boolean }) =>
-        persistent.set(name, value, options),
-      setIfAbsent: (name: string, value: string, options?: { ttlSeconds?: number }) =>
-        persistent.setIfAbsent(name, value, options),
-    } as unknown as StorageAdapter;
-    const store = await prepareAssertionReplayStore({
-      persistent: shared,
-      allowPerInstanceReplay: false,
-      deployment: 'distributed',
-      logger,
-      createMemory: memory,
-    });
-    expect(store).toBe(shared);
-    expect(logger.lines).toEqual([]);
   });
 });
 

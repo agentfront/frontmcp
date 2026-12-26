@@ -3,6 +3,7 @@ import {
   asksForConnectCode,
   assertionGrantAudience,
   AssertionGrantIssuerNotPinnedError,
+  AssertionGrantStartupError,
   AuthoritiesContextBuilder,
   clientAuthMethodToRecord,
   createSecureStore,
@@ -46,6 +47,7 @@ import {
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
   meetsRecordedClientAuth,
+  prepareAssertionReplayStore,
   providerAddressProblem,
   providerNamesOtherIssuers,
   redeemsIdJags,
@@ -152,7 +154,6 @@ import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
 import { importWithRequireFallback } from '../../utils/dynamic-import.utils';
 import { fetchWithinOrigin } from '../../utils/same-origin-fetch.utils';
-import { AssertionGrantStartupError, prepareAssertionReplayStore } from '../assertion-replay-store';
 import { isIncrementalAuthEnabled } from '../authorized-apps.utils';
 import { CimdService } from '../cimd';
 import { createCredentialsProviders } from '../credentials';
@@ -2419,7 +2420,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private async initializeAssertionGrants(): Promise<void> {
     const grants = this.assertionGrantsOptions;
     if (!grants) return;
-    const problem = idJagTenantSetupProblem(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
+    const problem = idJagTenantSetupProblem(
+      grants,
+      this.tenantResolver(),
+      issuingServerClaim(this.serverName),
+      this.scope.metadata.authorities?.claimsMapping,
+    );
     if (problem !== undefined) throw new AssertionGrantStartupError(problem);
     if (this.hasWagEntries()) await this.initializeWagStore(grants);
     else if (redeemsIdJags(grants.issuers)) this.assertionStore = await this.prepareAssertionStore(grants);

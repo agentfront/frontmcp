@@ -354,6 +354,23 @@ describe('call-tool app-level authorization (progressive/incremental)', () => {
     await expect(flow.checkToolAuthorization()).resolves.toBeUndefined();
   });
 
+  it('opens a public app to every token, one of an assertion grant too, unless skippedAppBehavior requires auth', async () => {
+    const callWith = (skippedAppBehavior?: 'require-auth') =>
+      makeFlow({
+        tool: TASKS_TOOL,
+        apps: [APPS[0], { ...APPS[1], auth: { mode: 'public' } }],
+        incrementalAuth: { enabled: true, ...(skippedAppBehavior && { skippedAppBehavior }) },
+        authInfo: {
+          extra: {
+            user: { sub: 'u1', authorized_apps: ['notes'], gty: 'urn:ietf:params:oauth:grant-type:jwt-bearer' },
+          },
+        },
+      }).checkToolAuthorization();
+
+    await expect(callWith()).resolves.toBeUndefined();
+    await expect(callWith('require-auth')).rejects.toBeInstanceOf(AuthorizationRequiredError);
+  });
+
   it('skips the check entirely when there is no auth context at all (public)', async () => {
     const flow = makeFlow({
       tool: TASKS_TOOL,

@@ -4456,8 +4456,10 @@ rg -n "profile: 'id-jag'" -g '!node_modules'
 ```
 
 **Change:** register each client with a secret or a key, or set `allowPublicClients: true` on the entry. Name this server
-in the `resource` parameter. Say with `tenant` or `audTenants` which tenant an `aud_tenant` stands for, and give the entries
-of one customer the same `organization`.
+in the `resource` parameter, and ask in `scope` for something the ID-JAG and `allowedScopes` have, or leave it out. Say with
+`tenant` or `audTenants` which tenant an `aud_tenant` stands for, and give the entries of one customer the same
+`organization`. A string `auth.tenant` names a claim with no other meaning: not one that tokens use for another value, nor
+one that scopes, roles, permissions or the user are read from.
 
 **Verify:** your client gets a token, and a request without client authentication answers `invalid_client`.
 
@@ -4472,9 +4474,10 @@ rg -n "profile: 'id-jag'" -g '!node_modules'
 ```
 
 **Change:** nothing in code. Stop every instance of the release candidate before you start 2.0.0, rather than update them
-one after another. Expect the clients of an entry to bring a new ID-JAG after you change it, and after this update. To
+one after another. Before you go back to a release candidate, change `JWT_SECRET`: it serves the tokens of a removed entry
+until they expire. Expect the clients of an entry to bring a new ID-JAG after you change it, and after this update. To
 switch off a customer, remove the entry. With `incrementalAuth` on, list in the entry's `apps` every app its
-people need: a refused call has no link to add one.
+people need besides public ones: a refused call has no link to add one.
 
 **Verify:** after a change of the entry, a token issued before it answers 401.
 

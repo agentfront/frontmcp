@@ -25,7 +25,7 @@ export function idJagClaimsSayWhoseUser(
 }
 
 /**
- * The tenant `auth.tenant` reads from the claims of an ID-JAG's access token, whichever claim it reads, and whether the
+ * The tenant `auth.tenant` reads from the claims of an ID-JAG's access token, whichever one it reads, and whether the
  * server accepts the token, as its verification answers. The provider of `entry` names only the tenants of the entry,
  * and none without them, unless it is `ownIssuer`. As for the `tenant` claim, `auth.issuerTenants` adds none.
  */

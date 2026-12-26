@@ -1,7 +1,8 @@
-import { claimWagKey, type WagStore } from '@frontmcp/auth';
+// Where the use of an assertion is recorded, chosen when the server starts.
 import { MemoryStorageAdapter, randomUUID, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
-import type { FrontMcpLogger } from '../common';
+import type { AuthLogger } from '../common/auth-logger.interface';
+import { claimWagKey, type WagStore } from './wag/wag.store';
 
 /** An `auth.assertionGrants` configuration the server refuses to start with. */
 export class AssertionGrantStartupError extends Error {
@@ -19,7 +20,7 @@ export interface AssertionReplayStoreSetup {
   allowPerInstanceReplay: boolean;
   /** `getRuntimeContext().deployment`. */
   deployment: string;
-  logger: FrontMcpLogger;
+  logger: AuthLogger;
   /** A dedicated in-memory store, closed with the server. */
   createMemory: () => Promise<StorageAdapter>;
 }

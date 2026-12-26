@@ -71,6 +71,15 @@ describe('the token of an assertion grant', () => {
     ],
   ];
 
+  it('signs no ticket that its verification would refuse, as for a token that names its grant alone', () => {
+    const { id_jag: _entry, ...grantOnly } = idJagToken;
+    const { wag: _wag, ...wagOnly } = wagToken as Record<string, unknown>;
+    for (const claims of [grantOnly, wagOnly]) {
+      const ticket = { sub: 'dana', appId: 'crm', claims };
+      expect(() => signIncrementalAuthTicket(ticket, 'unit-test-signing-secret')).toThrow(GrantFromAssertionError);
+    }
+  });
+
   it.each(makers)('gives %s only from the claims of a sign-in', (_case, make) => {
     for (const claims of [idJagToken, wagToken]) expect(() => make(claims)).toThrow(GrantFromAssertionError);
     expect(() => make(signedIn)).not.toThrow();

@@ -262,6 +262,45 @@ describe('IdJagRedeemer', () => {
     });
   });
 
+  describe('while the use is recorded', () => {
+    /** A store that takes `seconds` to answer. */
+    const slowStore = async (clock: { seconds: number }, seconds: number) => {
+      const store = await memory();
+      const { setIfAbsent } = store;
+      jest.spyOn(store, 'setIfAbsent').mockImplementation(async (...args) => {
+        clock.seconds += seconds;
+        return setIfAbsent.apply(store, args);
+      });
+      return async () => store;
+    };
+
+    it('starts the lifetime of the token when it is signed', async () => {
+      const clock = { seconds: NOW };
+      const entry = { accessTokenTtlSeconds: 1 };
+      const { redeemer, signed } = await setup({ entry, clock, deps: { store: await slowStore(clock, 5) } });
+
+      expect(await redeemer.redeem(request(await idJag()), registered)).toMatchObject({ expires_in: 1 });
+      expect(signed[0]).toMatchObject({ iat: NOW + 5, exp: NOW + 6 });
+    });
+
+    it('takes an ID-JAG that expired within the clock tolerance', async () => {
+      const clock = { seconds: NOW };
+      const { redeemer } = await setup({ clock, deps: { store: await slowStore(clock, 5) } });
+      const assertion = await idJag({ iat: NOW - 310, exp: NOW - 10 });
+
+      expect(await redeemer.redeem(request(assertion), registered)).toHaveProperty('access_token');
+    });
+
+    it('refuses an ID-JAG that expired meanwhile', async () => {
+      const clock = { seconds: NOW };
+      const { redeemer, signed, lines } = await setup({ clock, deps: { store: await slowStore(clock, 330) } });
+
+      expect(await redeemer.redeem(request(await idJag()), registered)).toMatchObject({ error: 'invalid_grant' });
+      expect(reasonIn(lines)).toBe('expired');
+      expect(signed).toEqual([]);
+    });
+  });
+
   describe('lifetime', () => {
     it.each([
       ['ten minutes', {}, { exp: NOW + 600 }, undefined],
@@ -508,6 +547,7 @@ describe('IdJagRedeemer', () => {
 
   describe('tenant', () => {
     const tenant = 'tenant';
+    const byClaim = (name: string) => (claims: Readonly<Record<string, unknown>>) => claims[name] as string | undefined;
 
     it.each([
       ['its one tenant', { tenant: 'acme' }, {}, 'acme'],
@@ -579,6 +619,38 @@ describe('IdJagRedeemer', () => {
       expect(await other.redeemer.redeem(request(await idJag()), registered)).toMatchObject({ error: 'invalid_grant' });
     });
 
+    it('writes the listed tenant an ID-JAG names to the claim auth.tenant reads', async () => {
+      const entry = { tenants: ['acme', 'globex'] };
+      for (const { options, grants, claim } of [
+        { options: { tenant: 'org_id' }, grants: {}, claim: 'org_id' },
+        { options: { tenant: 'org_id', tenantRequired: false }, grants: {}, claim: 'org_id' },
+        { options: { tenant: 'org.id' }, grants: {}, claim: 'org.id' },
+        { options: { tenant: byClaim('org') }, grants: { tenantClaim: 'org' }, claim: 'org' },
+        { options: { tenant: byClaim('tenant') }, grants: {}, claim: 'tenant' },
+      ]) {
+        const { redeemer, signed } = await setup({ entry, options, grants });
+        expect(await redeemer.redeem(request(await idJag({ tenant: 'globex' })), registered)).toHaveProperty(
+          'access_token',
+        );
+        expect(signed[0][claim]).toBe('globex');
+        expect(Object.keys(signed[0]).filter((name) => signed[0][name] === 'globex')).toEqual([claim]);
+      }
+    });
+
+    it('refuses an ID-JAG whose tenant auth.tenant does not read, rather than leave it out', async () => {
+      const { redeemer, signed, lines } = await setup({
+        entry: { tenants: ['acme'] },
+        options: { tenant: byClaim('org'), tenantRequired: false },
+      });
+
+      expect(await redeemer.redeem(request(await idJag({ tenant: 'acme' })), registered)).toMatchObject({
+        error: 'invalid_grant',
+      });
+      expect(reasonIn(lines)).toBe('wrong_tenant');
+      expect(JSON.stringify(lines)).toContain('auth.tenant reads another tenant');
+      expect(signed).toEqual([]);
+    });
+
     it('refuses a tenant that a tenant function reads and the entry does not list, and logs it', async () => {
       const byMail = (claims: Record<string, unknown>) => String(claims['email']).split('@')[1];
       const { redeemer, signed, lines } = await setup({
@@ -600,6 +672,36 @@ describe('IdJagRedeemer', () => {
     const { redeemer } = await setup();
     const narrowed = request(await idJag(), { requestedScopes: ['write', 'admin'] });
     expect(await redeemer.redeem(narrowed, registered)).toMatchObject({ scope: 'write' });
+  });
+
+  it('answers a request for scopes of which none can be given, and leaves its ID-JAG unused', async () => {
+    const { redeemer, signed, lines } = await setup();
+    const assertion = await idJag({ scope: 'read admin' });
+
+    for (const requestedScopes of [['write'], ['admin']]) {
+      expect(await redeemer.redeem(request(assertion, { requestedScopes }), registered)).toEqual({
+        error: 'invalid_scope',
+        error_description: 'None of the requested scopes can be granted',
+      });
+    }
+    expect(signed).toEqual([]);
+    expect(JSON.stringify(lines)).toContain('none of the requested scopes');
+
+    const grantable = request(assertion, { requestedScopes: ['read', 'write'] });
+    expect(await redeemer.redeem(grantable, registered)).toMatchObject({ scope: 'read' });
+  });
+
+  it('issues a token without scopes for an ID-JAG that names none, whatever the client asks for', async () => {
+    for (const scope of [undefined, '']) {
+      const { redeemer, signed } = await setup();
+      const answer = await redeemer.redeem(
+        request(await idJag({ scope }), { requestedScopes: ['read', 'write'] }),
+        registered,
+      );
+      expect(answer).toHaveProperty('access_token');
+      expect(answer).not.toHaveProperty('scope');
+      expect(signed[0]).toMatchObject({ scope: '' });
+    }
   });
 
   it('gives the token the lifetime of its entry, and its apps when incremental authorization is on', async () => {

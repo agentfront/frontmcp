@@ -18,8 +18,8 @@ export function isAssertionGrantToken(tokenClaims: Claims): boolean {
 }
 
 /**
- * Refuse the claims of a token that names an assertion grant entry as the claims of another grant: an "authorize this
- * app" ticket, an authorization code or a refresh token. Such a token ends with its entry, which none of them knows.
+ * Refuse the claims of a token that names an assertion grant entry as the claims of another grant: an authorization code
+ * or a refresh token. Such a token ends with its entry, which none of them knows.
  * @throws GrantFromAssertionError
  */
 export function assertNamesNoGrantEntry(claims: Claims | undefined): void {

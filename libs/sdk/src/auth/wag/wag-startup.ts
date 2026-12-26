@@ -1,4 +1,5 @@
 import {
+  AssertionGrantStartupError,
   bindWagEntry,
   checkWagEntryBinding,
   wagEntryBindingOf,
@@ -21,7 +22,6 @@ import {
 } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
-import { AssertionGrantStartupError } from '../assertion-replay-store';
 
 /**
  * The info line a server with WAG support logs once at startup.

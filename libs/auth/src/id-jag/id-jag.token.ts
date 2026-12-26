@@ -11,20 +11,32 @@ import { wagTenantFor } from '../assertion-grants/wag/wag.claims';
 import { WAG_TOKEN_RESERVED_CLAIMS } from '../assertion-grants/wag/wag.redemption';
 import { wagTenantClaimFor } from '../assertion-grants/wag/wag.setup';
 import { resolveTenant, type TenantResolver } from '../authorities/authorities.context';
+import type { AuthoritiesClaimsMapping } from '../authorities/authorities.profiles';
 import { normalizeIssuer } from '../jwks/jwks.utils';
-import { isUnverifiedEmail } from '../utils/sign-in-claims';
+import { PRINCIPAL_KIND_CLAIMS } from '../session/utils/principal';
+import { isReservedJwtClaim, isUnverifiedEmail } from '../utils/sign-in-claims';
 import { issuerSubjectIdentifier, SUBJECT_ID_CLAIM } from '../utils/subject-identifier';
 import { ID_JAG_ENTRY_CLAIM } from './id-jag.constants';
 
 type Claims = Readonly<Record<string, unknown>>;
 
-/** Claims a token issued for an ID-JAG uses for another value, so its tenant is never written to one of them. */
-const RESERVED_CLAIMS: readonly string[] = [
-  ...WAG_TOKEN_RESERVED_CLAIMS,
-  SUBJECT_ID_CLAIM,
-  ID_JAG_ENTRY_CLAIM,
-  'email_verified',
-];
+/** What `authorities.claimsMapping` may read from a claim that a tenant must not become. */
+const MAPPED_RIGHTS = ['roles', 'permissions', 'userId'] as const;
+
+/**
+ * What else a claim says, so that the tenant of an ID-JAG's token is never written to it: a value of the token itself,
+ * who the caller is, or what they may do, as this server reads it by default or `authorities.claimsMapping` tells it to.
+ */
+function otherMeaningOf(claim: string, mapping: AuthoritiesClaimsMapping | undefined): string | undefined {
+  const mapped = MAPPED_RIGHTS.find((right) => mapping?.[right] === claim);
+  if (mapped !== undefined) return `the claim authorities.claimsMapping.${mapped} reads`;
+  const isReserved =
+    WAG_TOKEN_RESERVED_CLAIMS.includes(claim) ||
+    isReservedJwtClaim(claim) ||
+    PRINCIPAL_KIND_CLAIMS.has(claim) ||
+    claim === 'email_verified';
+  return isReserved ? 'a claim with another meaning' : undefined;
+}
 
 /** Whether an entry is one of the `id-jag` profile. */
 export function isIdJagEntry(entry: AssertionGrantEntryFields): entry is IdJagGrantEntry {
@@ -143,26 +155,36 @@ export function idJagAccessTokenClaims(input: IdJagTokenInput): Record<string, u
 }
 
 /**
- * Why the server could not read back the tenant that an `id-jag` entry puts in its tokens (`tenant`, `audTenants`),
- * naming the setting to change; undefined when it can.
+ * Why the token of an `id-jag` entry could not carry its tenant (its `tenant`, one of its `audTenants`, or the one of its
+ * `tenants` the provider names), naming the setting to change; undefined when it can. The claim must have no other
+ * meaning, and `auth.tenant` must read the tenant back from it.
  */
 export function idJagTenantSetupProblem(
   grants: AssertionGrantsOptions,
   tenant: TenantResolver | undefined,
   issuingServer: Claims,
+  mapping?: AuthoritiesClaimsMapping,
 ): string | undefined {
+  const claim = tenant === undefined ? undefined : wagTenantClaimFor(grants, tenant);
   for (const entry of grants.issuers.filter(isIdJagEntry)) {
     const label = `auth.assertionGrants entry '${entry.id ?? entry.issuer}'`;
-    const values = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
-    if (values.length === 0) continue;
-    if (tenant === undefined) return `${label} names a tenant, so auth.tenant must name the claim that carries it`;
-    const claim = wagTenantClaimFor(grants, tenant);
-    if (claim === undefined) {
+    const chosen = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
+    const named = entry.tenants ?? [];
+    if (chosen.length + named.length === 0) continue;
+    if (chosen.length > 0 && tenant === undefined) {
+      return `${label} names a tenant, so auth.tenant must name the claim that carries it`;
+    }
+    if (chosen.length > 0 && claim === undefined) {
       return 'auth.tenant is a function, so auth.assertionGrants.tenantClaim must name the claim tokens carry the tenant in';
     }
-    if (RESERVED_CLAIMS.includes(claim) || Object.hasOwn(issuingServer, claim)) {
-      return `Tokens issued for an ID-JAG cannot carry their tenant in '${claim}', a claim they use for another value`;
+    // The tenant a provider names is in `tenant` where no setting names a claim for it
+    const otherMeaning = otherMeaningOf(claim ?? 'tenant', mapping);
+    if (otherMeaning !== undefined) {
+      return `Tokens issued for an ID-JAG cannot carry their tenant in '${claim ?? 'tenant'}', ${otherMeaning}`;
     }
+    if (tenant === undefined || claim === undefined) continue;
+    // A function may read the tenants a provider names from another claim, such as the domain of `email`
+    const values = typeof tenant === 'string' ? [...chosen, ...named] : chosen;
     const unread = values.find((value) => !readsBack(entry, { claim, value }, tenant, issuingServer));
     if (unread !== undefined) {
       return `auth.tenant does not read the tenant of ${label} back from the claim '${claim}' of its tokens`;

@@ -64,7 +64,6 @@ export { secretFromEnv } from './secret-env';
 export {
   grantTimeClaims,
   grantTimesOfToken,
-  isIssuedWithoutGrantStart,
   isReservedJwtClaim,
   isUnverifiedEmail,
   signInClaimsOf,
@@ -80,6 +79,7 @@ export {
   checkIncrementalSignIn,
   incrementalAuthRequiresSignIn,
   isSameSubject,
+  namesGrantToExpand,
   signInCanNameTicketUser,
   type IncrementalSignInOptions,
   type IncrementalSignInResult,
