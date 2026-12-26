@@ -843,6 +843,16 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       record.progressToken = this.state.progressToken;
     }
 
+    // In-process for long-lived Node servers, a CLI-spawned child for `__cliMode`. Asked for before the task is
+    // stored: without one nothing would ever end it.
+    const runner = registry.runner;
+    if (!runner) {
+      throw new InternalMcpError(
+        'Task runner is not configured — scope initialization did not set one',
+        'TASK_RUNNER_MISSING',
+      );
+    }
+
     const maxActive = config.maxConcurrentPerSession ?? TASK_DEFAULTS.maxConcurrentPerSession;
     if (!(await store.createWithinLimit(record, maxActive))) {
       throw new TaskConcurrencyLimitError(maxActive);
@@ -852,18 +862,10 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Emit the initial `working` status notification on the same SSE stream as
     // the CreateTaskResult response so clients that don't maintain a long-lived
     // GET stream still observe the task coming to life. Best-effort per spec.
-    notifier.sendStatus(record);
+    notifier.sendStatus(record, registry.connectionOf(record, authInfo));
 
-    // Delegate execution to the configured runner (in-process for long-lived
-    // Node servers, CLI-spawned child for `__cliMode`). The runner handles
-    // persisting `executor.{host,pid,spawnedAt}` as part of scheduling.
-    const runner = registry.runner;
-    if (!runner) {
-      throw new InternalMcpError(
-        'Task runner is not configured — scope initialization did not set one',
-        'TASK_RUNNER_MISSING',
-      );
-    }
+    // Delegate execution to the configured runner. It persists
+    // `executor.{host,pid,spawnedAt}` as part of scheduling.
     try {
       await runner.run(record, { cleanedRequestParams: cleanedParams, ctx: this.input.ctx, tool });
     } catch (err) {
@@ -871,6 +873,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         taskId,
         error: err instanceof Error ? err.message : String(err),
       });
+      registry.forgetConnection(taskId);
       // Best-effort: mark the task failed so the client doesn't poll forever.
       // Wrap in its own try/catch so a bookkeeping write failure doesn't mask
       // the original runner error that caused us to get here in the first place.

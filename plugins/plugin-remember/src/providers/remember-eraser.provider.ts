@@ -1,8 +1,8 @@
-import { issuerTenantSubjectKey, type OnSessionEnd } from '@frontmcp/sdk';
+import { type OnSessionEnd } from '@frontmcp/sdk';
 
 import { RememberIdentityError } from '../remember.errors';
 import type { RememberOwner, RememberPluginOptions, RememberScope } from '../remember.types';
-import { signedInIdentityOf, verifiedSessionIdOf, type RememberAuthInfo } from './remember-identity';
+import { signedInIdentityOf, userIdentity, verifiedSessionIdOf, type RememberAuthInfo } from './remember-identity';
 import {
   encodeKeyPart,
   keysUnder,
@@ -35,9 +35,12 @@ export function callerErasure(authInfo: RememberAuthInfo | undefined): RememberE
   return sessionId ? { owner: `session:${sessionId}`, sessionIdentities } : undefined;
 }
 
-/** The erasure of a server-side owner: a user (by issuer, tenant and subject), a caller's auth info, or a session. */
-export function erasureOf(owner: RememberOwner): RememberErasure {
-  if ('sessionId' in owner) return { owner: `session:${owner.sessionId}`, sessionIdentities: [owner.sessionId] };
+/**
+ * The erasures of a server-side owner: a user (by issuer, tenant and subject), a caller's auth info, or a session. A
+ * user's issuer counts with and without a slash at its end, as a host may write it in another way than the tokens.
+ */
+export function erasuresOf(owner: RememberOwner): RememberErasure[] {
+  if ('sessionId' in owner) return [{ owner: `session:${owner.sessionId}`, sessionIdentities: [owner.sessionId] }];
   if ('authInfo' in owner) {
     const erasure = callerErasure(owner.authInfo);
     if (!erasure) {
@@ -45,10 +48,15 @@ export function erasureOf(owner: RememberOwner): RememberErasure {
         'Remember cannot erase for an auth info with neither a signed-in user nor a verified session.',
       );
     }
-    return erasure;
+    return [erasure];
   }
-  const identity = issuerTenantSubjectKey(owner.issuer ?? '', owner.tenant, owner.userId);
-  return { owner: `user:${identity}`, userIdentity: identity, sessionIdentities: [`stateless-user:${identity}`] };
+  const { userId, issuer, tenant } = owner;
+  const otherSpelling = issuer && (issuer.endsWith('/') ? issuer.slice(0, -1) : `${issuer}/`);
+  const issuers = otherSpelling ? [issuer, otherSpelling] : [issuer];
+  return issuers.map((spelling) => {
+    const identity = userIdentity(userId, spelling, tenant);
+    return { owner: `user:${identity}`, userIdentity: identity, sessionIdentities: [`stateless-user:${identity}`] };
+  });
 }
 
 /**
@@ -58,7 +66,8 @@ export function erasureOf(owner: RememberOwner): RememberErasure {
  *
  * User memory is keyed by the token's issuer and the caller's tenant as well as the user id, so name all three:
  * `eraseOwner({ userId, issuer, tenant })`, or pass the caller's auth info, `eraseOwner({ authInfo })`, to key it
- * exactly as the accessor did. A user id alone matches only tokens with no `iss` on a server without `auth.tenant`.
+ * exactly as the accessor did. For tokens without an `iss`, the issuer is `''`. A user id alone matches only a user a
+ * host names in process without an issuer or a tenant.
  *
  * Session and tool values live under a session id. A signed-in user's are found by the owner index, which 2.0
  * writes beside each value; values stored before it, or before the caller signed in, are not indexed: erase
@@ -79,7 +88,9 @@ export class RememberEraser implements OnSessionEnd {
 
   /** Erase every value `owner` stored; resolves to how many values were deleted. */
   async eraseOwner(owner: RememberOwner): Promise<number> {
-    return this.erase(erasureOf(owner));
+    let erased = 0;
+    for (const erasure of erasuresOf(owner)) erased += await this.erase(erasure);
+    return erased;
   }
 
   /** Erases the session memory of a session that ended. */

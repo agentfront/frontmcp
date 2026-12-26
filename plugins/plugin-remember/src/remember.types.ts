@@ -250,8 +250,9 @@ export type RememberRetentionOptions = Partial<Record<RememberScope, number>> & 
 
 /**
  * Who `RememberEraser.eraseOwner()` erases: a signed-in user, a caller's auth info, or a session. User memory is keyed
- * by the token's `iss` and the caller's tenant (`auth.tenant`) as well as the user id: pass the same `issuer` and
- * `tenant` the user's tokens carry, or the caller's `authInfo` (`this.getAuthInfo()`), else nothing matches.
+ * by the token's `iss` and the caller's tenant (`auth.tenant`) as well as the user id: pass the same `issuer` (`''` for
+ * tokens without an `iss`; a slash at its end does not matter) and `tenant` the user's tokens carry, or the caller's
+ * `authInfo` (`this.getAuthInfo()`), else nothing matches.
  */
 export type RememberOwner =
   { userId: string; issuer?: string; tenant?: string } | { authInfo: RememberAuthInfo } | { sessionId: string };
