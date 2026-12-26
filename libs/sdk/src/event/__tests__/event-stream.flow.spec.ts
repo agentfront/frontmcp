@@ -211,6 +211,24 @@ describe('events:stream', () => {
     expect(scope.events?.streams?.size).toBe(0);
   });
 
+  it('ends the stream of a person an ID-JAG named once the entry of their token is not as it was', async () => {
+    const isIssuedTokenLive = jest.fn().mockResolvedValue(true);
+    const issuing = await startScope();
+    Object.assign(issuing.auth, { isIssuedTokenLive });
+    const user = { ...ada.user, id_jag: { iss: 'https://acme.idp.example', entry: 'entry-1' } };
+    const stream = await openStream(issuing, { ctx: { authInfo: { ...ada, user }, surface: 'mcp' } });
+    const notifications = stream[Symbol.asyncIterator]();
+    const next = async () => (await notifications.next()).value?.method;
+
+    await issuing.events?.publisher?.publish(orderCreated, { orderId: 'o-1', status: 'paid' });
+    expect([await next(), await next()]).toEqual(['notifications/events/active', 'notifications/events/event']);
+
+    isIssuedTokenLive.mockResolvedValue(false);
+    await issuing.events?.publisher?.publish(orderCreated, { orderId: 'o-2', status: 'paid' });
+    expect([await next(), await next()]).toEqual(['notifications/events/terminated', undefined]);
+    await issuing.dispose();
+  });
+
   it('opens no stream when onSubscribe throws', async () => {
     onSubscribe.mockRejectedValueOnce(new Error('upstream'));
 

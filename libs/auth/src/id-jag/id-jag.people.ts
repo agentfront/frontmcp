@@ -4,19 +4,21 @@ import { assertionGrantTenantsOf } from '../assertion-grants/assertion-grants.te
 import type { AssertionGrantEntryFields, IdJagGrantEntry } from '../assertion-grants/assertion-grants.types';
 import { tokenTenantOf, type TokenTenantOptions } from '../authorities/authorities.context';
 import { normalizeIssuer } from '../jwks/jwks.utils';
-import { subjectIdIssuerOf } from '../utils/subject-identifier';
+import type { ProviderIssuers } from '../session/grant-subject';
+import { subjectIdOriginOf } from '../utils/subject-identifier';
 
 /**
  * Whether the claims of a token of this server say whose user its person is. The token of an ID-JAG names the provider
- * in `sub_id`, except where `subjects: 'server'` makes its people the server's own. So a `sub_id` that is missing says
- * it only when the people of every `id-jag` entry are the own ones, those of `ownIssuer` included.
+ * in `sub_id`, or this server for a user `resolvePerson` named, except where `subjects: 'server'` makes its people the
+ * server's own. So a `sub_id` that is missing says it only when the people of every `id-jag` entry are the own ones,
+ * those of `ownIssuer` included.
  */
 export function idJagClaimsSayWhoseUser(
   claims: Readonly<Record<string, unknown>>,
   issuers: readonly AssertionGrantEntryFields[],
   ownIssuer: string | undefined,
 ): boolean {
-  if (claims['gty'] !== JWT_BEARER_GRANT_TYPE || subjectIdIssuerOf(claims) !== undefined) return true;
+  if (claims['gty'] !== JWT_BEARER_GRANT_TYPE || subjectIdOriginOf(claims) !== undefined) return true;
   const entries = issuers.filter((entry): entry is IdJagGrantEntry => entry.profile === ID_JAG_PROFILE);
   return (
     entries.length > 0 &&
@@ -37,4 +39,26 @@ export function idJagTokenTenantOf(
   const provider = normalizeIssuer(entry.issuer);
   const limited = assertionGrantTenantsOf(entry) === undefined && provider === ownIssuer ? undefined : provider;
   return tokenTenantOf(tokenClaims, { ...options, assertionGrants: { issuers: [entry] } }, limited);
+}
+
+/** A provider people sign in through: the issuer it names them with (or its token endpoint), and any others. */
+export interface SignInProvider extends ProviderIssuers {
+  issuer: string | undefined;
+}
+
+/**
+ * `issuer` as the sign-in at one of `providers` spells it, so the user `resolvePerson` names is the same caller there;
+ * undefined when no provider names its people with it. One with `verifyIssuer: false` may name any, as the `iss` of the
+ * ID token at sign-in; the host answers https ones.
+ */
+export function signInIssuerNamed(issuer: string, providers: readonly SignInProvider[]): string | undefined {
+  const named = normalizeIssuer(issuer);
+  const own = providers.find((provider) => provider.issuer !== undefined && normalizeIssuer(provider.issuer) === named);
+  if (own) return own.issuer;
+  const isNamed = providers.some(
+    ({ additionalIssuers = [], verifyIssuer }) =>
+      additionalIssuers.some((other) => normalizeIssuer(other) === named) ||
+      (verifyIssuer === false && URL.canParse(named) && new URL(named).protocol === 'https:'),
+  );
+  return isNamed ? named : undefined;
 }

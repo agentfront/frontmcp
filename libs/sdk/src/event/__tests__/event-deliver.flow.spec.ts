@@ -11,6 +11,7 @@ import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } f
 
 import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { type LocalPrimaryAuth } from '../../auth/instances/instance.local-primary-auth';
 import { App, event, Plugin, type FlowCtxOf } from '../../common';
 import { FrontMcpContextStorage } from '../../context';
 import { isLongLivedProcess } from '../../duty/lease-store';
@@ -171,6 +172,22 @@ describe('events:deliver', () => {
   afterAll(async () => {
     await scope.dispose();
     await new Promise((resolve) => receiver.close(resolve));
+  });
+
+  it('waits, neither sent nor ended, while the owner of its subscription could not be checked', async () => {
+    const mayKeep = jest
+      .spyOn(scope.auth as unknown as LocalPrimaryAuth, 'checkAssertedOwner')
+      .mockRejectedValueOnce(new Error('database down'));
+    const subscription = await storedSubscription();
+
+    await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({
+      result: 'waiting',
+      reason: 'owner-unchecked',
+    });
+    await expect(subscriptions().store.get(subscription.id)).resolves.toBeDefined();
+    expect(received).toHaveLength(0);
+    await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'delivered' });
+    mayKeep.mockRestore();
   });
 
   describe('an acknowledged delivery', () => {

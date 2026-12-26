@@ -41,7 +41,7 @@ export interface EventReplaysOptions {
   /** End a subscription whose owner was refused for `reason`, as a publish does. */
   terminate: (record: EventSubscriptionRecord, reason: string) => Promise<void>;
   /** Whether a subscription was stored before owner keys had the tenant (`auth.tenant`): it is ended, not read for. */
-  storedWithoutTenant?: (record: EventSubscriptionRecord) => boolean;
+  storedWithoutTenant?: (record: EventSubscriptionRecord) => boolean | Promise<boolean>;
   logger: FrontMcpLogger;
 }
 
@@ -215,7 +215,7 @@ export class EventReplays {
       if (!this.isRunning(event.name)) return;
       if (!record.active || !record.replay) continue;
       try {
-        if (this.options.storedWithoutTenant?.(record)) {
+        if (await this.options.storedWithoutTenant?.(record)) {
           await this.options.terminate(record, 'stored without tenant');
           continue;
         }

@@ -1,4 +1,6 @@
-import { isAuthPrincipal, isIdJagToken, isWorkloadSubject } from '@frontmcp/auth';
+import { idJagEntryOf, isAuthPrincipal, isIdJagToken, isWorkloadSubject, type IdJagTokenState } from '@frontmcp/auth';
+
+import { resolvePrincipal } from './principal.utils';
 
 /**
  * The Workload Identity Provider entry a WAG token this server issued names: the entry id and the provider's issuer.
@@ -24,9 +26,16 @@ const WORKLOAD_TOKEN_REVOKED = 'The workload identity provider entry of this tok
 /** The `invalid_token` description of an ID-JAG's token whose entry is no longer the one it was issued under. */
 const ASSERTED_TOKEN_REVOKED = 'The identity provider entry of this token was changed or removed';
 
-/** The `invalid_token` description of a token whose assertion grant entry is no longer live. */
-export function revokedTokenDescription(claims: Readonly<Record<string, unknown>>): string {
-  return isIdJagToken(claims) ? ASSERTED_TOKEN_REVOKED : WORKLOAD_TOKEN_REVOKED;
+/** The `invalid_token` description of an ID-JAG's token while the host cannot say whether its entry is live. */
+const ASSERTED_TOKEN_UNCHECKED = 'The identity provider entry of this token could not be checked';
+
+/** The `invalid_token` description of a token whose assertion grant entry is not known to be live. */
+export function refusedTokenDescription(
+  claims: Readonly<Record<string, unknown>>,
+  state: Exclude<IdJagTokenState, 'live'>,
+): string {
+  if (!isIdJagToken(claims)) return WORKLOAD_TOKEN_REVOKED;
+  return state === 'unchecked' ? ASSERTED_TOKEN_UNCHECKED : ASSERTED_TOKEN_REVOKED;
 }
 
 /** The auth instance's check of a workload owner (`LocalPrimaryAuth.isWorkloadOwnerLive`). */
@@ -71,15 +80,24 @@ export async function isWorkloadOwnerLive(auth: unknown, owner: WorkloadOwnerRef
   return check.isWorkloadOwnerLive(owner);
 }
 
+/** The auth instance's check of the tokens it issued (`LocalPrimaryAuth.isIssuedTokenLive`). */
+interface IssuedTokenCheck {
+  isIssuedTokenLive?(claims: Record<string, unknown>): Promise<boolean>;
+}
+
 /**
- * What is asked before something is pushed to a WAG principal: whether its entry is still live, which a registry that
- * cannot be read does not say. Undefined for any other caller, who needs no check.
+ * What is asked before something is pushed to a caller whose token ends with an assertion grant entry, a WAG principal
+ * or a person an ID-JAG named: whether the entry is still live, which a registry or a `resolveIssuer` that cannot
+ * answer does not say. Undefined for any other caller, who needs no check.
  */
-export function workloadPushCheck(
+export function entryPushCheck(
   auth: unknown,
   caller: Partial<Record<string, unknown>> | undefined,
 ): (() => Promise<boolean>) | undefined {
   const owner = workloadOwnerOf(caller);
-  if (!isWorkloadOwned(owner)) return undefined;
-  return () => isWorkloadOwnerLive(auth, owner).catch(() => false);
+  if (isWorkloadOwned(owner)) return () => isWorkloadOwnerLive(auth, owner).catch(() => false);
+  const issuer = auth as IssuedTokenCheck | undefined;
+  const claims = caller && issuer?.isIssuedTokenLive ? resolvePrincipal(caller).claims : undefined;
+  if (claims === undefined || idJagEntryOf(claims) === undefined) return undefined;
+  return async () => (await issuer?.isIssuedTokenLive?.(claims).catch(() => false)) === true;
 }

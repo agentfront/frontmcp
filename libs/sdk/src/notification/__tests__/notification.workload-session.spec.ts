@@ -19,7 +19,8 @@ function serviceWith(isWorkloadOwnerLive: jest.Mock) {
   service.registerServer('session-1', { notification, request: jest.fn() } as never);
   service.setCaller('session-1', agent);
   const sent = () => notification.mock.calls.map(([message]) => message.params.progress);
-  return { service, sent };
+  const methods = () => notification.mock.calls.map(([message]) => message.method);
+  return { service, sent, methods };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -40,5 +41,21 @@ describe('a session of a WAG principal', () => {
     await settle();
 
     expect(sent()).toEqual([1, 2]);
+  });
+
+  it('is told that a list changed also when a request with a newer token came during the check', async () => {
+    let answer: (live: boolean) => void = () => undefined;
+    const isWorkloadOwnerLive = jest
+      .fn()
+      .mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)))
+      .mockResolvedValue(true);
+    const { service, methods } = serviceWith(isWorkloadOwnerLive);
+
+    service.broadcastNotification('notifications/tools/list_changed');
+    service.setCaller('session-1', { ...agent, expiresAt: Math.floor(Date.now() / 1000) + 3600 });
+    answer(true);
+    await settle();
+
+    expect(methods()).toEqual(['notifications/tools/list_changed']);
   });
 });

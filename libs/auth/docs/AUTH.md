@@ -955,8 +955,9 @@ after a restart.
 | --------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `invalid_request`     | The request names no `client_id`, or authenticates the client in two ways                                   |
 | `invalid_target`      | The request's `resource` names another server                                                               |
-| `invalid_scope`       | The request asks for scopes, and none is both in the ID-JAG and in `allowedScopes`; the ID-JAG stays unused |
+| `invalid_scope`       | The request asks for scopes, and none is in the ID-JAG, `allowedScopes` and what `resolvePerson` leaves     |
 | `invalid_client`      | The client is unknown, did not authenticate, or its document cannot be used                                 |
+| `access_denied`       | [`resolvePerson`](#the-same-person-as-your-own-user) has no account for the person                          |
 | `unauthorized_client` | The client did not declare the jwt-bearer grant                                                             |
 | `invalid_grant`       | Any other refusal, also a used ID-JAG (`already_used` in the log) and a storage outage (`use_not_recorded`) |
 
@@ -969,9 +970,9 @@ A client asks its provider for a new ID-JAG after any `invalid_grant`, also afte
 be redeemed: the answer does not say which it was.
 
 **Whose user.** The token names the entry's `issuer` in `sub_id`, so its person is a user of the provider, another caller
-than this server's user of the same subject, and one person who comes through two entries is two callers. `subjects:
-'server'` on the entry says that both have the same subjects. A subject equal to the client's id is refused, since a token
-with it names the client itself.
+than this server's user of the same subject, and one person who comes through two entries is two callers, unless
+[`resolvePerson`](#the-same-person-as-your-own-user) says who they are here. `subjects: 'server'` on the entry says that
+both have the same subjects. A subject equal to the client's id is refused, since a token with it names the client itself.
 
 **Tenant.** An entry says which tenant its people are in, in one of three ways; two of them on one entry stop the start:
 
@@ -981,7 +982,7 @@ with it names the client itself.
   says which tenant each value stands for.
 - `tenants`: the provider names the tenant itself, and may name these: in `tenant`, or in a claim the token keeps
   (`email`, `name`, `sub`) that a function `auth.tenant` reads. The provider of remote mode names any in such a claim
-  unless its entry has a list.
+  unless its entry has a list. The list limits a user that `resolvePerson` names in the same way.
 
 With none of them, the entry's people have no tenant, and an ID-JAG that names one is refused. The token carries the
 tenant in the claim a string `auth.tenant` names, and no other claim of the ID-JAG is copied there: where `auth.tenant` is
@@ -1042,6 +1043,129 @@ Copy each value from the provider's page or console rather than from here: these
   its request, the example in ChatGPT's documentation names none.
 - `scope` may be missing in an ID-JAG. Its token then has no scopes, whatever the request asks for.
 
+#### Customers from Your Database
+
+`issuers` is read at the start. For customers that come and go, answer the entry of an issuer from your own store. It is
+asked for an issuer that is not in `issuers`:
+
+```typescript
+assertionGrants: {
+  issuers: [],
+  resolveIssuer: async (issuer) => {
+    const connection = await db.connections.findOne({ issuer, active: true });
+    if (!connection) return undefined;
+    return {
+      profile: 'id-jag',
+      issuer: connection.issuer,
+      discovery: true,
+      subjectPrefix: `${connection.id}:`, // never reused, never changed
+      tenant: connection.customerId,
+      organization: connection.customerId,
+    };
+  },
+},
+```
+
+- **What it is asked with.** `iss` as the client wrote it, before any signature could be checked: an `https` URL in its
+  normalized form, without credentials, query or fragment, of at most 512 characters, from an ID-JAG that names this
+  server and the client and has not expired. Compare it with what you stored, and never build a URL or an entry out of
+  it. No key is fetched for an issuer it does not answer.
+- **What it answers.** The entry, checked like a configured one, or `undefined` or `null`. The entry needs a
+  `subjectPrefix`, and an `organization` when it names a tenant; `subjects: 'server'` is for configured entries (the type
+  `IdJagResolvedEntry` says all three). An entry that cannot be used is refused, and the log says why, once until the
+  reason changes. It does not say that the customer is gone: until the next good answer their tokens get 401, their
+  webhook subscriptions stay, without the events published meanwhile, and the prefix and tenants of the entry before it
+  stay theirs. A configured entry with the same tenant, or an overlapping prefix, always wins; among answered entries the
+  one in use does, as far as this instance knows them, so keep prefixes and tenants unique in your store too.
+- **Whose tenants.** The tenants of an answered entry are for the tokens issued under it. A person who signs in at the
+  same provider through `auth.providers` is in those that `auth.issuerTenants` lists.
+- **How long it holds.** An entry is kept for 60 seconds in each instance, an unknown issuer for 10. So a customer you
+  remove or change ends within a minute, with the tokens issued to its people and what is pushed to them on an open
+  stream, and a new one works within 10 seconds. A request with such a token asks again when the minute is over;
+  requests that wait for the same issuer ask once.
+- **Open streams.** The entry is checked before something is sent, so nothing more reaches the people of a customer you
+  removed. The stream itself may stay open for a while: a server-sent-events route until its next heartbeat, a
+  `subscriptions/listen` or `events/stream` request at most until its token expires, and the stream of a session until
+  the client closes it or the session ends.
+- **On every instance.** Instances that share a subscription store all need the callback: one that runs without it takes
+  such a customer for removed, and ends the webhook subscriptions of their people.
+- **When it fails.** An error, or no answer within 5 seconds, refuses the ID-JAG (`issuer_not_resolved` in the log) and
+  answers 401 to a token whose entry is due ("could not be checked", not "was changed or removed"); an open stream of its
+  person ends or misses what is sent meanwhile. Nothing is kept of a failure, so the next request asks again. A webhook
+  subscription is not ended, but an event published meanwhile is not delivered to it, which the log says. A delivery
+  that was queued before waits, and is sent once you answer again.
+- **Load.** At most 20 issuers nobody vouched for are asked for at once; one your callback did not answer in time counts
+  until it does, for a minute at most. `rateLimit.perIp` is on by default (600 jwt-bearer requests per minute and
+  address). An assistant's servers share addresses: raise it for many people, or set it to `false` behind a limit of
+  your own.
+
+#### The Same Person as Your Own User
+
+The people of an entry are users of their provider: what they keep here is apart from what your own users keep, also when
+it is the same person. `resolvePerson` says which of your users someone is:
+
+```typescript
+assertionGrants: {
+  issuers: [/* … */],
+  resolvePerson: async ({ issuer, subject, email, emailVerified, organization }) => {
+    // 1. The link you stored: the only thing that says who somebody is
+    const link = await db.links.findOne({ issuer, subject });
+    if (link) return { sub: link.userId, tenant: link.tenantId };
+
+    // 2. The first time: an email their provider verified, in a domain that this very customer proved to own
+    const customer = await db.customers.findOne({ id: organization });
+    const domain = email?.slice(email.lastIndexOf('@') + 1).toLowerCase();
+    if (!customer || !emailVerified || !domain || !customer.verifiedDomains.includes(domain)) return false;
+    const user = await db.users.findOne({ tenantId: customer.id, email });
+    if (!user) return false;
+    // An upsert: the callback may run twice at once for the same person
+    await db.links.upsert({ issuer, subject }, { userId: user.id, tenantId: customer.id });
+    return { sub: user.id, tenant: customer.id };
+  },
+},
+```
+
+| Answer                                                  | What happens                                                                              |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `{ sub, issuer?, tenant?, scopes?, email?, name? }`     | The token names your user, as the token of their own sign-in does                         |
+| `false`                                                 | `access_denied` ("Access to this server was denied"): you have no account for this person |
+| `undefined`                                             | As without the callback: a user of the provider, or yours with `subjects: 'server'`       |
+| An error, 5 seconds without an answer, or anything else | `invalid_grant`, with `person_not_resolved` in the log                                    |
+
+**The same caller everywhere.** `sub` is the subject your own sign-in gives that user: what `authenticate()` returns, or
+the provider's subject in remote mode. `tenant` is the tenant they have when they sign in. Then sessions, credentials and
+secrets, approvals, questions, jobs, tasks, event subscriptions, idempotent and cached results and Remember find the same
+person. The upstream tokens of `auth.providers` belong to a sign-in, so a request with an ID-JAG's token has none.
+
+**A user of `auth.providers` needs `issuer`,** with one provider or several: it is the `sub_id.iss` of their own token,
+which is the provider's `issuer` (its token endpoint when it has none) or one of its `additionalIssuers`. In local mode
+`{ sub }` alone names a user of your own login, another caller than the provider's user with the same `sub`. In remote mode
+it names the provider's user. With `providerConfig.verifyIssuer: false`, the provider's ID tokens may have any `iss`: answer
+the one this user's ID tokens have, as it is written there; it must be an `https` URL.
+
+**Only downwards.** The token has those of its scopes that `scopes` lists, never another one. A tenant that the entry or
+the ID-JAG names can only be confirmed. One that only you name is written to the same claim, which must have no other
+meaning, and `auth.tenant` must read it back. When the entry lists its tenants, it must be one of them; when the entry has
+none, answer `tenant` yourself, since `auth.tenant` then reads none from another claim of your answer, such as the domain
+of `email`. A user of a provider in `auth.providers` is only in the tenants that `auth.issuerTenants` lists for it, as after
+their own sign-in. Anything else is refused, with `wrong_tenant` and the reason in the log.
+
+The email and name of the ID-JAG are left out of the token; what you answer is in it, and an unverified email stays marked.
+**Answer the email of your own user record, never the one you were asked with:** a rule may tell your users apart by it
+(`authorities.claimsMapping.userId: 'email'`), and `auth.tenant` may read their tenant from it. Custom claims and roles are
+not in the token: read them where your rules look them up.
+
+**An email is not an identity.** Whoever administers a provider writes any address into its ID-JAGs, and an address can
+get a new owner. So the recipe asks for both `emailVerified` and a domain that belongs to the customer of that entry, and
+looks the user up inside that customer; from then on only the stored link counts. For a provider that does not say
+`email_verified` (Claude's example does not), store the links another way, such as from a list of the customer's
+administrator, and answer `false` until then.
+
+**When it runs.** After every other check, before the use is recorded: it may be asked more than once for one ID-JAG, which
+is redeemed once whatever it answers, and a person it turned away can use the same ID-JAG once you added them. An answer
+stays in the token it was given for. After `false`, or another answer, the tokens issued before are served until they expire,
+an hour after they were issued at most: set `accessTokenTtlSeconds` on the entry for less.
+
 ### Workload Authorization Grants
 
 [draft-carleton-workload-authz-grant-02](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/), as the
@@ -1092,9 +1216,10 @@ const auth: AuthOptionsInput = {
 | Request   | `resource` is required and must name this server (`invalid_target` otherwise). A bare `client_id` is ignored; client credentials that are present are validated (`401 invalid_client`) and never bind the token. A grant with `cnf.jkt` needs a DPoP proof by that key.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Scopes    | Request `scope` ∩ grant `scope` ∩ entry `scopes` ∩ `allowedScopes` ∩ `policy` result, each when present. Never `offline_access`. A mismatch issues the subset (possibly `""`), never `invalid_scope`; tools then answer `insufficient_scope`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Token     | Exactly `iss`, `sub` (`wag:<entry id>:<grant sub>`), `aud` (this resource on the pinned issuer's origin), `iat`, `exp`, `jti`, `scope`, the tenant claim, `cnf`, `gty` (the WAG profile URN), the issuing-server claim, `wag: { iss, sub, entry }` and `authorized_apps`. No other grant claim.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| Tenant    | The entry's `tenant`, or the one `audTenants` maps `aud_tenant` to, in the claim `auth.tenant` or `tenantClaim` names. A claim with another meaning stops the start, as for an ID-JAG, also with the registry. The grant names none.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Principal | `detectPrincipal` reads the WAG `gty` only on a token this server issued: `{ kind: 'machine', grantType, workload: { issuer, subject, entry } }`, with no `clientId`. The same `gty` in another issuer's token stays a person.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Replay    | The `jti` is claimed last, under `wag-jti:<entry id>:<sha256(jti)>`, until `exp` plus the clock tolerance. A lost response burns the grant; the platform retries with a new one. Startup refuses a replay store without a conditional write, or memory in a distributed or serverless deployment, unless `allowPerInstanceReplay`, with which `maxAgents` counts agents in the shared token storage without a lock (agents admitted at once on several instances can pass it; per instance when the storage is memory) and entry ids are recorded without a lock and read back at startup.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Limits    | `assertionGrants.rateLimit.perIp` counts workload grants only (600 per minute by default on a server with a `wag` entry; hosted platforms share egress IPs), the entry's `rateLimit` and `maxAgents`, and the `grantEntry` throttle partition. `maxAgents` needs a storage with conditional writes; an agent still being admitted by another request answers `503` with `Retry-After: 5`, and slots left by failed requests are recounted at the limit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Limits    | `assertionGrants.rateLimit.perIp` counts workload grants, and ID-JAGs with `resolveIssuer` (600 per minute by default on a server with a `wag` entry or `resolveIssuer`; hosted platforms share egress IPs), the entry's `rateLimit` and `maxAgents`, and the `grantEntry` throttle partition. `maxAgents` needs a storage with conditional writes; an agent still being admitted by another request answers `503` with `Retry-After: 5`, and slots left by failed requests are recounted at the limit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Errors    | A fixed description per refusal naming who must act (the platform or this server's administrator); `errorUri` and `genericErrors` change the body. Key fetch, policy and storage failures answer `503` with `Retry-After`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Registry  | `assertionGrants.registry` keeps `wag` entries in storage (Redis, Upstash, SQLite, D1, Durable Objects; memory on a single instance), sealed with a key derived from `JWT_SECRET`. Writes through `this.wagRegistry` need a `person` who confirms them by form elicitation, and emit an audit record; tenant admins' entries start `pending`. A stored entry takes `rules: [{ claim, in, scopes }]` instead of `policy`: the first rule whose grant claim holds one of `in` gives its `scopes`, no match gives none. Disabling takes effect within `maxStalenessSeconds`, also for the entry's event subscriptions, streams and queued webhook deliveries (checked before each upstream read and each delivery, ended with `entry_disabled`; a refused stream's queued events are dropped; a queued delivery whose entry can't be read waits past its retry window), its job and workflow runs before every attempt and step (detached runs included; while the registry can't be read, a run waits to start, and an attempt or step waits within its timeout without using an attempt), the runs of jobs and workflows it registered at runtime, and its task continuations (`WorkloadEntryDisabledError`). See [Registry storage](#registry-storage). |
 | Client    | A remote MCP app presents WAGs with `remoteAuth: { mode: 'wag', assertion }`; `requestWag()` and `redeemWag()` make the provider and token endpoint requests. The remote URL must be https (http on loopback outside production), and a plain string grant is for the `'gateway'` identity.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

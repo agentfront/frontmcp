@@ -143,7 +143,15 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       this.state.set('outcome', { result: 'dropped', reason: subscription ? 'replaced' : 'gone' });
       return;
     }
-    if (this.subscriptions.isStoredWithoutTenant(subscription)) {
+    let isEnded: boolean;
+    try {
+      isEnded = await this.subscriptions.isStoredWithoutTenant(subscription);
+    } catch (error) {
+      this.logger.warn(`loadSubscription: the owner of subscription ${subscription.id} could not be checked`, error);
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
+      return;
+    }
+    if (isEnded) {
       // Stored before owner keys had the tenant (`auth.tenant`): ended, and nothing more is sent to it
       const { outbox, metrics } = this.events;
       const error = accessRevokedError(subscription.dialect);

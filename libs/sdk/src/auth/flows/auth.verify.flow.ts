@@ -43,7 +43,7 @@ import {
 import { scopesFromClaims } from '@frontmcp/auth/schemas';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
-import { revokedTokenDescription } from '../../common/utils/workload-owner.utils';
+import { refusedTokenDescription } from '../../common/utils/workload-owner.utils';
 import { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import { transparentTokenAudiences, type TransparentAudienceOptions } from '../transparent-audience';
 
@@ -316,13 +316,10 @@ export default class AuthVerifyFlow extends FlowBase<typeof name> {
       }
       const issuer = auth instanceof LocalPrimaryAuth ? auth.acceptedIssuersFor(this.rawInput.request) : undefined;
       verifyResult = await auth.verifyGatewayToken(token, baseUrl, undefined, issuer);
-      const localAuth = auth as Partial<LocalPrimaryAuth>;
-      if (
-        verifyResult.ok &&
-        localAuth.isIssuedTokenLive &&
-        !(await localAuth.isIssuedTokenLive(verifyResult.payload ?? {}))
-      ) {
-        const description = revokedTokenDescription(verifyResult.payload ?? {});
+      const claims = verifyResult.payload ?? {};
+      const state = verifyResult.ok ? await (auth as Partial<LocalPrimaryAuth>).issuedTokenState?.(claims) : undefined;
+      if (state !== undefined && state !== 'live') {
+        const description = refusedTokenDescription(claims, state);
         this.logger.warn(description);
         this.respond({
           kind: 'unauthorized',

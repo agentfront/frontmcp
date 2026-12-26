@@ -985,7 +985,7 @@ export const stdioIdentitySchema = z.object({
 } satisfies RawZodShape<StdioIdentityOptions>);
 
 /** An `auth.assertionGrants.issuers` entry of the `id-jag` profile: an enterprise identity provider (SEP-990). */
-const idJagGrantEntrySchema = z
+export const idJagGrantEntrySchema = z
   .object({
     profile: z.literal('id-jag'),
     id: z
@@ -1020,6 +1020,18 @@ const idJagGrantEntrySchema = z
     }
   });
 
+/** `auth.assertionGrants.resolveIssuer`. */
+const resolveIssuerSchema = z.custom<NonNullable<AssertionGrantsOptions['resolveIssuer']>>(
+  (value) => typeof value === 'function',
+  { message: 'auth.assertionGrants.resolveIssuer must be a function (issuer) => entry or undefined' },
+);
+
+/** `auth.assertionGrants.resolvePerson`. */
+const resolvePersonSchema = z.custom<NonNullable<AssertionGrantsOptions['resolvePerson']>>(
+  (value) => typeof value === 'function',
+  { message: 'auth.assertionGrants.resolvePerson must be a function (person) => { sub }, false or undefined' },
+);
+
 /** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems, one entry per profile. */
 export const assertionGrantsConfigSchema = z
   .object({
@@ -1033,6 +1045,8 @@ export const assertionGrantsConfigSchema = z
         const problem = assertionGrantsConfigProblem(issuers) ?? wagEntryOverlap(issuers);
         if (problem) ctx.addIssue({ code: 'custom', message: `auth.assertionGrants.issuers: ${problem}` });
       }),
+    resolveIssuer: resolveIssuerSchema.optional(),
+    resolvePerson: resolvePersonSchema.optional(),
     registry: wagRegistryOptionsSchema.optional(),
     allowPerInstanceReplay: z.boolean().optional(),
     tenantClaim: z.string().min(1).optional(),
@@ -1050,10 +1064,20 @@ export const assertionGrantsConfigSchema = z
       } satisfies RawZodShape<AssertionGrantsRateLimit>)
       .optional(),
   } satisfies RawZodShape<AssertionGrantsOptions>)
-  .refine((grants) => grants.issuers.length > 0 || grants.registry !== undefined, {
-    message: 'auth.assertionGrants.issuers needs at least one entry, unless auth.assertionGrants.registry is set',
+  .refine(({ issuers, registry, resolveIssuer }) => issuers.length > 0 || !!registry || !!resolveIssuer, {
+    message:
+      'auth.assertionGrants.issuers needs at least one entry, unless auth.assertionGrants.registry or ' +
+      'auth.assertionGrants.resolveIssuer is set',
     path: ['issuers'],
-  });
+  })
+  .refine(
+    ({ issuers, resolveIssuer, resolvePerson }) =>
+      !resolvePerson || !!resolveIssuer || issuers.some(({ profile }) => profile === 'id-jag'),
+    {
+      message: "auth.assertionGrants.resolvePerson needs an entry with profile: 'id-jag', or resolveIssuer",
+      path: ['resolvePerson'],
+    },
+  );
 
 /** The removed `auth.idJag`, refused by name. */
 export const removedIdJagSchema = z

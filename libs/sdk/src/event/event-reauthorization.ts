@@ -1,10 +1,15 @@
-import { evaluatedCaller, mayIssuerNameTenant, type AuthOptions } from '@frontmcp/auth';
+import { evaluatedCaller, mayIssuerNameTenant, type AuthOptions, type IdJagGrantEntry } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 import { isFrontMcpError } from '@frontmcp/utils';
 
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { type EventEntry, type EventSubscriber, type ScopeEntry } from '../common';
-import { isWorkloadOwned, isWorkloadOwnerLive, WORKLOAD_ENTRY_DISABLED } from '../common/utils/workload-owner.utils';
+import {
+  entryPushCheck,
+  isWorkloadOwned,
+  isWorkloadOwnerLive,
+  WORKLOAD_ENTRY_DISABLED,
+} from '../common/utils/workload-owner.utils';
 import { ISSUERLESS_PREFIX } from '../elicitation/questions/question-subject';
 import { EventOwnerUnknownError, isCalledToolError, isPublicError } from '../errors';
 import {
@@ -59,29 +64,36 @@ export function namedSubscriber(
  * Whether a stored subscription still says whose it is: in its tenant (see {@link mayKeepTenant}), and, for a person an
  * ID-JAG named that a version before `owner` stored, whether their token named the server's own user. An owner whose
  * token has no `iss` has the key that says so: one stored under the key of a user no issuer names is subscribed again.
- * A person an ID-JAG named keeps theirs while the identity provider that named them has an entry.
+ * A person an ID-JAG named keeps theirs while the identity provider that named them has an entry. That is asked first,
+ * since the entry also says which tenants the provider names.
+ * @throws when the host could not say whether it still has an entry
  */
-export function mayKeepOwner(
+export async function mayKeepOwner(
   scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
   subscription: OwnedSubscription,
-): boolean {
+): Promise<boolean> {
   const { owner, subscriber, principalKey } = subscription;
-  const auth = (scope.auth ?? {}) as Partial<Pick<LocalPrimaryAuth, 'saysWhoseUser' | 'mayKeepAssertedOwner'>>;
+  const auth = (scope.auth ?? {}) as Partial<Pick<LocalPrimaryAuth, 'saysWhoseUser' | 'checkAssertedOwner'>>;
+  const { mayStay = true, entry } = (await auth.checkAssertedOwner?.(subscriber)) ?? {};
   const isNamed =
     owner !== undefined || isWorkloadOwned(subscriber) || auth.saysWhoseUser?.(subscriber.claims) !== false;
   const hasOwnKey = principalKey?.startsWith(ISSUERLESS_PREFIX) || ownerIssuerOf(scope, subscription) !== '';
-  const isAsserted = auth.mayKeepAssertedOwner?.(subscriber) !== false;
-  return isNamed && hasOwnKey && isAsserted && mayKeepTenant(scope, subscription);
+  return mayStay && isNamed && hasOwnKey && mayKeepTenant(scope, subscription, entry);
 }
 
-/** Whether every tenant stored with an owner is still theirs: another issuer than the server's names listed ones. */
+/**
+ * Whether every tenant stored with an owner is still theirs: another issuer than the server's names listed ones, and
+ * for a person an ID-JAG named those of the `entry` their issuer has.
+ */
 function mayKeepTenant(
   scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
   subscription: OwnedSubscription,
+  entry: IdJagGrantEntry | undefined,
 ): boolean {
   const issuer = ownerIssuerOf(scope, subscription);
   if (issuer === undefined) return true;
-  const { options } = (scope.auth ?? {}) as { options?: AuthOptions };
+  const auth = (scope.auth ?? {}) as { options?: AuthOptions } & Partial<Pick<LocalPrimaryAuth, 'tenantOptionsWith'>>;
+  const options = auth.tenantOptionsWith?.(entry) ?? auth.options;
   const tenants = [subscription.subscriber.tenantId, storedOwnerOf(scope, subscription)?.tenant];
   return tenants.every((tenant) => tenant === undefined || mayIssuerNameTenant(options, issuer, tenant));
 }
@@ -161,6 +173,23 @@ export async function reauthorizeWorkloadOwner(
   } catch (error) {
     return { outcome: 'failed', error };
   }
+}
+
+/**
+ * What an open stream asks before it sends more: whether the assertion grant entry its caller's token was issued under is
+ * still live. Undefined for a caller whose token names none. A person's stored subscription outlives a changed entry
+ * ({@link mayKeepOwner}); a stream ends with the token it was opened with.
+ */
+export function streamOwnerCheck(
+  scope: ReauthorizeSubscriberArgs['scope'],
+  subscriber: EventSubscriber,
+  authInfo: Partial<AuthInfo>,
+): (() => Promise<EventReauthorization>) | undefined {
+  if (isWorkloadOwned(subscriber)) return () => reauthorizeWorkloadOwner(scope, subscriber);
+  const isLive = entryPushCheck(scope.auth, { ...authInfo });
+  if (!isLive) return undefined;
+  return async () =>
+    (await isLive()) ? { outcome: 'granted' } : { outcome: 'refused', reason: WORKLOAD_ENTRY_DISABLED };
 }
 
 /**

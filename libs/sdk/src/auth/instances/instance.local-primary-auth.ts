@@ -22,7 +22,8 @@ import {
   grantTimesOf,
   idJagClaimsSayWhoseUser,
   idJagEntryKeys,
-  IdJagLiveEntries,
+  idJagEntryOf,
+  IdJagIssuers,
   IdJagRedeemer,
   idJagTenantSetupProblem,
   incrementalAuthRequiresSignIn,
@@ -46,6 +47,7 @@ import {
   JwksService,
   JWT_BEARER_GRANT_TYPE,
   LocalTokenKeys,
+  mayIssuerNameTenant,
   meetsRecordedClientAuth,
   prepareAssertionReplayStore,
   providerAddressProblem,
@@ -58,6 +60,7 @@ import {
   serverSubjectIdentifier,
   SessionCredentialVault,
   SessionRateLimiter,
+  signInIssuerNamed,
   StorageAuthorizationStore,
   StorageConsentStore,
   StorageFederatedAuthSessionStore,
@@ -75,6 +78,7 @@ import {
   WagRegistry,
   wagRegistryMacKey,
   type AssertionGrantsOptions,
+  type AuthoritiesClaimsMapping,
   type AuthorizationStore,
   type ClientAssertionAddress,
   type ClientAssertionInput,
@@ -86,9 +90,11 @@ import {
   type GrantSubjectPolicy,
   type GrantTimes,
   type IdJagClientCheck,
-  type IdJagEntryKeyOf,
+  type IdJagGrantEntry,
   type IdJagRedemptionRequest,
+  type IdJagTokenCheck,
   type IdJagTokenError,
+  type IdJagTokenState,
   type JSONWebKeySet,
   type LocalSigningKeyConfig,
   type RegisteredClient,
@@ -579,8 +585,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   private ticketReplayStorage?: Promise<StorageAdapter>;
   private idJagRedeemerImpl?: IdJagRedeemer;
-  private idJagLiveEntriesImpl?: IdJagLiveEntries;
-  private idJagEntryKeyImpl?: IdJagEntryKeyOf;
+  private idJagIssuersImpl?: IdJagIssuers;
 
   /**
    * Per-session encrypted credential vault (Checkpoint 3b). Backs
@@ -771,23 +776,47 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return idJagClaimsSayWhoseUser(claims, this.assertionGrantsOptions?.issuers ?? [], this.ownSubjectIssuer());
   }
 
-  /** The `id-jag` entries configured now, which the tokens issued under them are checked against. */
-  private get idJagLiveEntries(): IdJagLiveEntries {
-    this.idJagLiveEntriesImpl ??= new IdJagLiveEntries(this.assertionGrantsOptions?.issuers ?? [], this.idJagEntryKey);
-    return this.idJagLiveEntriesImpl;
-  }
-
-  private get idJagEntryKey(): IdJagEntryKeyOf {
-    return (this.idJagEntryKeyImpl ??= idJagEntryKeys(this.secret));
+  /** The `id-jag` entries, configured and answered by `resolveIssuer`, for ID-JAGs and the tokens issued for them. */
+  private get idJagIssuers(): IdJagIssuers {
+    if (this.idJagIssuersImpl) return this.idJagIssuersImpl;
+    const grants = this.assertionGrantsOptions ?? { issuers: [] };
+    this.idJagIssuersImpl = new IdJagIssuers(grants, idJagEntryKeys(this.secret), {
+      logger: this.logger,
+      tenantSetupProblem: (entry) => this.idJagTenantProblem({ ...grants, issuers: [entry] }),
+    });
+    return this.idJagIssuersImpl;
   }
 
   /**
    * Whether a stored owner may still stand for a person an ID-JAG named: only while the issuer their token was issued
-   * under has an entry. A changed entry ends the token, and leaves the work its people started. An owner that a release
-   * candidate stored names no entry, so nothing says that it still has one.
+   * under has an entry, which is answered too. A changed entry ends the token, and leaves the work its people started.
+   * An owner that a release candidate stored names no entry, so nothing says that it still has one.
+   * @throws IdJagIssuerLookupError when `resolveIssuer` could not say, or answered an entry that cannot be used
    */
-  mayKeepAssertedOwner({ claims, idJagEntry }: Pick<EventSubscriber, 'claims' | 'idJagEntry'>): boolean {
-    return idJagEntry === undefined ? !isIdJagToken(claims) : this.idJagLiveEntries.hasIssuer(idJagEntry.issuer);
+  async checkAssertedOwner({
+    claims,
+    idJagEntry,
+  }: Pick<EventSubscriber, 'claims' | 'idJagEntry'>): Promise<{ mayStay: boolean; entry?: IdJagGrantEntry }> {
+    if (idJagEntry === undefined) return { mayStay: !isIdJagToken(claims) };
+    const entry = await this.idJagIssuers.entryOf(idJagEntry.issuer);
+    return { mayStay: entry !== undefined, entry };
+  }
+
+  /**
+   * The auth options as the check of a caller's tenant reads them. An entry `resolveIssuer` answered names tenants for
+   * the tokens issued under it alone, so it is given for such a token, and not for a sign-in at the same issuer.
+   */
+  tenantOptionsWith(entry: IdJagGrantEntry | undefined): LocalPrimaryAuthOptions {
+    const grants = this.assertionGrantsOptions;
+    if (!entry || !grants?.resolveIssuer) return this.options;
+    const withEntry = { ...grants, issuers: [...grants.issuers, entry] };
+    return { ...this.options, assertionGrants: withEntry } as LocalPrimaryAuthOptions;
+  }
+
+  /** {@link tenantOptionsWith} the entry a caller's token names, as it is kept: rules cannot wait for the host. */
+  tenantOptionsOf(claims: Readonly<Record<string, unknown>>): LocalPrimaryAuthOptions {
+    const named = idJagEntryOf(claims);
+    return this.tenantOptionsWith(named && this.idJagIssuers.keptEntry(named.issuer));
   }
 
   /** Who named a stored grant's subject; a grant stored without it is read by mode (see the docs on upgrading). */
@@ -808,6 +837,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   /** Whether a grant naming its subject this way is used rather than refused so its user signs in again. */
   acceptsGrantSubject(grant: GrantSubject): boolean {
     return this.grantSubject(grant) !== 'sign_in_again';
+  }
+
+  /** The issuer as a provider people sign in here through (`auth.providers`, or remote mode's) names them with it. */
+  private signInIssuer(issuer: string): string | undefined {
+    const providers = [...this.providerConfigs].map(([providerId, { additionalIssuers, verifyIssuer }]) => ({
+      issuer: this.providerAuthorizationServer(providerId),
+      additionalIssuers,
+      verifyIssuer,
+    }));
+    return signInIssuerNamed(issuer, providers);
   }
 
   /** Whether a provider's users may be named by an issuer other than its own (`additionalIssuers`, `verifyIssuer`). */
@@ -2401,6 +2440,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return grants?.registry !== undefined || (grants?.issuers ?? []).some((entry) => entry.profile === 'wag');
   }
 
+  /** Whether `auth.assertionGrants` has an `id-jag` entry or `resolveIssuer`, so the token endpoint redeems ID-JAGs. */
+  hasIdJagEntries(): boolean {
+    const grants = this.assertionGrantsOptions;
+    return grants?.resolveIssuer !== undefined || redeemsIdJags(grants?.issuers ?? []);
+  }
+
   /** `auth.tenant`: how the caller's tenant is read from a verified token. */
   private tenantResolver(): TenantResolver | undefined {
     return (this.options as { tenant?: TenantResolver }).tenant;
@@ -2420,15 +2465,24 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private async initializeAssertionGrants(): Promise<void> {
     const grants = this.assertionGrantsOptions;
     if (!grants) return;
-    const problem = idJagTenantSetupProblem(
+    const problem = this.idJagTenantProblem(grants);
+    if (problem !== undefined) throw new AssertionGrantStartupError(problem);
+    if (this.hasWagEntries()) await this.initializeWagStore(grants);
+    else if (this.hasIdJagEntries()) this.assertionStore = await this.prepareAssertionStore(grants);
+  }
+
+  private idJagTenantProblem(grants: AssertionGrantsOptions): string | undefined {
+    return idJagTenantSetupProblem(
       grants,
       this.tenantResolver(),
       issuingServerClaim(this.serverName),
-      this.scope.metadata.authorities?.claimsMapping,
+      this.claimsMapping,
     );
-    if (problem !== undefined) throw new AssertionGrantStartupError(problem);
-    if (this.hasWagEntries()) await this.initializeWagStore(grants);
-    else if (redeemsIdJags(grants.issuers)) this.assertionStore = await this.prepareAssertionStore(grants);
+  }
+
+  /** The claims that rules read roles, permissions and the user from: no tenant is written to one of them. */
+  private get claimsMapping(): AuthoritiesClaimsMapping | undefined {
+    return this.scope.metadata.authorities?.claimsMapping;
   }
 
   private prepareAssertionStore(grants: AssertionGrantsOptions): Promise<StorageAdapter> {
@@ -2447,8 +2501,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    */
   private async initializeWagStore(grants: AssertionGrantsOptions): Promise<void> {
     const wag = await loadWagModules();
-    wag.checkWagTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
-    wag.checkWagRegistryTenantSetup(grants, this.tenantResolver(), issuingServerClaim(this.serverName));
+    const tenant = this.tenantResolver();
+    wag.checkWagTenantSetup(grants, tenant, issuingServerClaim(this.serverName), this.claimsMapping);
+    wag.checkWagRegistryTenantSetup(grants, tenant, this.claimsMapping);
     wag.announceWagSupport(this.logger, this.dpopOptions?.required === true);
     const entries = wag.wagEntriesOf(grants);
     const store = await this.prepareAssertionStore(grants);
@@ -2555,12 +2610,27 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /**
    * Whether a token this server issued may still be used: one of an assertion grant only while its entry is live. An
-   * ID-JAG's token ends once its entry is removed or changed; a WAG token fails closed when the registry can't be read.
+   * ID-JAG's token ends once its entry is removed or changed. Both fail closed when the entry cannot be read.
    */
   async isIssuedTokenLive(claims: Record<string, unknown>): Promise<boolean> {
-    if (isIdJagToken(claims)) return this.idJagLiveEntries.isLive(claims);
+    return (await this.issuedTokenState(claims)) === 'live';
+  }
+
+  /** What {@link isIssuedTokenLive} answers, with why not: `'unchecked'` for an ID-JAG's entry that cannot be read. */
+  async issuedTokenState(claims: Record<string, unknown>): Promise<IdJagTokenState> {
+    if (isIdJagToken(claims)) return (await this.checkAssertedToken(claims)).state;
     const { workload } = detectPrincipal(claims, { issuedHere: true });
-    return workload === undefined || this.isWorkloadEntryLive(workload);
+    return workload === undefined || (await this.isWorkloadEntryLive(workload)) ? 'live' : 'ended';
+  }
+
+  /** {@link issuedTokenState} of an ID-JAG's token, with the entry that was checked. */
+  async checkAssertedToken(claims: Record<string, unknown>): Promise<IdJagTokenCheck> {
+    try {
+      return await this.idJagIssuers.check(claims);
+    } catch (error) {
+      this.logger.error(`The entry of an ID-JAG's token could not be asked for: ${(error as Error).message}`);
+      return { state: 'unchecked' };
+    }
   }
 
   /**
@@ -2679,8 +2749,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   async checkJwtBearerRate(clientIp: string | undefined): Promise<RateLimitResult | undefined> {
     const perIp = this.assertionGrantsOptions?.rateLimit?.perIp;
     if (perIp === false) return undefined;
-    // The default limit comes with wag entries or the registry; a server with only ID-JAG entries keeps none unless set
-    if (perIp === undefined && !this.hasWagEntries()) return undefined;
+    // The default limit comes with wag entries, the registry or resolveIssuer; configured ID-JAG entries need none
+    const asksTheHost = this.assertionGrantsOptions?.resolveIssuer !== undefined;
+    if (perIp === undefined && !asksTheHost && !this.hasWagEntries()) return undefined;
     const limit = perIp ?? { maxRequests: 600, windowMs: 60_000 };
     const manager = await this.ownRateLimiter();
     return manager.checkRateLimit(
@@ -2712,13 +2783,16 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
         tenant: this.tenantResolver(),
         tenantRequired: (this.options as { tenantRequired?: boolean }).tenantRequired,
         ownIssuer: () => this.ownSubjectIssuer(),
+        signInIssuer: (issuer) => this.signInIssuer(issuer),
+        mayNameTenant: (issuer, tenant, entry) => mayIssuerNameTenant(this.tenantOptionsWith(entry), issuer, tenant),
+        claimsMapping: this.claimsMapping,
         incrementalAuth: isIncrementalAuthEnabled(this.options as Parameters<typeof isIncrementalAuthEnabled>[0]),
       },
       {
         logger: this.logger,
+        issuers: this.idJagIssuers,
         store: () => this.readyAssertionStore(),
         sign: (claims) => this.signAssertionGrantToken(claims),
-        entryKey: this.idJagEntryKey,
         issuingServer: issuingServerClaim(this.serverName),
         isReservedSubject: (subject) => this.isReservedPersonSubject(subject),
       },

@@ -1,8 +1,10 @@
 // The startup decisions of a server with WAG entries: its tenant setup and the binding of each static entry id.
 import { resolveTenant, type TenantResolver } from '../../authorities/authorities.context';
+import type { AuthoritiesClaimsMapping } from '../../authorities/authorities.profiles';
 import { WAG_PROFILE } from '../assertion-grants.constants';
 import type { AssertionGrantsOptions } from '../assertion-grants.types';
-import { WAG_TOKEN_RESERVED_CLAIMS, wagAccessTokenClaims } from './wag.redemption';
+import { otherMeaningOf } from '../tenant-claim';
+import { wagAccessTokenClaims } from './wag.redemption';
 import type { WagEntryBinding } from './wag.store';
 import type { WagGrantEntry } from './wag.types';
 
@@ -26,14 +28,16 @@ export function wagTenantClaimFor(
 }
 
 /**
- * Why the server could not read back the tenant of the WAG tokens it issues, naming the setting to change; undefined
- * when it can.
+ * Why WAG tokens could not carry the tenant of their entry, naming the setting to change; undefined when they can. The
+ * claim must have no other meaning (`mapping` is `authorities.claimsMapping`), and `auth.tenant` must read the tenant
+ * back from it.
  * @experimental
  */
 export function wagTenantSetupProblem(
   grants: AssertionGrantsOptions,
   tenant: TenantResolver | undefined,
   issuingServer: Readonly<Record<string, unknown>>,
+  mapping?: AuthoritiesClaimsMapping,
 ): string | undefined {
   const tenanted = wagEntriesOf(grants).filter((entry) => tenantsOf(entry).length > 0);
   const first = tenanted[0];
@@ -41,7 +45,7 @@ export function wagTenantSetupProblem(
   if (tenant === undefined) {
     return `auth.assertionGrants entry '${first.id}' names a tenant, so auth.tenant must name the claim that carries it`;
   }
-  const claimProblem = wagTenantClaimProblem(grants, tenant, issuingServer);
+  const claimProblem = wagTenantClaimProblem(grants, tenant, mapping);
   if (claimProblem !== undefined) return claimProblem;
   const claim = wagTenantClaimFor(grants, tenant) as string;
   for (const entry of tenanted) {
@@ -61,16 +65,14 @@ export function wagTenantSetupProblem(
 export function wagTenantClaimProblem(
   grants: AssertionGrantsOptions,
   tenant: TenantResolver,
-  issuingServer: Readonly<Record<string, unknown>>,
+  mapping: AuthoritiesClaimsMapping | undefined,
 ): string | undefined {
   const claim = wagTenantClaimFor(grants, tenant);
   if (claim === undefined) {
     return 'auth.tenant is a function, so auth.assertionGrants.tenantClaim must name the claim WAG tokens carry the tenant in';
   }
-  if (WAG_TOKEN_RESERVED_CLAIMS.includes(claim) || Object.hasOwn(issuingServer, claim)) {
-    return `WAG tokens cannot carry their tenant in '${claim}', a claim with another meaning`;
-  }
-  return undefined;
+  const otherMeaning = otherMeaningOf(claim, mapping);
+  return otherMeaning && `WAG tokens cannot carry their tenant in '${claim}', ${otherMeaning}`;
 }
 
 /** Whether `auth.tenant` reads `value` back from a token of `entry` that carries it in `claim`. */

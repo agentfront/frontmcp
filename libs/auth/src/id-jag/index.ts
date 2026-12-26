@@ -17,8 +17,15 @@ export {
 } from './id-jag';
 export { idJagEntryProblems } from './id-jag.config';
 export { ID_JAG_ENTRY_CLAIM } from './id-jag.constants';
-export { IdJagLiveEntries } from './id-jag.entries';
-export { idJagClaimsSayWhoseUser, idJagTokenTenantOf } from './id-jag.people';
+export {
+  IdJagIssuerLookupError,
+  IdJagIssuers,
+  type FoundIdJagEntry,
+  type IdJagIssuersDeps,
+  type IdJagTokenCheck,
+  type IdJagTokenState,
+} from './id-jag.entries';
+export { idJagClaimsSayWhoseUser, idJagTokenTenantOf, signInIssuerNamed, type SignInProvider } from './id-jag.people';
 export {
   IdJagRedeemer,
   type IdJagClientCheck,
