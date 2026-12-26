@@ -46,7 +46,7 @@ import { MyApp } from './my.app';
       },
       defaultTTL: 60, // seconds — defaults to 1 day if omitted
       // Tool name patterns to auto-cache (supports wildcards)
-      toolPatterns: ['get-weather', 'list-tasks', 'mintlify:*'],
+      toolPatterns: ['get-weather', 'list-tasks', 'mintlify.*'],
     }),
   ],
 

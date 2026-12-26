@@ -8,9 +8,10 @@
 
 import {
   callerOf,
+  failureOf,
   FlowControl,
-  InternalMcpError,
   tenantOf,
+  toMcpAnswer,
   withHostIssuer,
   type CallToolResult,
   type DirectAuthContext,
@@ -19,6 +20,7 @@ import {
 } from '@frontmcp/sdk';
 import { randomUUID, sha256Hex, startOutsideRequest, startSharedWork } from '@frontmcp/utils';
 
+import { publicTextOf, textOf } from './webmcp.error-text';
 import { syncListenerOf } from './webmcp.handoff';
 import { resolveDocumentModelContext } from './webmcp.model-context';
 import type { WebMcpListedTool, WebMcpPluginOptions, WebMcpResultMode } from './webmcp.options';
@@ -125,30 +127,10 @@ function toAgentResult(result: CallToolResult, mode: WebMcpResultMode): WebMcpTo
   return { content, structuredContent };
 }
 
-function textOf(content: CallToolResult['content'] | undefined): string {
-  return (content ?? [])
-    .map((block) => (block.type === 'text' ? block.text : ''))
-    .filter((text) => text.length > 0)
-    .join('\n');
-}
-
-/**
- * The error a flow that ended early stands for: the one passed to `this.fail()`, or an internal
- * error for any other exit. A FlowControl is only the envelope, with an empty message.
- */
-function errorBehindFlowControl(error: unknown): unknown {
-  if (!(error instanceof FlowControl)) return error;
-  const original = (error as { originalError?: unknown }).originalError;
-  if (error.type === 'fail' && original !== undefined) return original;
-  return new InternalMcpError(`Flow ended with: ${error.type}`);
-}
-
-/** The error an agent sees: what an MCP client would see (public message), never internals. */
-function toAgentError(error: unknown): Error {
-  const failure = errorBehindFlowControl(error);
-  const publicMessage = (failure as { getPublicMessage?: () => string } | null)?.getPublicMessage;
-  if (typeof publicMessage === 'function') return new Error(publicMessage.call(failure));
-  return failure instanceof Error ? failure : new Error(String(failure));
+/** An error as the log names it: the text behind a flow that ended early, whose own message is empty. */
+function logTextOf(error: unknown): string {
+  const failure = failureOf(error);
+  return failure instanceof Error ? failure.message : String(failure);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -238,8 +220,8 @@ export class WebMcpBridge {
           await this.sync();
           failure = undefined;
         } catch (error) {
-          failure = error;
-          this.logger.warn(`WebMCP sync failed: ${toAgentError(error).message}`);
+          failure = failureOf(error);
+          this.logger.warn(`WebMCP sync failed: ${logTextOf(error)}`);
         }
       }
       if (!this.stopped) syncListenerOf(this.modelContext)?.synced(failure);
@@ -313,7 +295,7 @@ export class WebMcpBridge {
     } catch (error) {
       if (this.registrations.get(name)?.controller === controller) this.registrations.delete(name);
       controller.abort();
-      const message = `WebMCP refused tool "${name}": ${toAgentError(error).message}`;
+      const message = `WebMCP refused tool "${name}": ${logTextOf(error)}`;
       if (this.refused.get(name) === tool.fingerprint) {
         this.logger.debug(message);
       } else {
@@ -342,10 +324,29 @@ export class WebMcpBridge {
       };
       result = await this.exclusive(() => this.scope.runFlowForOutput('tools:call-tool', { request, ctx }));
     } catch (error) {
-      throw toAgentError(error);
+      throw this.agentErrorOf(error, mcpName);
     }
     if (result.isError) throw new Error(textOf(result.content) || `Tool "${mcpName}" failed`);
     return toAgentResult(result, this.options.result);
+  }
+
+  /**
+   * The error an agent gets: the text an MCP client gets for the same failure in production, with the `To fix:` line of a
+   * public error. An error that isn't public is a neutral message with an error id, and the log names what happened under
+   * that id.
+   */
+  private agentErrorOf(error: unknown, toolName: string): Error {
+    const answer = toMcpAnswer(error, {
+      method: 'tools/call',
+      entryName: toolName,
+      isDevelopment: false,
+      logger: this.logger,
+      logContext: { toolName },
+    });
+    // A request for input is for an MCP client: an agent of the page has no way to answer it
+    if (answer.outcome === 'signal') return new Error(`Tool "${toolName}" asks for input an agent can't give`);
+    const neutralText = answer.outcome === 'result' ? textOf(answer.result.content) : answer.jsonRpc.message;
+    return new Error(publicTextOf(answer.error) ?? neutralText);
   }
 
   /**

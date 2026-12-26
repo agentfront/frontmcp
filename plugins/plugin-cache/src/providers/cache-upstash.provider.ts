@@ -127,8 +127,10 @@ export default class CacheUpstashProvider implements CacheStoreInterface {
   async acquireLock(key: string, ttlMs: number): Promise<string | undefined> {
     const kv = await this.kv();
     const token = randomUUID();
-    const reply = await kv.set(this.prefixKey(key), token, { px: ttlMs, nx: true });
-    return reply === 'OK' ? token : undefined;
+    const lock = this.prefixKey(key);
+    if ((await kv.set(lock, token, { px: ttlMs, nx: true })) === 'OK') return token;
+    // The client sends a request again after a network failure, and then finds the lock it took itself
+    return (await kv.get(lock)) === token ? token : undefined;
   }
 
   async releaseLock(key: string, token: string): Promise<void> {

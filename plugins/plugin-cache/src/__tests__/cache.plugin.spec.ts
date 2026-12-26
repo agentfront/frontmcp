@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 
+import { FrontMcpConfig, FrontMcpLogger } from '@frontmcp/sdk';
+
 import CachePlugin from '../cache.plugin';
 import { CacheStoreToken } from '../cache.symbol';
 import CacheMemoryProvider from '../providers/cache-memory.provider';
@@ -138,13 +140,11 @@ describe('CachePlugin', () => {
         expect(typeof provider.useFactory).toBe('function');
       });
 
-      it('should inject FrontMcpConfig token', () => {
+      it("should inject the server's config and logger", () => {
         const providers = CachePlugin.dynamicProviders({ type: 'global-store' });
         const provider = providers[0] as FactoryProvider;
-        const tokens = provider.inject();
 
-        expect(tokens).toHaveLength(1);
-        expect(typeof tokens[0]).toBe('symbol');
+        expect(provider.inject()).toEqual([FrontMcpConfig, FrontMcpLogger]);
       });
 
       it('should create Upstash provider when global config is upstash', () => {

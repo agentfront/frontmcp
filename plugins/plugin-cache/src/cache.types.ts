@@ -101,13 +101,13 @@ export interface BaseCachePluginOptions extends CacheKeyOptions {
   defaultTTL?: number;
 
   /**
-   * Tool names or glob patterns to cache.
-   * Supports exact names ('tool-name') and wildcards ('namespace:*').
+   * Tool names or glob patterns to cache. Each is matched with the tool's name (`get_customer`) and with its full
+   * name, its app's id first (`crm.get_customer`). `*` stands for any text.
    * Tools matching these patterns use defaultTTL unless they have custom cache metadata.
    *
    * @example
    * ```typescript
-   * toolPatterns: ['mintlify:*', 'local:ping', 'api:get-*']
+   * toolPatterns: ['mintlify.*', 'local.ping', 'get_*']
    * ```
    */
   toolPatterns?: string[];
@@ -191,6 +191,16 @@ export interface RedisCachePluginOptions extends BaseCachePluginOptions {
     /** Prefix of every cache key, so servers that share one Redis database keep their entries apart. */
     keyPrefix?: string;
     /**
+     * Milliseconds a command waits for Redis, 1 or more. A lookup that gets no answer in that time counts as a miss.
+     * @default 2000
+     */
+    commandTimeout?: number;
+    /**
+     * How often a command is sent again while Redis can't be reached, within its `commandTimeout`.
+     * @default 3
+     */
+    maxRetriesPerRequest?: number;
+    /**
      * The host is a Redis Cluster endpoint (`true`, e.g. an AWS ElastiCache configuration endpoint),
      * or `{ nodes, options }` with seed nodes and ioredis ClusterOptions. A cluster has database 0 only.
      */
@@ -237,6 +247,12 @@ export type MemoryCachePluginOptions = BaseCachePluginOptions & {
  */
 export interface GlobalStoreCachePluginOptions extends BaseCachePluginOptions {
   type: 'global-store';
+  /**
+   * Milliseconds a command waits when the server's store is a Redis host or cluster, 1 or more. A lookup that gets no
+   * answer in that time counts as a miss. A `client` the server was given keeps its own limit, and so does Upstash.
+   * @default 2000
+   */
+  commandTimeout?: number;
 }
 
 /**
@@ -246,7 +262,10 @@ export interface GlobalStoreCachePluginOptions extends BaseCachePluginOptions {
  */
 export interface StorageCachePluginOptions extends BaseCachePluginOptions {
   type: 'storage';
-  /** The store, as `createStorage` from `@frontmcp/utils` takes it. */
+  /**
+   * The store, as `createStorage` from `@frontmcp/utils` takes it. For Redis use `type: 'redis'`: on a store of type
+   * `redis` a command has no limit, so a call waits as long as a Redis that doesn't answer keeps its connection open.
+   */
   storage: StorageConfig;
   /** Prefix of every cache key, so caches that share a store keep their entries apart. @default 'cache:' */
   keyPrefix?: string;
