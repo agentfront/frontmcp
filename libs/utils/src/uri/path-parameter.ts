@@ -36,5 +36,7 @@ export function pathParameterProblem(value: string, options: PathParameterOption
     return value.includes('/') || value.includes('\\') ? "cannot contain '/' or '\\'" : undefined;
   }
   if (value.includes('\\')) return "cannot contain '\\'";
-  return value.split('/').some(isRefusedSegment) ? "cannot have an empty, '.' or '..' segment" : undefined;
+  return value.split('/').some(isRefusedSegment)
+    ? "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"
+    : undefined;
 }

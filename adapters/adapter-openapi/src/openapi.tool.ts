@@ -9,6 +9,7 @@ import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './op
 import {
   assertNoneRefused,
   setInjected,
+  shortened,
   takenNames,
   withObjectDefaults,
   withoutInjected,
@@ -18,7 +19,7 @@ import {
 import { placesOfTransform } from './openapi.injected-places';
 import { buildRequestHead } from './openapi.request';
 import { encodeBody, withBody } from './openapi.request-body';
-import { requestErrorOf, withoutUserInfo } from './openapi.request-url';
+import { requestErrorOf, urlForLogs } from './openapi.request-url';
 import { checkValue, compileSchemaCheck } from './openapi.schema-check';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
@@ -57,7 +58,9 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
 
   // Convert JSON Schema to Zod schema for input validation
   const schemaResult = getZodSchemaFromJsonSchema(openapiTool.inputSchema, openapiTool.name, logger);
-  const argumentCheck = schemaResult.conversionFailed ? undefined : getArgumentCheck(openapiTool, logger);
+  // With the references of the document kept, its `#` is not the input schema of the tool, unless an option gives that
+  const isWhole = options.loadOptions?.dereference !== false || metadata.adapter?.isInputSchemaGiven === true;
+  const argumentCheck = schemaResult.conversionFailed ? undefined : getArgumentCheck(openapiTool, logger, isWhole);
 
   // Build output schema from OpenAPI response definitions
   // mcp-from-openapi generates outputSchema from response definitions
@@ -357,14 +360,6 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
   });
 }
 
-/** The request URL without what can carry a credential: a user name and a password, its query string and its fragment. */
-function urlForLogs(url: string): string {
-  const queryStart = url.indexOf('?');
-  const fragmentStart = url.indexOf('#');
-  const cutPoints = [queryStart, fragmentStart].filter((index) => index !== -1);
-  return withoutUserInfo(cutPoints.length === 0 ? url : url.slice(0, Math.min(...cutPoints)));
-}
-
 /** Default timeout for transform injection: 5 seconds */
 const DEFAULT_TRANSFORM_TIMEOUT_MS = 5000;
 
@@ -526,12 +521,13 @@ function relaxSchema(schema: unknown): unknown {
 /**
  * The check of a call's arguments, and a warning that names the keywords it leaves out.
  */
-function getArgumentCheck(openapiTool: McpOpenAPITool, logger: FrontMcpLogger): z.ZodTypeAny {
-  const { schema, unchecked } = compileSchemaCheck(toArgumentJsonSchema(openapiTool));
+function getArgumentCheck(openapiTool: McpOpenAPITool, logger: FrontMcpLogger, isWhole: boolean): z.ZodTypeAny {
+  const { schema, unchecked } = compileSchemaCheck(toArgumentJsonSchema(openapiTool), isWhole);
   if (unchecked.length > 0) {
-    const names = escapeControlCharacters(unchecked.join(', '));
+    const more = unchecked.length > 10 ? `, and ${unchecked.length - 10} more` : '';
+    const names = escapeControlCharacters(unchecked.slice(0, 10).map(shortened).join(', '));
     logger.warn(
-      `[${openapiTool.name}] Arguments are not checked against ${names} of the input schema, only by the API`,
+      `[${openapiTool.name}] Arguments are not checked against ${names}${more} of the input schema, only by the API`,
     );
   }
   return schema;

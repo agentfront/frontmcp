@@ -5,6 +5,7 @@ import {
   isMediaRange,
   MEDIA_TYPE_OF_KIND,
   mediaTypeKindOf,
+  takesJson,
   takesPlainText,
   type MediaTypeKind,
 } from './openapi.media-type';
@@ -31,7 +32,7 @@ export function bodyEntriesOf(tool: McpOpenAPITool): ParameterMapper[] {
 
 /**
  * The media type an operation's body is sent in, and how a value is written in it. In a range of media types, bytes are
- * sent in the type they have, a text as one where the range takes it, and any other value as JSON.
+ * sent in the type they have, a text as one where the range takes it or is one of files, and any other value as JSON.
  */
 export function bodyMediaTypeOf(entries: ParameterMapper[], body: unknown): { mediaType: string; kind: MediaTypeKind } {
   const [declared = MEDIA_TYPE_OF_KIND.json] = entries.flatMap(({ serialization }) => serialization?.contentType ?? []);
@@ -40,7 +41,10 @@ export function bodyMediaTypeOf(entries: ParameterMapper[], body: unknown): { me
   if (isBinary || isBytes(body)) {
     return { mediaType: (body instanceof Blob && body.type) || 'application/octet-stream', kind: 'other' };
   }
-  if (typeof body === 'string' && takesPlainText(declared)) return { mediaType: 'text/plain', kind: 'other' };
+  if (typeof body === 'string') {
+    if (takesPlainText(declared)) return { mediaType: 'text/plain', kind: 'other' };
+    if (!takesJson(declared)) return { mediaType: 'application/octet-stream', kind: 'other' };
+  }
   return { mediaType: MEDIA_TYPE_OF_KIND.json, kind: 'json' };
 }
 

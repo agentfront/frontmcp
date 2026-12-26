@@ -130,10 +130,10 @@ function placesFor(
     const isRefused = (key: string): boolean =>
       object.isChecked || credentials.some((other) => other.key === key && beside.includes(other));
     // The request has a credential under its name also where it is no input
-    const keys = tool.mapper.filter((other) => other.security && isSentBeside(other, object.entry));
-    const isSentAlready = [...beside, ...keys].some(({ key }) => key === name) || formHasField(tool, object, name);
-    const credentialKeys = keys.map(({ key }) => key);
-    const isOfCredential = namesReadAs(credentialKeys, object.prefix)(name);
+    const credentialKeys = credentialKeysBeside(tool, object.entry);
+    const isSentAlready =
+      credentialKeys.includes(name) || beside.some(({ key }) => key === name) || formHasField(tool, object, name);
+    const isOfCredential = namesReadAs(credentialKeys)(name);
     const isWithheld = isSentAlready || isOfCredential || isCredential || !isInDocument;
     const inEvery = isInOptionalBody(tool, object.entry) ? 'withBody' : 'always';
     const fill = isWithheld ? 'never' : naming === 'always' ? inEvery : 'ifSent';
@@ -334,6 +334,18 @@ const NAME_SEPARATOR = /[[\].]/;
 function isSentBeside({ type, style }: ParameterMapper, object: ParameterMapper): boolean {
   // Of the parameters in a path, only a matrix one is sent with its name
   return type === object.type && (type !== 'path' || style === 'matrix');
+}
+
+/** The names of the credentials the request can have beside a parameter. */
+function credentialKeysBeside(tool: McpOpenAPITool, entry: ParameterMapper): string[] {
+  return tool.mapper.filter((other) => other.security && isSentBeside(other, entry)).map(({ key }) => key);
+}
+
+/** Whether a parameter is an object in brackets whose names some API reads as a credential beside it. */
+function isObjectOfCredential(tool: McpOpenAPITool, entry: ParameterMapper): boolean {
+  if (entry.security) return false;
+  const isReadAsCredential = namesReadAs(credentialKeysBeside(tool, entry));
+  return objectsOf(tool, entry).some(({ prefix }) => prefix !== undefined && isReadAsCredential(prefix));
 }
 
 /** Whether a form that is one input declares a field of the name, beside the field the object is in. */
@@ -851,6 +863,7 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
   const inSome = new Map<string, string[]>();
   const inFreeForm = new Map<string, string[]>();
   const besideCredential = new Map<string, string[]>();
+  const refused = new Map<string, string[]>();
   const withheld = new Map<string, string[]>();
   const required = new Map<string, string[]>();
   const callers = new Map<string, string[]>();
@@ -862,6 +875,9 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
     const { adapter } = tool.metadata as ExtendedToolMetadata;
     const configured: ToolInputTransform[] = adapter?.inputTransforms ?? [];
     const transforms = new Map(configured.map((transform) => [transform.inputKey, transform]));
+    const objectsOfCredentials = tool.mapper
+      .filter((entry) => isObjectOfCredential(tool, entry))
+      .map(({ inputKey }) => inputKey);
     for (const [key, transform] of transforms) {
       const places = placesOfTransform(transform);
       const textsWhere = (isShown: (place: InjectedPlace) => boolean): string[] =>
@@ -888,6 +904,15 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
           ({ fill, isNamed, isOfCredential = false }) =>
             isNamed && fill === 'never' && (transform.isCredential || isOfCredential),
         ),
+      );
+      add(
+        refused,
+        key,
+        textsWhere(({ inputKey, property, fill, isOptional }) => {
+          // An optional parameter that shares the name is left out instead
+          const isSent = property === undefined && fill !== 'never' && !isOptional;
+          return isSent && objectsOfCredentials.includes(inputKey);
+        }),
       );
       add(transform.isCredential ? required : callers, key, (transform.callersPlaces ?? []).map(textOfPlace));
       add(
@@ -919,8 +944,13 @@ export function linesOfPlaces(tools: readonly McpOpenAPITool[]): string[] {
     ...lineOf('an injected value is NOT filled in the items of a body that is a list, set it with bodyMapper', inLists),
     ...lineOf(
       'an injected value is NOT filled in an object where its name is, or can be read as, that of a credential the ' +
-        'request has beside it',
+        'request can have beside it',
       besideCredential,
+    ),
+    ...lineOf(
+      'a call with an injected object fails where a name in it can be read as that of a credential the request can ' +
+        'have beside it',
+      refused,
     ),
     ...lineOf(
       'the value injected for a credential is not sent in a parameter or body field of its name, which the tool does ' +

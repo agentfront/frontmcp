@@ -239,7 +239,32 @@ describe('buildRequest values', () => {
     );
   });
 
-  it.each(['/items//all', '/items/../all', '/%2E%2e/items', 'items'])(
+  it.each([
+    ['https://doc.example.com/?tenant=a', 'query'],
+    ['https://doc.example.com/v1#top', 'fragment'],
+  ])('names the operation whose server in the document, %s, has a %s, and not the URL', async (url, part) => {
+    const tool = await toolOf({});
+    tool.metadata.servers = [{ url }];
+
+    expect(() => buildRequest(tool, {}, NO_CREDENTIALS, BASE_URL)).toThrow(
+      new Error(`The server URL of operation 'op' has a ${part}, so no path can be added to it`),
+    );
+  });
+
+  it.each<[string, Parameters<typeof requestOf>[0], Record<string, string>]>([
+    ['its credential', { apiKeys: { key: { in: 'query', name: 'api_key' } } }, { api_key: 'k' }],
+    ['the query in its path', { path: '/items?raw=1' }, {}],
+  ])('names %s, which a query that is one value cannot carry', async (part, operation, query) => {
+    const content = { 'application/json': { schema: {} } };
+    const parameters = [{ name: 'filter', in: 'querystring', content }];
+    const security = { ...NO_CREDENTIALS, query };
+
+    await expect(requestOf({ ...operation, parameters }, { filter: [1] }, { security })).rejects.toThrow(
+      new Error(`The query of operation 'op' cannot carry ${part}`),
+    );
+  });
+
+  it.each(['/items//all', '/items/../all', '/%2E%2e/items', '/items/..;v=1', '/items/.%2E%3Bv=1/all', 'items'])(
     'names the path of the document %j, which is no path of the API',
     async (path) => {
       const tool = await toolOf({ path: '/items' });

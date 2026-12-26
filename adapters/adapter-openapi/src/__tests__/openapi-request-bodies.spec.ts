@@ -93,6 +93,17 @@ describe('the body of a request', () => {
       'application/json',
       '[1,2]',
     ],
+    ...['application/jsonl', 'application/x-ndjson', 'application/json-seq'].map<
+      [string, Body, Record<string, unknown>, string, string]
+    >((mediaType) => [
+      `a list with one JSON text for each item (${mediaType})`,
+      { mediaType, schema: { type: 'array', items: {} } },
+      { body: [{ id: 1 }, 'a\nb', null] },
+      mediaType,
+      ['{"id":1}', '"a\\nb"', 'null']
+        .map((text) => (mediaType === 'application/json-seq' ? `\u001e${text}\n` : `${text}\n`))
+        .join(''),
+    ]),
     ['a text', { mediaType: 'text/plain', schema: { type: 'string' } }, { body: 'a b' }, 'text/plain', 'a b'],
     [
       'any JSON value for a type without a schema',
@@ -114,6 +125,13 @@ describe('the body of a request', () => {
       { title: 'a b&c=d', tags: ['x', 'y'], extra: null },
       'application/x-www-form-urlencoded',
       'title=a+b%26c%3Dd&tags=x&tags=y',
+    ],
+    [
+      'a form with a pair for each item of a list, an object as its JSON text',
+      { mediaType: 'application/x-www-form-urlencoded' },
+      { tags: [{ id: 1, name: 'a&b' }, ['x'], 'c d'] },
+      'application/x-www-form-urlencoded',
+      'tags=%7B%22id%22%3A1%2C%22name%22%3A%22a%26b%22%7D&tags=%5B%22x%22%5D&tags=c+d',
     ],
     [
       'a form with an encoding',
@@ -165,6 +183,8 @@ describe('the body of a request', () => {
       ['a text', '*/*', TEXT, { body: 'a b' }, 'text/plain', 'a b'],
       ['a text', 'text/*', TEXT, { body: 'a b' }, 'text/plain', 'a b'],
       ['a text', 'application/*', TEXT, { body: 'a b' }, 'application/json', '"a b"'],
+      ['a text', 'image/*', TEXT, { body: '<svg/>' }, 'application/octet-stream', '<svg/>'],
+      ['an object', 'image/*', NOTE, { title: 'a' }, 'application/json', '{"title":"a"}'],
       ['a text for bytes', '*/*', BYTES, { body: 'a b' }, 'application/octet-stream', 'a b'],
     ])('is sent as one that fits: %s for %s', async (_value, mediaType, schema, input, contentType, text) => {
       const { answer, sent } = await call({ mediaType, schema }, input as Record<string, unknown>);

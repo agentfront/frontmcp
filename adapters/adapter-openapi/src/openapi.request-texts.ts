@@ -64,9 +64,7 @@ class ValueTexts {
     if (names.length === 0 && this.value.type === 'path') this.textOf('');
     this.assertReadApart(input, texts.flat());
     if (this.value.explode) this.assertHoldsNone('=', input, names);
-    const escaped = texts.map((pair) => pair.map((text) => this.escaped(text)));
-    // The library joins an object's names and values with commas, and a list's items with the separator of its style
-    return this.separator === ' ' || this.separator === '|' ? escaped.flat() : Object.fromEntries(escaped);
+    return Object.fromEntries(texts.map((pair) => pair.map((text) => this.escaped(text))));
   }
 
   /** The text of a value that is one item, which the API may still read as a list or an object. */

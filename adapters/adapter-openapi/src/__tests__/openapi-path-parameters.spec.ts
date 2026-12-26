@@ -58,6 +58,37 @@ describe('path parameters in buildRequest', () => {
     expect(new URL(url).pathname).toBe('/v1/tickets/%20/replies');
   });
 
+  it.each([
+    ['/users/%3Bkind-{id}', '/users/%3Bkind-7'],
+    ['/users/;kind={id}', '/users/;kind=7'],
+    ['/users/.;kind={id}', '/users/.;kind=7'],
+  ])('fills %j, whose own text starts the segment with a semicolon', (template, path) => {
+    const { url } = buildRequest(toolFor(template, ['id']), { id: '7' }, noSecurity, BASE_URL);
+
+    expect(url).toBe(`${BASE_URL}${path}`);
+    expect(buildError(template, { id: ';7' })).toBeInstanceOf(PublicMcpError);
+  });
+
+  it.each([
+    ['/users/\t{id}', '/users/7'],
+    ['/users/{id}\n/replies', '/users/7/replies'],
+    ['/users/{id} \t', '/users/7'],
+    ['/users /{id}', '/users%20/7'],
+  ])('fills %j, whose tabs, line breaks and last space are no part of a URL', (template, path) => {
+    const { url } = buildRequest(toolFor(template, ['id']), { id: '7' }, noSecurity, BASE_URL);
+
+    expect(url.replace(/ /g, '%20')).toBe(`${BASE_URL}${path}`);
+  });
+
+  it('refuses a matrix parameter behind a dot of the path, whose semicolon the value brings', () => {
+    const tool = toolFor('/files/.{id}', ['id']);
+    tool.mapper = [{ ...tool.mapper[0], style: 'matrix' }];
+
+    expect(() => buildRequest(tool, { id: '7' }, noSecurity, BASE_URL)).toThrow(
+      "The path parameters of operation 'replyToTicket' do not resolve to its path",
+    );
+  });
+
   it('refuses adjacent path parameters that together form a dot segment', () => {
     const error = buildError('/tickets/{a}{b}/replies', { a: '.', b: '.' });
 
@@ -185,11 +216,11 @@ describe('path parameters in buildRequest', () => {
 
     it.each([
       ['a\\b', "cannot contain '\\'"],
-      ['a//b', "cannot have an empty, '.' or '..' segment"],
-      ['a/', "cannot have an empty, '.' or '..' segment"],
-      ['a/../b', "cannot have an empty, '.' or '..' segment"],
-      ['a/%2E%2e/b', "cannot have an empty, '.' or '..' segment"],
-      ['a/..;v=1/b', "cannot have an empty, '.' or '..' segment"],
+      ['a//b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/../b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/%2E%2e/b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+      ['a/..;v=1/b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
       ['..', "cannot be '.' or '..'"],
       ['', 'cannot be empty'],
     ])('refuses %j: %s', (value, problem) => {

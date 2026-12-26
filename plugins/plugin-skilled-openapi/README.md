@@ -107,7 +107,8 @@ is applied, the server logs a warning that names them:
 ```
 
 `compileSkilledBundleFromOpenApi` leaves a mistake in the OpenAPI document (`type: int`, a pattern JavaScript can't read)
-out of the bundle, so no warning names it.
+out of the bundle, so no warning names it. It throws for an operation a skill names that makes no tool, and, without a
+`baseUrl`, for a first server whose URL has a query or a fragment or no host.
 
 **Defaults.** The input is filled in with the schema's defaults before anything reads it, defaults inside an object that
 is itself a default included. The operation's rule, the question `confirm` asks, the audit log and the request all use
@@ -430,7 +431,7 @@ for a bad one.
 | `errorBodies`             | `'include'`          | `'include'` adds your API's error body, redacted and cut to 2 KB, to a failed call's error; `'status-only'` names the status alone.    |
 | `allowPathSlashes`        | `false`              | Accept a `/` in a path parameter's value and send it as `%2F`, for an API whose ids contain one. See below.                            |
 
-A path parameter's value can't be empty, `.` or `..`, can't start with `;`, `.;` or `..;`, and can't contain `/` or `\`: the call fails with `request build failed: Path parameter 'id' of operation 'getProject' cannot contain '/' or '\'` and nothing is sent. For an API whose ids contain a slash, such as `group/project`, set `outbound: { allowPathSlashes: true }`. A `\` stays refused, and so does a segment that is empty, `.` or `..`, or starts with `;`, `.;` or `..;`. It's a plugin option: nothing in a bundle turns it on.
+A path parameter's value can't be empty, `.` or `..`, can't start with `;`, `.;` or `..;`, and can't contain `/` or `\`: the call fails and nothing is sent. The error names the parameter and the reason, such as `request build failed: Path parameter 'id' of operation 'getProject' cannot contain '/' or '\'`, or `… cannot start with ';', '.;' or '..;'`. For an API whose ids contain a slash, such as `group/project`, set `outbound: { allowPathSlashes: true }`. A `\` stays refused, and so does a segment that is empty, `.` or `..`, or starts with `;`, `.;` or `..;`. It's a plugin option: nothing in a bundle turns it on.
 
 ### Sources
 

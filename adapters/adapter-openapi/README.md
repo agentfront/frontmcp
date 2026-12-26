@@ -52,7 +52,7 @@ Parsing the spec, generating the tools and building the requests is done by [`mc
 | Option                   | Default         | Description                                                                                                         |
 | ------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `name`                   | Required        | Names the adapter. It must be unique in the process, and prefixes a tool whose name clashes with another tool's.    |
-| `baseUrl`                | Required        | Where the API is. Every request goes there: the `servers` of the document are not used.                             |
+| `baseUrl`                | Required        | Where the API is, without a `#`. Every request goes there: the `servers` of the document are not used.              |
 | `spec` or `url`          | Required        | The document as an object, or where to read it when the server starts: an `http:` or `https:` URL, or a local file. |
 | `loadOptions`            | See below       | How the document is loaded: validation, `$ref`s, headers, timeout, redirects and which hosts are allowed.           |
 | `generateOptions`        | See below       | Which operations become tools, their names and how large a schema can be.                                           |
@@ -589,19 +589,19 @@ other server-side data that shouldn't be exposed to MCP clients.
 
 An `inputKey` is the name of a parameter or of a top-level body field of the operation, or an input of the tool. The
 injected value fills every parameter and top-level body field of that name, and the tool lists none of them. A name that
-a parameter and the body both have is two inputs (`queryId` and `bodyId` for `id`): `inputKey: 'id'` fills both, and a
-line at startup names them; `inputKey: 'queryId'` fills that one.
+a parameter and the body both have is two inputs (`queryId` and `bodyId` for `id`), also when the body only lists it in
+`required`: `inputKey: 'id'` fills both, and a line at startup names them; `inputKey: 'queryId'` fills that one.
 
 - **A body that is one input**: an object body that takes properties it doesn't name (`additionalProperties`, `oneOf`)
   is one `body` input. Its top-level property of that name is filled where the document names it, and is never the
   caller's. The tool still lists it where it stands inside `oneOf`, `anyOf` or `allOf`: what the caller sends there is
   checked like any other argument, and then replaced. Where only some of the variants name it, the value is sent only
   when the call has the name (a line at startup names these places). A call that leaves out such a body or object sends
-  one with the server's value, unless it's required or the document requires another property in it. The document's
-  default for it is kept, without the names the server fills. When it has the name of a parameter beside the object, or
-  a name that only another object there declares, no object is sent. When the call gives one of its names in another
-  object, the default isn't sent; when the document requires the object, or the object requires that name, the call
-  fails. A GET or HEAD request has no body.
+  one with the server's value, unless it's required, or the document requires another property in it or takes fewer
+  properties than the server fills (`maxProperties`). The document's default for it is kept, without the names the
+  server fills. When it has the name of a parameter beside the object, or a name that only another object there
+  declares, no object is sent. When the call gives one of its names in another object, the default isn't sent; when the
+  document requires the object, or the object requires that name, the call fails. A GET or HEAD request has no body.
 - **An object whose properties are sent under their own names**: the same goes for it. An object in the query is sent
   this way by default (`style: form`, `explode: true`), and one in a form where its `encoding` says so (`style: form`).
   In a form that has a field of the name itself, a call that gives such an object the name too is refused.
@@ -610,12 +610,12 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
   only when the call gives another field of the body, or the server has a value for each.
 - **A value that is a list or an object** is sent only where the request can carry it. It is left out of an object whose
   properties are sent under their own names (one in brackets, `style: deepObject`, takes it), of an optional field of a
-  form that can't hold it, such as a list of objects in `application/x-www-form-urlencoded`, and of an optional
-  parameter that shares the name and can't hold it, such as an object in a cookie. `bodyMapper` gets no such field
-  either. What the call sends under the name is dropped there all the same. A parameter or field the document requires
-  is not listed either: when it can't hold the value, or the server has none, every call fails, also where the document
-  has a default for it, and the error names it. Give that tool a `perTool` or `generator` transform for the one input
-  the value is for (`bodyId`), and the required one stays an argument of the call.
+  form that can't hold it, such as a list of objects in one whose `encoding` has a `style`, and of an optional parameter
+  that shares the name and can't hold it, such as an object in a cookie. `bodyMapper` gets no such field either. What
+  the call sends under the name is dropped there all the same. A parameter or field the document requires is not listed
+  either: when it can't hold the value, or the server has none, every call fails, also where the document has a default
+  for it, and the error names it. Give that tool a `perTool` or `generator` transform for the one input the value is for
+  (`bodyId`), and the required one stays an argument of the call.
 - **A text that its place can't carry** makes the call fail, also where the parameter is optional: one with a line break
   in a header, or one with a space or a `;` in a cookie that is sent as it is (`style: cookie`). In a path that is any
   text a call can't give there either: an empty one, `.`, `..`, one that begins with `;` or contains a `/` or `\`, and
@@ -648,11 +648,19 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
 - **An object for a whole input**: an object injected for an object whose properties are sent under their own names
   can't have a property with the name of another parameter in the same place, of a credential the request sends there,
   or of a property that only another object there declares. Every call fails then, whatever its arguments are, and the
-  error names `inputTransforms`. So does a call for which two entries send the very same name in two objects. A call
-  that gives one of the object's names in another object is refused. Inject the value for that parameter (`limit`)
-  instead of a property of the object.
+  error names `inputTransforms`. An object in brackets can't have any property where its own name can be read as the
+  credential's (`all` beside `All`); a line at startup names it. A call for which two entries send the very same name in
+  two objects fails too. The library refuses two parameters whose names a server may read as one, such as `id` beside an
+  `id[]` that an entry fills in an object; the message then names the parameter, not the entry. A call that gives one of
+  the object's names in another object is refused. Inject the value for that parameter (`limit`) instead of a property
+  of the object.
 - **`null` and `undefined`**: when `inject` returns `undefined`, or `null` for a property of an object, nothing is sent
   there, and what the call sends under the name is dropped all the same.
+
+A `perTool` key is the name of a tool, in every option that has `perTool`. When several operations of the document share a
+tool name, the first by path and method has it and the names of the others end in a hash, so what is set for the name
+applies to that one only. A line at startup names them: give them an `operationId` of their own, in the document or in an
+overlay (`loadOptions.overlays`), and use the name the tool gets from it as the key.
 
 A value injected for any other key is not sent. The adapter warns at startup, once per tool and key, for a `perTool` or
 `generator` transform whose key its tool doesn't have, and for a `global` transform whose key no tool has. The headers
@@ -1365,7 +1373,9 @@ branch matches. A keyword that can't be checked is left to the API by itself: `n
 `then` or `else`, a `$ref` that names nothing in the document, a `type` that no value of the `enum` or `const` beside it
 has (of `type: string` with `enum: [1, 2]` only the `enum` is checked), `unevaluatedProperties` or `unevaluatedItems`
 beside a combined schema, `additionalProperties: false` for the properties a combined schema adds, and a pattern whose
-matching time can grow out of proportion to the value. One warning at startup names them:
+matching time can grow out of proportion to the value. With `loadOptions: { dereference: false }`, so is a `$ref` into
+the document; in a schema that `schemaTransforms.input` returns, also in a changed copy of the one it is given, `#` is
+that schema, and it is checked. One warning at startup names up to ten of the places:
 
 ```text
 [createRefund] Arguments are not checked against /properties/code/pattern of the input schema, only by the API
@@ -1378,8 +1388,19 @@ schema `$ref` that leads to nothing takes any value. Another warning names their
 [OpenAPI Adapter: billing] The spec has mistakes in its schemas, so a tool can take a value that only the API refuses (/paths/~1refunds/post/parameters/0/schema/type)
 ```
 
+Warnings of the same form name operations that make no tool (a required security scheme or a place of a parameter
+that can't be used; the reason of each is written to the console), security requirements that can't be read, and paths
+with a fragment, which a request doesn't send.
+
+A document that requires a security scheme and defines none makes tools without a place for a credential. `staticAuth`,
+`authProviderMapper` and `securityResolver` can't fill them, so one warning for each scheme names the operations that are
+called without one. Define the scheme in `components.securitySchemes`, also with `loadOptions.overlays`. The warning
+says so when `additionalHeaders` or `headersMapper` could add the credential, and an `Authorization` in
+`additionalHeaders` turns it off.
+
 `compileSchemaCheck(jsonSchema)` returns the `schema` and the keywords left `unchecked` for a JSON Schema of your own, and
 `checkValue(schema, value)` checks a value: `{ ok: true, value }` with the defaults filled in, or `{ ok: false, problems }`.
+For a schema taken out of a document, whose `#` is not the schema itself, call `compileSchemaCheck(jsonSchema, false)`.
 
 ### 4. Request Building
 

@@ -94,6 +94,11 @@ describe('compileSchemaCheck', () => {
     ['if with then', { if: { required: ['a'] }, then: { required: ['b'] } }, ['/if']],
     ['a $ref outside the document', { properties: { a: { $ref: 'other.json#/a' } } }, ['/properties/a/$ref']],
     ['a $ref that names nothing', { items: { $ref: '#/$defs/none' } }, ['/items/$ref']],
+    [
+      'a $ref that leads back to itself',
+      { items: { $ref: '#/$defs/A' }, $defs: { A: { allOf: [{ $ref: '#/$defs/A' }] } } },
+      ['/$defs/A/allOf/0/$ref'],
+    ],
     ['an unknown type', { properties: { 'a/b': { type: 'text' } } }, ['/properties/a~1b/type']],
     ['a pattern no regular expression reads', { pattern: '(' }, ['/pattern']],
     [
@@ -111,6 +116,31 @@ describe('compileSchemaCheck', () => {
   ])('names %s as unchecked', (_form, schema, pointers) => {
     expect(uncheckedSchemaKeywords(schema)).toEqual(pointers);
     expect(compileSchemaCheck(schema).unchecked).toEqual(pointers);
+  });
+
+  it('leaves out a $ref to # in a part of a document, but not one to a definition', () => {
+    const properties = { child: { $ref: '#' }, name: { $ref: '#/properties/line' }, line };
+    const schema = { type: 'object', properties, $defs };
+
+    expect(compileSchemaCheck(schema).unchecked).toEqual([]);
+    const { schema: check, unchecked } = compileSchemaCheck(schema, false);
+    expect(unchecked).toEqual(['/properties/child/$ref', '/properties/name/$ref']);
+    expect(checkValue(check, { child: 1, name: 1, line: { sku: 'a' } }).ok).toBe(true);
+    expect(checkValue(check, { line: {} }).ok).toBe(false);
+  });
+
+  it('reads definitions with a oneOf each, that hold each other, once, beside a $ref left out', () => {
+    const names = Array.from({ length: 1_500 }, (_, index) => `Block${index}`);
+    const block = { properties: { content: { oneOf: [{ type: 'string' }, { $ref: '#/$defs/Any' }] } } };
+    const $defs = {
+      Any: { anyOf: names.map((name) => ({ $ref: `#/$defs/${name}` })) },
+      ...Object.fromEntries(names.map((name) => [name, block])),
+    };
+    const properties = { content: { $ref: '#/$defs/Any' }, customer: { $ref: './crm.json#/Customer' } };
+    const started = performance.now();
+
+    expect(uncheckedSchemaKeywords({ properties, $defs })).toEqual(['/properties/customer/$ref']);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it('checks everything beside a keyword it leaves out', () => {
@@ -169,9 +199,11 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, 1)).toBe(false);
   });
 
-  it('takes a value that matches a branch of a oneOf which lost a keyword, and one more branch', () => {
-    const schema = { oneOf: [{ type: 'string', not: { const: 'a' } }, { const: 'a' }] };
-
+  const weakened = { type: 'string', not: { const: 'a' } };
+  it.each<[string, Json]>([
+    ['', { oneOf: [weakened, { const: 'a' }] }],
+    [' in a definition', { oneOf: [{ $ref: '#/$defs/A' }, { const: 'a' }], $defs: { A: weakened } }],
+  ])('takes a value that matches a branch of a oneOf which lost a keyword%s, and one more branch', (_where, schema) => {
     expect(accepts(schema, 'a')).toBe(true);
     expect(accepts(schema, 1)).toBe(false);
   });

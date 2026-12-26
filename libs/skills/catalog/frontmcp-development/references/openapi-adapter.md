@@ -85,6 +85,12 @@ credential argument (`securitySchemesInInput`) may be left out when the server s
 parameter with a spec `default` that the model leaves out is sent with that default (up to 1.9.2 the call failed with
 `Required query parameter '<name>' … is missing`).
 
+An operation that makes no tool (a security scheme or a place of a parameter that can't be used) is named by its place
+in the document in another warning at startup, and its reason is written to the console.
+Where the document requires a security scheme and defines none, a warning names the operations that are called without a
+credential: `staticAuth`, `authProviderMapper` and `securityResolver` can't fill them. Define the scheme in
+`components.securitySchemes` of the document or of an overlay.
+
 A header the HTTP client, a credential or a proxy sets (`Accept`, `Content-Type`, `Authorization`, `Host`,
 `X-Forwarded-*`, ...) is not an input (send it with `additionalHeaders`, `headersMapper` or a security scheme), nor is
 a `readOnly` property. Each property of an object body is an input of its own, but a body that takes properties it
