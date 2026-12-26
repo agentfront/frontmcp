@@ -45,7 +45,7 @@ interface SchemaParts {
   right?: z.ZodTypeAny;
   keyType?: z.ZodTypeAny;
   options?: z.ZodTypeAny[];
-  checks?: { _zod: { def: { format?: string; pattern?: RegExp } } }[];
+  checks?: { _zod: { def: { check: string; format?: string; pattern?: RegExp; abort?: boolean } } }[];
 }
 
 function usePatternsAsRead(schema: z.ZodTypeAny, seen = new Set<z.ZodTypeAny>()): void {
@@ -55,6 +55,8 @@ function usePatternsAsRead(schema: z.ZodTypeAny, seen = new Set<z.ZodTypeAny>())
   for (const { _zod: check } of checks) {
     const { format, pattern } = check.def;
     if (format === 'regex' && pattern) check.def.pattern = regExpOf(pattern.source) ?? pattern;
+    // Zod reads the length first: a value it refuses is then not matched with the pattern beside it
+    if (check.def.check === 'max_length') check.def.abort = true;
   }
   for (const part of [innerType, out, left, right, keyType, ...options]) {
     if (part) usePatternsAsRead(part, seen);
@@ -88,6 +90,12 @@ type Issues = z.ZodError['issues'];
 function problemsOf(issues: Issues): SchemaProblem[] {
   return issues.flatMap((issue): SchemaProblem[] => {
     const { path, message } = issue;
+    // As `maxLength` counts them: an emoji is one character
+    const nameLength = issue.code === 'invalid_key' ? [...String(path.at(-1))].length : 0;
+    if (nameLength > MAX_MATCHED_NAME_LENGTH) {
+      const length = `a property name of ${nameLength} characters is longer than the ${MAX_MATCHED_NAME_LENGTH}`;
+      return [{ path: path.slice(0, -1), message: `${length} that the patterns of the schema are matched with` }];
+    }
     const branches = issue.code === 'invalid_union' ? issue.errors.filter((errors) => !isOtherType(errors)) : [];
     if (branches.length !== 1) return [{ path, message }];
     return problemsOf(branches[0]).map((problem) => ({ ...problem, path: [...path, ...problem.path] }));
@@ -564,7 +572,7 @@ function inEnforcedForm(schema: Json): Json {
   }
   const hasLimit = constraints.some((keyword) => LIMIT_KEYWORDS.has(keyword));
   const compositions = constraints.filter((keyword) => COMPOSITION_KEYWORDS.has(keyword));
-  const enforced = closedByNames(schema);
+  const enforced = withMatchedNames(schema);
   if (schema['type'] === undefined && (hasLimit || compositions.length > 1)) enforced['type'] = EVERY_TYPE;
   const limitsLength = schema['minItems'] !== undefined || schema['maxItems'] !== undefined;
   if (limitsLength && schema['items'] === undefined && schema['prefixItems'] === undefined) enforced['items'] = true;
@@ -572,18 +580,30 @@ function inEnforcedForm(schema: Json): Json {
   return enforced;
 }
 
-/** `additionalProperties: false` beside patterns as a limit of the names, whose patterns {@link regExpOf} can read. */
-function closedByNames(schema: Json): Json {
+/**
+ * The longest property name that patterns are matched with. One that the `properties` or `required` beside the patterns
+ * have can be longer, as nothing depends on a pattern there.
+ */
+const MAX_MATCHED_NAME_LENGTH = 1024;
+
+/**
+ * The names an object with `patternProperties` can have, which are read before any pattern is matched with them: those
+ * it declares, and others up to {@link MAX_MATCHED_NAME_LENGTH}, which a pattern has to take beside
+ * `additionalProperties: false`.
+ */
+function withMatchedNames(schema: Json): Json {
   const patterns = Object.keys((schema['patternProperties'] ?? {}) as Json);
-  if (schema['additionalProperties'] !== false || patterns.length === 0) return { ...schema };
-  const { additionalProperties: _closed, propertyNames, ...open } = schema;
-  const taken = {
+  if (patterns.length === 0) return { ...schema };
+  const { additionalProperties, propertyNames, ...open } = schema;
+  const matched = { type: 'string', maxLength: MAX_MATCHED_NAME_LENGTH };
+  const isClosed = additionalProperties === false;
+  const names = {
     anyOf: [
       { enum: Object.keys((schema['properties'] ?? {}) as Json) },
-      ...patterns.map((pattern) => inEnforcedForm({ type: 'string', pattern })),
+      ...(isClosed ? patterns.map((pattern) => inEnforcedForm({ ...matched, pattern })) : [matched]),
     ],
   };
-  return { ...open, propertyNames: propertyNames === undefined ? taken : { allOf: [propertyNames, taken] } };
+  return { ...open, propertyNames: propertyNames === undefined ? names : { allOf: [propertyNames, names] } };
 }
 
 /** A keyword that is read alone and the constraints beside it, as two schemas the value must both match. */

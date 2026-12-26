@@ -264,6 +264,101 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, {})).toBe(false);
   });
 
+  describe('a property name that patterns are matched with', () => {
+    const longest = 'x'.repeat(1024);
+    const patternProperties = { '^x+$': { type: 'number' } };
+    const forms: [string, Json][] = [
+      ['of a closed object', { patternProperties, additionalProperties: false }],
+      ['of an open object', { patternProperties }],
+      ['beside propertyNames', { patternProperties, propertyNames: { pattern: '^x' } }],
+      ['in an allOf', { allOf: [{ patternProperties }, { type: 'object' }] }],
+    ];
+
+    it.each(forms)('is up to 1,024 characters long: %s', (_form, schema) => {
+      const { schema: check, unchecked } = compileSchemaCheck(schema);
+
+      expect(unchecked).toEqual([]);
+      expect(checkValue(check, { [longest]: 1 }).ok).toBe(true);
+      expect(checkValue(check, { [longest]: 'one' }).ok).toBe(false);
+      expect(checkValue(check, { [`${longest}x`]: 1 })).toEqual({
+        ok: false,
+        problems: [
+          {
+            path: [],
+            message:
+              'a property name of 1025 characters is longer than the 1024 that the patterns of the schema are matched with',
+          },
+        ],
+      });
+    });
+
+    it('does not take a time out of proportion to the name', () => {
+      const { schema } = compileSchemaCheck({
+        patternProperties: { 'x+y': {}, 'x+z': {} },
+        additionalProperties: false,
+      });
+      const started = performance.now();
+
+      expect(checkValue(schema, { ['x'.repeat(200_000)]: 1 }).ok).toBe(false);
+      expect(performance.now() - started).toBeLessThan(1_000);
+    });
+  });
+
+  it('refuses a value longer than its maxLength without matching the pattern beside it', () => {
+    const { schema } = compileSchemaCheck({ type: 'string', maxLength: 5, pattern: 'x+y' });
+    const started = performance.now();
+
+    expect(checkValue(schema, 'xxxxy').ok).toBe(true);
+    expect(checkValue(schema, 'xxxxx').ok).toBe(false);
+    expect(checkValue(schema, 'x'.repeat(200_000))).toEqual({
+      ok: false,
+      problems: [{ path: [], message: expect.stringContaining('5 characters') }],
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  describe('counts the characters of a text, of which an emoji is one', () => {
+    const cat = '\u{1F600}';
+    const patternProperties = { '^[a-z]+$': {} };
+    const lower = { type: 'string', maxLength: 10, pattern: '^[a-z]+$' };
+
+    it.each<[string, Json, unknown]>([
+      ['a value', lower, `../${cat.repeat(5)}`],
+      ['a property', { type: 'object', properties: { id: lower } }, { id: `../${cat.repeat(5)}` }],
+      ['an item', { type: 'array', items: lower }, [cat.repeat(6)]],
+      ['a branch', { anyOf: [lower, { type: 'number' }] }, cat.repeat(6)],
+      ['a name', { type: 'object', propertyNames: lower }, { [cat.repeat(6)]: 1 }],
+      ['a name of a closed object', { patternProperties, additionalProperties: false }, { [cat.repeat(600)]: 1 }],
+      [
+        'a name of an open object',
+        { patternProperties: { x$: { type: 'number' } } },
+        { [`${cat.repeat(600)}x`]: 'one' },
+      ],
+    ])('the pattern beside maxLength decides about %s it does not refuse', (_text, schema, value) => {
+      expect(uncheckedSchemaKeywords(schema)).toEqual([]);
+      expect(accepts(schema, value)).toBe(false);
+    });
+
+    it('in one branch of a oneOf, as in the other', () => {
+      const oneOf = [lower, { type: 'string', pattern: cat }];
+
+      expect(accepts({ oneOf }, cat.repeat(6))).toBe(true);
+      expect(accepts({ oneOf }, 'abc')).toBe(true);
+    });
+
+    it('up to the length, of a value and of a name', () => {
+      expect(accepts({ type: 'string', maxLength: 6, pattern: cat }, cat.repeat(6))).toBe(true);
+      expect(accepts({ type: 'string', maxLength: 5, pattern: cat }, cat.repeat(6))).toBe(false);
+      expect(accepts({ patternProperties: { [cat]: {} } }, { [cat.repeat(1024)]: 1 })).toBe(true);
+      expect(
+        checkValue(compileSchemaCheck({ patternProperties: { [cat]: {} } }).schema, { [cat.repeat(1025)]: 1 }),
+      ).toEqual({
+        ok: false,
+        problems: [{ path: [], message: expect.stringMatching(/^a property name of 1025 characters /) }],
+      });
+    });
+  });
+
   it('leaves out such a pattern of property names too, with the names it decides about', () => {
     const schema = { patternProperties: { '^(a+)+$': {}, '^b': {} }, additionalProperties: false, required: ['ab'] };
 

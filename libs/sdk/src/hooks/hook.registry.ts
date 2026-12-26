@@ -79,6 +79,18 @@ function isSameHook(a: HookEntry, b: HookEntry): boolean {
   );
 }
 
+/**
+ * Whether one of an owner's own hooks stands for `hook`, another app's `'uncovered-apps'` hook. The same hook declared
+ * again for every app does not where it is of the same registration: that one runs for the owner anyway, once
+ * (`mergeHookMetasIntoStageMap`), and the first of the two can have to run before others of the class.
+ */
+function isCoveredBy(ownHooks: readonly HookEntry[], hook: HookEntry): boolean {
+  const { declaredAgain } = hook.metadata;
+  const same = ownHooks.filter((ownHook) => isSameHook(ownHook, hook));
+  const isDeclaredAgain = same.some(({ metadata }) => !!declaredAgain && metadata.declaredAgain === declaredAgain);
+  return same.length > 0 && !isDeclaredAgain;
+}
+
 export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord, HookType[]> {
   scope: ScopeEntry;
 
@@ -97,6 +109,9 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
 
   /** The apps that are loading (see {@link holdHooksOf}), an object per load. */
   private readonly loads = new Set<{ readonly appId: string }>();
+
+  /** How often flow hooks that runs get were registered or removed (see {@link revision}). */
+  private changes = 0;
 
   /** The registry whose flow hooks this one serves too (see {@link inheritFrom}). */
   private inherited?: { registry: HookRegistry; ownerId: string };
@@ -224,6 +239,7 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
       this.graph.set(record.provide, new Set());
       readyArr.push(this.initializeOne(embedded, record.provide, registration));
     }
+    if (!embedded) this.countChange(records);
     return Promise.all(readyArr);
   }
 
@@ -249,8 +265,23 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     };
   }
 
+  private countChange(hooks: readonly Pick<HookEntry, 'metadata'>[]): void {
+    if (this.withoutHeld(hooks).length > 0) this.changes++;
+  }
+
+  /**
+   * Another number once flow hooks that runs get were registered or removed, as by the update of an ESM package. Not
+   * for the hooks of entry classes, nor for those of an app that loads (see {@link holdHooksOf}).
+   */
+  get revision(): number {
+    return this.changes;
+  }
+
   /** `hooks` without those held, except of the apps `isShown` names. */
-  private withoutHeld(hooks: HookEntry[], isShown?: (appId: string) => boolean): HookEntry[] {
+  private withoutHeld<Hook extends Pick<HookEntry, 'metadata'>>(
+    hooks: readonly Hook[],
+    isShown?: (appId: string) => boolean,
+  ): readonly Hook[] {
     if (this.loads.size === 0) return hooks;
     const held = new Set([...this.loads].map(({ appId }) => appId).filter((appId) => !isShown?.(appId)));
     return hooks.filter(({ metadata: { owner } }) => owner?.kind !== 'app' || !held.has(owner.id));
@@ -260,6 +291,8 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
   removeHooks(hooks: Iterable<HookEntry>): void {
     const removed = new Set(hooks);
     if (removed.size === 0) return;
+    // As in `registerHooks()`, not those of entry classes: else a failed load would have its call load the app again
+    this.countChange([...removed].filter((hook) => this.hooksByFlow.get(hook.metadata.flow)?.includes(hook)));
     for (const hook of removed) this.registered.delete(hook);
     for (const [token, entry] of this.instances) {
       if (!removed.has(entry)) continue;
@@ -359,12 +392,7 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     const isForUncovered = (hook: HookEntry) => hook.metadata.appliesTo === 'uncovered-apps';
     if (!allHooks.some(isForUncovered)) return ownHooks;
     const own = new Set(ownHooks);
-    // A subclass can declare its base class's hook again for every app: both stay, as the base class's can have to run
-    // before others of the class, and the run skips the second (`mergeHookMetasIntoStageMap`)
-    const covering = ownHooks.filter(isForUncovered);
-    return allHooks.filter(
-      (hook) => own.has(hook) || (isForUncovered(hook) && !covering.some((ownHook) => isSameHook(ownHook, hook))),
-    );
+    return allHooks.filter((hook) => own.has(hook) || (isForUncovered(hook) && !isCoveredBy(ownHooks, hook)));
   }
 
   /**

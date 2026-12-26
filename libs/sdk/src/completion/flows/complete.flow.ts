@@ -158,8 +158,7 @@ export default class CompleteFlow extends FlowBase<typeof name> {
       reference = findCompletionReference(scope, ref);
     }
     const { prompt, resource } = reference;
-    if (!prompt && !resource) return undefined;
-    resolvedReferences.remember(rawInput, referenceKeyOf(ref), reference);
+    resolvedReferences.remember(rawInput, referenceKeyOf(ref), prompt || resource ? reference : undefined);
     if (prompt) return appOwnerIdOf(scope.prompts.lineageOf(prompt) ?? [], prompt.owner);
     return resource ? appOwnerIdOf(scope.resources.lineageOf(resource) ?? [], resource.owner) : undefined;
   }

@@ -30,7 +30,13 @@ import {
 } from '../common';
 import { FRONTMCP_CONTEXT, FrontMcpContextStorage, type FrontMcpContext } from '../context';
 import { runAsFlow } from '../context/running-flow';
-import { InternalMcpError, PublicMcpError, RequestContextNotAvailableError, UnauthorizedError } from '../errors';
+import {
+  EntryUpdatingError,
+  InternalMcpError,
+  PublicMcpError,
+  RequestContextNotAvailableError,
+  UnauthorizedError,
+} from '../errors';
 import { findMisconfiguration, misconfigurationBody } from '../errors/misconfiguration';
 import { entryContextStageOf } from '../hooks/entry-class-hooks';
 import {
@@ -70,6 +76,9 @@ const FAILED_OUTCOMES: ReadonlySet<StageOutcome> = new Set(['fail', 'abort', 'un
 
 /** Where a run's registry hooks start in a stage's order: before the flow's own steps of the same priority. */
 const REGISTRY_HOOK_ORDER_START = -1_000_000;
+
+/** How often a run looks its entry up, when the hooks changed each time: far more than the updates one lookup can meet. */
+const MAX_ENTRY_LOOKUPS = 10;
 
 interface StageResult {
   outcome: StageOutcome;
@@ -631,9 +640,19 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
     // Compute next order base after any class-defined entries.
     let orderBase = (this.baseStageOrderEnd ??= nextStageOrder(baseStages));
 
-    const hookOwnerId = (await (FlowClass as typeof FlowBase).resolveHookOwnerId?.(input, scope)) ?? this.ownerAppId;
+    let hookOwnerId: string | undefined;
+    let entryClass: Token | undefined;
+    let hooksRevision: number;
+    let lookups = 0;
+    do {
+      // The entry and its hooks are of one version of an ESM package: an update meanwhile has the entry found again.
+      // Up to a limit, as other code decides when the hooks come to rest: until then no entry runs
+      if (++lookups > MAX_ENTRY_LOOKUPS) throw new EntryUpdatingError();
+      hooksRevision = this.hooks.revision;
+      hookOwnerId = (await (FlowClass as typeof FlowBase).resolveHookOwnerId?.(input, scope)) ?? this.ownerAppId;
+      entryClass = await (FlowClass as typeof FlowBase).resolveHookEntryClass?.(input, scope);
+    } while (this.hooks.revision !== hooksRevision);
     // The entry class's `static` hooks need no instance, so they join from the first stage (#701).
-    const entryClass = await (FlowClass as typeof FlowBase).resolveHookEntryClass?.(input, scope);
     const entryStaticHooks = entryClass ? staticHooksFor(this.hooks.getClsHooks(entryClass, name), name) : [];
 
     // A hook declared on a CONTEXT-scoped provider runs on this run's instance of that provider.
@@ -732,7 +751,7 @@ export class FlowInstance<Name extends FlowName> extends FlowEntry<Name> {
         for (const key of Object.keys(stages)) {
           stages[key] = stages[key].filter((entry) => !leaving.has(sourceMetadataOf(entry.hook)));
         }
-        // One that left does not stand in for a hook that stays
+        // Where the stage runs again, one that left does not stand in for a hook that stays
         for (const hook of ran) if (leaving.has(sourceMetadataOf(hook))) ran.delete(hook);
       }
       const joiningOwnerHooks = joining.filter((hook) => nextOwnerHooks.includes(hook));
