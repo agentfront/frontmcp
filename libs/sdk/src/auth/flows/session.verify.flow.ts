@@ -22,7 +22,7 @@ import {
   type StaticAuthOptions,
   type TransparentAuthOptions,
 } from '../../common';
-import { WORKLOAD_TOKEN_REVOKED } from '../../common/utils/workload-owner.utils';
+import { revokedTokenDescription } from '../../common/utils/workload-owner.utils';
 
 import 'reflect-metadata';
 
@@ -35,6 +35,7 @@ import {
   buildUnauthorizedHeader,
   deriveTypedUser,
   isAnonymousSubject,
+  isIdJagToken,
   isJwt,
   isOwnServerToken,
   JwksService,
@@ -938,11 +939,13 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     const principal = await this.principalOf(claims);
     // The token's own workload is checked, whatever a principal resolver answers for it
     const { workload } = detectPrincipal(claims, { issuedHere: this.state.issuedHere === true });
-    if (workload && !(await this.workloadEntryIsLive(workload))) {
-      this.logger.warn('deriveUser: the workload entry of a WAG token is disabled or removed, returning 401');
+    const isLive = workload ? await this.workloadEntryIsLive(workload) : await this.assertedTokenIsLive(claims);
+    if (!isLive) {
+      const description = revokedTokenDescription(claims);
+      this.logger.warn(`deriveUser: ${description}, returning 401`);
       this.respond({
         kind: 'unauthorized',
-        prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, WORKLOAD_TOKEN_REVOKED),
+        prmMetadataHeader: buildInvalidTokenHeader(this.state.required.prmUrl, description),
       });
       return;
     }
@@ -956,6 +959,13 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     const auth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
     if (!auth?.isWorkloadEntryLive) return false;
     return auth.isWorkloadEntryLive(workload);
+  }
+
+  /** Whether a token this server issued for an ID-JAG names an entry that is still configured; true for any other. */
+  private async assertedTokenIsLive(claims: Record<string, unknown>): Promise<boolean> {
+    if (this.state.issuedHere !== true || !isIdJagToken(claims)) return true;
+    const auth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
+    return auth?.isIssuedTokenLive ? auth.isIssuedTokenLive(claims) : false;
   }
 
   /** Who the verified token speaks for: as its claims name it, or as the auth options' `principal` resolver decides. */

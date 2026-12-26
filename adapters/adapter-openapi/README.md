@@ -587,12 +587,74 @@ const adapter = new OpenapiAdapter({
 Hide inputs from the AI/users and inject values at request time. This is useful for tenant headers, correlation IDs, and
 other server-side data that shouldn't be exposed to MCP clients.
 
-An `inputKey` names an input of the tool, and a value injected for a key that is not one is not sent. The adapter
-warns at startup, once per tool and key, for a `perTool` or `generator` transform whose key is not an input of its tool,
-and for a `global` transform whose key is an input of no tool. The headers the HTTP client sets (`Authorization`,
-`Accept`, `Content-Type`, `Host`, `X-Forwarded-*`) are not inputs, and an object body that takes properties it doesn't
-name is one `body` input (up to 1.12.2 both were split into inputs a transform could fill): send such a header with
-`additionalHeaders` or `headersMapper`, and set a body property with `bodyMapper`.
+An `inputKey` is the name of a parameter or of a top-level body field of the operation, or an input of the tool. The
+injected value fills every parameter and top-level body field of that name, and the tool lists none of them. A name that
+a parameter and the body both have is two inputs (`queryId` and `bodyId` for `id`): `inputKey: 'id'` fills both, and a
+line at startup names them; `inputKey: 'queryId'` fills that one.
+
+- **A body that is one input**: an object body that takes properties it doesn't name (`additionalProperties`, `oneOf`)
+  is one `body` input. Its top-level property of that name is filled where the document names it, and is never the
+  caller's. The tool still lists it where it stands inside `oneOf`, `anyOf` or `allOf`: what the caller sends there is
+  checked like any other argument, and then replaced. Where only some of the variants name it, the value is sent only
+  when the call has the name (a line at startup names these places). A call that leaves out such a body or object sends
+  one with the server's value, unless it's required or the document requires another property in it. The document's
+  default for it is kept, without the names the server fills. When it has the name of a parameter beside the object, or
+  a name that only another object there declares, no object is sent. When the call gives one of its names in another
+  object, the default isn't sent; when the document requires the object, or the object requires that name, the call
+  fails. A GET or HEAD request has no body.
+- **An object whose properties are sent under their own names**: the same goes for it. An object in the query is sent
+  this way by default (`style: form`, `explode: true`), and one in a form where its `encoding` says so (`style: form`).
+  In a form that has a field of the name itself, a call that gives such an object the name too is refused.
+- **An optional body whose fields are inputs**: when no parameter has the name of the field, the body is sent with the
+  server's value also when the call gives none of its fields. A field that shares its name with a parameter is filled
+  only when the call gives another field of the body, or the server has a value for each.
+- **A value that is a list or an object** is sent only where the request can carry it. It is left out of an object whose
+  properties are sent under their own names (one in brackets, `style: deepObject`, takes it), of an optional field of a
+  form that can't hold it, such as a list of objects in `application/x-www-form-urlencoded`, and of an optional
+  parameter that shares the name and can't hold it, such as an object in a cookie. `bodyMapper` gets no such field
+  either. What the call sends under the name is dropped there all the same. A parameter or field the document requires
+  is not listed either: when it can't hold the value, or the server has none, every call fails, also where the document
+  has a default for it, and the error names it. Give that tool a `perTool` or `generator` transform for the one input
+  the value is for (`bodyId`), and the required one stays an argument of the call.
+- **A text that its place can't carry** makes the call fail, also where the parameter is optional: one with a line break
+  in a header, or one with a space or a `;` in a cookie that is sent as it is (`style: cookie`). In a path that is any
+  text a call can't give there either: an empty one, `.`, `..`, one that begins with `;` or contains a `/` or `\`, and
+  for a `matrix` parameter one with a `;`. (1.15.10 leaves the text out of an optional header, and percent-encodes it in
+  every cookie.)
+- **Nested objects and lists**: a property of an object inside the body is another field, and the items of a body that is
+  a list are not filled (a line at startup names them). Set these with `bodyMapper`.
+- **Objects that take any name**: when the document doesn't name the property in one, what a call sends under the name
+  is dropped, or replaced where the operation has the name in another place (a line at startup names these objects).
+- **Names**: the names of headers are compared without case, as HTTP does. Names in the query, the path, a cookie and
+  the body are exact: when an API reads the names in a JSON body without case, the document should name the field; other
+  spellings of the name are still sent there, before the server's value. In an object that is sent as pairs (a query, a
+  form or cookies), `ID` and `id[]` count as `id`.
+- **Credentials**: a value injected for the input of a security scheme (`securitySchemesInInput`) goes to that credential
+  alone. An optional parameter or body field of the same name is not listed, and not sent. One the document requires
+  stays an argument of the call: `pathWorkspace` when the scheme `workspace`, the path `/w/{workspace}` and the body
+  share the name. So does a field of an optional body whose fields are inputs (the tool doesn't know which of them the
+  document requires). Lines at startup name both kinds. A `perTool` or `generator` transform for its own input
+  (`pathWorkspace`) fills such a place, and `bodyMapper` a property of a body that is one input. In the adapter's other
+  tools a `global` value for such an input fills the input of that very name and nothing else: other parameters and body
+  fields of the name stay arguments of the call (a line at startup names them). A `perTool` or `generator` transform for
+  the name fills them. Where a credential is sent as a query parameter or a cookie, a property of that name in an
+  object whose properties are sent as parameters of the same kind is left out: the credential already has the name there.
+- **One place only**: for a value in one of the places, no entry for the name itself may apply to the tool. Give that
+  tool a `perTool` or `generator` entry for the one input (`queryId`), and the others one for `id`, instead of a
+  `global` entry. A body that is one input has no such choice: every entry for the name fills its property.
+- **An object for a whole input**: an object injected for an object whose properties are sent under their own names
+  can't have a property with the name of another parameter in the same place, of a credential the request sends there,
+  or of a property that only another object there declares. Every call fails then, whatever its arguments are, and the
+  error names `inputTransforms`. So does a call for which two entries send the very same name in two objects. A call
+  that gives one of the object's names in another object is refused. Inject the value for that parameter (`limit`)
+  instead of a property of the object.
+- **`null` and `undefined`**: when `inject` returns `undefined`, or `null` for a property of an object, nothing is sent
+  there, and what the call sends under the name is dropped all the same.
+
+A value injected for any other key is not sent. The adapter warns at startup, once per tool and key, for a `perTool` or
+`generator` transform whose key its tool doesn't have, and for a `global` transform whose key no tool has. The headers
+the HTTP client sets (`Authorization`, `Accept`, `Content-Type`, `Host`, `X-Forwarded-*`) are not inputs (up to 1.12.2 a
+transform could fill them): send such a header with `additionalHeaders` or `headersMapper`.
 
 ### Basic Usage
 

@@ -9,12 +9,12 @@ export {
 export {
   announceWagSupport,
   bindStaticWagEntries,
+  checkCompareAndSet,
   checkStaticIdsNotStored,
   checkWagRegistrySecret,
   checkWagRegistryTenantSetup,
   checkWagTenantSetup,
   prepareWagRegistryStore,
-  prepareWagReplayStore,
   resealWagRegistry,
   wagEntriesOf,
   wagRegistryPreviousSecrets,

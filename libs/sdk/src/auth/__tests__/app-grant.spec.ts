@@ -23,7 +23,7 @@ import {
 } from '../../common';
 import { AuthorizationRequiredError } from '../../errors';
 import type { Scope } from '../../scope/scope.instance';
-import { appIdOfEntry, assertAppGranted, isAppGranted } from '../app-grant';
+import { appIdOfEntry, appNotGrantedError, assertAppGranted, isAppGranted } from '../app-grant';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
 const AUDIENCE = 'http://127.0.0.1:8';
@@ -199,6 +199,22 @@ describe('the grant of an app', () => {
 
     expect(refusal().authUrl).toMatch(/\/oauth\/authorize\?app=desk&tool=desk-page&ticket=/);
     expect(() => assertAppGranted(scope, 'guide', 'guide-page', ada)).not.toThrow();
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an ID-JAG', { id_jag: { iss: 'https://acme.idp.example', entry: 'entry-1' } }],
+    ['a WAG', { gty: 'urn:ietf:params:oauth:grant-profile:wag' }],
+  ])('refuses the token of %s without a page: its entry says which apps it has', (_case, named) => {
+    const user = { iss: 'http://127.0.0.1:8', sub: 'ada', authorized_apps: ['guide'], ...named };
+    for (const caller of [{ user }, { extra: { user } }]) {
+      const refusal = appNotGrantedError(scope, { appId: 'desk', entryName: 'desk-page' }, caller as never);
+
+      expect(refusal.authUrl).toBeUndefined();
+      expect(refusal.message).toBe(
+        "desk-page can't be used: the app desk is not granted to this account. " +
+          "Your organization's administrator decides which apps it can use.",
+      );
+    }
   });
 
   it('is not asked for a tool that belongs to no app: the job tools, and the own tools of an agent', async () => {

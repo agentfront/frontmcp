@@ -16,7 +16,8 @@ import type { TenantResolver } from '../authorities/authorities.context';
 import { jsonWebKeySetSchema, jwkSchema } from '../common/jwt.types';
 import type { RawZodShape } from '../common/zod-utils';
 import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS } from '../dpop/dpop.constants';
-import { isSecureIdJagUrl } from '../id-jag/id-jag.config';
+import { idJagEntryProblems, isSecureIdJagUrl } from '../id-jag/id-jag.config';
+import { ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS, ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS } from '../id-jag/id-jag.constants';
 import { redisConfigSchema, type RedisConfig } from '../session/transport-session.types';
 import type { PrincipalResolver } from '../session/utils/principal';
 import type { IssuerTenants } from '../utils/issuer-tenants';
@@ -998,12 +999,25 @@ const idJagGrantEntrySchema = z
       .url()
       .refine(isSecureIdJagUrl, { message: 'auth.assertionGrants jwksUri must be https, or http on a loopback host' })
       .optional(),
+    discovery: z.boolean().optional(),
     subjectPrefix: z.string().optional(),
     subjects: z.enum(['provider', 'server']).optional(),
+    tenant: z.string().min(1).optional(),
+    audTenants: z.record(z.string(), z.string()).optional(),
     tenants: z.array(z.string().min(1)).optional(),
+    organization: z.string().min(1).optional(),
+    apps: z.array(z.string().min(1)).optional(),
+    accessTokenTtlSeconds: z.number().int().min(1).max(ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS).optional(),
+    maxAssertionLifetimeSeconds: z.number().int().min(1).max(ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS).optional(),
+    allowPublicClients: z.boolean().optional(),
   } satisfies RawZodShape<IdJagGrantEntry>)
-  .refine((entry) => !!entry.jwks || !!entry.jwksUri, {
-    message: 'auth.assertionGrants.issuers entries need jwks or jwksUri',
+  .superRefine((entry, ctx) => {
+    for (const problem of idJagEntryProblems(entry)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `auth.assertionGrants.issuers id-jag entry '${entry.id ?? entry.issuer}': ${problem}`,
+      });
+    }
   });
 
 /** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems, one entry per profile. */

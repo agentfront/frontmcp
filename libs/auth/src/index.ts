@@ -708,6 +708,7 @@ export {
   checkIncrementalSignIn,
   incrementalAuthRequiresSignIn,
   isSameSubject,
+  namesGrantToExpand,
   signInCanNameTicketUser,
   type IncrementalSignInOptions,
   type IncrementalSignInResult,

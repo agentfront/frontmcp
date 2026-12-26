@@ -1,7 +1,7 @@
 import {
+  AssertionGrantStartupError,
   bindWagEntry,
   checkWagEntryBinding,
-  claimWagKey,
   wagEntryBindingOf,
   wagTenantClaimFor,
   wagTenantClaimProblem,
@@ -33,7 +33,7 @@ export const WAG_EXPERIMENTAL_NOTICE = 'WAG support is experimental (draft-carle
  * A WAG configuration the server refuses to start with.
  * @experimental
  */
-export class WagStartupError extends Error {
+export class WagStartupError extends AssertionGrantStartupError {
   constructor(message: string) {
     super(message);
     this.name = 'WagStartupError';
@@ -70,76 +70,11 @@ export function announceWagSupport(logger: FrontMcpLogger, dpopRequired: boolean
 }
 
 /**
- * Where the replay store comes from, and the deployment it runs in.
+ * Refuse a store without compare-and-set when an entry counts its agents.
+ * @throws WagStartupError naming the entry
  * @experimental
  */
-export interface WagReplayStoreSetup {
-  /** The persistent token storage, when one is configured. */
-  persistent: StorageAdapter | undefined;
-  allowPerInstanceReplay: boolean;
-  /** `getRuntimeContext().deployment`. */
-  deployment: string;
-  logger: FrontMcpLogger;
-  /** A dedicated in-memory store, closed with the server. */
-  createMemory: () => Promise<StorageAdapter>;
-  /** The id of an entry that sets `maxAgents`, whose agents are counted with compare-and-set writes. */
-  agentCapEntry?: string;
-}
-
-/**
- * Probe the replay store with one conditional write and choose the store used jti records are kept in.
- * @throws WagStartupError when the store holds a record only per instance and `allowPerInstanceReplay` is off
- * @experimental
- */
-export async function prepareWagReplayStore(setup: WagReplayStoreSetup): Promise<WagStore> {
-  const { persistent, allowPerInstanceReplay, deployment, logger } = setup;
-  const candidate = persistent ?? (await setup.createMemory());
-  if (!(await hasConditionalWrite(candidate))) {
-    if (!allowPerInstanceReplay) {
-      throw new WagStartupError(
-        'The token storage has no conditional write, so a used WAG jti cannot be recorded once for every instance; ' +
-          'use Redis or SQLite token storage, or set auth.assertionGrants.allowPerInstanceReplay: true',
-      );
-    }
-    logger.warn(
-      'auth.assertionGrants.allowPerInstanceReplay: the token storage has no conditional write, so each instance ' +
-        'records used WAG jti values in its own memory',
-    );
-    return setup.createMemory();
-  }
-  if (setup.agentCapEntry !== undefined) await checkCompareAndSet(candidate, setup.agentCapEntry);
-  const inMemory = persistent === undefined || persistent instanceof MemoryStorageAdapter;
-  if (!inMemory) return candidate;
-  const multiInstance = deployment === 'distributed' || deployment === 'serverless';
-  if (multiInstance && !allowPerInstanceReplay) {
-    throw new WagStartupError(
-      `Used WAG jti values would be recorded in memory in a ${deployment} deployment, once per instance; use Redis ` +
-        'or SQLite token storage, or set auth.assertionGrants.allowPerInstanceReplay: true',
-    );
-  }
-  logger.warn(
-    multiInstance
-      ? `auth.assertionGrants.allowPerInstanceReplay: used WAG jti values are recorded in memory in a ${deployment} deployment, once per instance`
-      : `Used WAG jti values are recorded in memory (deployment: ${deployment}); configure Redis or SQLite token storage before running more than one instance`,
-  );
-  return candidate;
-}
-
-/** Whether one conditional write succeeds; false when the store has none, a throw for any other failure. */
-async function hasConditionalWrite(store: StorageAdapter): Promise<boolean> {
-  try {
-    await claimWagKey(store, `wag-probe:${randomUUID()}`, 1);
-    return true;
-  } catch (error) {
-    if (error instanceof StorageNotSupportedError) return false;
-    throw new WagStartupError(
-      `The WAG replay store could not be probed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-}
-
-/** Refuse a store without compare-and-set when an entry counts its agents. */
-async function checkCompareAndSet(store: WagStore, entryId: string): Promise<void> {
+export async function checkCompareAndSet(store: WagStore, entryId: string): Promise<void> {
   const key = `wag-probe:${randomUUID()}`;
   let swapped: boolean;
   try {

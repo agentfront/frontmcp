@@ -262,8 +262,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +760 for both: task status and roots questions sent by connection
   // Then +346 for both: roots questions sent on the stream of their call, and their answers over Streamable HTTP
   // Then +245 with the WebMCP plugin: an error reads the same before and after the server is loaded
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_555_593 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_563_420 },
+  // Then +3,266 and +3,264: the options of an id-jag entry with their startup checks, and what a refused call offers
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_558_859 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_566_684 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

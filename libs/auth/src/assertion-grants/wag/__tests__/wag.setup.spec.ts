@@ -49,8 +49,10 @@ describe('wagTenantSetupProblem', () => {
     expect(wagTenantSetupProblem(grantsWith(wagEntry({ tenant: 'acme' })), () => 'acme', {})).toMatch(/tenantClaim/);
   });
 
-  it('refuses a claim the token uses for another value', () => {
-    expect(wagTenantSetupProblem(grantsWith(wagEntry({ tenant: 'acme' })), 'sub', {})).toMatch(/cannot carry/);
+  it('refuses a claim with another meaning', () => {
+    for (const claim of ['sub', 'permissions', 'scopes', 'scp']) {
+      expect(wagTenantSetupProblem(grantsWith(wagEntry({ tenant: 'acme' })), claim, {})).toMatch(/cannot carry/);
+    }
     expect(wagTenantSetupProblem(grantsWith(wagEntry({ tenant: 'acme' })), 'server', { server: 'x' })).toMatch(
       /cannot carry/,
     );

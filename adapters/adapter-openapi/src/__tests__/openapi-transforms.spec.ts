@@ -629,7 +629,7 @@ describe('OpenapiAdapter - Input Transforms', () => {
     expect(meta.rawInputSchema?.required).not.toContain('tenant_id');
   });
 
-  it('lists no required input when the transforms fill every one', async () => {
+  it('lists no name as required when the transforms fill every required input', async () => {
     const { OpenAPIToolGenerator } = require('mcp-from-openapi');
 
     OpenAPIToolGenerator.fromJSON.mockResolvedValue({
@@ -646,7 +646,7 @@ describe('OpenapiAdapter - Input Transforms', () => {
 
     const { rawInputSchema } = getToolMeta(getFirstTool(await adapter.fetch()));
 
-    expect(rawInputSchema).toEqual({ type: 'object', properties: { offset: { type: 'number' } } });
+    expect(rawInputSchema).toEqual({ type: 'object', properties: { offset: { type: 'number' } }, required: [] });
   });
 
   it('should throw error for reserved inputKey __proto__', async () => {

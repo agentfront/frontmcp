@@ -68,7 +68,7 @@ export function wagTenantClaimProblem(
     return 'auth.tenant is a function, so auth.assertionGrants.tenantClaim must name the claim WAG tokens carry the tenant in';
   }
   if (WAG_TOKEN_RESERVED_CLAIMS.includes(claim) || Object.hasOwn(issuingServer, claim)) {
-    return `WAG tokens cannot carry their tenant in '${claim}', a claim they use for another value`;
+    return `WAG tokens cannot carry their tenant in '${claim}', a claim with another meaning`;
   }
   return undefined;
 }

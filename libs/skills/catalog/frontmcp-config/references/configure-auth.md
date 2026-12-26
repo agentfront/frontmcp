@@ -208,7 +208,7 @@ In production every provider address must be `https:`, or `http:` on a loopback 
 
 A provider's RSA key needs at least 1024 bits to verify a token (from 2.0, BC2-264): a token under a shorter one gets a 401, and the log names the key's length. A key below 2048 bits still verifies, with a warning.
 
-The provider's identity comes from its `id_token` only when it verifies against `jwksUri` with `iss` = the provider's `issuer` (or `additionalIssuers`), `aud` containing `clientId`, and a valid `exp`. A provider with no `issuer` never has its `id_token` used (one IdP key set can sign many tenants' tokens); FrontMCP asks `userInfoEndpoint` instead, and with neither the sign-in fails. A provider that names users through other issuers too (`additionalIssuers` with another issuer, or `verifyIssuer: false`) names a user only through an `id_token` that verifies; when the user would come from `userInfoEndpoint`, which names no issuer, the sign-in fails. With `issuer` set, a callback whose RFC 9207 `iss` names another server gets a 400. Set `issuer` for OIDC providers. When the provider says `email_verified: false`, so do the token that carries its `email` and `/oauth/userinfo`, in remote mode too (from 2.0, BC2-261).
+The provider's identity comes from its `id_token` only when it verifies against `jwksUri` with `iss` = the provider's `issuer` (or `additionalIssuers`), `aud` containing `clientId`, and a valid `exp`. A provider with no `issuer` never has its `id_token` used (one IdP key set can sign many tenants' tokens); FrontMCP asks `userInfoEndpoint` instead, and with neither the sign-in fails. A provider that names users through other issuers too (`additionalIssuers` with another issuer, or `verifyIssuer: false`) names a user only through an `id_token` that verifies; when the user would come from `userInfoEndpoint`, which names no issuer, the sign-in fails. With `issuer` set, a callback whose RFC 9207 `iss` names another server gets a 400. Set `issuer` for OIDC providers. Unless the provider says `email_verified: true`, the token that carries its `email` says `email_verified: false`, and so does `/oauth/userinfo`, in remote mode too (from 2.0, BC2-261).
 
 The token FrontMCP issues keeps the provider's `sub`. When a provider named the user, the token also names the issuer that named them in `sub_id`, an RFC 9493 subject identifier: `{ "format": "iss_sub", "iss": "<issuer>", "sub": "<sub>" }`; a user local mode named itself (its login form, `authenticate()`, a subject made from the email) gets `{ "format": "opaque", "id": "<sub>" }`. FrontMCP reads `sub_id` only from a token it signed itself. A user of the server's own issuer (remote mode's `provider`) is still the caller `<sub>`. A user of another issuer (one of `providerConfig.additionalIssuers`, any issuer with `verifyIssuer: false`, or in local mode any provider that named the subject) is that issuer and `<sub>` together: `principalIssuer` on the request, and the issuer in every per-caller key (CodeCall, `this.credentials`, Remember, the cache, idempotency, jobs, tasks, questions and persistent sessions). In a rule of `authorities` it is `user.sub` with the issuer, `issuer-principal:<encoded issuer>:<sub>`, and `user.subject` without it (BC2-240). Such an issuer places its users in the tenants `auth.issuerTenants` lists for it, and in no other (BC2-241). A refreshed token, and one an incremental authorization issues, keeps the issuer; `sub_id` in the claims of `authenticate()` or `forwardClaims` is dropped. A refresh token or code stored by an earlier release names neither. In remote mode it is read as `provider`'s user, unless the provider names users through other issuers too, and then the user signs in again. In local mode with `providers` the user signs in again too, since the grant may hold a provider's user; without `providers` it is used as before. An incremental authorization started with a token whose grant would be refused this way is a full sign-in. An access token issued by an earlier release names no issuer either, so until it expires its user is still the caller `<sub>`. In local mode a provider without `issuer` is named in `sub_id` by its token endpoint, since its `id_token` is never used. What was kept for a user under the bare `<sub>` (`this.credentials`, approvals, Remember and other per-caller state) is not found once they are named by issuer and `<sub>`, and signing in again does not bring it back.
 
@@ -311,19 +311,21 @@ auth: {
   mode: 'local',
   local: { issuer: 'https://mcp.example.com' }, // or FRONTMCP_PUBLIC_URL
   allowedScopes: ['chat.read', 'chat.history'],
+  tenant: 'tenant',
   assertionGrants: {
     issuers: [
       {
         profile: 'id-jag',
         id: 'acme-idp',
         issuer: 'https://acme.idp.example',
-        jwksUri: 'https://acme.idp.example/keys',
+        discovery: true, // or jwksUri, or jwks
         subjectPrefix: 'acme:',
-        tenants: ['acme'],
+        tenant: 'acme',
       },
     ],
   },
   dcr: {
+    // Only for a client that is not known by the URL of its own document (CIMD)
     clients: [
       {
         clientId: 'chat-agent',
@@ -336,19 +338,69 @@ auth: {
 },
 ```
 
+ChatGPT (managed authorization), Claude (auto-connect) and Okta (Cross App Access) are such providers. Copy the values from [ChatGPT's page](https://developers.openai.com/plugins/build/managed-authorization) and [Claude's page](https://claude.com/docs/connectors/building/enterprise-managed-auth), or from the customer's administrator, not from here:
+
+```typescript
+issuers: [
+  // The Issuer URL of the customer's ChatGPT workspace; the client is https://chatgpt.com/oauth/client.json
+  {
+    profile: 'id-jag',
+    id: 'acme-chatgpt',
+    issuer: 'https://auth.openai.com/issuers/ws_example',
+    discovery: true,
+    subjectPrefix: 'acme-chatgpt:',
+    tenant: 'acme',
+    organization: 'acme',
+  },
+  // The Issuer URL that Claude's auto-connect setup shows; the client is https://claude.ai/oauth/mcp-oauth-client-metadata/confidential_client
+  {
+    profile: 'id-jag',
+    id: 'acme-claude',
+    issuer: 'https://identity.anthropic.com/issuers/<issuer-id>',
+    discovery: true,
+    subjectPrefix: 'acme-claude:',
+    tenant: 'acme',
+    organization: 'acme',
+  },
+  // The customer's own Okta signs, for either assistant
+  {
+    profile: 'id-jag',
+    id: 'acme-okta',
+    issuer: 'https://acme.okta.com',
+    discovery: true,
+    subjectPrefix: 'acme-okta:',
+    tenant: 'acme',
+    organization: 'acme',
+  },
+],
+```
+
+Both assistants are CIMD clients (on by default) with keys in their document, so nothing is registered here. An `aud_tenant` they send is the tenant ID the customer's administrator entered: leave it empty, or enter the entry's `tenant`. ChatGPT offers this in beta for selected published plugins only; Claude takes custom connectors on Team and Enterprise plans too. Set `allowedScopes` to the scopes your tools need (published as `scopes_supported`): unset, only `openid profile email offline_access` are granted, and a client that asks for others alone, as Claude may in its request, gets `invalid_scope`.
+
 The server does not start with `assertionGrants` unless the issuer is pinned (`local.issuer`, `FRONTMCP_PUBLIC_URL` or `FRONTMCP_PUBLIC_HOST`) or `http.security.dnsRebindingProtection.allowedHosts` (or `FRONTMCP_ALLOWED_HOSTS`) lists the hosts it answers to; only a loopback issuer outside production is exempt, and the startup error names `FRONTMCP_PUBLIC_URL`. An assertion's `aud` is compared with one issuer: the pinned one, or, with only `allowedHosts`, the issuer of a request whose `Host` is on the list (a request on any other `Host` answers `400 invalid_grant`). The issued token's audience is the pinned resource, which the server accepts, besides the request's own resource URL, only on a token whose `gty` names an assertion grant.
 
 The assertion's header is checked before any client check, entry lookup or key fetch: it is at most 16,384 characters and a signed JWT (three parts), its `alg` is asymmetric (`RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA`), it has no `crit`, `jku`, `jwk`, `x5u`, `x5c` or `b64` and no nested JWT (`cty: 'JWT'`), and its `typ` (normalized as RFC 7515 does: lowercase, `application/` prepended when there is no `/`) chooses the profile: `application/oauth-id-jag+jwt` (so `oauth-id-jag+jwt` too) is an ID-JAG. No `typ`, or any other, answers `400 invalid_grant` ("The assertion's typ names no grant profile this server accepts; the platform must issue a typed grant"). An entry's `id` (`[a-z0-9-]{1,64}`) is optional and unique; keys are cached per entry, never per issuer string. Entries that share an `issuer` must name the same keys (the same `jwks`, or the same `jwksUri`), and two `id-jag` entries on one issuer are refused at startup.
 
-An ID-JAG request needs `client_id` (else `400 invalid_request`), and the client authenticates as registered (`dcr.clients`, a DCR client or a CIMD client; a public client by its `client_id`) before any key is fetched; it must list the grant in its `grantTypes`, else `401 invalid_client` or `400 unauthorized_client`. The ID-JAG is accepted only when it is signed by a key of its entry (`jwks` inline, or a `jwksUri` that is https, or http on a loopback host), its `iss` matches that entry exactly, its `aud` is exactly the issuer above (one value), it has `exp`, `iat`, `jti` and a non-empty string `sub`, its `client_id` is the client that authenticated, and its `resource`, if any, is this server; anything else answers `400 invalid_grant`. The token's `sub` is the ID-JAG's `sub` after the entry's `subjectPrefix`, and its `sub_id` names the entry's `issuer`: the person is a user of the provider, another caller than this server's user of the same `sub`, unless that provider is remote mode's own. With `subjects: 'server'` on the entry (default `'provider'`), for a provider that has the same person under the same subject as this server, the token has no `sub_id` and names this server's own user. The token carries the ID-JAG's `client_id`, `email`, `name` and `tenant`, and `gty` `urn:ietf:params:oauth:grant-type:jwt-bearer`, so `this.auth.principal.grantType` names the grant. With several `id-jag` entries, every entry but at most one needs a `subjectPrefix`, and no prefix may start another or overlap a reserved namespace (`anon:`, `client:`, `principal:`, `issuer-principal:`, `tenant-principal:`, `wag:`), else the server does not start; a subject from the unprefixed entry that starts with another entry's prefix, an `anon:` or `client:` subject, or one starting with `wag:` is refused. A person whose sign-in subject starts with `wag:` or `client:` (from `authenticate()`, the login page or an upstream provider) is refused too, whatever else is on (`client:` with `clientCredentials` off as well from 2.0, BC2-265). A `tenant` must be one of the entry's `tenants`, also when it is the only entry; any other `tenant`, and any at all for an entry without `tenants`, answers `400 invalid_grant`. So does an ID-JAG whose token names an unlisted tenant in another claim that `auth.tenant` reads, such as `email`, with `subjects: 'server'` too; the provider of remote mode, whose users are the server's own, is held to a list only when its entry has one. No two `id-jag` entries may list the same tenant (else the server does not start). With `auth.tenant: 'tenant'`, that tenant is the caller's (`this.auth.user.tenantId`). Its scopes are the ID-JAG's `scope` within `allowedScopes`, narrowed by a request `scope`. No refresh token is issued: the client presents the same ID-JAG again until it expires (draft §4.4.3). An ID-JAG bound to a key (`cnf.jkt`) is redeemed only with a DPoP proof by that key (see `auth.dpop`), and the token is bound to it. Discovery lists the grant in `grant_types_supported`, and the profiles of the listed entries in `authorization_grant_profiles_supported` (`'urn:ietf:params:oauth:grant-profile:id-jag'`), only with `assertionGrants` set.
+An ID-JAG request needs `client_id` (else `400 invalid_request`):
+
+- **Client** (BC2-344). It authenticates as registered (`dcr.clients`, a DCR client) or as its CIMD document says, whose document may leave out the authorization code grant, and it must list the jwt-bearer grant (else `400 unauthorized_client`). A CIMD document is fetched only after the ID-JAG verified for that client. A client that does not authenticate gets `401 invalid_client`, for an issuer without an entry too, unless the ID-JAG is bound to a key it proves with DPoP (`cnf.jkt`), or its entry has `allowPublicClients: true`, with which whoever holds an unused ID-JAG can redeem it.
+- **ID-JAG.** It is signed by a key of its entry (`jwks`, a `jwksUri` that is https or http on a loopback host, or `discovery: true`), its `iss` matches that entry exactly, its `aud` is exactly the issuer above (as text or a list of one), it has `exp`, `iat`, `jti` and a non-empty string `sub`, it lives at most `maxAssertionLifetimeSeconds` (default 600, max 3600), its `iat` is not in the future (30 s tolerance), and its `client_id` is that client. Every `resource`, in the ID-JAG and in the request, is this server. Anything else answers `400 invalid_grant`, and a request `resource` of another server `400 invalid_target` (BC2-344).
+- **Used once** (BC2-343). Each `iss` and `jti` is accepted once; no option turns this off. The use is recorded in the token storage after every other check. A storage without a conditional write, or memory in a `distributed` or `serverless` deployment, stops the start unless `assertionGrants.allowPerInstanceReplay: true` accepts a record per instance. A record in memory lasts as long as the process; use Redis or SQLite to keep it across a restart. A used ID-JAG and a storage outage both answer `400 invalid_grant` with the same text (the log says `already_used` or `use_not_recorded`): the client asks its provider for a new ID-JAG in both cases. No refresh token is issued; when the token ends, the client brings a new ID-JAG.
+- **Person.** The token's `sub` is the ID-JAG's `sub` after the entry's `subjectPrefix`, and its `sub_id` names the entry's `issuer`: the person is a user of the provider, another caller than this server's user of the same `sub`, unless that provider is remote mode's own. With `subjects: 'server'` on the entry (default `'provider'`), for a provider that has the same person under the same subject as this server, the token has no `sub_id` and names this server's own user. One person who comes through two entries is two callers. With several `id-jag` entries, every entry but at most one needs a `subjectPrefix`, and no prefix may start another or overlap a reserved namespace (`anon:`, `client:`, `principal:`, `issuer-principal:`, `tenant-principal:`, `wag:`), else the server does not start; the prefix is part of the stored identity, so do not change it later. A subject from the unprefixed entry that starts with another entry's prefix, an `anon:` or `client:` subject, one starting with `wag:`, or one equal to the client id is refused. A person whose sign-in subject starts with `wag:` or `client:` (from `authenticate()`, the login page or an upstream provider) is refused too, whatever else is on (`client:` with `clientCredentials` off as well from 2.0, BC2-265).
+- **Tenant** (BC2-344). Set at most one of: `tenant` (all people of the entry are in it), `audTenants` (a map from `aud_tenant` to your tenant; an unknown value, or none, is refused), `tenants` (the tenants the provider may name itself, in `tenant`, or in a claim the token keeps, `email`, `name` or `sub`, that a function `auth.tenant` reads). Two of them on one entry stop the start. With none, an ID-JAG that names a tenant is refused, except by the provider of remote mode in such a kept claim. The token carries the tenant in the claim a string `auth.tenant` names, or in `assertionGrants.tenantClaim` when it is a function (default `tenant` for `tenants`); no other claim of the ID-JAG is copied there, so with `auth.tenant: 'org_id'` one that says `org_id` and not `tenant` names no tenant. A claim with another meaning stops the start: one tokens use for another value (`email`), or one that scopes, roles, permissions or the user are read from (`permissions`, `scp`, what `authorities.claimsMapping` names for them). An ID-JAG whose `tenant` a function `auth.tenant` does not read is refused. An `aud_tenant` or `tenant` that differs from the entry's tenant answers `400 invalid_grant`, and so does an ID-JAG that leaves its person without a tenant, unless `auth.tenantRequired` is `false`. With `auth.tenant: 'tenant'`, that tenant is the caller's (`this.auth.user.tenantId`).
+- **Organization.** Two `id-jag` entries may name the same tenant only when both have the same `organization` (the customer, in your own words): ChatGPT and Claude of one customer, or two workspaces. Otherwise the server does not start.
+- **Token.** It carries the ID-JAG's `client_id`, `name` and `email` (with `email_verified: false` unless the provider said `true`), its `scope` within `allowedScopes` and the request's `scope` (a request for scopes of which none is left answers `400 invalid_scope` and does not use up the ID-JAG; an ID-JAG without `scope` gives a token without scopes), `gty` `urn:ietf:params:oauth:grant-type:jwt-bearer`, so `this.auth.principal.grantType` names the grant, and `id_jag`, the entry it was issued under. It lives `accessTokenTtlSeconds` (default and max 3600). With `incrementalAuth` on it reaches the entry's `apps`, by default none, and nothing adds to them: a call into another app is refused without a link to authorize it, except into an app with `auth: { mode: 'public' }`, which `incrementalAuth.skippedAppBehavior: 'require-auth'` closes too. A key-bound ID-JAG gives a token bound to the same key (see `auth.dpop`).
+- **When the entry ends** (BC2-345). Each request compares the token with the configured entries. A removed entry ends its tokens at once, and so does a change of anything but `id` and the two lifetimes, such as another pinned key, or of `JWT_SECRET`; the client then brings a new ID-JAG. While instances with the old and the new entries run side by side, they refuse each other's tokens. Restoring the former entry, or going back to a release candidate, lets its unexpired tokens work again: change `JWT_SECRET` first.
+
+Discovery lists the grant in `grant_types_supported`, and the profiles of the listed entries in `authorization_grant_profiles_supported` (`'urn:ietf:params:oauth:grant-profile:id-jag'`), only with `assertionGrants` set.
 
 **Workload Authorization Grants** (`profile: 'wag'`, experimental, from 2.0.0, local and remote mode): an agent that runs with no user presents a JWT its platform's Workload Identity Provider signed ([draft-carleton-workload-authz-grant-02](https://datatracker.ietf.org/doc/draft-carleton-workload-authz-grant/), as the MCP Workload Identity Federation extension profiles it), and gets this server's token for itself. The server trusts the provider once, through a `wag` entry, instead of registering each agent as a client. Which grant fits:
 
-| Caller                                                                  | Grant                                           | What the server holds                                     |
-| ----------------------------------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------- |
-| A person, through an enterprise identity provider, with no sign-in here | ID-JAG (`profile: 'id-jag'`)                    | An `id-jag` entry, and a registered client for each agent |
-| A workload on a platform that issues WAGs, with no user                 | WAG (`profile: 'wag'`)                          | One `wag` entry per provider; no client per agent         |
-| A service you register yourself, with a secret or key                   | `client_credentials` (`auth.clientCredentials`) | A `dcr.clients` entry per service                         |
+| Caller                                                                  | Grant                                           | What the server holds                              |
+| ----------------------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
+| A person, through an enterprise identity provider, with no sign-in here | ID-JAG (`profile: 'id-jag'`)                    | An `id-jag` entry, and a client that authenticates |
+| A workload on a platform that issues WAGs, with no user                 | WAG (`profile: 'wag'`)                          | One `wag` entry per provider; no client per agent  |
+| A service you register yourself, with a secret or key                   | `client_credentials` (`auth.clientCredentials`) | A `dcr.clients` entry per service                  |
 
 ```typescript
 auth: {

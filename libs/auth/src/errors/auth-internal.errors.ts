@@ -343,3 +343,13 @@ export class CredentialStoreUnavailableError extends AuthInternalError {
     return { provider: this.provider, store: this.store, operation: this.operation, retryable: true };
   }
 }
+
+/**
+ * Thrown when claims of a token issued for an assertion grant (`auth.assertionGrants`) would start or continue another
+ * grant: that token ends with its entry, so nothing that outlives it is made from it.
+ */
+export class GrantFromAssertionError extends AuthInternalError {
+  constructor() {
+    super('A token issued for an assertion grant starts no other grant', 'GRANT_FROM_ASSERTION');
+  }
+}

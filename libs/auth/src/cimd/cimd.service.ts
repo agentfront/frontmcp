@@ -9,6 +9,7 @@ import type { JSONWebKeySet } from 'jose';
 
 import { isRedirectResponse, trimTrailing } from '@frontmcp/utils';
 
+import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
 import { verifyClientAssertion, type ClientAssertionCheck } from './cimd-client-assertion';
 import {
   conditionalHeadersOf,
@@ -243,12 +244,14 @@ export class CimdService {
    * Check that this server can honor the client as its document declares it: it authenticates at the token
    * endpoint with `none`, or with `private_key_jwt` and exactly one of `jwks` / `jwks_uri` (a public document holds
    * no shared secret, so `client_secret_*` is refused), and it uses the authorization code grant with
-   * `response_type=code`.
+   * `response_type=code`. A client that redeems an assertion (`grantType` is the jwt-bearer grant) never comes to the
+   * authorization endpoint for it, so its document may leave that grant and response type out.
    *
    * @param metadata - The client's metadata document
+   * @param grantType - The grant the client asks for a token with
    * @throws CimdValidationError naming each declaration this server cannot honor
    */
-  assertSupportedClient(metadata: ClientMetadataDocument): void {
+  assertSupportedClient(metadata: ClientMetadataDocument, grantType?: string): void {
     const problems: string[] = [];
     const method = metadata.token_endpoint_auth_method;
     if (method === 'private_key_jwt') {
@@ -256,10 +259,11 @@ export class CimdService {
     } else if (method !== 'none') {
       problems.push(`token_endpoint_auth_method "${method}" is not supported, only "none" or "private_key_jwt"`);
     }
-    if (!metadata.grant_types.includes('authorization_code')) {
+    const signsPeopleIn = grantType !== JWT_BEARER_GRANT_TYPE;
+    if (signsPeopleIn && !metadata.grant_types.includes('authorization_code')) {
       problems.push('grant_types must include "authorization_code"');
     }
-    if (!metadata.response_types.includes('code')) {
+    if (signsPeopleIn && !metadata.response_types.includes('code')) {
       problems.push('response_types must include "code"');
     }
     if (problems.length > 0) {

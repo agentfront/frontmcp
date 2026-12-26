@@ -2,6 +2,8 @@
 import {
   credentialUserOwner,
   grantTimesOfToken,
+  isAssertionGrantToken,
+  namesGrantToExpand,
   signInClaimsOf,
   signIncrementalAuthTicket,
   subjectIdIssuerOf,
@@ -72,8 +74,49 @@ export function assertAppGranted(
   authInfo: Partial<AuthInfo> | undefined,
 ): void {
   if (appId === undefined || isAppGranted(scope, appId, authInfo)) return;
+  throw appNotGrantedError(scope, { appId, entryName }, authInfo);
+}
+
+/** What a caller asked for whose token was not granted its app. */
+interface AppRefusal {
+  appId: string;
+  entryName: string;
+  /** The name to tell the caller. @default entryName */
+  toolId?: string;
+  /** The scopes the tool asks of its auth providers. */
+  requiredScopes?: string[];
+}
+
+/**
+ * The refusal of a caller whose token was not granted an app: with the page to authorize it, or for the token of an
+ * assertion grant (an ID-JAG or a WAG) without one. Its entry's `apps` say what it reaches, and no page adds to them.
+ */
+export function appNotGrantedError(
+  scope: Pick<ScopeEntry, 'auth' | 'fullPath'>,
+  { appId, entryName, toolId = entryName, requiredScopes }: AppRefusal,
+  authInfo: Partial<AuthInfo> | undefined,
+): AuthorizationRequiredError {
+  if (holdsAssertionGrantToken(scope, authInfo)) {
+    const message =
+      `${toolId} can't be used: the app ${appId} is not granted to this account. ` +
+      "Your organization's administrator decides which apps it can use.";
+    return new AuthorizationRequiredError({ appId, toolId, message });
+  }
   const authUrl = progressiveAuthUrl(scope, appId, entryName, authInfo);
-  throw new AuthorizationRequiredError({ appId, toolId: entryName, authUrl });
+  return new AuthorizationRequiredError({ appId, toolId, authUrl, requiredScopes });
+}
+
+/** The claims of the caller's token: at `extra.user` on the web/worker transport, at the top level on the Node one. */
+function tokenUserOf(authInfo: Partial<AuthInfo> | undefined): AuthInfo['user'] | undefined {
+  const extraUser = (authInfo?.extra as { user?: AuthInfo['user'] } | undefined)?.user;
+  return extraUser?.sub ? extraUser : authInfo?.user;
+}
+
+/** Whether this server issued the caller's token for an assertion grant: only one with a signing secret issues tokens. */
+function holdsAssertionGrantToken(scope: Pick<ScopeEntry, 'auth'>, authInfo: Partial<AuthInfo> | undefined): boolean {
+  const { signingSecret } = (scope.auth ?? {}) as { signingSecret?: string };
+  const user = tokenUserOf(authInfo);
+  return !!signingSecret && user !== undefined && isAssertionGrantToken(user as Record<string, unknown>);
 }
 
 /**
@@ -106,7 +149,7 @@ export function progressiveAuthUrl(
 
 /**
  * Mint a single-use, short-lived incremental-authorization ticket for the verified caller. Returns undefined when the
- * scope has no local signing secret or the request has no verified subject.
+ * scope has no local signing secret, the request has no verified subject, or their token names no grant to expand.
  */
 function mintIncrementalTicket(
   scope: Pick<ScopeEntry, 'auth' | 'fullPath'>,
@@ -114,16 +157,13 @@ function mintIncrementalTicket(
   toolId: string,
   authInfo: Partial<AuthInfo> | undefined,
 ): string | undefined {
-  // The verified user sits at `extra.user` on the web/worker transport and at the top level on the Node one. Read
-  // both, or the ticket is silently omitted on the worker and every incremental link falls back to a full login.
-  const extraUser = (authInfo?.extra as { user?: { sub?: string; email?: string; name?: string } } | undefined)?.user;
-  const user = extraUser?.sub ? extraUser : authInfo?.user;
+  const user = tokenUserOf(authInfo);
   if (!user?.sub) return undefined;
   const sub = user.sub;
 
   const auth = scope.auth as { signingSecret?: string; userStoreIssuer?: string } | undefined;
   const secret = auth?.signingSecret;
-  if (!secret) return undefined;
+  if (!secret || !namesGrantToExpand(user as Record<string, unknown>, scope.auth?.options)) return undefined;
   // Only a server with a signing secret verified this token with its own key, so its `sub_id` is its own claim.
   const subjectIssuer = subjectIdIssuerOf(user as Record<string, unknown>);
   const subjectOrigin = subjectIdOriginOf(user as Record<string, unknown>);

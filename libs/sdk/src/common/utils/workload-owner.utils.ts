@@ -1,4 +1,4 @@
-import { isAuthPrincipal, isWorkloadSubject } from '@frontmcp/auth';
+import { isAuthPrincipal, isIdJagToken, isWorkloadSubject } from '@frontmcp/auth';
 
 /**
  * The Workload Identity Provider entry a WAG token this server issued names: the entry id and the provider's issuer.
@@ -19,7 +19,15 @@ export interface WorkloadOwnerRef {
 export const WORKLOAD_ENTRY_DISABLED = 'entry_disabled';
 
 /** The `invalid_token` description of a WAG token whose entry is no longer live. */
-export const WORKLOAD_TOKEN_REVOKED = 'The workload identity provider entry of this token was disabled or removed';
+const WORKLOAD_TOKEN_REVOKED = 'The workload identity provider entry of this token was disabled or removed';
+
+/** The `invalid_token` description of an ID-JAG's token whose entry is no longer the one it was issued under. */
+const ASSERTED_TOKEN_REVOKED = 'The identity provider entry of this token was changed or removed';
+
+/** The `invalid_token` description of a token whose assertion grant entry is no longer live. */
+export function revokedTokenDescription(claims: Readonly<Record<string, unknown>>): string {
+  return isIdJagToken(claims) ? ASSERTED_TOKEN_REVOKED : WORKLOAD_TOKEN_REVOKED;
+}
 
 /** The auth instance's check of a workload owner (`LocalPrimaryAuth.isWorkloadOwnerLive`). */
 interface WorkloadOwnerCheck {

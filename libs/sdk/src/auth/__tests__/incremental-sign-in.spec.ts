@@ -14,10 +14,15 @@ import {
   type GrantTimes,
 } from '@frontmcp/auth';
 
-import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import {
+  createTestFetchServer,
+  rpc20260728,
+  type TestFetchServer,
+} from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   approveClient,
   authorizePath,
+  callToolWithToken,
   CookieJar,
   decodeJwtPayload,
   disposeServers,
@@ -137,6 +142,41 @@ function ticketFor(scope: Scope, sub: string, clientId?: string, grantTimes?: Gr
     },
     auth.signingSecret ?? '',
   );
+}
+
+/** An access token of `user-ada` for Notes; without `grantTimes`, as a version that named no start of a grant issued it. */
+function accessTokenOf(scope: Scope, grantTimes?: GrantTimes): Promise<string> {
+  const user = { sub: 'user-ada', subjectOrigin: 'server' as const };
+  const origin = `http://${HOST}`;
+  const apps = { authorizedAppIds: ['notes'] };
+  return localAuthOf(scope).signAccessToken(user, ['openid'], origin, apps, origin, undefined, CLIENT_ID, grantTimes);
+}
+
+/** The parameters of the link a call to Tasks answers with, for a token that does not cover it. */
+async function appLinkOf(server: TestFetchServer, token: string): Promise<URLSearchParams> {
+  const headers = { host: HOST, authorization: `Bearer ${token}` };
+  const call = { name: 'list_tasks', arguments: {} };
+  const { message } = await rpc20260728(server.handler, 'tools/call', call, { headers });
+  const { _meta } = message.result as { _meta: Record<string, unknown> };
+  return new URL(String(_meta['authUrl']), `http://${HOST}`).searchParams;
+}
+
+/** Open such a link as its client does and answer the page, with a sign-in or without one: the token it leads to. */
+async function tokenFromLink(server: TestFetchServer, link: URLSearchParams, apiKey?: string): Promise<string> {
+  const browser = new CookieJar();
+  const client = { client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'st' };
+  const path = authorizePath({ ...Object.fromEntries(link), ...client });
+  const page = await (await httpGet(server.handler, path, HOST, {}, browser)).text();
+  const code = redirectParams(await signInOn(server, page, browser, apiKey)).get('code') ?? '';
+  const request = { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI };
+  return String((await exchangeCode(server.handler, request, HOST)).body['access_token']);
+}
+
+/** The token a server that admits anonymous callers gives one. */
+async function anonymousToken(server: TestFetchServer): Promise<string> {
+  const form = { grant_type: 'anonymous', client_id: CLIENT_ID };
+  const response = await postForm(server.handler, '/oauth/token', form, HOST);
+  return String(((await response.json()) as Record<string, unknown>)['access_token']);
 }
 
 /** Sign `apiKey`'s user in with an ordinary authorization in `browser`, which keeps the signed-in-browser cookie. */
@@ -428,9 +468,46 @@ describe('incrementalAuth.requireSignIn by default', () => {
   it('with requireSignIn: false, adds the app without a sign-in in any browser, as 1.x did', async () => {
     const { server, scope } = await localServer(false);
 
-    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), new CookieJar())).text();
-
+    const browser = new CookieJar();
+    const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), browser)).text();
     expect(page).toContain('Authorization Required');
+
+    const code = redirectParams(await signInOn(server, page, browser)).get('code') ?? '';
+    const { body } = await exchangeCode(server.handler, { code, clientId: CLIENT_ID, redirectUri: REDIRECT_URI }, HOST);
+    const claims = decodeJwtPayload(String(body['access_token']));
+    expect(claims).toMatchObject({ sub: 'user-ada', frontmcp_grant_start: expect.any(Number) });
+  });
+
+  it.each([true, false])(
+    'with requireSignIn: %s, the link for a token an earlier version issued asks for an ordinary sign-in',
+    async (requireSignIn) => {
+      const { server, scope } = await localServer(requireSignIn);
+      const earlier = await appLinkOf(server, await accessTokenOf(scope));
+      const current = await appLinkOf(server, await accessTokenOf(scope, { startedAt: Date.now() }));
+      expect([earlier.has('ticket'), current.has('ticket')]).toEqual([false, true]);
+
+      const token = await tokenFromLink(server, earlier, 'ada-key');
+
+      expect(decodeJwtPayload(token)).toMatchObject({ sub: 'user-ada', authorized_apps: ['notes', 'tasks'] });
+      expect((await callToolWithToken(server.handler, 'list_tasks', token, HOST)).result).toEqual({ tasks: [] });
+    },
+  );
+
+  it('asks an anonymous caller for an ordinary sign-in at the link', async () => {
+    const { server } = await localServer(true, { allowDefaultPublic: true });
+
+    const token = await tokenFromLink(server, await appLinkOf(server, await anonymousToken(server)), 'ada-key');
+
+    expect(decodeJwtPayload(token)).toMatchObject({ sub: 'user-ada', authorized_apps: ['notes', 'tasks'] });
+  });
+
+  it('with requireSignIn: false, adds the app for an anonymous caller without a sign-in', async () => {
+    const { server } = await localServer(false, { allowDefaultPublic: true });
+    const caller = await anonymousToken(server);
+
+    const token = await tokenFromLink(server, await appLinkOf(server, caller));
+
+    expect(decodeJwtPayload(token)).toMatchObject({ sub: decodeJwtPayload(caller)['sub'], authorized_apps: ['tasks'] });
   });
 });
 

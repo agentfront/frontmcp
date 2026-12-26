@@ -73,6 +73,18 @@ describe('eventSubscriberOf', () => {
     expect(identity?.subscriber).not.toHaveProperty('tenantId');
   });
 
+  it("stores the entry a person's ID-JAG was redeemed under, also when a claimsResolver answers other claims", () => {
+    const issuer = 'https://acme.idp.example';
+    const authInfo = { user: { ...signedIn.user, id_jag: { iss: issuer, entry: 'entry-1' } } };
+    const resolving = new AuthoritiesContextBuilder({ claimsResolver: () => ({ claims: { team: 'crm' } }) as never });
+
+    for (const contextBuilder of [undefined, resolving]) {
+      expect(eventSubscriberOf(authInfo, contextBuilder)?.subscriber.idJagEntry).toEqual({ issuer, entry: 'entry-1' });
+    }
+    expect(eventSubscriberOf(authInfo, resolving)?.subscriber.claims).not.toHaveProperty('id_jag');
+    expect(eventSubscriberOf(signedIn)?.subscriber).not.toHaveProperty('idJagEntry');
+  });
+
   it("stores the entry id and provider issuer of a WAG principal's subscription", () => {
     const workload = { issuer: 'https://wip.acme.example', subject: 'agent-7', entry: 'acme-agents' };
     const authInfo = {

@@ -8,6 +8,7 @@ import { isOwnResource } from '../own-resource';
 import {
   grantTimeClaims,
   grantTimesOfToken,
+  isIssuedWithoutGrantStart,
   isReservedJwtClaim,
   isUnverifiedEmail,
   signInClaimsOf,
@@ -29,6 +30,7 @@ describe('signInClaimsOf', () => {
 
     expect(signInClaimsOf({ ...claims, [ISSUING_SERVER_CLAIM]: 'desk' })).toEqual({ tenant: 'acme' });
     expect(isReservedJwtClaim('authorized_apps')).toBe(true);
+    expect(isReservedJwtClaim('id_jag')).toBe(true);
     expect(isReservedJwtClaim('tenant')).toBe(false);
   });
 });
@@ -70,6 +72,15 @@ describe('grantTimeClaims and grantTimesOfToken', () => {
     expect(grantTimesOfToken({ iat: 1_700_000_500, auth_time: '1700000000' })).toEqual(issued);
     expect(grantTimesOfToken({ iat: 1_700_000_500, frontmcp_grant_start: 1_800_000_000 })).toEqual(issued);
     expect(grantTimesOfToken({})).toBeUndefined();
+  });
+
+  it('tells a token this server issued without the start of a grant from any other', () => {
+    const issuedHere = { frontmcp_server: 'desk', iat: 1_700_000_500 };
+
+    expect(isIssuedWithoutGrantStart(issuedHere)).toBe(true);
+    expect(isIssuedWithoutGrantStart({ ...issuedHere, frontmcp_grant_start: '1700000000' })).toBe(true);
+    expect(isIssuedWithoutGrantStart({ ...issuedHere, ...grantTimeClaims({ startedAt }) })).toBe(false);
+    expect(isIssuedWithoutGrantStart({ iat: 1_700_000_500 })).toBe(false);
   });
 });
 
@@ -275,11 +286,10 @@ describe('unforwardedTenantClaim', () => {
 });
 
 describe('isUnverifiedEmail', () => {
-  it('is true only when the claims say false, as a boolean or as text', () => {
-    expect([false, 'false'].map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual([true, true]);
-    expect([true, 'true', undefined, null, 0].map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual(
-      Array(5).fill(false),
-    );
-    expect(isUnverifiedEmail(undefined)).toBe(false);
+  it('is false only when the claims say true, as a boolean or as text', () => {
+    expect([true, 'true'].map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual([false, false]);
+    const others = [false, 'false', undefined, null, 1, 'yes'];
+    expect(others.map((email_verified) => isUnverifiedEmail({ email_verified }))).toEqual(others.map(() => true));
+    expect(isUnverifiedEmail(undefined)).toBe(true);
   });
 });

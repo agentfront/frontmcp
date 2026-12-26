@@ -11,7 +11,12 @@ import { browserFetch } from './browser-fetch';
 const JWT_SECRET = 'orchestrated-e2e-shared-secret-0123456789';
 const REDIRECT_URI = 'http://127.0.0.1:65000/callback';
 
-const nour = { sub: 'github-nour', email: 'nour@github.example.com', name: 'Nour' };
+const nour = {
+  sub: 'github-nour',
+  email: 'nour@github.example.com',
+  name: 'Nour',
+  claims: { email_verified: true },
+};
 const omar = { sub: 'github-omar', email: 'omar@github.example.com', name: 'Omar' };
 const lina: MockTestUser = { sub: 'github-lina' };
 const slackOmar = { sub: 'slack-omar', email: 'omar@slack.example.com', name: 'Omar Slack' };
@@ -169,6 +174,8 @@ test.describe.each([
     expect(second['sub']).toBe(omar.sub);
     expect(first['email']).toBe(nour.email);
     expect(first).not.toHaveProperty('email_verified');
+    // GitHub does not say whether this one is verified
+    expect(second['email_verified']).toBe(false);
   });
 
   test('takes the email and name only from the account that names the user', async ({ server }) => {

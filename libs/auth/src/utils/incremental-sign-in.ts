@@ -1,3 +1,6 @@
+import { isAnonymousSubject } from '../authorities/authorities.context';
+import { isIssuedWithoutGrantStart } from './sign-in-claims';
+
 /** The options that decide whether an "authorize this app" link asks for a sign-in. */
 export interface IncrementalSignInOptions {
   mode?: string;
@@ -18,6 +21,19 @@ export function incrementalAuthRequiresSignIn(options: object | undefined): bool
   const { mode, incrementalAuth } = (options ?? {}) as IncrementalSignInOptions;
   if (mode !== 'local' && mode !== 'remote') return false;
   return incrementalAuth !== undefined && incrementalAuth.enabled !== false && incrementalAuth.requireSignIn !== false;
+}
+
+/**
+ * Whether a caller's link may add an app to what they have. A token of this server without the start of a grant, as an
+ * earlier version issued them, has none, so its link is an ordinary sign-in. An anonymous caller never signed in: their
+ * link adds the app where `requireSignIn: false` asks nobody to, and is an ordinary sign-in elsewhere.
+ */
+export function namesGrantToExpand(
+  tokenClaims: Readonly<Record<string, unknown>>,
+  options: object | undefined,
+): boolean {
+  if (!isIssuedWithoutGrantStart(tokenClaims)) return true;
+  return isAnonymousSubject(tokenClaims['sub']) && !incrementalAuthRequiresSignIn(options);
 }
 
 /** Whether that sign-in can name the ticket's user: local mode's sign-in page names only users the server named. */

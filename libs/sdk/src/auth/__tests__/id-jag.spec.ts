@@ -7,6 +7,7 @@ import 'reflect-metadata';
 import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'jose';
 
 import { ID_JAG_GRANT_PROFILE, JWT_BEARER_GRANT_TYPE } from '@frontmcp/auth';
+import { resetRuntimeContext } from '@frontmcp/utils';
 
 import {
   createTestFetchServer,
@@ -26,6 +27,9 @@ import {
   redirectParams,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
+
+jest.setTimeout(30_000);
 
 @Tool({ name: 'whoami', inputSchema: {} })
 class WhoAmITool extends ToolContext {
@@ -37,6 +41,16 @@ class WhoAmITool extends ToolContext {
 
 @App({ id: 'chat', name: 'Chat', tools: [WhoAmITool] })
 class ChatApp {}
+
+@Tool({ name: 'list_deals', inputSchema: {} })
+class ListDealsTool extends ToolContext {
+  async execute() {
+    return { deals: [] };
+  }
+}
+
+@App({ id: 'crm', name: 'CRM', tools: [ListDealsTool] })
+class CrmApp {}
 
 const HOST = 'chat.example.com';
 const ISSUER = `http://${HOST}`;
@@ -66,7 +80,11 @@ const grants = (...issuers: Array<Record<string, unknown>>) => ({
   issuers: issuers.map((issuer) => ({ profile: 'id-jag', jwks: { keys: [idpJwk] }, ...issuer })),
 });
 
-async function serverWith(extra: Record<string, unknown> = {}) {
+async function serverWith(
+  extra: Record<string, unknown> = {},
+  apps: FrontMcpConfigInput['apps'] = [ChatApp],
+  options: Partial<FrontMcpConfigInput> = {},
+) {
   const auth = {
     mode: 'local',
     local: { issuer: ISSUER },
@@ -93,7 +111,7 @@ async function serverWith(extra: Record<string, unknown> = {}) {
     },
     ...extra,
   } as NonNullable<FrontMcpConfigInput['auth']>;
-  const server = await createTestFetchServer({ info: { name: 'id-jag', version: '1.0.0' }, apps: [ChatApp], auth });
+  const server = await createTestFetchServer({ info: { name: 'id-jag', version: '1.0.0' }, apps, auth, ...options });
   servers.push(server);
   return server;
 }
@@ -178,15 +196,18 @@ describe('ID-JAG grant (SEP-990)', () => {
     });
   });
 
-  it('says in the access token that the provider did not verify the email', async () => {
+  it('says in the access token that the provider did not verify the email, unless it says it did', async () => {
     const server = await serverWith();
 
-    const issued = await redeem(server, await idJag({ email_verified: false }));
-
-    expect(decodeJwtPayload(issued.body['access_token'] as string)).toMatchObject({
-      email: 'dana@acme.example',
-      email_verified: false,
-    });
+    for (const says of [{}, { email_verified: false }]) {
+      const issued = await redeem(server, await idJag(says));
+      expect(decodeJwtPayload(issued.body['access_token'] as string)).toMatchObject({
+        email: 'dana@acme.example',
+        email_verified: false,
+      });
+    }
+    const verified = await redeem(server, await idJag({ email_verified: true }));
+    expect(decodeJwtPayload(verified.body['access_token'] as string)).not.toHaveProperty('email_verified');
   });
 
   it('names the identity provider without the slash its issuer has at the end', async () => {
@@ -209,25 +230,37 @@ describe('ID-JAG grant (SEP-990)', () => {
     expect(claims).not.toHaveProperty('sub_id');
   });
 
-  it('accepts the same ID-JAG again while it is valid (draft §4.4.3)', async () => {
+  it('redeems an ID-JAG once, and another one of the same person after it', async () => {
     const server = await serverWith();
     const assertion = await idJag();
 
     expect((await redeem(server, assertion)).status).toBe(200);
-    expect((await redeem(server, assertion)).status).toBe(200);
+    expect(await redeem(server, assertion)).toEqual({
+      status: 400,
+      body: { error: 'invalid_grant', error_description: 'The identity assertion was refused' },
+    });
+    expect((await redeem(server, await idJag())).status).toBe(200);
   });
 
-  it('ignores a resource that is not a string, as an ID-JAG takes none', async () => {
+  it('takes a resource that names this server, and answers invalid_target for another', async () => {
     const server = await serverWith();
-    const response = await server.handler(
-      new Request(`http://${HOST}/oauth/token`, {
-        method: 'POST',
-        headers: { host: HOST, 'content-type': 'application/json', authorization: basic(AGENT_ID, AGENT_SECRET) },
-        body: JSON.stringify({ grant_type: JWT_BEARER_GRANT_TYPE, assertion: await idJag(), resource: null }),
-      }),
-    );
+    const sendJson = async (resource: unknown) => {
+      const response = await server.handler(
+        new Request(`http://${HOST}/oauth/token`, {
+          method: 'POST',
+          headers: { host: HOST, 'content-type': 'application/json', authorization: basic(AGENT_ID, AGENT_SECRET) },
+          body: JSON.stringify({ grant_type: JWT_BEARER_GRANT_TYPE, assertion: await idJag(), resource }),
+        }),
+      );
+      return { status: response.status, error: ((await response.json()) as Record<string, unknown>)['error'] };
+    };
 
-    expect(response.status).toBe(200);
+    for (const resource of [ISSUER, `${ISSUER}/`, [ISSUER]]) {
+      expect(await sendJson(resource)).toEqual({ status: 200, error: undefined });
+    }
+    for (const resource of ['https://other.example', [ISSUER, 'https://other.example'], null]) {
+      expect(await sendJson(resource)).toEqual({ status: 400, error: 'invalid_target' });
+    }
   });
 
   it('narrows to the requested scopes', async () => {
@@ -236,19 +269,45 @@ describe('ID-JAG grant (SEP-990)', () => {
     expect(issued.body['scope']).toBe('chat.read');
   });
 
-  it('lets a registered public client redeem an ID-JAG naming it', async () => {
-    const server = await serverWith();
-    const response = await postForm(
-      server.handler,
-      '/oauth/token',
-      {
-        grant_type: JWT_BEARER_GRANT_TYPE,
-        assertion: await idJag({ client_id: PUBLIC_AGENT_ID }),
-        client_id: PUBLIC_AGENT_ID,
-      },
-      HOST,
+  it('takes a public client only where the entry accepts one', async () => {
+    const answerOf = async (entry: Record<string, unknown>) => {
+      const server = await serverWith({ assertionGrants: grants({ issuer: IDP, ...entry }) });
+      const assertion = await idJag({ client_id: PUBLIC_AGENT_ID });
+      const form = { grant_type: JWT_BEARER_GRANT_TYPE, assertion, client_id: PUBLIC_AGENT_ID };
+      const response = await postForm(server.handler, '/oauth/token', form, HOST);
+      return { status: response.status, error: ((await response.json()) as Record<string, unknown>)['error'] };
+    };
+
+    expect(await answerOf({})).toEqual({ status: 401, error: 'invalid_client' });
+    expect(await answerOf({ allowPublicClients: true })).toEqual({ status: 200, error: undefined });
+  });
+
+  it('answers a client without credentials alike for an issuer with an entry and for one without', async () => {
+    const server = await serverWith({ assertionGrants: grants({ issuer: IDP }) });
+
+    const answers = await Promise.all(
+      [IDP, 'https://other.idp.example'].map(async (iss) => {
+        const assertion = await idJag({ iss, client_id: PUBLIC_AGENT_ID });
+        const form = { grant_type: JWT_BEARER_GRANT_TYPE, assertion, client_id: PUBLIC_AGENT_ID };
+        const response = await postForm(server.handler, '/oauth/token', form, HOST);
+        return { status: response.status, body: await response.json() };
+      }),
     );
-    expect(response.status).toBe(200);
+
+    expect(answers[0]).toMatchObject({ status: 401, body: { error: 'invalid_client' } });
+    expect(answers[1]).toEqual(answers[0]);
+  });
+
+  it('issues no token without a tenant where auth.tenantRequired would refuse it', async () => {
+    const answerWith = async (extra: Record<string, unknown>) => {
+      const assertionGrants = grants({ issuer: IDP, tenants: ['acme'] });
+      const server = await serverWith({ assertionGrants, tenant: 'tenant', ...extra });
+      const { status, body } = await redeem(server, await idJag());
+      return { status, error: body['error'] };
+    };
+
+    expect(await answerWith({})).toEqual({ status: 400, error: 'invalid_grant' });
+    expect(await answerWith({ tenantRequired: false })).toEqual({ status: 200, error: undefined });
   });
 
   it.each([
@@ -355,6 +414,42 @@ describe('ID-JAG grant (SEP-990)', () => {
     await expect(serverWith({ assertionGrants: grants(...issuers) })).rejects.toThrow(/subjectPrefix|jwksUri|tenant/);
   });
 
+  it('refuses to start when auth.tenant could not read the tenant of an entry back from its tokens', async () => {
+    const chosen = grants({ issuer: IDP, tenant: 'acme' });
+    await expect(serverWith({ assertionGrants: chosen })).rejects.toThrow('auth.tenant must name the claim');
+    await expect(serverWith({ assertionGrants: chosen, tenant: () => 'acme' })).rejects.toThrow(
+      'tenantClaim must name',
+    );
+  });
+
+  it('refuses to start when permissions are read from the claim of the tenant', async () => {
+    const assertionGrants = grants({ issuer: IDP, tenants: ['acme'] });
+    await expect(serverWith({ assertionGrants, tenant: 'permissions' })).rejects.toThrow("tenant in 'permissions'");
+
+    const claimsMapping = { permissions: 'org_id' };
+    await expect(
+      serverWith({ assertionGrants, tenant: 'org_id' }, [ChatApp], { authorities: { claimsMapping } }),
+    ).rejects.toThrow('authorities.claimsMapping.permissions reads');
+  });
+
+  it.each(['distributed', 'serverless'])(
+    'refuses to start in a %s deployment that records used ID-JAGs in memory, unless allowPerInstanceReplay is set',
+    async (deployment) => {
+      const savedMode = process.env['FRONTMCP_DEPLOYMENT_MODE'];
+      process.env['FRONTMCP_DEPLOYMENT_MODE'] = deployment;
+      resetRuntimeContext();
+      try {
+        await expect(serverWith()).rejects.toThrow('allowPerInstanceReplay');
+        const allowed = { ...grants({ issuer: IDP }), allowPerInstanceReplay: true };
+        expect((await redeem(await serverWith({ assertionGrants: allowed }), await idJag())).status).toBe(200);
+      } finally {
+        if (savedMode === undefined) delete process.env['FRONTMCP_DEPLOYMENT_MODE'];
+        else process.env['FRONTMCP_DEPLOYMENT_MODE'] = savedMode;
+        resetRuntimeContext();
+      }
+    },
+  );
+
   it('refuses to start with auth.idJag, naming auth.assertionGrants', async () => {
     await expect(serverWith({ idJag: { issuers: [{ issuer: IDP, jwks: { keys: [idpJwk] } }] } })).rejects.toThrow(
       "auth.idJag was replaced by auth.assertionGrants.issuers with profile: 'id-jag'",
@@ -401,6 +496,106 @@ describe('ID-JAG grant (SEP-990)', () => {
     const plain = (await without.json()) as Record<string, unknown>;
     expect(plain['grant_types_supported']).not.toContain(JWT_BEARER_GRANT_TYPE);
     expect(plain).not.toHaveProperty('authorization_grant_profiles_supported');
+  });
+});
+
+describe('the entry an access token was issued under', () => {
+  const JWT_SECRET = 'k'.repeat(64);
+  let savedSecret: string | undefined;
+
+  // Several servers, as one server before and after its configuration changed
+  beforeAll(() => {
+    savedSecret = process.env['JWT_SECRET'];
+    process.env['JWT_SECRET'] = JWT_SECRET;
+  });
+
+  afterAll(() => {
+    if (savedSecret === undefined) delete process.env['JWT_SECRET'];
+    else process.env['JWT_SECRET'] = savedSecret;
+  });
+
+  const entry = { issuer: IDP, subjectPrefix: 'acme:' };
+  const other = { issuer: 'https://other.idp.example', subjectPrefix: 'other:' };
+
+  /** How a server with these grants answers a tool call and a userinfo request with `token`. */
+  async function answersOn(assertionGrants: unknown, token: string) {
+    const server = await serverWith({ assertionGrants });
+    const call = await callToolWithToken(server.handler, 'whoami', token, HOST);
+    const headers = { authorization: `Bearer ${token}` };
+    const userinfo = await httpGet(server.handler, '/oauth/userinfo', HOST, headers);
+    return [call.status, userinfo.status];
+  }
+
+  it('serves the token while the entry is configured as it was, on every server', async () => {
+    const issued = await redeem(await serverWith({ assertionGrants: grants(entry) }), await idJag());
+    const token = issued.body['access_token'] as string;
+
+    expect(await answersOn(grants(entry), token)).toEqual([200, 200]);
+    expect(await answersOn(grants(other, { ...entry, id: 'acme', accessTokenTtlSeconds: 60 }), token)).toEqual([
+      200, 200,
+    ]);
+  });
+
+  it('ends the token with an entry that was removed or changed', async () => {
+    const issued = await redeem(await serverWith({ assertionGrants: grants(entry) }), await idJag());
+    const token = issued.body['access_token'] as string;
+
+    expect(await answersOn(undefined, token)).toEqual([401, 401]);
+    expect(await answersOn(grants(other), token)).toEqual([401, 401]);
+    expect(await answersOn(grants({ ...entry, subjectPrefix: 'acme-inc:' }), token)).toEqual([401, 401]);
+  });
+
+  it('tells the client that the token is no longer valid, so that it asks for another', async () => {
+    const issued = await redeem(await serverWith({ assertionGrants: grants(entry) }), await idJag());
+    const server = await serverWith({ assertionGrants: grants(other) });
+
+    const refused = await httpGet(server.handler, '/oauth/userinfo', HOST, {
+      authorization: `Bearer ${issued.body['access_token'] as string}`,
+    });
+
+    expect(refused.headers.get('www-authenticate')).toContain('error="invalid_token"');
+  });
+});
+
+describe('the apps of an entry', () => {
+  const entry = { issuer: IDP, apps: ['chat'] };
+
+  it.each([
+    ['whose browser signs in again', {}],
+    ['whose browser does not sign in again', { requireSignIn: false }],
+  ])('are all its people reach: a refused call names no page to add an app on a server %s', async (_case, more) => {
+    const incrementalAuth = { enabled: true, ...more };
+    const server = await serverWith({ assertionGrants: grants(entry), incrementalAuth }, [ChatApp, CrmApp]);
+    const token = String((await redeem(server, await idJag())).body['access_token']);
+
+    expect((await callToolWithToken(server.handler, 'whoami', token, HOST)).result).toMatchObject({
+      sub: 'U019488227',
+    });
+    const headers = { host: HOST, authorization: `Bearer ${token}` };
+    const refused = await rpc20260728(server.handler, 'tools/call', { name: 'list_deals', arguments: {} }, { headers });
+
+    const answer = JSON.stringify(refused.message);
+    expect(answer).toContain("Your organization's administrator decides which apps it can use.");
+    expect(answer).not.toContain('/oauth/authorize');
+    expect(answer).not.toContain('ticket');
+  });
+});
+
+describe('what a person an ID-JAG named left on the server', () => {
+  it('stays while the issuer of their token has an entry, and ends without one or without its name', async () => {
+    const owners = async (assertionGrants?: unknown) => {
+      const server = await serverWith({ assertionGrants });
+      const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
+      return [
+        auth.mayKeepAssertedOwner({ claims: { sub: 'U1' }, idJagEntry: { issuer: IDP, entry: 'entry-1' } }),
+        auth.mayKeepAssertedOwner({ claims: { sub: 'U1', gty: JWT_BEARER_GRANT_TYPE } }),
+        auth.mayKeepAssertedOwner({ claims: { sub: 'dana' } }),
+      ];
+    };
+
+    expect(await owners(grants({ issuer: IDP }))).toEqual([true, false, true]);
+    expect(await owners(grants({ issuer: 'https://other.idp.example' }))).toEqual([false, false, true]);
+    expect(await owners()).toEqual([false, false, true]);
   });
 });
 
@@ -610,10 +805,9 @@ describe('the issuer an assertion names', () => {
   it('with local.issuer pinned, gives the token the pinned audience whatever Host the request names', async () => {
     delete process.env['FRONTMCP_PUBLIC_URL'];
     const server = await serverWith();
-    const assertion = await idJag();
 
-    const onPinnedHost = await redeem(server, assertion);
-    const onOtherHost = await redeem(server, assertion, {}, {}, 'other.example');
+    const onPinnedHost = await redeem(server, await idJag());
+    const onOtherHost = await redeem(server, await idJag(), {}, {}, 'other.example');
     expect(onPinnedHost.status).toBe(200);
     expect(onOtherHost.status).toBe(200);
     expect(decodeJwtPayload(onPinnedHost.body['access_token'] as string)['aud']).toBe(ISSUER);
