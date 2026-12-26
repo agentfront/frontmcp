@@ -72,7 +72,7 @@ export async function toolsListedToCaller(tool: ToolContext) {
       const entries = entriesByListedName(scope, ctx.surface);
       return pages.flatMap(({ tools }) =>
         tools.map((listed) => {
-          const entry = entries.get(listed.name);
+          const entry = entries.get(listed.name) ?? answerToolOf(scope, listed.name);
           return { listed, entry, fullName: entry?.fullName ?? listed.name };
         }),
       );
@@ -102,6 +102,12 @@ function entriesByListedName(scope: ScopeEntry, surface: CallSurface | undefined
       return [sharing.get(ownName) === 1 ? ownName : namespacedName(entry.owner.id, ownName), entry];
     }),
   );
+}
+
+/** The one hidden tool a listing holds, for a client that takes no questions: found by its name, as the server does. */
+function answerToolOf(scope: ScopeEntry, listedName: string): ToolEntry | undefined {
+  if (listedName !== 'sendElicitationResult') return undefined;
+  return scope.tools.getTools(true).find(({ metadata }) => metadata.name === listedName);
 }
 
 /** The resources the server lists to the caller of `tool`, as `resources/list` gives them. */

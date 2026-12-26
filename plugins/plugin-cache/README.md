@@ -96,8 +96,9 @@ validate the input as the calls that cached entries did; a tool named alone does
 A write tool's `invalidates` targets are worked out from its input before it runs. If the store does not take the
 invalidation after the write, the write still answers, and that instance skips those entries until it can renew them:
 a later lookup tries once, and after a failed try the next one waits 5 seconds. Until then no answer from before the
-write is served there. A pending invalidation is kept in memory: a restart of the instance during the outage forgets it,
-and entries from before the write are then served until they expire.
+write is served there. Other instances that share the store can serve one, until that try succeeds or the entry
+expires. A pending invalidation is kept in memory: a restart of the instance during the outage forgets it, and entries
+from before the write are then served until they expire.
 Until something is invalidated the key is the one 1.15.0 built.
 
 ```ts
@@ -335,6 +336,7 @@ A call can send several commands one after the other, so one that is running whe
 - `type: 'storage'` on a store of type `redis` has no limit either, and takes no `commandTimeout`. For Redis use
   `type: 'redis'`.
 - When a command gave up and Redis carries it out later, the plugin deletes the result it stored, or gives back the lock.
+  A result that another call stored under the same key meanwhile can go with it: the next call then runs the tool.
 - With an Upstash that can't be reached a call waited 4.4 seconds at most. The Upstash client sets no limit for an
   answer that doesn't come.
 - After a lost connection a client can send a command again that the store has carried out already. The plugin's client

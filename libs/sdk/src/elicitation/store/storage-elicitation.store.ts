@@ -61,6 +61,14 @@ function requireSubscriberSession(elicitId: string, sessionId: string | undefine
   return sessionId;
 }
 
+/** A subscriber to the results of an elicitation: it is told which question each one answers, where that is known. */
+type ResultSubscriber = (result: ElicitResult<unknown>, questionId?: string) => void;
+
+/** Whether a record is the question meant. Without a `questionId` each one of the elicitation is. */
+function isQuestion(record: PendingElicitRecord, questionId: string | undefined): boolean {
+  return questionId === undefined || record.questionId === questionId;
+}
+
 /**
  * Elicitation store using @frontmcp/utils storage abstractions.
  *
@@ -86,7 +94,7 @@ export class StorageElicitationStore implements ElicitationStore {
   private readonly logger?: FrontMcpLogger;
 
   /** Local callback registry for pub/sub (maps route -> callbacks) */
-  private readonly localCallbacks = new Map<string, Set<ElicitResultCallback>>();
+  private readonly localCallbacks = new Map<string, Set<ResultSubscriber>>();
 
   /** Active subscriptions (maps route -> unsubscribe function) */
   private readonly activeSubscriptions = new Map<string, Unsubscribe>();
@@ -159,7 +167,7 @@ export class StorageElicitationStore implements ElicitationStore {
 
     // Double-check expiration (storage TTL should handle this, but be safe)
     if (Date.now() > record.expiresAt) {
-      await this.deletePending(sessionId, record.elicitId);
+      await this.deletePending(sessionId, record.elicitId, record.questionId);
       return null;
     }
 
@@ -167,16 +175,21 @@ export class StorageElicitationStore implements ElicitationStore {
   }
 
   /**
-   * Delete a pending elicitation: the given one of the session, or else the session's latest; another latest stays.
+   * Delete a pending elicitation: the given one of the session, or else the session's latest; another latest stays, and
+   * so does another question under the same elicitation ID when `questionId` names the one meant.
    */
-  async deletePending(sessionId: string, elicitId?: string): Promise<void> {
+  async deletePending(sessionId: string, elicitId?: string, questionId?: string): Promise<void> {
     const latest = await this.pending.get(sessionId);
     const target = elicitId ?? latest?.elicitId;
-    if (latest && latest.elicitId === target) {
-      await this.deleteLatest(sessionId, latest);
+    const question = questionId ?? (elicitId === undefined ? latest?.questionId : undefined);
+    if (latest && latest.elicitId === target && isQuestion(latest, question)) {
+      await this.deleteWhileStored('pending', sessionId, latest);
     }
     if (target !== undefined) {
-      await this.pendingByElicitation.delete(elicitationResultRoute(sessionId, target));
+      const route = elicitationResultRoute(sessionId, target);
+      const record = question === undefined ? null : await this.pendingByElicitation.get(route);
+      if (question === undefined) await this.pendingByElicitation.delete(route);
+      else if (record && isQuestion(record, question)) await this.deleteWhileStored('pending-elicit', route, record);
     }
     this.logger?.debug('[StorageElicitationStore] Deleted pending elicitation', {
       sessionIdHash: sessionIdHash(sessionId),
@@ -185,17 +198,21 @@ export class StorageElicitationStore implements ElicitationStore {
   }
 
   /**
-   * Delete the session's latest elicitation while it is still `record`: one asked meanwhile stays. In one step where
+   * Delete what is stored under `key` while it is still `record`: a question asked meanwhile stays. In one step where
    * the storage has a compare-and-delete; one without (Cloudflare KV, an adapter of your own) is read again just before.
    */
-  private async deleteLatest(sessionId: string, record: PendingElicitRecord): Promise<void> {
-    const storage = this.storage.namespace('pending');
+  private async deleteWhileStored(
+    namespace: 'pending' | 'pending-elicit',
+    key: string,
+    record: PendingElicitRecord,
+  ): Promise<void> {
+    const storage = this.storage.namespace(namespace);
     const stored = JSON.stringify(record);
     try {
-      await storage.deleteIfEquals(sessionId, stored);
+      await storage.deleteIfEquals(key, stored);
     } catch (error) {
       if (!(error instanceof StorageNotSupportedError)) throw error;
-      if ((await storage.get(sessionId)) === stored) await storage.delete(sessionId);
+      if ((await storage.get(key)) === stored) await storage.delete(key);
     }
   }
 
@@ -211,8 +228,13 @@ export class StorageElicitationStore implements ElicitationStore {
     elicitId: string,
     callback: ElicitResultCallback<T>,
     sessionId?: string,
+    questionId?: string,
   ): Promise<ElicitUnsubscribe> {
     const route = elicitationResultRoute(requireSubscriberSession(elicitId, sessionId), elicitId);
+    const subscriber: ResultSubscriber = (result, answered) => {
+      const isForAnother = questionId !== undefined && answered !== undefined && answered !== questionId;
+      if (!isForAnother) callback(result as ElicitResult<T>);
+    };
 
     // Add to local callback registry
     let callbacks = this.localCallbacks.get(route);
@@ -220,7 +242,7 @@ export class StorageElicitationStore implements ElicitationStore {
       callbacks = new Set();
       this.localCallbacks.set(route, callbacks);
     }
-    callbacks.add(callback as ElicitResultCallback);
+    callbacks.add(subscriber);
 
     // Subscribe to pub/sub channel if not already subscribed and no pending subscription
     if (
@@ -234,12 +256,12 @@ export class StorageElicitationStore implements ElicitationStore {
       const subscribePromise = this.storage
         .subscribe(channel, (message) => {
           try {
-            const result = JSON.parse(message) as ElicitResult<unknown>;
+            const { questionId: answered, ...result } = JSON.parse(message) as ElicitResult & { questionId?: string };
             const cbs = this.localCallbacks.get(route);
             if (cbs) {
               for (const cb of cbs) {
                 try {
-                  cb(result);
+                  cb(result, answered);
                 } catch (err) {
                   this.logger?.error('[StorageElicitationStore] Callback error', {
                     elicitId,
@@ -278,7 +300,7 @@ export class StorageElicitationStore implements ElicitationStore {
         await subscribePromise;
       } catch (error) {
         // Remove callback on subscription failure and rethrow
-        callbacks.delete(callback as ElicitResultCallback);
+        callbacks.delete(subscriber);
         if (callbacks.size === 0) {
           this.localCallbacks.delete(route);
         }
@@ -290,7 +312,7 @@ export class StorageElicitationStore implements ElicitationStore {
         await this.pendingSubscriptions.get(route);
       } catch (error) {
         // Remove callback on pending subscription failure and rethrow
-        callbacks.delete(callback as ElicitResultCallback);
+        callbacks.delete(subscriber);
         if (callbacks.size === 0) {
           this.localCallbacks.delete(route);
         }
@@ -300,7 +322,7 @@ export class StorageElicitationStore implements ElicitationStore {
 
     // Return unsubscribe function
     return async () => {
-      callbacks.delete(callback as ElicitResultCallback);
+      callbacks.delete(subscriber);
 
       // If no more callbacks for this route, unsubscribe from channel
       if (callbacks.size === 0) {
@@ -340,13 +362,18 @@ export class StorageElicitationStore implements ElicitationStore {
    *
    * When pub/sub is not supported, we invoke local callbacks directly.
    */
-  async publishResult<T = unknown>(elicitId: string, sessionId: string, result: ElicitResult<T>): Promise<void> {
+  async publishResult<T = unknown>(
+    elicitId: string,
+    sessionId: string,
+    result: ElicitResult<T>,
+    questionId?: string,
+  ): Promise<void> {
     const route = elicitationResultRoute(sessionId, elicitId);
     if (this.storage.supportsPubSub()) {
       // Publish to channel - pub/sub handles both local and remote delivery
       const channel = RESULT_CHANNEL_PREFIX + route;
       try {
-        await this.storage.publish(channel, JSON.stringify(result));
+        await this.storage.publish(channel, JSON.stringify({ ...result, questionId }));
       } catch (err) {
         this.logger?.error('[StorageElicitationStore] Failed to publish result', {
           elicitId,
@@ -359,7 +386,7 @@ export class StorageElicitationStore implements ElicitationStore {
       if (callbacks) {
         for (const cb of callbacks) {
           try {
-            cb(result);
+            cb(result, questionId);
           } catch (err) {
             this.logger?.error('[StorageElicitationStore] Callback error during publish', {
               elicitId,
@@ -371,7 +398,7 @@ export class StorageElicitationStore implements ElicitationStore {
     }
 
     // Clean up the pending record of this elicitation
-    await this.deletePending(sessionId, elicitId);
+    await this.deletePending(sessionId, elicitId, questionId);
 
     this.logger?.debug('[StorageElicitationStore] Published result', {
       elicitId,
