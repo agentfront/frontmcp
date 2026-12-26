@@ -39,12 +39,14 @@ export interface InputTransformContext {
 
 /**
  * Single input transform configuration.
- * Removes an input from the schema and injects its value at request time.
+ * Removes a name from the tool's schema and injects its value at request time.
  */
 export interface InputTransform {
   /**
-   * The input key (property name in inputSchema) to transform.
-   * This input will be removed from the schema visible to AI/users.
+   * The name of a parameter or top-level body field, or an input of the tool (`queryId` for an `id` of the query when the
+   * body has one too). The value fills every parameter and top-level body field of the name, and the schema visible to
+   * AI/users has none of them. Only a part of the body's schema (`oneOf`, `anyOf`, `allOf`) that names it stays as it is:
+   * what a call sends there is replaced.
    */
   inputKey: string;
 

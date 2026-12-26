@@ -59,6 +59,7 @@ describe('buildRequest query serialization', () => {
 
     it.each([
       ['no style or explode (form, exploded)', {}, '?status=open&currency=USD'],
+      ['null for both', { style: null, explode: null } as unknown as ParameterMapper, '?status=open&currency=USD'],
       ['form, explode: false', { style: 'form', explode: false }, '?ids=status%2Copen%2Ccurrency%2CUSD'],
       ['spaceDelimited', { style: 'spaceDelimited' }, '?ids=status+open+currency+USD'],
       ['pipeDelimited', { style: 'pipeDelimited' }, '?ids=status%7Copen%7Ccurrency%7CUSD'],
