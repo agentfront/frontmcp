@@ -129,8 +129,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // form a cycle relaxed step by step, with a warning
   // Then +5,113 and +5,473: one rule for who a caller named in process is, a session for each of them, and the
   // registrations of connections with one session id, plus 1,024 bytes of room
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_423_124 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_430_686 },
+  // Then +115 and +115: a list of nested problems that several unions share is counted once
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_423_239 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_430_801 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -172,7 +173,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // that names a session's caller, which the chunk shares with the sign-in code, plus 1,024 bytes of room
 // Then +4,765: one rule for who a caller named in process is, and a session for each of them, plus 1,024 bytes of room
 // Then +164: the choice of no channel that an in-process client takes to its next session, and its roots asked for again
-const VITE_INITIAL_CHUNK_MAX_BYTES = 828_756;
+// Then +115: a list of nested problems that several unions share is counted once
+const VITE_INITIAL_CHUNK_MAX_BYTES = 828_871;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {
