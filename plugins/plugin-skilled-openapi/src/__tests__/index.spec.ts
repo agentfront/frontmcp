@@ -35,11 +35,11 @@ describe('public package surface', () => {
     const r = plugin.skilledOpenApiPluginOptionsSchema.safeParse({
       source: {
         type: 'saas',
-        endpoint: 'https://cloud.example.dev/v1/x',
+        endpoint: 'https://cloud.example.invalid/v1/x',
         authToken: 'tok',
         expectedAudience: 'aud',
-        jwksUrl: 'https://cloud.example.dev/jwks',
-        expectedIssuer: 'https://cloud.example.dev',
+        jwksUrl: 'https://cloud.example.invalid/jwks',
+        expectedIssuer: 'https://cloud.example.invalid',
       },
     });
     expect(r.success).toBe(true);
@@ -52,8 +52,8 @@ describe('public package surface', () => {
         endpoint: 'not a url',
         authToken: 'tok',
         expectedAudience: 'aud',
-        jwksUrl: 'https://cloud.example.dev/jwks',
-        expectedIssuer: 'https://cloud.example.dev',
+        jwksUrl: 'https://cloud.example.invalid/jwks',
+        expectedIssuer: 'https://cloud.example.invalid',
       },
     });
     expect(r.success).toBe(false);

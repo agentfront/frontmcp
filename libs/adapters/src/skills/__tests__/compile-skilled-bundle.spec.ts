@@ -239,4 +239,26 @@ describe('compileSkilledBundleFromOpenApi', () => {
       },
     });
   });
+
+  it('says that an operation a skill names may make no tool', async () => {
+    const printed = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const get = { operationId: 'getCart', security: [{ missing: [] }], responses: { 200: { description: 'ok' } } };
+    const components = { securitySchemes: { key: { type: 'apiKey', in: 'header', name: 'X-Key' } } };
+    const document = { ...billingSpec, components, paths: { '/cart': { get } } };
+    const skill = {
+      id: 'cart',
+      name: 'cart',
+      description: 'Carts',
+      instructions: 'Read it',
+      operationIds: ['getCart'],
+    };
+
+    await expect(
+      compileSkilledBundleFromOpenApi(document, [skill], { bundleId: 'e2e:billing', version: '1.0.0' }),
+    ).rejects.toThrow(
+      'operationId "getCart" is referenced by a skill but not defined in the OpenAPI document, or its operation makes no tool',
+    );
+    expect(printed.mock.calls).toEqual([['Failed to generate tool for GET /cart:', expect.any(String)]]);
+    printed.mockRestore();
+  });
 });

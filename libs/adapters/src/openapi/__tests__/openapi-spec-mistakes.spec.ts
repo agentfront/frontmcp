@@ -15,12 +15,13 @@ const query = (...schemas: unknown[]) =>
 async function load(
   paths: Record<string, unknown>,
   loadOptions?: OpenApiAdapterOptions['loadOptions'],
+  document: Record<string, unknown> = {},
 ): Promise<{ tools: string[]; warnings: string[] }> {
   const logger = createMockLogger();
   const adapter = new OpenapiAdapter({
     name: 'shop',
     baseUrl: 'https://api.example.com',
-    spec: { openapi: '3.0.3', info: { title: 'Shop', version: '1.0.0' }, paths },
+    spec: { openapi: '3.0.3', info: { title: 'Shop', version: '1.0.0' }, paths, ...document },
     loadOptions,
     logger,
   } as unknown as OpenApiAdapterOptions);
@@ -101,5 +102,35 @@ describe('a $ref of a spec that leads to nothing', () => {
     expect(warning[0]).toContain('/paths/~1orders/get/parameters/0/schema');
     expect(warning[0]).toContain('/paths/~1orders/post/requestBody');
     expect(warning[0]).not.toContain('Gone');
+  });
+});
+
+describe('an operation of a spec that makes no tool', () => {
+  const components = { securitySchemes: { key: { type: 'apiKey', in: 'header', name: 'X-Key' } } };
+  const orders = { '/orders': { get: { operationId: 'listOrders', responses } } };
+  const reason = 'The spec has operations that make no tool, for a reason written to the console';
+
+  it.each([
+    ['a security scheme that is not defined', { security: [{ secretWord: [] }] }, `${reason} (/paths/~1carts/get)`],
+    [
+      'a parameter in no place of a request',
+      { parameters: [{ name: 'secretWord', in: 'body' }] },
+      `${reason} (/paths/~1carts/get/parameters/0)`,
+    ],
+    [
+      'scopes that cannot be read',
+      { security: [{ key: { secretWord: true } }] },
+      'The spec has security requirements that cannot be read, so a tool is made without them, or not made ' +
+        '(/paths/~1carts/get/security/0/key)',
+    ],
+  ])('is named by its place: %s', async (_case, operation, warning) => {
+    const printed = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const carts = { '/carts': { get: { operationId: 'listCarts', responses, ...operation } } };
+    const { tools, warnings } = await load({ ...orders, ...carts }, { validate: false }, { components });
+
+    expect(tools).toEqual(['listOrders']);
+    expect(warnings).toEqual([`[OpenAPI Adapter: shop] ${warning}`]);
+    expect(printed.mock.calls).toEqual([['Failed to generate tool for GET /carts:', expect.any(String)]]);
+    printed.mockRestore();
   });
 });

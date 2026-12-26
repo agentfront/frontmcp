@@ -32,8 +32,9 @@ import {
   type SkillContent,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
-import { startSharedWork } from '@frontmcp/utils';
+import { escapeControlCharacters, startSharedWork } from '@frontmcp/utils';
 
+import { uncheckedInputsOf } from '../executor/schema-cache';
 import { type HiddenOpEntry, type HiddenOpRegistry } from '../registry/hidden-op.registry';
 import { type SignatureKey } from '../skilled-openapi.types';
 import { type OperationToolFactory } from '../tools/operation-tool.factory';
@@ -662,6 +663,7 @@ export class BundleSyncService {
       this.bundleStore.swap(bundle);
 
       this.logger.info(`[bundle-sync] applied ${bundle.bundleId}@${bundle.version} (${formatDiffSummary(diff)})`);
+      this.warnOfUncheckedInputs();
       return { applied: true, bundleId: bundle.bundleId, bundleVersion: bundle.version, diff };
     } catch (e) {
       this.logger.error(
@@ -746,6 +748,21 @@ export class BundleSyncService {
         bundleId: bundle.bundleId,
         bundleVersion: bundle.version,
       };
+    }
+  }
+
+  /** Name each operation whose calls are not checked against all of its input schema, and the places they are not. */
+  private warnOfUncheckedInputs(): void {
+    for (const op of new Set([...this.hiddenOps.values()].map((entry) => entry.op))) {
+      const { all, places } = uncheckedInputsOf(op);
+      if (!all && places.length === 0) continue;
+      const more = places.length > 10 ? `, and ${places.length - 10} more` : '';
+      const unchecked = all ? 'its inputSchema' : `inputSchema ${places.slice(0, 10).join(', ')}${more}`;
+      this.logger.warn(
+        escapeControlCharacters(
+          `[bundle-sync] operation "${op.operationId}" is not checked against ${unchecked}, only by the API`,
+        ),
+      );
     }
   }
 

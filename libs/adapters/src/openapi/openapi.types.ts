@@ -646,6 +646,8 @@ export interface ExtendedToolMetadata extends ToolMetadata {
     preToolTransform?: PreToolTransform;
     /** Post-tool output transform to apply at runtime */
     postToolTransform?: PostToolTransform;
+    /** Whether `schemaTransforms.input` gave the input schema, so that its `#` is that schema */
+    isInputSchemaGiven?: boolean;
   };
 }
 

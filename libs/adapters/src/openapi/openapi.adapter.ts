@@ -27,9 +27,11 @@ import {
   inputSecuritySchemes,
   validateSecurityConfiguration,
 } from './openapi.security';
+import { linesOfSharedNames } from './openapi.shared-names';
 import { createOpenApiTool } from './openapi.tool';
 import {
   type ExtendedMcpOpenAPITool,
+  type ExtendedToolMetadata,
   type InputTransform,
   type JsonSchemaType,
   type OpenApiAdapterOptions,
@@ -41,6 +43,17 @@ import {
   type SchemaTransformFn,
   type ToolTransform,
 } from './openapi.types';
+
+/** The findings for an operation that makes no tool, beside a `$ref` that is not resolved. */
+const DROPPED_OPERATION_CODES: DiagnosticCode[] = [
+  'TOOL_GENERATION_FAILED',
+  'UNSATISFIABLE_SECURITY',
+  'UNSUPPORTED_PARAMETER_LOCATION',
+  'INVALID_PARAMETER_NAME',
+  'MULTIPLE_QUERYSTRING_PARAMETERS',
+  'QUERYSTRING_WITH_QUERY_PARAMETERS',
+  'QUERYSTRING_PARAMETER_WITHOUT_CONTENT',
+];
 
 /**
  * The local file a `url` option names, or `undefined` for a URL to fetch: a `file:` URL, or a string without a
@@ -264,6 +277,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       }
     }
 
+    this.warnOf(linesOfSharedNames(openapiTools, transformedTools, this.options));
+
     // 3. Apply input transforms (hide inputs, inject values at runtime)
     if (this.options.inputTransforms) {
       const toolsWithEveryInput = transformedTools;
@@ -380,7 +395,7 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
    */
   private warnOfSpecMistakes(generator: OpenAPIToolGenerator): void {
     const diagnostics = generator.getDiagnostics?.() ?? [];
-    const warnings: { code: DiagnosticCode; text: string }[] = [
+    const warnings: { code: DiagnosticCode | DiagnosticCode[]; text: string }[] = [
       {
         code: 'INVALID_SCHEMA',
         text: 'The spec has mistakes in its schemas, so a tool can take a value that only the API refuses',
@@ -389,9 +404,18 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
         code: 'UNRESOLVED_REFERENCE',
         text: 'The spec has $refs that are not resolved, so a tool can take any value there, miss an input, or not be made',
       },
+      {
+        code: DROPPED_OPERATION_CODES,
+        text: 'The spec has operations that make no tool, for a reason written to the console',
+      },
+      {
+        code: 'INVALID_SECURITY_REQUIREMENT',
+        text: 'The spec has security requirements that cannot be read, so a tool is made without them, or not made',
+      },
     ];
     for (const { code, text } of warnings) {
-      const places = diagnostics.flatMap((found) => (found.code === code && found.path ? [found.path] : []));
+      const codes: string[] = [code].flat();
+      const places = diagnostics.flatMap((found) => (codes.includes(found.code) && found.path ? [found.path] : []));
       if (places.length === 0) continue;
       const shown = escapeControlCharacters(places.slice(0, 10).join(', '));
       const more = places.length > 10 ? `, and ${places.length - 10} more` : '';
@@ -749,7 +773,14 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       ...tool,
       inputSchema: newInputSchema,
       outputSchema: newOutputSchema,
-    } as McpOpenAPITool;
+      metadata: {
+        ...tool.metadata,
+        adapter: {
+          ...(tool.metadata as ExtendedToolMetadata).adapter,
+          isInputSchemaGiven: newInputSchema !== tool.inputSchema,
+        },
+      },
+    } as ExtendedMcpOpenAPITool;
   }
 
   /**

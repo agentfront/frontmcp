@@ -24,6 +24,13 @@ import type {
   OpenApiAdapterOptions,
   PostToolTransformContext,
 } from './openapi.types';
+import {
+  openOneOf,
+  SUBSCHEMA_KEYWORDS,
+  SUBSCHEMA_LIST_KEYWORDS,
+  SUBSCHEMA_MAP_KEYWORDS,
+  withoutUnresolvedRefs,
+} from './openapi.unresolved-refs';
 import { applyAdditionalHeaders, parseResponse, requestOf } from './openapi.utils';
 
 /** The inputs a warning names, each once in a process: also when the tools are built again. */
@@ -43,6 +50,17 @@ function warnOfLeftOut(tool: McpOpenAPITool, adapter: string, logger: FrontMcpLo
       ),
     );
   };
+}
+
+/** Names the places of the input schema that the check of the arguments leaves out. */
+function warnOfUnchecked(toolName: string, places: string[], logger: FrontMcpLogger): void {
+  const more = places.length > 10 ? `, and ${places.length - 10} more` : '';
+  const shown = places.slice(0, 10).map(shortened).join(', ') + more;
+  logger.warn(
+    escapeControlCharacters(
+      `[${toolName}] Arguments are not checked against ${shown} of the input schema, only by the API`,
+    ),
+  );
 }
 
 /** JSON Schema type from Zod v4 */
@@ -72,10 +90,14 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
   const frontmcpExt: ValidatedFrontMcpExtension | null = frontmcpValidation.data;
 
   // Convert JSON Schema to Zod schema for input validation
-  const schemaResult = getZodSchemaFromJsonSchema(openapiTool.inputSchema, openapiTool.name, logger);
+  // With the references of the document kept, its `#` is not the input schema of the tool, unless an option gives that
+  const isWhole = options.loadOptions?.dereference !== false || metadata.adapter?.isInputSchemaGiven === true;
+  const { schema: checkedSchema, unchecked } = withoutUnresolvedRefs(openapiTool.inputSchema, isWhole);
+  if (unchecked.length > 0) warnOfUnchecked(openapiTool.name, unchecked, logger);
+  const schemaResult = getZodSchemaFromJsonSchema(checkedSchema as JsonSchema, openapiTool.name, logger);
   const argumentCheck = schemaResult.conversionFailed
     ? undefined
-    : getZodSchemaFromJsonSchema(toArgumentJsonSchema(openapiTool), openapiTool.name, logger);
+    : getZodSchemaFromJsonSchema(toArgumentJsonSchema(checkedSchema, openapiTool.mapper), openapiTool.name, logger);
 
   // Build output schema from OpenAPI response definitions
   // mcp-from-openapi generates outputSchema from response definitions
@@ -104,7 +126,8 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     name: openapiTool.name,
     ...(openapiTool.title && { title: openapiTool.title }),
     description: openapiTool.description,
-    inputSchema: schemaResult.schema.shape || {},
+    // Where a `$ref` is left out, what is shown of the tool is the schema of the document, with it
+    inputSchema: (unchecked.length === 0 && schemaResult.schema.shape) || {},
     rawInputSchema: openapiTool.inputSchema,
     // Add output schema for tool/list to expose (only if not moved to description)
     ...(wrappedOutputSchema && { rawOutputSchema: wrappedOutputSchema }),
@@ -491,21 +514,6 @@ async function injectTransformedValues(
   return result;
 }
 
-const SUBSCHEMA_KEYWORDS = [
-  'items',
-  'additionalProperties',
-  'not',
-  'if',
-  'then',
-  'else',
-  'contains',
-  'propertyNames',
-  'unevaluatedItems',
-  'unevaluatedProperties',
-];
-const SUBSCHEMA_LIST_KEYWORDS = ['allOf', 'anyOf', 'prefixItems'];
-const SUBSCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties', 'dependentSchemas', '$defs', 'definitions'];
-
 /**
  * The schema a call's arguments are checked against. It is the input schema, relaxed where a
  * strict check would refuse calls the API takes: `format` is an annotation in draft 2020-12, an
@@ -514,11 +522,9 @@ const SUBSCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties', 'dependentSch
  * on the built request, and a `pattern` whose matching time can grow out of proportion to the
  * value is left to the API.
  */
-function toArgumentJsonSchema(openapiTool: McpOpenAPITool): JsonSchema {
-  const argumentSchema = relaxSchema(openapiTool.inputSchema) as Record<string, unknown>;
-  const credentialKeys = new Set(
-    openapiTool.mapper.filter((mapper) => mapper.security).map((mapper) => mapper.inputKey),
-  );
+function toArgumentJsonSchema(inputSchema: unknown, mapper: McpOpenAPITool['mapper']): JsonSchema {
+  const argumentSchema = relaxSchema(inputSchema) as Record<string, unknown>;
+  const credentialKeys = new Set(mapper.filter(({ security }) => security).map(({ inputKey }) => inputKey));
   const required = argumentSchema['required'];
   if (Array.isArray(required)) {
     argumentSchema['required'] = required.filter((key) => !credentialKeys.has(key));
@@ -556,16 +562,9 @@ function relaxSchema(schema: unknown): unknown {
     }
   }
 
-  const exclusiveBranches = relaxed['oneOf'];
-  if (Array.isArray(exclusiveBranches)) {
-    delete relaxed['oneOf'];
-    const branches = exclusiveBranches.map(relaxSchema);
-    if (Array.isArray(relaxed['anyOf'])) {
-      const allOf = Array.isArray(relaxed['allOf']) ? relaxed['allOf'] : [];
-      relaxed['allOf'] = [...allOf, { anyOf: branches }];
-    } else {
-      relaxed['anyOf'] = branches;
-    }
+  if (Array.isArray(relaxed['oneOf'])) {
+    relaxed['oneOf'] = relaxed['oneOf'].map(relaxSchema);
+    openOneOf(relaxed);
   }
   return relaxed;
 }

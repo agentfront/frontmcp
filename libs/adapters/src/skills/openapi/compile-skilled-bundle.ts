@@ -131,7 +131,8 @@ export async function compileSkilledBundleFromOpenApi(
     const tool = byOperationId.get(opId);
     if (!tool) {
       throw new Error(
-        `compileSkilledBundleFromOpenApi: operationId "${opId}" is referenced by a skill but not defined in the OpenAPI document.`,
+        `compileSkilledBundleFromOpenApi: operationId "${opId}" is referenced by a skill but not defined in the OpenAPI ` +
+          'document, or its operation makes no tool (the reason is written to the console).',
       );
     }
     const tags = operationTags(tool);

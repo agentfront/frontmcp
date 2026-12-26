@@ -1,4 +1,4 @@
-import { getCompiledOpSchemas } from '../executor/schema-cache';
+import { getCompiledOpSchemas, uncheckedInputsOf } from '../executor/schema-cache';
 
 describe('schema-cache', () => {
   it('compiles an operation once, and returns the same schemas for it after', () => {
@@ -49,5 +49,50 @@ describe('schema-cache', () => {
 
     expect(inputConversionFailed).toBe(true);
     expect(input.safeParse({ a: 1 }).success).toBe(true);
+  });
+
+  describe('a $ref of the input schema that leads outside it', () => {
+    const elsewhere = { $ref: './crm.json#/Customer' };
+    const text = { type: 'string' };
+    const amount = { type: 'number' };
+    const operationWith = (customer: unknown) => ({
+      inputSchema: { type: 'object', properties: { customer, amount }, required: ['amount'] },
+      outputSchema: {},
+    });
+
+    it.each<[string, unknown, unknown, string]>([
+      ['as an input', elsewhere, { vip: true }, '/$ref'],
+      ['in a list', { type: 'array', items: elsewhere }, [1, 'a'], '/items/$ref'],
+      ['in a oneOf', { oneOf: [text, elsewhere] }, 'a', '/oneOf/1/$ref'],
+    ])('takes any value %s', (_case, customer, value, place) => {
+      const operation = operationWith(customer);
+      expect(uncheckedInputsOf(operation)).toEqual({ all: false, places: [`/properties/customer${place}`] });
+
+      const { input, inputConversionFailed } = getCompiledOpSchemas(operation);
+      expect(inputConversionFailed).toBe(false);
+      expect(input.safeParse({ customer: value, amount: 5 }).success).toBe(true);
+    });
+
+    it('leaves the rest of the input to be checked', () => {
+      const operation = operationWith(elsewhere);
+
+      expect(uncheckedInputsOf(operation).places).toHaveLength(1);
+      expect(getCompiledOpSchemas(operation).input.safeParse({ customer: 1 }).success).toBe(false);
+    });
+
+    it('is not left out of an output schema', () => {
+      const { outputConversionFailed } = getCompiledOpSchemas({ inputSchema: {}, outputSchema: elsewhere });
+
+      expect(outputConversionFailed).toBe(true);
+    });
+  });
+
+  it('reads a schema that is nested very deep without an error', () => {
+    let inputSchema: Record<string, unknown> = { $ref: './crm.json' };
+    for (let depth = 0; depth < 50_000; depth++) inputSchema = { items: inputSchema };
+
+    const operation = { inputSchema, outputSchema: {} };
+    expect(uncheckedInputsOf(operation)).toEqual({ all: true, places: [] });
+    expect(getCompiledOpSchemas(operation).inputConversionFailed).toBe(true);
   });
 });

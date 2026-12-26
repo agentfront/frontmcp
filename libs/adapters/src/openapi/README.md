@@ -541,8 +541,8 @@ other server-side data that shouldn't be exposed to MCP clients.
 
 An `inputKey` is the name of a parameter or of a top-level body field of the operation, or an input of the tool. The
 injected value fills every parameter and top-level body field of that name, and the tool lists none of them. A name that
-a parameter and the body both have is two inputs (`queryId` and `bodyId` for `id`): `inputKey: 'id'` fills both, and a
-line at startup names them; `inputKey: 'queryId'` fills that one.
+a parameter and the body both have is two inputs (`queryId` and `bodyId` for `id`), also when the body only lists it in
+`required`: `inputKey: 'id'` fills both, and a line at startup names them; `inputKey: 'queryId'` fills that one.
 
 - **A body that is one input**: an object body that takes properties it doesn't name (`additionalProperties`, `oneOf`) is
   one `body` input. Its top-level property of that name is filled where the document names it, and is never the
@@ -551,10 +551,11 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
   when the call has the name (a line at startup names these places).
   The same goes for an object parameter whose properties are sent as parameters of their own names, as an object in the
   query is by default (`style: form`, `explode: true`).
-  A call that leaves out such a body or object sends one with the server's value, unless it's required or the
-  document requires another property in it. The document's default for it is kept, without the names the server fills;
-  when it has the name of a parameter beside the object, no object is sent, and when the call gives one of its names in
-  another object, the default isn't. A GET or HEAD request has no body.
+  A call that leaves out such a body or object sends one with the server's value, unless it's required, or the
+  document requires another property in it or takes fewer properties than the server fills (`maxProperties`). The
+  document's default for it is kept, without the names the server fills; when it has the name of a parameter beside the
+  object, no object is sent, and when the call gives one of its names in another object, the default isn't. A GET or
+  HEAD request has no body.
 - **An optional body whose fields are inputs**: when no parameter has the name of the field, the body is sent with the
   server's value also when the call gives none of its fields. A field that shares its name with a parameter is filled
   only when the call gives another field of the body, or the server has a value for each.
@@ -594,6 +595,11 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
   the object. The log has a warning the first time something is left out of an input.
 - **`null` and `undefined`**: when `inject` returns `undefined`, or `null` for a property of an object, nothing is sent
   there, and what the call sends under the name is dropped all the same.
+
+A `perTool` key is the name of a tool, in every option that has `perTool`. When several operations of the document share a
+tool name, the first by path and method has it and the names of the others end in a hash, so what is set for the name
+applies to that one only. A line at startup names them: give them an `operationId` of their own, in the document or in an
+overlay (`loadOptions.overlays`), and use the name the tool gets from it as the key.
 
 A value injected for any other key is not sent. The adapter warns at startup, once per tool and key, for a `perTool` or
 `generator` transform whose key its tool doesn't have, and for a `global` transform whose key no tool has. The headers
@@ -1275,11 +1281,22 @@ one passes. `writeOnly` properties are left out. Up to 1.11.0 a description-only
 `{ "type": "null" }`, which every JSON answer failed, and the union was a `oneOf`.
 
 A mistake in a schema of the document (`type: int`, `enum: []`, a pattern that JavaScript can't read) is left out of the
-tool, and the rest of the schema is checked. A schema `$ref` that leads to nothing takes any value. A warning at startup names
-their places in the document, to correct them there:
+tool, the rest of the schema is checked, and a schema `$ref` that leads to nothing takes any value. A warning at startup
+names their places in the document, to correct them there. Warnings of the same form name operations that make no tool (a
+required security scheme or a place of a parameter that can't be used; the reason of each is written to the console) and
+security requirements that can't be read:
 
 ```text
 [OpenAPI Adapter: billing] The spec has mistakes in its schemas, so a tool can take a value that only the API refuses (/paths/~1refunds/post/parameters/0/schema/type)
+```
+
+A `$ref` that stays unresolved (one to another document without `loadOptions.refResolution`, or any with
+`dereference: false`) takes any value, and the other arguments are checked. In a schema that `schemaTransforms.input`
+returns, also in a changed copy of the one it is given, `#` is that schema, and it is checked too. A warning at startup
+names up to ten places of the tool's input schema that are not:
+
+```text
+[createRefund] Arguments are not checked against /properties/customer/$ref of the input schema, only by the API
 ```
 
 ### 3. Request Building

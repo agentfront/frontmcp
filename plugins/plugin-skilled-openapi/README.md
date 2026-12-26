@@ -88,6 +88,16 @@ For each `callTool`, and for each `execute_action` call, the plugin checks the c
 skill's `requiredAuthorities`, validates the input against the operation's `inputSchema`, asks the user when
 [`confirm`](#asking-the-user-before-an-action) names the action, sends the request with the credential from the
 bundle's auth binding, checks a JSON answer against `outputSchema`, and writes the audit records.
+
+A `$ref` of an `inputSchema` that leads outside the schema, or to nothing, takes any value, and the rest of the input is
+checked. An `inputSchema` with a keyword the plugin can't check, such as `if`, is not checked at all. When the bundle is
+applied, the server logs a warning for each such operation:
+
+```text
+[bundle-sync] operation "createInvoice" is not checked against inputSchema /properties/customer/$ref, only by the API
+[bundle-sync] operation "sendInvoice" is not checked against its inputSchema, only by the API
+```
+
 A failed call throws, which ends the script with `success: false`. A script may make up to 25 calls and run for up to
 8 seconds.
 
