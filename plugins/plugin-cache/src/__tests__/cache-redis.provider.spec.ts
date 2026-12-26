@@ -2,7 +2,7 @@
  * Tests for CacheRedisProvider
  */
 
-import type { RedisCacheOptions } from '../cache.types';
+import type { RedisCacheOptions, RedisCachePluginOptions } from '../cache.types';
 import CacheRedisProvider from '../providers/cache-redis.provider';
 
 // Mock ioredis
@@ -57,6 +57,22 @@ describe('CacheRedisProvider', () => {
       );
     });
 
+    it('waits two seconds for an answer, or as long as the config says', () => {
+      const Redis = require('ioredis');
+      jest.clearAllMocks();
+      const documented: RedisCachePluginOptions[] = [
+        { type: 'redis', config: { host: 'localhost', port: 6379 } },
+        { type: 'redis', config: { host: 'localhost', port: 6379, commandTimeout: 500, maxRetriesPerRequest: 1 } },
+      ];
+
+      for (const options of documented) new CacheRedisProvider(options);
+
+      expect(Redis.mock.calls).toEqual([
+        [expect.objectContaining({ commandTimeout: 2_000, maxRetriesPerRequest: 3 })],
+        [expect.objectContaining({ commandTimeout: 500, maxRetriesPerRequest: 1 })],
+      ]);
+    });
+
     it('should accept existing redis client', () => {
       const existingClient = {
         set: jest.fn(),
@@ -91,27 +107,44 @@ describe('CacheRedisProvider', () => {
       expect(mockClient.on).toHaveBeenCalledWith('error', expect.any(Function));
     });
 
-    it('should log on connect event', () => {
-      const consoleSpy = jest.spyOn(console, 'log').mockImplementation();
+    it('tells the server log when the connection opens and when it fails', () => {
+      const Redis = require('ioredis');
+      const logger = { info: jest.fn(), error: jest.fn() };
+      const written = [jest.spyOn(console, 'log'), jest.spyOn(console, 'error')];
+      mockClient.on.mockClear();
 
-      // Get the connect callback
-      const connectCall = mockClient.on.mock.calls.find((call: any[]) => call[0] === 'connect');
-      connectCall[1](); // Invoke the callback
+      new CacheRedisProvider({ type: 'redis', config: { host: 'localhost', port: 6379 } }, logger);
+      const listeners = Object.fromEntries(Redis.mock.results[1].value.on.mock.calls);
+      const lost = new Error('connection lost');
+      listeners.connect();
+      listeners.error(lost);
 
-      expect(consoleSpy).toHaveBeenCalledWith('[Redis] Connected');
-      consoleSpy.mockRestore();
+      expect(logger.info.mock.calls).toEqual([['CachePlugin is connected to Redis']]);
+      expect(logger.error.mock.calls).toEqual([['CachePlugin has a Redis connection error', lost]]);
+      for (const spy of written) {
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+      }
     });
 
-    it('should log on error event', () => {
-      const consoleSpy = jest.spyOn(console, 'error').mockImplementation();
+    it('tells of the tries to connect that fail once a minute at most', () => {
+      const Redis = require('ioredis');
+      const logger = { info: jest.fn(), error: jest.fn() };
+      const built = Redis.mock.results.length;
+      new CacheRedisProvider({ type: 'redis', config: { host: 'localhost', port: 6379 } }, logger);
+      const listeners = Object.fromEntries(Redis.mock.results[built].value.on.mock.calls);
+      const now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
 
-      // Get the error callback
-      const errorCall = mockClient.on.mock.calls.find((call: any[]) => call[0] === 'error');
-      const testError = new Error('Test error');
-      errorCall[1](testError); // Invoke the callback
+      for (let tries = 0; tries < 5; tries++) listeners.error(new Error('refused'));
+      listeners.connect();
+      listeners.error(new Error('reset'));
+      expect(logger.error).toHaveBeenCalledTimes(1);
 
-      expect(consoleSpy).toHaveBeenCalledWith('[Redis] Error:', testError);
-      consoleSpy.mockRestore();
+      clock.mockReturnValue(now + 60_000);
+      listeners.error(new Error('refused'));
+      expect(logger.error).toHaveBeenCalledTimes(2);
+      clock.mockRestore();
     });
   });
 

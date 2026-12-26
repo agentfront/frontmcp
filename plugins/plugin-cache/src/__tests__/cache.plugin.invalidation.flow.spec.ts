@@ -617,6 +617,12 @@ describe('CachePlugin generations that expire (#1628)', () => {
 describe('CachePlugin when a write cannot invalidate (#1628)', () => {
   let server: DirectMcpServer;
 
+  /** Let the pause between two tries of a pending renewal pass. */
+  const passRetryPause = () => {
+    const now = Date.now.bind(Date);
+    jest.spyOn(Date, 'now').mockImplementation(() => now() + 5_000);
+  };
+
   beforeEach(async () => {
     executions = 0;
     server = await serverWith({ type: 'memory' });
@@ -640,6 +646,7 @@ describe('CachePlugin when a write cannot invalidate (#1628)', () => {
     await expect(call(server, 'get_customer', { id: '1' })).resolves.toMatchObject({ execution: 4 });
 
     renew.mockRestore();
+    passRetryPause();
     await expect(call(server, 'get_customer', { id: '1' })).resolves.toMatchObject({ execution: 5 });
     await expect(call(server, 'get_customer', { id: '1' })).resolves.toMatchObject({ execution: 5 });
   });
@@ -651,6 +658,7 @@ describe('CachePlugin when a write cannot invalidate (#1628)', () => {
 
     await whileBalanceRuns(server, async () => {
       renew.mockRestore();
+      passRetryPause();
       await call(server, 'get_customer', { id: '1' });
     });
 

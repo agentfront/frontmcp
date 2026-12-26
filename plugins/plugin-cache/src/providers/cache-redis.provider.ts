@@ -1,8 +1,12 @@
-import { Provider, ProviderScope } from '@frontmcp/sdk';
+import { Provider, ProviderScope, type FrontMcpLogger } from '@frontmcp/sdk';
 import { adoptRedisClient, createRedisConnection, randomUUID, type FrontMcpRedisClient } from '@frontmcp/utils';
 
+import { OutageLog } from '../cache.store-outage';
 import { type CacheStoreInterface, type RedisCacheOptions } from '../cache.types';
 import { RELEASE_LOCK_SCRIPT } from './cache-lock.script';
+
+/** How long a command waits for Redis when the config gives no `commandTimeout`. */
+const COMMAND_TIMEOUT_MS = 2_000;
 
 @Provider({
   name: 'provider:cache:redis',
@@ -14,7 +18,8 @@ export default class CacheRedisProvider implements CacheStoreInterface {
   /** Put on every key here for a client the app made; ioredis puts the `redis` type's own on its commands. */
   private readonly keyPrefix: string;
 
-  constructor(options: RedisCacheOptions) {
+  /** @param logger - Told when the connection opens and when it fails; the calls of the store reject either way */
+  constructor(options: RedisCacheOptions, logger?: Pick<FrontMcpLogger, 'info' | 'error'>) {
     if (options.type !== 'redis' && options.type !== 'redis-client') {
       throw new Error('Invalid cache provider type');
     }
@@ -28,20 +33,39 @@ export default class CacheRedisProvider implements CacheStoreInterface {
     this.keyPrefix = '';
     // ioredis is loaded when a cache on Redis is built, so a page that never builds one does not bundle it.
     // Every config field goes to ioredis as given (a TLS object, keyPrefix); `cluster` opens a Cluster.
-    const { host, port, password, db, cluster, ...ioredisOptions } = options.config;
+    const {
+      host,
+      port,
+      password,
+      db,
+      cluster,
+      commandTimeout = COMMAND_TIMEOUT_MS,
+      ...ioredisOptions
+    } = options.config;
     this.client = createRedisConnection({
       host,
       port,
       password,
       db,
       cluster,
-      ioredisOptions,
+      ioredisOptions: {
+        ...ioredisOptions,
+        commandTimeout,
+        // A command that waits for a cluster to come back has the same limit
+        ...(cluster && { commandTimeoutIncludesOfflineQueue: true }),
+      },
       noErrorListener: true,
     }).client;
 
-    // TODO: migrate to the storage utils
-    this.client.on('connect', () => console.log('[Redis] Connected'));
-    this.client.on('error', (err) => console.error('[Redis] Error:', err));
+    // ioredis reports each failed try to connect, and goes on trying as long as the outage lasts
+    const failures = new OutageLog<'connection'>();
+    this.client.on('connect', () => {
+      failures.worked('connection');
+      logger?.info('CachePlugin is connected to Redis');
+    });
+    this.client.on('error', (error) =>
+      failures.failed('connection', () => logger?.error('CachePlugin has a Redis connection error', error)),
+    );
   }
 
   /** Set a value, JSON-encoded so a string, object or JSON primitive reads back with its type */

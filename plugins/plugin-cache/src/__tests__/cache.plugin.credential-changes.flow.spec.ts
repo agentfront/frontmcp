@@ -111,6 +111,12 @@ async function profileExecution(server: DirectMcpServer, who = caller('alice')):
   return (await server.callTool('crm_profile', {}, who)).structuredContent;
 }
 
+/** Let the pause between two tries of a pending renewal pass. */
+function passRetryPause(): void {
+  const now = Date.now.bind(Date);
+  jest.spyOn(Date, 'now').mockImplementation(() => now() + 5_000);
+}
+
 beforeEach(() => {
   executions = 0;
   infoLines.length = 0;
@@ -214,12 +220,14 @@ describe('CachePlugin with invalidation, when invalidating fails', () => {
     const renew = jest
       .spyOn(CacheMemoryProvider.prototype, 'renewGenerations')
       .mockRejectedValueOnce(new Error('store unavailable'))
-      .mockRejectedValueOnce(new Error('store unavailable'))
       .mockRejectedValueOnce(new Error('store unavailable'));
     try {
       await profileExecution(server);
       await server.callTool('change_crm', { change: 'revoke-all' }, caller('alice'));
       const whileFailing = await profileExecution(server);
+      // The change tried once, and so did the call
+      expect(renew).toHaveBeenCalledTimes(2);
+      passRetryPause();
       const afterRenewal = await profileExecution(server);
 
       expect({ whileFailing, afterRenewal, again: await profileExecution(server) }).toEqual({
@@ -228,7 +236,7 @@ describe('CachePlugin with invalidation, when invalidating fails', () => {
         again: { execution: 3 },
       });
     } finally {
-      renew.mockRestore();
+      jest.restoreAllMocks();
       await server.dispose();
     }
   });
@@ -240,22 +248,29 @@ describe('CachePlugin with invalidation, when the call refused at its read could
       plugins: [CachePlugin.init({ type: 'memory', invalidation: true })],
       authProvidersVault: vault,
     });
-    const renew = jest
+    jest
       .spyOn(CacheMemoryProvider.prototype, 'renewGenerations')
       .mockRejectedValueOnce(new Error('store unavailable'))
       .mockRejectedValueOnce(new Error('store unavailable'));
     try {
       await profileExecution(server);
       await server.callTool('change_crm', { change: 'revoke-all' }, caller('alice'));
+      const execute = CrmProfileTool.prototype.execute;
+      let meanwhile: unknown;
+      jest.spyOn(CrmProfileTool.prototype, 'execute').mockImplementationOnce(async function (this: CrmProfileTool) {
+        passRetryPause();
+        meanwhile = await profileExecution(server);
+        return execute.call(this);
+      });
       const refusedRead = await profileExecution(server);
 
-      expect({ refusedRead, next: await profileExecution(server), again: await profileExecution(server) }).toEqual({
-        refusedRead: { execution: 2 },
-        next: { execution: 3 },
-        again: { execution: 3 },
+      expect({ refusedRead, meanwhile, next: await profileExecution(server) }).toEqual({
+        refusedRead: { execution: 3 },
+        meanwhile: { execution: 2 },
+        next: { execution: 2 },
       });
     } finally {
-      renew.mockRestore();
+      jest.restoreAllMocks();
       await server.dispose();
     }
   });

@@ -2,6 +2,7 @@
  * CacheRedisProvider on a Redis Cluster, and with a client the app made (#1503).
  */
 import CachePlugin from '../cache.plugin';
+import type { GlobalStoreCachePluginOptions } from '../cache.types';
 import CacheRedisProvider from '../providers/cache-redis.provider';
 
 const mockNode = () => ({
@@ -56,6 +57,24 @@ describe('CacheRedisProvider on a cluster', () => {
         keyPrefix: 'billing:',
         redisOptions: expect.objectContaining({ password: 'token', tls: { servername: 'cfg.example' } }),
       }),
+    );
+  });
+
+  it('limits how long a command waits, also for a cluster that is away', () => {
+    const waits = (options: object) =>
+      new CacheRedisProvider({ type: 'redis', config: { host: 'cfg.example', port: 6379, cluster: true, ...options } });
+
+    waits({});
+    waits({ commandTimeout: 300 });
+    waits({ cluster: { options: { redisOptions: { commandTimeout: 400 } } } });
+
+    expect(MockCluster.mock.calls.map(([, options]) => options)).toEqual(
+      [2_000, 300, 400].map((commandTimeout) =>
+        expect.objectContaining({
+          commandTimeoutIncludesOfflineQueue: true,
+          redisOptions: expect.objectContaining({ commandTimeout }),
+        }),
+      ),
     );
   });
 
@@ -122,6 +141,28 @@ describe("CacheRedisProvider with the app's own client", () => {
 
     expect(nodeRedis.sendCommand).toHaveBeenCalledWith(['SET', 'k', '{"a":1}', 'EX', '60']);
     expect(nodeRedis.close).not.toHaveBeenCalled();
+  });
+});
+
+describe('CachePlugin global-store on the Redis host of the server', () => {
+  it('waits two seconds for an answer, or as long as the option says', () => {
+    MockRedis.mockClear();
+    const documented: GlobalStoreCachePluginOptions[] = [
+      { type: 'global-store' },
+      { type: 'global-store', commandTimeout: 500 },
+    ];
+
+    for (const options of documented) {
+      const provider = CachePlugin.dynamicProviders(options)[0] as unknown as {
+        useFactory: (config: unknown) => unknown;
+      };
+      provider.useFactory({ redis: { provider: 'redis', host: 'cache', port: 6379 } });
+    }
+
+    expect(MockRedis.mock.calls).toEqual([
+      [expect.objectContaining({ commandTimeout: 2_000 })],
+      [expect.objectContaining({ commandTimeout: 500 })],
+    ]);
   });
 });
 

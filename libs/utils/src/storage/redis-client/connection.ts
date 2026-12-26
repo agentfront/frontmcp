@@ -93,6 +93,7 @@ const CLUSTER_LEVEL_OPTIONS = new Set([
   'enableOfflineQueue',
   'scaleReads',
   'keyPrefix',
+  'commandTimeoutIncludesOfflineQueue',
 ]);
 
 /** The connection fields a URL leaves out, as ioredis options. */

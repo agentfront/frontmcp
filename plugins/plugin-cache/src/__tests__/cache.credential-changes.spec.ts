@@ -89,6 +89,35 @@ describe('CredentialChangeInvalidation', () => {
   });
 });
 
+describe('CredentialChangeInvalidation while the store takes no renewal', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it("lets one of the caller's calls try, then pauses, and warns once", async () => {
+    const renewGenerations = jest.fn().mockRejectedValue(new Error('store unavailable'));
+    const { invalidation, logger } = invalidationOn({ ...contractOnlyStore(), renewGenerations });
+    await invalidation.onChange(revokedForAlice);
+    renewGenerations.mockClear();
+
+    const together = await Promise.all([1, 2, 3].map(() => invalidation.allows('client:alice')));
+    const later = await invalidation.allows('client:alice');
+
+    expect([...together, later]).toEqual([false, false, false, false]);
+    expect(renewGenerations).toHaveBeenCalledTimes(1);
+
+    const now = Date.now.bind(Date);
+    jest.spyOn(Date, 'now').mockImplementation(() => now() + 5_000);
+    expect(await invalidation.allows('client:alice')).toBe(false);
+    expect(renewGenerations).toHaveBeenCalledTimes(2);
+    renewGenerations.mockResolvedValue(undefined);
+    expect(await invalidation.allows('client:alice')).toBe(false);
+    jest.spyOn(Date, 'now').mockImplementation(() => now() + 10_000);
+    expect(await invalidation.allows('client:alice')).toBe(true);
+    expect(logger.warn.mock.calls).toEqual([
+      [expect.stringContaining('whose authProviders credentials changed'), { error: 'store unavailable' }],
+    ]);
+  });
+});
+
 describe('CredentialChangeInvalidation with changes that overlap', () => {
   it('keeps a later change pending when an earlier renewal succeeds after it', async () => {
     let finishFirst: () => void = () => undefined;
