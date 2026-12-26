@@ -44,6 +44,10 @@ Then open `/dashboard` on the server's port (`PORT`, else 3000), with the token 
   needs internet access.
 - **`/dashboard`** is also an MCP endpoint of its own. The page reads its tool `dashboard.graph`, which describes the
   whole server: its apps, tools, resources and prompts. The endpoint's tools aren't listed at the server's main endpoint.
+- **`dashboard.list-tools`** and **`dashboard.list-resources`** give a caller of that endpoint what the server's own
+  `tools/list`, `resources/list` and `resources/templates/list` give them, every page at once: no hidden entry, and none
+  the caller's `authorities`, `publicAccess`, a feature flag or a hook leaves out. An app with an endpoint of its own is
+  included when it uses the server's `auth`, and left out when it declares its own.
 - **`DashboardPlugin.init()` alone serves nothing.** `DashboardApp` serves the dashboard, with the default options
   when there's no plugin.
 - **It's off in production.** Unless you set `enabled`, the dashboard is on only when `NODE_ENV` is `development` or
@@ -68,7 +72,8 @@ one with other differences replaces the first for every server, with a warning.
 
 The dashboard keeps nothing about a caller. It keeps the server's graph for 5 seconds, and gives the same graph to
 everyone it lets in: the name and description of every app, tool, resource and prompt, and with `includeSchemas` the
-schemas. That includes hidden entries, and entries the caller may not use.
+schemas. That includes hidden entries, and entries the caller may not use. The two list tools differ from caller to
+caller, as the server's own listings do.
 
 Who is let in depends on the server and on `auth`:
 

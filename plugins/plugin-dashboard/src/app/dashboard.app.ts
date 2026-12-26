@@ -153,7 +153,7 @@ class DashboardHttpPlugin extends DynamicPlugin<DashboardPluginOptions, Dashboar
   name: 'dashboard',
   description: 'FrontMCP Dashboard for visualization and monitoring',
   providers: [
-    // Provide parent scope reference (same as current scope when standalone: false)
+    // The scope the list tools start from to find the server's: the dashboard's own, whose callers the server verifies
     {
       name: 'dashboard:parent-scope',
       provide: ParentScopeToken,
