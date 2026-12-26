@@ -28,6 +28,14 @@ const printer = { color: true, closed: false };
 /** How many copies each call printed. */
 let printed: number[] = [];
 
+const gate = () => {
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  return { open, opened };
+};
+/** Where a call of `labels.mail` waits until the test releases it, before its tool or in it, and how many copies went out. */
+let mail: { heldAt?: 'hook' | 'tool'; waits: ReturnType<typeof gate>; released: ReturnType<typeof gate>; sent: number };
+
 @Tool({
   name: 'labels.print',
   description: 'Prints the label of an order',
@@ -52,12 +60,34 @@ class PrintColorTool extends ToolContext {
   }
 }
 
-/** Refuses each call to a closed printer before the tool runs, with an error code of its own. */
+async function heldAt(place: 'hook' | 'tool'): Promise<void> {
+  if (mail.heldAt !== place) return;
+  mail.waits.open();
+  await mail.released.opened;
+}
+
+@Tool({
+  name: 'labels.mail',
+  description: 'Sends the label of an order by mail',
+  inputSchema: { id: z.string(), copies: z.number().int().positive() },
+})
+class MailLabelTool extends ToolContext {
+  async execute({ copies }: { id: string; copies: number }) {
+    await heldAt('tool');
+    mail.sent += copies;
+    return { sent: copies };
+  }
+}
+
+/** Refuses each call to a closed printer before the tool runs, with an error code of its own, once a held mail waits. */
 @Plugin({ name: 'closed-printer' })
 class ClosedPrinterPlugin {
   @ToolHook.Will('execute')
-  refuse(flowCtx: { rawInput?: { request?: { params?: { name?: string } } } }) {
-    if (!printer.closed || flowCtx.rawInput?.request?.params?.name !== 'labels.print') return;
+  async refuse(flowCtx: { rawInput?: { request?: { params?: { name?: string } } } }) {
+    const name = flowCtx.rawInput?.request?.params?.name;
+    if (name === 'labels.mail' && mail.heldAt) return heldAt('hook');
+    if (!printer.closed || !name?.startsWith('labels.')) return;
+    if (mail.heldAt) await mail.waits.opened;
     throw new PublicMcpError('The printer is closed', 'PRINTER_CLOSED', 403);
   }
 }
@@ -81,6 +111,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
   beforeEach(async () => {
     Object.assign(printer, { color: true, closed: false });
     printed = [];
+    mail = { waits: gate(), released: gate(), sent: 0 };
     const codecall = CodeCallPlugin.init({
       mode: 'codecall_only',
       vm: { preset: 'secure', runtime },
@@ -90,7 +121,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
     @App({
       id: 'shop',
       name: 'Shop',
-      tools: [PrintLabelTool, PrintColorTool],
+      tools: [PrintLabelTool, PrintColorTool, MailLabelTool],
       plugins: [codecall, ClosedPrinterPlugin],
     })
     class ShopApp {}
@@ -142,7 +173,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
     expect(answer.error?.message).toContain(message);
     expect(answer.error?.message).toContain('call 3 ("labels.print") did not run with the corrected arguments');
     expect(answer.error?.message).toContain(
-      'Already ran: call 2 ("labels.print"); send only the calls that did not run',
+      'Already ran: call 2 ("labels.print"); send only the calls that did not run, in a new script. A value that "kept" ' +
+        'names can expire or be replaced: recall(name) then gives undefined or the newer value',
     );
     expect(printed).toEqual([3]);
   });
@@ -159,4 +191,35 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
     expect(answer).toMatchObject({ status: 'ok', result: [{ printed: 5 }, { printed: 4 }] });
     expect(printed.sort()).toEqual([4, 5]);
   });
+
+  it.each<['hook' | 'tool', string, number]>([
+    ['hook', '', 0],
+    [
+      'tool',
+      '. Still under way when the run ended: call 2 ("labels.mail"); check the effect of each before you send it again',
+      1,
+    ],
+  ])(
+    'tells of a call beside it that waits in a %s only what still holds after the answer',
+    async (place, note, sent) => {
+      printer.closed = true;
+      const script = `return await parallel([0, 1], (copies) => copies === 0
+        ? callTool('labels.print', { id: 'o1', copies })
+        : callTool('labels.mail', { id: 'o1', copies }));`;
+      const { runId, paused } = await answerOf('codecall:execute', { script });
+      expect(paused).toMatchObject({ call: { position: 1, tool: 'labels.print' } });
+      mail.heldAt = place;
+
+      const answer = await answerOf('codecall:resume', { runId, arguments: { id: 'o1', copies: 5 } });
+      mail.released.open();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      // What comes before it is the refusal, or the time limit where the script waits for both calls
+      expect(answer.error?.message?.split('. The run is over')[1]).toBe(
+        ', and nothing resumes it: call 1 ("labels.print") did not run with the corrected arguments. ' +
+          `Already ran: none of its calls; send only the calls that did not run, in a new script${note}`,
+      );
+      expect(mail.sent).toBe(sent);
+    },
+  );
 });

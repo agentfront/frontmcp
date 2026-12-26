@@ -100,10 +100,22 @@ function withoutAdvice(findings: readonly ReviewFinding[] = []): ReviewFinding[]
     .map(({ suggestion: _advice, ...finding }) => finding);
 }
 
+const CALLS_STILL_RUNNING = / \(\d+ tool calls? (?:was|were) still running; .*\)$/;
+
+/** What a `timeout` says after its reason of the `count` calls that had not ended: nothing rolls their effects back. */
+export function callsStillRunning(count: number): string {
+  if (count === 0) return '';
+  return (
+    ` (${count} tool call${count === 1 ? ' was' : 's were'} still running; ` +
+    'the script did not receive the result, and the effects are not rolled back)'
+  );
+}
+
 /**
  * `result` of a run that is over, with `note` where the agent reads why; an `ok` result says it in its log. A
  * `needs_approval` becomes `needs_changes`: nothing goes on once that approval is given. The note alone says which
- * calls to send.
+ * calls to send, and which were still in their tools, so a `timeout` does not count them: it counts those too that had
+ * not reached their tools, which do not run any more.
  */
 export function withNote(result: CodeCallExecuteResult, note: string | undefined): CodeCallExecuteResult {
   if (note === undefined) return result;
@@ -123,6 +135,8 @@ export function withNote(result: CodeCallExecuteResult, note: string | undefined
       const findings = [...withoutAdvice(result.findings), { rule: 'corrected-arguments', message }];
       return { status: 'needs_changes', findings };
     }
+    case 'timeout':
+      return { ...result, error: { message: noted(result.error.message.replace(CALLS_STILL_RUNNING, '')) } };
     default:
       return { ...result, error: { ...result.error, message: noted(result.error.message) } } as typeof result;
   }

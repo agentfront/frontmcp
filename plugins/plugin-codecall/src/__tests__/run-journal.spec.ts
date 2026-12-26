@@ -240,6 +240,22 @@ describe('RunJournal', () => {
     expect(journal.close()).toBe(entries);
   });
 
+  it('lets calls enter their tools until they are called off, and tells which were in theirs at the end', () => {
+    const journal = new RunJournal();
+    const ended = journal.begin('orders.get', {}, 0);
+    const inTool = journal.begin('orders.note', {}, 1);
+    const before = journal.begin('orders.list', {}, 2);
+    expect([journal.mayEnterTool(0), journal.mayEnterTool(1)]).toEqual([true, true]);
+    ended.succeed({});
+
+    journal.callOff();
+
+    expect(journal.mayEnterTool(2)).toBe(false);
+    expect(journal.entriesSoFar().map((entry) => journal.isUnderWay(entry))).toEqual([false, true, false]);
+    inTool.succeed({});
+    before.fail(new Error('called off'));
+  });
+
   it('keeps the first 128 characters of a tool name', () => {
     const journal = new RunJournal();
     journal.begin('x'.repeat(5000), {});
