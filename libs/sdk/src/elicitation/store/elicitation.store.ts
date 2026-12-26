@@ -113,7 +113,8 @@ export interface ElicitationStore {
 
   /**
    * Delete a pending elicitation of a session: the given one, or else the session's latest.
-   * Called after the elicitation is resolved or times out. The session's latest stays when it is another one.
+   * Called after the elicitation is resolved or times out. The session's latest stays when it is another one, also one
+   * stored while this runs.
    *
    * @param sessionId - The session ID of the elicitation
    * @param elicitId - The elicitation to delete (the session's latest when omitted)

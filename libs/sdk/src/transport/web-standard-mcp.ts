@@ -21,6 +21,7 @@ import { randomUUID } from '@frontmcp/utils';
 
 import { HttpMethodNotAllowedError } from '../errors';
 import { sessionCallerOf } from '../notification/notification.service';
+import { askingOnItsStream, endingQuestionsOnOpenStream } from '../notification/request-connection';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
@@ -84,7 +85,7 @@ async function wireServer(
       const enrichedCtx = { ...ctx, authInfo: { ...existingAuthInfo, sessionId } };
       return originalHandler(req as never, enrichedCtx as never);
     };
-    registerMcpHandler(mcpServer, handler.requestSchema, wrappedHandler);
+    registerMcpHandler(mcpServer, handler.requestSchema, askingOnItsStream(mcpServer, wrappedHandler));
   }
 
   const transport = new WebStandardStreamableHTTPServerTransport({
@@ -93,7 +94,7 @@ async function wireServer(
     maxRequestBodySize: mcpTransportBodyLimit(scope.metadata.http?.bodyLimit),
     keepAliveMs: streamHeartbeatMs(scope.metadata.transport),
   });
-  await mcpServer.connect(transport);
+  await mcpServer.connect(endingQuestionsOnOpenStream(transport));
   return { mcpServer, transport } as unknown as WebStandardMcpPair;
 }
 

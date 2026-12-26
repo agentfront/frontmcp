@@ -4,7 +4,13 @@
  * Tests for the storage-based elicitation store.
  */
 
-import { createMemoryStorage, type RootStorage } from '@frontmcp/utils';
+import {
+  createMemoryStorage,
+  createRootStorage,
+  MemoryStorageAdapter,
+  StorageNotSupportedError,
+  type RootStorage,
+} from '@frontmcp/utils';
 
 import type { ElicitResult, FallbackExecutionResult, PendingElicitFallback } from '../../elicitation.types';
 import type { PendingElicitRecord } from '../elicitation.store';
@@ -25,6 +31,71 @@ describe('StorageElicitationStore', () => {
   afterEach(async () => {
     await store.destroy();
     await storage.disconnect();
+  });
+
+  describe('a question asked while the one before it is deleted', () => {
+    /** Reads or deletes at once, or so late that a test can store something in between. */
+    class LateStorage extends MemoryStorageAdapter {
+      late: Promise<void> | undefined;
+
+      constructor(
+        private readonly isLate: 'reads' | 'deletes',
+        private readonly comparesInOneStep: boolean,
+      ) {
+        super();
+      }
+
+      override async get(key: string) {
+        const value = await super.get(key);
+        if (this.isLate === 'reads') await this.late;
+        return value;
+      }
+
+      override async delete(key: string) {
+        if (this.isLate === 'deletes') await this.late;
+        return super.delete(key);
+      }
+
+      override async deleteIfEquals(key: string, expected: string) {
+        if (!this.comparesInOneStep) throw new StorageNotSupportedError('deleteIfEquals', 'this storage');
+        if (this.isLate === 'deletes') await this.late;
+        return super.deleteIfEquals(key, expected);
+      }
+    }
+
+    const asked = (elicitId: string): PendingElicitRecord => ({
+      elicitId,
+      sessionId: testSessionId,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 300_000,
+      message: 'Go on?',
+      mode: 'form',
+    });
+
+    it.each([
+      ['reads late', new LateStorage('reads', true), 'first'],
+      ['deletes late', new LateStorage('deletes', true), 'first'],
+      ['deletes late, and is not told which one to delete', new LateStorage('deletes', true), undefined],
+      ['reads late, and has no compare-and-delete', new LateStorage('reads', false), 'first'],
+    ])("stays the session's latest in a storage that %s", async (_storage, adapter, elicitId) => {
+      await adapter.connect();
+      const lateStore = new StorageElicitationStore(createRootStorage(adapter));
+      await lateStore.setPending(asked('first'));
+      let goOn: () => void = () => undefined;
+      adapter.late = new Promise((resolve) => (goOn = resolve));
+
+      const deleted = lateStore.deletePending(testSessionId, elicitId);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const second = asked('second');
+      await lateStore.setPending(second);
+      goOn();
+      await deleted;
+
+      expect(await lateStore.getPending(testSessionId)).toEqual(second);
+      expect(await lateStore.getPending(testSessionId, 'first')).toBeNull();
+      expect(await lateStore.getPending(testSessionId, 'second')).toEqual(second);
+      await adapter.disconnect();
+    });
   });
 
   describe('pending elicitation', () => {

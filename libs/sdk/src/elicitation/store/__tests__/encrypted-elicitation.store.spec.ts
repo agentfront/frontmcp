@@ -46,6 +46,26 @@ describe('EncryptedElicitationStore', () => {
     await storage.disconnect();
   });
 
+  it("deletes the session's latest record as it is stored, without reading what it says", async () => {
+    const record: PendingElicitRecord = {
+      elicitId: 'elicit-1',
+      sessionId: testSessionId1,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 300_000,
+      message: 'Weiter? \u2192 "ja" \ud83d\ude00 \ud800',
+      mode: 'form',
+      requestedSchema: { type: 'object', properties: { '10': { minimum: -0 }, '9': { multipleOf: 1e-7 } } },
+    };
+    for (const store of [baseStore, encryptedStore]) {
+      await store.setPending(record);
+      expect(await storage.count('*')).toBe(2);
+
+      await store.deletePending(testSessionId1, 'elicit-1');
+
+      expect(await storage.count('*')).toBe(0);
+    }
+  });
+
   describe('setPending / getPending', () => {
     it('should store and retrieve pending record', async () => {
       const record: PendingElicitRecord = {

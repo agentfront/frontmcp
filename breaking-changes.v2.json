@@ -2606,5 +2606,16 @@
     "old": "// 1.x: a run stored for 'https://idp.example.com/' is not one of 'https://idp.example.com'\nawait client.callTool('get_job_status', { runId });",
     "new": "// 2.0: a run of the same user\nawait client.callTool('get_job_status', { runId });",
     "migration": "Some providers write their `iss` with a slash at its end, and some change it. In 2.0 a job run and the stored answer of an `idempotent` tool belong to the user of an issuer however it is written, as credentials do. Job runs stored by an earlier version are found by their owner either way. `eraseOwner({ userId, issuer })` of `RememberEraserToken` erases the memory kept under both spellings. `user` memory itself stays under the `iss` exactly as the token writes it, so no user loses any with the update: a provider that starts to write its `iss` in the other way has users with empty memory. A host that names users in process gives the `iss` exactly as their tokens have it, to have the same memory. In a release candidate of 2.0 the stored answers of users whose `iss` ends with a slash were kept under it: a call that is repeated with the same key after the update runs once more. To change: nothing, but let the retries of `idempotent` calls end before an update from a release candidate, where the `iss` ends with a slash."
+  },
+  {
+    "id": "BC2-347",
+    "title": "An elicitation ends with the error its client answers",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "// 1.x: also when the client answers with an error, once the time is over\ntry {\n  return await this.elicit('Go on?', schema);\n} catch (error) {\n  if (error instanceof ElicitationTimeoutError) return { skipped: true };\n  throw error;\n}",
+    "new": "// 2.0: the client's error, at once\nimport { McpError } from '@frontmcp/protocol';\n\ntry {\n  return await this.elicit('Go on?', schema);\n} catch (error) {\n  if (error instanceof ElicitationTimeoutError || error instanceof McpError) return { skipped: true };\n  throw error;\n}",
+    "migration": "Over HTTP (Streamable HTTP and SSE) a client may answer an elicitation with a JSON-RPC error, as when it can show no form. In 1.x the tool waits until the time of the question is over, 5 minutes by default, and gets an `ElicitationTimeoutError`. In 2.0 `this.elicit()` of a tool or an agent throws at once: a `McpError` of `@frontmcp/protocol` with the code and the message of the client, as for a client in process. With several instances that relay nothing, that is so on the instance that asked: an error that reaches another one does not count, and the tool waits for the time to be over. When the client ends its session, the question ends too, once the instance that asked learns it, with a `McpError` of the code `-32000` (`Connection closed`). Unchanged: `ElicitationTimeoutError` when the time is over, which the client is told now with `notifications/cancelled`, `ElicitationNotSupportedError` for a client without elicitation, and the status `decline` or `cancel` for what the user chose. To change: code that catches `ElicitationTimeoutError` to go on without an answer catches `McpError` too."
   }
 ]
