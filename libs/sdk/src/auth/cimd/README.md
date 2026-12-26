@@ -342,14 +342,14 @@ The metadata document is a JSON file hosted at the client's URL:
 | --------------- | ---------- | ----------------------------------------------------------- |
 | `client_id`     | `string`   | **MUST** match the URL from which this document was fetched |
 | `client_name`   | `string`   | Human-readable name of the client                           |
-| `redirect_uris` | `string[]` | Array of allowed redirect URIs (at least one required)      |
+| `redirect_uris` | `string[]` | Array of allowed redirect URIs (at least one, see below)    |
 
 ### Optional Fields
 
 | Field                        | Type       | Default     | Description                                                                        |
 | ---------------------------- | ---------- | ----------- | ---------------------------------------------------------------------------------- |
 | `token_endpoint_auth_method` | `string`   | `"none"`    | `none` (public client) or `private_key_jwt` (see below); `client_secret_*` refused |
-| `grant_types`                | `string[]` | both grants | `authorization_code`, and `refresh_token` for refresh tokens                       |
+| `grant_types`                | `string[]` | both grants | `authorization_code`, `refresh_token` for refresh tokens, and the jwt-bearer grant |
 | `response_types`             | `string[]` | `["code"]`  | OAuth response types                                                               |
 | `client_uri`                 | `string`   | -           | URL of the client's home page                                                      |
 | `logo_uri`                   | `string`   | -           | URL of the client's logo image                                                     |
@@ -362,6 +362,10 @@ The metadata document is a JSON file hosted at the client's URL:
 | `software_statement`         | `string`   | -           | Signed JWT software statement                                                      |
 | `software_id`                | `string`   | -           | Unique identifier for the client software                                          |
 | `software_version`           | `string`   | -           | Version of the client software                                                     |
+
+A document whose `grant_types` has `urn:ietf:params:oauth:grant-type:jwt-bearer` and not `authorization_code` is for
+ID-JAGs (`auth.assertionGrants`) alone: it may leave out `redirect_uris` and have an empty `response_types`, and it is
+taken at the token endpoint for that grant only.
 
 ### Confidential Clients: `private_key_jwt`
 

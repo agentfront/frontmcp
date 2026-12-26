@@ -1,3 +1,4 @@
+import { assertionGrantTenantsOf, type AssertionGrantTenantFields } from '../assertion-grants/assertion-grants.tenants';
 import { normalizeIssuer } from '../jwks/jwks.utils';
 
 /**
@@ -9,7 +10,7 @@ export type IssuerTenants = Record<string, string[]> | ((issuer: string, tenant:
 /** The auth options that say which tenants another issuer may name. */
 export interface IssuerTenantOptions {
   issuerTenants?: IssuerTenants;
-  assertionGrants?: { issuers?: ReadonlyArray<{ profile: string; issuer: string; tenants?: readonly string[] }> };
+  assertionGrants?: { issuers?: ReadonlyArray<{ profile: string; issuer: string } & AssertionGrantTenantFields> };
 }
 
 /** What the server logs, with the issuer and the tenant, for a tenant {@link mayIssuerNameTenant} answers false for. */
@@ -18,7 +19,7 @@ export const UNLISTED_TENANT_MESSAGE =
 
 /**
  * Whether `issuer`, which is not the server's own, may place a user in `tenant`: when `auth.issuerTenants` or its
- * `id-jag` entry lists the tenant.
+ * `id-jag` entry names the tenant.
  */
 export function mayIssuerNameTenant(options: object | undefined, issuer: string, tenant: string): boolean {
   const { issuerTenants, assertionGrants } = (options ?? {}) as IssuerTenantOptions;
@@ -30,6 +31,7 @@ export function mayIssuerNameTenant(options: object | undefined, issuer: string,
       : Object.entries(issuerTenants ?? {}).some(([listed, tenants]) => isIssuer(listed) && tenants.includes(tenant));
   if (allowed) return true;
   return (assertionGrants?.issuers ?? []).some(
-    (entry) => entry.profile === 'id-jag' && isIssuer(entry.issuer) && entry.tenants?.includes(tenant) === true,
+    (entry) =>
+      entry.profile === 'id-jag' && isIssuer(entry.issuer) && assertionGrantTenantsOf(entry)?.includes(tenant) === true,
   );
 }

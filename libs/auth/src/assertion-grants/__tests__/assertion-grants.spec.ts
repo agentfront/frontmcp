@@ -135,6 +135,27 @@ describe('checks across entries', () => {
     ).toMatch(/tenant 'acme' is listed by both/);
   });
 
+  it('lets id-jag entries name one tenant when each names the same organization', () => {
+    const other = 'https://other.example';
+    const conflictOf = (first: Partial<AssertionGrantEntryFields>, second: Partial<AssertionGrantEntryFields>) =>
+      assertionGrantTenantConflict([idJag(first), idJag({ issuer: other, ...second })]);
+    const acme = { tenant: 'acme', organization: 'acme-inc' };
+
+    expect(conflictOf(acme, acme)).toBeUndefined();
+    expect(conflictOf(acme, { audTenants: { w: 'acme' }, organization: 'acme-inc' })).toBeUndefined();
+    expect(conflictOf(acme, { tenants: ['acme'], organization: 'acme-inc' })).toBeUndefined();
+    const refused = /give both the same organization/;
+    expect(conflictOf(acme, { tenant: 'acme' })).toMatch(refused);
+    expect(conflictOf(acme, { tenant: 'acme', organization: 'globex' })).toMatch(refused);
+    expect(conflictOf({ tenant: 'acme' }, { audTenants: { w: 'acme' } })).toMatch(refused);
+  });
+
+  it('counts tenant and audTenants of an id-jag entry as its own tenants beside a wag entry that names one', () => {
+    const named = wag({ tenant: 'acme' });
+    expect(assertionGrantTenantConflict([idJag({ tenant: 'acme' }), named])).toBeUndefined();
+    expect(assertionGrantTenantConflict([idJag({ audTenants: { w: 'acme' } }), named])).toBeUndefined();
+  });
+
   it('runs every check, and lists one profile URN per profile', () => {
     expect(assertionGrantsConfigProblem([idJag({ subjectPrefix: 'acme:', tenants: ['acme'] })])).toBeUndefined();
     expect(assertionGrantsConfigProblem([idJag({ subjectPrefix: 'cli' })])).toBeDefined();

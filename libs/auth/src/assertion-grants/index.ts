@@ -46,6 +46,18 @@ export {
   type AssertionGrantAddress,
   type AssertionGrantRequestAddress,
 } from './assertion-grants.pin';
+export { assertionGrantTenantsOf, type AssertionGrantTenantFields } from './assertion-grants.tenants';
+export {
+  AssertionGrantStartupError,
+  prepareAssertionReplayStore,
+  type AssertionReplayStoreSetup,
+} from './assertion-replay-store';
+export {
+  assertNamesNoGrantEntry,
+  isAssertionGrantToken,
+  isIdJagToken,
+  isRecordOfAssertionGrant,
+} from './assertion-grants.tokens';
 export type {
   AssertionGrantEntry,
   AssertionGrantEntryFields,

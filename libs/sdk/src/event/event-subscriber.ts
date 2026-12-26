@@ -1,4 +1,4 @@
-import { principalIssuerOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
+import { idJagEntryOf, principalIssuerOf, type AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { type AuthInfo } from '@frontmcp/protocol';
 
 import { type EventSubscriber } from '../common';
@@ -34,6 +34,7 @@ export function eventSubscriberOf(
   const issuer = stringClaim(tokenPrincipal.claims, 'iss');
   const principalIssuer = principalIssuerOf(authInfo);
   const workload = workloadEntryOf(plainAuthInfo);
+  const idJagEntry = idJagEntryOf(tokenPrincipal.claims);
 
   return {
     principalKey,
@@ -47,6 +48,7 @@ export function eventSubscriberOf(
       scopes: principal.scopes,
       claims: principal.claims,
       ...(workload && { workload }),
+      ...(idJagEntry && { idJagEntry }),
     },
   };
 }

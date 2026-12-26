@@ -32,7 +32,7 @@ import {
 } from '../../answer';
 import { assertAppLoaded, loadAppOfPlaceholder } from '../../app/lazy/lazy-placeholders';
 import { loadRemoteAppCapabilities } from '../../app/remote-capabilities.utils';
-import { appIdOfEntry, progressiveAuthUrl } from '../../auth/app-grant';
+import { appIdOfEntry, appNotGrantedError } from '../../auth/app-grant';
 import { getAuthorizedAppIds } from '../../auth/authorized-apps.utils';
 import { getConsentedToolIds, isToolConsented } from '../../auth/consent.utils';
 import { enforcePublicAccess, publicAccessFor } from '../../auth/public-access.utils';
@@ -79,7 +79,6 @@ import { getRunningTool, runAsTool, runningToolOf } from '../../context/running-
 import { canDeliverNotifications, handleWaitingFallback, type FallbackHandlerDeps } from '../../elicitation/helpers';
 import { resolveElicitationOwner } from '../../elicitation/helpers/fallback.helper';
 import {
-  AuthorizationRequiredError,
   ElicitationFallbackRequired,
   ElicitationNotSupportedError,
   FileRefusedError,
@@ -1061,21 +1060,22 @@ export default class CallToolFlow extends FlowBase<typeof name> {
         return;
       }
 
-      // Require explicit authorization - build auth URL
-      const authUrl = progressiveAuthUrl(this.scope, appId, tool?.fullName || '', authInfo);
-
       // The scopes the tool asks of its auth providers, so the client knows what the authorization grants.
       const requiredScopes = normalizeToolAuthProviders(tool?.metadata?.authProviders).flatMap(
         (provider) => provider.scopes ?? [],
       );
 
       this.logger.info(`checkToolAuthorization: authorization required for app "${appId}"`);
-      throw new AuthorizationRequiredError({
-        appId,
-        toolId: tool?.fullName || tool?.name || 'unknown',
-        authUrl,
-        requiredScopes: requiredScopes.length > 0 ? [...new Set(requiredScopes)] : undefined,
-      });
+      throw appNotGrantedError(
+        this.scope,
+        {
+          appId,
+          entryName: tool?.fullName || '',
+          toolId: tool?.fullName || tool?.name || 'unknown',
+          requiredScopes: requiredScopes.length > 0 ? [...new Set(requiredScopes)] : undefined,
+        },
+        authInfo,
+      );
     }
 
     this.logger.verbose('checkToolAuthorization:done');

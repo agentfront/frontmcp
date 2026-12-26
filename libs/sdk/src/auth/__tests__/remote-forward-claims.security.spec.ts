@@ -192,11 +192,13 @@ describe("remote mode and the provider's claims", () => {
     expect(warnings.filter((message) => message.includes(NOTE))).toHaveLength(0);
   });
 
-  it('says so in the token when the provider did not verify the email, and nothing when it did or does not say', async () => {
-    userinfo = { ...USERINFO, email_verified: false };
-    expect(await signIn()).toMatchObject({ email: 'nour@example.com', email_verified: false });
+  it('says so in the token unless the provider verified the email, and nothing without an email', async () => {
+    for (const says of [{ email_verified: false }, { email_verified: 'false' }, {}]) {
+      userinfo = { ...USERINFO, ...says };
+      expect(await signIn()).toMatchObject({ email: 'nour@example.com', email_verified: false });
+    }
 
-    for (const says of [{ email_verified: true }, {}]) {
+    for (const says of [{ email_verified: true }, { email_verified: 'true' }, { email: undefined }]) {
       userinfo = { ...USERINFO, ...says };
       expect(await signIn()).not.toHaveProperty('email_verified');
     }
