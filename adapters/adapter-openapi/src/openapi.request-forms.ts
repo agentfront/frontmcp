@@ -1,4 +1,4 @@
-import type { McpOpenAPITool } from 'mcp-from-openapi';
+import type { McpOpenAPITool, ParameterMapper } from 'mcp-from-openapi';
 
 import { mediaTypeKindOf } from './openapi.media-type';
 import { labelOf, refusedInput } from './openapi.request-errors';
@@ -13,6 +13,10 @@ export interface Form {
   encoding?: unknown;
   /** The schema of each field the document declares. */
   declared: ReadonlyMap<string, unknown>;
+  /** The properties the server fills in each field that is an object. */
+  injected?: ReadonlyMap<string | undefined, readonly string[] | undefined>;
+  /** The fields the server fills. */
+  filled?: readonly string[];
   /** The names of the credentials in the same place. */
   credentials?: readonly string[];
 }
@@ -83,7 +87,7 @@ function contentOf(
   encoding: FieldEncoding | undefined,
   item: unknown,
 ): unknown {
-  const itemValue: StyledValue = { type: field.type, key: field.key, schema: undefined };
+  const itemValue: StyledValue = { type: field.type, key: field.key, schema: undefined, isInjected: field.isInjected };
   if (isBinary(item)) {
     if (form.isMultipart) return item;
     throw refusedInput(tool, `${labelOf(field)} cannot be a file, which only multipart/form-data carries`);
@@ -99,12 +103,27 @@ function contentOf(
 }
 
 function fieldOf(form: Form, name: string): StyledValue {
-  const field = { type: form.type, key: name, schema: form.declared.get(name) };
+  const field = {
+    type: form.type,
+    key: name,
+    schema: form.declared.get(name),
+    injected: form.injected?.get(name),
+    isInjected: form.filled?.includes(name),
+  };
   const encoding = encodingOf(form, name);
   if (!encoding || !isStyled(encoding)) return { ...field, explode: false };
   const { style, explode, allowReserved } = encoding;
   // The parts of a multipart body are sent without escaping
   return { ...field, style, explode, allowReserved: allowReserved && !form.isMultipart };
+}
+
+/** The fields of the form that an entry of the mapper is, or is a field of, which have an Encoding Object. */
+export function encodedFieldsOf({ type, serialization }: ParameterMapper): StyledValue[] {
+  const { contentType = '', encoding } = (serialization ?? {}) as { contentType?: string; encoding?: unknown };
+  const kind = mediaTypeKindOf(contentType);
+  if ((kind !== 'form' && kind !== 'multipart') || !isRecord(encoding)) return [];
+  const form: Form = { type: type === 'query' ? 'query' : 'body', encoding, declared: new Map() };
+  return Object.keys(encoding).map((name) => fieldOf(form, name));
 }
 
 function encodingOf({ encoding }: FormEncoding, name: string): FieldEncoding | undefined {
