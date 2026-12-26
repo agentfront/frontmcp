@@ -58,8 +58,35 @@ export interface PluginScopeInfo {
 /** Plugin value instances some registry has installed; a later registry builds its own (#647). */
 const installedPluginValues = new WeakSet<object>();
 
-/** By scope, the names of the plugins it installs that can be installed once per server (`@Plugin({ oncePerServer })`). */
-const oncePerServerPlugins = new WeakMap<ScopeEntry, Set<string>>();
+/** An install of a plugin that can be installed once per server: who installs it, and the providers it is on. */
+export interface OncePerServerInstall {
+  readonly owner: EntryOwnerRef | undefined;
+  readonly providers: ProviderRegistry;
+}
+
+/** By scope, its installs of such plugins (`@Plugin({ oncePerServer })`), by the plugin's name. */
+const oncePerServerPlugins = new WeakMap<ScopeEntry, Map<string, OncePerServerInstall>>();
+
+/** What holds the one install of a plugin `scope` can have. The providers of a lazy app that failed to load are disposed, and hold none. */
+export function oncePerServerInstallOf(scope: ScopeEntry, pluginName: string): OncePerServerInstall | undefined {
+  const install = oncePerServerPlugins.get(scope)?.get(pluginName);
+  return install?.providers.isDisposed === false ? install : undefined;
+}
+
+/** Who installs a plugin, as a duplicate-install error names it. */
+function installerName({ owner }: OncePerServerInstall): string {
+  return !owner || owner.kind === 'scope' ? 'the server' : `${owner.kind} "${owner.id}"`;
+}
+
+/** Refuses a second install in one server of a plugin that can be installed once per server. */
+function claimOncePerServer({ name, oncePerServer }: PluginMetadata, install: OncePerServerInstall): void {
+  if (oncePerServer === undefined) return;
+  const scope = install.providers.getActiveScope();
+  const holder = oncePerServerInstallOf(scope, name);
+  if (holder) throw new DuplicatePluginError(name, oncePerServer, [installerName(holder), installerName(install)]);
+  const installs = oncePerServerPlugins.get(scope) ?? new Map<string, OncePerServerInstall>();
+  oncePerServerPlugins.set(scope, installs.set(name, install));
+}
 
 /**
  * Builds a plugin listed as its class (`plugins: [SomePlugin]`, or `{ provide, useClass }`). A plugin
@@ -178,6 +205,7 @@ export default class PluginRegistry
     hostPluginName?: string,
   ) {
     refuseDuplicateEntries(list, pluginListName(owner, hostPluginName));
+    for (const raw of list) claimOncePerServer(normalizePlugin(raw).metadata, { owner, providers });
     super('PluginRegistry', providers, list);
     this.scope = providers.getActiveScope();
     this.scopeInfo = scopeInfo;
@@ -217,7 +245,6 @@ export default class PluginRegistry
 
     for (const raw of list) {
       const rec = normalizePlugin(raw);
-      this.claimOncePerServer(rec.metadata);
       const provide = rec.provide;
       tokens.add(provide);
       defs.set(provide, rec);
@@ -225,16 +252,6 @@ export default class PluginRegistry
     }
 
     return { tokens, defs, graph };
-  }
-
-  /** Refuses a second install in this server of a plugin that can be installed once per server. */
-  private claimOncePerServer({ name, oncePerServer }: PluginMetadata): void {
-    if (oncePerServer === undefined) return;
-    const scope = this.providers.getActiveScope();
-    const installed = oncePerServerPlugins.get(scope) ?? new Set<string>();
-    if (installed.has(name)) throw new DuplicatePluginError(name, oncePerServer);
-    installed.add(name);
-    oncePerServerPlugins.set(scope, installed);
   }
 
   protected buildGraph() {

@@ -29,6 +29,7 @@ import { type ToolUIConfig } from '../metadata/tool-ui.metadata';
 import { ToolKind, type ToolEsmTargetRecord, type ToolRemoteRecord } from '../records/tool.record';
 import { extendedToolMetadata, FrontMcpToolTokens } from '../tokens';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
+import { markHooksShared } from './class-hooks';
 
 /**
  * Decorator that marks a class as a McpTool module and provides metadata
@@ -37,6 +38,7 @@ function FrontMcpTool(providedMetadata: ToolMetadata): ClassDecorator {
   return (target: any) => {
     const metadata = parseSetToolKeys(providedMetadata);
     Reflect.defineMetadata(FrontMcpToolTokens.type, true, target);
+    markHooksShared(target);
     const extended = {};
     for (const property in metadata) {
       if (FrontMcpToolTokens[property]) {

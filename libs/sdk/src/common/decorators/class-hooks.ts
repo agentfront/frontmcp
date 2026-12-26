@@ -1,7 +1,7 @@
 import { InvalidDecoratorMetadataError } from '../../errors/decorator.errors';
 import type { HookMetadata } from '../metadata';
 import { FrontMcpFlowHookTokens } from '../tokens';
-import { MemberMetadataStore, type TC39MemberContext } from './decorator-utils';
+import { MemberMetadataStore, metadataObjectsOf, type TC39MemberContext } from './decorator-utils';
 
 /** The hooks standard (TC39) decorators declare. Legacy TypeScript decorators keep theirs as `Reflect` metadata. */
 const standardHooks = new MemberMetadataStore<HookMetadata>(FrontMcpFlowHookTokens.hooks);
@@ -27,6 +27,24 @@ export function declareHookOnMethod(method: Function, hook: HookMetadata): void 
   standardHooks.storeByMember(method, hook);
 }
 
+/** On the classes decorated by a copy of the SDK whose hooks every copy can read: this one, and any from 2.0.0 on. */
+const HOOKS_ARE_SHARED = Symbol.for('frontmcp:hooks-are-shared');
+
+/** Marks a class of a kind that runs hooks, for {@link hidesHooks}. */
+export function markHooksShared(ctor: Function): void {
+  Reflect.defineMetadata(HOOKS_ARE_SHARED, true, ctor);
+}
+
+/**
+ * Whether hooks of the class can be out of reach: its standard decorators are those of another copy of the SDK, from
+ * before 2.0.0, which keeps the hooks such decorators declare to itself.
+ */
+export function hidesHooks(ctor: Function): boolean {
+  if (metadataObjectsOf(ctor).length === 0 || Reflect.hasOwnMetadata(HOOKS_ARE_SHARED, ctor)) return false;
+  const keys: unknown[] = Reflect.getOwnMetadataKeys(ctor);
+  return keys.some((key) => typeof key === 'symbol' && Symbol.keyFor(key)?.startsWith('FrontMcp:type:'));
+}
+
 /** The hooks standard decorators declare on the members of `ctor` itself, not of its base classes. */
 export function ownStandardHooksOf(ctor: Function): HookMetadata[] {
   const hooks = standardHooks.ownOf(ctor);
@@ -50,6 +68,19 @@ export function isSameHookPoint(a: HookMetadata, b: HookMetadata): boolean {
   );
 }
 
+/** Whether two hooks on one member are for the same calls. */
+export function isForSameCalls(a: HookMetadata, b: HookMetadata): boolean {
+  return isSameHookPoint(a, b) && a.filter === b.filter && (a.appliesTo ?? 'own-app') === (b.appliesTo ?? 'own-app');
+}
+
+/**
+ * The place a hook's options give it on its stage, whatever the order it names the others in. JSON has no infinite
+ * numbers, so `priority` is in it as text.
+ */
+export function placeOf({ priority = 0, before = [], after = [] }: HookMetadata): string {
+  return JSON.stringify([String(priority), ...[before, after].map((names) => [...new Set(names)].sort())]);
+}
+
 /**
  * Whether `own` takes the place of the same hook of the base class. The class has both where `own` has another `filter`
  * or `appliesTo`, which runs it for other calls, or leaves out a `priority`, `before` or `after` of the base class, which
@@ -58,9 +89,7 @@ export function isSameHookPoint(a: HookMetadata, b: HookMetadata): boolean {
 function replaces(own: HookMetadata, inherited: HookMetadata): boolean {
   const leavesOut = (option: 'before' | 'after') => own[option] === undefined && !!inherited[option]?.length;
   return (
-    isSameHookPoint(own, inherited) &&
-    own.filter === inherited.filter &&
-    (own.appliesTo ?? 'own-app') === (inherited.appliesTo ?? 'own-app') &&
+    isForSameCalls(own, inherited) &&
     !(own.priority === undefined && inherited.priority) &&
     !leavesOut('before') &&
     !leavesOut('after')

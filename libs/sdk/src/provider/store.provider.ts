@@ -25,9 +25,17 @@ export function opensStore(factory: unknown): boolean {
   return typeof factory === 'function' && storeFactories.has(factory);
 }
 
+/** What {@link storeNotOpened} gave. */
+const standIns = new WeakSet<object>();
+
+/** Whether `instance` is what a build gets in place of a store. */
+export function isStoreNotOpened(instance: unknown): boolean {
+  return typeof instance === 'object' && instance !== null && standIns.has(instance);
+}
+
 /** What a build gets in place of the store `name`, which it does not open. */
 export function storeNotOpened(name: string): object {
-  return new Proxy(
+  const standIn = new Proxy(
     {},
     {
       get: (target, property, receiver) =>
@@ -38,4 +46,6 @@ export function storeNotOpened(name: string): object {
             },
     },
   );
+  standIns.add(standIn);
+  return standIn;
 }

@@ -578,7 +578,7 @@ A plugin whose tools, skills or providers are the server's, such as `@frontmcp/p
 export default class CatalogPlugin extends DynamicPlugin<CatalogOptions> {}
 ```
 
-A server that installs it twice then fails at startup with `DuplicatePluginError` (code `DUPLICATE_PLUGIN`): `Plugin "catalog" can be installed once per server, and this server installs it twice.` followed by the reason. That covers the same `plugins` list naming it twice, the server and an app each installing it, and two apps of the server each installing it. An app with an endpoint of its own (`splitByApp`, or `standalone`) is a server of its own, so each such app may install one.
+A server that installs it twice then fails at startup with `DuplicatePluginError` (code `DUPLICATE_PLUGIN`): `Plugin "catalog" can be installed once per server, and this server installs it twice.` followed by the reason and by who installs it (`It is installed by app "billing" and by app "crm".`). That covers the same `plugins` list naming it twice, the server and an app each installing it, and two apps of the server each installing it. An app with an endpoint of its own (`splitByApp`, or `standalone`) is a server of its own, so each such app may install one.
 
 ### A plugin listed twice in one `plugins` list
 

@@ -12,6 +12,7 @@ import {
   type RemoteAppMetadata,
 } from '../common';
 import { InvalidEntityError, LazyAppConfigurationError, MissingProvideError } from '../errors';
+import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import { type AppLocalInstance } from './instances';
 
 export function collectAppMetadata(cls: AppType): LocalAppMetadata {
@@ -20,6 +21,19 @@ export function collectAppMetadata(cls: AppType): LocalAppMetadata {
       [key]: getMetadata(token, cls),
     });
   }, {} as LocalAppMetadata);
+}
+
+/** Refuses the hooks of an @App class and of the auth providers it lists: neither runs any. */
+export function refuseAppHooks(app: AppType, { authProviders = [] }: LocalAppMetadata): void {
+  refuseClassHooks('App', app as Function);
+  for (const item of authProviders) {
+    const { provide, useValue } = (isClass(item) ? { provide: item } : item) as {
+      provide?: unknown;
+      useValue?: object;
+    };
+    const cls = useValue?.constructor ?? provide;
+    if (isClass(cls)) refuseClassHooks('AuthProvider', cls);
+  }
 }
 
 /** The id an app is known by: its own `id`, else one derived from its `name`. */
@@ -61,6 +75,7 @@ function isRemoteAppConfig(item: unknown): item is RemoteAppMetadata {
 export function normalizeApp(item: AppType): AppRecord {
   if (isClass(item)) {
     const metadata = collectAppMetadata(item);
+    refuseAppHooks(item, metadata);
     return { kind: AppKind.LOCAL_CLASS, provide: item as Type<AppLocalInstance>, metadata };
   }
 

@@ -12,7 +12,7 @@ import {
   type ScopeEntry,
   type Token,
 } from '../common';
-import { isSameHookPoint } from '../common/decorators/class-hooks';
+import { isSameHookPoint, placeOf } from '../common/decorators/class-hooks';
 import { UnsupportedHookOwnerKindError } from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
@@ -64,10 +64,6 @@ export function hookClassOf(hook: HookEntry): unknown {
   return (target as object).constructor;
 }
 
-/** The place a hook's options give it on its stage. JSON has no infinite numbers, so `priority` is in it as text. */
-const placeOf = ({ priority = 0, before = [], after = [] }: HookMetadata) =>
-  JSON.stringify([String(priority), before, after]);
-
 /**
  * Two registrations of one hook of the same class (e.g. one plugin installed on two apps). A class can have two hooks on
  * one member for one flow, type and stage: they are the same where they run for the same calls, in the same place.
@@ -81,6 +77,18 @@ function isSameHook(a: HookEntry, b: HookEntry): boolean {
     a.metadata.filter === b.metadata.filter &&
     placeOf(a.metadata) === placeOf(b.metadata)
   );
+}
+
+/**
+ * Whether one of an owner's own hooks stands for `hook`, another app's `'uncovered-apps'` hook. The same hook declared
+ * again for every app does not where it is of the same registration: that one runs for the owner anyway, once
+ * (`mergeHookMetasIntoStageMap`), and the first of the two can have to run before others of the class.
+ */
+function isCoveredBy(ownHooks: readonly HookEntry[], hook: HookEntry): boolean {
+  const { declaredAgain } = hook.metadata;
+  const same = ownHooks.filter((ownHook) => isSameHook(ownHook, hook));
+  const isDeclaredAgain = same.some(({ metadata }) => !!declaredAgain && metadata.declaredAgain === declaredAgain);
+  return same.length > 0 && !isDeclaredAgain;
 }
 
 export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord, HookType[]> {
@@ -101,6 +109,9 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
 
   /** The apps that are loading (see {@link holdHooksOf}), an object per load. */
   private readonly loads = new Set<{ readonly appId: string }>();
+
+  /** How often flow hooks that runs get were registered or removed (see {@link revision}). */
+  private changes = 0;
 
   /** The registry whose flow hooks this one serves too (see {@link inheritFrom}). */
   private inherited?: { registry: HookRegistry; ownerId: string };
@@ -228,6 +239,7 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
       this.graph.set(record.provide, new Set());
       readyArr.push(this.initializeOne(embedded, record.provide, registration));
     }
+    if (!embedded) this.countChange(records);
     return Promise.all(readyArr);
   }
 
@@ -243,11 +255,6 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     };
   }
 
-  /** Whether an app other than `appId` is loading, whose hooks are held. */
-  isLoadingBeside(appId: string): boolean {
-    return [...this.loads].some((load) => load.appId !== appId);
-  }
-
   /** This registry with the held hooks of app `appId` too, or of every app: what the checks of a loading app read. */
   withHeldHooks(appId?: string): HookRegistryView {
     const isShown = (owner: string) => appId === undefined || owner === appId;
@@ -258,8 +265,23 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     };
   }
 
+  private countChange(hooks: readonly Pick<HookEntry, 'metadata'>[]): void {
+    if (this.withoutHeld(hooks).length > 0) this.changes++;
+  }
+
+  /**
+   * Another number once flow hooks that runs get were registered or removed, as by the update of an ESM package. Not
+   * for the hooks of entry classes, nor for those of an app that loads (see {@link holdHooksOf}).
+   */
+  get revision(): number {
+    return this.changes;
+  }
+
   /** `hooks` without those held, except of the apps `isShown` names. */
-  private withoutHeld(hooks: HookEntry[], isShown?: (appId: string) => boolean): HookEntry[] {
+  private withoutHeld<Hook extends Pick<HookEntry, 'metadata'>>(
+    hooks: readonly Hook[],
+    isShown?: (appId: string) => boolean,
+  ): readonly Hook[] {
     if (this.loads.size === 0) return hooks;
     const held = new Set([...this.loads].map(({ appId }) => appId).filter((appId) => !isShown?.(appId)));
     return hooks.filter(({ metadata: { owner } }) => owner?.kind !== 'app' || !held.has(owner.id));
@@ -269,6 +291,8 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
   removeHooks(hooks: Iterable<HookEntry>): void {
     const removed = new Set(hooks);
     if (removed.size === 0) return;
+    // As in `registerHooks()`, not those of entry classes: else a failed load would have its call load the app again
+    this.countChange([...removed].filter((hook) => this.hooksByFlow.get(hook.metadata.flow)?.includes(hook)));
     for (const hook of removed) this.registered.delete(hook);
     for (const [token, entry] of this.instances) {
       if (!removed.has(entry)) continue;
@@ -365,13 +389,10 @@ export default class HookRegistry extends RegistryAbstract<HookEntry, HookRecord
     //    hook applies to this owner by 1-3 (so a gate an entry asks for is never skipped just
     //    because the plugin sits on a different app)
     const ownHooks = allHooks.filter((hook) => appliesToOwner(hook, ownerId));
-    if (!allHooks.some((hook) => hook.metadata.appliesTo === 'uncovered-apps')) return ownHooks;
+    const isForUncovered = (hook: HookEntry) => hook.metadata.appliesTo === 'uncovered-apps';
+    if (!allHooks.some(isForUncovered)) return ownHooks;
     const own = new Set(ownHooks);
-    return allHooks.filter(
-      (hook) =>
-        own.has(hook) ||
-        (hook.metadata.appliesTo === 'uncovered-apps' && !ownHooks.some((ownHook) => isSameHook(ownHook, hook))),
-    );
+    return allHooks.filter((hook) => own.has(hook) || (isForUncovered(hook) && !isCoveredBy(ownHooks, hook)));
   }
 
   /**

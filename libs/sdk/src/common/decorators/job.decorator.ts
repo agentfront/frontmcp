@@ -17,6 +17,7 @@ import { extendedJobMetadata, FrontMcpJobTokens } from '../tokens';
 import { captureCallerFile } from '../utils/caller-dir.utils';
 import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
+import { markHooksShared } from './class-hooks';
 import { type ToolInputOf, type ToolOutputOf } from './tool.decorator';
 
 /** Basenames of THIS decorator file, skipped so the captured frame is the module that declares the job. */
@@ -31,6 +32,7 @@ function _FrontMcpJob(providedMetadata: JobMetadata): ClassDecorator {
     const metadata = frontMcpJobMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     registerWorkerJob(target, providedMetadata, declaringModule);
     Reflect.defineMetadata(FrontMcpJobTokens.type, true, target);
+    markHooksShared(target);
     const extended = {};
     for (const property in metadata) {
       if (FrontMcpJobTokens[property]) {

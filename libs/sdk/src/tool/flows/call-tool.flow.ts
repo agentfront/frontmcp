@@ -388,9 +388,9 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       tool = lookupTool(scope, toolName);
     }
     if (tool && (await loadAppOfPlaceholder(scope, tool, 'tools'))) tool = lookupTool(scope, toolName);
+    resolvedTools.remember(rawInput, toolName, tool);
     // A name no app has reaches the server's hooks only, never those of a plugin installed on an app (BC2-042)
     if (!tool) return UNKNOWN_ENTRY_OWNER;
-    resolvedTools.remember(rawInput, toolName, tool);
     return hookOwnerIdOf(scope.tools.lineageOf(tool) ?? [], tool.owner);
   }
 

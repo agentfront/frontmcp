@@ -1,6 +1,8 @@
 // file: libs/sdk/src/hooks/entry-class-hooks.ts
 
 import { type FlowName, type FlowPhase, type HookMetadata, type HookRecord } from '../common';
+import { hooksOfClass } from '../common/decorators/class-hooks';
+import { InvalidHookFlowError } from '../errors/mcp.error';
 
 /** A flow's plan: its stages by phase. */
 type EntryFlowPlan = Partial<Record<FlowPhase, readonly string[]>>;
@@ -60,8 +62,7 @@ export function describeUnreachableEntryClassHooks(
   const contextIndex = stages.indexOf(join.contextStage);
   const problems: string[] = [];
   for (const { metadata } of hooks) {
-    const kind = metadata.static ? 'static ' : '';
-    const label = `${kind}${metadata.method}() (${metadata.type} '${String(metadata.stage)}' of ${metadata.flow})`;
+    const label = hookLabel(metadata);
     if (listFlows.includes(metadata.flow)) {
       problems.push(`${label}: list flows build no entry instance and resolve no single entry to run it for`);
       continue;
@@ -79,6 +80,21 @@ export function describeUnreachableEntryClassHooks(
     }
   }
   return problems;
+}
+
+/** A hook as the errors about hooks that never run name it. */
+export function hookLabel({ static: isStatic, method, type, stage, flow }: HookMetadata): string {
+  return `${isStatic ? 'static ' : ''}${method}() (${type} '${String(stage)}' of ${flow})`;
+}
+
+/** Refuses the hooks of a class of a kind that runs none, such as an `@App`: they would be ignored without a word. */
+export function refuseClassHooks(kind: string, cls: Function): void {
+  const hooks = hooksOfClass(cls);
+  if (hooks.length === 0) return;
+  throw new InvalidHookFlowError(
+    `The @${kind} class "${cls.name}" declares hooks that would never run: ${hooks.map(hookLabel).join(', ')}. ` +
+      `Declare them on a provider or a plugin instead.`,
+  );
 }
 
 /** The startup error for an entry class whose hooks would never run. */

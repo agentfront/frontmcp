@@ -10,6 +10,22 @@ export class FlowExitedWithoutOutputError extends InternalMcpError {
 }
 
 /**
+ * A request whose entry could not be found together with its hooks, because the server's apps kept changing meanwhile, as
+ * by updates of ESM packages. The entry did not run: the request can be sent again.
+ */
+export class EntryUpdatingError extends PublicMcpError {
+  constructor() {
+    super('The apps of the server are being updated', 'ENTRY_UPDATING', 503, undefined, {
+      say: 'Send the request again: nothing of it ran.',
+    });
+  }
+
+  override publicData(): { retryable: boolean } {
+    return { retryable: true };
+  }
+}
+
+/**
  * Thrown when no MCP server is found.
  */
 export class ServerNotFoundError extends InternalMcpError {

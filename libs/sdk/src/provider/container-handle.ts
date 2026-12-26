@@ -1,7 +1,14 @@
 import type { Token } from '@frontmcp/di';
 
-import type { ProviderType } from '../common';
+import type { ProviderRecord, ProviderType } from '../common';
 import type { SharedLifecycle } from './provider.lifecycle';
+
+/** The providers of one of a container's lists, with the GLOBAL instances it built. */
+export interface BuiltProviders {
+  getAllSingletons(): ReadonlyMap<Token, unknown>;
+  /** The provider for `token` as declared, and its instance. */
+  getProviderInfo(token: Token): { def: ProviderRecord; instance: unknown };
+}
 
 /**
  * What a server started on a container (`@FrontMcp({ container })`) reads from it: the instances it built, and their
@@ -9,12 +16,12 @@ import type { SharedLifecycle } from './provider.lifecycle';
  * once, whatever starts on it.
  */
 export interface ContainerHandle {
-  /** The GLOBAL instances of the server-level providers, by token. */
-  readonly server: ReadonlyMap<Token, unknown>;
+  /** The server-level providers. */
+  readonly server: BuiltProviders;
   /** The server-level providers as declared, so a server adds those built per request (CONTEXT-scoped) too. */
   readonly serverDeclared: readonly ProviderType[];
-  /** The GLOBAL instances of each app's own providers, by app class. */
-  readonly apps: ReadonlyMap<unknown, ReadonlyMap<Token, unknown>>;
+  /** Each app's own providers, by app class. */
+  readonly apps: ReadonlyMap<unknown, BuiltProviders>;
   /** The lifecycle bookkeeping of the container's providers: the first holder bootstraps one, the last shuts it down. */
   readonly lifecycles: WeakMap<object, SharedLifecycle>;
   /** The lifecycle hooks the container bootstrapped, its `@Duty` and `@Worker` lifecycles included. */

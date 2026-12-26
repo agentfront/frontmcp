@@ -10,7 +10,11 @@ import {
   FlowHooksOf,
   LogLevel,
   Plugin,
+  Prompt,
+  PromptContext,
   Provider,
+  Resource,
+  ResourceContext,
   Skill,
   Tool,
   ToolContext,
@@ -399,6 +403,37 @@ describe('calls to a lazy app', () => {
     );
   });
 
+  it('refuses an app with a plugin for the whole server before it builds the plugin', async () => {
+    const built = jest.fn();
+
+    @Plugin({ name: 'server-audit', scope: 'server', oncePerServer: 'it patches fetch' })
+    class ServerAuditPlugin {
+      constructor() {
+        built();
+      }
+
+      @(FlowHooksOf('tools:call-tool').Will('parseInput'))
+      audit() {
+        built();
+      }
+    }
+    @Plugin({ name: 'audits', plugins: [ServerAuditPlugin] })
+    class AuditsPlugin {}
+
+    @App({ id: 'billing', name: 'Billing', plugins: [AuditsPlugin], tools: [billingEntries.ChargeTool] })
+    class AuditedBillingApp {}
+
+    const lazy = billingImport({ AuditedBillingApp });
+    const client = await open(lazy);
+    for (const cents of [1, 2]) await client.callTool('charge', { customer: 'acme', cents });
+
+    expect(built).not.toHaveBeenCalled();
+    expect(lazy).toHaveBeenCalledTimes(1);
+    expect(capturedLogs.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/cannot be lazy: plugin "server-audit" has scope 'server'/),
+    );
+  });
+
   it('keeps the hooks of a tool class it shares with an app that loaded while the refused one was imported', async () => {
     const ran: string[] = [];
 
@@ -647,6 +682,67 @@ describe('the startup checks of a lazy app loaded by a call', () => {
     expect(textOf(second)).toMatch(/rate limit/i);
   });
 
+  describe('while the storage of the rate limits is down', () => {
+    const hooked = (flow: 'tools:call-tool' | 'resources:read-resource' | 'prompts:get-prompt') =>
+      FlowHooksOf(flow).Will('execute') as MethodDecorator;
+    @Tool({ name: 'pay', inputSchema: {}, rateLimit: { maxRequests: 100, windowMs: 60_000 } })
+    class PayTool extends ToolContext {
+      @hooked('tools:call-tool')
+      check() {
+        // only that the class has a hook matters
+      }
+      async execute() {
+        return 'paid';
+      }
+    }
+    @Resource({ name: 'rates', uri: 'billing://rates' })
+    class RatesResource extends ResourceContext {
+      @hooked('resources:read-resource')
+      check() {
+        // only that the class has a hook matters
+      }
+      async execute(uri: string) {
+        return { contents: [{ uri, text: 'the rates' }] };
+      }
+    }
+    @Prompt({ name: 'remind', arguments: [] })
+    class RemindPrompt extends PromptContext {
+      @hooked('prompts:get-prompt')
+      check() {
+        // only that the class has a hook matters
+      }
+      async execute() {
+        return { messages: [{ role: 'user' as const, content: { type: 'text' as const, text: 'remind them' } }] };
+      }
+    }
+    @App({ id: 'billing', name: 'Billing', tools: [PayTool], resources: [RatesResource], prompts: [RemindPrompt] })
+    class HookedApp {}
+
+    it.each<[string, string, (client: DirectClient) => Promise<unknown>]>([
+      ['tool', 'paid', (client) => client.callTool('pay', {})],
+      ['resource', 'the rates', (client) => client.readResource('billing://rates')],
+      ['prompt', 'remind them', (client) => client.getPrompt('remind')],
+    ])('imports the app once for each request of a %s whose class has a hook', async (_kind, answer, request) => {
+      const lazy = billingImport({ HookedApp });
+      const client = await connect(lazyServer(lazy, { manifest: await buildManifest(lazyServer(lazy)) }));
+      const { GuardStorageUnavailableError } = jest.requireActual<typeof import('@frontmcp/guard')>('@frontmcp/guard');
+      guardManagers.mockRejectedValue(new GuardStorageUnavailableError('redis', new Error('ECONNREFUSED')));
+      lazy.mockClear();
+
+      for (const imports of [1, 2]) {
+        const refused = await request(client).catch((error: Error) => error);
+        expect(refused instanceof Error ? refused.message : textOf(refused)).toMatch(/could not be loaded/);
+        expect(lazy).toHaveBeenCalledTimes(imports);
+      }
+      guardManagers.mockImplementation(jest.requireActual('@frontmcp/guard').createGuardManager);
+
+      expect(textOf(await request(client))).toContain(answer);
+      expect(lazy).toHaveBeenCalledTimes(3);
+      await client.close();
+      capturedLogs.length = 0;
+    });
+  });
+
   it('refuses to load an app with metadata no installed plugin enforces', async () => {
     const manifestOfGuarded = await buildManifest(lazyServer(guarded, { plugins: [ApprovalPlugin] }));
     const client = await connect(lazyServer(guarded, { manifest: manifestOfGuarded }));
@@ -659,5 +755,182 @@ describe('the startup checks of a lazy app loaded by a call', () => {
       expect.stringContaining(`Tool "payout" declares 'approval'`),
     );
     capturedLogs.length = 0;
+  });
+
+  describe('with metadata that the plugin of another lazy app enforces', () => {
+    @Plugin({ name: 'desk-approval', enforcesMetadata: ['approval'] })
+    class DeskApprovalPlugin {
+      @(FlowHooksOf('tools:call-tool').Will('execute', { appliesTo: 'uncovered-apps' }))
+      gate() {
+        // enforcement itself is not under test here
+      }
+    }
+
+    @Tool({ name: 'sign', description: 'Sign a payout', inputSchema: {} })
+    class SignTool extends ToolContext {
+      async execute() {
+        return 'signed';
+      }
+    }
+
+    @App({ id: 'desk', name: 'Desk', plugins: [DeskApprovalPlugin], tools: [SignTool] })
+    class DeskApp {}
+
+    /** Billing beside `desk`, whose plugin approves payouts, and reports, all lazy. */
+    const lazyApps = async (
+      billing: () => Promise<unknown>,
+      desk: () => Promise<unknown> = async () => DeskApp,
+      others: object[] = [{ id: 'reports', name: 'Reports', lazy: async () => ({ ReportsApp }) }],
+      deskSwitch: { enabled?: boolean | EnabledSource } = {},
+    ) => {
+      const config = (extra: Partial<FrontMcpConfigInput> = {}) =>
+        lazyServer(billing, {
+          apps: [
+            { id: 'billing', name: 'Billing', lazy: billing },
+            { id: 'desk', name: 'Desk', lazy: desk, ...deskSwitch },
+            ...others,
+          ],
+          ...extra,
+        } as Partial<FrontMcpConfigInput>);
+      const listed = await buildManifest(config());
+      capturedLogs.length = 0;
+      return connect(config({ manifest: listed }));
+    };
+    const failuresOf = (app: string) =>
+      capturedLogs.map(({ message }) => message).filter((message) => message.startsWith(`App "${app}" could not`));
+    /** What the caller reads, without the stack trace a development server adds. */
+    const answerOf = (result: unknown) => {
+      return JSON.stringify(result, (key, value: unknown) => (key === 'stack' ? undefined : value));
+    };
+    const WAITS = 'Another lazy app of this server has to be loaded first. The server log names it.';
+
+    afterEach(() => {
+      capturedLogs.length = 0;
+    });
+
+    it('imports it again once that app is loaded, and not before', async () => {
+      const billing = billingImport({ GuardedBillingApp });
+      const client = await lazyApps(billing);
+      billing.mockClear();
+
+      const early = [await client.callTool('payout', {}), await client.callTool('payout', {})];
+      expect(billing).toHaveBeenCalledTimes(1);
+      const signed = await client.callTool('sign', {});
+      const paid = await client.callTool('payout', {});
+      await client.close();
+
+      for (const refused of early) {
+        expect(refused).toEqual(
+          expect.objectContaining({
+            _meta: expect.objectContaining({
+              code: 'LAZY_APP_LOAD_FAILED',
+              app: 'Billing',
+              retryable: false,
+              remedy: { say: WAITS },
+            }),
+          }),
+        );
+      }
+      expect(textOf(signed)).toContain('signed');
+      expect(textOf(paid)).toContain('paid');
+      expect(billing).toHaveBeenCalledTimes(2);
+      expect(failuresOf('billing')).toEqual([
+        expect.stringContaining('(a call imports it again once lazy app "desk" or "reports" is loaded'),
+      ]);
+    });
+
+    it('names the apps it waits for in the log alone, once', async () => {
+      const off = switchSource(false);
+      const client = await lazyApps(billingImport({ GuardedBillingApp }), undefined, undefined, { enabled: off });
+
+      const answers = [answerOf(await client.callTool('payout', {})), answerOf(await client.callTool('payout', {}))];
+      await client.close();
+
+      for (const answer of answers) {
+        expect(answer).toContain(WAITS);
+        expect(answer).not.toMatch(/desk|reports|waitsFor/i);
+      }
+      expect(failuresOf('billing')).toEqual([
+        expect.stringContaining(
+          '(a call imports it again once lazy app "desk" (which may be switched off) or "reports" is loaded, which may ' +
+            'bring the guard; a call to one of its tools, resources or prompts loads it)',
+        ),
+      ]);
+    });
+
+    it('refuses it for good once every other lazy app is loaded and none enforces the metadata', async () => {
+      @App({ id: 'desk', name: 'Desk', tools: [SignTool] })
+      class DeskWithoutPlugin {}
+
+      const billing = billingImport({ GuardedBillingApp });
+      const desk = jest.fn<Promise<unknown>, []>().mockResolvedValueOnce(DeskApp).mockResolvedValue(DeskWithoutPlugin);
+      const client = await lazyApps(billing, desk);
+      billing.mockClear();
+
+      for (const tool of ['payout', 'sign', 'payout', 'export_report', 'payout', 'payout']) {
+        await client.callTool(tool, {});
+      }
+      const refused = await client.callTool('payout', {});
+      await client.close();
+
+      expect(textOf(refused)).toContain('restart the server');
+      expect(billing).toHaveBeenCalledTimes(3);
+      expect(failuresOf('billing')).toEqual([
+        expect.stringContaining('once lazy app "desk" or "reports" is loaded'),
+        expect.stringContaining('once lazy app "reports" is loaded'),
+        expect.stringContaining('restart the server once it is fixed'),
+      ]);
+    });
+
+    it('does not wait for one that is switched off, which no call loads', async () => {
+      const client = await lazyApps(
+        billingImport({ GuardedBillingApp }),
+        undefined,
+        [{ id: 'reports', name: 'Reports', enabled: false, lazy: async () => ({ ReportsApp }) }],
+        { enabled: false },
+      );
+
+      const refused = await client.callTool('payout', {});
+      await client.close();
+
+      expect(refused).toEqual(
+        expect.objectContaining({ _meta: expect.objectContaining({ app: 'Billing', retryable: false }) }),
+      );
+      expect(textOf(refused)).toContain('restart the server');
+      expect(failuresOf('billing')).toEqual([expect.stringContaining('restart the server once it is fixed')]);
+    });
+
+    it('does not wait for one that waits for it, or that failed for good', async () => {
+      @Tool({ name: 'sign', description: 'Sign a payout', inputSchema: {}, ...APPROVAL })
+      class SealedSignTool extends SignTool {}
+
+      @App({ id: 'desk', name: 'Desk', tools: [SealedSignTool] })
+      class SealedDeskApp {}
+
+      @Skill({ name: 'reporting', description: 'How to report', instructions: 'Export the report.' })
+      class ReportingSkill {}
+
+      @App({ id: 'reports', name: 'Reports', tools: [ExportReportTool], skills: [ReportingSkill] })
+      class RefusedReportsApp {}
+
+      const isListed = { value: true };
+      const billing = billingImport({ GuardedBillingApp });
+      const desk = async () => (isListed.value ? DeskApp : SealedDeskApp);
+      const reports = async () => (isListed.value ? ReportsApp : RefusedReportsApp);
+      const client = await lazyApps(billing, desk, [{ id: 'reports', name: 'Reports', lazy: reports }]);
+      isListed.value = false;
+
+      const waiting: boolean[] = [];
+      for (const tool of ['payout', 'sign', 'payout', 'export_report', 'payout', 'sign', 'payout']) {
+        waiting.push(answerOf(await client.callTool(tool, {})).includes(WAITS));
+      }
+      await client.close();
+
+      expect(waiting).toEqual([true, true, true, false, false, false, false]);
+      const forGood = expect.stringContaining('(restart the server once it is fixed)');
+      expect(failuresOf('billing')).toEqual([expect.stringContaining('app "desk" or "reports" is loaded'), forGood]);
+      // Billing waits for reports too, so a call may still load it
+      expect(failuresOf('desk')).toEqual([expect.stringContaining('app "billing" or "reports" is loaded'), forGood]);
+    });
   });
 });
