@@ -22,14 +22,18 @@ import {
 } from './openapi.injected-inputs';
 import type { ToolInputTransform } from './openapi.injected-places';
 import { outputSchemaOf } from './openapi.output-schema';
+import { baseUrlProblem, withoutUserInfo } from './openapi.request-url';
 import {
   formatMissingSecurityMappingsError,
   inputSecuritySchemes,
+  operationsWithoutScheme,
   validateSecurityConfiguration,
 } from './openapi.security';
+import { linesOfSharedNames } from './openapi.shared-names';
 import { createOpenApiTool } from './openapi.tool';
 import {
   type ExtendedMcpOpenAPITool,
+  type ExtendedToolMetadata,
   type InputTransform,
   type JsonSchemaType,
   type OpenApiAdapterOptions,
@@ -70,6 +74,23 @@ function externalRefs(document: unknown): string[] {
   return [...refs];
 }
 
+/** The findings for an operation that makes no tool, beside a `$ref` that is not resolved. */
+const DROPPED_OPERATION_CODES: DiagnosticCode[] = [
+  'TOOL_GENERATION_FAILED',
+  'UNSATISFIABLE_SECURITY',
+  'UNSUPPORTED_PARAMETER_LOCATION',
+  'INVALID_PARAMETER_NAME',
+  'MULTIPLE_QUERYSTRING_PARAMETERS',
+  'QUERYSTRING_WITH_QUERY_PARAMETERS',
+  'QUERYSTRING_PARAMETER_WITHOUT_CONTENT',
+];
+
+/** The first ten of a list of places or operations, and how many more there are, for a warning. */
+function firstOf(list: string[]): string {
+  const more = list.length > 10 ? `, and ${list.length - 10} more` : '';
+  return escapeControlCharacters(list.slice(0, 10).join(', ')) + more;
+}
+
 /** Reserved keys that cannot be used as inputKey (prototype pollution protection) */
 const RESERVED_KEYS = ['__proto__', 'constructor', 'prototype'];
 
@@ -101,9 +122,9 @@ function takesValue(tool: McpOpenAPITool, inputKey: string): boolean {
   return places.some(({ fill, isNamed, isOfCredential }) => isNamed && (fill !== 'never' || isOfCredential));
 }
 
-function transformWithoutInputWarning(adapterName: string, finding: string): string {
+function transformWithoutInputWarning(finding: string): string {
   return escapeControlCharacters(
-    `[OpenAPI Adapter: ${adapterName}] inputTransforms: ${finding}, so the value injected for it is not sent. ` +
+    `inputTransforms: ${finding}, so the value injected for it is not sent. ` +
       'Since mcp-from-openapi 2.10.0 the headers the HTTP client sets (Authorization, Accept, Content-Type, Host, ' +
       "X-Forwarded-*) are not inputs, and an object body that takes properties it doesn't name is one 'body' input. " +
       'Send a header with the adapter option additionalHeaders (a fixed value) or headersMapper (a value from the ' +
@@ -134,6 +155,9 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
   private generator?: OpenAPIToolGenerator;
   private logger: FrontMcpLogger;
   private warnedUnresolvedRefs = false;
+  /** What the last `fetch()` warned of: the next one says only what is new. */
+  private warned: ReadonlySet<string> = new Set();
+  private warnedNow = new Set<string>();
   public options: OpenApiAdapterOptions;
   private poller: OpenApiSpecPoller | null = null;
   private updateCallbacks = new Set<(response: FrontMcpAdapterResponse) => void>();
@@ -152,6 +176,10 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     };
     // Use provided logger or create console fallback
     this.logger = options.logger ?? createConsoleLogger(`openapi:${options.name}`);
+
+    // An empty baseUrl leaves the requests to the servers of the document
+    const problem = options.baseUrl ? baseUrlProblem(options.baseUrl) : undefined;
+    if (problem) throw new Error(`[OpenAPI Adapter: ${options.name}] baseUrl ${problem}.`);
 
     // Validate: polling requires URL-based options
     if (options.polling?.enabled && !('url' in options)) {
@@ -198,7 +226,9 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       includeAllResponses: generateOptions?.includeAllResponses ?? true,
       includeSecurityInInput,
     });
+    this.warnedNow = new Set();
     this.warnOfSpecMistakes(this.generator);
+    this.warnOfUndefinedSchemes(openapiTools, this.generator.getDocument?.());
     openapiTools = openapiTools.map((tool) => ({ ...tool, outputSchema: outputSchemaOf(tool) }));
 
     // If per-scheme control is enabled, filter security inputs
@@ -266,6 +296,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       }
     }
 
+    for (const line of linesOfSharedNames(openapiTools, transformedTools, this.options)) this.warnOnce(line);
+
     // 3. Apply input transforms (hide inputs, inject values at runtime)
     if (this.options.inputTransforms) {
       const toolsWithEveryInput = transformedTools;
@@ -274,6 +306,7 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       this.warnAboutGlobalTransformsWithoutInput(toolsWithEveryInput);
       this.warnOfPlaces(transformedTools);
     }
+    this.warned = this.warnedNow;
 
     // 4. Apply schema transforms (modify input/output schema definitions)
     if (this.options.schemaTransforms) {
@@ -381,7 +414,23 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
    */
   private warnOfSpecMistakes(generator: OpenAPIToolGenerator): void {
     const diagnostics = generator.getDiagnostics?.() ?? [];
-    const warnings: { code: DiagnosticCode; text: string }[] = [
+    const warnings: { code: DiagnosticCode | DiagnosticCode[]; text: string }[] = [
+      {
+        code: DROPPED_OPERATION_CODES,
+        text: 'The spec has operations that make no tool, for a reason written to the console',
+      },
+      {
+        code: 'INVALID_SECURITY_REQUIREMENT',
+        text: 'The spec has security requirements that cannot be read, so a tool is made without them, or not made',
+      },
+      {
+        code: 'INVALID_SERVER_URL',
+        text: 'The spec has server URLs with a query or a fragment, which no path can be added to: set baseUrl',
+      },
+      {
+        code: 'PATH_FRAGMENT_IGNORED',
+        text: "The spec has paths with a fragment ('#'), which a request never sends",
+      },
       {
         code: 'INVALID_SCHEMA',
         text: 'The spec has mistakes in its schemas, so a tool can take a value that only the API refuses',
@@ -396,12 +445,41 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       },
     ];
     for (const { code, text } of warnings) {
-      const places = diagnostics.flatMap((found) => (found.code === code && found.path ? [found.path] : []));
+      const codes: string[] = [code].flat();
+      const places = diagnostics.flatMap((found) => (codes.includes(found.code) && found.path ? [found.path] : []));
       if (places.length === 0) continue;
-      const shown = escapeControlCharacters(places.slice(0, 10).join(', '));
-      const more = places.length > 10 ? `, and ${places.length - 10} more` : '';
-      this.logger.warn(`[OpenAPI Adapter: ${this.options.name}] ${text} (${shown}${more})`);
+      this.warnOnce(`${text} (${firstOf(places)})`);
     }
+  }
+
+  /**
+   * An operation whose security scheme the document does not define is called without a credential. Of the options, only
+   * the headers can add one: an `Authorization` of `additionalHeaders` does, and what another header holds isn't known.
+   */
+  private warnOfUndefinedSchemes(tools: McpOpenAPITool[], document: unknown): void {
+    const headers = Object.entries(this.options.additionalHeaders ?? {}).filter(([, value]) => value);
+    if (headers.some(([name]) => name.toLowerCase() === 'authorization')) return;
+    const canAddOne = headers.length > 0 || this.options.headersMapper !== undefined;
+    const schemes = [...operationsWithoutScheme(tools, document)];
+
+    for (const [scheme, operations] of schemes.slice(0, 10)) {
+      const count = operations.length === 1 ? '1 operation' : `${operations.length} operations`;
+      this.warnOnce(
+        `The spec requires the security scheme '${escapeControlCharacters(withoutUserInfo(scheme))}' and does not ` +
+          `define it, so staticAuth, authProviderMapper and securityResolver cannot fill it, and calls of ${count} ` +
+          `are sent without a credential${canAddOne ? ', unless additionalHeaders or headersMapper add one' : ''} (${firstOf(operations)})`,
+      );
+    }
+    if (schemes.length > 10) {
+      this.warnOnce(`The spec requires ${schemes.length - 10} more security schemes it does not define`);
+    }
+  }
+
+  /** A warning about the document or the options, which every `fetch()` finds again: it is logged when it is new. */
+  private warnOnce(text: string): void {
+    const isNew = !this.warned.has(text) && !this.warnedNow.has(text);
+    this.warnedNow.add(text);
+    if (isNew) this.logger.warn(`[OpenAPI Adapter: ${this.options.name}] ${text}`);
   }
 
   /**
@@ -613,11 +691,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       toolInputTransforms.map((transform) => transform.inputKey).filter((inputKey) => !takesValue(tool, inputKey)),
     );
     for (const inputKey of inputKeysNotInTool) {
-      this.logger.warn(
-        transformWithoutInputWarning(
-          this.options.name,
-          `tool '${shortened(tool.name)}' has no input '${shortened(inputKey)}'`,
-        ),
+      this.warnOnce(
+        transformWithoutInputWarning(`tool '${shortened(tool.name)}' has no input '${shortened(inputKey)}'`),
       );
     }
 
@@ -650,16 +725,14 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     );
     for (const inputKey of globalInputKeys) {
       if (!tools.some((tool) => takesValue(tool, inputKey))) {
-        this.logger.warn(
-          transformWithoutInputWarning(this.options.name, `no tool has an input '${shortened(inputKey)}'`),
-        );
+        this.warnOnce(transformWithoutInputWarning(`no tool has an input '${shortened(inputKey)}'`));
       }
     }
   }
 
   /** Say where the injected values go, when that is not the input a transform names alone. */
   private warnOfPlaces(tools: McpOpenAPITool[]): void {
-    for (const line of linesOfPlaces(tools)) this.logger.warn(`[OpenAPI Adapter: ${this.options.name}] ${line}`);
+    for (const line of linesOfPlaces(tools)) this.warnOnce(line);
   }
 
   /**
@@ -754,7 +827,14 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       ...tool,
       inputSchema: newInputSchema,
       outputSchema: newOutputSchema,
-    } as McpOpenAPITool;
+      metadata: {
+        ...tool.metadata,
+        adapter: {
+          ...(tool.metadata as ExtendedToolMetadata).adapter,
+          isInputSchemaGiven: newInputSchema !== tool.inputSchema,
+        },
+      },
+    } as ExtendedMcpOpenAPITool;
   }
 
   /**

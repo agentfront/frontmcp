@@ -64,7 +64,7 @@
   "dependencies": {
     "@frontmcp/sdk": "2.0.0-rc.2",
     "@frontmcp/utils": "2.0.0-rc.2",
-    "mcp-from-openapi": "2.11.3",
+    "mcp-from-openapi": "2.12.0",
     "openapi-spec": "^1.0.0"
   },
   "peerDependencies": {

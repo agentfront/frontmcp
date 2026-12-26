@@ -323,7 +323,7 @@ describe('OpenAPI 3.1 tool arguments', () => {
 });
 
 describe('the arguments a tool does not check', () => {
-  async function warningsFor(schema: Record<string, unknown>): Promise<unknown[][]> {
+  async function warningsFor(schema: Record<string, unknown>, options = {}): Promise<unknown[][]> {
     const logger = createMockLogger();
     const parameters = [{ name: 'code', in: 'query', schema }] as OAS30.ParameterObject[];
     const adapter = new OpenapiAdapter({
@@ -337,6 +337,7 @@ describe('the arguments a tool does not check', () => {
         },
       },
       logger,
+      ...options,
     });
     await adapter.fetch();
     return logger.warn.mock.calls;
@@ -351,7 +352,39 @@ describe('the arguments a tool does not check', () => {
     ]);
   });
 
+  const not = { enum: ['x'] };
+  it('are named up to the tenth, with 100 characters of each', async () => {
+    const properties = Object.fromEntries(Array.from({ length: 12 }, (_, index) => [`p${index}`, { not }]));
+    const [[many]] = await warningsFor({ type: 'object', properties });
+    const [[long]] = await warningsFor({ type: 'object', properties: { ['p'.repeat(200)]: { not } } });
+
+    expect(many).toMatch(/\/properties\/p9\/not, and 2 more of the input schema, only by the API$/);
+    expect(long).toContain(`against ${'/properties/code/properties/'.padEnd(100, 'p')}... of the input schema`);
+  });
+
+  it('are those a $ref to # describes, with references kept', async () => {
+    const schema = { type: 'object', properties: { parent: { $ref: '#' } } };
+    const schemaTransforms = { output: { global: () => ({ type: 'object' }) } };
+
+    expect(await warningsFor(schema, { loadOptions: { dereference: false }, schemaTransforms })).toEqual([
+      [
+        '[listCodes] Arguments are not checked against /properties/code/properties/parent/$ref of the input schema, ' +
+          'only by the API',
+      ],
+    ]);
+  });
+
   it('bring no warning when every keyword is checked', async () => {
     expect(await warningsFor({ maxLength: 3, pattern: '^[a-z]+$' })).toEqual([]);
+  });
+
+  it.each([
+    ['', true],
+    [', with references kept', false],
+  ])('bring no warning for a $ref to # in the whole schema that an option gives%s', async (_case, dereference) => {
+    const loadOptions = { dereference };
+    const schemaTransforms = { input: { global: () => ({ type: 'object', properties: { code: { $ref: '#' } } }) } };
+
+    expect(await warningsFor({ type: 'string' }, { loadOptions, schemaTransforms })).toEqual([]);
   });
 });

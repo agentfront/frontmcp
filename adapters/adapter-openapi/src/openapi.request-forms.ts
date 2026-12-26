@@ -94,7 +94,11 @@ function contentOf(
   }
   if (Array.isArray(item)) {
     if (encoding || form.isMultipart) return item.map((inner) => contentOf(tool, form, field, encoding, inner));
-    return textsOf(tool, itemValue, item);
+    // Each item is a pair of its own, an object or a list as its JSON text
+    return item.map((inner) => {
+      if (isRecord(inner) || Array.isArray(inner)) return inner;
+      return isBinary(inner) ? contentOf(tool, form, field, encoding, inner) : textsOf(tool, itemValue, inner);
+    });
   }
   if (isRecord(item) && encoding?.contentType !== undefined && mediaTypeKindOf(encoding.contentType) === 'form') {
     new ObjectNames(tool, []).assertOwn({ ...itemValue, schema: field.schema }, item);

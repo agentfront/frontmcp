@@ -15,10 +15,11 @@ export interface SchemaCheck {
  * A keyword that can't be checked, such as a pattern whose matching time can grow out of proportion to the value, is
  * left out by itself and named in `unchecked`.
  *
+ * @param isWhole - Whether a `$ref` to `#` means this schema, not the document that it is a part of
  * @throws when the schema is not JSON, such as an object that contains itself
  */
-export function compileSchemaCheck(jsonSchema: unknown): SchemaCheck {
-  const { checkable, unchecked } = readJsonSchema(jsonSchema);
+export function compileSchemaCheck(jsonSchema: unknown, isWhole = true): SchemaCheck {
+  const { checkable, unchecked } = readJsonSchema(jsonSchema, isWhole);
   const schema = z.fromJSONSchema(
     checkable as Parameters<typeof z.fromJSONSchema>[0],
     { defaultTarget: 'draft-2020-12', registry: patternRegistry } as Parameters<typeof z.fromJSONSchema>[1],
@@ -136,13 +137,13 @@ export function uncheckedSchemaKeywords(jsonSchema: unknown): string[] {
  * reads `$ref`, `enum` and `const` without the limits beside them, lets a property one schema refuses pass where
  * another schema of the same object takes it, and throws for a keyword it doesn't support.
  */
-function readJsonSchema(jsonSchema: unknown): { checkable: Json; unchecked: string[] } {
+function readJsonSchema(jsonSchema: unknown, isWhole = true): { checkable: Json; unchecked: string[] } {
   const root: unknown = JSON.parse(JSON.stringify(jsonSchema));
-  const reader = new SchemaReader(root);
+  const reader = new SchemaReader(root, isWhole);
   const checkable = reader.read();
   if (reader.weakened.size === 0) return { checkable, unchecked: [] };
   // Whether a branch of a `oneOf` lost a keyword is known only once every schema it refers to has been read
-  const secondReader = new SchemaReader(root, reader.weakened);
+  const secondReader = new SchemaReader(root, isWhole, reader.weakened);
   return { checkable: secondReader.read(), unchecked: secondReader.unchecked };
 }
 
@@ -208,6 +209,9 @@ const READ_APART = new Set([
   '__proto__',
 ]);
 
+/** A `$ref` to a definition, which is one of the schema itself also where `#` is another document. */
+const TO_DEFINITION = /^#\/(?:\$defs|definitions)\//;
+
 type Names = ReadonlySet<string>;
 
 /** Where a schema stands: the part of the document that holds it, and what else applies to the same value. */
@@ -222,11 +226,18 @@ class SchemaReader {
   readonly weakened = new Set<object>();
   private readonly definitions: Json = {};
   private readonly definitionNames = new Map<string, string>();
+  /** For each schema a `$ref` leads to, those whose `$ref` to it is one of a loop. */
+  private readonly loops = new Map<unknown, ReadonlySet<unknown>>();
+  /** What `knownWeakened` holds, and every part of the document that holds one of them or refers to it. */
+  private readonly withWeakened: ReadonlySet<unknown>;
 
   constructor(
     private readonly root: unknown,
-    private readonly knownWeakened: ReadonlySet<object> = new Set(),
-  ) {}
+    private readonly isWhole: boolean,
+    knownWeakened: ReadonlySet<object> = new Set(),
+  ) {
+    this.withWeakened = knownWeakened.size === 0 ? knownWeakened : withHolders(root, knownWeakened);
+  }
 
   read(): Json {
     const schema = asObjectSchema(this.readSchema(this.root, '', { holder: {} }));
@@ -272,7 +283,7 @@ class SchemaReader {
         parts.push(inEnforcedForm(takeKeywords(checked, PROPERTY_KEYWORDS)));
       }
     }
-    if (checked['oneOf'] !== undefined && this.isWeakened(schema['oneOf'])) {
+    if (checked['oneOf'] !== undefined && this.withWeakened.has(schema['oneOf'])) {
       // A branch that lost a keyword matches more values, so "exactly one" would refuse values the schema takes
       parts.push({ anyOf: checked['oneOf'] });
       delete checked['oneOf'];
@@ -285,7 +296,7 @@ class SchemaReader {
   private readKeyword(schema: Json, keyword: string, value: unknown, at: string, beside?: Names): unknown {
     const valueIf = (isReadable: boolean): unknown => (isReadable ? value : this.leaveOut(schema, at));
 
-    if (keyword === 'maxContains' && this.isWeakened(schema['contains'])) return this.leaveOut(schema, at);
+    if (keyword === 'maxContains' && this.withWeakened.has(schema['contains'])) return this.leaveOut(schema, at);
     if (NUMBER_KEYWORDS.has(keyword)) return valueIf(typeof value === 'number');
     if (EXCLUSIVE_KEYWORDS.has(keyword)) return valueIf(typeof value === 'number' || typeof value === 'boolean');
     if (SCHEMA_LIST_KEYWORDS.has(keyword) || (keyword === 'items' && Array.isArray(value))) {
@@ -347,10 +358,10 @@ class SchemaReader {
 
   /** The schema a pointer into the document names, kept in `$defs` once for each set of properties beside it. */
   private readReference(schema: Json, ref: unknown, besideSchema?: Names): string | undefined {
-    if (typeof ref !== 'string') return undefined;
+    if (typeof ref !== 'string' || !(this.isWhole || TO_DEFINITION.test(ref))) return undefined;
     const target = schemaAt(this.root, ref);
     // A schema that applies itself to the same value would be read for ever
-    if (target === undefined || schemasOfSameValue(this.root, target).has(schema)) return undefined;
+    if (target === undefined || this.loopsTo(target).has(schema)) return undefined;
     const beside = this.namesOf({ ...schema, $ref: undefined }, besideSchema);
     const key = JSON.stringify([ref, ...[...beside].sort()]);
     let name = this.definitionNames.get(key);
@@ -361,6 +372,17 @@ class SchemaReader {
       this.definitions[name] = asObjectSchema(this.readSchema(target, ref.slice(1), { holder: {}, beside }));
     }
     return `#/$defs/${name}`;
+  }
+
+  /** Found once for each target: many schemas can refer to one that applies many others to the same value. */
+  private loopsTo(target: unknown): ReadonlySet<unknown> {
+    let schemas = this.loops.get(target);
+    if (schemas === undefined) {
+      const applied = [...schemasOfSameValue(this.root, target)];
+      schemas = new Set(applied.filter((schema) => targetOf(this.root, schema) === target));
+      this.loops.set(target, schemas);
+    }
+    return schemas;
   }
 
   /** `unevaluated…` means `additionalProperties` or `items` where no other schema applies to the same value. */
@@ -447,16 +469,24 @@ class SchemaReader {
     for (const name of declaredPropertyNames(this.root, schema)) found.add(name);
     return found;
   }
+}
 
-  /** Whether a keyword was left out of this part of the document, or of a schema it refers to. */
-  private isWeakened(part: unknown, seen = new Set<unknown>()): boolean {
-    if (this.knownWeakened.size === 0 || typeof part !== 'object' || part === null || seen.has(part)) return false;
-    seen.add(part);
-    if (this.knownWeakened.has(part)) return true;
-    const ref = (part as Json)['$ref'];
-    const target = typeof ref === 'string' ? schemaAt(this.root, ref) : undefined;
-    return [...Object.values(part), target].some((inner) => this.isWeakened(inner, seen));
+/** The parts given, and every part of the document that holds one of them or refers to it. */
+function withHolders(root: unknown, parts: ReadonlySet<unknown>): Set<unknown> {
+  const holders = new Map<unknown, unknown[]>([[root, []]]);
+  const found = new Set(parts);
+  // Both grow while they are read
+  for (const part of holders.keys()) {
+    if (typeof part !== 'object' || part === null) continue;
+    for (const inner of [...Object.values(part), targetOf(root, part as Json)]) {
+      if (typeof inner !== 'object') continue;
+      const known = holders.get(inner);
+      if (known) known.push(part);
+      else holders.set(inner, [part]);
+    }
   }
+  for (const part of found) holders.get(part)?.forEach((holder) => found.add(holder));
+  return found;
 }
 
 /** The names of the properties a schema of the document, and those it applies to the same value, declare. */
@@ -679,6 +709,11 @@ function schemaAt(root: unknown, ref: string): unknown {
     target = (target as Json)[name];
   }
   return target;
+}
+
+/** The schema that the `$ref` of a part of the document leads to. */
+function targetOf(root: unknown, { $ref: ref }: Json): unknown {
+  return typeof ref === 'string' ? schemaAt(root, ref) : undefined;
 }
 
 function pointerName(segment: string): string {

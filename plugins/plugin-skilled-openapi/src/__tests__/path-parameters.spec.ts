@@ -100,8 +100,8 @@ describe('a skilled-OpenAPI operation with a slash or a backslash in a path para
 
   it.each([
     ['a\\b', "cannot contain '\\'"],
-    ['a/../b', "cannot have an empty, '.' or '..' segment"],
-    ['a//b', "cannot have an empty, '.' or '..' segment"],
+    ['a/../b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
+    ['a//b', "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'"],
     ['..', "cannot be '.' or '..'"],
   ])('sends nothing for %j with outbound.allowPathSlashes', async (id, problem) => {
     const { result, sentUrls } = await runRefund(id, { allowPathSlashes: true });

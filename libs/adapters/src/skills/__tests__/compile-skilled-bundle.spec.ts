@@ -191,6 +191,60 @@ describe('compileSkilledBundleFromOpenApi', () => {
     expect(crossValidate(parsed)).toEqual({ ok: true });
   });
 
+  it.each([
+    'https://billing.example.com/?tenant=a',
+    'https://billing.example.com/v1#top',
+    'https://?tenant=a',
+    'https://',
+    '/v1',
+  ])('refuses the server %j of the document, and takes a baseUrl in its place', async (url) => {
+    const compile = (baseUrl?: string) =>
+      compileSkilledBundleFromOpenApi({ ...billingSpec, servers: [{ url }] }, [skillFor(['listInvoices'])], {
+        bundleId: 'e2e:billing',
+        version: '1.0.0',
+        baseUrl,
+      });
+
+    await expect(compile()).rejects.toThrow(
+      "the URL of the OpenAPI document's first server has to be an http:// or https:// URL with a host, without a query " +
+        'or a fragment. Pass options.baseUrl to use another one.',
+    );
+    const { services } = await compile('https://proxy.example.com/?url=https://billing.example.com');
+    expect(services).toEqual([{ id: 'api', baseUrl: 'https://proxy.example.com/?url=https://billing.example.com' }]);
+  });
+
+  it('reads the server of the document without the space around its URL', async () => {
+    const servers = [{ url: ' https://billing.example.com/v1\n' }];
+    const { services } = await compileSkilledBundleFromOpenApi(
+      { ...billingSpec, servers },
+      [skillFor(['listInvoices'])],
+      { bundleId: 'e2e:billing', version: '1.0.0' },
+    );
+
+    expect(services).toEqual([{ id: 'api', baseUrl: 'https://billing.example.com/v1' }]);
+  });
+
+  it('says that an operation a skill names may make no tool', async () => {
+    const printed = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const get = { operationId: 'getCart', security: [{ missing: [] }], responses: { 200: { description: 'ok' } } };
+    const components = { securitySchemes: { key: { type: 'apiKey', in: 'header', name: 'X-Key' } } };
+
+    await expect(
+      compileSkilledBundleFromOpenApi(
+        { ...billingSpec, components, paths: { '/cart': { get } } },
+        [skillFor(['getCart'])],
+        {
+          bundleId: 'e2e:billing',
+          version: '1.0.0',
+        },
+      ),
+    ).rejects.toThrow(
+      'operationId "getCart" is referenced by a skill but not defined in the OpenAPI document, or its operation makes no tool',
+    );
+    expect(printed.mock.calls).toEqual([['Failed to generate tool for GET /cart:', expect.any(String)]]);
+    printed.mockRestore();
+  });
+
   it('compiles listInvoices and getAccountPlan to the operations the skilled-openapi e2e fixture carries', async () => {
     const operations = await compileOperations(['listInvoices', 'getAccountPlan']);
 

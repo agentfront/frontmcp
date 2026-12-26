@@ -6,7 +6,7 @@ import { labelOf, refusedInput, unbuiltRequest } from './openapi.request-errors'
 import { givenEntriesOf, requestBodyOf, withRequiredDefaults } from './openapi.request-input';
 import { ObjectNames } from './openapi.request-names';
 import { prepareParameter, styledParameter, type PreparedParameter } from './openapi.request-parameters';
-import { assertPathIsFilled, assertPathStaysOnOperation, serverUrlOf } from './openapi.request-url';
+import { assertPathIsFilled, serverUrlOf } from './openapi.request-url';
 import { cookieNamesReadIn } from './openapi.wire-texts';
 
 /** Options for {@link buildRequest} */
@@ -82,7 +82,6 @@ export function buildRequestHead(
   );
 
   const request = builtRequest(tool, [...parameters, ...credentials.asParameters()], apiBaseUrl, options);
-  assertPathStaysOnOperation(tool, apiBaseUrl, request.url);
   assertCookieTextOwn(tool, request, credentials);
 
   const headers = new Headers({ accept: 'application/json' });

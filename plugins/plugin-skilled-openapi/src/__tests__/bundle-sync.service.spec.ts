@@ -564,12 +564,12 @@ describe('BundleSyncService', () => {
     it('gives clients a reason without the credentials and query of a URL in the error', async () => {
       const sync = makeSync();
       const { source } = makeDrivenSource(async () => {
-        throw new Error('fetch https://puller:s3cret@cloud.example.dev/v1/bundles?token=abc123 failed');
+        throw new Error('fetch https://puller:s3cret@cloud.example.invalid/v1/bundles?token=abc123 failed');
       });
       sync.attachSource(source);
 
       await expect(sync.ensureLoaded()).rejects.toThrow(
-        'No skill bundle is loaded: fetch https://cloud.example.dev/v1/bundles failed',
+        'No skill bundle is loaded: fetch https://cloud.example.invalid/v1/bundles failed',
       );
     });
   });
@@ -1482,7 +1482,7 @@ describe('BundleSyncService refresh, as a scheduler runs it', () => {
 
     it('on a start that serves the cached bundle because the JWKS was unavailable', async () => {
       const sync = makeSync();
-      const pullFailure = 'JWKS https://cloud.example.dev/.well-known/jwks.json responded 503';
+      const pullFailure = 'JWKS https://cloud.example.invalid/.well-known/jwks.json responded 503';
       sync.attachSource(pullingSource([{ cached: '1', pullFailure, tokenFailure: 'jwks_unavailable' }]).source);
 
       expect(await sync.start()).toEqual({
@@ -1531,7 +1531,8 @@ describe('BundleSyncService refresh, as a scheduler runs it', () => {
     const sync = makeSync();
     const token = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln';
     sync.attachSource(
-      pullingSource(['1', new Error(`pull https://ci:secret@cloud.example.dev/v1/b?sig=abc rejected ${token}`)]).source,
+      pullingSource(['1', new Error(`pull https://ci:secret@cloud.example.invalid/v1/b?sig=abc rejected ${token}`)])
+        .source,
     );
     await sync.ensureReady();
 
@@ -1539,7 +1540,7 @@ describe('BundleSyncService refresh, as a scheduler runs it', () => {
 
     expect(outcome).toMatchObject({
       status: 'failed',
-      reason: 'pull https://cloud.example.dev/v1/b rejected [token]',
+      reason: 'pull https://cloud.example.invalid/v1/b rejected [token]',
     });
   });
 

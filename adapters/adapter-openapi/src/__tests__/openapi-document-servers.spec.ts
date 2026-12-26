@@ -27,12 +27,56 @@ it.each([
   ['ofThePath', 'https://api.example.com/v1/b'],
   ['ofTheOperation', 'https://api.example.com/v1/c'],
 ])('sends %s to baseUrl', async (name, url) => {
+  expect(await calledUrls(name, 'https://api.example.com/v1')).toEqual([url]);
+});
+
+it('adds the path to the query of a baseUrl that is a proxy', async () => {
+  const baseUrl = 'https://proxy.example.com/?key=k&url=https://api.example.com/v1';
+
+  expect(await calledUrls('ofThePath', baseUrl)).toEqual([`${baseUrl}/b`]);
+});
+
+it.each([
+  ['a space', 'https://api.example.com/v1 ', 'https://api.example.com/v1/a'],
+  ['a line break', '\nhttps://api.example.com/v1/\r\n', 'https://api.example.com/v1/a'],
+])('leaves out %s around baseUrl', async (_case, baseUrl, url) => {
+  expect(await calledUrls('ofTheDocument', baseUrl)).toEqual([url]);
+});
+
+it.each([
+  [
+    'a fragment',
+    'https://api.example.com/#v1',
+    "cannot have a fragment ('#'): a request never sends what stands behind it",
+  ],
+  ['no host', 'https://', 'has to be an http:// or https:// URL with a host'],
+  ['no scheme', 'api.example.com/v1', 'has to be an http:// or https:// URL with a host'],
+  ['spaces alone', '  ', 'has to be an http:// or https:// URL with a host'],
+  [
+    'a control character after its host',
+    'https://api.example.com\u0001',
+    'has to be an http:// or https:// URL with a host',
+  ],
+])('fails at startup for a baseUrl with %s, without the URL in the message', async (_case, baseUrl, problem) => {
+  await expect(calledUrls('ofTheDocument', baseUrl)).rejects.toThrow(
+    `[OpenAPI Adapter: servers-ofTheDocument] baseUrl ${problem}.`,
+  );
+});
+
+it('uses the server of the document without a space around it when baseUrl is empty', async () => {
+  const servers = [{ url: ' https://document.example.com/v1 ' }];
+
+  expect(await calledUrls('ofTheDocument', '', { ...spec, servers })).toEqual(['https://document.example.com/v1/a']);
+});
+
+/** The URLs that are fetched for a call of the tool. */
+async function calledUrls(name: string, baseUrl: string, document = spec): Promise<string[]> {
   const fetched = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ ok: true }));
 
   @App({
     id: 'desk',
     name: 'Desk',
-    adapters: [OpenapiAdapter.init({ name: `servers-${name}`, baseUrl: 'https://api.example.com/v1', spec })],
+    adapters: [OpenapiAdapter.init({ name: `servers-${name}`, baseUrl, spec: document })],
   })
   class DeskApp {}
 
@@ -47,5 +91,5 @@ it.each([
     await server.dispose();
   }
 
-  expect(fetched.mock.calls.map(([sent]) => String(sent))).toEqual([url]);
-});
+  return fetched.mock.calls.map(([sent]) => String(sent));
+}
