@@ -1274,8 +1274,9 @@ stored. When the store does not take a result, the call keeps it. An outage give
 no longer does, and a store that fails now and then gives one a minute at most. A command to Redis waits 2 seconds, and
 a lookup without an answer in that time is a miss: set `config: { host, port, commandTimeout: 500 }` for `type: 'redis'`,
 or `commandTimeout` beside `type: 'global-store'`, for another limit in milliseconds. A client you pass keeps its own
-limit, so give it one. `this.cache.invalidate()` does reject then: in a tool that already changed something, catch
-the error, or declare `cache.invalidates`, which never fails the call.
+limit, so give it one. `type: 'storage'` on a store of type `redis` has no limit: for Redis use `type: 'redis'`.
+`this.cache.invalidate()` does reject when the store does not take the invalidation: in a tool that already changed
+something, catch the error, or declare `cache.invalidates`, which never fails the call.
 
 The cache is no guard against a repeated effect: in an outage identical calls run the tool again. For a tool that sends
 or charges something use an idempotency key (`idempotent: true` and `_meta['frontmcp/idempotency-key']`, see

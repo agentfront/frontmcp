@@ -8,6 +8,7 @@ import {
   LogLevel,
   Plugin,
   PublicMcpError,
+  refused,
   Tool,
   ToolContext,
   type DirectMcpServer,
@@ -282,9 +283,35 @@ describe('registerWebMcpTools', () => {
     expect(pageConsole).not.toHaveBeenCalled();
   });
 
+  const closedShop = () => refused('The shop is closed', { remedy: { say: 'Open the shop in Settings' } });
+  const CLOSED_SHOP = 'The shop is closed\nTo fix: Open the shop in Settings';
+
   it.each([
-    ['thrown', () => Promise.reject(new PublicMcpError('The shop is closed'))],
-    ['passed to this.fail()', async () => FlowControl.fail(new PublicMcpError('The shop is closed'))],
+    ['loadServer', () => Promise.reject(closedShop())],
+    [
+      'authContext',
+      (modelContext: ModelContext) =>
+        create({
+          info: { name: 'shop', version: '1.0.0' },
+          tools: [CheckoutTool],
+          plugins: [WebMcpPlugin.init({ modelContext, authContext: () => Promise.reject(closedShop()) })],
+          logging: { level: LogLevel.Off },
+        }),
+    ],
+  ])(
+    "rejects the call with the 'To fix:' line of a public error of %s, as a loaded server does",
+    async (_case, load) => {
+      await registerWebMcpTools(modelContext, listed, load);
+
+      const failure = await modelContext.execute('shop.checkout').catch((error: Error) => error.message);
+      expect(failure).toBe(CLOSED_SHOP);
+      expect(pageConsole).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['thrown', () => Promise.reject(closedShop())],
+    ['passed to this.fail()', async () => FlowControl.fail(closedShop())],
   ])("rejects the call with the text of a public error a hook of the server's list has %s", async (_case, fail) => {
     @Plugin({ name: 'closed-shop' })
     class ClosedShopPlugin {
@@ -302,7 +329,8 @@ describe('registerWebMcpTools', () => {
       }),
     );
 
-    await expect(modelContext.execute('shop.checkout')).rejects.toThrow(/^The shop is closed$/);
+    const failure = await modelContext.execute('shop.checkout').catch((error: Error) => error.message);
+    expect(failure).toBe(CLOSED_SHOP);
     expect(pageConsole).not.toHaveBeenCalled();
   });
 

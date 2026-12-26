@@ -191,7 +191,7 @@ export interface RedisCachePluginOptions extends BaseCachePluginOptions {
     /** Prefix of every cache key, so servers that share one Redis database keep their entries apart. */
     keyPrefix?: string;
     /**
-     * Milliseconds a command waits for Redis. A lookup that gets no answer in that time counts as a miss.
+     * Milliseconds a command waits for Redis, 1 or more. A lookup that gets no answer in that time counts as a miss.
      * @default 2000
      */
     commandTimeout?: number;
@@ -248,8 +248,8 @@ export type MemoryCachePluginOptions = BaseCachePluginOptions & {
 export interface GlobalStoreCachePluginOptions extends BaseCachePluginOptions {
   type: 'global-store';
   /**
-   * Milliseconds a command waits when the server's store is a Redis host or cluster. A lookup that gets no answer in
-   * that time counts as a miss. A `client` the server was given keeps its own limit, and so does Upstash.
+   * Milliseconds a command waits when the server's store is a Redis host or cluster, 1 or more. A lookup that gets no
+   * answer in that time counts as a miss. A `client` the server was given keeps its own limit, and so does Upstash.
    * @default 2000
    */
   commandTimeout?: number;
@@ -262,7 +262,10 @@ export interface GlobalStoreCachePluginOptions extends BaseCachePluginOptions {
  */
 export interface StorageCachePluginOptions extends BaseCachePluginOptions {
   type: 'storage';
-  /** The store, as `createStorage` from `@frontmcp/utils` takes it. */
+  /**
+   * The store, as `createStorage` from `@frontmcp/utils` takes it. For Redis use `type: 'redis'`: on a store of type
+   * `redis` a command has no limit, so a call waits as long as a Redis that doesn't answer keeps its connection open.
+   */
   storage: StorageConfig;
   /** Prefix of every cache key, so caches that share a store keep their entries apart. @default 'cache:' */
   keyPrefix?: string;

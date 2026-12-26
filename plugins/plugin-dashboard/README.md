@@ -47,7 +47,8 @@ Then open `/dashboard` on the server's port (`PORT`, else 3000), with the token 
 - **`dashboard.list-tools`** and **`dashboard.list-resources`** give a caller of that endpoint what the server's own
   `tools/list`, `resources/list` and `resources/templates/list` give them, every page at once: no hidden entry, and none
   the caller's `authorities`, `publicAccess`, a feature flag or a hook leaves out. An app with an endpoint of its own is
-  included when it uses the server's `auth`, and left out when it declares its own.
+  included when it uses the server's `auth`, and left out when it declares its own. The list tools run the listing and no
+  HTTP request, so they also list the tools of an endpoint that an `HttpHook` closes to the caller.
 - **`DashboardPlugin.init()` alone serves nothing.** `DashboardApp` serves the dashboard, with the default options
   when there's no plugin.
 - **It's off in production.** Unless you set `enabled`, the dashboard is on only when `NODE_ENV` is `development` or

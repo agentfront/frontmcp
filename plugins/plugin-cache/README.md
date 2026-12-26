@@ -96,7 +96,8 @@ validate the input as the calls that cached entries did; a tool named alone does
 A write tool's `invalidates` targets are worked out from its input before it runs. If the store does not take the
 invalidation after the write, the write still answers, and that instance skips those entries until it can renew them:
 a later lookup tries once, and after a failed try the next one waits 5 seconds. Until then no answer from before the
-write is served there.
+write is served there. A pending invalidation is kept in memory: a restart of the instance during the outage forgets it,
+and entries from before the write are then served until they expire.
 Until something is invalidated the key is the one 1.15.0 built.
 
 ```ts
@@ -213,7 +214,8 @@ export default class Server {}
 `'storage'` caches in any `@frontmcp/utils` store. On a Cloudflare Worker that is usually KV, which suits a cache: fast
 reads everywhere, eventually consistent. KV keeps a TTL of 60 seconds or more, and has no conditional write, so with
 `singleFlight` only the calls of one isolate wait for each other. On D1 or a Durable Object the first call takes a lock
-that every isolate sees. `frontmcp build --target cloudflare` writes the binding from `deployments[].storage`.
+that every isolate sees. `frontmcp build --target cloudflare` writes the binding from `deployments[].storage`. For
+Redis use `type: 'redis'`, which limits how long a command waits (see [A store that is down](#a-store-that-is-down)).
 
 ```ts
 CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' }, defaultTTL: 300 });
@@ -325,12 +327,22 @@ A call waits for its store until the store's client gives up. The longest waits 
 
 A call can send several commands one after the other, so one that is running when the outage begins can wait longer.
 
-- `commandTimeout` is in milliseconds. `'redis'` takes it in `config`, and `'global-store'` beside `type`
-  (`CachePlugin.init({ type: 'global-store', commandTimeout: 500 })`) for the Redis host or cluster of the server.
+- `commandTimeout` is in milliseconds, a whole number from 1 to 2147483647. `'redis'` takes it in `config`, and
+  `'global-store'` beside `type` (`CachePlugin.init({ type: 'global-store', commandTimeout: 500 })`) for the Redis host
+  or cluster of the server.
 - A client you made (`'redis-client'`, or `redis: { client }` of the server) isn't touched: set its limit when you make
   it. Without one, a call waits as long as a Redis that doesn't answer keeps its connection open.
+- `type: 'storage'` on a store of type `redis` has no limit either, and takes no `commandTimeout`. For Redis use
+  `type: 'redis'`.
+- When a command gave up and Redis carries it out later, the plugin deletes the result it stored, or gives back the lock.
 - With an Upstash that can't be reached a call waited 4.4 seconds at most. The Upstash client sets no limit for an
   answer that doesn't come.
+- After a lost connection a client can send a command again that the store has carried out already. The plugin's client
+  for a single Redis never does. Its clients for a cluster and for Upstash do, and so does a `'storage'` store on Redis
+  or Upstash. A client you made decides itself. A call that finds its own lock this way holds it. An invalidation sent
+  again undoes another one of the same target that came in between, for example from another server: the answers from
+  just before that one are found again until they expire. Give data that must not be stale a short `ttl`, without
+  `slideWindow`.
 
 ## Docs
 

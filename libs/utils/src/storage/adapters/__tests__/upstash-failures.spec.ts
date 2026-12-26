@@ -7,6 +7,19 @@ import { createUpstashClient, UpstashStorageAdapter } from '../upstash';
 
 type Client = { get(key: string): Promise<string | null> };
 
+interface Pipeline {
+  get(key: string): Pipeline;
+  exec(): Promise<unknown[]>;
+}
+
+/** What the client makes, each with a request of its own. */
+interface ClientParts {
+  pipeline(): Pipeline;
+  multi(): Pipeline;
+  createScript(script: string): { eval(keys: string[], args: string[]): Promise<unknown> };
+  json: { get(key: string): Promise<unknown> };
+}
+
 const connection = { url: 'https://store.invalid', token: 'token-1' };
 const unreadable = () => new Response('<html>502 Bad Gateway</html>', { status: 502 });
 const refused = () => Response.json({ error: 'ERR max daily request limit exceeded' }, { status: 400 });
@@ -39,6 +52,28 @@ describe('a failed Upstash command', () => {
       const failure = await store.get('greeting').catch((error: unknown) => error);
       expect(String(failure)).toBe('UpstashJSONParseError: Unable to parse response body');
     }
+  });
+
+  it.each<[part: string, send: (client: ClientParts) => Promise<unknown>]>([
+    ['pipeline()', (client) => client.pipeline().get('greeting').get('farewell').exec()],
+    ['multi()', (client) => client.multi().get('greeting').exec()],
+    ['createScript()', (client) => client.createScript('return 1').eval(['greeting'], [])],
+    ['json', (client) => client.json.get('greeting')],
+  ])('rejects with the reason for a request of %s', async (_part, send) => {
+    const client = await createUpstashClient<ClientParts>(connection);
+
+    answer = refused;
+    await expect(send(client)).rejects.toThrow('ERR max daily request limit exceeded');
+    answer = unreadable;
+    const failure = await send(client).catch((error: unknown) => error);
+    expect(String(failure)).toBe('UpstashJSONParseError: Unable to parse response body');
+  });
+
+  it('answers a pipeline with what its commands give', async () => {
+    const client = await createUpstashClient<ClientParts>(connection);
+    answer = () => Response.json([{ result: 'hello' }, { result: null }]);
+
+    await expect(client.pipeline().get('greeting').get('farewell').exec()).resolves.toEqual(['hello', null]);
   });
 
   it('gives a failed connection the reason as its cause', async () => {

@@ -4414,7 +4414,7 @@ update from a release candidate, let the retries of `idempotent` calls end.
 **Package:** `@frontmcp/plugin-webmcp`, `@frontmcp/plugin-cache` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-342-a-webmcp-call-rejects-with-the-text-an-mcp-client-gets-and-a-redis-cache-waits-2-seconds)
 
 **Applies when:** a page uses `WebMcpPlugin` or `registerWebMcpTools()`, and its agent acts on the text of an error, or a server
-caches on a Redis that can take more than 2 seconds to answer:
+caches on a Redis that can take more than 2 seconds to answer, or caches a tool that sends or charges something:
 
 ```bash
 rg -n "WebMcpPlugin|registerWebMcpTools|authContext|CachePlugin" -g 'src/**/*.{ts,tsx}'
@@ -4422,7 +4422,9 @@ rg -n "WebMcpPlugin|registerWebMcpTools|authContext|CachePlugin" -g 'src/**/*.{t
 
 **Change:** throw a `PublicMcpError` for each text an agent should read. Read every other failure in the log, under the
 error ID the agent got. For a slower Redis, set `commandTimeout` in the `config` of
-`CachePlugin` with `type: 'redis'`, or beside `type: 'global-store'`.
+`CachePlugin` with `type: 'redis'`, or beside `type: 'global-store'`. With every store type, a cached tool also runs while its
+store is down, where 1.x failed the call, and identical calls then each run it. For a tool that sends or charges something use
+an idempotency key: `idempotent: true` on the tool, and `_meta['frontmcp/idempotency-key']` in the call.
 
 **Verify:** a call that fails with a `PublicMcpError` rejects with its text, and one that fails with another error rejects
 with an error ID the log has. The log has no `CachePlugin cannot read` warning while Redis answers.

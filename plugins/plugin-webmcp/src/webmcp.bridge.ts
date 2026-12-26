@@ -20,6 +20,7 @@ import {
 } from '@frontmcp/sdk';
 import { randomUUID, sha256Hex, startOutsideRequest, startSharedWork } from '@frontmcp/utils';
 
+import { publicTextOf, textOf } from './webmcp.error-text';
 import { syncListenerOf } from './webmcp.handoff';
 import { resolveDocumentModelContext } from './webmcp.model-context';
 import type { WebMcpListedTool, WebMcpPluginOptions, WebMcpResultMode } from './webmcp.options';
@@ -124,13 +125,6 @@ function toAgentResult(result: CallToolResult, mode: WebMcpResultMode): WebMcpTo
   if (mode === 'content' || structuredContent === undefined) return { content };
   if (mode === 'structured' && isTextCopyOf(content, structuredContent)) return structuredContent;
   return { content, structuredContent };
-}
-
-function textOf(content: CallToolResult['content'] | undefined): string {
-  return (content ?? [])
-    .map((block) => (block.type === 'text' ? block.text : ''))
-    .filter((text) => text.length > 0)
-    .join('\n');
 }
 
 /** An error as the log names it: the text behind a flow that ended early, whose own message is empty. */
@@ -349,11 +343,10 @@ export class WebMcpBridge {
       logger: this.logger,
       logContext: { toolName },
     });
-    if (answer.outcome === 'result') return new Error(textOf(answer.result.content));
     // A request for input is for an MCP client: an agent of the page has no way to answer it
-    return new Error(
-      answer.outcome === 'protocol' ? answer.jsonRpc.message : `Tool "${toolName}" asks for input an agent can't give`,
-    );
+    if (answer.outcome === 'signal') return new Error(`Tool "${toolName}" asks for input an agent can't give`);
+    const neutralText = answer.outcome === 'result' ? textOf(answer.result.content) : answer.jsonRpc.message;
+    return new Error(publicTextOf(answer.error) ?? neutralText);
   }
 
   /**

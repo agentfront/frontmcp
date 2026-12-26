@@ -175,8 +175,9 @@ void registerWebMcpTools(resolveDocumentModelContext(), tools, (modelContext) =>
 - `registerWebMcpTools(modelContext, tools, loadServer, { exposedTo? })` registers the list at once. The first call
   loads the server with `loadServer` (once, however many calls arrive together) and runs through the plugin; a failed
   load rejects that call with a neutral message (a server it built is disposed, and the listed tools stay), names the
-  reason in the page's console, and the next call tries again.
-  From then on the plugin registers and unregisters tools as the server's tools change, and `server.dispose()`
+  reason in the page's console, and the next call tries again. A load that fails with a `PublicMcpError` rejects with its
+  text and its `To fix:` line instead.
+  Once the server is loaded the plugin registers and unregisters tools as the server's tools change, and `server.dispose()`
   unregisters them. A listed tool the loaded server lacks is unregistered. Without a `modelContext` (no WebMCP) it does
   nothing.
 - `@frontmcp/plugin-webmcp/register` does not import `@frontmcp/sdk`; it is a few kilobytes. It exports

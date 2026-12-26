@@ -4,6 +4,7 @@
  * on an agent's first call. The calls then run through the plugin. Neither imports the SDK.
  */
 
+import { publicTextOf } from './webmcp.error-text';
 import { withSyncListener, type WebMcpSyncListener } from './webmcp.handoff';
 import type {
   ModelContext,
@@ -34,14 +35,12 @@ const NO_PLUGIN_MESSAGE =
 const LOAD_FAILED_MESSAGE = "The page's server could not be loaded";
 
 /**
- * The error an agent gets for a failed load: a public FrontMCP error keeps its text (told by its shape, since this
- * file doesn't import the SDK), and any other error is a neutral message, with the error itself in the console.
+ * The error an agent gets for a failed load: a public FrontMCP error keeps its text, as in a call, and any other error
+ * is a neutral message, with the error itself in the console.
  */
 function agentErrorOfFailedLoad(error: unknown): Error {
-  const failure = error as { isPublic?: unknown; getPublicMessage?: unknown } | null | undefined;
-  if (failure?.isPublic === true && typeof failure.getPublicMessage === 'function') {
-    return new Error(String(failure.getPublicMessage()));
-  }
+  const publicText = publicTextOf(error);
+  if (publicText !== undefined) return new Error(publicText);
   console.error(`[frontmcp:webmcp] ${LOAD_FAILED_MESSAGE}:`, error);
   return new Error(LOAD_FAILED_MESSAGE);
 }

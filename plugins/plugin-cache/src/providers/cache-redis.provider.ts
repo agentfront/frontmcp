@@ -49,6 +49,10 @@ export default class CacheRedisProvider implements CacheStoreInterface {
       db,
       cluster,
       ioredisOptions: {
+        // Redis can have carried out a command whose answer a lost connection cut off. Sent again, it finds its own lock
+        // taken, or puts a generation back that another server has renewed since; so it fails. An ioredis Cluster does not
+        // read this option, and sends such a command again.
+        autoResendUnfulfilledCommands: false,
         ...ioredisOptions,
         commandTimeout,
         // A command that waits for a cluster to come back has the same limit
@@ -70,11 +74,14 @@ export default class CacheRedisProvider implements CacheStoreInterface {
 
   /** Set a value, JSON-encoded so a string, object or JSON primitive reads back with its type */
   async setValue(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
-    const strValue = JSON.stringify(value);
-    if (ttlSeconds && ttlSeconds > 0) {
-      await this.client.set(this.keyPrefix + key, strValue, 'EX', ttlSeconds);
-    } else {
-      await this.client.set(this.keyPrefix + key, strValue);
+    const expiry = ttlSeconds && ttlSeconds > 0 ? ['EX', ttlSeconds] : [];
+    try {
+      await this.client.set(this.keyPrefix + key, JSON.stringify(value), ...expiry);
+    } catch (error) {
+      // Redis can still store the value of a command that gave up, late and for its full TTL. When Redis refused it,
+      // the entry from before stays.
+      if (!isRefusal(error)) this.delete(key).catch(() => undefined);
+      throw error;
     }
   }
 
@@ -108,7 +115,11 @@ export default class CacheRedisProvider implements CacheStoreInterface {
     return this.client.mget(...keys);
   }
 
-  /** A random value per key, for `ttlSeconds`, or without expiry when it is undefined. */
+  /**
+   * A random value per key, for `ttlSeconds`, or without expiry when it is undefined. One that Redis stores after its
+   * command gave up hides entries as any other does. It is not deleted: without a generation, the entries from before
+   * the first invalidation would be found again.
+   */
   async renewGenerations(generationKeys: readonly string[], ttlSeconds?: number): Promise<void> {
     const expiry = ttlSeconds === undefined ? [] : ['EX', ttlSeconds];
     await Promise.all(
@@ -119,8 +130,16 @@ export default class CacheRedisProvider implements CacheStoreInterface {
   /** `SET key token PX ttlMs NX`: the token, or undefined when another call holds the lock. */
   async acquireLock(key: string, ttlMs: number): Promise<string | undefined> {
     const token = randomUUID();
-    const reply = await this.client.set(this.keyPrefix + key, token, 'PX', ttlMs, 'NX');
-    return reply === 'OK' ? token : undefined;
+    const lock = this.keyPrefix + key;
+    try {
+      if ((await this.client.set(lock, token, 'PX', ttlMs, 'NX')) === 'OK') return token;
+      // A client that sends a command again after a lost connection, as a Cluster does, finds the lock it took itself
+      return (await this.client.get(lock)) === token ? token : undefined;
+    } catch (error) {
+      // Redis can still grant the lock, and nobody would hold it. The release leaves the lock of another call alone.
+      this.releaseLock(key, token).catch(() => undefined);
+      throw error;
+    }
   }
 
   async releaseLock(key: string, token: string): Promise<void> {
@@ -131,4 +150,9 @@ export default class CacheRedisProvider implements CacheStoreInterface {
   async close(): Promise<void> {
     await this.client.quit();
   }
+}
+
+/** Whether Redis answered with an error, which starts with a code in capitals (`OOM`, `READONLY`) in every client. */
+function isRefusal(error: unknown): boolean {
+  return error instanceof Error && /^[A-Z]{2,} /.test(error.message);
 }

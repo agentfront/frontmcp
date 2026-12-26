@@ -88,19 +88,21 @@ function reasonOf(error: unknown): unknown {
   return cut;
 }
 
-/** The client, with failures that give their reason alone. */
+/** The client, or what it makes (a pipeline, a script, `json`), with failures that give their reason alone. */
 function withReasonsAlone<Client extends object>(client: Client): Client {
+  const covered = (value: unknown): unknown => {
+    if (value instanceof Promise) {
+      return value.catch((error: unknown) => {
+        throw reasonOf(error);
+      });
+    }
+    return typeof value === 'object' && value !== null ? withReasonsAlone(value) : value;
+  };
   return new Proxy(client, {
     get(target, name) {
       const member: unknown = Reflect.get(target, name, target);
-      if (typeof member !== 'function') return member;
-      return (...args: unknown[]) => {
-        const answer: unknown = Reflect.apply(member, target, args);
-        if (!(answer instanceof Promise)) return answer;
-        return answer.catch((error: unknown) => {
-          throw reasonOf(error);
-        });
-      };
+      if (typeof member !== 'function') return covered(member);
+      return (...args: unknown[]) => covered(Reflect.apply(member, target, args));
     },
   });
 }

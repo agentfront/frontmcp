@@ -112,6 +112,24 @@ function assertMemoryLimits(options: CachePluginOptions): void {
   }
 }
 
+/** The longest delay a timer takes; a longer one ends at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** Refuse a `commandTimeout` that would fail each command at once, or never. */
+function assertCommandTimeout(options: CachePluginOptions): void {
+  const commandTimeout =
+    options.type === 'redis'
+      ? options.config?.commandTimeout
+      : options.type === 'global-store'
+        ? options.commandTimeout
+        : undefined;
+  if (commandTimeout === undefined) return;
+  if (Number.isInteger(commandTimeout) && commandTimeout > 0 && commandTimeout <= MAX_TIMER_MS) return;
+  throw new CachePluginConfigurationError(
+    `CachePlugin commandTimeout must be a whole number of milliseconds from 1 to ${MAX_TIMER_MS}, got ${String(commandTimeout)}.`,
+  );
+}
+
 /** What a call's lookup records when it resolved no key: its write stores nothing. */
 const NOT_CACHED = Symbol('not cached');
 
@@ -441,6 +459,7 @@ export default class CachePlugin extends DynamicPlugin<CachePluginOptions> {
     assertReadableBypassHeader(options.bypassHeader);
     assertMemoryLimits(options);
     assertStorageNamed(options);
+    assertCommandTimeout(options);
     this.singleFlight = singleFlightOf(options);
     this.options = {
       defaultTTL: DEFAULT_TTL_SECONDS,
