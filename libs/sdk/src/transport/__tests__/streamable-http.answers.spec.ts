@@ -12,6 +12,7 @@ import { type AddressInfo } from 'node:net';
 import { z } from '@frontmcp/lazy-zod';
 import { ListRootsRequestSchema, type Root } from '@frontmcp/protocol';
 import { Client, StreamableHTTPClientTransport } from '@frontmcp/protocol/client';
+import { MemoryStorageAdapter } from '@frontmcp/utils';
 
 import { App, LogLevel, Plugin, Tool, ToolContext, type FlowCtxOf } from '../../common';
 import { ElicitationResultHook } from '../../elicitation/hooks/elicitation.hooks';
@@ -58,6 +59,14 @@ class ConfirmTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'confirm_again', inputSchema: {} })
+class ConfirmAgainTool extends ToolContext {
+  async execute() {
+    const ask = async () => (await this.elicit('Go on?', z.object({ sure: z.boolean() }))).status;
+    return { status: await ask().catch(ask) };
+  }
+}
+
 /** Whether each answer to an elicitation was handed to a tool that waits for it. */
 const results: Array<{ handled?: boolean }> = [];
 
@@ -69,7 +78,7 @@ class ResultsPlugin {
   }
 }
 
-@App({ id: 'workspace', name: 'Workspace', tools: [ReadRootsTool, ReadRootsLaterTool, ConfirmTool] })
+@App({ id: 'workspace', name: 'Workspace', tools: [ReadRootsTool, ReadRootsLaterTool, ConfirmTool, ConfirmAgainTool] })
 class WorkspaceApp {}
 
 const JSON_HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
@@ -250,6 +259,38 @@ describe('the answers of a client over Streamable HTTP', () => {
 
     while (results.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
     expect(results).toEqual([{ handled: false }]);
+  });
+
+  it('count for the elicitation that follows one that ended with an error, however slow its store deletes', async () => {
+    const deleted: Array<Promise<boolean>> = [];
+    for (const name of ['delete', 'deleteIfEquals'] as const) {
+      const atOnce = MemoryStorageAdapter.prototype[name] as (...args: string[]) => Promise<boolean>;
+      const spy = jest.spyOn(MemoryStorageAdapter.prototype, name);
+      leaving.push(() => spy.mockRestore());
+      spy.mockImplementation(function (this: MemoryStorageAdapter, ...args: string[]) {
+        const later = new Promise((resolve) => setTimeout(resolve, 100)).then(() => atOnce.apply(this, args));
+        if (args[0].includes('pending')) deleted.push(later);
+        return later;
+      });
+    }
+    const client = await openSession();
+    const confirm = await client.call('confirm_again');
+    const first = (await confirm.next()).value as unknown as Question;
+    await client.answer(first.id, { error: { code: -32603, message: 'No form can be shown' } });
+    const second = (await confirm.next()).value as unknown as Question;
+    expect(second.id).not.toBe(first.id);
+    // What the store kept of the first question is gone
+    while (deleted.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    await Promise.all(deleted);
+    results.length = 0;
+
+    await client.answer(second.id, { result: { action: 'decline' } });
+
+    expect(((await confirm.next()).value as unknown as CallAnswer).result.structuredContent).toEqual({
+      status: 'decline',
+    });
+    while (results.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(results).toEqual([{ handled: true }]);
   });
 
   it('go by the question they answer, not by what they hold', async () => {

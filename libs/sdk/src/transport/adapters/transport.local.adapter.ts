@@ -27,6 +27,7 @@ import {
   type McpElicitResult,
   type PendingElicit,
 } from '../../elicitation';
+import { cleanUpElicitation } from '../../elicitation/helpers/clean-up-elicitation';
 import { ElicitationNotSupportedError, UnauthorizedError } from '../../errors';
 import { sessionCallerOf } from '../../notification/notification.service';
 import { onConnection, requestConnectionOf } from '../../notification/request-connection';
@@ -531,9 +532,9 @@ export abstract class LocalTransportAdapter<T extends SupportedTransport> {
       reject(isUnsupported ? new ElicitationNotSupportedError() : new McpError(code, message, data));
       this.pendingElicit = undefined;
       // A later answer under its id finds no question
-      this.elicitStore?.deletePending(this.key.sessionId, elicitId).catch((error: Error) => {
-        this.logger.warn('Failed to delete an elicitation that ended with an error', { error: error.message });
-      });
+      void cleanUpElicitation(this.logger, elicitId, () =>
+        this.elicitStore?.deletePending(this.key.sessionId, elicitId),
+      );
       return true;
     }
 

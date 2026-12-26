@@ -21,6 +21,7 @@ import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
 import { type ElicitOptions, type ElicitResult } from '../elicitation';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
+import { cleanUpElicitation } from '../elicitation/helpers/clean-up-elicitation';
 import { ElicitationTimeoutError } from '../errors';
 import { sessionCallerOf } from '../notification/notification.service';
 import { onConnection } from '../notification/request-connection';
@@ -176,7 +177,9 @@ export async function createInMemoryServer(
           ),
         );
       } catch (error) {
-        await scope.elicitationStore?.deletePending(sessionId, elicitId);
+        await cleanUpElicitation(scope.logger, elicitId, () =>
+          scope.elicitationStore?.deletePending(sessionId, elicitId),
+        );
         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
           throw new ElicitationTimeoutError(elicitId, ttl);
         }

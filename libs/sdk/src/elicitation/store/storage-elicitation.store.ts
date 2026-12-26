@@ -7,7 +7,13 @@
  * @module elicitation/store/storage-elicitation.store
  */
 
-import { expiresAtToTTL, TypedStorage, type NamespacedStorage, type Unsubscribe } from '@frontmcp/utils';
+import {
+  expiresAtToTTL,
+  StorageNotSupportedError,
+  TypedStorage,
+  type NamespacedStorage,
+  type Unsubscribe,
+} from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../../common';
 import { ElicitationSubscriptionError } from '../../errors';
@@ -167,7 +173,7 @@ export class StorageElicitationStore implements ElicitationStore {
     const latest = await this.pending.get(sessionId);
     const target = elicitId ?? latest?.elicitId;
     if (latest && latest.elicitId === target) {
-      await this.pending.delete(sessionId);
+      await this.deleteLatest(sessionId, latest);
     }
     if (target !== undefined) {
       await this.pendingByElicitation.delete(elicitationResultRoute(sessionId, target));
@@ -176,6 +182,21 @@ export class StorageElicitationStore implements ElicitationStore {
       sessionIdHash: sessionIdHash(sessionId),
       elicitId: target,
     });
+  }
+
+  /**
+   * Delete the session's latest elicitation while it is still `record`: one asked meanwhile stays. In one step where
+   * the storage has a compare-and-delete; one without (Cloudflare KV, an adapter of your own) is read again just before.
+   */
+  private async deleteLatest(sessionId: string, record: PendingElicitRecord): Promise<void> {
+    const storage = this.storage.namespace('pending');
+    const stored = JSON.stringify(record);
+    try {
+      await storage.deleteIfEquals(sessionId, stored);
+    } catch (error) {
+      if (!(error instanceof StorageNotSupportedError)) throw error;
+      if ((await storage.get(sessionId)) === stored) await storage.delete(sessionId);
+    }
   }
 
   // ============================================

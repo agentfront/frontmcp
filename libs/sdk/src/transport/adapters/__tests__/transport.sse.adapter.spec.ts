@@ -52,6 +52,40 @@ describe('TransportSSEAdapter.sendElicitRequest', () => {
       expect.objectContaining({ mode: 'url', url: 'https://example.com/consent', elicitationId: 'elicit-7' }),
     );
   });
+
+  describe.each([
+    ['cleans up', false],
+    ['cannot clean up', true],
+  ])('in a store that %s', (_store, storeFails) => {
+    const cleansUp = async () => {
+      if (storeFails) throw new Error('store is out of reach');
+    };
+
+    it.each([
+      ['is not answered in time', async () => cleansUp, 'timed out', 2],
+      ['could get no answer from the store', () => Promise.reject(new Error('no subscription')), 'no subscription', 1],
+    ])(
+      'a question that %s fails with that, and only its own record is deleted',
+      async (_case, subscribeResult, failure, steps) => {
+        const deletePending = jest.fn(cleansUp);
+        const warn = jest.fn();
+        const sseAdapter = Object.create(TransportSSEAdapter.prototype) as TransportSSEAdapter;
+        Object.defineProperty(sseAdapter, 'newRequestId', { get: () => 7 });
+        Object.assign(sseAdapter, {
+          key: { sessionId: 'session-1' },
+          logger: { info: jest.fn(), warn },
+          transport: { send: jest.fn() },
+          cancelPendingElicit: async () => undefined,
+          requireElicitStore: () => ({ setPending: jest.fn(), subscribeResult, deletePending }),
+        });
+
+        await expect(sseAdapter.sendElicitRequest(1, 'Go on?', z.object({}), { ttl: 20 })).rejects.toThrow(failure);
+
+        expect(deletePending.mock.calls).toEqual([['session-1', 'elicit-7']]);
+        expect(warn).toHaveBeenCalledTimes(storeFails ? steps : 0);
+      },
+    );
+  });
 });
 
 describe('TransportSSEAdapter.initialize', () => {

@@ -3,6 +3,7 @@ import { type RequestId } from '@frontmcp/protocol';
 
 import { type ServerResponse } from '../../common';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult } from '../../elicitation/elicitation.types';
+import { cleanUpElicitation } from '../../elicitation/helpers/clean-up-elicitation';
 import { ElicitationTimeoutError, InternalMcpError, InvalidInputError } from '../../errors';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
@@ -193,7 +194,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
       const cleanup = () => {
         clearTimeout(timeoutHandle);
         this.pendingElicit = undefined;
-        void unsubscribe?.();
+        void cleanUpElicitation(this.logger, elicitId, unsubscribe);
       };
 
       const safeResolve = (result: ElicitResult<unknown>) => {
@@ -215,8 +216,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
         if (settled) return;
         settled = true;
         this.pendingElicit = undefined;
-        await unsubscribe?.();
-        await store.deletePending(sessionId);
+        await cleanUpElicitation(this.logger, elicitId, unsubscribe, () => store.deletePending(sessionId, elicitId));
         reject(new ElicitationTimeoutError(elicitId, ttl));
       }, ttl);
 
@@ -239,8 +239,7 @@ export class TransportSSEAdapter extends LocalTransportAdapter<RecreateableSSESe
           settled = true;
           clearTimeout(timeoutHandle);
           this.pendingElicit = undefined;
-          await unsubscribe?.();
-          await store.deletePending(sessionId);
+          await cleanUpElicitation(this.logger, elicitId, unsubscribe, () => store.deletePending(sessionId, elicitId));
           reject(err);
         });
 

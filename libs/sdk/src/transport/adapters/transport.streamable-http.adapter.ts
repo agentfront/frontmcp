@@ -3,6 +3,7 @@ import { type RequestId } from '@frontmcp/protocol';
 
 import { type ServerResponse } from '../../common';
 import { type ElicitOptions, type ElicitResult } from '../../elicitation';
+import { cleanUpElicitation } from '../../elicitation/helpers/clean-up-elicitation';
 import { ElicitationTimeoutError, InternalMcpError } from '../../errors';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import { onConnection, requestConnectionOf } from '../../notification/request-connection';
@@ -259,12 +260,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     } catch (error) {
       this.logger.error('[StreamableHttpAdapter] sendElicitRequest: transport.send() failed', error);
       // Clean up pending record to avoid stale state
-      try {
-        await store.deletePending(sessionId);
-        this.logger.verbose('[StreamableHttpAdapter] sendElicitRequest: cleaned up pending record after send failure');
-      } catch (cleanupError) {
-        this.logger.warn('[StreamableHttpAdapter] sendElicitRequest: failed to clean up pending record', cleanupError);
-      }
+      await cleanUpElicitation(this.logger, elicitId, () => store.deletePending(sessionId, elicitId));
       throw error;
     }
 
@@ -277,7 +273,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
       const cleanup = () => {
         clearTimeout(timeoutHandle);
         this.pendingElicit = undefined;
-        void unsubscribe?.();
+        void cleanUpElicitation(this.logger, elicitId, unsubscribe);
       };
 
       const safeResolve = (result: ElicitResult<unknown>) => {
@@ -299,8 +295,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
         if (settled) return;
         settled = true;
         this.pendingElicit = undefined;
-        await unsubscribe?.();
-        await store.deletePending(sessionId);
+        await cleanUpElicitation(this.logger, elicitId, unsubscribe, () => store.deletePending(sessionId, elicitId));
         reject(new ElicitationTimeoutError(elicitId, ttl));
       }, ttl);
 
@@ -323,8 +318,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
           settled = true;
           clearTimeout(timeoutHandle);
           this.pendingElicit = undefined;
-          await unsubscribe?.();
-          await store.deletePending(sessionId);
+          await cleanUpElicitation(this.logger, elicitId, unsubscribe, () => store.deletePending(sessionId, elicitId));
           reject(err);
         });
 
