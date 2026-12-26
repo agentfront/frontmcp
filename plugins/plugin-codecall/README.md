@@ -698,7 +698,8 @@ finding (`approval-after-effects`) names those tools, which already ran, and ask
 not run in a new script. No approval is asked for, by elicitation either. When only tools without effects ran, nobody is
 asked through elicitation either, since the script would stop at that call again: it waits for the Approval plugin
 (`needs_approval`), or is `denied` without it, saying which calls already ran and which were still under way, so the
-rest goes in a new script: a call that had not reached its tool by then does not run any more. On
+rest goes in a new script. A call under way goes on, also into its tool, since a person may have approved it: check its
+effect before you send it again. On
 protocol 2026-07-28 a person is asked in one such case: a call beside the one to approve took too long to end. The
 client's retry runs the script again, and the approved call runs if the other one ends in time, else it is `denied`.
 

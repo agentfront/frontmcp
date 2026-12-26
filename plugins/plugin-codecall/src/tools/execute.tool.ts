@@ -356,10 +356,10 @@ function unapprovedAttemptOf(attempt: ReviewedAttempt, reason: string, why: stri
 
 /**
  * The result of a run that ended: the `denied` of one nobody approved also names the calls that ran before, with those
- * of the run it resumed that its script left out this time, and those still in their tools; no other call runs then. One
- * that stays paused names none: its resume goes on from them, and a new script with the calls that did not run would make
- * the paused call too. Any result says so when the call the run was resumed with corrected arguments for did not run with
- * them.
+ * of the run it resumed that its script left out this time, and those that had not ended. These go on, also into their
+ * tools: a person may have approved one of them. One that stays paused names none: its resume goes on from them, and a
+ * new script with the calls that did not run would make the paused call too. Any result says so when the call the run was
+ * resumed with corrected arguments for did not run with them.
  */
 function endedResultOf(
   result: CodeCallExecuteResult,
@@ -372,8 +372,7 @@ function endedResultOf(
   }
   if (!unapproved || result.status !== 'denied') return result;
   const ran = alreadyRanIn([...journal.entriesSoFar(), ...(journal.replay?.callsNotMade ?? [])]);
-  const underWay = journal.entriesSoFar().filter((entry) => journal.isUnderWay(entry));
-  journal.callOff();
+  const underWay = journal.entriesSoFar().filter(({ kind, outcome }) => kind === undefined && outcome === 'unfinished');
   if (!ran && underWay.length === 0) return result;
   const reason = `${result.reason}. ${ran ? `${ran}; send` : 'Send'} only the calls that did not run, in a new script`;
   return { ...result, reason: underWay.length > 0 ? `${reason}. ${stillUnderWay(underWay)}` : reason };

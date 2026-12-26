@@ -303,7 +303,7 @@ interface Answer {
   resultType?: string;
   inputRequests?: Record<string, { params: { message: string } }>;
   requestState?: string;
-  structuredContent?: { status?: string; result?: unknown; answers?: unknown[] };
+  structuredContent?: { status?: string; result?: unknown; answer?: unknown; answers?: unknown[] };
   task?: { taskId: string };
   status?: string;
 }
@@ -1081,6 +1081,29 @@ describe('CodeCall: what a later round of a request finds of its calls (2026-07-
       expect(alone.rounds).toHaveLength(1);
       expect(alone.answer.structuredContent).toMatchObject({ status: 'ok', result: { closed: 'u1' } });
     });
+
+    it.each(['directly', 'in a tool of the server'])(
+      'runs an approved call once beside one nobody is asked about, %s',
+      async (way) => {
+        const server = await startServer({ review: {}, runs });
+        const script = "await parallel(['u1', 'u2'], (id) => callTool('users.close', { id }));\nreturn 1;";
+        const execute = { tool: 'codecall.execute', args: { script } };
+        const [name, args] = way === 'directly' ? [execute.tool, execute.args] : ['ops.close-user', execute];
+        const retry = accepting(await server.call(name, args));
+
+        const { structuredContent } = await server.call(name, args, retry);
+        for (let time = 0; time < 2; time++) await server.call(name, args, retry);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(structuredContent?.answer ?? structuredContent).toMatchObject({
+          status: 'denied',
+          reason: expect.stringMatching(
+            /nobody was asked to approve it\. (?:"users\.close" already ran|Send only .*\. Still under way when the run ended: call 1 \("users\.close"\))/,
+          ),
+        });
+        expect(closed).toEqual(['u1']);
+      },
+    );
 
     it.each(['Date.now()', 'Math.random()'])('asks once about a call whose arguments come from %s', async (value) => {
       const server = await startServer({ review: {}, runs });

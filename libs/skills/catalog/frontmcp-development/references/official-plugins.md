@@ -427,7 +427,8 @@ not run (`KEPT_ANSWERS_LIMIT`), so let the client make it as a call of its own. 
 effects, that was still running 30 seconds after another one asked. When it takes 30 seconds more, that round runs
 nothing and gives `RUN_STILL_RUNNING`: send the same request again later. Arguments longer than 8192 characters are not
 asked about (`needs_approval` stays for the Approval plugin, else `denied`). The `denied` of a call that nobody approved
-names the tools that already ran in the script, unless the result has `paused`: then resume the run, or cancel it.
+names the tools that already ran in the script and, as still under way, the calls that had not ended (they go on: check
+their effect before you send them again), unless the result has `paused`: then resume the run, or cancel it.
 An approved script runs again from the start, so a call that needs approval after a tool with effects (without `readOnlyHint`, or with `destructiveHint`) already ran in the script gets `needs_changes`
 (`approval-after-effects`): send that call in a script of its own, or run the earlier calls separately. Where the run
 cannot pause (`runs` or `runs.resume` off, a caller without an owner), nobody is asked about a call after read-only ones
