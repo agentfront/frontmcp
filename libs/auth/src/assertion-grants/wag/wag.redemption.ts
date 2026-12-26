@@ -17,7 +17,8 @@ const OFFLINE_ACCESS_SCOPE = 'offline_access';
 export const WAG_REPLAY_KEY_PREFIX = 'wag-jti:';
 
 /**
- * Claims a WAG token's tenant claim cannot be: the token's own claims and those that name a person or a client.
+ * Claims a WAG token's tenant claim cannot be: the token's own claims, those that name a person or a client, and those
+ * that scopes, roles and permissions are read from.
  * @experimental
  */
 export const WAG_TOKEN_RESERVED_CLAIMS: readonly string[] = [
@@ -29,6 +30,8 @@ export const WAG_TOKEN_RESERVED_CLAIMS: readonly string[] = [
   'nbf',
   'jti',
   'scope',
+  'scopes',
+  'scp',
   'gty',
   'wag',
   'cnf',
@@ -36,6 +39,7 @@ export const WAG_TOKEN_RESERVED_CLAIMS: readonly string[] = [
   'client_id',
   'azp',
   'roles',
+  'permissions',
   'name',
   'email',
   'nickname',

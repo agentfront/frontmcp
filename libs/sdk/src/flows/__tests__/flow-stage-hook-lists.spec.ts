@@ -20,7 +20,7 @@ import {
   type FlowCtxOf,
   type LogRecord,
 } from '../../index';
-import { describeHookOrder, type StageEntry } from '../flow.stages';
+import { describeHookOrder, mergeHookMetasIntoStageMap, type StageEntry, type StageMap } from '../flow.stages';
 
 const ToolHook = FlowHooksOf('tools:call-tool');
 
@@ -246,6 +246,92 @@ describe('the resolved hook order print', () => {
 
   it('logs nothing outside dev mode without DEBUG', async () => {
     await expect(hookOrderPrints({ NODE_ENV: 'test' })).resolves.toEqual([]);
+  });
+});
+
+describe('a hook its class declares again for the same place', () => {
+  interface Ctx {
+    calls: string[];
+    isAdmin?: boolean;
+  }
+  class Audit {
+    record({ calls }: Ctx) {
+      calls.push('record');
+    }
+    async wrap({ calls }: Ctx, next: () => Promise<void>) {
+      calls.push('wrap');
+      await next();
+    }
+  }
+  const audit = new Audit() as unknown as HookMetadata['target'];
+  const isAdmin = (ctx: unknown) => (ctx as Ctx).isAdmin === true;
+
+  /** What the hooks of one registration of the class share. */
+  const declaredAgain = {};
+  const hook = (metadata: Partial<HookMetadata>): HookMetadata => {
+    const declared = { stage: 'execute', type: 'will', method: 'record', target: audit, declaredAgain } as const;
+    return { flow: 'tools:call-tool', ...declared, ...metadata };
+  };
+
+  /** What the hooks of one run call, each time the stage runs with one of `contexts`. */
+  async function callsOf(hooks: HookMetadata[], contexts: Partial<Ctx>[] = [{}], flow: object = class {}) {
+    const stages: StageMap<Ctx> = {};
+    mergeHookMetasIntoStageMap(flow, stages, hooks);
+    const calls: string[][] = [];
+    for (const context of contexts) {
+      const ctx: Ctx = { calls: [], ...context };
+      const runFrom = async (index: number): Promise<void> => {
+        const entry = Object.values(stages).flat()[index];
+        if (!entry) return;
+        await entry.method(ctx, () => runFrom(index + 1));
+        if (entry.hook.type !== 'around') await runFrom(index + 1);
+      };
+      await runFrom(0);
+      calls.push(ctx.calls);
+    }
+    return calls;
+  }
+
+  it('runs once for a call both let through, and for one that only one of them does', async () => {
+    const both = [hook({ filter: isAdmin }), hook({ appliesTo: 'all-apps' })];
+
+    await expect(callsOf(both, [{ isAdmin: true }, {}, { isAdmin: true }])).resolves.toEqual([
+      ['record'],
+      ['record'],
+      ['record'],
+    ]);
+  });
+
+  it('runs an Around hook once, around the rest of the stage', async () => {
+    const wraps = [{ filter: isAdmin }, {}, { declaredAgain: undefined }].map((options) =>
+      hook({ type: 'around', method: 'wrap', ...options }),
+    );
+
+    await expect(callsOf(wraps)).resolves.toEqual([['wrap', 'wrap']]);
+  });
+
+  it('runs once for each registration of the class, whatever object they share', async () => {
+    const ofAnother = { declaredAgain: {} };
+
+    await expect(callsOf([hook({}), hook({}), hook(ofAnother), hook(ofAnother)])).resolves.toEqual([
+      ['record', 'record'],
+    ]);
+    await expect(callsOf([1, 2].map(() => hook({ declaredAgain: undefined })))).resolves.toEqual([
+      ['record', 'record'],
+    ]);
+  });
+
+  it('runs again on a list flow for the items the first one did not get', async () => {
+    const owner: HookMetadata['owner'] = { kind: 'app', id: 'crm', ref: Audit };
+    const ownItems = hook({ owner });
+    const everyItem = hook({ owner, appliesTo: 'all-apps' });
+    class ListFlow {
+      static readonly listHookSlices = [];
+    }
+
+    await expect(callsOf([ownItems, everyItem], [{}], ListFlow)).resolves.toEqual([['record', 'record']]);
+    await expect(callsOf([everyItem, ownItems], [{}], ListFlow)).resolves.toEqual([['record']]);
+    await expect(callsOf([ownItems, { ...ownItems, filter: isAdmin }], [{}], ListFlow)).resolves.toEqual([['record']]);
   });
 });
 

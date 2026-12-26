@@ -81,6 +81,25 @@ describe('mistakes in the schemas of a spec', () => {
   });
 });
 
+describe('a summary or description of a spec that is not text', () => {
+  it.each([
+    ['a number', { summary: 20_240_131 }, 'summary', undefined],
+    ['nothing after the colon', { description: null }, 'description', undefined],
+    ['a number, in a document that is not validated', { summary: 20_240_131 }, 'summary', { validate: false }],
+  ])('is named by its place, and the tool is made without it: %s', async (_case, fields, field, loadOptions) => {
+    const { tools, warnings } = await load(
+      { '/orders': { get: { operationId: 'listOrders', ...fields, responses } } },
+      loadOptions,
+    );
+
+    expect(tools).toEqual(['listOrders']);
+    expect(warnings).toEqual([
+      '[OpenAPI Adapter: shop] The spec has fields of another type than OpenAPI gives them, so a tool is made ' +
+        `without them (/paths/~1orders/get/${field})`,
+    ]);
+  });
+});
+
 describe('a $ref of a spec that leads to nothing', () => {
   const paths = {
     '/orders': {

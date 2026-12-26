@@ -716,7 +716,8 @@ export default class OauthProviderCallbackFlow extends FlowBase<typeof name> {
             session.userInfo.name = userInfo.name;
           }
         }
-        if (session.userInfo.email !== namedEmail && isUnverifiedEmail(userInfo.claims)) {
+        const { email } = session.userInfo;
+        if (email && email !== namedEmail && isUnverifiedEmail(userInfo.claims)) {
           session.userInfo.emailVerified = false;
         }
       }

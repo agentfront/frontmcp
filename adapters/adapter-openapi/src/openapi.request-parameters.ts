@@ -1,5 +1,6 @@
 import { buildHttpRequest, type McpOpenAPITool, type ParameterMapper } from 'mcp-from-openapi';
 
+import { injectedPropertiesOf, isInjected } from './openapi.injected-places';
 import { mediaTypeKindOf } from './openapi.media-type';
 import { labelOf, refusedInput } from './openapi.request-errors';
 import { formFieldsOf } from './openapi.request-forms';
@@ -24,11 +25,19 @@ export interface ParameterOptions extends TextOptions {
 export function styledParameter(tool: McpOpenAPITool, mapper: ParameterMapper): StyledValue {
   const { type, key, style, explode, allowReserved, inputKey, wholeQuery, serialization } = mapper;
   const schema = declaredProperty(tool.inputSchema, tool.inputSchema, inputKey);
-  if (wholeQuery) return { type, key, schema, explode: mediaTypeKindOf(serialization?.contentType ?? '') === 'form' };
+  const byServer = {
+    injected: injectedPropertiesOf(tool, inputKey).get(undefined),
+    isInjected: isInjected(tool, inputKey),
+  };
+  if (wholeQuery) {
+    return { type, key, schema, ...byServer, explode: mediaTypeKindOf(serialization?.contentType ?? '') === 'form' };
+  }
   // A parameter with a media type is one text
-  if (serialization?.contentType !== undefined) return { type, key, schema, explode: false };
+  if (serialization?.contentType !== undefined) {
+    return { type, key, schema, isInjected: byServer.isInjected, explode: false };
+  }
   // The library reads `allowReserved` in a query only
-  return { type, key, style, explode, allowReserved: type === 'query' && allowReserved, schema };
+  return { type, key, style, explode, allowReserved: type === 'query' && allowReserved, schema, ...byServer };
 }
 
 /**
@@ -65,7 +74,10 @@ export function prepareParameter(
       const declared = new Map(
         properties.map((name) => [name, declaredProperty(tool.inputSchema, value.schema, name)]),
       );
-      const fields = formFieldsOf(tool, { type: 'query', encoding, declared, credentials }, input);
+      const injected = injectedPropertiesOf(tool, mapper.inputKey);
+      const filled = value.isInjected ? Object.keys(input) : injected.get(undefined);
+      const form = { type: 'query' as const, encoding, declared, injected, filled, credentials };
+      const fields = formFieldsOf(tool, form, input);
       // The library sends the text of a form in a cookie as it is
       return value.type === 'cookie'
         ? asText(tool, mapper, value, formTextOf(tool, mapper, value, fields))

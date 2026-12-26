@@ -12,7 +12,7 @@ import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } f
 
 import { FrontMcpLogger } from '../../../common/interfaces/logger.interface';
 import { WagRedeemer, type WagRedeemerDeps, type WagRedeemerOptions } from '../wag-redeemer';
-import { bindStaticWagEntries, prepareWagReplayStore, WagStartupError } from '../wag-startup';
+import { bindStaticWagEntries, checkCompareAndSet } from '../wag-startup';
 import type { WagSpan, WagTracer } from '../wag-telemetry';
 
 const ISSUER = 'https://mcp.example.com';
@@ -511,95 +511,13 @@ describe('WagRedeemer telemetry', () => {
   });
 });
 
-describe('prepareWagReplayStore', () => {
-  const kvAdapter = async (): Promise<StorageAdapter> => {
-    const kv = await memory();
-    jest.spyOn(kv, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
-    jest.spyOn(kv, 'set').mockRejectedValue(new StorageNotSupportedError('set ifNotExists', 'kv'));
-    return kv;
-  };
+describe('checkCompareAndSet', () => {
+  it('refuses a store without compare-and-set, naming the entry that sets maxAgents', async () => {
+    const store = await memory();
+    await expect(checkCompareAndSet(store, 'acme')).resolves.toBeUndefined();
 
-  it('refuses a store without a conditional write unless allowPerInstanceReplay is set', async () => {
-    const logger = new CapturingLogger();
-    await expect(
-      prepareWagReplayStore({
-        persistent: await kvAdapter(),
-        allowPerInstanceReplay: false,
-        deployment: 'standalone',
-        logger,
-        createMemory: memory,
-      }),
-    ).rejects.toBeInstanceOf(WagStartupError);
-  });
-
-  it('uses memory with one warning when allowPerInstanceReplay is set for a store without a conditional write', async () => {
-    const logger = new CapturingLogger();
-    const store = await prepareWagReplayStore({
-      persistent: await kvAdapter(),
-      allowPerInstanceReplay: true,
-      deployment: 'standalone',
-      logger,
-      createMemory: memory,
-    });
-    expect(store).toBeInstanceOf(MemoryStorageAdapter);
-    expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
-  });
-
-  it.each(['serverless', 'distributed'])('refuses memory in a %s deployment unless allowed', async (deployment) => {
-    const logger = new CapturingLogger();
-    const setup = { persistent: undefined, deployment, logger, createMemory: memory };
-    await expect(prepareWagReplayStore({ ...setup, allowPerInstanceReplay: false })).rejects.toThrow(deployment);
-    await prepareWagReplayStore({ ...setup, allowPerInstanceReplay: true });
-    expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
-  });
-
-  it('warns once, naming the deployment, for memory in a single-instance deployment', async () => {
-    const logger = new CapturingLogger();
-    await prepareWagReplayStore({
-      persistent: undefined,
-      allowPerInstanceReplay: false,
-      deployment: 'standalone',
-      logger,
-      createMemory: memory,
-    });
-    const warnings = logger.lines.filter((line) => line.level === 'warn');
-    expect(warnings).toHaveLength(1);
-    expect(String(warnings[0].args[0])).toContain('standalone');
-  });
-
-  it('refuses a store without compare-and-set when an entry sets maxAgents', async () => {
-    const logger = new CapturingLogger();
-    const persistent = await memory();
-    jest
-      .spyOn(persistent, 'setIfEquals')
-      .mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'custom adapter'));
-    const setup = { persistent, allowPerInstanceReplay: false, deployment: 'standalone', logger, createMemory: memory };
-    await expect(prepareWagReplayStore({ ...setup, agentCapEntry: 'acme' })).rejects.toThrow(
-      "auth.assertionGrants entry 'acme' sets maxAgents",
-    );
-    await expect(prepareWagReplayStore(setup)).resolves.toBe(persistent);
-  });
-
-  it('keeps a persistent store with a conditional write, silently', async () => {
-    const logger = new CapturingLogger();
-    const persistent = await memory();
-    // A shared store (Redis, SQLite) with a conditional write
-    const shared = {
-      get: (name: string) => persistent.get(name),
-      set: (name: string, value: string, options?: { ttlSeconds?: number; ifNotExists?: boolean }) =>
-        persistent.set(name, value, options),
-      setIfAbsent: (name: string, value: string, options?: { ttlSeconds?: number }) =>
-        persistent.setIfAbsent(name, value, options),
-    } as unknown as StorageAdapter;
-    const store = await prepareWagReplayStore({
-      persistent: shared,
-      allowPerInstanceReplay: false,
-      deployment: 'distributed',
-      logger,
-      createMemory: memory,
-    });
-    expect(store).toBe(shared);
-    expect(logger.lines).toEqual([]);
+    jest.spyOn(store, 'setIfEquals').mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'custom adapter'));
+    await expect(checkCompareAndSet(store, 'acme')).rejects.toThrow("auth.assertionGrants entry 'acme' sets maxAgents");
   });
 });
 

@@ -3436,7 +3436,7 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com', tenant: 'org_i
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** high
 
-In 1.x a tool call that needs an app the caller has not authorized answers with an "authorize this app" link, and whoever opens it first, within its 5 minutes, adds the app to that user's grant without signing in. 1.15.9 adds `incrementalAuth.requireSignIn: true`, which asks for the ordinary sign-in (the sign-in page in local mode, the identity provider in remote mode) and adds the app only when the same user signs in. In 2.0 that is the default, with one exception: a link opened in the browser that signed this user in on this server (the signed-in-browser cookie every ordinary sign-in sets in local and remote mode, whatever `connect.requireSignedInBrowser` says) adds the app without signing in again. The link is also bound to the client whose session got it: another client that presents it is refused with `access_denied`, and access tokens this server issues now carry `client_id`, so a signed-in person's principal names its `clientId`. The callback of a link sets no signed-in-browser cookie. `requireSignIn: true` keeps working; `requireSignIn: false` keeps the 1.x page, with a startup warning. Outside that browser a link cannot add the app where the sign-in cannot name the user it was made for: local mode refuses a link for a user a provider named with `access_denied`, and a sign-in that gives each sign-in a new subject ends with an error page that says to return `sub` from `authenticate()`. Unchanged: servers without `incrementalAuth.enabled`, and the grant a sign-in adds the app to. To prepare: make `authenticate` return a stable `sub` (or set `login.subject` to `per-account`) so the same user gets the same subject, or set `requireSignIn: false`. Verify: a link opened in another browser shows the sign-in page, and a sign-in as another user is refused.
+In 1.x a tool call that needs an app the caller has not authorized answers with an "authorize this app" link, and whoever opens it first, within its 5 minutes, adds the app to that user's grant without signing in. 1.15.9 adds `incrementalAuth.requireSignIn: true`, which asks for the ordinary sign-in (the sign-in page in local mode, the identity provider in remote mode) and adds the app only when the same user signs in. In 2.0 that is the default, with one exception: a link opened in the browser that signed this user in on this server (the signed-in-browser cookie every ordinary sign-in sets in local and remote mode, whatever `connect.requireSignedInBrowser` says) adds the app without signing in again. The link is also bound to the client whose session got it: another client that presents it is refused with `access_denied`, and access tokens this server issues now carry `client_id`, so a signed-in person's principal names its `clientId`. The callback of a link sets no signed-in-browser cookie. For an access token that 1.15.5 or later issued before the upgrade, which lives an hour at most, the link asks for an ordinary sign-in, also with `requireSignIn: false`; for one of an older version it works as for a token of 2.0. The link of an anonymous caller (`allowDefaultPublic`) is an ordinary sign-in too, and the 1.x page with `requireSignIn: false`. `requireSignIn: true` keeps working; `requireSignIn: false` keeps the 1.x page, with a startup warning. Outside that browser a link cannot add the app where the sign-in cannot name the user it was made for: local mode refuses a link for a user a provider named with `access_denied`, and a sign-in that gives each sign-in a new subject ends with an error page that says to return `sub` from `authenticate()`. Unchanged: servers without `incrementalAuth.enabled`, and the grant a sign-in adds the app to. To prepare: make `authenticate` return a stable `sub` (or set `login.subject` to `per-account`) so the same user gets the same subject, or set `requireSignIn: false`. Verify: a link opened in another browser shows the sign-in page, and a sign-in as another user is refused.
 
 **Before:**
 
@@ -4398,9 +4398,9 @@ auth: {
 
 ## BC2-261: The token says when a provider did not verify the user's email
 
-**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider that says `email_verified: false` (or the text `'false'`) has `email_verified: false` too: after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. A verified email, and one the provider says nothing about, give the token of 1.x. To change: where a rule or a tool goes by `email`, ask for one the provider verified, or refuse `email_verified: false`.
+In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider has `email_verified: false` unless the provider says `email_verified: true` (or the text `'true'`): after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. A verified email gives the token of 1.x. A provider that never says whether an email is verified, as some do, gives `false` for all of its users: a host that refuses `email_verified: false` at every request locks them all out. To change: where a rule or a tool goes by `email`, ask for one the provider verified. Look first at what your provider sends, and for one that never says it, go by `sub`.
 
 **Before:**
 
@@ -5760,7 +5760,7 @@ setAuthInfo({ token, clientId: 'desk-app', user: { sub: 'ada' } });
 
 **Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
 
-Corrected `arguments` of a `codecall.resume` are for one call of the run. The new input `position` names it: send the `paused.call.position` of the answer with them. Without `position`, arguments the run was sent before are for the call they were first sent for, and new ones for the call it is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with `paused`, its `reason` names both calls and says how to go on, and the run stays paused. Three cases need `position`: a later call with the same arguments as an earlier one; new arguments in a retry whose `requestState` is missing or cannot be verified (protocol 2026-07-28); and those of a resume that was refused or failed before the run took them, for example while another request was resuming it. Once that happened to two different sets, any new arguments need it. On protocol 2026-07-28 the answer to a question about the call counts for the arguments the call had then: when another `codecall.resume` gave it others since, the request that brings the answer runs nothing, whatever `arguments` it sends, and is `denied` with `paused` too, or gets `RUN_NOT_PAUSED` once the run went on. So is a request without `arguments` when its `requestState` expired, is missing or cannot be verified, and the call has corrected arguments: a new `codecall.resume` asks again. On every protocol a resume that is still checked when another one gives the call other arguments gets that answer too. What the tool of the call asks the client itself is asked again when the call gets other arguments: the key of a question about corrected ones has their hash in it. Arguments the run's record has no room to note in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The run keeps the arguments sent last until their call ran, whatever its reviewers answer, so a resume without `arguments` sends those to the reviewers again. Unchanged: a run that is never sent `arguments`. To change: an agent that reads the tool's description needs nothing. Code that calls `codecall.resume` with `arguments` sends `position` too, and reads the `reason` of a `denied` answer that has `paused`.
+Corrected `arguments` of a `codecall.resume` are for one call of the run. The new input `position` names it: send the `paused.call.position` of the answer with them. Without `position`, arguments the run was sent before are for the call they were first sent for, and new ones for the call it is paused before. A resume for another call than the paused one runs nothing: the answer is `denied` with `paused`, its `reason` names both calls and says how to go on, and the run stays paused. Three cases need `position`: a later call with the same arguments as an earlier one; new arguments in a retry whose `requestState` is missing or cannot be verified (protocol 2026-07-28); and those of a resume that was refused or failed before the run took them, for example while another request was resuming it. Once that happened to two different sets, any new arguments need it. On protocol 2026-07-28 the answer to a question about the call counts for the arguments the call had then: when another `codecall.resume` gave it others since, the request that brings the answer runs nothing, whatever `arguments` it sends, and is `denied` with `paused` too, or gets `RUN_NOT_PAUSED` once the run went on. So is a request without `arguments` when its `requestState` expired, is missing or cannot be verified, and the call has corrected arguments: a new `codecall.resume` asks again. On every protocol a resume that is still checked when another one gives the call other arguments gets that answer too. What the tool of the call asks the client itself is asked again when the call gets other arguments: the key of a question about corrected ones has their hash in it. Arguments the run's record has no room to note in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The run keeps the arguments sent last until their call ran, whatever its reviewers answer, so a resume without `arguments` sends those to the reviewers again. A run that stops for another call before the corrected one ran is over, since it keeps the arguments of its paused call only, unless the script got the refusal of the corrected call and went on to a later one. The answer of a run that is over has no `paused` and names the call that did not run, those that ran and those that were still in their tools, so the client sends only the rest, in a new script; a call that had not reached its tool by then does not run any more. When a run with corrected arguments cannot pause for something its client has to do, it ends too, and the client is asked nothing. Unchanged: a run that is never sent `arguments`. To change: an agent that reads the tool's description needs nothing. Code that calls `codecall.resume` with `arguments` sends `position` too, and reads the `reason` of a `denied` answer that has `paused`.
 
 **Before:**
 
@@ -5928,6 +5928,35 @@ await this.get(RememberEraserToken).eraseOwner({ userId: '1042' });
 
 **Automatic fix:** no
 
+## BC2-338: A hook on a class that runs none stops the server
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Flow hooks run on a plugin, a provider, an entry class (`@Tool`, `@Resource`, `@Prompt`, `@Agent`, `@Job`) and a flow. Those of an ESM package's providers run for the calls of its app, and those of an `@Agent`'s own `providers` for the calls of its tools. One on a class of another kind (`@App`, `@FrontMcp`, `@Skill`, `@Adapter`, `@Channel`, `@Workflow`, `@Event`, `@HttpRoute`, `@LogTransport`, `@AuthProvider`), declared or inherited, stops the server at startup with `InvalidHookFlowError`, which names the class and the hook. The hooks of a provider are those of the class it names: the one in `useClass`, else the one in `provide`. Its value, factory or static `with()` has to give an instance with those hooks, one of a subclass say. Where one instance serves every request (`useValue`, or `scope: ProviderScope.GLOBAL`), another one, or `undefined`, stops the server at startup with `InvalidHookFlowError`, and `frontmcp build` with it. A build does not run the factory of a `storeProvider()`, so only the server finds that one. With `scope: ProviderScope.CONTEXT` the instance comes with the request, and a call that builds it fails instead: with `ProviderConstructionError` (`PROVIDER_CONSTRUCTION_FAILED`), which names the class, the hook and the provider, where the factory or `with()` gives an instance of a class whose hooks are not those of the class the provider names, such as one under a symbol; and with an error that names the provider or its hook where it gives nothing to run them on. To change: move the hook to a provider or a plugin of the app. Register such a factory for the class it builds, `{ provide: TheClass, useFactory }`, or `{ provide: TheClass, useFactory: () => Other.with() }` for the `with()` of another class, and let it give an instance of the class each time. A `CONTEXT` factory under a symbol that builds a class with hooks does not stop the server at startup: listed on the server (`@FrontMcp({ providers })`), it makes `tools/list` and every call fail, listed on an app the calls of that app. Those hooks never run, and nothing says so where no call builds it, as for one that a plugin lists without exporting or using it. To replace a class with hooks by one without, use `{ provide: TheClass, useClass: ClassWithoutHooks }`, on a container (`@FrontMcp({ container })`) too. In the tools of an OpenAPI document, a property name that `patternProperties` has to decide about, because the `properties` and `required` beside it don't have it, is refused when it is longer than 1,024 characters, also in an object that allows other names (`@frontmcp/adapter-openapi`).
+
+**Before:**
+
+```typescript
+@App({ id: 'crm', name: 'CRM', tools: [LookupTool] })
+class CrmApp {
+  @ToolHook.Did('execute') count() {} // 2.0 refuses to start: an @App class runs no hooks
+}
+```
+
+**After:**
+
+```typescript
+@Provider({ name: 'usage' })
+class Usage {
+  @ToolHook.Did('execute') count() {}
+}
+
+@App({ id: 'crm', name: 'CRM', tools: [LookupTool], providers: [Usage] })
+class CrmApp {}
+```
+
+**Automatic fix:** no
+
 ## BC2-339: An issuer is one, with a slash at its end or without
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
@@ -5980,6 +6009,126 @@ WebMcpPlugin.init({
 
 **Automatic fix:** no
 
+## BC2-343: An ID-JAG is redeemed once, and lives ten minutes at most
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The token endpoint redeems each ID-JAG once, by its `iss` and `jti`, and answers `invalid_grant` to another use: a client asks its identity provider for a new ID-JAG for each access token, and after any `invalid_grant`. The use is recorded in the token storage, so several instances need one with a conditional write that they share (Redis, SQLite). A storage without one, and memory in a `distributed` or `serverless` deployment, stop the start; `auth.assertionGrants.allowPerInstanceReplay: true` accepts a record in each instance. A record in memory lasts as long as the process: with Redis or SQLite an ID-JAG that was used stays used after a restart. An ID-JAG lives at most 600 seconds from its `iat`, which may not be in the future: for a provider that issues longer ones, set `maxAssertionLifetimeSeconds` on its entry, up to 3600.
+
+**Before:**
+
+```typescript
+// A client of a 2.0 release candidate that keeps an ID-JAG for its next token
+const first = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion });
+const next = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion });
+```
+
+**After:**
+
+```typescript
+// 2.0: a new ID-JAG for each token
+const first = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion });
+const { access_token: another } = await requestIdJag(atTheProvider);
+const next = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion: another });
+```
+
+**Automatic fix:** no
+
+## BC2-344: The client of an ID-JAG authenticates, and the tenant an ID-JAG names counts
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. A client that redeems an ID-JAG authenticates with its secret or a signed client assertion, or proves with DPoP the key the ID-JAG is bound to; any other gets `401 invalid_client`. Register a public client with a secret or a key, or set `allowPublicClients: true` on the entry. A `resource` parameter of the token request names this server, else the answer is `400 invalid_target`. An `aud_tenant` in an ID-JAG is one the entry knows: its `tenant`, or a key of its `audTenants`, else the answer is `400 invalid_grant`. Set at most one of `tenant`, `audTenants` and `tenants` on an entry. With a string `auth.tenant`, tokens carry the tenant in the claim it names, so with one of the three the server does not start when that claim has another meaning: one tokens use for another value, such as `email`, or one that scopes, roles, permissions or the user are read from, such as `permissions` or what `authorities.claimsMapping` names for them. A token request whose `scope` names none of the scopes that the ID-JAG names and `allowedScopes` has is answered `400 invalid_scope`: ask for one of them, or leave `scope` out. An ID-JAG that names no scope still gives a token without any. Two entries may name the same tenant when both have the same `organization`.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate
+issuers: [{ profile: 'id-jag', issuer: 'https://acme.idp.example', jwksUri: 'https://acme.idp.example/keys' }],
+```
+
+**After:**
+
+```typescript
+// 2.0
+issuers: [
+  {
+    profile: 'id-jag',
+    issuer: 'https://acme.idp.example',
+    jwksUri: 'https://acme.idp.example/keys',
+    tenant: 'acme', // also the only `aud_tenant` its ID-JAGs may name
+    allowPublicClients: true, // only for a client that cannot authenticate
+  },
+],
+```
+
+**Automatic fix:** no
+
+## BC2-345: The token of an ID-JAG ends when its entry is changed or removed
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The access token of an ID-JAG names the entry it was issued under, and is served while that entry is configured as it was. When the entry is removed or changed, also by one more pinned key, its tokens end at once with a 401 and the client brings a new ID-JAG. Only the `id`, `accessTokenTtlSeconds` and `maxAssertionLifetimeSeconds` of an entry are free to change. The name of the entry is made with `JWT_SECRET`, so another secret ends them too. Tokens that a release candidate issued name no entry, so they end once with the update. Stop every instance of the release candidate before you start 2.0.0, rather than update them one after another. A server that goes back serves the tokens issued since until they expire, `accessTokenTtlSeconds` after they were issued (an hour at most): a release candidate serves those of every entry, and 2.0 those of an entry you put back exactly as it was. To end them, change `JWT_SECRET` before you go back, which ends every other token of the server too. While instances with the old and the new entries run side by side in a rolling deployment, they refuse each other's tokens until all run the same entries. Webhook subscriptions of a person end when their provider has no entry any more; those that a release candidate stored name none and end once. It kept only the claims that an `authorities.claimsResolver` answers, so where that leaves `gty` out nothing tells them from the subscription of a sign-in: they stay until they expire, or until the person or you delete them. With `incrementalAuth` on, its people reach the entry's `apps`, and an app with `auth: { mode: 'public' }` unless `incrementalAuth.skippedAppBehavior` is `'require-auth'`: a call into another app is refused without a link to authorize it, for a workload grant's token too. To change: list every app they need in `apps`, and let clients ask their provider for a new ID-JAG after a 401.
+
+**Before:**
+
+```typescript
+// The configuration a token was issued under
+issuers: [{ profile: 'id-jag', issuer: 'https://acme.idp.example', jwks: { keys: [march] } }],
+```
+
+**After:**
+
+```typescript
+// 2.0: another pinned key is another entry, so the tokens issued before it end
+issuers: [{ profile: 'id-jag', issuer: 'https://acme.idp.example', jwks: { keys: [march, april] } }],
+```
+
+**Automatic fix:** no
+
+## BC2-346: An injected value fills every parameter and body field of its name
+
+**Package:** `@frontmcp/adapter-openapi` | **Category:** change | **Severity:** medium
+
+An `inputTransforms` entry of the OpenAPI adapter names a parameter or a top-level body field of the operation; in 1.x up to 1.15.9, and in the release candidates of 2.0 up to rc.2, it named one input of a tool. Where a document has the name in more than one place, or in a body that is one `body` input, the value now fills each of them. A line at startup (`inputTransforms: an injected value fills every parameter and top-level body field of its name`) names the tools and the places. What changes for these tools:
+
+- **Schema:** the tool doesn't list the places the value fills, and drops what a call sends there. Two exceptions: a part of a body's schema (`oneOf`, `anyOf`, `allOf`) that names the field stays listed, and what a call sends there is replaced; where only some variants name it, the value is sent only when the call has the name, and a line at startup says so. In a form that has a field of the name itself, a call that gives an object of the form the name too is refused. For a tool with an entry, a body that names no `type` is listed with `type: 'object'`, or `['object', 'null']` when it is optional.
+- **Bodies that are sent now:** when a call leaves out an optional body that is one input, a body with the value alone is sent if the document requires no other property in it, also with PATCH and DELETE, and `bodyMapper` runs for it. An optional object that is sent under the names of its properties (in the query, a cookie or a field of a form) is sent the same way. In an optional body whose fields are inputs, a field that shares its name with a parameter is filled only when the call gives another field of the body, or the server has a value for each; a field that has the name alone is filled in any case, as before. GET and HEAD send no body.
+- **Objects that take any name:** in a body or query object whose schema doesn't name the field but takes any, what a call sends under the name is dropped, or replaced where the operation has the name in another place. A line at startup names these objects. Nested objects don't change.
+- **Lists and objects:** a value that is one is left out of an object whose properties are sent under their own names, unless these are in brackets (`style: deepObject`), and of an optional parameter or form field that shares the name and can't hold it, such as an object in a cookie. What a call sends under the name is dropped there too. A required parameter that can't hold the value, or that the server has none for, is not listed either, so every call fails with an error that names it, also when it has a default (1.15.10 sends the default): give that tool an entry for the one input the value is for, and the required one stays an argument of the call. An object injected for a whole input can't have the name of a parameter or credential sent beside it, and two entries can't send the same name in two objects: the call fails, and the error names `inputTransforms`.
+- **Texts:** a call fails when a header can't carry the text injected for it, such as one with a line break, or when a cookie with `style: cookie` can't, such as one with a space, also where the parameter is optional: 1.15.10 leaves it out of the header, and percent-encodes it in the cookie. It fails too for a text that a call can't give in a path either: an empty one, `.`, `..`, one that begins with `;` or contains a slash, and in a `matrix` parameter one with a `;`.
+- **Credentials:** a value for the input of a security scheme (`securitySchemesInInput`) goes to that credential alone, and the tool neither lists nor sends an optional parameter or body field of the same name. One the document requires stays an argument of the call, as before, and so does a field of an optional body whose fields are inputs; lines at startup name both kinds. In the adapter's other tools a `global` value fills the input of that very name, as before; other places of the name stay arguments of the call, and a line at startup names them.
+
+To change: read the lines at startup. Where one of the places is not for the value, no entry for the name itself may apply to that tool: use `perTool` or `generator` for it instead of `global`, and name the one input. Otherwise every place of the name gets the value. A body that is one input has no such choice: an entry for the name always fills its property. A `schemaTransforms` or `bodyMapper` that hides or sets the field can stay: `bodyMapper` still runs last.
+
+**Before:**
+
+```typescript
+inputTransforms: {
+  // addMember has `userId` in the query and in the body, as the inputs `queryUserId` and `bodyUserId`
+  global: [
+    { inputKey: 'userId', inject: callerId },
+    { inputKey: 'queryUserId', inject: callerId },
+  ],
+}
+```
+
+**After:**
+
+```typescript
+inputTransforms: {
+  generator: (tool) => {
+    // an entry for `userId` fills both places of addMember, so that tool gets one for the query alone
+    if (tool.name === 'addMember') return [{ inputKey: 'queryUserId', inject: callerId }];
+    // no entry for a tool without the input: a line at startup would warn of it
+    if (tool.name === 'ping') return [];
+    return [{ inputKey: 'userId', inject: callerId }];
+  },
+}
+```
+
+**Automatic fix:** no
+
 ## BC2-347: An elicitation ends with the error its client answers
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
@@ -6010,6 +6159,28 @@ try {
   if (error instanceof ElicitationTimeoutError || error instanceof McpError) return { skipped: true };
   throw error;
 }
+```
+
+**Automatic fix:** no
+
+## BC2-348: A webhook subscription is suspended once its callback failed for 15 minutes
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the twentieth failed attempt in a row suspends a webhook subscription. When many events wait for it, an outage of its callback of a second or two is enough, and the events published after that skip the subscription until its client calls `events/subscribe` again. In 2.0 at least 20 attempts in a row have to fail, and the first of them at least 15 minutes ago. While more than 250 deliveries of the subscription wait for a slot in one process, five failures in a row are enough, once attempts have failed for a minute while deliveries waited, so that a callback that hangs does not fill the store. When many callbacks hang at once, one can therefore be suspended earlier than in 1.x: with 40 of them at one event a second each, in one process, after about four to six minutes instead of about eight. As each process counts what waits in it, several processes take longer: two of them about five and a half to nine and a half minutes. On a serverless runtime, where `publish()` waits for each attempt, 20 failures in a row are enough, as in 1.x. A delivery the callback acknowledges ends the row, and so does a refresh. Otherwise a callback that stays away gets attempts for 15 minutes, or longer while many others fail too, so `active: false` and `frontmcp_events_suspended_total` come later. So that it holds up the others less meanwhile, all subscriptions that failed more often in a row than one subscriber has slots (from the fifth failure on by default) share the slots of one subscriber, at most a quarter of `concurrency`, in turns; a serverless runtime has no such share. With `events.store.sqlite` or `events.store.redis` a stop of the server ends the attempts to such callbacks and leaves the deliveries to the next process, so a receiver may get one of them again, with the same `webhook-id`. With the default store in memory it gives these attempts one second, and makes none of those that wait for such callbacks: they end with the process, as every pending delivery there. In most cases the store holds more deliveries meanwhile: at one event a second about 260 to 400 for a callback that hangs, where 1.x held about 50, and more while many callbacks hang at once. Watch `pendingDeliveries` of `/readyz`. After a refresh, `failedSince` moves to the first failure since then. A subscription an earlier version suspended stays so until its next `events/subscribe`. To change: a monitor that waits for the suspension to learn of a dead callback reads `failures` and `failedSince` of `listSubscriptions()`, or counts `frontmcp_events_retried_total`. An `EventDeliverHook` that looks for the reason `gone` gets `replaced` instead where a newer subscription has the id.
+
+**Before:**
+
+```typescript
+// 1.x: the twentieth failure in a row suspends, however fast it comes
+import { SUSPEND_AFTER_FAILURES } from '@frontmcp/sdk'; // 20
+```
+
+**After:**
+
+```typescript
+// 2.0: 20 failures in a row, and 15 minutes since the first of them
+import { SUSPEND_AFTER_FAILURES, SUSPEND_AFTER_MS } from '@frontmcp/sdk'; // 20 and 900_000
 ```
 
 **Automatic fix:** no

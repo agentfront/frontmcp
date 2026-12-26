@@ -1,4 +1,4 @@
-import { isClass, type Token } from '@frontmcp/di';
+import { isClass, ProviderKind, tokenName, type Token } from '@frontmcp/di';
 
 import {
   HookKind,
@@ -10,11 +10,22 @@ import {
   type HookRecord,
   type ProviderType,
 } from '../common';
-import { hooksOfClass, staticTargetOf } from '../common/decorators/class-hooks';
+import {
+  classesOf,
+  hidesHooks,
+  hooksOfClass,
+  isForSameCalls,
+  isSameHookPoint,
+  placeOf,
+  staticTargetOf,
+} from '../common/decorators/class-hooks';
 import { InvalidHookFlowError } from '../errors/mcp.error';
+import { ProviderConstructionError } from '../errors/provider.errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
+import { isStoreNotOpened } from '../provider/store.provider';
 import { notAFunctionMessage } from './entry-class-hooks';
+import { hookClassOf } from './provider-class-hooks';
 
 /** The hooks a class declares and inherits, with either kind of decorator. */
 export function collectHook(cls: Token): HookMetadata[] {
@@ -30,6 +41,38 @@ function hookMemberOf(holder: object, { key, method }: HookMetadata): PropertyDe
   return undefined;
 }
 
+const warnedOfHiddenHooks = new WeakSet<Function>();
+
+/** Warns, once for each class, where another copy of the SDK can hide hooks that `cls` declares. */
+function warnOfHiddenHooks(cls: Function): void {
+  for (const declaring of classesOf(cls)) {
+    if (warnedOfHiddenHooks.has(declaring) || !hidesHooks(declaring)) continue;
+    warnedOfHiddenHooks.add(declaring);
+    console.warn(
+      `[hook] The class ${declaring.name} was decorated by another, older copy of @frontmcp/sdk, which does not share the ` +
+        'hooks standard decorators declare: if the class has any, they do not run. Install one copy of @frontmcp/sdk for ' +
+        'the server and its packages (`npm ls @frontmcp/sdk` lists them).',
+    );
+  }
+}
+
+/**
+ * For each of a class's `hooks` that it declares more than once for the same point and place, an object those share
+ * (`HookMetadata.declaredAgain`): a new one on each call, so that it never relates two registrations of the class.
+ */
+function declaredAgain(hooks: readonly HookMetadata[]): Map<HookMetadata, object> {
+  const shared = new Map<HookMetadata, object>();
+  hooks.forEach((hook, index) => {
+    const first = hooks
+      .slice(0, index)
+      .find((earlier) => isSameHookPoint(earlier, hook) && placeOf(earlier) === placeOf(hook));
+    if (!first) return;
+    const group = shared.get(first) ?? {};
+    shared.set(first, group).set(hook, group);
+  });
+  return shared;
+}
+
 /**
  * Hook records declared on a class, from either the class itself (an entry class such as a
  * `@Tool`, whose methods run on each call's instance) or an instance of it (a plugin or provider).
@@ -39,9 +82,12 @@ export function normalizeHooksFromCls(source: any): HookRecord[] {
   if (!isClass(cls)) {
     return [];
   }
+  warnOfHiddenHooks(cls);
   const methodHolder = cls === source ? cls.prototype : source;
 
-  return collectHook(cls).map((hook) => {
+  const hooks = collectHook(cls);
+  const again = declaredAgain(hooks);
+  return hooks.map((hook) => {
     const target = hook.static ? staticTargetOf(cls, hook) : methodHolder;
     const member = hookMemberOf(target, hook);
     // Read without calling a getter
@@ -52,7 +98,7 @@ export function normalizeHooksFromCls(source: any): HookRecord[] {
     return {
       kind: HookKind.METHOD_TOKEN,
       provide: run as HookRecord['provide'],
-      metadata: { ...hook, priority: hook.priority ?? 0, target },
+      metadata: { ...hook, priority: hook.priority ?? 0, target, declaredAgain: again.get(hook) },
     };
   });
 }
@@ -62,40 +108,53 @@ export function normalizeHooksFromCls(source: any): HookRecord[] {
  * each CONTEXT-scoped provider, whose hooks run on the instance built for each flow run.
  *
  * @param only - When given, only the providers with these tokens.
+ * @param registration - The same object for each call that registers a part of one list of providers.
  */
-export function normalizeHooksFromProviders(providers: ProviderRegistry, only?: ReadonlySet<Token>): HookRecord[] {
+export function normalizeHooksFromProviders(
+  providers: ProviderRegistry,
+  only?: ReadonlySet<Token>,
+  registration: object = {},
+): HookRecord[] {
   const records: HookRecord[] = [];
-  const singletons = [...providers.getAllSingletons()].filter(([token]) => !only || only.has(token));
   // One instance can be provided under several tokens
-  for (const instance of new Set(singletons.map(([, instance]) => instance))) {
-    if (typeof instance === 'object' && instance !== null) records.push(...normalizeHooksFromCls(instance));
-  }
-  for (const { token, cls } of providers.getContextScopedClasses()) {
+  const seen = new Set<unknown>();
+  for (const [token, instance] of providers.getAllSingletons()) {
     if (only && !only.has(token)) continue;
+    const cls = hookClassOf(providers.getProviderInfo(token).def, { instance });
+    if (!cls || seen.has(instance)) continue;
+    seen.add(instance);
+    const provided = { registration, instance: instance as object };
+    // A build runs no flow: the hooks of a store it does not open are only checked
+    for (const record of normalizeHooksFromCls(isStoreNotOpened(instance) ? cls : instance)) {
+      records.push({ ...record, metadata: { ...record.metadata, provided } });
+    }
+  }
+  for (const { token, def } of providers.getContextProviders()) {
+    if (only && !only.has(token)) continue;
+    const cls = hookClassOf(def, def.kind === ProviderKind.VALUE ? { instance: def.useValue } : undefined);
+    if (!cls) continue;
+    // One for the provider's hooks, which then run on one instance (`bindContextHookTargets`)
+    const contextTarget = contextInstanceOf(providers, token);
     for (const record of normalizeHooksFromCls(cls)) {
-      // A static hook needs no instance; an instance hook runs on the run's own instance.
-      records.push(
-        record.metadata.static
-          ? record
-          : { ...record, metadata: { ...record.metadata, contextTarget: contextInstanceOf(providers, token) } },
-      );
+      records.push({ ...record, metadata: { ...record.metadata, contextTarget, provided: { registration } } });
     }
   }
   return records;
 }
 
 /**
- * Hook records of the providers a server declares (`@FrontMcp({ providers })`), owned by its scope so
- * they run for every app's entries. The framework's own scope providers are left out.
+ * Hook records of the providers a server or an agent declares (`@FrontMcp({ providers })`, `@Agent({ providers })`):
+ * a server's are owned by its scope so they run for every app's entries. The framework's own scope providers are left
+ * out.
  */
-export function serverProviderHooks(
+export function declaredProviderHooks(
   providers: ProviderRegistry,
   declared: readonly ProviderType[] | undefined,
   owner: EntryOwnerRef,
 ): HookRecord[] {
   if (!declared?.length) return [];
   const tokens = new Set(declared.map((provider) => normalizeProvider(provider).provide));
-  return normalizeHooksFromProviders(providers, tokens).map((hook) => ({
+  return normalizeHooksFromProviders(providers, tokens, owner).map((hook) => ({
     ...hook,
     metadata: { ...hook.metadata, owner },
   }));
@@ -106,14 +165,16 @@ function contextInstanceOf(providers: ProviderRegistry, token: Token): NonNullab
   return async ({ sessionKey, contextProviders, contextSource }: HookContextRun) => {
     const views = await providers.buildViews(sessionKey, new Map(contextProviders), contextSource);
     const instance = views.context.get(token);
-    return typeof instance === 'object' && instance !== null ? instance : undefined;
+    if (typeof instance === 'object' && instance !== null) return instance;
+    const given = instance === null ? 'null' : typeof instance;
+    throw new ProviderConstructionError(
+      tokenName(token),
+      `the class declares hooks, which run on its instance, and the provider gave ${given}`,
+      'context-scoped',
+    );
   };
 }
 
-/**
- * Give each hook declared on a CONTEXT-scoped provider the instance of that provider for this flow run;
- * other hooks are returned as they are.
- */
 /** The registry metadata each bound copy was made from, so a run can find the hooks of a registry entry again. */
 const boundFrom = new WeakMap<HookMetadata, HookMetadata>();
 
@@ -122,25 +183,79 @@ export function sourceMetadataOf(metadata: HookMetadata): HookMetadata {
   return boundFrom.get(metadata) ?? metadata;
 }
 
+/** How far the class `hook` is declared for is from the class of `instance`, which can be of another class. */
+function distanceTo(instance: object, { target }: HookMetadata): number {
+  const declaring: unknown = typeof target === 'function' ? target.prototype : target;
+  let distance = 0;
+  for (let holder: unknown = instance; holder; holder = Object.getPrototypeOf(holder)) {
+    if (holder === declaring) return distance;
+    distance++;
+  }
+  return Infinity;
+}
+
+/**
+ * Whether `hook` is left to another provider's: one registered beside it, under a base class of the instance say, that
+ * gave this run the same instance, and has the hook for the same calls. The method runs once then, where the class
+ * closest to that of the instance has it: one that is no base class of it can only have it in the same place.
+ */
+async function isLeftToAnother(
+  hook: HookMetadata,
+  hooks: readonly Pick<HookEntry, 'metadata'>[],
+  instanceOf: (hook: HookMetadata) => Promise<object | undefined>,
+): Promise<boolean> {
+  const { provided, contextTarget } = hook;
+  if (!provided) return false;
+  let isEarlier = true;
+  for (const { metadata: other } of hooks) {
+    if (other === hook) isEarlier = false;
+    if (other.provided?.registration !== provided.registration || other.contextTarget === contextTarget) continue;
+    if (!isForSameCalls(other, hook)) continue;
+    const instance = await instanceOf(hook);
+    if (!instance || (await instanceOf(other)) !== instance) continue;
+    const [distance, distanceOfOther] = [distanceTo(instance, hook), distanceTo(instance, other)];
+    // The static method of a class the instance does not extend is another one, whatever its name
+    if (hook.static && distance === Infinity) return false;
+    if (distanceOfOther < distance && distance < Infinity) return true;
+    const isFirst = distanceOfOther < distance || (distanceOfOther === distance && isEarlier);
+    if (isFirst && placeOf(other) === placeOf(hook)) return true;
+  }
+  return false;
+}
+
+/** The instance each provider of a flow run gave for its hooks: one that depends on the request builds one per ask. */
+export type HookInstances = Map<HookMetadata['contextTarget'], object>;
+
+/**
+ * Give each hook declared on a CONTEXT-scoped provider the instance of that provider for this flow run, kept in
+ * `instances` for the hooks that join it later; other hooks are returned as they are. A hook on an instance that several
+ * providers gave is returned once.
+ */
 export async function bindContextHookTargets<T extends Pick<HookEntry, 'metadata'>>(
   hooks: readonly T[],
   run: HookContextRun,
+  instances: HookInstances = new Map(),
 ): Promise<Array<T | Pick<HookEntry, 'metadata'>>> {
   if (!hooks.some((hook) => hook.metadata.contextTarget)) return [...hooks];
   const bound: Array<T | Pick<HookEntry, 'metadata'>> = [];
+  const instanceOf = async ({ contextTarget, provided }: HookMetadata) => {
+    if (!contextTarget) return provided?.instance;
+    const instance = instances.get(contextTarget) ?? (await contextTarget(run));
+    instances.set(contextTarget, instance);
+    return instance;
+  };
   for (const hook of hooks) {
-    const { contextTarget } = hook.metadata;
-    if (!contextTarget) {
+    if (hook.metadata.contextTarget && (await isLeftToAnother(hook.metadata, hooks, instanceOf))) continue;
+    // A static hook needs no instance
+    if (!hook.metadata.contextTarget || hook.metadata.static) {
       bound.push(hook);
       continue;
     }
-    const target = await contextTarget(run);
+    const instance = await instanceOf(hook.metadata);
     // `target` holds the object a hook method runs on (an instance, here), as `hooksBoundTo` stores it.
-    if (target) {
-      const metadata = { ...hook.metadata, target: target as HookMetadata['target'], contextTarget: undefined };
-      boundFrom.set(metadata, hook.metadata);
-      bound.push({ metadata });
-    }
+    const metadata = { ...hook.metadata, target: instance as HookMetadata['target'], contextTarget: undefined };
+    boundFrom.set(metadata, hook.metadata);
+    bound.push({ metadata });
   }
   return bound;
 }

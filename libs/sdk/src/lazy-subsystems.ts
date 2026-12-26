@@ -147,6 +147,8 @@
       'POLL_LEASE_SWEEP_INTERVAL_MS',
       'SUBSCRIPTION_SWEEP_INTERVAL_MS',
       'SUSPEND_AFTER_FAILURES',
+      'SUSPEND_AFTER_MS',
+      'SUSPEND_AFTER_WAITING',
       'pollLeaseMs',
     ],
   );

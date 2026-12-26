@@ -19,6 +19,7 @@ import {
   consentRecordUser,
   createFederatedAuthSession,
   escapeHtml,
+  isAssertionGrantToken,
   isOwnResource,
   isQualifiedUser,
   openPendingLogin,
@@ -446,6 +447,11 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
         ? openPendingLogin(localAuth.secret, pendingAuth.id, pendingAuth.verifiedLogin)
         : undefined;
       const provenLogin = ticketLogin?.sub === pendingAuth.incrementalSub ? ticketLogin : undefined;
+      if (isAssertionGrantToken(provenLogin?.claims ?? {})) {
+        this.logger.warn('Incremental authorization refused: the grant it expands is not from a sign-in');
+        this.respond(this.htmlPage(this.renderErrorPage('access_denied', 'This link cannot add an app'), 400));
+        return;
+      }
       email = provenLogin?.email;
       name = provenLogin?.name;
       this.state.set({ email, name });

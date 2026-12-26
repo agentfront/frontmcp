@@ -25,15 +25,7 @@ export const clientJwksSchema = z.object({
   keys: z.array(z.record(z.string(), z.unknown())),
 });
 
-/**
- * OAuth Client Metadata Document schema.
- *
- * When a client_id is an HTTPS URL, this document is fetched from that URL
- * and contains the client's OAuth metadata.
- *
- * Per RFC 7591 (OAuth 2.0 Dynamic Client Registration) and CIMD spec.
- */
-export const clientMetadataDocumentSchema = z.object({
+const clientMetadataFields = z.object({
   // REQUIRED per CIMD spec
   /**
    * Client identifier - MUST match the URL from which this document was fetched.
@@ -47,9 +39,9 @@ export const clientMetadataDocumentSchema = z.object({
 
   /**
    * Array of redirect URIs for authorization responses.
-   * At least one is required.
+   * At least one is required for a client that uses the authorization code grant.
    */
-  redirect_uris: z.array(z.string().url()).min(1),
+  redirect_uris: z.array(z.string().url()).default([]),
 
   // OPTIONAL per RFC 7591
   /**
@@ -130,6 +122,21 @@ export const clientMetadataDocumentSchema = z.object({
    */
   software_version: z.string().optional(),
 });
+
+/**
+ * OAuth Client Metadata Document schema.
+ *
+ * When a client_id is an HTTPS URL, this document is fetched from that URL
+ * and contains the client's OAuth metadata.
+ *
+ * A client that uses the authorization code grant names at least one redirect URI.
+ *
+ * Per RFC 7591 (OAuth 2.0 Dynamic Client Registration) and CIMD spec.
+ */
+export const clientMetadataDocumentSchema = clientMetadataFields.refine(
+  ({ grant_types, redirect_uris }) => redirect_uris.length > 0 || !grant_types.includes('authorization_code'),
+  { path: ['redirect_uris'], message: 'at least one is required for the authorization_code grant' },
+);
 
 export type ClientMetadataDocument = z.infer<typeof clientMetadataDocumentSchema>;
 export type ClientMetadataDocumentInput = z.input<typeof clientMetadataDocumentSchema>;

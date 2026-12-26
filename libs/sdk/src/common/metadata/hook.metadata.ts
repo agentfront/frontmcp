@@ -34,9 +34,9 @@ export const HookPhase = {
  *
  * - `'own-app'` (default): only the entries of the app the plugin is installed on.
  * - `'uncovered-apps'`: those, plus the entries of any other app for which no instance of the
- *   same hook (same class and method) runs, from that app or from a server-level plugin. Meant
- *   for gates that metadata on an entry asks for, such as approval or feature flags, so an entry
- *   in an app without the plugin is not left ungated.
+ *   same hook (same class and method) runs, from that app, from a server-level plugin or, as an
+ *   `'all-apps'` hook, from another app. Meant for gates that metadata on an entry asks for, such as
+ *   approval or feature flags, so an entry in an app without the plugin is not left ungated.
  * - `'all-apps'`: the entries of every app in the scope, as a server-level plugin's hook, whether or not
  *   their app has an instance of the same hook (then both run). Unlike `@Plugin({ scope: 'server' })`, it
  *   applies to this hook alone, and it reaches the apps of the scope it is registered in only: a standalone
@@ -110,9 +110,24 @@ export interface HookMetadata<Name extends FlowName = FlowName, Stage = string, 
   pluginName?: string;
   /**
    * Set by the SDK on a hook declared on a CONTEXT-scoped provider: builds (or reuses) the instance of
-   * that provider for the run, which the hook then runs on in place of `target`.
+   * that provider for the run, which the hook then runs on in place of `target`; a `static` one runs on its class.
    *
    * @internal
    */
-  contextTarget?: (run: HookContextRun) => Promise<object | undefined>;
+  contextTarget?: (run: HookContextRun) => Promise<object>;
+  /**
+   * Set by the SDK on a provider's hook: an object for the providers registered together, and the provider's instance,
+   * unless it is CONTEXT-scoped. Providers of one registration can give a run the same instance.
+   *
+   * @internal
+   */
+  provided?: { readonly registration: object; readonly instance?: object };
+  /**
+   * Set by the SDK on the hooks one class declares more than once for the same point and place, each time with another
+   * `filter` or `appliesTo`: one object for them all, and another one each time the class is registered. A run calls
+   * the method for one of them.
+   *
+   * @internal
+   */
+  declaredAgain?: object;
 }

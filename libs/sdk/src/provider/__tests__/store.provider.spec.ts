@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Token } from '@frontmcp/di';
 import { fileExists, mkdtemp, rm } from '@frontmcp/utils';
 
-import { App, LogLevel, ProviderScope, type ProviderType } from '../../common';
+import { App, FlowHooksOf, LogLevel, ProviderScope, type ProviderType } from '../../common';
 import { StoreNotOpenedInBuildError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import type { Scope } from '../../scope/scope.instance';
@@ -71,6 +71,22 @@ describe('storeProvider()', () => {
     expect(() => store.get('key')).toThrow(
       'kv:store is not opened while a build reads the server: it opens when the server starts',
     );
+    await instance.shutdown();
+  });
+
+  it("does not open a store whose class declares hooks in a build's boot", async () => {
+    class AuditedStore {
+      @(FlowHooksOf('tools:call-tool').Did('execute'))
+      record() {
+        return undefined;
+      }
+    }
+
+    const open = jest.fn(() => new AuditedStore());
+    const provider = { name: 'kv:audited', provide: AuditedStore, inject: () => [] as const, useFactory: open };
+    const instance = await FrontMcpInstance.createForManifest(serverWith([storeProvider(provider)]));
+
+    expect(open).not.toHaveBeenCalled();
     await instance.shutdown();
   });
 

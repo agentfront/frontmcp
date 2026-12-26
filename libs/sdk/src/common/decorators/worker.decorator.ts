@@ -6,6 +6,7 @@ import { workerMetadataSchema, type WorkerMetadata } from '../metadata/worker.me
 import { defineWorkerMetadata } from '../metadata/worker.resolved';
 import { FrontMcpProviderTokens } from '../tokens';
 import { PARSE_ONCE } from '../utils/parse-once';
+import { markHooksShared } from './class-hooks';
 
 type WorkerClass = abstract new (...args: never[]) => WorkerInterface;
 
@@ -26,6 +27,7 @@ export function Worker(metadata: WorkerMetadata): (target: WorkerClass) => void 
       throw new InvalidDecoratorMetadataError('Worker', 'run', `${target.name} has no run() method`);
     }
     Reflect.defineMetadata(FrontMcpProviderTokens.type, true, target);
+    markHooksShared(target);
     defineWorkerMetadata(target, { ...result.data, name: result.data.name ?? target.name });
   };
 }

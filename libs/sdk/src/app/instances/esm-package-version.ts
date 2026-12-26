@@ -6,6 +6,7 @@ import {
   type AppFilterConfig,
   type EntryOwnerRef,
   type FrontMcpLogger,
+  type HookRecord,
   type JobType,
   type LateEntryKind,
   type PrimitiveFilterKey,
@@ -23,6 +24,7 @@ import {
   esmToolRecord,
 } from '../../esm-loader/esm-entries';
 import { type FrontMcpPackageManifest } from '../../esm-loader/esm-manifest';
+import { normalizeHooksFromProviders } from '../../hooks/hooks.utils';
 import { normalizeJob } from '../../job/job.utils';
 import { PromptInstance } from '../../prompt/prompt.instance';
 import ProviderRegistry from '../../provider/provider.registry';
@@ -43,6 +45,8 @@ export interface EsmPackageTarget {
 
 /** The entries one loaded version of an ESM app's package serves. */
 export interface EsmVersionEntries {
+  /** The hooks the version's providers declare, owned by the app as a local app's are. */
+  hooks: HookRecord[];
   tools: ToolInstance[];
   resources: ResourceInstance[];
   prompts: PromptInstance[];
@@ -70,6 +74,10 @@ export class EsmPackageVersion {
     const providers = new ProviderRegistry((manifest.providers ?? []) as ProviderType[], target.providers);
     try {
       await providers.ready;
+      const hooks = normalizeHooksFromProviders(providers).map((hook) => ({
+        ...hook,
+        metadata: { ...hook.metadata, owner: target.owner },
+      }));
       const prefixLength = target.namespace ? target.namespace.length + 1 : 0;
       const included =
         (kind: PrimitiveFilterKey) =>
@@ -120,7 +128,7 @@ export class EsmPackageVersion {
       const skills = skillRecords.length > 0 ? new SkillRegistry(providers, skillRecords, target.owner) : undefined;
       await Promise.all([agents?.ready, skills?.ready]);
 
-      return new EsmPackageVersion(providers, { tools, resources, prompts, agents, skills, jobs, workflows });
+      return new EsmPackageVersion(providers, { hooks, tools, resources, prompts, agents, skills, jobs, workflows });
     } catch (error) {
       await discardProviders(providers, target.logger);
       throw error;

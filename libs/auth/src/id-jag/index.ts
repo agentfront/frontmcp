@@ -13,8 +13,28 @@ export {
   type IdJagEntries,
   type IdJagRefusal,
   type IdJagVerification,
+  type UnverifiedIdJag,
 } from './id-jag';
-export { idJagClaimsSayWhoseUser, unlistedIdJagTenantOf } from './id-jag.people';
+export { idJagEntryProblems } from './id-jag.config';
+export { ID_JAG_ENTRY_CLAIM } from './id-jag.constants';
+export { IdJagLiveEntries } from './id-jag.entries';
+export { idJagClaimsSayWhoseUser, idJagTokenTenantOf } from './id-jag.people';
+export {
+  IdJagRedeemer,
+  type IdJagClientCheck,
+  type IdJagRedeemerDeps,
+  type IdJagRedeemerOptions,
+  type IdJagRedemptionRequest,
+  type IdJagTokenError,
+  type IdJagTokenResponse,
+} from './id-jag.redeemer';
+export {
+  idJagEntryKeys,
+  idJagEntryOf,
+  idJagTenantSetupProblem,
+  type IdJagEntryKeyOf,
+  type IdJagEntryRef,
+} from './id-jag.token';
 export {
   redeemIdJag,
   requestIdJag,
