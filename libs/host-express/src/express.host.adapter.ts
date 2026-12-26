@@ -242,7 +242,7 @@ export class ExpressHostAdapter extends HostServerAdapter {
   }
 
   /**
-   * Stop accepting connections, close idle keep-alive connections, and give requests in
+   * Stop accepting connections, close those with nothing left to answer, and give requests in
    * flight `drainMs` to finish before closing what is left (SSE streams never finish) (#712).
    */
   override async stop(drainMs = SERVER_DRAIN_MS): Promise<void> {
