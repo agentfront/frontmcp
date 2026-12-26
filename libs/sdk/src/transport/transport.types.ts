@@ -83,8 +83,11 @@ export interface Transporter {
 
   handleRequest(req: AuthenticatedServerRequest, res: ServerResponse): Promise<void>;
 
-  /** Run a widget's `ui/callServerTool` call with the signal of its session; absent where another node has the session. */
-  runWidgetCall?<T>(requestId: RequestId, call: (signal?: AbortSignal) => Promise<T>): Promise<T>;
+  /**
+   * Run a widget's `ui/callServerTool` call with the signal of its session and the `transport` that says its connection;
+   * absent where another node has the session.
+   */
+  runWidgetCall?<T>(requestId: RequestId, call: (signal?: AbortSignal, transport?: object) => Promise<T>): Promise<T>;
 
   destroy(reason?: string): Promise<void>;
 

@@ -228,6 +228,8 @@ describe('McpClientService: failures of a remote', () => {
       });
     });
     await service.connect(connectRequest());
+    // Connecting started a check: finished after the session ended, it would count as the first of the 3 failures
+    await service['healthCheckManager'].getChecker('crm')?.check();
     remote.ended.add('session-1');
 
     for (let call = 0; call < 3; call++) {

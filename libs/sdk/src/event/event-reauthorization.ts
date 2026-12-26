@@ -5,6 +5,7 @@ import { isFrontMcpError } from '@frontmcp/utils';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { type EventEntry, type EventSubscriber, type ScopeEntry } from '../common';
 import { isWorkloadOwned, isWorkloadOwnerLive, WORKLOAD_ENTRY_DISABLED } from '../common/utils/workload-owner.utils';
+import { ISSUERLESS_PREFIX } from '../elicitation/questions/question-subject';
 import { EventOwnerUnknownError, isCalledToolError, isPublicError } from '../errors';
 import {
   ownerIssuerOf,
@@ -56,17 +57,19 @@ export function namedSubscriber(
 
 /**
  * Whether a stored subscription still says whose it is: in its tenant (see {@link mayKeepTenant}), and, for a person an
- * ID-JAG named that a version before `owner` stored, whether their token named the server's own user.
+ * ID-JAG named that a version before `owner` stored, whether their token named the server's own user. An owner whose
+ * token has no `iss` has the key that says so: one stored under the key of a user no issuer names is subscribed again.
  */
 export function mayKeepOwner(
   scope: Pick<ReauthorizeSubscriberArgs['scope'], 'auth'>,
   subscription: OwnedSubscription,
 ): boolean {
-  const { owner, subscriber } = subscription;
+  const { owner, subscriber, principalKey } = subscription;
   const auth = (scope.auth ?? {}) as Partial<Pick<LocalPrimaryAuth, 'saysWhoseUser'>>;
   const isNamed =
     owner !== undefined || isWorkloadOwned(subscriber) || auth.saysWhoseUser?.(subscriber.claims) !== false;
-  return isNamed && mayKeepTenant(scope, subscription);
+  const hasOwnKey = principalKey?.startsWith(ISSUERLESS_PREFIX) || ownerIssuerOf(scope, subscription) !== '';
+  return isNamed && hasOwnKey && mayKeepTenant(scope, subscription);
 }
 
 /** Whether every tenant stored with an owner is still theirs: another issuer than the server's names listed ones. */

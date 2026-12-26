@@ -13,11 +13,12 @@
  * @module task/task.registry
  */
 
-import type { ServerCapabilities } from '@frontmcp/protocol';
+import type { McpServer, ServerCapabilities } from '@frontmcp/protocol';
 
 import type { FrontMcpLogger } from '../common';
+import { requestConnectionOf } from '../notification/request-connection';
 import type { TaskRunner } from './helpers/task-runner.types';
-import type { TasksConfig } from './task.types';
+import type { TaskRecord, TasksConfig } from './task.types';
 
 /**
  * Snapshot the registry uses to decide whether to advertise the `tasks`
@@ -39,6 +40,8 @@ export interface TaskCapabilityInputs {
 
 export class TaskRegistry {
   private readonly abortControllers = new Map<string, AbortController>();
+  /** The connections tasks were started on, by task id, until each task ends or expires. */
+  private readonly connections = new Map<string, { connection: McpServer; expiresAt: number }>();
   private readonly logger?: FrontMcpLogger;
   private readonly config: TasksConfig;
   private _runner?: TaskRunner;
@@ -68,6 +71,26 @@ export class TaskRegistry {
   /** Untrack a task once it leaves `working`/`input_required`. */
   untrack(taskId: string): void {
     this.abortControllers.delete(taskId);
+  }
+
+  /**
+   * The connection a task's status goes to: the one it was started on, also when another one cancels it. A task that
+   * another process started has the one that cancels it here (`authInfo`). Undefined for a request that came on none,
+   * such as a direct call: that status goes to the connection that has the session.
+   */
+  connectionOf({ taskId, expiresAt }: TaskRecord, authInfo: object | undefined): McpServer | undefined {
+    const startedOn = this.connections.get(taskId)?.connection;
+    const connection = startedOn ?? requestConnectionOf(authInfo);
+    if (startedOn || !connection) return connection;
+    const now = Date.now();
+    for (const [id, noted] of this.connections) if (noted.expiresAt <= now) this.connections.delete(id);
+    this.connections.set(taskId, { connection, expiresAt });
+    return connection;
+  }
+
+  /** Forget the connection of a task that ended. */
+  forgetConnection(taskId: string): void {
+    this.connections.delete(taskId);
   }
 
   /** Returns true if the task is running on this node and abort was fired. */
