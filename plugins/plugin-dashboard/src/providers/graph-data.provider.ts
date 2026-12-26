@@ -2,6 +2,7 @@ import { Provider, ScopeEntry } from '@frontmcp/sdk';
 import { NAMESPACED_NAME_SEPARATOR } from '@frontmcp/utils';
 
 import { GraphDataProviderToken } from '../dashboard.symbol';
+import { serverScopesOf } from '../shared/server-scopes';
 import type { GraphData, GraphEdge, GraphMetadata, GraphNode } from '../shared/types';
 
 // Re-export the token for convenience
@@ -72,46 +73,6 @@ export class GraphDataProvider {
   }
 
   /**
-   * Get all scopes from the ScopeRegistry, excluding the dashboard scope.
-   * Traverses up the provider hierarchy to find the ScopeRegistry if not found locally.
-   */
-  private getMonitoredScopes(): ScopeEntry[] {
-    try {
-      // Try to get ScopeRegistry from local providers first
-      let scopeRegistries = this.scope.providers.getRegistries('ScopeRegistry');
-
-      // If not found locally, traverse up the provider hierarchy
-      // This is needed when dashboard is standalone (has its own isolated scope)
-      // Access private parentProviders field via runtime cast - no public API exists
-      if (!scopeRegistries || scopeRegistries.length === 0) {
-        interface ProvidersWithParent {
-          parentProviders?: ProvidersWithParent;
-          getRegistries?: (name: string) => typeof scopeRegistries;
-        }
-        let currentProviders = (this.scope.providers as unknown as ProvidersWithParent).parentProviders;
-        while (currentProviders && (!scopeRegistries || scopeRegistries.length === 0)) {
-          scopeRegistries = currentProviders.getRegistries?.('ScopeRegistry') || [];
-          currentProviders = currentProviders.parentProviders;
-        }
-      }
-
-      if (!scopeRegistries || scopeRegistries.length === 0) {
-        // Fallback to current scope if registry not available
-        return [this.scope];
-      }
-
-      const scopeRegistry = scopeRegistries[0];
-      const allScopes = scopeRegistry.getScopes();
-
-      // Filter out the dashboard scope
-      return allScopes.filter((s) => s.id !== 'dashboard');
-    } catch {
-      // Fallback to current scope if something goes wrong
-      return [this.scope];
-    }
-  }
-
-  /**
    * Extract graph data from all monitored scopes.
    */
   private extractGraphData(): GraphData {
@@ -140,7 +101,7 @@ export class GraphDataProvider {
     });
 
     // Get all scopes (excluding dashboard)
-    const scopes = this.getMonitoredScopes();
+    const scopes = serverScopesOf(this.scope);
 
     // Extract data from each scope
     for (const scope of scopes) {

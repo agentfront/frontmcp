@@ -23,7 +23,7 @@ export interface CallerSource {
 export interface CachedCall {
   /** The tool's name as declared. */
   toolName: string;
-  /** The tool's name with its app's id: `<app id>:<tool name>`. */
+  /** The tool's name with its app's id: `<app id>.<tool name>`. */
   toolFullName: string;
   input: unknown;
   /** The identities whose invalidation drops the entry ({@link CallerIdentity.invalidatedWith}); none for a shared one. */

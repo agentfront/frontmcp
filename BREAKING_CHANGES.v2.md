@@ -5949,3 +5949,67 @@ await client.callTool('get_job_status', { runId });
 ```
 
 **Automatic fix:** no
+
+## BC2-342: A WebMCP call rejects with the text an MCP client gets, and a Redis cache waits 2 seconds
+
+**Package:** `@frontmcp/plugin-webmcp`, `@frontmcp/plugin-cache` | **Category:** change | **Severity:** low
+
+The error an agent of the page gets for a failed call has the text an MCP client gets in production for the same failure: a `PublicMcpError` keeps its text, an `isError` result rejects with its text, and any other error is a neutral message with an error ID, whose cause is in the server's log under that ID. The same goes for `registerWebMcpTools()` when the page's server could not be loaded: a public error keeps its text, and for any other the page's console has the reason. To change: throw a `PublicMcpError` for each text an agent should read, also in `authContext`, in a hook and in the `loadServer` function. `CachePlugin` with `type: 'redis'` or a Redis `global-store` waits 2 seconds for each command, where 1.x had no limit of its own: a lookup without an answer in that time is a miss, and the tool runs. To change: set `commandTimeout` (milliseconds) in the `config` of `type: 'redis'`, or beside `type: 'global-store'`, where Redis takes longer; a client you pass keeps its own limit. With every store type, a cached tool also runs while its store is down, where 1.x failed the call, and identical calls then each run it. To change: for a tool that sends or charges something use an idempotency key (`idempotent: true` on the tool, `_meta['frontmcp/idempotency-key']` in the call), since the cache is no guard against a repeated effect.
+
+**Before:**
+
+```typescript
+WebMcpPlugin.init({
+  authContext: () => {
+    if (!signedIn) throw new Error('Sign in to order');
+    return { user: { sub: signedIn.id } };
+  },
+});
+```
+
+**After:**
+
+```typescript
+WebMcpPlugin.init({
+  authContext: () => {
+    if (!signedIn) throw new PublicMcpError('Sign in to order');
+    return { user: { sub: signedIn.id } };
+  },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-347: An elicitation ends with the error its client answers
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Over HTTP (Streamable HTTP and SSE) a client may answer an elicitation with a JSON-RPC error, as when it can show no form. In 1.x the tool waits until the time of the question is over, 5 minutes by default, and gets an `ElicitationTimeoutError`. In 2.0 `this.elicit()` of a tool or an agent throws at once: a `McpError` of `@frontmcp/protocol` with the code and the message of the client, as for a client in process. With several instances that relay nothing, that is so on the instance that asked: an error that reaches another one does not count, and the tool waits for the time to be over. When the client ends its session, the question ends too, once the instance that asked learns it, with a `McpError` of the code `-32000` (`Connection closed`). Unchanged: `ElicitationTimeoutError` when the time is over, which the client is told now with `notifications/cancelled`, `ElicitationNotSupportedError` for a client without elicitation, and the status `decline` or `cancel` for what the user chose. To change: code that catches `ElicitationTimeoutError` to go on without an answer catches `McpError` too.
+
+**Before:**
+
+```typescript
+// 1.x: also when the client answers with an error, once the time is over
+try {
+  return await this.elicit('Go on?', schema);
+} catch (error) {
+  if (error instanceof ElicitationTimeoutError) return { skipped: true };
+  throw error;
+}
+```
+
+**After:**
+
+```typescript
+// 2.0: the client's error, at once
+import { McpError } from '@frontmcp/protocol';
+
+try {
+  return await this.elicit('Go on?', schema);
+} catch (error) {
+  if (error instanceof ElicitationTimeoutError || error instanceof McpError) return { skipped: true };
+  throw error;
+}
+```
+
+**Automatic fix:** no

@@ -93,7 +93,7 @@ export interface CodeCallVmEnvironment {
    *               idempotency key is derived from
    *
    * SECURITY NOTES:
-   * - Cannot call 'codecall:*' tools (self-reference blocked)
+   * - Cannot call 'codecall.*' tools (self-reference blocked)
    * - Errors are sanitized - no stack traces or internal details exposed
    * - Security guard errors (self-reference, access control) are NEVER catchable
    */

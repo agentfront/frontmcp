@@ -23,7 +23,7 @@ export const DEFAULT_MAX_LIFETIME_SECONDS = 24 * 60 * 60;
 export interface FoldContext {
   /** The answer's size: UTF-8 bytes of its JSON. */
   bytes: number;
-  /** The tool's or the resource's full name, its app's id first (`reports:export_rows`). */
+  /** The tool's or the resource's full name, its app's id first (`reports.export_rows`). */
   fullName: string;
   /** The request the answer goes back to: its session, client and headers. */
   request: FlowRequestInfo;

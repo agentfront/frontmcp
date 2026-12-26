@@ -96,10 +96,12 @@ describe('TransportStreamableHttpAdapter.runWidgetCall', () => {
 });
 
 describe('TransportStreamableHttpAdapter.sendElicitRequest', () => {
-  it('logs the size of an elicitation message, never its text', async () => {
+  it('logs the size of an elicitation message, never its text, and fails at once when it cannot be sent', async () => {
     const adapter = Object.create(TransportStreamableHttpAdapter.prototype) as TransportStreamableHttpAdapter;
     const verbose = jest.fn();
-    const store = { getPending: jest.fn(), publishResult: jest.fn(), deletePending: jest.fn() };
+    // (A store that takes long to delete the question holds nobody up)
+    const deletePending = jest.fn(() => new Promise<void>(() => undefined));
+    const store = { getPending: jest.fn(), publishResult: jest.fn(), deletePending };
     Object.assign(adapter, {
       logger: { verbose, info: jest.fn(), warn: jest.fn(), error: jest.fn() },
       key: { type: 'streamable-http', sessionId: 'session-1' },
@@ -119,6 +121,7 @@ describe('TransportStreamableHttpAdapter.sendElicitRequest', () => {
 
     await expect(adapter.sendElicitRequest(1, message, z.object({}))).rejects.toThrow('gone');
 
+    expect(deletePending.mock.calls).toEqual([['session-1', 'e1']]);
     expect(JSON.stringify(verbose.mock.calls)).not.toContain('K7QM-2XRA');
     expect(verbose).toHaveBeenCalledWith(
       expect.stringContaining('sending elicitation/create'),

@@ -76,6 +76,37 @@ async function loadUpstashRedis(): Promise<UpstashRedisModule> {
   }
 }
 
+/** A failure of `@upstash/redis` without what the client writes after the reason: the command, or the answer it got. */
+function reasonOf(error: unknown): unknown {
+  if (!(error instanceof Error)) return error;
+  const reason = error.message
+    .replace(/, command was: [^]*$/, '')
+    .replace(/^(Unable to parse response body): [^]*$/, '$1');
+  if (reason === error.message) return error;
+  const cut = new Error(reason);
+  cut.name = error.name;
+  return cut;
+}
+
+/** The client, or what it makes (a pipeline, a script, `json`), with failures that give their reason alone. */
+function withReasonsAlone<Client extends object>(client: Client): Client {
+  const covered = (value: unknown): unknown => {
+    if (value instanceof Promise) {
+      return value.catch((error: unknown) => {
+        throw reasonOf(error);
+      });
+    }
+    return typeof value === 'object' && value !== null ? withReasonsAlone(value) : value;
+  };
+  return new Proxy(client, {
+    get(target, name) {
+      const member: unknown = Reflect.get(target, name, target);
+      if (typeof member !== 'function') return covered(member);
+      return (...args: unknown[]) => covered(Reflect.apply(member, target, args));
+    },
+  });
+}
+
 /** Where an Upstash client connects; both default to `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`. */
 export interface UpstashConnection {
   url?: string;
@@ -84,7 +115,8 @@ export interface UpstashConnection {
 
 /**
  * Build an `@upstash/redis` REST client that reads values back exactly as stored, for a store that
- * talks to Upstash directly rather than through {@link UpstashStorageAdapter}.
+ * talks to Upstash directly rather than through {@link UpstashStorageAdapter}. A command that fails rejects with the
+ * reason alone.
  *
  * @param connection - URL and token; each falls back to its environment variable
  * @returns The client, typed as the subset of it the caller uses
@@ -101,7 +133,7 @@ export async function createUpstashClient<TClient = UpstashRedis>(
     );
   }
   const { Redis } = await loadUpstashRedis();
-  return new Redis({ url, token, automaticDeserialization: false }) as unknown as TClient;
+  return withReasonsAlone(new Redis({ url, token, automaticDeserialization: false })) as unknown as TClient;
 }
 
 /**
@@ -182,7 +214,7 @@ export class UpstashStorageAdapter extends BaseStorageAdapter {
         throw new StorageConfigError('upstash', 'URL and token are required');
       }
       // Read values back exactly as stored; @upstash/redis would otherwise JSON-parse them.
-      this.client = new Redis({ url, token, automaticDeserialization: false });
+      this.client = withReasonsAlone(new Redis({ url, token, automaticDeserialization: false }));
 
       // Test connection
       await this.client.exists('__healthcheck__');

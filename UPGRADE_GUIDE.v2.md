@@ -242,21 +242,21 @@ Find the entries of an area:
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296                                                                                                                                                                                                                                                                                                                                                                                  |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336                                                                                                                                                                                                                                                                                                                                                                                                    |
-| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323                                                                                                                                                                                                                                                                               |
+| What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323, BC2-347                                                                                                                                                                                                                                                                      |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297, BC2-320                                                                                                                                                                                                                                                                                                                                                       |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301, BC2-332                                                                                                                                                                                                                                                                                                                                                       |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296                                                                                                                                                                                                                                                                                                                                                                                  |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335                                                                                                                                                                                                                                                                                                                            |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-347                                                                                                                                                                                                                                                                                                                   |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                  |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                                                                                                |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319                                                                                                                                                                                                                                                                                                                                                                                                             |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                                                                                  |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339                                                                                                    |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-342                                                                                           |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317                                                                                                                                                                                                                                                                                                                                                                |
-| Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                                                                                                                                                                                                                                                     |
 
@@ -4354,8 +4354,6 @@ message names. Where the build stops with `LazyAppConfigurationError` for a hook
 
 **Verify:** one call runs the hook once in each app and server that has the class, and the server starts without a `[hook]` warning.
 
-### Removals
-
 #### BC2-336: The status of a task goes to the client that started it
 
 **Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-336-the-status-of-a-task-goes-to-the-client-that-started-it)
@@ -4410,6 +4408,49 @@ rg -n "iss: ['\"]https?://|issuer: ['\"]https?://" -g '!node_modules'
 update from a release candidate, let the retries of `idempotent` calls end.
 
 **Verify:** a job run that a user started before the update answers `get_job_status` for that user.
+
+#### BC2-342: A WebMCP call rejects with the text an MCP client gets, and a Redis cache waits 2 seconds
+
+**Package:** `@frontmcp/plugin-webmcp`, `@frontmcp/plugin-cache` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-342-a-webmcp-call-rejects-with-the-text-an-mcp-client-gets-and-a-redis-cache-waits-2-seconds)
+
+**Applies when:** a page uses `WebMcpPlugin` or `registerWebMcpTools()`, and its agent acts on the text of an error, or a server
+caches on a Redis that can take more than 2 seconds to answer, or caches a tool that sends or charges something:
+
+```bash
+rg -n "WebMcpPlugin|registerWebMcpTools|authContext|CachePlugin" -g 'src/**/*.{ts,tsx}'
+```
+
+**Change:** throw a `PublicMcpError` for each text an agent should read. Read every other failure in the log, under the
+error ID the agent got. For a slower Redis, set `commandTimeout` in the `config` of
+`CachePlugin` with `type: 'redis'`, or beside `type: 'global-store'`. With every store type, a cached tool also runs while its
+store is down, where 1.x failed the call, and identical calls then each run it. For a tool that sends or charges something use
+an idempotency key: `idempotent: true` on the tool, and `_meta['frontmcp/idempotency-key']` in the call.
+
+**Verify:** a call that fails with a `PublicMcpError` rejects with its text, and one that fails with another error rejects
+with an error ID the log has. The log has no `CachePlugin cannot read` warning while Redis answers.
+
+#### BC2-347: An elicitation ends with the error its client answers
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-347-an-elicitation-ends-with-the-error-its-client-answers)
+
+**Applies when:** a tool or an agent catches the timeout of an elicitation to go on without an answer:
+
+```bash
+rg -n "ElicitationTimeoutError" -g '!node_modules'
+```
+
+**Change:** catch `McpError` too:
+
+```ts
+import { McpError } from '@frontmcp/protocol';
+
+if (error instanceof ElicitationTimeoutError || error instanceof McpError) return { skipped: true };
+```
+
+**Verify:** the tool goes on at once when a client answers its `elicitation/create` with a JSON-RPC error, with several
+instances that relay nothing only if the error reaches the instance that asked.
+
+### Removals
 
 #### BC2-008: Skills serve only the MCP Skills extension (SEP-2640)
 

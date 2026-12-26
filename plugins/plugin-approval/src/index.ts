@@ -16,10 +16,10 @@
  * })
  * class MyServer {}
  *
- * // In tools, use this.approval with `<app id>:<tool name>` ids
+ * // In tools, use this.approval with `<app id>.<tool name>` ids
  * class MyTool extends ToolContext {
  *   async execute() {
- *     const approved = await this.approval.isApproved('my-app:other_tool');
+ *     const approved = await this.approval.isApproved('my-app.other_tool');
  *     await this.approval.grantSessionApproval('my-app.helper_tool');
  *   }
  * }

@@ -368,6 +368,7 @@ export abstract class ToolContext<
    * @throws ElicitationNotSupportedError if client doesn't support elicitation and no fallback available
    * @throws ElicitationFallbackRequired (internal) triggers fallback flow for non-supporting clients
    * @throws ElicitationTimeoutError if request times out (kills execution)
+   * @throws McpError of `@frontmcp/protocol`, with the client's code, if the client answers with another error
    *
    * @example
    * ```typescript

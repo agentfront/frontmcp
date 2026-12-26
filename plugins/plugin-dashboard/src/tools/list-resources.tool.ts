@@ -1,8 +1,8 @@
 import { z } from '@frontmcp/lazy-zod';
-import { Tool, ToolContext, type ScopeEntry } from '@frontmcp/sdk';
+import { Tool, ToolContext } from '@frontmcp/sdk';
 
 import { assertDashboardToolAccess } from '../auth/dashboard-access';
-import { ParentScopeToken } from '../dashboard.symbol';
+import { resourcesListedToCaller, resourceTemplatesListedToCaller } from '../shared/caller-listing';
 import { containsText } from '../shared/name-filter';
 
 /**
@@ -34,11 +34,12 @@ export const listResourcesOutputSchema = z.object({
 export type ListResourcesOutput = z.output<typeof listResourcesOutputSchema>;
 
 /**
- * Tool to list all resources available in the monitored server (parent scope).
+ * Tool to list the server's resources, as `resources/list` and `resources/templates/list` give them to the caller: at the
+ * server's endpoint, and at that of each app that uses the server's `auth`.
  */
 @Tool({
   name: 'dashboard.list-resources',
-  description: 'List all resources and resource templates registered in the monitored FrontMCP server.',
+  description: 'List the resources and resource templates of the FrontMCP server that you may read.',
   inputSchema: listResourcesInputSchema,
   outputSchema: listResourcesOutputSchema,
   annotations: {
@@ -49,55 +50,29 @@ export default class ListResourcesTool extends ToolContext {
   async execute(input: ListResourcesInput): Promise<ListResourcesOutput> {
     assertDashboardToolAccess(this);
 
-    // Try to get parent scope, fall back to current scope
-    const parentScope = this.tryGet(ParentScopeToken) as ScopeEntry | undefined;
-    const targetScope = parentScope || this.scope;
-
-    const results: ListResourcesOutput['resources'] = [];
-
-    // Get static resources
-    try {
-      const resources = targetScope.resources?.getResources?.(true) || [];
-      for (const resource of resources) {
-        results.push({
-          name: resource.name || 'unnamed',
-          uri: resource.uri || 'unknown',
-          description: resource.metadata?.description,
-          mimeType: resource.metadata?.mimeType,
-          isTemplate: false,
-        });
-      }
-    } catch {
-      // Resources registry may not be available
-    }
-
-    // Get resource templates
-    if (input.includeTemplates) {
-      try {
-        const templates = targetScope.resources?.getResourceTemplates?.() || [];
-        for (const template of templates) {
-          results.push({
-            name: template.name || 'unnamed',
-            uri: template.uriTemplate || 'unknown',
-            description: template.metadata?.description,
-            mimeType: template.metadata?.mimeType,
-            isTemplate: true,
-          });
-        }
-      } catch {
-        // Resource templates may not be available
-      }
-    }
-
-    let filtered = results;
-    if (input.filter) {
-      const matches = containsText(input.filter);
-      filtered = results.filter((r) => matches(r.name) || matches(r.uri));
-    }
+    const listed = await resourcesListedToCaller(this);
+    const templates = input.includeTemplates ? await resourceTemplatesListedToCaller(this) : [];
+    const matches = input.filter ? containsText(input.filter) : () => true;
+    const resources = [
+      ...listed.map(({ name, uri, description, mimeType }) => ({
+        name,
+        uri,
+        description,
+        mimeType,
+        isTemplate: false,
+      })),
+      ...templates.map(({ name, uriTemplate, description, mimeType }) => ({
+        name,
+        uri: uriTemplate,
+        description,
+        mimeType,
+        isTemplate: true,
+      })),
+    ].filter(({ name, uri }) => matches(name) || matches(uri));
 
     return {
-      resources: filtered,
-      count: filtered.length,
+      resources,
+      count: resources.length,
     };
   }
 }

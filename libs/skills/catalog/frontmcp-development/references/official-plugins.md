@@ -1269,6 +1269,19 @@ top-level `redis` the build leaves out, and a `redis` cache connects to nothing 
 configuration`, and a `redis` cache connected during the build. A server without `redis` still fails at startup with
 that message.
 
+A store that fails costs a call its cache, never its answer. When a lookup fails, the tool runs and its result is not
+stored. When the store does not take a result, the call keeps it. An outage gives one warning for each thing the store
+no longer does, and a store that fails now and then gives one a minute at most. A command to Redis waits 2 seconds, and
+a lookup without an answer in that time is a miss: set `config: { host, port, commandTimeout: 500 }` for `type: 'redis'`,
+or `commandTimeout` beside `type: 'global-store'`, for another limit in milliseconds. A client you pass keeps its own
+limit, so give it one. `type: 'storage'` on a store of type `redis` has no limit: for Redis use `type: 'redis'`.
+`this.cache.invalidate()` does reject when the store does not take the invalidation: in a tool that already changed
+something, catch the error, or declare `cache.invalidates`, which never fails the call.
+
+The cache is no guard against a repeated effect: in an outage identical calls run the tool again. For a tool that sends
+or charges something use an idempotency key (`idempotent: true` and `_meta['frontmcp/idempotency-key']`, see
+`create-tool`).
+
 ### Per-Tool Cache Metadata
 
 Enable caching on individual tools via the `cache` metadata field:
@@ -1662,6 +1675,8 @@ The page is an `@HttpRoute` of `DashboardApp` (`DashboardPageRoute`, see `create
 
 **Requires 1.7.2 or later.** Before 1.7.2 (GHSA-rgxj-434m-vxh3) `auth.token` was documented and validated but never checked, the operator's options never reached the middleware at all, and the dashboard's MCP scope declared `auth: { mode: 'public' }` unconditionally — so a dashboard configured with a secret still served its page, and `dashboard.graph` still returned the entire server's inventory, to anyone. On 1.7.1 or earlier, treat any server running `DashboardApp` as publicly introspectable.
 
+`dashboard.list-tools` and `dashboard.list-resources` give a caller what the server's own `tools/list`, `resources/list` and `resources/templates/list` give them, at the server's endpoint and at that of each app that uses the server's `auth`.
+
 The dashboard's MCP scope **inherits the server's authentication**. `dashboard.graph` reaches the root scope and enumerates every app, tool, resource and prompt on the server, hidden ones included, with names, descriptions and (on request) schemas. Two consequences:
 
 - On an authenticated server (`local`, `remote`, `transparent`, `orchestrated`), the dashboard requires the same credential as everything else.
@@ -1735,9 +1750,9 @@ The plugin is a transport adapter: it lists tools through the `tools:list-tools`
 
 ### Translation rules
 
-- Names: `prefix + name`, characters outside `[A-Za-z0-9_.-]` become `_` (`app:tool` → `app_tool`), max 128, collisions get `_2`, `_3`, …
+- Names: `prefix + name`, characters outside `[A-Za-z0-9_.-]` become `_` (a name with its app, `app.tool`, stays as it is), max 128, collisions get `_2`, `_3`, …
 - Annotations: `readOnlyHint` → `readOnlyHint`; explicit `destructiveHint: true` → `consequentialHint`; explicit `openWorldHint: true` → `untrustedContentHint`.
-- Results: the agent reads the whole result as text, so by default (`result: 'structured'`) it gets the tool's `structuredContent` alone when its content only repeats it (one text block with the same JSON, or the primitive a `{ content }` wrapper holds, as the server writes it); otherwise `{ content }`, plus `structuredContent` when there is one, so distinct text, images and other parts are kept. `result: 'content'` always gives `{ content }`; `result: 'both'` gives `{ content, structuredContent }`, the shape up to 1.9.4. `_meta` is never included. An `isError` result or server error rejects with its message.
+- Results: the agent reads the whole result as text, so by default (`result: 'structured'`) it gets the tool's `structuredContent` alone when its content only repeats it (one text block with the same JSON, or the primitive a `{ content }` wrapper holds, as the server writes it); otherwise `{ content }`, plus `structuredContent` when there is one, so distinct text, images and other parts are kept. `result: 'content'` always gives `{ content }`; `result: 'both'` gives `{ content, structuredContent }`, the shape up to 1.9.4. `_meta` is never included. An `isError` result rejects with its text, and a server error with the public message an MCP client gets: a `PublicMcpError` keeps its text, any other error is a neutral message, in development too, whose error ID the log has. Throw a `PublicMcpError`, also from `authContext` or a hook, for text the agent should read; its `remedy` follows as a `To fix:` line.
 - Tools only — resources and prompts stay MCP-only; elicitation works only through the fallback `sendElicitationResult` tool when `elicitation.enabled` is on (otherwise a tool that elicits fails for WebMCP callers); no sampling.
 
 For other browsers, load a polyfill that installs `document.modelContext` (e.g. `@mcp-b/global`) before `create()`, or pass one as `modelContext`.

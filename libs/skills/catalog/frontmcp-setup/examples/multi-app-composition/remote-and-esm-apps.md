@@ -8,7 +8,7 @@ features:
   - '`app.esm()` loads the tools, resources, prompts, skills, agents, jobs and workflows of an npm package, and the providers they use, with namespace and auto-update'
   - '`app.remote()` proxies tools from external MCP servers with configurable auth modes'
   - "`remoteAuth` supports `'static'` (fixed credentials), `'forward'` (pass gateway user token), `'mapped'` (credentials from a per-caller mapper), and `'oauth'` (an OAuth client credentials token from the remote's authorization server)"
-  - '`namespace` prevents tool name collisions between apps (`crm:tool_name`, `slack:tool_name`)'
+  - '`namespace` prevents tool name collisions between apps (`crm.tool_name`, `slack.tool_name`)'
   - '`transportOptions` configure timeout, retries, and SSE fallback for remote connections'
 ---
 
@@ -74,7 +74,7 @@ export default class Server {}
 - `app.esm()` loads the tools, resources, prompts, skills, agents, jobs and workflows of an npm package, and the providers they use, with namespace and auto-update
 - `app.remote()` proxies tools from external MCP servers with configurable auth modes
 - `remoteAuth` supports `'static'` (fixed credentials), `'forward'` (pass gateway user token), `'mapped'` (credentials from a per-caller mapper), and `'oauth'` (an OAuth client credentials token from the remote's authorization server)
-- `namespace` prevents tool name collisions between apps (`crm:tool_name`, `slack:tool_name`)
+- `namespace` prevents tool name collisions between apps (`crm.tool_name`, `slack.tool_name`)
 - `transportOptions` configure timeout, retries, and SSE fallback for remote connections
 
 ## Related

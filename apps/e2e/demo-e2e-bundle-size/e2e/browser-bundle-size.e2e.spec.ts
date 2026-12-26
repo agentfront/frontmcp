@@ -260,8 +260,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +5,829 and +6,194: one rule for who a caller named in process is, a session for each caller of a page, and the
   // registrations of connections with one session id
   // Then +760 for both: task status and roots questions sent by connection
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_555_247 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_562_829 },
+  // Then +346 for both: roots questions sent on the stream of their call, and their answers over Streamable HTTP
+  // Then +245 with the WebMCP plugin: an error reads the same before and after the server is loaded
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_555_593 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_563_420 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
