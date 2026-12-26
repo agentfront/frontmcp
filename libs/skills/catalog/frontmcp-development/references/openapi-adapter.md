@@ -337,12 +337,19 @@ OpenapiAdapter.init({
 });
 ```
 
-An `inputKey` must name an input of the tool: a value injected for any other key is not sent. The adapter warns at
-startup (`inputTransforms: tool '<name>' has no input '<key>'`, or `no tool has an input '<key>'` for a `global` one),
-once per tool and key, and keeps starting. The headers the HTTP client sets (`Authorization`, `Accept`,
-`Content-Type`, `Host`, `X-Forwarded-*`) are not inputs, and an object body that takes properties it doesn't name is
-one `body` input; up to 1.12.2 a transform could fill them. Send such a header with `additionalHeaders` (a fixed value)
-or `headersMapper` (from the request context), and set a body property with `bodyMapper`.
+An `inputKey` is the name of a parameter or of a top-level body field of the operation, or an input of the tool. The
+injected value fills every parameter and top-level body field of that name: for an `id` in the query and in the body,
+which are the inputs `queryId` and `bodyId`, `inputKey: 'id'` fills both and `inputKey: 'queryId'` that one. A line at
+startup names the places. In an object body that is one `body` input (it takes properties it doesn't name), the top-level
+property is filled where the document names it. Set a property of a nested object, or of the items of a body that is a
+list, with `bodyMapper`. Names of headers are compared without case, all others are exact, except in an object whose
+properties are sent as query parameters: there `ID` and `id[]` count as `id`.
+
+A value injected for any other key is not sent. The adapter warns at startup
+(`inputTransforms: tool '<name>' has no input '<key>'`, or `no tool has an input '<key>'` for a `global` one), once per
+tool and key, and keeps starting. The headers the HTTP client sets (`Authorization`, `Accept`, `Content-Type`, `Host`,
+`X-Forwarded-*`) are not inputs; up to 1.12.2 a transform could fill them. Send such a header with `additionalHeaders`
+(a fixed value) or `headersMapper` (from the request context).
 
 When the model sends a value for an injected input anyway, that value is dropped before the arguments are checked and
 the injected one is sent (in 1.9.2 such a call was refused with `Unrecognized key`).

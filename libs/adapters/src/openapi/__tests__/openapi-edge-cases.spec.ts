@@ -188,7 +188,8 @@ describe('OpenapiAdapter - Edge Cases', () => {
 
       expect(() => {
         buildRequest(tool, { custom: ['a', 'b'] }, { headers: {}, query: {}, cookies: {} }, 'https://api.example.com');
-      }).toThrow(/cannot be an array/);
+        // The parameter and the kind of its value, without the value
+      }).toThrow(new Error("header parameter 'X-Custom' cannot be an array"));
     });
 
     it('should throw error for arrays in cookie params', () => {

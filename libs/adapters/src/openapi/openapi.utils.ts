@@ -33,9 +33,9 @@ function coerceToString(value: unknown, paramName: string, location: string): st
   }
   if (typeof value === 'object') {
     if (Array.isArray(value)) {
-      throw new Error(`${location} parameter '${paramName}' cannot be an array. Received: ${JSON.stringify(value)}`);
+      throw new Error(`${location} parameter '${paramName}' cannot be an array`);
     }
-    throw new Error(`${location} parameter '${paramName}' cannot be an object. Received: ${JSON.stringify(value)}`);
+    throw new Error(`${location} parameter '${paramName}' cannot be an object`);
   }
   return String(value);
 }
@@ -44,6 +44,20 @@ type QueryPair = [name: string, value: string];
 
 /** What joins the items of a query array, or an object's names and values, when they are not exploded. */
 const QUERY_DELIMITERS: Record<string, string> = { form: ',', spaceDelimited: ' ', pipeDelimited: '|' };
+
+/** The error for a name that a value of the input and a credential are both sent under. */
+export function queryCollision(tool: McpOpenAPITool, name: string): Error {
+  return new Error(
+    `Query parameter collision: '${name}' is provided both as user input and security parameter. ` +
+      `This could indicate a security misconfiguration in operation '${tool.name}'.`,
+  );
+}
+
+/** Whether the properties of an object are sent as query parameters of their own names. */
+export function sendsPropertyNames(mapper: ParameterMapper): boolean {
+  const { type, style = 'form', explode = style === 'form' } = mapper;
+  return type === 'query' && style !== 'deepObject' && explode && !isJsonContentParameter(mapper);
+}
 
 /**
  * The query pairs a parameter is sent as, by its OpenAPI `style` and `explode`. With `form` (the default) and
@@ -68,7 +82,7 @@ function serializeQueryParameter(mapper: ParameterMapper, value: unknown): Query
     if (style === 'deepObject') {
       return properties.map(([property, propertyValue]): QueryPair => [`${name}[${property}]`, propertyValue]);
     }
-    return explode ? properties : [[name, properties.flat().join(delimiter)]];
+    return sendsPropertyNames(mapper) ? properties : [[name, properties.flat().join(delimiter)]];
   }
 
   return [[name, coerceToString(value, name, 'query')]];
@@ -117,11 +131,15 @@ function jsonContentText(mapper: ParameterMapper, value: unknown): string {
   );
 }
 
-/** The input's value for a parameter, else the spec's `default` for a required one; `null` counts only for JSON content. */
+/** Whether the input gives a value for a parameter; `null` counts only for JSON content. */
+export function isGiven(mapper: ParameterMapper, input: Record<string, unknown>): boolean {
+  const value = Object.hasOwn(input, mapper.inputKey) ? input[mapper.inputKey] : undefined;
+  return value === null ? isJsonContentParameter(mapper) : value !== undefined;
+}
+
+/** The input's value for a parameter, else the spec's `default` for a required one. */
 function parameterInputValue(tool: McpOpenAPITool, mapper: ParameterMapper, input: Record<string, unknown>): unknown {
-  const inputValue = Object.hasOwn(input, mapper.inputKey) ? input[mapper.inputKey] : undefined;
-  const sendsNull = isJsonContentParameter(mapper);
-  if (inputValue !== undefined && (inputValue !== null || sendsNull)) return inputValue;
+  if (isGiven(mapper, input)) return input[mapper.inputKey];
   return mapper.required ? specDefault(tool, mapper.inputKey) : undefined;
 }
 
@@ -296,10 +314,7 @@ export function buildRequest(
   Object.entries(security.query).forEach(([key, value]) => {
     if (queryParams.has(key)) {
       // Security params override user params, but warn about potential misconfiguration
-      throw new Error(
-        `Query parameter collision: '${key}' is provided both as user input and security parameter. ` +
-          `This could indicate a security misconfiguration in operation '${tool.name}'.`,
-      );
+      throw queryCollision(tool, key);
     }
     queryParams.set(key, coerceToString(value, key, 'security query'));
   });
