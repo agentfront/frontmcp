@@ -9,6 +9,7 @@ import type { OpenApiAdapterOptions } from '../openapi.types';
 import { createMockLogger } from './fixtures';
 
 type Schema = Record<string, unknown>;
+type Transforms = OpenApiAdapterOptions['inputTransforms'];
 
 const text = { type: 'string' };
 const note = { type: 'object', properties: { id: text, title: text } };
@@ -21,7 +22,18 @@ const operation = (operationId: string, schema: Schema = note, required = false)
   },
 });
 
-async function start(inputTransforms: OpenApiAdapterOptions['inputTransforms'], operations = [operation('addNote')]) {
+type Operation = ReturnType<typeof operation>;
+
+const withPost = (operationId: string, more: Schema): Operation => {
+  const { post } = operation(operationId);
+  return { post: { ...post, ...more } };
+};
+
+async function start(
+  inputTransforms: Transforms,
+  operations = [operation('addNote')],
+  options: Partial<OpenApiAdapterOptions> = {},
+) {
   const logger = createMockLogger();
   const adapter = new OpenapiAdapter({
     name: 'notes',
@@ -29,10 +41,12 @@ async function start(inputTransforms: OpenApiAdapterOptions['inputTransforms'], 
     spec: {
       openapi: '3.0.3',
       info: { title: 'Notes', version: '1.0.0' },
-      paths: Object.fromEntries(operations.map((item) => [`/${item.post.operationId}`, item])),
+      components: { securitySchemes: { id: { type: 'apiKey', in: 'header', name: 'X-Key' } } },
+      paths: Object.fromEntries(operations.map((item) => [`/${Object.values(item)[0].operationId}`, item])),
     },
     inputTransforms,
     logger,
+    ...options,
   } as unknown as OpenApiAdapterOptions);
   const { tools = [] } = await adapter.fetch();
   const [schema] = tools.map(
@@ -47,6 +61,16 @@ async function start(inputTransforms: OpenApiAdapterOptions['inputTransforms'], 
     inputs: Object.keys(schema.properties),
     warnings: logger.warn.mock.calls.map(([message]) => String(message)),
   };
+}
+
+/** The query and the body of the request that a call of the first tool sends. */
+async function sentBy({ run }: Awaited<ReturnType<typeof start>>, input: object = {}) {
+  const fetched = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+  await run(input, { context: { authInfo: {} } });
+  const [[url, request]] = fetched.mock.calls;
+  fetched.mockRestore();
+  const query = decodeURIComponent(new URL(String(url)).search);
+  return request?.body ? { query, body: String(request.body) } : { query };
 }
 
 describe('an input transform for a name the document has in more than one place', () => {
@@ -168,5 +192,120 @@ describe('an input transform for a name the document has in more than one place'
     expect(inputs).toEqual(['bodyId', 'title']);
     expect(warnings).toEqual([]);
     expect(String(url)).toBe('https://api.example.com/addNote?id=7');
+  });
+
+  describe('in an optional object that a call leaves out', () => {
+    const open = { ...note, additionalProperties: true };
+    const inBody = (schema: Schema, inputTransforms: Transforms = { global: [id] }) =>
+      start(inputTransforms, [operation('addNote', schema)]);
+    const inQuery = (schema: Schema, inputKey = 'id', more: Schema = {}) => {
+      const parameters = [{ name: 'filter', in: 'query', schema, ...more }];
+      return start({ global: [{ ...id, inputKey }] }, [withPost('addNote', { parameters, requestBody: undefined })]);
+    };
+
+    it('is sent in a body of its own, as when each property is an input', async () => {
+      for (const schema of [note, open, { ...open, required: ['id'] }]) {
+        expect(await sentBy(await inBody(schema))).toEqual({ query: '?id=7', body: '{"id":"7"}' });
+      }
+    });
+
+    it('is sent as a parameter of its own', async () => {
+      const brackets = await inQuery(note, 'filter[id]', { style: 'deepObject', explode: true });
+      const withRequired = await inQuery({ ...note, required: ['title'] });
+
+      expect(await sentBy(await inQuery(note))).toEqual({ query: '?id=7' });
+      expect(await sentBy(brackets)).toEqual({ query: '?filter[id]=7' });
+      expect(await sentBy(withRequired)).toEqual({ query: '' });
+    });
+
+    it('is sent with the default of the document, and with the other injected values', async () => {
+      const properties = { ...note.properties, team: text };
+      const both = { global: [id, { inputKey: 'team', inject: () => '8' }] };
+      const withDefault = await inBody({ ...open, required: ['title'], default: { title: 'a', id: '1' } });
+      const withTeam = await inBody({ ...open, properties, required: ['id', 'team'] }, both);
+
+      expect(await sentBy(withDefault)).toEqual({ query: '?id=7', body: '{"title":"a","id":"7"}' });
+      expect(await sentBy(withTeam)).toEqual({ query: '?id=7', body: '{"id":"7","team":"8"}' });
+    });
+
+    it.each<[string, Schema]>([
+      ['requires another property', { ...open, required: ['title'] }],
+      ['requires another property in a part', { ...open, allOf: [{ required: ['title'] }] }],
+      ['requires another property in every variant', { ...open, anyOf: [{ required: ['title'] }] }],
+      ['names it in one of its variants', { oneOf: [note, { type: 'object', required: ['title'] }] }],
+      ['does not name it', { type: 'object', additionalProperties: true }],
+      ['takes no object', { ...open, type: 'string' }],
+    ])('is sent in no body where the schema %s', async (_case, schema) => {
+      expect(await sentBy(await inBody(schema))).toEqual({ query: '?id=7' });
+    });
+
+    it('is sent in no body when the transform has no value, and in none with GET', async () => {
+      const withoutValue = await inBody(open, { global: [{ inputKey: 'id', inject: () => undefined }] });
+      const { post } = operation('listNotes', open);
+      const withGet = await start({ global: [id] }, [{ get: post } as unknown as Operation]);
+
+      expect(await sentBy(withoutValue)).toEqual({ query: '' });
+      expect(await sentBy(withGet)).toEqual({ query: '?id=7' });
+    });
+  });
+
+  it('is sent in the object of a form that a call leaves out, and in a form of its own', async () => {
+    const inForm = (more: Schema) => {
+      const schema = { type: 'object', properties: { author: note, title: text }, ...more };
+      const content = { 'application/x-www-form-urlencoded': { schema, encoding: { author: { style: 'form' } } } };
+      return start({ global: [id] }, [withPost('addNote', { parameters: [], requestBody: { content } })]);
+    };
+    const open = await inForm({ additionalProperties: true });
+    const withRequired = await inForm({ additionalProperties: true, required: ['title'] });
+
+    expect(await sentBy(await inForm({}))).toEqual({ query: '', body: 'id=7' });
+    expect(await sentBy(open)).toEqual({ query: '', body: 'id=7' });
+    expect(await sentBy(withRequired)).toEqual({ query: '' });
+    for (const started of [open, withRequired]) {
+      expect(await sentBy(started, { body: { title: 'a' } })).toEqual({ query: '', body: 'title=a&id=7' });
+    }
+  });
+
+  describe('that is the input of a security scheme in another tool', () => {
+    const options = { securitySchemesInInput: ['id'] };
+    const withKey = withPost('listKeys', { parameters: [], requestBody: undefined, security: [{ id: [] }] });
+    const linesOf = (warnings: string[]) => warnings.filter((line) => line.includes('inputTransforms:'));
+
+    it('is sent in the one input of the name', async () => {
+      const inQuery = withPost('getNote', { requestBody: undefined });
+      const started = await start({ global: [id] }, [inQuery, withKey], options);
+
+      expect(linesOf(started.warnings)).toEqual([]);
+      expect(await sentBy(started)).toEqual({ query: '?id=7' });
+    });
+
+    it.each<[string, Schema, string, object]>([
+      ['inputs', note, 'queryId, bodyId', { title: 'a' }],
+      ['one input', { ...note, additionalProperties: true }, 'body.id', { body: { title: 'a' } }],
+    ])(
+      'is sent in no field of a body that is %s, and the tool does not list it',
+      async (_kind, schema, places, input) => {
+        const item = operation('addNote', schema);
+        if (places === 'body.id') item.post.parameters = [];
+        const started = await start({ global: [id] }, [item, withKey], options);
+
+        expect(JSON.stringify(started.schema)).not.toContain('"id"');
+        expect(linesOf(started.warnings)).toEqual([
+          '[OpenAPI Adapter: notes] inputTransforms: the value injected for a credential is not sent in a parameter or ' +
+            'body field of its name, which the tool does not list; fill one with a transform for its own input: ' +
+            `'id' (addNote: ${places})`,
+        ]);
+        expect(await sentBy(started, input)).toEqual({ query: '', body: '{"title":"a"}' });
+        expect(await sentBy(started)).toEqual({ query: '' });
+      },
+    );
+
+    it('is sent where a transform for the tool says so', async () => {
+      const perTool = { addNote: [{ inputKey: 'id', inject: () => '8' }] };
+      const started = await start({ global: [id], perTool }, [operation('addNote'), withKey], options);
+
+      expect(linesOf(started.warnings)).toEqual([`${filled} 'id' (addNote: queryId, bodyId)`]);
+      expect(await sentBy(started)).toEqual({ query: '?id=8', body: '{"id":"8"}' });
+    });
   });
 });

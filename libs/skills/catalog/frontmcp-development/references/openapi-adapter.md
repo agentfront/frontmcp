@@ -377,7 +377,8 @@ An `inputKey` is the name of a parameter or of a top-level body field of the ope
 injected value fills every parameter and top-level body field of that name: for an `id` in the query and in the body,
 which are the inputs `queryId` and `bodyId`, `inputKey: 'id'` fills both and `inputKey: 'queryId'` that one. A line at
 startup names the places. In an object body that is one `body` input (it takes properties it doesn't name), the top-level
-property is filled where the document names it. Set a property of a nested object, or of the items of a body that is a
+property is filled where the document names it, in a body of its own when the call leaves out an optional one that
+requires nothing else. Set a property of a nested object, or of the items of a body that is a
 list, with `bodyMapper`. Names of headers are compared without case, all others are exact, except in an object whose
 properties are sent as pairs (a query, a form or cookies): there `ID` and `id[]` count as `id`.
 
@@ -388,7 +389,9 @@ tool and key, and keeps starting. The headers the HTTP client sets (`Authorizati
 (a fixed value) or `headersMapper` (from the request context).
 
 When the model sends a value for an injected input anyway, that value is dropped before the arguments are checked and
-the injected one is sent (in 1.9.2 such a call was refused with `Unrecognized key`).
+the injected one is sent (in 1.9.2 such a call was refused with `Unrecognized key`). One property the tool still lists: a
+body field that stands inside `oneOf`, `anyOf` or `allOf`. The model's value for it is checked like any other argument,
+and then replaced.
 
 ## Generated Tool Metadata
 

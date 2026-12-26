@@ -17,6 +17,7 @@ import {
   schemaWithoutInjected,
   shortened,
   transformsOfTool,
+  withCredentialsMarked,
   withoutInputs,
 } from './openapi.injected-inputs';
 import { outputSchemaOf } from './openapi.output-schema';
@@ -37,6 +38,7 @@ import {
   type SchemaDescriptionContext,
   type SchemaTransformContext,
   type SchemaTransformFn,
+  type ToolInputTransform,
   type ToolTransform,
 } from './openapi.types';
 
@@ -263,7 +265,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     // 3. Apply input transforms (hide inputs, inject values at runtime)
     if (this.options.inputTransforms) {
       const toolsWithEveryInput = transformedTools;
-      transformedTools = transformedTools.map((tool) => this.applyInputTransforms(tool));
+      const global = withCredentialsMarked(toolsWithEveryInput, this.options.inputTransforms.global ?? []);
+      transformedTools = transformedTools.map((tool) => this.applyInputTransforms(tool, global));
       this.warnAboutGlobalTransformsWithoutInput(toolsWithEveryInput);
       this.warnOfPlaces(transformedTools);
     }
@@ -583,9 +586,9 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
    * - Stores transform metadata for runtime injection
    * @private
    */
-  private applyInputTransforms(tool: McpOpenAPITool): McpOpenAPITool {
+  private applyInputTransforms(tool: McpOpenAPITool, global: readonly ToolInputTransform[]): McpOpenAPITool {
     const toolInputTransforms = this.collectToolInputTransforms(tool);
-    const configured = [...(this.options.inputTransforms?.global ?? []), ...toolInputTransforms];
+    const configured = [...global, ...toolInputTransforms];
     if (configured.length === 0) return tool;
 
     // Validate input keys against reserved keys (prototype pollution protection)

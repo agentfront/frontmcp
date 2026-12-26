@@ -19,34 +19,56 @@ import type {
 
 type JsonObject = Record<string, unknown>;
 
-/** The transforms of a tool, each with the places its value goes to when these are more than the input it names. */
-export function transformsOfTool(tool: McpOpenAPITool, transforms: readonly InputTransform[]): ToolInputTransform[] {
-  const named = new Set(transforms.map(({ inputKey }) => inputKey));
-  const injected = new Set(transforms.flatMap(({ inputKey }) => inputsOf(tool, inputKey, named)));
+/** The transforms for every tool. One for a credential of some of them is marked: it fills no other field in the rest. */
+export function withCredentialsMarked(
+  tools: readonly McpOpenAPITool[],
+  transforms: readonly InputTransform[],
+): ToolInputTransform[] {
   return transforms.map((transform) => {
     const { inputKey } = transform;
-    const places = placesOf(tool, inputKey, named, injected);
-    if (places.length === 1) return transform;
-    const inject: InputTransform['inject'] = (context) => transform.inject(context);
-    return { inputKey, places, isCredential: isCredentialInput(tool, inputKey), inject };
+    if (!tools.some((tool) => isCredentialInput(tool, inputKey))) return transform;
+    return { inputKey, isCredential: true, inject: (context) => transform.inject(context) };
   });
+}
+
+/** The transforms of a tool, each with the places its value goes to when these are more than the input it names. */
+export function transformsOfTool(
+  tool: McpOpenAPITool,
+  transforms: readonly ToolInputTransform[],
+): ToolInputTransform[] {
+  const isForCredential = ({ inputKey, isCredential }: ToolInputTransform): boolean =>
+    isCredential === true || isCredentialInput(tool, inputKey);
+  const named = new Set(transforms.map(({ inputKey }) => inputKey));
+  const injected = new Set(transforms.flatMap(({ inputKey }) => inputsOf(tool, inputKey, named)));
+  const filled = new Set(transforms.filter((transform) => !isForCredential(transform)).map(({ inputKey }) => inputKey));
+  return transforms.map((transform) => {
+    const { inputKey } = transform;
+    const isCredential = isForCredential(transform);
+    const places = placesOf(tool, inputKey, { named, injected, filled, isCredential });
+    if (places.length === 1) return transform;
+    return { inputKey, places, isCredential, inject: (context) => transform.inject(context) };
+  });
+}
+
+/** What the places of a name depend on: the other transforms of the tool, and what the value is for. */
+interface PlacesOptions {
+  /** The inputs a transform names: each is filled by that one alone. */
+  named?: ReadonlySet<string>;
+  /** Every input the server fills. */
+  injected?: ReadonlySet<string>;
+  /** The names whose values go to every place. */
+  filled?: ReadonlySet<string>;
+  /** Whether the value is for a credential, here or in another tool: it goes to the input of its name alone. */
+  isCredential?: boolean;
 }
 
 /**
  * The places of a tool's request an injected value is for: every parameter and top-level body field of its name. In an
  * object that is one input, a property of that name is the server's too, whether or not the document names it.
- *
- * @param named - The inputs a transform names: each is filled by that one alone
- * @param injected - Every input the server fills
  */
-export function placesOf(
-  tool: McpOpenAPITool,
-  name: string,
-  named: ReadonlySet<string> = new Set([name]),
-  injected: ReadonlySet<string> = new Set(inputsOf(tool, name, named)),
-): InjectedPlace[] {
-  // The value of a credential goes to its scheme alone
-  const isCredential = isCredentialInput(tool, name);
+export function placesOf(tool: McpOpenAPITool, name: string, options: PlacesOptions = {}): InjectedPlace[] {
+  const { named = new Set([name]), filled = named, isCredential = isCredentialInput(tool, name) } = options;
+  const { injected = new Set(inputsOf(tool, name, named)) } = options;
   const inputKeys = inputsOf(tool, name, named);
   const inputs = inputKeys.map((inputKey): InjectedPlace => {
     const isOwn = inputKey === name;
@@ -58,7 +80,9 @@ export function placesOf(
   });
 
   const parameters = tool.mapper.filter((entry) => !entry.security && !isWhole(entry));
-  const credentials = tool.mapper.filter(({ inputKey, security }) => security && isCredential && inputKey === name);
+  const credentials = tool.mapper.filter(
+    ({ inputKey, security }) => security && inputKey === name && isCredentialInput(tool, name),
+  );
   const objects = tool.mapper
     .filter((entry) => !entry.security && !injected.has(entry.inputKey))
     .flatMap((entry) => objectsOf(tool, entry))
@@ -87,7 +111,8 @@ export function placesOf(
       isRefused: isSentAlready && isRefused(name),
       isSent: isInDocument,
     };
-    return [placeIn(tool, object, name, own), ...sentNames];
+    const made = fill === 'always' ? madeFor(tool, object, filled) : {};
+    return [{ ...placeIn(tool, object, name, own), ...made }, ...sentNames];
   });
   return [...inputs, ...properties];
 }
@@ -170,8 +195,29 @@ function placeIn(tool: McpOpenAPITool, object: SentObject, name: string, how: Na
   }
   if (!isJsonObject(schema)) return place;
   const isListed = namingOf(withoutOwnNames(schema), property) !== undefined;
-  const byDefault = entry.required && isJsonObject(schema['default']) ? { default: schema['default'] } : {};
-  return { ...place, isListed, ...byDefault };
+  return { ...place, isListed, ...(isJsonObject(schema['default']) && { default: schema['default'] }) };
+}
+
+/** Whether an object the caller can leave out is one the document takes with the server's values alone. */
+function madeFor(
+  { inputSchema, metadata }: McpOpenAPITool,
+  object: SentObject,
+  filled: ReadonlySet<string>,
+): Pick<InjectedPlace, 'isMade' | 'isFormMade'> {
+  const { entry, field, schema } = object;
+  const names = [...filled].map((name) => propertyOf(object, name));
+  const input = inputSchemaOf({ inputSchema }, entry.inputKey);
+  const inInput = [...(field === undefined ? names : [field, ...filled]), ...defaultNames(input)];
+  // `fetch` sends no body with GET and HEAD
+  const isBodyLess = entry.type === 'body' && /^(?:get|head)$/i.test(metadata.method);
+  const isInputMade = !entry.required && !isBodyLess && takesProperties(input, inInput);
+  if (field === undefined) return { isMade: isInputMade };
+  const isMade = takesProperties(schema, names);
+  return { isMade, isFormMade: isMade && isInputMade };
+}
+
+function defaultNames(schema: unknown): string[] {
+  return isJsonObject(schema) && isJsonObject(schema['default']) ? Object.keys(schema['default']) : [];
 }
 
 /** The name a property of an object is sent with. */
@@ -248,6 +294,19 @@ function namingOf(schema: unknown, name: string): Naming {
   const found = [...inEvery, ...inSome.map((part) => namingOf(part, name))];
   if (found.some(isNaming) || valuesOf(dependentRequired).some((names) => listOf(names).includes(name))) return 'some';
   return schema['$ref'] !== undefined || found.includes('unread') ? 'unread' : undefined;
+}
+
+/** Whether a schema takes an object, and requires no other property in it. */
+function takesProperties(schema: unknown, names: readonly string[]): boolean {
+  if (!isJsonObject(schema)) return schema !== false;
+  const { type, required, $ref, allOf, anyOf, oneOf } = schema;
+  if ($ref !== undefined || (type !== undefined && ![type].flat().includes('object'))) return false;
+  const takes = (part: unknown): boolean => takesProperties(part, names);
+  return (
+    listOf(required).every((name) => names.includes(String(name))) &&
+    listOf(allOf).every(takes) &&
+    [listOf(anyOf), listOf(oneOf)].every((variants) => variants.length === 0 || variants.some(takes))
+  );
 }
 
 /** Whether the items of a list name the property. */
@@ -354,15 +413,17 @@ export function placesOfTransform({ inputKey, places }: ToolInputTransform): Inj
 }
 
 /**
- * The caller's arguments, with the document's default for an object they leave out, as the request is sent with it: the
- * server fills that one too.
+ * The caller's arguments, with the document's default for a required object they leave out, as the request is sent with
+ * it: the server fills that one too.
  */
 export function withObjectDefaults(
   tool: McpOpenAPITool,
   input: JsonObject,
   places: readonly InjectedPlace[],
 ): JsonObject {
-  const leftOut = new Set(tool.mapper.filter((entry) => !isGiven(entry, input)).map(({ inputKey }) => inputKey));
+  const leftOut = new Set(
+    tool.mapper.filter((entry) => entry.required && !isGiven(entry, input)).map(({ inputKey }) => inputKey),
+  );
   const defaults = places.flatMap(({ inputKey, default: value }) =>
     value !== undefined && leftOut.has(inputKey) ? [[inputKey, value]] : [],
   );
@@ -447,6 +508,16 @@ function changeObject(input: JsonObject, place: InjectedPlace, change: (object: 
   input[inputKey] = field === undefined ? change(object) : { ...(input[inputKey] as object), [field]: change(object) };
 }
 
+/** Makes the object of a place where the caller sends none: what the document says for one that is left out. */
+function makeObject(tool: McpOpenAPITool, input: JsonObject, place: InjectedPlace): void {
+  const { inputKey, field, isMade = false, isFormMade = false, default: byDefault } = place;
+  const isLeftOut = tool.mapper.some((entry) => entry.inputKey === inputKey && !isGiven(entry, input));
+  if (isLeftOut && (field === undefined ? isMade : isFormMade)) input[inputKey] = { ...byDefault };
+  if (field === undefined || !isMade) return;
+  const form = valueOf(input, inputKey);
+  if (isJsonObject(form) && form[field] === undefined) input[inputKey] = { ...form, [field]: {} };
+}
+
 /**
  * Sets an injected value in its places.
  *
@@ -454,6 +525,7 @@ function changeObject(input: JsonObject, place: InjectedPlace, change: (object: 
  * @param taken - The names of the places in the arguments as the caller sent them
  */
 export function setInjected(
+  tool: McpOpenAPITool,
   input: JsonObject,
   taken: TakenNames,
   places: readonly InjectedPlace[],
@@ -470,6 +542,7 @@ export function setInjected(
     // Two objects that both have the name are sent as one set of names
     if (filled.has(sentIn)) continue;
     if (fill === 'ifSent' && !taken.get(place)?.length) continue;
+    makeObject(tool, input, place);
     changeObject(input, place, (object) => {
       filled.add(sentIn);
       return { ...object, [property]: value };
