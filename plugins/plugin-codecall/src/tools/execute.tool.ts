@@ -133,9 +133,9 @@ interface ReviewedAttempt {
 
 /**
  * The result of a run that ended, with what it says of the run's calls as they stand now. One that failed names those
- * that had not ended. After an answer of the review or the budgets, and any other that says which calls to send, no call
- * runs that had not reached its tool; after another failure they go on. Any result says so when the call the run was
- * resumed with corrected arguments for did not run with them.
+ * that had not ended. After an answer of the review or the budgets, and any other that says which calls to send, of the
+ * calls that had not reached their tools only one that used an approval runs; after another failure they go on. Any
+ * result says so when the call the run was resumed with corrected arguments for did not run with them.
  */
 function endedResultOf(
   result: CodeCallExecuteResult,

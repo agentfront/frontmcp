@@ -152,7 +152,7 @@ const oneRecord = {
   ],
   storage: { type: 'memory' as const },
 };
-/** What an answer says of the mail, which is the script's `call`: the interpreter starts the branch beside it first. */
+/** What an answer says of the mail, which is the script's `call`. */
 const unfinishedAt = (call: number): Record<Place, string> => ({
   hook: `Did not run, as the run ended first: call ${call} ("labels.mail")`,
   tool:
@@ -160,9 +160,9 @@ const unfinishedAt = (call: number): Record<Place, string> => ({
     'check the effect of each before you send it again',
 });
 const UNFINISHED = unfinishedAt(1);
-/** A script that starts a mail, and goes on with `then` beside it once the mail waits. */
-const besideMail = (then: string) =>
-  "return await parallel(['mail', 'other'], async (what) => {\n" +
+/** A script that starts a mail, and goes on with `then` beside it once the mail waits. The `first` branch starts first. */
+const besideMail = (then: string, first: 'mail' | 'other' = 'mail') =>
+  `return await parallel(${first === 'mail' ? "['mail', 'other']" : "['other', 'mail']"}, async (what) => {\n` +
   "  if (what === 'mail') return await callTool('labels.mail', { id: 'o1' });\n" +
   "  const ready = await callTool('labels.ready', {});\n" +
   `  ${then}\n});`;
@@ -253,9 +253,11 @@ describe('calls that had not ended as their run did', () => {
   )(
     'says it for a call that needs an approval beside a mail in a %s (sent: %i), on %s',
     async (place, sent, runtime, options) => {
+      // A run that can pause gives the results in the order of the calls: the mail would hold up those after it
+      const first = runtime === 'interpreter' ? 'other' : 'mail';
       const answer = await run(
         place,
-        besideMail("return await callTool('labels.void', { id: 'o' + ready.order });"),
+        besideMail("return await callTool('labels.void', { id: 'o' + ready.order });", first),
         options,
         runtime,
       );
