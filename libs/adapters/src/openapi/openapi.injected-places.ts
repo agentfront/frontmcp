@@ -17,8 +17,10 @@ export interface InjectedPlace {
   fill: 'always' | 'withBody' | 'ifSent' | 'never';
   /** The field, parameter or credential sent beside the object whose name is refused in it, rather than dropped. */
   refusedFor?: string;
-  /** How many lists or objects inside each other the request can carry there. A value with more is not sent there. */
-  maxDepth?: number;
+  /** Whether a value the request can't carry there is left out, rather than refused by the request. */
+  isOptional?: boolean;
+  /** The document's default of a required parameter, sent there when the server has no value the request can carry. */
+  fallback?: unknown;
   /** Whether the document names it. */
   isNamed: boolean;
   /** Whether the object takes properties the document doesn't name, and this is one of them. */
@@ -41,6 +43,9 @@ export interface PairName {
   /** Whether some API reads the name of another property of the object as this one. */
   isReadAs: (property: string) => boolean;
 }
+
+/** Told of what is left out of a place, and why, in a text that says nothing of the value itself. */
+export type OnLeftOut = (place: Pick<InjectedPlace, 'inputKey' | 'property' | 'sentIn'>, text: string) => void;
 
 /** A transform of one tool, with the places its value goes to when these are more than the input it names. */
 export interface ToolInputTransform extends InputTransform {

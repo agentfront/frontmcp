@@ -552,13 +552,19 @@ line at startup names them; `inputKey: 'queryId'` fills that one.
   The same goes for an object parameter whose properties are sent as parameters of their own names, as an object in the
   query is by default (`style: form`, `explode: true`).
   A call that leaves out such a body or object sends one with the server's value, unless it's required or the
-  document requires another property in it. A GET or HEAD request has no body.
+  document requires another property in it. The document's default for it is kept, without the names the server fills;
+  when it has the name of a parameter beside the object, no object is sent, and when the call gives one of its names in
+  another object, the default isn't. A GET or HEAD request has no body.
 - **An optional body whose fields are inputs**: when no parameter has the name of the field, the body is sent with the
   server's value also when the call gives none of its fields. A field that shares its name with a parameter is filled
   only when the call gives another field of the body, or the server has a value for each.
-- **A value that is a list or an object** is sent only where the request can carry it. It is left out of a header, path
-  or cookie parameter that shares the name, and of an object whose properties are sent as query parameters. What the
-  call sends under the name is dropped there all the same.
+- **A value the request can't carry in a place** is left out there. A list or an object is left out of an optional
+  header or cookie parameter that shares the name, and of an object whose properties are sent as query parameters. A
+  text with a line break is left out of such a header. What the call sends under the name is dropped there all the same.
+  The log has a warning the first time this happens, with the input and the reason, and without the value. A parameter
+  the document requires is not listed either. When the name has several places and the server has no value this one can
+  carry, the document's default is sent; without a default, every call fails. Give that tool a `perTool` or `generator`
+  transform for the one input the value is for (`bodyId`), and the required one stays an argument of the call.
 - **Nested objects and lists**: a property of an object inside the body is another field, and the items of a body that is
   a list are not filled (a line at startup names them). Set these with `bodyMapper`.
 - **Objects that take any name**: when the document doesn't name the property in one, what a call sends under the name

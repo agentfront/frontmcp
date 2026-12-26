@@ -47,6 +47,7 @@ async function start(
           id: { type: 'apiKey', in: 'header', name: 'X-Key' },
           key: { type: 'apiKey', in: 'header', name: 'X-Other-Key' },
           queryId: { type: 'apiKey', in: 'header', name: 'X-Query-Key' },
+          search: { type: 'apiKey', in: 'query', name: 'key' },
         },
       },
       paths: Object.fromEntries(
@@ -202,6 +203,17 @@ describe('an input transform for a name the document has in more than one place'
     await expect(sentBy(started, { body: {} })).rejects.toThrow('body');
   });
 
+  it('counts among the properties a call has to give when a credential has the name', async () => {
+    const schema = { ...note, additionalProperties: true, minProperties: 1 };
+    const item = operation('addNote', schema, true);
+    const secured = { post: { ...item.post, parameters: [], security: [{ id: [] }] } };
+    const started = await start({ global: [id] }, [secured], { securitySchemesInInput: ['id'] });
+
+    expect(started.schema.properties['body']).toMatchObject({ minProperties: 1 });
+    expect(await sentBy(started, { body: { title: 'a' } })).toEqual({ query: '', key: '7', body: '{"title":"a"}' });
+    await expect(sentBy(started, { body: {} })).rejects.toThrow('body');
+  });
+
   it('can name one of the inputs, and fills that one', async () => {
     const fetched = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
     const { run, inputs, warnings } = await start({ global: [{ inputKey: 'queryId', inject: () => '7' }] });
@@ -299,6 +311,56 @@ describe('an input transform for a name the document has in more than one place'
 
       expect(await sentBy(withDefault)).toEqual({ query: '?id=7', body: '{"title":"a","id":"7"}' });
       expect(await sentBy(withTeam)).toEqual({ query: '?id=7', body: '{"id":"7","team":"8"}' });
+    });
+
+    it('is sent without the default when the call gives one of its names in another object', async () => {
+      const fields = { type: 'object', properties: { id: text, title: text } };
+      const parameters = [
+        { name: 'first', in: 'query', schema: { ...fields, default: { title: 'd' } } },
+        { name: 'second', in: 'query', schema: { type: 'object', properties: { title: text } } },
+      ];
+      const item = withPost('listNotes', { parameters, requestBody: undefined });
+      const started = await start({ global: [id] }, [item]);
+
+      expect(await sentBy(started, { second: { title: 't' } })).toEqual({ query: '?id=7&title=t' });
+      expect(await sentBy(started)).toEqual({ query: '?title=d&id=7' });
+
+      // The document requires the title, so the object can't be sent without its default
+      const required = { ...parameters[0], schema: { ...parameters[0].schema, required: ['title'] } };
+      const more = { operationId: 'listAll', parameters: [required, parameters[1]], requestBody: undefined };
+      const { query } = await sentBy(await start({ global: [id] }, [withPost('listNotes', more)]), {
+        second: { title: 't' },
+      });
+      expect(new URLSearchParams(query).getAll('id')).toEqual(['7']);
+    });
+
+    it('is sent once when the default of the document has the name of a parameter beside the object', async () => {
+      const title = { inputKey: 'title', inject: () => '8' };
+      const filterWith = (byDefault: Schema) => ({
+        name: 'filter',
+        in: 'query',
+        schema: { ...note, properties: { ...note.properties, team: text }, default: byDefault },
+      });
+      const inList = (transforms: object[], byDefault: Schema) =>
+        start({ global: transforms } as Transforms, [
+          withPost('listNotes', {
+            parameters: [{ name: 'id', in: 'query', schema: text }, filterWith(byDefault)],
+            requestBody: undefined,
+          }),
+        ]);
+
+      expect(await sentBy(await inList([id, title], { id: '1', team: '2' }))).toEqual({
+        query: '?id=7&team=2&title=8',
+      });
+      expect(await sentBy(await inList([id, title], { ID: '1' }))).toEqual({ query: '?id=7&title=8' });
+      // The object is left out when its default has the name of a parameter of the call, or a list
+      for (const byDefault of [{ id: '1' }, { team: ['2'] }]) {
+        const started = await inList([title], byDefault);
+
+        expect(await sentBy(started)).toEqual({ query: '' });
+        expect(await sentBy(started, { id: '3' })).toEqual({ query: '?id=3' });
+        expect(await sentBy(started, { filter: { team: '2' } })).toEqual({ query: '?team=2&title=8' });
+      }
     });
 
     it.each<[string, Schema]>([
@@ -413,6 +475,123 @@ describe('an input transform for a name the document has in more than one place'
     const started = await start({ global: [{ inputKey: 'ids', inject: () => [['7'], ['8']] }] }, [item]);
 
     expect(await sentBy(started)).toEqual({ query: '', body: '{"ids":[["7"],["8"]]}' });
+  });
+
+  it('is left out of a parameter when it is an object with the name of a parameter or credential beside it', async () => {
+    const filter = { type: 'object', properties: { key: text, status: text, team: text } };
+    const item = withPost('listNotes', {
+      parameters: [
+        { name: 'filter', in: 'query', schema: filter },
+        { name: 'status', in: 'query', schema: text },
+      ],
+      requestBody: { required: true, content: { 'application/json': { schema: { ...note, properties: { filter } } } } },
+      security: [{ search: [] }],
+    });
+    const sentWith = async (value: Schema) => {
+      const started = await start({ global: [{ inputKey: 'filter', inject: () => value }] }, [item], {
+        securitySchemesInInput: ['search'],
+      });
+      return sentBy(started, { status: 'open', search: 'k' });
+    };
+
+    expect(await sentWith({ team: '8' })).toEqual({
+      query: '?team=8&status=open&key=k',
+      body: '{"filter":{"team":"8"}}',
+    });
+    for (const name of ['status', 'key']) {
+      expect(await sentWith({ [name]: '8' })).toEqual({
+        query: '?status=open&key=k',
+        body: `{"filter":{"${name}":"8"}}`,
+      });
+    }
+  });
+
+  it('is left out of a header or a body that cannot carry it, unless the document requires it there', async () => {
+    const valueIn = async (more: Schema, value: unknown) => {
+      const inHeader = { name: 'id', in: 'header', schema: text, ...more };
+      const item = withPost('addNote', { parameters: [inHeader, { name: 'id', in: 'query', schema: text }] });
+      return sentBy(await start({ global: [{ ...id, inject: () => value }] }, [item]), { title: 'a' });
+    };
+
+    expect(await valueIn({}, '7\n8')).toEqual({ query: '?id=7\n8', body: '{"id":"7\\n8","title":"a"}' });
+    expect(await valueIn({}, BigInt(7))).toEqual({ query: '?id=7', body: '{"title":"a"}' });
+    await expect(valueIn({ required: true }, '7\n8')).rejects.toThrow("'id'");
+    await expect(valueIn({ required: true }, ['7'])).rejects.toThrow("header parameter 'id' cannot be an array");
+  });
+
+  it('leaves its default to a parameter the document requires, where it is a list or missing', async () => {
+    const ids = { type: 'array', items: text };
+    const parameters = [
+      { name: 'id', in: 'header', required: true, schema: { ...text, default: '1' } },
+      { name: 'id', in: 'query', schema: ids },
+    ];
+    const headers = jest.fn();
+    for (const value of [['7', '8'], undefined, null, '7']) {
+      const item = withPost('listNotes', { parameters, requestBody: undefined });
+      const { run } = await start({ global: [{ ...id, inject: () => value }] }, [item], {
+        headersMapper: (_context: unknown, sent: Headers) => {
+          headers(sent.get('id'));
+          return sent;
+        },
+      } as never);
+      await sentBy({ run } as never);
+    }
+
+    expect(headers.mock.calls).toEqual([['1'], ['1'], ['1'], ['7']]);
+  });
+
+  it('is tried only in the places it is set in', async () => {
+    // Trying a value builds a request to this address
+    let tries = 0;
+    const { URL } = globalThis;
+    class CountedUrl extends URL {
+      constructor(url: string | URL, base?: string | URL) {
+        super(url, base);
+        if (this.origin === 'http://localhost') tries += 1;
+      }
+    }
+    const triesBeside = async (others: number) => {
+      const ofOthers = Array.from({ length: others }, (_, index) => ({ name: `p${index}`, in: 'query', schema: text }));
+      const inBoth = ['query', 'header'].map((place) => ({ name: 'id', in: place, schema: text }));
+      const item = withPost('listNotes', { parameters: [...inBoth, ...ofOthers], requestBody: undefined });
+      const started = await start({ global: [id] }, [item]);
+      tries = 0;
+      await sentBy(started, Object.fromEntries(ofOthers.map(({ name }) => [name, 'a'])));
+      return tries;
+    };
+
+    globalThis.URL = CountedUrl;
+    try {
+      const alone = await triesBeside(1);
+
+      expect(alone).toBeGreaterThan(0);
+      expect(await triesBeside(30)).toBe(alone);
+    } finally {
+      globalThis.URL = URL;
+    }
+  });
+
+  it('is named in one warning, without the value, when it is left out', async () => {
+    const logger = createMockLogger();
+    // What a call sends as `filter.id` is dropped, and nothing is meant to be there
+    const filter = { name: 'filter', in: 'query', schema: { type: 'object', additionalProperties: true } };
+    const parameters = [...['header', 'query'].map((place) => ({ name: 'id', in: place, schema: text })), filter];
+    const adapterOf = async () => {
+      const item = withPost('addText', { parameters });
+      const started = await start({ global: [{ ...id, inject: () => '7\n8' }] }, [item], { logger });
+      logger.warn.mockClear();
+      return started;
+    };
+
+    await sentBy(await adapterOf(), { title: 'a' });
+    expect(logger.warn.mock.calls).toEqual([
+      [
+        "[OpenAPI Adapter: notes] 'headerId' (header) of 'addText': the injected text is left out, " +
+          'because the request cannot carry it there',
+      ],
+    ]);
+    await sentBy(await adapterOf(), { title: 'a' });
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('is sent as it is in a parameter that is JSON, and in the input of that very name', async () => {

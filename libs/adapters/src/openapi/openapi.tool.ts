@@ -2,19 +2,21 @@ import { type McpOpenAPITool } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
+import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
 
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
 import {
   assertNoneRefused,
   setInjected,
+  shortened,
   takenNames,
+  textOfPlace,
   withObjectDefaults,
   withoutInjected,
   type InjectedValue,
   type TakenNames,
 } from './openapi.injected-inputs';
-import { placesOfTransform } from './openapi.injected-places';
+import { placesOfTransform, type OnLeftOut } from './openapi.injected-places';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -24,6 +26,25 @@ import type {
   PostToolTransformContext,
 } from './openapi.types';
 import { applyAdditionalHeaders, buildRequest, parseResponse } from './openapi.utils';
+
+/** The places a warning names, each once in a process: also when the tools are built again. */
+const warnedPlaces = new Set<string>();
+
+/** Writes a warning for what is left out of a place of a request. */
+function warnOfLeftOut(tool: McpOpenAPITool, adapter: string, logger: FrontMcpLogger): OnLeftOut {
+  return (place, text) => {
+    const shown = textOfPlace(place);
+    const key = JSON.stringify([adapter, tool.name, shown]);
+    if (warnedPlaces.has(key)) return;
+    warnedPlaces.add(key);
+    const sentIn = place.sentIn ?? tool.mapper.find(({ inputKey }) => inputKey === place.inputKey)?.type;
+    logger.warn(
+      escapeControlCharacters(
+        `[OpenAPI Adapter: ${adapter}] '${shortened(shown)}' (${sentIn}) of '${shortened(tool.name)}': ${text}`,
+      ),
+    );
+  };
+}
 
 /** JSON Schema type from Zod v4 */
 type JsonSchema = JSONSchema.JSONSchema;
@@ -45,6 +66,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
   const toolTransform = metadata.adapter?.toolTransform ?? {};
   const postToolTransform = metadata.adapter?.postToolTransform;
   const injectedPlaces = inputTransforms.flatMap(placesOfTransform);
+  const onLeftOut = warnOfLeftOut(openapiTool, options.name, logger);
 
   // Validate and parse x-frontmcp extension from OpenAPI spec
   const frontmcpValidation = validateFrontMcpExtension(metadata.frontmcp, openapiTool.name, logger);
@@ -170,7 +192,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
       env: process.env,
       tool: openapiTool,
     };
-    const injectedInput = await injectTransformedValues(input, inputTransforms, taken, transformContext);
+    const injectedInput = await injectTransformedValues(input, inputTransforms, taken, transformContext, onLeftOut);
 
     // 2. Resolve security from context, and from the input for the schemes it carries. Whether the
     // operation is authenticated is decided on the request as built (step 5b), after
@@ -444,6 +466,7 @@ async function injectTransformedValues(
   transforms: InputTransform[],
   taken: TakenNames,
   ctx: InputTransformContext,
+  onLeftOut: OnLeftOut,
 ): Promise<Record<string, unknown>> {
   // Validate input is a plain object to prevent prototype pollution
   if (!isPlainObject(input)) {
@@ -467,7 +490,7 @@ async function injectTransformedValues(
   }
 
   const result = withoutInjected(withObjectDefaults(ctx.tool, input, places), places, taken);
-  setInjected(ctx.tool, result, taken, values);
+  setInjected(ctx.tool, result, taken, values, onLeftOut);
   return result;
 }
 
