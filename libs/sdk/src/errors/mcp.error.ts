@@ -720,29 +720,44 @@ function nestedIssueLists(issue: unknown): unknown[][] | undefined {
   return Array.isArray(nested) && nested.every(Array.isArray) ? (nested as unknown[][]) : undefined;
 }
 
-/** How many issues an issue stands for: itself and every issue nested in it. */
-function countIssues(issue: unknown): number {
+/** The issues an InvalidInputError leaves out, and the nested issue lists it has kept or counted so far. */
+interface IssueBudget {
+  left: number;
+  omitted: number;
+  readonly lists: Set<unknown>;
+}
+
+/**
+ * How many issues an issue stands for: itself and every issue nested in it. A list of nested issues that several issues
+ * share counts once, with the first of them.
+ */
+function countIssues(issue: unknown, lists: Set<unknown>): number {
   let count = 0;
   const pending: unknown[] = [issue];
   while (pending.length > 0) {
     count += 1;
-    for (const branch of nestedIssueLists(pending.pop()) ?? []) for (const nested of branch) pending.push(nested);
+    const nested = nestedIssueLists(pending.pop());
+    if (!nested || lists.has(nested)) continue;
+    lists.add(nested);
+    for (const branch of nested) for (const nestedIssue of branch) pending.push(nestedIssue);
   }
   return count;
 }
 
 /** The first `budget.left` issues of a list, with the nested lists of union issues cut to the same budget. */
-function keepIssues(issues: readonly unknown[], budget: { left: number; omitted: number }): unknown[] {
+function keepIssues(issues: readonly unknown[], budget: IssueBudget, isCounted = false): unknown[] {
   const kept: unknown[] = [];
   for (const issue of issues) {
     if (budget.left <= 0) {
-      budget.omitted += countIssues(issue);
+      if (!isCounted) budget.omitted += countIssues(issue, budget.lists);
       continue;
     }
     budget.left -= 1;
     const nested = nestedIssueLists(issue);
     if (nested) {
-      kept.push({ ...(issue as object), errors: nested.map((branch) => keepIssues(branch, budget)) });
+      const isShared = budget.lists.has(nested);
+      budget.lists.add(nested);
+      kept.push({ ...(issue as object), errors: nested.map((branch) => keepIssues(branch, budget, isShared)) });
     } else {
       kept.push(issue);
     }
@@ -754,7 +769,7 @@ function keepIssues(issues: readonly unknown[], budget: { left: number; omitted:
  * Invalid input validation error.
  *
  * A list of issues is kept to its first {@link MAX_REPORTED_VALIDATION_ISSUES}; `omittedValidationErrors` counts
- * the rest, and the message names how many were left out.
+ * the rest, a list of nested issues that several issues share once, and the message names how many were left out.
  */
 export class InvalidInputError extends PublicMcpError {
   readonly validationErrors?: any;
@@ -764,7 +779,7 @@ export class InvalidInputError extends PublicMcpError {
   constructor(message = 'Invalid input: validation failed', validationErrors?: any) {
     super(message, 'INVALID_INPUT', 400);
     if (Array.isArray(validationErrors)) {
-      const budget = { left: MAX_REPORTED_VALIDATION_ISSUES, omitted: 0 };
+      const budget = { left: MAX_REPORTED_VALIDATION_ISSUES, omitted: 0, lists: new Set() };
       this.validationErrors = keepIssues(validationErrors, budget);
       this.omittedValidationErrors = budget.omitted;
     } else {
