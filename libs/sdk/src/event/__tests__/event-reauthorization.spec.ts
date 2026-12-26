@@ -192,3 +192,18 @@ describe('the tenant of a stored owner', () => {
     expect(mayKeepOwner({ auth }, { ...earlier, subscriber })).toBe(kept);
   });
 });
+
+describe('the subscription of a person an ID-JAG named', () => {
+  const claims = { iss: IDP, sub: 'ada', id_jag: { iss: PARTNER, entry: 'entry-1' } };
+
+  it('is kept only while the server says that their provider still has an entry', () => {
+    const record = recordOf(callerOf(claims));
+    for (const hasEntry of [true, false]) {
+      const mayKeepAssertedOwner = jest.fn(() => hasEntry);
+      expect(mayKeepOwner({ auth: { mayKeepAssertedOwner } }, record)).toBe(hasEntry);
+      expect(mayKeepAssertedOwner).toHaveBeenCalledWith(
+        expect.objectContaining({ idJagEntry: { issuer: PARTNER, entry: 'entry-1' } }),
+      );
+    }
+  });
+});

@@ -18,7 +18,7 @@
  */
 import 'reflect-metadata';
 
-import { buildDpopChallenge, isUnverifiedEmail, type TokenBindingRefusal } from '@frontmcp/auth';
+import { buildDpopChallenge, type TokenBindingRefusal } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import {
@@ -34,7 +34,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
-import { WORKLOAD_TOKEN_REVOKED } from '../../common/utils/workload-owner.utils';
+import { revokedTokenDescription } from '../../common/utils/workload-owner.utils';
 import { dpopAlgorithmsOf, dpopOptionsOf, presentedTokenOf, tokenBindingRefusal } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
@@ -119,7 +119,7 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
     if (!result.ok) return this.refuseToken(result.error ?? 'Token verification failed');
 
     const payload = result.payload ?? {};
-    if (!(await this.isTokenLive(payload))) return this.refuseToken(WORKLOAD_TOKEN_REVOKED);
+    if (!(await this.isTokenLive(payload))) return this.refuseToken(revokedTokenDescription(payload));
 
     const sub = (payload['sub'] as string | undefined) ?? result.sub;
     if (!sub) return this.refuseToken('Token has no subject');
@@ -131,7 +131,9 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
     const body: Record<string, unknown> = { sub };
     if (typeof payload['email'] === 'string') {
       body['email'] = payload['email'];
-      if (isUnverifiedEmail(payload)) body['email_verified'] = false;
+      // This server marks an unverified email in its own tokens, and says nothing about a verified one
+      const verified = payload['email_verified'];
+      if (verified === false || verified === 'false') body['email_verified'] = false;
     }
     if (typeof payload['name'] === 'string') body['name'] = payload['name'];
     if (typeof payload['picture'] === 'string') body['picture'] = payload['picture'];
@@ -163,7 +165,7 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
     );
   }
 
-  /** A WAG token answers only while its entry is live, as at session verification. */
+  /** The token of an assertion grant answers only while its entry is live, as at session verification. */
   private async isTokenLive(claims: Record<string, unknown>): Promise<boolean> {
     const auth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
     return auth?.isIssuedTokenLive ? auth.isIssuedTokenLive(claims) : true;

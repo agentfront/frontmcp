@@ -5,6 +5,8 @@
  */
 import 'reflect-metadata';
 
+import { DpopKey } from '@frontmcp/auth';
+
 import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   approveClient,
@@ -15,6 +17,7 @@ import {
   exchangeCode,
   httpGet,
   inputValue,
+  PKCE_VERIFIER,
   postForm,
   redirectParams,
 } from '../../__test-utils__/helpers/oauth-flow.helpers';
@@ -150,6 +153,31 @@ describe('the times of a grant in local mode', () => {
     expect(claims).not.toHaveProperty('auth_time');
     expect(claims['frontmcp_grant_start']).toBe(Math.floor(record.createdAt / 1000));
   });
+
+  it('counts the grant of a token bound to a DPoP key too, also after a refresh', async () => {
+    const before = nowSeconds();
+    const server = await localServer({}, { dpop: {} });
+    const key = await DpopKey.generate();
+    const issued = async (form: Record<string, string>) => {
+      const headers = { dpop: await key.proof('POST', `http://${HOST}/oauth/token`) };
+      const response = await postForm(server.handler, '/oauth/token', { ...form, client_id: CLIENT_ID }, HOST, headers);
+      const body = (await response.json()) as Record<string, unknown>;
+      return { claims: decodeJwtPayload(String(body['access_token'])), refreshToken: String(body['refresh_token']) };
+    };
+    const code = redirectParams(await submitSignIn(server)).get('code') ?? '';
+
+    const first = await issued({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: REDIRECT_URI,
+      code_verifier: PKCE_VERIFIER,
+    });
+    const next = await issued({ grant_type: 'refresh_token', refresh_token: first.refreshToken });
+
+    for (const { claims } of [first, next]) expect(claims['cnf']).toEqual({ jkt: key.thumbprint });
+    expect(first.claims['frontmcp_grant_start']).toBeGreaterThanOrEqual(before);
+    expect(next.claims['frontmcp_grant_start']).toBe(first.claims['frontmcp_grant_start']);
+  });
 });
 
 describe('the times of a grant in remote mode', () => {
@@ -189,6 +217,7 @@ describe('the times of a grant in remote mode', () => {
 
       expect([claims['auth_time'], refreshed['auth_time']]).toEqual([before - 20 * DAY, before - 20 * DAY]);
       expect(claims['frontmcp_grant_start']).toBeGreaterThanOrEqual(before);
+      expect(refreshed['frontmcp_grant_start']).toBe(claims['frontmcp_grant_start']);
       expect(record?.grantTimes?.startedAt).toBeGreaterThanOrEqual(before * 1000);
     }
   });

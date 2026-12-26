@@ -1,5 +1,5 @@
 import { type AssertionGrantEntryFields, type IdJagGrantEntry } from '../../assertion-grants/assertion-grants.types';
-import { idJagClaimsSayWhoseUser, unlistedIdJagTenantOf } from '../id-jag.people';
+import { idJagClaimsSayWhoseUser, idJagTokenTenantOf } from '../id-jag.people';
 
 const IDP = 'https://idp.example.com';
 const OWN = 'https://own.example.com';
@@ -38,27 +38,32 @@ describe('idJagClaimsSayWhoseUser', () => {
   });
 });
 
-describe('unlistedIdJagTenantOf', () => {
+describe('idJagTokenTenantOf', () => {
   const claims = { sub: 'dana', org: 'globex' };
-  const tenant = 'org';
+  const options = { tenant: 'org', ownIssuer: undefined };
 
-  it('is the tenant the entry does not list', () => {
-    expect(unlistedIdJagTenantOf(entry({ tenants: ['acme'] }), claims, { tenant, ownIssuer: undefined })).toBe(
-      'globex',
-    );
-    expect(unlistedIdJagTenantOf(entry(), claims, { tenant, ownIssuer: undefined })).toBe('globex');
+  it('names the tenant the entry does not list as unlisted', () => {
+    const refused = { tenant: undefined, accepted: false, unlistedTenant: 'globex' };
+    expect(idJagTokenTenantOf(entry({ tenants: ['acme'] }), claims, options)).toEqual(refused);
+    expect(idJagTokenTenantOf(entry(), claims, options)).toEqual(refused);
   });
 
-  it('is undefined for a listed tenant, for a token that names none, and without auth.tenant', () => {
+  it('accepts a listed tenant, and any token without auth.tenant', () => {
     const listed = entry({ tenants: ['globex'] });
+    expect(idJagTokenTenantOf(listed, claims, options)).toEqual({ tenant: 'globex', accepted: true });
+    const withoutTenant = { tenant: undefined, ownIssuer: undefined };
+    expect(idJagTokenTenantOf(entry(), claims, withoutTenant)).toEqual({ tenant: undefined, accepted: true });
+  });
 
-    expect(unlistedIdJagTenantOf(listed, claims, { tenant, ownIssuer: undefined })).toBeUndefined();
-    expect(unlistedIdJagTenantOf(entry(), { sub: 'dana' }, { tenant, ownIssuer: undefined })).toBeUndefined();
-    expect(unlistedIdJagTenantOf(entry(), claims, { tenant: undefined, ownIssuer: undefined })).toBeUndefined();
+  it('accepts a token that names no tenant only without auth.tenantRequired', () => {
+    const unnamed = { sub: 'dana' };
+    expect(idJagTokenTenantOf(entry(), unnamed, options)).toEqual({ tenant: undefined, accepted: false });
+    expect(idJagTokenTenantOf(entry(), unnamed, { ...options, tenantRequired: false }).accepted).toBe(true);
   });
 
   it("limits the server's own provider only by the tenants of its entry", () => {
-    expect(unlistedIdJagTenantOf(entry(), claims, { tenant, ownIssuer: IDP })).toBeUndefined();
-    expect(unlistedIdJagTenantOf(entry({ tenants: ['acme'] }), claims, { tenant, ownIssuer: IDP })).toBe('globex');
+    const own = { ...options, ownIssuer: IDP };
+    expect(idJagTokenTenantOf(entry(), claims, own)).toEqual({ tenant: 'globex', accepted: true });
+    expect(idJagTokenTenantOf(entry({ tenants: ['acme'] }), claims, own).unlistedTenant).toBe('globex');
   });
 });

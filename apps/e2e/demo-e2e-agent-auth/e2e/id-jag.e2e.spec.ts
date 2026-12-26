@@ -16,7 +16,7 @@ import {
   TokenEndpointError,
 } from '@frontmcp/auth';
 import { expect, McpTestClient, TestServer } from '@frontmcp/testing';
-import { generateCodeVerifier, sha256Base64url } from '@frontmcp/utils';
+import { generateCodeVerifier, randomUUID, sha256Base64url } from '@frontmcp/utils';
 
 const SERVER_ENTRY = 'apps/e2e/demo-e2e-agent-auth/src/main.ts';
 const IDP_ISSUER = 'https://idp.agent-auth.example.test';
@@ -75,7 +75,7 @@ function startIdentityProvider(): Promise<void> {
 }
 
 function signIdJag(claims: Record<string, unknown>): Promise<string> {
-  return new SignJWT({ iss: IDP_ISSUER, sub: 'U-dana', client_id: AGENT_ID, jti: `jti-${Date.now()}`, ...claims })
+  return new SignJWT({ iss: IDP_ISSUER, sub: 'U-dana', client_id: AGENT_ID, jti: randomUUID(), ...claims })
     .setProtectedHeader({ alg: 'ES256', typ: 'oauth-id-jag+jwt' })
     .setIssuedAt()
     .setExpirationTime('5m')
@@ -131,6 +131,7 @@ describe('ID-JAG (SEP-990)', () => {
       clientId: AGENT_ID,
       clientSecret: AGENT_SECRET,
       assertion: jag.access_token,
+      resource: baseUrl,
     });
     expect(token).toMatchObject({ token_type: 'Bearer', scope: 'chat.read' });
     expect(token).not.toHaveProperty('refresh_token');
@@ -218,7 +219,7 @@ describe('ID-JAG (SEP-990)', () => {
     await expect(failure).rejects.toMatchObject({ error: 'invalid_grant' });
   });
 
-  it('redeems the same ID-JAG twice while it is valid', async () => {
+  it('redeems an ID-JAG once', async () => {
     const assertion = await signIdJag({ aud: `${baseUrl}`, scope: 'chat.read' });
     const redeem = () =>
       redeemIdJag({
@@ -229,24 +230,19 @@ describe('ID-JAG (SEP-990)', () => {
       });
 
     await expect(redeem()).resolves.toMatchObject({ token_type: 'Bearer' });
-    await expect(redeem()).resolves.toMatchObject({ token_type: 'Bearer' });
+    await expect(redeem()).rejects.toMatchObject({ status: 400, error: 'invalid_grant' });
   });
 
-  it('ignores a resource that is not a string in a JSON token request, as an ID-JAG takes none', async () => {
-    const response = await fetch(`${baseUrl}/oauth/token`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Basic ${Buffer.from(`${AGENT_ID}:${AGENT_SECRET}`).toString('base64')}`,
-      },
-      body: JSON.stringify({
-        grant_type: JWT_BEARER_GRANT_TYPE,
-        assertion: await signIdJag({ aud: `${baseUrl}`, scope: 'chat.read' }),
-        resource: null,
-      }),
+  it('answers invalid_target when the request names another resource', async () => {
+    const failure = redeemIdJag({
+      tokenEndpoint: `${baseUrl}/oauth/token`,
+      clientId: AGENT_ID,
+      clientSecret: AGENT_SECRET,
+      assertion: await signIdJag({ aud: `${baseUrl}`, scope: 'chat.read' }),
+      resource: 'https://other-mcp.example',
     });
 
-    expect(response.status).toBe(200);
+    await expect(failure).rejects.toMatchObject({ status: 400, error: 'invalid_target' });
   });
 
   it('refuses a person sign-in whose subject starts with wag:, and signs in another', async () => {

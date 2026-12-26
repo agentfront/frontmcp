@@ -9,6 +9,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { randomUUID, sha256Base64url } from '@frontmcp/utils';
 
+import { assertNamesNoGrantEntry } from '../assertion-grants/assertion-grants.tokens';
 import { AuthFlowError } from '../errors/auth-internal.errors';
 import { AuthorizationRowNames, type AuthorizationKeyHashSecret } from './authorization-row-names';
 import { grantEndsAt, grantTimesAt, grantTimesOf, type GrantTimes } from './grant-times';
@@ -485,6 +486,7 @@ export function refreshTokenFamilyOfCode(code: string): string {
  * it is shared by every {@link AuthorizationStore} implementation.
  */
 export function buildCodeRecord(params: CreateCodeRecordParams): AuthorizationCodeRecord {
+  assertNamesNoGrantEntry(params.customClaims);
   const now = Date.now();
   return {
     code: generateAuthorizationCode(),
@@ -554,6 +556,7 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
  * Build a refresh token record with defaults.
  */
 export function buildRefreshTokenRecord(params: CreateRefreshTokenRecordParams): RefreshTokenRecord {
+  assertNamesNoGrantEntry(params.customClaims);
   const now = Date.now();
   const familyId = params.familyId ?? randomUUID();
   const grantTimes = grantTimesAt(now, params.grantTimes);

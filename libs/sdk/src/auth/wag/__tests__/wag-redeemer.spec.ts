@@ -11,8 +11,9 @@ import type { GuardManager } from '@frontmcp/guard';
 import { MemoryStorageAdapter, StorageNotSupportedError, type StorageAdapter } from '@frontmcp/utils';
 
 import { FrontMcpLogger } from '../../../common/interfaces/logger.interface';
+import { AssertionGrantStartupError, prepareAssertionReplayStore } from '../../assertion-replay-store';
 import { WagRedeemer, type WagRedeemerDeps, type WagRedeemerOptions } from '../wag-redeemer';
-import { bindStaticWagEntries, prepareWagReplayStore, WagStartupError } from '../wag-startup';
+import { bindStaticWagEntries, checkCompareAndSet } from '../wag-startup';
 import type { WagSpan, WagTracer } from '../wag-telemetry';
 
 const ISSUER = 'https://mcp.example.com';
@@ -511,7 +512,7 @@ describe('WagRedeemer telemetry', () => {
   });
 });
 
-describe('prepareWagReplayStore', () => {
+describe('prepareAssertionReplayStore', () => {
   const kvAdapter = async (): Promise<StorageAdapter> => {
     const kv = await memory();
     jest.spyOn(kv, 'setIfAbsent').mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'kv'));
@@ -522,19 +523,19 @@ describe('prepareWagReplayStore', () => {
   it('refuses a store without a conditional write unless allowPerInstanceReplay is set', async () => {
     const logger = new CapturingLogger();
     await expect(
-      prepareWagReplayStore({
+      prepareAssertionReplayStore({
         persistent: await kvAdapter(),
         allowPerInstanceReplay: false,
         deployment: 'standalone',
         logger,
         createMemory: memory,
       }),
-    ).rejects.toBeInstanceOf(WagStartupError);
+    ).rejects.toBeInstanceOf(AssertionGrantStartupError);
   });
 
   it('uses memory with one warning when allowPerInstanceReplay is set for a store without a conditional write', async () => {
     const logger = new CapturingLogger();
-    const store = await prepareWagReplayStore({
+    const store = await prepareAssertionReplayStore({
       persistent: await kvAdapter(),
       allowPerInstanceReplay: true,
       deployment: 'standalone',
@@ -546,16 +547,20 @@ describe('prepareWagReplayStore', () => {
   });
 
   it.each(['serverless', 'distributed'])('refuses memory in a %s deployment unless allowed', async (deployment) => {
-    const logger = new CapturingLogger();
-    const setup = { persistent: undefined, deployment, logger, createMemory: memory };
-    await expect(prepareWagReplayStore({ ...setup, allowPerInstanceReplay: false })).rejects.toThrow(deployment);
-    await prepareWagReplayStore({ ...setup, allowPerInstanceReplay: true });
-    expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
+    // Without a token storage, and with one that a host configured as memory
+    for (const persistent of [undefined, await memory()]) {
+      const logger = new CapturingLogger();
+      const setup = { persistent, deployment, logger, createMemory: memory };
+      const refused = prepareAssertionReplayStore({ ...setup, allowPerInstanceReplay: false });
+      await expect(refused).rejects.toThrow(deployment);
+      await prepareAssertionReplayStore({ ...setup, allowPerInstanceReplay: true });
+      expect(logger.lines.filter((line) => line.level === 'warn')).toHaveLength(1);
+    }
   });
 
   it('warns once, naming the deployment, for memory in a single-instance deployment', async () => {
     const logger = new CapturingLogger();
-    await prepareWagReplayStore({
+    await prepareAssertionReplayStore({
       persistent: undefined,
       allowPerInstanceReplay: false,
       deployment: 'standalone',
@@ -565,19 +570,6 @@ describe('prepareWagReplayStore', () => {
     const warnings = logger.lines.filter((line) => line.level === 'warn');
     expect(warnings).toHaveLength(1);
     expect(String(warnings[0].args[0])).toContain('standalone');
-  });
-
-  it('refuses a store without compare-and-set when an entry sets maxAgents', async () => {
-    const logger = new CapturingLogger();
-    const persistent = await memory();
-    jest
-      .spyOn(persistent, 'setIfEquals')
-      .mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'custom adapter'));
-    const setup = { persistent, allowPerInstanceReplay: false, deployment: 'standalone', logger, createMemory: memory };
-    await expect(prepareWagReplayStore({ ...setup, agentCapEntry: 'acme' })).rejects.toThrow(
-      "auth.assertionGrants entry 'acme' sets maxAgents",
-    );
-    await expect(prepareWagReplayStore(setup)).resolves.toBe(persistent);
   });
 
   it('keeps a persistent store with a conditional write, silently', async () => {
@@ -591,7 +583,7 @@ describe('prepareWagReplayStore', () => {
       setIfAbsent: (name: string, value: string, options?: { ttlSeconds?: number }) =>
         persistent.setIfAbsent(name, value, options),
     } as unknown as StorageAdapter;
-    const store = await prepareWagReplayStore({
+    const store = await prepareAssertionReplayStore({
       persistent: shared,
       allowPerInstanceReplay: false,
       deployment: 'distributed',
@@ -600,6 +592,16 @@ describe('prepareWagReplayStore', () => {
     });
     expect(store).toBe(shared);
     expect(logger.lines).toEqual([]);
+  });
+});
+
+describe('checkCompareAndSet', () => {
+  it('refuses a store without compare-and-set, naming the entry that sets maxAgents', async () => {
+    const store = await memory();
+    await expect(checkCompareAndSet(store, 'acme')).resolves.toBeUndefined();
+
+    jest.spyOn(store, 'setIfEquals').mockRejectedValue(new StorageNotSupportedError('setIfEquals', 'custom adapter'));
+    await expect(checkCompareAndSet(store, 'acme')).rejects.toThrow("auth.assertionGrants entry 'acme' sets maxAgents");
   });
 });
 

@@ -252,7 +252,7 @@ const jwtBearerGrant = z.object({
   client_assertion: z.string().optional(),
   /** Space-delimited scopes, within those the ID-JAG names */
   scope: z.string().optional(),
-  /** The protected resource a workload token is for (RFC 8707); checked for a WAG only, ignored for an ID-JAG */
+  /** The protected resource the token is for (RFC 8707), in whatever form it arrived: each profile checks it */
   resource: z.unknown().optional(),
 });
 
@@ -827,7 +827,7 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     this.respond(httpRespond.json({ ...response.body }, { status: response.status, headers }));
   }
 
-  /** Redeem an ID-JAG: `client_id` and client authentication are required, and run before any key retrieval. */
+  /** Redeem an ID-JAG for the client that `client_id` names; see `IdJagRedeemer` for the order of the checks. */
   private async redeemIdJag(body: z.infer<typeof jwtBearerGrant>, localAuth: LocalPrimaryAuth): Promise<void> {
     const clientId = body.client_id;
     if (clientId === undefined) {
@@ -848,12 +848,13 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     }
     // The token's audience is this resource on the pinned issuer's origin, never one taken from another request Host
     const audience = localAuth.assertionGrantResource(this.rawInput.request);
-    const result = await localAuth.issueIdJagToken({
+    const result = await localAuth.redeemIdJag({
       clientId,
       clientSecret: body.client_secret,
       clientAssertion: this.clientAssertion(body, localAuth),
       assertion: body.assertion,
       requestedScopes: body.scope ? body.scope.split(' ').filter(Boolean) : [],
+      resource: body.resource,
       audience,
       issuer,
       isThisResource: (resource) => resourceUriMatches(resource, audience),

@@ -29,8 +29,10 @@ export interface IdJagRequest extends TokenEndpointClient {
 }
 
 export interface IdJagRedemption extends TokenEndpointClient {
-  /** The ID-JAG the identity provider issued. */
+  /** The ID-JAG the identity provider issued: redeem it once, and ask for a new one after any failure. */
   assertion: string;
+  /** The MCP server's resource identifier (RFC 9728). */
+  resource?: string;
   scope?: string;
   /** Extra headers, such as a `DPoP` proof. */
   headers?: Record<string, string>;
@@ -77,6 +79,7 @@ export async function redeemIdJag(redemption: IdJagRedemption): Promise<TokenEnd
     {
       grant_type: JWT_BEARER_GRANT_TYPE,
       assertion: redemption.assertion,
+      ...(redemption.resource && { resource: redemption.resource }),
       ...(redemption.scope && { scope: redemption.scope }),
     },
     redemption.headers,

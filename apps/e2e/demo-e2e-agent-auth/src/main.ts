@@ -6,7 +6,8 @@
  * (then FRONTMCP_ALLOWED_HOSTS names the addresses). HOST_CHECK=off turns DNS-rebinding protection off. People sign
  * in as the `username` they type. DPoP-bound tokens are on; DPOP_REQUIRED=1 refuses bearer tokens. WAG_PLATFORM
  * (the base URL of a workload identity platform) adds the wag entries of its issuers, and with IDP_JWKS a wag entry on
- * the identity provider's issuer and an id-jag-only partner issuer.
+ * the identity provider's issuer and an id-jag-only partner issuer. ASSISTANTS (the base URL of a server that publishes
+ * their documents) adds the id-jag entries of two customers' assistants, clients known by the URL of their document.
  */
 import type { AssertionGrantEntry } from '@frontmcp/auth';
 import { FrontMcp, LogLevel } from '@frontmcp/sdk';
@@ -16,6 +17,7 @@ import { ChatApp } from './apps/chat';
 const port = parseInt(process.env['PORT'] ?? '50720', 10);
 const idpJwks = process.env['IDP_JWKS'];
 const wagPlatform = process.env['WAG_PLATFORM'];
+const assistants = process.env['ASSISTANTS'];
 const publicUrlPinned = !!process.env['FRONTMCP_PUBLIC_URL'];
 const localIssuerPinned = !publicUrlPinned && process.env['ISSUER_PIN'] !== 'off';
 const IDP_ISSUER = 'https://idp.agent-auth.example.test';
@@ -62,8 +64,30 @@ function wagEntries(platform: string): AssertionGrantEntry[] {
   ];
 }
 
+/** Two workspaces of one chat platform, and an assistant of the first one's customer: `acme` twice, and `globex`. */
+function assistantEntries(base: string): AssertionGrantEntry[] {
+  const entry = (id: string, issuer: string, tenant: string): AssertionGrantEntry => ({
+    profile: 'id-jag',
+    id,
+    issuer: `${base}/${issuer}`,
+    discovery: true,
+    subjectPrefix: `${id}:`,
+    tenant,
+    organization: tenant,
+  });
+  return [
+    entry('acme-chat', 'chat/issuers/ws_acme', 'acme'),
+    entry('globex-chat', 'chat/issuers/ws_globex', 'globex'),
+    entry('acme-assistant', 'assistant/issuers/org_acme', 'acme'),
+  ];
+}
+
 function assertionGrantIssuers(): AssertionGrantEntry[] | undefined {
-  const issuers = [...(idpJwks ? idJagEntries(idpJwks) : []), ...(wagPlatform ? wagEntries(wagPlatform) : [])];
+  const issuers = [
+    ...(idpJwks ? idJagEntries(idpJwks) : []),
+    ...(wagPlatform ? wagEntries(wagPlatform) : []),
+    ...(assistants ? assistantEntries(assistants) : []),
+  ];
   return issuers.length > 0 ? issuers : undefined;
 }
 
@@ -89,6 +113,8 @@ const grantIssuers = assertionGrantIssuers();
     tenantRequired: false,
     dpop: { required: process.env['DPOP_REQUIRED'] === '1' },
     ...(grantIssuers && { assertionGrants: { issuers: grantIssuers } }),
+    // The assistants' documents are on this machine
+    ...(assistants && { cimd: { security: { blockPrivateIPs: false, allowInsecureForTesting: true } } }),
     secureStore: { scope: 'user' },
     login: { fields: { username: { type: 'text', label: 'Username', required: true } } },
     authenticate: async (input) => ({ ok: true, sub: input.fields['username'] }),

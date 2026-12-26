@@ -163,6 +163,72 @@ describe('IdJagVerifier', () => {
   });
 });
 
+describe('IdJagVerifier with discovery', () => {
+  const issuer = 'https://auth.idp.example/issuers/ws_1';
+  const DISCOVERY = { jwks: undefined, discovery: true, issuer };
+
+  /** A verifier whose provider answers `documents` by URL, and what it was asked for. */
+  function discovering(documents: Record<string, unknown>, configured = DISCOVERY) {
+    const requested: string[] = [];
+    const verifier = new IdJagVerifier(
+      { issuers: [entry(configured)] },
+      {
+        resolveHost: async () => ({ allowed: true, reason: '', addresses: [{ address: '203.0.113.7', family: 4 }] }),
+        fetchFor: () => async (url: string | URL | Request) => {
+          requested.push(String(url));
+          const document = documents[String(url)];
+          return document === undefined ? new Response('no', { status: 404 }) : Response.json(document);
+        },
+      },
+    );
+    return { verifier, requested };
+  }
+
+  it("verifies under the keys the issuer's own metadata names", async () => {
+    const { verifier } = discovering({
+      [`${issuer}/.well-known/openid-configuration`]: { issuer, jwks_uri: 'https://auth.idp.example/jwks.json' },
+      'https://auth.idp.example/jwks.json': { keys: [jwk] },
+    });
+
+    expect(await refusalOf(verifier, await idJag({ iss: issuer }))).toBeUndefined();
+  });
+
+  it('refuses metadata of another issuer, and says so in the log only', async () => {
+    const { verifier } = discovering({
+      [`${issuer}/.well-known/openid-configuration`]: { issuer: IDP, jwks_uri: 'https://auth.idp.example/jwks.json' },
+      'https://auth.idp.example/jwks.json': { keys: [jwk] },
+    });
+
+    const failure = verifier.verify(check(await idJag({ iss: issuer })));
+
+    await expect(failure).rejects.toMatchObject({
+      reason: 'key_fetch_failed',
+      message: 'The identity assertion was refused',
+    });
+  });
+
+  it('reads keys on this machine only for an entry whose issuer is there', async () => {
+    const local = 'http://127.0.0.1:4000';
+    const keys = { [`${local}/jwks.json`]: { keys: [jwk] } };
+    const metadataOf = (name: string) => ({
+      [`${name}/.well-known/openid-configuration`]: { issuer: name, jwks_uri: `${local}/jwks.json` },
+    });
+
+    const onThisMachine = discovering({ ...metadataOf(local), ...keys }, { ...DISCOVERY, issuer: local });
+    expect(await refusalOf(onThisMachine.verifier, await idJag({ iss: local }))).toBeUndefined();
+
+    const elsewhere = discovering({ ...metadataOf(issuer), ...keys });
+    expect(await refusalOf(elsewhere.verifier, await idJag({ iss: issuer }))).toBe('key_fetch_failed');
+    expect(elsewhere.requested).not.toContain(`${local}/jwks.json`);
+  });
+
+  it('asks for nothing for an ID-JAG of another issuer', async () => {
+    const { verifier, requested } = discovering({});
+    expect(await refusalOf(verifier, await idJag({ iss: 'https://evil.example' }))).toBe('untrusted_issuer');
+    expect(requested).toEqual([]);
+  });
+});
+
 describe('redeemsIdJags', () => {
   it('is true with an id-jag entry and false with wag entries only or none', () => {
     const idJag: AssertionGrantEntryFields = { profile: 'id-jag', issuer: 'https://idp.example', jwks: { keys: [] } };
@@ -402,6 +468,38 @@ describe('auth.assertionGrants options', () => {
     expect(messagesOf(result)).toMatch(/share issuer|more than one id-jag entry/);
   });
 
+  it('takes one key source: jwks, jwksUri or discovery', () => {
+    expect(parse([{ issuer: IDP, discovery: true }]).success).toBe(true);
+    expect(parse([{ issuer: 'http://127.0.0.1:4000', discovery: true }]).success).toBe(true);
+    expect(messagesOf(parse([{ issuer: IDP }]))).toContain('need jwks, jwksUri or discovery: true');
+    expect(messagesOf(parse([{ issuer: IDP, discovery: true, jwks: keys }]))).toContain('leave out jwks and jwksUri');
+    expect(messagesOf(parse([{ issuer: 'http://acme.idp.example', discovery: true }]))).toContain(
+      'needs an https issuer',
+    );
+  });
+
+  it('takes one way to choose a tenant: tenant, audTenants or tenants', () => {
+    const one = { issuer: IDP, jwks: keys };
+    expect(parse([{ ...one, tenant: 'acme' }]).success).toBe(true);
+    expect(parse([{ ...one, audTenants: { 'ws-1': 'acme' } }]).success).toBe(true);
+    expect(messagesOf(parse([{ ...one, tenant: 'acme', tenants: ['acme'] }]))).toContain(
+      'tenant and tenants contradict each other',
+    );
+    expect(messagesOf(parse([{ ...one, tenant: 'acme', audTenants: { a: 'b' } }]))).toContain(
+      'tenant and audTenants contradict each other',
+    );
+    expect(messagesOf(parse([{ ...one, audTenants: {} }]))).toContain('at least one aud_tenant value');
+    expect(messagesOf(parse([{ ...one, audTenants: { 'ws-1': '' } }]))).toContain('must not be empty');
+  });
+
+  it('takes token and ID-JAG lifetimes up to an hour', () => {
+    const one = { issuer: IDP, jwks: keys };
+    expect(parse([{ ...one, accessTokenTtlSeconds: 3600, maxAssertionLifetimeSeconds: 3600 }]).success).toBe(true);
+    expect(parse([{ ...one, accessTokenTtlSeconds: 3601 }]).success).toBe(false);
+    expect(parse([{ ...one, maxAssertionLifetimeSeconds: 3601 }]).success).toBe(false);
+    expect(parse([{ ...one, maxAssertionLifetimeSeconds: 0 }]).success).toBe(false);
+  });
+
   it('keeps the tenants of several issuers apart', () => {
     const second = { issuer: 'https://other.idp', jwks: keys, subjectPrefix: 'other:' };
     expect(
@@ -461,6 +559,7 @@ describe('ID-JAG client', () => {
       tokenEndpoint: `${AS}oauth/token`,
       clientId: 'agent',
       assertion: 'jag',
+      resource: RESOURCE,
       headers: { dpop: 'proof' },
       fetch: fetchMock,
     });
@@ -470,6 +569,7 @@ describe('ID-JAG client', () => {
     expect(Object.fromEntries(init.body as URLSearchParams)).toEqual({
       grant_type: JWT_BEARER_GRANT_TYPE,
       assertion: 'jag',
+      resource: RESOURCE,
       client_id: 'agent',
     });
   });

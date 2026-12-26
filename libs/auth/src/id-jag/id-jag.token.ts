@@ -1,0 +1,196 @@
+// The access token an ID-JAG is redeemed for: its claims, its tenant, and the entry it stays tied to.
+import { base64urlEncode, canonicalJson, hkdfSha256, hmacSha256 } from '@frontmcp/utils';
+
+import { ID_JAG_PROFILE, JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
+import type {
+  AssertionGrantEntryFields,
+  AssertionGrantsOptions,
+  IdJagGrantEntry,
+} from '../assertion-grants/assertion-grants.types';
+import { wagTenantFor } from '../assertion-grants/wag/wag.claims';
+import { WAG_TOKEN_RESERVED_CLAIMS } from '../assertion-grants/wag/wag.redemption';
+import { wagTenantClaimFor } from '../assertion-grants/wag/wag.setup';
+import { resolveTenant, type TenantResolver } from '../authorities/authorities.context';
+import { normalizeIssuer } from '../jwks/jwks.utils';
+import { isUnverifiedEmail } from '../utils/sign-in-claims';
+import { issuerSubjectIdentifier, SUBJECT_ID_CLAIM } from '../utils/subject-identifier';
+import { ID_JAG_ENTRY_CLAIM } from './id-jag.constants';
+
+type Claims = Readonly<Record<string, unknown>>;
+
+/** Claims a token issued for an ID-JAG uses for another value, so its tenant is never written to one of them. */
+const RESERVED_CLAIMS: readonly string[] = [
+  ...WAG_TOKEN_RESERVED_CLAIMS,
+  SUBJECT_ID_CLAIM,
+  ID_JAG_ENTRY_CLAIM,
+  'email_verified',
+];
+
+/** Whether an entry is one of the `id-jag` profile. */
+export function isIdJagEntry(entry: AssertionGrantEntryFields): entry is IdJagGrantEntry {
+  return entry.profile === ID_JAG_PROFILE;
+}
+
+/**
+ * The tenant an entry puts the person of an ID-JAG in, or a refusal. The entry decides: its `tenant`, or the one
+ * `audTenants` maps `aud_tenant` to (undefined for an entry with neither). An `aud_tenant` the entry does not know is
+ * refused, and so is a `tenant` claim that names another tenant than the entry's, or one its `tenants` do not list.
+ */
+export function idJagTenantFor(
+  entry: Pick<IdJagGrantEntry, 'tenant' | 'audTenants' | 'tenants'>,
+  claims: Claims,
+): { tenant: string | undefined } | { refusal: 'wrong_tenant' } {
+  const refused = { refusal: 'wrong_tenant' } as const;
+  const chosen = wagTenantFor(entry, claims);
+  if ('refusal' in chosen) return refused;
+  const { aud_tenant: audTenant, tenant: named } = claims;
+  if (audTenant !== undefined && entry.audTenants === undefined && audTenant !== entry.tenant) return refused;
+  if (named === undefined) return chosen;
+  const mayName = chosen.tenant === undefined ? (entry.tenants ?? []) : [chosen.tenant];
+  return typeof named === 'string' && mayName.includes(named) ? chosen : refused;
+}
+
+/** Names the state of an entry in its tokens, see {@link idJagEntryKeys}. */
+export type IdJagEntryKeyOf = (entry: IdJagGrantEntry) => string;
+
+/** What the key of the entries' names is derived for, so it is no other key of the server. */
+const ENTRY_KEY_LABEL = 'frontmcp/id-jag-entry';
+
+/**
+ * Names each state of an entry under `secret`, the server's own (`JWT_SECRET`), which every instance has: the holder of
+ * a token cannot tell from the name what the entry says.
+ */
+export function idJagEntryKeys(secret: Uint8Array): IdJagEntryKeyOf {
+  const encoder = new TextEncoder();
+  const key = hkdfSha256(secret, new Uint8Array(0), encoder.encode(ENTRY_KEY_LABEL), 32);
+  return (entry) => base64urlEncode(hmacSha256(key, encoder.encode(entryState(entry))));
+}
+
+/**
+ * What tells one state of an entry from another: everything that decides whom it names and what their tokens may do.
+ * Its `id` (a name for logs) and its two lifetimes are left out, and lists count in any order.
+ */
+function entryState(entry: IdJagGrantEntry): string {
+  const { id: _id, accessTokenTtlSeconds: _ttl, maxAssertionLifetimeSeconds: _lifetime, ...settings } = entry;
+  const { jwks, tenants, apps, subjects = 'provider', subjectPrefix = '' } = settings;
+  const inAnyOrder = (values: readonly unknown[] | undefined) => values?.map((value) => canonicalJson(value)).sort();
+  return canonicalJson({
+    ...settings,
+    jwks: inAnyOrder(jwks?.keys),
+    tenants: inAnyOrder(tenants),
+    apps: inAnyOrder(apps),
+    subjects,
+    subjectPrefix,
+  });
+}
+
+/** The `id-jag` entry a token names: its issuer, and which state of the entry it was (`idJagEntryKeys`). */
+export interface IdJagEntryRef {
+  issuer: string;
+  entry: string;
+}
+
+/** The entry a token says it was issued under; undefined for a token that names none. */
+export function idJagEntryOf(claims: Claims): IdJagEntryRef | undefined {
+  const named = claims[ID_JAG_ENTRY_CLAIM];
+  if (typeof named !== 'object' || named === null) return undefined;
+  const { iss, entry } = named as Record<string, unknown>;
+  return typeof iss === 'string' && typeof entry === 'string' ? { issuer: iss, entry } : undefined;
+}
+
+/** What the access token of an ID-JAG is built from; nothing else reaches it. */
+export interface IdJagTokenInput {
+  entry: IdJagGrantEntry;
+  /** The name of the entry's state, see {@link idJagEntryKeys}. */
+  entryKey: string;
+  /** The person's subject, after the entry's prefix. */
+  subject: string;
+  clientId: string;
+  scopes: readonly string[];
+  /** The verified claims of the ID-JAG: its `email`, `email_verified`, `name` and `tenant` are read. */
+  asserted: Claims;
+  /** The tenant the entry chose, and the claim it is written to. */
+  tenant?: { claim: string; value: string };
+  dpopJkt?: string;
+  /** The apps the token reaches, when incremental authorization is on. */
+  authorizedApps?: readonly string[];
+  /** The issuing-server claim (`issuingServerClaim`), when the server has a name. */
+  issuingServer?: Claims;
+}
+
+/** The claims of an ID-JAG's access token, apart from `iss`, `aud`, `iat`, `exp` and `jti`. */
+export function idJagAccessTokenClaims(input: IdJagTokenInput): Record<string, unknown> {
+  const { entry, entryKey, subject, asserted, tenant } = input;
+  const { email, name, tenant: namedTenant } = asserted;
+  return {
+    sub: subject,
+    ...(entry.subjects !== 'server' && {
+      [SUBJECT_ID_CLAIM]: issuerSubjectIdentifier(normalizeIssuer(entry.issuer), subject),
+    }),
+    client_id: input.clientId,
+    gty: JWT_BEARER_GRANT_TYPE,
+    [ID_JAG_ENTRY_CLAIM]: { iss: entry.issuer, entry: entryKey },
+    scope: input.scopes.join(' '),
+    ...(email !== undefined && { email }),
+    ...(email !== undefined && isUnverifiedEmail(asserted) && { email_verified: false }),
+    ...(name !== undefined && { name }),
+    // An entry that chose the tenant writes it itself, so what the ID-JAG named is not copied beside it
+    ...(tenant ? { [tenant.claim]: tenant.value } : namedTenant !== undefined && { tenant: namedTenant }),
+    ...(input.authorizedApps && { authorized_apps: [...input.authorizedApps] }),
+    ...(input.dpopJkt !== undefined && { cnf: { jkt: input.dpopJkt } }),
+    ...input.issuingServer,
+  };
+}
+
+/**
+ * Why the server could not read back the tenant that an `id-jag` entry puts in its tokens (`tenant`, `audTenants`),
+ * naming the setting to change; undefined when it can.
+ */
+export function idJagTenantSetupProblem(
+  grants: AssertionGrantsOptions,
+  tenant: TenantResolver | undefined,
+  issuingServer: Claims,
+): string | undefined {
+  for (const entry of grants.issuers.filter(isIdJagEntry)) {
+    const label = `auth.assertionGrants entry '${entry.id ?? entry.issuer}'`;
+    const values = entry.tenant === undefined ? Object.values(entry.audTenants ?? {}) : [entry.tenant];
+    if (values.length === 0) continue;
+    if (tenant === undefined) return `${label} names a tenant, so auth.tenant must name the claim that carries it`;
+    const claim = wagTenantClaimFor(grants, tenant);
+    if (claim === undefined) {
+      return 'auth.tenant is a function, so auth.assertionGrants.tenantClaim must name the claim tokens carry the tenant in';
+    }
+    if (RESERVED_CLAIMS.includes(claim) || Object.hasOwn(issuingServer, claim)) {
+      return `Tokens issued for an ID-JAG cannot carry their tenant in '${claim}', a claim they use for another value`;
+    }
+    const unread = values.find((value) => !readsBack(entry, { claim, value }, tenant, issuingServer));
+    if (unread !== undefined) {
+      return `auth.tenant does not read the tenant of ${label} back from the claim '${claim}' of its tokens`;
+    }
+  }
+  return undefined;
+}
+
+/** Whether `auth.tenant` reads the tenant back from a sample token that carries it. */
+function readsBack(
+  entry: IdJagGrantEntry,
+  carried: { claim: string; value: string },
+  tenant: TenantResolver,
+  issuingServer: Claims,
+): boolean {
+  const sample = idJagAccessTokenClaims({
+    entry,
+    entryKey: '',
+    subject: 'startup-check',
+    clientId: 'startup-check',
+    scopes: [],
+    asserted: {},
+    tenant: carried,
+    issuingServer,
+  });
+  try {
+    return resolveTenant(sample, tenant) === carried.value;
+  } catch {
+    return false;
+  }
+}

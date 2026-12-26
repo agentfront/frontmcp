@@ -3436,7 +3436,7 @@ auth: { mode: 'transparent', provider: 'https://idp.example.com', tenant: 'org_i
 
 **Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** high
 
-In 1.x a tool call that needs an app the caller has not authorized answers with an "authorize this app" link, and whoever opens it first, within its 5 minutes, adds the app to that user's grant without signing in. 1.15.9 adds `incrementalAuth.requireSignIn: true`, which asks for the ordinary sign-in (the sign-in page in local mode, the identity provider in remote mode) and adds the app only when the same user signs in. In 2.0 that is the default, with one exception: a link opened in the browser that signed this user in on this server (the signed-in-browser cookie every ordinary sign-in sets in local and remote mode, whatever `connect.requireSignedInBrowser` says) adds the app without signing in again. The link is also bound to the client whose session got it: another client that presents it is refused with `access_denied`, and access tokens this server issues now carry `client_id`, so a signed-in person's principal names its `clientId`. The callback of a link sets no signed-in-browser cookie. `requireSignIn: true` keeps working; `requireSignIn: false` keeps the 1.x page, with a startup warning. Outside that browser a link cannot add the app where the sign-in cannot name the user it was made for: local mode refuses a link for a user a provider named with `access_denied`, and a sign-in that gives each sign-in a new subject ends with an error page that says to return `sub` from `authenticate()`. Unchanged: servers without `incrementalAuth.enabled`, and the grant a sign-in adds the app to. To prepare: make `authenticate` return a stable `sub` (or set `login.subject` to `per-account`) so the same user gets the same subject, or set `requireSignIn: false`. Verify: a link opened in another browser shows the sign-in page, and a sign-in as another user is refused.
+In 1.x a tool call that needs an app the caller has not authorized answers with an "authorize this app" link, and whoever opens it first, within its 5 minutes, adds the app to that user's grant without signing in. 1.15.9 adds `incrementalAuth.requireSignIn: true`, which asks for the ordinary sign-in (the sign-in page in local mode, the identity provider in remote mode) and adds the app only when the same user signs in. In 2.0 that is the default, with one exception: a link opened in the browser that signed this user in on this server (the signed-in-browser cookie every ordinary sign-in sets in local and remote mode, whatever `connect.requireSignedInBrowser` says) adds the app without signing in again. The link is also bound to the client whose session got it: another client that presents it is refused with `access_denied`, and access tokens this server issues now carry `client_id`, so a signed-in person's principal names its `clientId`. The callback of a link sets no signed-in-browser cookie. For an access token issued before the upgrade, which lives an hour at most, the link asks for an ordinary sign-in, also with `requireSignIn: false`. The link of an anonymous caller (`allowDefaultPublic`) is an ordinary sign-in too, and the 1.x page with `requireSignIn: false`. `requireSignIn: true` keeps working; `requireSignIn: false` keeps the 1.x page, with a startup warning. Outside that browser a link cannot add the app where the sign-in cannot name the user it was made for: local mode refuses a link for a user a provider named with `access_denied`, and a sign-in that gives each sign-in a new subject ends with an error page that says to return `sub` from `authenticate()`. Unchanged: servers without `incrementalAuth.enabled`, and the grant a sign-in adds the app to. To prepare: make `authenticate` return a stable `sub` (or set `login.subject` to `per-account`) so the same user gets the same subject, or set `requireSignIn: false`. Verify: a link opened in another browser shows the sign-in page, and a sign-in as another user is refused.
 
 **Before:**
 
@@ -4398,9 +4398,9 @@ auth: {
 
 ## BC2-261: The token says when a provider did not verify the user's email
 
-**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** low
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth` | **Category:** change | **Severity:** medium
 
-In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider that says `email_verified: false` (or the text `'false'`) has `email_verified: false` too: after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. A verified email, and one the provider says nothing about, give the token of 1.x. To change: where a rule or a tool goes by `email`, ask for one the provider verified, or refuse `email_verified: false`.
+In 1.x the token of a sign-in with a provider carries the `email` the provider names, without `email_verified`. In 2.0 a token whose `email` comes from a provider has `email_verified: false` unless the provider says `email_verified: true` (or the text `'true'`): after a sign-in with `auth.providers`, in remote mode, and for an ID-JAG of `assertionGrants`. `/oauth/userinfo` answers so for such a token. A verified email gives the token of 1.x. A provider that never says whether an email is verified, as some do, gives `false` for all of its users: a host that refuses `email_verified: false` at every request locks them all out. To change: where a rule or a tool goes by `email`, ask for one the provider verified. Look first at what your provider sends, and for one that never says it, go by `sub`.
 
 **Before:**
 
@@ -5976,6 +5976,83 @@ WebMcpPlugin.init({
     return { user: { sub: signedIn.id } };
   },
 });
+```
+
+**Automatic fix:** no
+
+## BC2-343: An ID-JAG is redeemed once, and lives ten minutes at most
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The token endpoint redeems each ID-JAG once, by its `iss` and `jti`, and answers `invalid_grant` to another use: a client asks its identity provider for a new ID-JAG for each access token, and after any `invalid_grant`. The use is recorded in the token storage, so several instances need one with a conditional write that they share (Redis, SQLite). A storage without one, and memory in a `distributed` or `serverless` deployment, stop the start; `auth.assertionGrants.allowPerInstanceReplay: true` accepts a record in each instance. An ID-JAG lives at most 600 seconds from its `iat`, which may not be in the future: for a provider that issues longer ones, set `maxAssertionLifetimeSeconds` on its entry, up to 3600.
+
+**Before:**
+
+```typescript
+// A client of a 2.0 release candidate that keeps an ID-JAG for its next token
+const first = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion });
+const next = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion });
+```
+
+**After:**
+
+```typescript
+// 2.0: a new ID-JAG for each token
+const first = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion });
+const { access_token: another } = await requestIdJag(atTheProvider);
+const next = await redeemIdJag({ tokenEndpoint, clientId, clientSecret, assertion: another });
+```
+
+**Automatic fix:** no
+
+## BC2-344: The client of an ID-JAG authenticates, and the tenant an ID-JAG names counts
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. A client that redeems an ID-JAG authenticates with its secret or a signed client assertion, or proves with DPoP the key the ID-JAG is bound to; any other gets `401 invalid_client`. Register a public client with a secret or a key, or set `allowPublicClients: true` on the entry. A `resource` parameter of the token request names this server, else the answer is `400 invalid_target`. An `aud_tenant` in an ID-JAG is one the entry knows: its `tenant`, or a key of its `audTenants`, else the answer is `400 invalid_grant`. Set at most one of `tenant`, `audTenants` and `tenants` on an entry. Two entries may name the same tenant when both have the same `organization`.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate
+issuers: [{ profile: 'id-jag', issuer: 'https://acme.idp.example', jwksUri: 'https://acme.idp.example/keys' }],
+```
+
+**After:**
+
+```typescript
+// 2.0
+issuers: [
+  {
+    profile: 'id-jag',
+    issuer: 'https://acme.idp.example',
+    jwksUri: 'https://acme.idp.example/keys',
+    tenant: 'acme', // also the only `aud_tenant` its ID-JAGs may name
+    allowPublicClients: true, // only for a client that cannot authenticate
+  },
+],
+```
+
+**Automatic fix:** no
+
+## BC2-345: The token of an ID-JAG ends when its entry is changed or removed
+
+**Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+For a server that a release candidate of 2.0 runs with an `id-jag` entry in `auth.assertionGrants`; 1.x has no such grant. The access token of an ID-JAG names the entry it was issued under, and is served while that entry is configured as it was. When the entry is removed or changed, also by one more pinned key, its tokens end at once with a 401 and the client brings a new ID-JAG. Only the `id`, `accessTokenTtlSeconds` and `maxAssertionLifetimeSeconds` of an entry are free to change. The name of the entry is made with `JWT_SECRET`, so another secret ends them too. Tokens that a release candidate issued name no entry, so they end once with the update. Stop every instance of the release candidate before you start 2.0.0, rather than update them one after another. While instances with the old and the new entries run side by side in a rolling deployment, they refuse each other's tokens until all run the same entries. Webhook subscriptions of a person end when their provider has no entry any more; those that a release candidate stored name none and end once, except where an `authorities.claimsResolver` chose their claims: those stay until the person or you delete them. With `incrementalAuth` on, the entry's `apps` are all the apps its people reach: a call into another app is refused without a link to authorize it, for a workload grant's token too. To change: list every app they need in `apps`, and let clients ask their provider for a new ID-JAG after a 401.
+
+**Before:**
+
+```typescript
+// The configuration a token was issued under
+issuers: [{ profile: 'id-jag', issuer: 'https://acme.idp.example', jwks: { keys: [march] } }],
+```
+
+**After:**
+
+```typescript
+// 2.0: another pinned key is another entry, so the tokens issued before it end
+issuers: [{ profile: 'id-jag', issuer: 'https://acme.idp.example', jwks: { keys: [march, april] } }],
 ```
 
 **Automatic fix:** no
