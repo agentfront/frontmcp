@@ -51,7 +51,13 @@ import {
   type RunReviewCaller,
 } from '../review/create-run-review';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
-import { reviewDecisionOf, reviewResultOf, unpausedResultOf, withNote } from '../review/review-result';
+import {
+  callsStillRunning,
+  reviewDecisionOf,
+  reviewResultOf,
+  unpausedResultOf,
+  withNote,
+} from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
@@ -83,6 +89,7 @@ import {
 import { toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import { AuditLoggerService } from '../services/audit-logger.service';
 import EnclaveService from '../services/enclave.service';
+import { ExecutionEndedError } from '../services/runtime/execution-gate';
 import { buildToolNamespaces, extractResultFromCallToolResult, toPlainJson } from '../utils';
 import { toClientErrorMessage } from '../utils/client-error-message';
 import {
@@ -233,6 +240,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         journal: journalMetadataOf(journal.close()),
       });
       const notRun = correctedCallNotRunOf(journal, ended.status);
+      if (notRun) journal.callOff();
       const unpaused = notRun
         ? withNote(ended, notRun)
         : unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar());
@@ -564,6 +572,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
               // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
               beforeExecute: async () => {
                 if (review?.refusedAtReview(call?.callIndex)) throw new ToolNotFoundError(name);
+                if (!journal.mayEnterTool(call?.callIndex)) throw new ExecutionEndedError(`tool "${name}"`);
                 await budgetedCall?.dispatch.beforeExecute();
                 enteredTool = true;
               },
@@ -746,16 +755,11 @@ export abstract class CodeCallScriptTool extends ToolContext {
         audit?.logExecutionTimeout(executionId, script, durationMs);
         // A tool that was still running when the script ended may yet complete: say so, since
         // nothing rolls its effects back.
-        const pending = executionResult.stats?.pendingToolCalls ?? 0;
+        const stillRunning = callsStillRunning(executionResult.stats?.pendingToolCalls ?? 0);
         return {
           status: 'timeout',
           error: {
-            message:
-              `Script execution timed out after ${config.getAll().resolvedVm.timeoutMs}ms` +
-              (pending > 0
-                ? ` (${pending} tool call${pending === 1 ? ' was' : 's were'} still running; ` +
-                  'the script did not receive the result, and the effects are not rolled back)'
-                : ''),
+            message: `Script execution timed out after ${config.getAll().resolvedVm.timeoutMs}ms${stillRunning}`,
           },
         };
       }

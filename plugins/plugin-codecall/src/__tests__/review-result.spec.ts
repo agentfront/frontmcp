@@ -1,4 +1,4 @@
-import { reviewResultOf, unpausedResultOf, withNote } from '../review/review-result';
+import { callsStillRunning, reviewResultOf, unpausedResultOf, withNote } from '../review/review-result';
 import type { PendingApproval } from '../review/run-review';
 
 const pending: PendingApproval = {
@@ -59,6 +59,22 @@ describe('withNote', () => {
     expect(withNote({ status: 'needs_changes', findings: [finding('a')] }, 'It is over')).toMatchObject({
       findings: [finding('a'), finding('It is over')],
     });
+  });
+
+  it('does not count the calls still running at the time limit, which the note names', () => {
+    const timedOut = (calls: number) => ({
+      status: 'timeout' as const,
+      error: { message: `Script execution timed out after 900ms${callsStillRunning(calls)}` },
+    });
+
+    expect(timedOut(2).error.message).toMatch(/\(2 tool calls were still running; .* not rolled back\)$/);
+    for (const calls of [0, 1, 2]) {
+      expect(withNote(timedOut(calls), 'It is over')).toEqual({
+        status: 'timeout',
+        error: { message: 'Script execution timed out after 900ms. It is over' },
+      });
+      expect(withNote(timedOut(calls), undefined)).toEqual(timedOut(calls));
+    }
   });
 
   it('leaves out that a call wants a script of its own', () => {

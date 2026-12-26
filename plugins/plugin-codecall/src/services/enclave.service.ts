@@ -483,7 +483,7 @@ export default class EnclaveService {
     }
 
     try {
-      const result = await runner.run(script);
+      const result = await runner.run(script).finally(() => gate.endScript());
       gate.close();
       // The calls still running in their tools: a refusal held while they settle is not one (see `releaseRefusal`).
       const pendingToolCalls = journal.running();

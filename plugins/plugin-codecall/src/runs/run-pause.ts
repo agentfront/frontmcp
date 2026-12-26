@@ -1,6 +1,7 @@
 import { randomUUID } from '@frontmcp/utils';
 
 import type { CodeCallRunsOptions } from '../codecall.types';
+import { keptNamesOf } from '../kept-values/kept-value-script';
 import { argumentsHashOf, reachedTool, type RunJournal } from './run-journal';
 import type { CodeCallRunInput } from './run-record.store';
 import type { CodeCallJournalEntry, CodeCallRunPause, CodeCallRunStatus } from './run-record.types';
@@ -246,20 +247,32 @@ function callsInShort(calls: readonly CodeCallJournalEntry[]): string {
 
 /**
  * What the agent is told of a resumed run that is over, when the call it had corrected arguments for did not run with
- * them: that call, and those that ran, so that a new script does not make them again. Undefined when that call ran, when
- * the script got its refusal and went on to its end, or when the run had no corrected arguments.
+ * them: that call, those that ran, so that a new script does not make them again, and those still in their tools. The
+ * others did not run once the journal's `callOff()` is called with it. Undefined when that call ran, when the script got
+ * its refusal and went on to its end, or when the run had no corrected arguments.
  */
 export function correctedCallNotRunOf(journal: RunJournal, status: CodeCallRunStatus): string | undefined {
   const corrected = journal.replay?.correctedCall;
   if (!corrected) return undefined;
   const calls = journal.entriesOfRun.filter(({ kind, position }) => kind === undefined && !journal.isMoot(position));
+  const ran = calls.filter((entry) => entry.outcome !== 'unfinished' && reachedTool(entry));
+  const underWay = calls.filter((entry) => journal.isUnderWay(entry));
   const made = calls.find(({ position }) => position === corrected.position);
-  if (made && (status === 'ok' || reachedTool(made))) return undefined;
-  return (
+  if (made && (status === 'ok' || ran.includes(made) || underWay.includes(made))) return undefined;
+  const notes = [
     `The run is over, and nothing resumes it: call ${corrected.position} ("${corrected.tool}") did not run with the ` +
-    `corrected arguments. Already ran: ${callsInShort(calls.filter(reachedTool))}; send only the calls that did not ` +
-    'run, in a new script'
-  );
+      `corrected arguments. Already ran: ${callsInShort(ran)}; send only the calls that did not run, in a new script`,
+  ];
+  if (underWay.length > 0) {
+    const named = callsInShort(underWay);
+    notes.push(`Still under way when the run ended: ${named}; check the effect of each before you send it again`);
+  }
+  if (keptNamesOf(journal.entriesOfRun).length > 0) {
+    notes.push(
+      'A value that "kept" names can expire or be replaced: recall(name) then gives undefined or the newer value',
+    );
+  }
+  return notes.join('. ');
 }
 
 /** What the agent is told about a paused run. */

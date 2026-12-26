@@ -31,6 +31,7 @@ export interface ExecutionGateReport {
  */
 export class ExecutionGate {
   private open = true;
+  private scriptOver = false;
   private inFlightToolCalls = 0;
   private report?: ExecutionGateReport;
 
@@ -39,7 +40,10 @@ export class ExecutionGate {
     return this.open;
   }
 
-  /** The tool handler, refusing a call once the execution has ended and counting calls in flight. */
+  /**
+   * The tool handler, refusing a call once the execution has ended and counting calls in flight. A call that ends once
+   * the script is over never settles for it.
+   */
   guardToolHandler(handler: ToolHandler): ToolHandler {
     return async (...params: Parameters<ToolHandler>) => {
       const [toolName] = params;
@@ -49,6 +53,7 @@ export class ExecutionGate {
         return await handler(...params);
       } finally {
         this.inFlightToolCalls -= 1;
+        if (this.scriptOver) await new Promise<never>(() => undefined);
       }
     };
   }
@@ -59,6 +64,11 @@ export class ExecutionGate {
       if (!this.open) throw new ExecutionEndedError(name);
       return fn(...args);
     };
+  }
+
+  /** The script is over: a call that ends from here on is not handed to it, see {@link guardToolHandler}. */
+  endScript(): void {
+    this.scriptOver = true;
   }
 
   /** End the execution. Idempotent: the first call's report is kept. */

@@ -371,6 +371,39 @@ describe('correctedCallNotRunOf', () => {
     );
   });
 
+  it('names a call still in its tool apart, and neither as run one that had not reached its tool', () => {
+    const journal = resumedJournal();
+    journal.refuse('orders.void', { id: 'o1' }, 1, DENIAL);
+    journal.begin('orders.note', { id: 'o3' }, 2);
+    journal.begin('orders.list', {}, 3);
+    expect(journal.mayEnterTool(2)).toBe(true);
+
+    expect(correctedCallNotRunOf(journal, 'tool_error')).toBe(
+      'The run is over, and nothing resumes it: call 2 ("orders.void") did not run with the corrected arguments. ' +
+        'Already ran: call 1 ("orders.get"); send only the calls that did not run, in a new script. ' +
+        'Still under way when the run ended: call 3 ("orders.note"); check the effect of each before you send it again',
+    );
+  });
+
+  it('names the corrected call too while it is on the way to its tool, and says nothing once it is in there', () => {
+    const journal = resumedJournal();
+    journal.begin('orders.void', { id: 'o2', note: 'corrected' }, 1);
+
+    expect(correctedCallNotRunOf(journal, 'timeout')).toContain('call 2 ("orders.void") did not run');
+    expect(journal.mayEnterTool(1)).toBe(true);
+    expect(correctedCallNotRunOf(journal, 'timeout')).toBeUndefined();
+  });
+
+  it('says that a value the run kept can expire or be replaced', () => {
+    const journal = resumedJournal();
+    expect(correctedCallNotRunOf(journal, 'tool_error')).not.toContain('recall');
+    journal.begin('codecall:keep', { name: 'total', value: 3 }, 2).succeed(undefined);
+
+    expect(correctedCallNotRunOf(journal, 'tool_error')).toMatch(
+      /\. A value that "kept" names can expire or be replaced: recall\(name\) then gives undefined or the newer value$/,
+    );
+  });
+
   it('names it when the script made another call in its place, and the calls that ran as their record has them', async () => {
     const live = jest.fn();
     /** The calls the script makes, in turn, as the tool handler answers them. */

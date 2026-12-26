@@ -123,6 +123,8 @@ export class RunJournal {
   private readonly unsettledStartTimes = new Map<CodeCallJournalEntry, number>();
   private readonly values = new Map<CodeCallJournalEntry, RunCallValues>();
   private readonly mootPositions = new Set<number>();
+  private readonly enteredPositions = new Set<number>();
+  private calledOff = false;
   private readonly changeWaiters = new Set<() => void>();
   private closed = false;
   private keptResultBytes = 0;
@@ -209,6 +211,26 @@ export class RunJournal {
   /** Whether the call at `position` is moot (see {@link markMoot}). */
   isMoot(position: number): boolean {
     return this.mootPositions.has(position);
+  }
+
+  /** Asked as the call at `callIndex` is about to enter its tool, which may act from then on: false after {@link callOff}. */
+  mayEnterTool(callIndex: number | undefined): boolean {
+    if (this.calledOff) return false;
+    if (callIndex !== undefined) this.enteredPositions.add(callIndex + 1);
+    return true;
+  }
+
+  /**
+   * Keeps every call that has not entered its tool yet from it, for an answer that says that these did not run. A run
+   * that pauses has none: each of its calls ended.
+   */
+  callOff(): void {
+    this.calledOff = true;
+  }
+
+  /** Whether the run ended with this call in its tool, which may still go on: what it did is not known. */
+  isUnderWay({ outcome, position }: CodeCallJournalEntry): boolean {
+    return outcome === 'unfinished' && this.enteredPositions.has(position);
   }
 
   /** How many calls are running in their tools now. */

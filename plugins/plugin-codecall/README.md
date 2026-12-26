@@ -297,10 +297,13 @@ paused run.
   pause, since the arguments are kept for the paused call only. The answer has no `paused` (a `needs_approval` becomes
   `needs_changes` with the finding `corrected-arguments`: nothing would use the approval) and says that the run is over,
   which call did not run with the corrected arguments (its position and tool, never the arguments), and every call that
-  already ran. Send the calls that did not run, and only those, in a new script; any other finding, for example of a
-  budget, has no `suggestion` there. What the run kept with [`keep`](#keep-and-recall) stays: `kept` names it, and the
-  new script can `recall` it instead of keeping it again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all
-  instances that share `runs.storage` together: this holds once each has this version.
+  already ran. A call that was in its tool as the run ended is named apart, as still under way: check its effect before
+  you send it again. A call that had not reached its tool by then does not run any more, and is not named. Send the calls
+  that did not run, and only those, in a new script; any other finding, for example of a budget, has no `suggestion`
+  there. What the run kept with [`keep`](#keep-and-recall) stays for its `keep.ttlSeconds`: `kept` names it, and the new
+  script can `recall` it instead of keeping it again. `recall` gives `undefined` once the value expired, and the newer
+  value once the name was kept again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all instances that share
+  `runs.storage` together: this holds once each has this version.
 - **Room for the notes.** The record notes each set of arguments with its call, in about 70 bytes. New arguments without
   room for that in `runs.maxRecordBytes` are refused (`RUN_CORRECTION_TOO_LARGE`), with `position` as well, and the run
   stays paused with those it has.

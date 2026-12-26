@@ -260,8 +260,9 @@ the run took them, also where the answer says that the server could not note the
 in `runs.maxRecordBytes` are refused with `RUN_CORRECTION_TOO_LARGE`. The answer is a `codecall:execute` result, which
 may pause again. A resume with corrected arguments makes its call with exactly these, or not at all: a run that stops
 for another call while that one did not run is over (no `paused`), unless the script got that call's refusal and went on
-to a later call, and the answer names the call that did not run, every one that ran and, in `kept`, what the run kept.
-Send only the calls that did not run, in a new script, which can `recall` what was kept. An approval the reviewers want
+to a later call, and the answer names the call that did not run, every one that ran, those still in their tools as the
+run ended (check their effect before you send them again) and, in `kept`, what the run kept. Send only the calls that
+did not run, in a new script, which can `recall` what is still kept. An approval the reviewers want
 for corrected arguments counts for that run only. `codecall:status` reads a run, and `codecall:cancel` ends a paused
 one. A run resumes once (a claim in `runs.storage`), only for its owner, within `runs.pause.waitSeconds` and
 `runs.pause.lifetimeSeconds` (30 minutes each). A resumed run that ends before any call (its script review failed or
