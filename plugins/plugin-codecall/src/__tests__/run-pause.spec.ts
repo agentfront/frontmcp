@@ -4,6 +4,7 @@ import { createToolCallError, TOOL_CALL_ERROR_CODES, type ToolCallErrorCode } fr
 import { markRefusedBeforeTool } from '../runs/call-stage';
 import { argumentsHashOf, RunJournal } from '../runs/run-journal';
 import {
+  correctedCallNotRunOf,
   correctedPauseOf,
   pausableSoFar,
   pausedRunOf,
@@ -14,7 +15,13 @@ import {
 } from '../runs/run-pause';
 import type { CodeCallRunInput } from '../runs/run-record.store';
 import type { CodeCallCallDecision, CodeCallJournalEntry, CodeCallRunPause } from '../runs/run-record.types';
-import { journaledReviewHooks, RunReplay, type RunReplaySource, type RunReplayToolLimits } from '../runs/run-replay';
+import {
+  callOrReplay,
+  journaledReviewHooks,
+  RunReplay,
+  type RunReplaySource,
+  type RunReplayToolLimits,
+} from '../runs/run-replay';
 
 const APPROVAL: CodeCallCallDecision = { decision: 'needs_approval', reason: 'destructive' };
 const DENIAL: CodeCallCallDecision = { decision: 'denied', reason: 'not now' };
@@ -321,6 +328,79 @@ describe('resumeSourceOf', () => {
       pending: { call: expect.objectContaining({ position: 2 }), arguments: { id: 'o2' } },
     });
     expect(resumeSourceOf(journal, pending).pending).not.toHaveProperty('arguments');
+  });
+});
+
+describe('correctedCallNotRunOf', () => {
+  /** A run resumed before its second call, with corrected arguments for it: its script made no call yet. */
+  function resumedRun(kept: object = { arguments: { id: 'o2', note: 'corrected' } }): RunJournal {
+    const first = journalWithReplay();
+    first.begin('orders.get', { id: 'o1' }, 0).succeed({ id: 'o1' });
+    first.refuse('orders.void', { id: 'o1' }, 1, APPROVAL);
+    const source = resumeSourceOf(first, first.entriesSoFar()[1]);
+    return journalWithReplay({ ...source, pending: { ...source.pending, ...kept } as RunReplaySource['pending'] });
+  }
+
+  /** That run once its first call is answered again. */
+  function resumedJournal(kept?: object): RunJournal {
+    const journal = resumedRun(kept);
+    journal.replay?.decisionOf(0, 'orders.get', { id: 'o1' });
+    journal.begin('orders.get', { id: 'o1' }, 0).succeed({ id: 'o1' });
+    return journal;
+  }
+
+  it('names the call that did not run, and those that ran, without their arguments', () => {
+    const journal = resumedJournal();
+    journal.refuse('orders.void', { id: 'o1' }, 1, DENIAL);
+    journal.begin('orders.note', { id: 'o3' }, 2).succeed({ noted: 1 });
+
+    expect(correctedCallNotRunOf(journal, 'tool_error')).toBe(
+      'The run is over, and nothing resumes it: call 2 ("orders.void") did not run with the corrected arguments. ' +
+        'Already ran: call 1 ("orders.get"), call 3 ("orders.note"); send only the calls that did not run, in a new script',
+    );
+  });
+
+  it('names every call that ran, however many, each tool once with the positions of its calls', () => {
+    const journal = resumedJournal();
+    for (let index = 2; index < 15; index++) journal.begin('orders.note', { index }, index).succeed({ noted: index });
+    journal.begin('orders.get', { id: 'o9' }, 15).succeed({ id: 'o9' });
+    journal.begin('orders.note', { index: 16 }, 16).succeed({ noted: 16 });
+
+    expect(correctedCallNotRunOf(journal, 'timeout')).toContain(
+      'Already ran: calls 1, 16 ("orders.get"), calls 3-15, 17 ("orders.note"); send only the calls that did not run',
+    );
+  });
+
+  it('names it when the script made another call in its place, and the calls that ran as their record has them', async () => {
+    const live = jest.fn();
+    /** The calls the script makes, in turn, as the tool handler answers them. */
+    const noteOf = async (journal: RunJournal, ...calls: Array<[number, string]>) => {
+      for (const [callIndex, tool] of calls) {
+        const { fail } = journal.begin(tool, { id: 'other' }, callIndex);
+        await callOrReplay(journal.replay, { callIndex }, tool, { id: 'other' }, live).catch(fail);
+      }
+      return correctedCallNotRunOf(journal, 'runtime_error');
+    };
+
+    const atThatCall = await noteOf(resumedJournal(), [1, 'orders.void'], [2, 'orders.note']);
+    const before = await noteOf(resumedRun(), [0, 'orders.list']);
+
+    expect(live).not.toHaveBeenCalled();
+    for (const note of [atThatCall, before]) {
+      expect(note).toContain('call 2 ("orders.void") did not run with the corrected arguments');
+      expect(note).toContain('Already ran: call 1 ("orders.get"); send only the calls that did not run');
+    }
+  });
+
+  it('says nothing once that call ran, its script got the refusal and went on, or nothing was corrected', () => {
+    const ran = resumedJournal();
+    ran.begin('orders.void', { id: 'o2' }, 1).succeed({ voided: true });
+    const refused = resumedJournal();
+    refused.refuse('orders.void', { id: 'o2' }, 1, DENIAL);
+
+    expect(correctedCallNotRunOf(ran, 'tool_error')).toBeUndefined();
+    expect(correctedCallNotRunOf(refused, 'ok')).toBeUndefined();
+    expect(correctedCallNotRunOf(resumedJournal({}), 'tool_error')).toBeUndefined();
   });
 });
 

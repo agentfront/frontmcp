@@ -164,6 +164,13 @@ class CallerRedis {
     return next;
   }
 
+  async decr(key: string): Promise<number> {
+    this.commands.push('decr');
+    const next = (this.counters.get(key) ?? 0) - 1;
+    this.counters.set(key, next);
+    return next;
+  }
+
   async expire(): Promise<number> {
     this.commands.push('expire');
     return 1;

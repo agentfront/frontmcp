@@ -244,9 +244,10 @@ carries its own continuation, and the
 retry gets what one answered whose run ended after a call with effects or an approval (below), or `RUN_ALREADY_ENDED`
 without `review` and `budgets`. A call that stopped for the client counts once against a budget. A run that cannot pause
 lets the signal out only from `codecall.execute` when no call with effects (a tool without `readOnlyHint`, or with `destructiveHint`) besides the
-one whose request goes out reached its tool, so the retry runs the script again and repeats only reads; otherwise it
-ends `tool_error`, whose message says to call the tool on its own with `codecall.invoke`, and the signal does not go
-out. Instances that share a store set the same `VAULT_SECRET` (or `JWT_SECRET`), which signs `requestState`. Once a
+one whose request goes out reached its tool, and no `codecall.resume` gave the run corrected arguments, so the retry
+runs the script again and repeats only reads; otherwise it ends `tool_error`, whose message says to call the tool on its
+own with `codecall.invoke`, and the signal does not go out. Instances that share a store set the same `VAULT_SECRET`
+(or `JWT_SECRET`), which signs `requestState`. Once a
 signal stops the run no later call reaches its tool, also one that was already waiting in its call flow (a hook, input
 validation): it fails as a call made after the stop, and takes nothing from a budget.
 
@@ -303,18 +304,22 @@ another resume gave it others since, or its `requestState` expired, is missing o
 `denied` with `paused` (`RUN_NOT_PAUSED` once the run went on), and a new resume asks again. A question of the call's
 tool is asked again when the call gets other arguments. A tool of yours that asks the client before it calls
 `codecall.resume` must send it. Arguments the record has no room for in `runs.maxRecordBytes` are refused with
-`RUN_CORRECTION_TOO_LARGE`, with `position` as well. The answer is a `codecall.execute` result, which may pause again.
-`codecall.status` reads a run, and `codecall.cancel` ends a paused one and removes the link of its request (a later
-resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`), only for its owner, within
-`runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that cancels the request of a
-`codecall.execute` or `codecall.resume` ends the run at once: the script calls no further tool, a tool still running
-gets the abort on `this.signal`, and the run is kept `cancelled` (a resumed run without a call yet stays paused). So a
-long tool a script calls should pass `this.signal` on, as for a direct call. On protocol 2026-07-28 over HTTP, closing
-the request before its answer cancels it. The server's `throttle.defaultTimeout` on `codecall.execute` or
-`codecall.resume` ends a run the same way. A resumed run that ends before any call (its script review failed or refused
-it, or a tool whose result it replays is no longer allowed) stays paused, and its answer has `paused` again. While it
-has, `codecall.cancel` the run before you send the calls that did not run in a new script, or a later resume makes them
-again. Lines the run logged before the pause are not written to the server's log again.
+`RUN_CORRECTION_TOO_LARGE`, with `position` as well. The answer is a `codecall.execute` result, which may pause again. A
+resume with corrected arguments makes its call with exactly these, or not at all: a run that stops for another call
+while that one did not run is over (no `paused`), unless the script got that call's refusal and went on to a later call,
+and the answer names the call that did not run, every one that ran and, in `kept`, what the run kept. Send only the
+calls that did not run, in a new script, which can `recall` what was kept. An approval the reviewers want for corrected
+arguments counts for that run only. `codecall.status` reads a run, and `codecall.cancel` ends a paused one and removes
+the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`),
+only for its owner, within `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that
+cancels the request of a `codecall.execute` or `codecall.resume` ends the run at once: the script calls no further tool,
+a tool still running gets the abort on `this.signal`, and the run is kept `cancelled` (a resumed run without a call yet
+stays paused). So a long tool a script calls should pass `this.signal` on, as for a direct call. On protocol 2026-07-28
+over HTTP, closing the request before its answer cancels it. The server's `throttle.defaultTimeout` on
+`codecall.execute` or `codecall.resume` ends a run the same way. A resumed run that ends before any call (its script
+review failed or refused it, or a tool whose result it replays is no longer allowed) stays paused, and its answer has
+`paused` again. While it has, `codecall.cancel` the run before you send the calls that did not run in a new script, or a
+later resume makes them again. Lines the run logged before the pause are not written to the server's log again.
 
 ```typescript
 CodeCallPlugin.init({

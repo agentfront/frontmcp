@@ -11,6 +11,8 @@ export interface RunStopsJournal {
   arrivals(): number;
   /** How many calls the run answers from a record while some of them have not reached the host yet, else 0. */
   replaying?(): number;
+  /** Told of a call whose held answer is moot, before the run ends with the answer that stopped it. */
+  moot?(callIndex: number): void;
 }
 
 /**
@@ -41,8 +43,9 @@ interface HeldAnswer {
  *
  * Once nothing runs and no call reached the host for a few turns, or a held answer's deadline comes, the answers go
  * out together, in call order. The lowest `needs_approval` among them goes first, and Enclave stops the run with it;
- * the other answers are then moot: the script never gets them, and their calls are asked again on resume. Without a
- * `needs_approval`, every answer goes to the script, as it would have without the hold.
+ * the other answers are then moot: the script never gets them. On resume, a call the run recorded before the one it
+ * stopped at gets its refusal from the record, and the others are asked again. Without a `needs_approval`, every answer
+ * goes to the script, as it would have without the hold.
  */
 export class RunStops {
   private readonly held = new Map<number, HeldAnswer>();
@@ -77,7 +80,10 @@ export class RunStops {
    * A run that already stopped, or ended, answers `moot` at once.
    */
   hold(callIndex: number, halts: boolean, deadline = Number.POSITIVE_INFINITY): Promise<StopRelease> {
-    if (this.closed || this.halted) return Promise.resolve('moot');
+    if (this.closed || this.halted) {
+      this.journal.moot?.(callIndex);
+      return Promise.resolve('moot');
+    }
     return new Promise((release) => {
       this.held.set(callIndex, { callIndex, halts, deadline, release });
       if (this.settling) return;
@@ -96,7 +102,10 @@ export class RunStops {
     this.closed = true;
     const held = [...this.held.values()];
     this.held.clear();
-    for (const answer of held) answer.release('moot');
+    for (const answer of held) {
+      this.journal.moot?.(answer.callIndex);
+      answer.release('moot');
+    }
     this.wake();
   }
 
@@ -166,11 +175,14 @@ export class RunStops {
       return;
     }
     this.halted = true;
+    const others = held.filter((answer) => answer !== lead);
+    // Before the lead goes out: the run's record is written as soon as it stopped, and has to know them by then
+    for (const answer of others) this.journal.moot?.(answer.callIndex);
     lead.release('released');
     // Enclave stops the run within the microtasks that follow the answer; a turn later the others reach no script.
     this.haltTaken = nextTurn();
     void this.haltTaken.then(() => {
-      for (const answer of held) if (answer !== lead) answer.release('moot');
+      for (const answer of others) answer.release('moot');
     });
   }
 }

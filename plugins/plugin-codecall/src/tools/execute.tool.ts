@@ -56,7 +56,13 @@ import {
 } from '../review/create-run-review';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
-import { reviewDecisionOf, reviewResultOf, unpausedResultOf, type CodeCallReviewResult } from '../review/review-result';
+import {
+  reviewDecisionOf,
+  reviewResultOf,
+  unpausedResultOf,
+  withNote,
+  type CodeCallReviewResult,
+} from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
 import { reviewOutcomeOf, type PendingApproval, type RunReview } from '../review/run-review';
 import { withCallIdempotencyKey, type ScriptToolCall } from '../runs/call-idempotency-key';
@@ -72,6 +78,7 @@ import { argumentsHashOf, callKeyOf, journalMetadataOf, jsonBytes, reachedTool, 
 import {
   clientPausedRunOf,
   continuationAt,
+  correctedCallNotRunOf,
   pausableSoFar,
   pausedAnswerOf,
   pausedRunOf,
@@ -225,19 +232,20 @@ function signalCodeOf(signal: unknown): string {
 /**
  * A stop for the client that could not pause, when its retry could repeat a call (#1752): the retry of
  * `codecall.resume` finds the run no longer paused, and the retry of `codecall.execute` runs the script again, so a
- * call with effects besides the stopped ones would run twice. The run ends `tool_error` instead, saying to call the
- * tool on its own, and the signal does not go out. Undefined when the retry repeats no such call.
+ * call with effects besides the stopped ones would run twice, and a call a `codecall.resume` corrected (`isResumed`, for
+ * both) would run with the arguments of the script. The run ends `tool_error` instead, saying to call the tool on its
+ * own, and the signal does not go out. Undefined when the retry does none of that.
  */
-function unretriedStopOf(attempt: ReviewedAttempt, resumeRequest: boolean): CodeCallExecuteResult | undefined {
+function unretriedStopOf(attempt: ReviewedAttempt, isResumed: boolean): CodeCallExecuteResult | undefined {
   const { stoppedFor, signalAt, enteredAt } = attempt;
   if (stoppedFor === undefined) return undefined;
   // Only the call whose request goes out is asked again: a call beside it that asked too after it entered its tool ran
   const effects = attempt.effectsBesides(signalAt === undefined ? undefined : new Set([signalAt]), enteredAt);
-  if (!resumeRequest && effects.length === 0) return undefined;
+  if (!isResumed && effects.length === 0) return undefined;
   return unwaitedStopOf(
     attempt,
-    resumeRequest
-      ? 'the run could not be kept paused, and a retry of codecall.resume would find it no longer paused'
+    isResumed
+      ? 'the run could not be kept paused, and a retry could not go on with it'
       : `${effects.map((name) => `"${name}"`).join(', ')} already ran, and a retry would run the script again`,
   );
 }
@@ -345,9 +353,15 @@ function unapprovedAttemptOf(attempt: ReviewedAttempt, reason: string, why: stri
 /**
  * The result of a run that ended: the `denied` of one nobody approved also names the calls that ran before, with those
  * of the run it resumed that its script left out this time. One that stays paused names none: its resume goes on from
- * them, and a new script with the calls that did not run would make the paused call too.
+ * them, and a new script with the calls that did not run would make the paused call too. Any result says so when the
+ * call the run was resumed with corrected arguments for did not run with them.
  */
-function endedResultOf(result: CodeCallExecuteResult, { journal, unapproved }: ReviewedAttempt): CodeCallExecuteResult {
+function endedResultOf(
+  result: CodeCallExecuteResult,
+  { result: ended, journal, unapproved }: ReviewedAttempt,
+): CodeCallExecuteResult {
+  const notRun = correctedCallNotRunOf(journal, result.status);
+  if (notRun) return withNote(ended, notRun);
   if (!unapproved || result.status !== 'denied') return result;
   const ran = alreadyRanIn([...journal.entriesSoFar(), ...(journal.replay?.callsNotMade ?? [])]);
   if (!ran) return result;
@@ -541,11 +555,13 @@ export abstract class CodeCallScriptTool extends ToolContext {
             return resumeInsteadOf(attempt, runId, pause);
           }
         }
+        // The retry would run the script from its start, with its own arguments
+        const isCorrected = resumed?.source.sentArguments !== undefined;
         const instead =
           unkept ??
           (attempt.askedClient
-            ? this.unaskedApprovalOnRetry(attempt)
-            : unretriedStopOf(attempt, this.runRequest === undefined));
+            ? this.unaskedApprovalOnRetry(attempt, isCorrected)
+            : unretriedStopOf(attempt, this.runRequest === undefined || isCorrected));
         if (!instead) {
           run = { ...runOf(attempt.result), stoppedForClient: true };
           runId = runs ? await this.keepRun(runs, run, undefined, !resumed) : undefined;
@@ -571,7 +587,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         this.call.used = true;
       // A retry of the request, sent because another part of it asked the client for something, repeats no call
       if (attempt.effectsSoFar().length > 0) this.call.next = { runId: this.scriptRunId, ended: true };
-      const kept = keptNamesOf(run.journal);
+      const kept = keptNamesOf(journal.entriesOfRun);
       const pausedAnswer = runId && run.pause && { paused: pausedAnswerOf(run.pause) };
       return {
         ...result,
@@ -611,13 +627,14 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
   /**
    * A run CodeCall's own question about a person's approval stopped (protocol 2026-07-28) that could not pause, when
-   * the retry would repeat a call with effects, or would find a resumed run no longer paused: the question does not go
-   * out, and the run waits for the Approval plugin, or is denied, as when no one can be asked. Undefined otherwise.
+   * the retry would repeat a call with effects, make a corrected one as the script has it (`isCorrected`), or find a
+   * resumed run no longer paused: the question does not go out, and the run waits for the Approval plugin, or is denied,
+   * as when no one can be asked. Undefined otherwise.
    */
-  private unaskedApprovalOnRetry(attempt: ReviewedAttempt): CodeCallExecuteResult | undefined {
+  private unaskedApprovalOnRetry(attempt: ReviewedAttempt, isCorrected: boolean): CodeCallExecuteResult | undefined {
     const { result } = attempt;
     if (result.status !== 'needs_approval') return undefined;
-    if (this.runRequest !== undefined && attempt.effectsSoFar().length === 0) return undefined;
+    if (this.runRequest !== undefined && !isCorrected && attempt.effectsSoFar().length === 0) return undefined;
     return this.unaskedApproval(attempt, result.reason, NOT_PAUSED_REASON).result;
   }
 
