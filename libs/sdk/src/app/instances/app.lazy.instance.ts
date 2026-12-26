@@ -35,7 +35,7 @@ import {
 import { dutyMetadataOf } from '../../common/metadata/duty.resolved';
 import { workerMetadataOf } from '../../common/metadata/worker.resolved';
 import { LazyAppConfigurationError, LazyAppLoadError } from '../../errors/lazy-app.errors';
-import { UnenforcedMetadataError } from '../../errors/plugin.errors';
+import { DuplicatePluginError, UnenforcedMetadataError } from '../../errors/plugin.errors';
 import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
 import { manifestPromptOf, manifestResourceOf, manifestToolOf, ownersOf } from '../../manifest/build-server-manifest';
 import {
@@ -45,6 +45,7 @@ import {
   type ManifestResourceTemplate,
   type ManifestTool,
 } from '../../manifest/server-manifest.schema';
+import { oncePerServerInstallOf } from '../../plugin/plugin.registry';
 import { PromptInstance } from '../../prompt/prompt.instance';
 import PromptRegistry from '../../prompt/prompt.registry';
 import ProviderRegistry from '../../provider/provider.registry';
@@ -74,6 +75,20 @@ import { markPlaceholder, type LazyAppLoader } from '../lazy/lazy-placeholders';
 import { AppLocalInstance } from './app.local.instance';
 import { EmptyAdapterRegistry, EmptyPluginRegistry, EmptySkillRegistry } from './empty-app-registries';
 
+/** Why the next call does not import the app again. */
+interface LoadFailure {
+  readonly error: unknown;
+  /** Whether a call imports the app again after all: what stood in the way changed. */
+  isOver(): boolean;
+  /** Whether that can still happen. */
+  mayEnd(): boolean;
+  /** When the app is imported again, for the server's operator. */
+  readonly nextImport: string;
+}
+
+/** A failure the app's code must fix. */
+const FIX_AND_RESTART = { isOver: () => false, mayEnd: () => false, nextImport: 'restart the server once it is fixed' };
+
 /**
  * An app whose code is imported on its first call. Until then the entries `frontmcp.manifest.json` lists for it are
  * placeholders in its registries, so the list flows answer for it; loading puts the app's own entries in their place.
@@ -81,7 +96,6 @@ import { EmptyAdapterRegistry, EmptyPluginRegistry, EmptySkillRegistry } from '.
  */
 export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements LazyAppLoader {
   override readonly id: string;
-  retryable = true;
 
   private readonly scopeProviders: ProviderRegistry;
   private readonly ownProviders: ProviderRegistry;
@@ -96,8 +110,8 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
   private listed?: ListedApp;
   private loaded?: AppLocalInstance;
   private loading?: Promise<void>;
-  /** A failure the next call does not retry, answered to every call. */
-  private failure?: unknown;
+  /** A failure the next call does not retry, answered to every call until it is over. */
+  private failure?: LoadFailure;
 
   constructor(record: AppRecord, scopeProviders: ProviderRegistry) {
     super(record);
@@ -145,14 +159,22 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
     return this.scopeProviders.getActiveScope();
   }
 
+  /** Whether a later call may import the app, after a failure too. */
+  get retryable(): boolean {
+    return this.failure?.mayEnd() ?? true;
+  }
+
   /**
    * Import and initialize the app, once, however many callers wait. When a call loads it, that happens outside the
    * request of the caller who came first, as at startup, though with its platform bindings. A failure the app's code
-   * must fix is answered until the server restarts; any other is retried by the next call.
+   * must fix is answered until the server restarts, one for want of a guard until another lazy app is loaded that may
+   * bring it, and one for a plugin another app has installed, which a server can install once, until that app is gone;
+   * any other is retried by the next call.
    */
   load(): Promise<void> {
     if (this.loaded) return Promise.resolve();
-    if (this.failure) return Promise.reject(this.failure);
+    if (this.failure && !this.failure.isOver()) return Promise.reject(this.failure.error);
+    this.failure = undefined;
     // Only a call holds the turn `runSharedWork()` needs in a browser build: a server starts beside other requests
     const byCall = this.listed !== undefined;
     this.loading ??= (byCall ? runSharedWork(() => this.importApp()) : this.importApp()).finally(() => {
@@ -166,7 +188,7 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
     const hooksBefore = new Set(scope.hooks.getHooks());
     const releaseHooks = scope.hooks.holdHooksOf(this.id);
     let app: AppLocalInstance | undefined;
-    let besideAnother = false;
+    let mayBringGuards: AppLazyInstance[] = [];
     try {
       const record = normalizeApp(appClassOf(await this.metadata.lazy(), this.id));
       const imported = record.metadata as LocalAppMetadata;
@@ -185,7 +207,7 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       const recorded = recordedListsOfApp(app);
       if (!isManifestMode(scope.metadata)) this.applySwitch(app);
       if (this.listed) {
-        besideAnother = scope.hooks.isLoadingBeside(this.id);
+        mayBringGuards = this.lazyAppsToCome();
         await scope.checkLateApp(app);
         await app.providers.runReadyHooks(scope.logger);
       }
@@ -193,18 +215,57 @@ export class AppLazyInstance extends AppEntry<LazyAppRecordMetadata> implements 
       this.useLoaded(app, imported, recorded);
     } catch (error) {
       if (app) await this.discard(app, hooksBefore);
-      // The hooks of an app that was loading beside this one may enforce the metadata once that app is loaded
-      const isUnenforced = error instanceof UnenforcedMetadataError;
-      this.retryable = !(error instanceof LazyAppConfigurationError || (isUnenforced && !besideAnother));
-      if (!this.retryable) this.failure = error;
+      this.failure = this.failureOf(error, mayBringGuards);
       if (this.listed && !scope.isDisposed) {
-        const next = this.retryable ? 'the next call imports it again' : 'restart the server once it is fixed';
+        const next = this.failure?.nextImport ?? 'the next call imports it again';
         scope.logger.error(`App "${this.id}" could not be loaded (${next}): ${messageOf(error)}`);
       }
       throw error;
     } finally {
       releaseHooks();
     }
+  }
+
+  /** The other lazy apps of the server that a call may still load. */
+  private lazyAppsToCome(): AppLazyInstance[] {
+    return this.scope.apps.getApps().filter((app): app is AppLazyInstance => {
+      return app instanceof AppLazyInstance && app !== this && app.listed !== undefined && app.retryable;
+    });
+  }
+
+  /** The failure `error` is, unless the next call may simply import the app again. */
+  private failureOf(error: unknown, mayBringGuards: readonly AppLazyInstance[]): LoadFailure | undefined {
+    if (error instanceof LazyAppConfigurationError) return { error, ...FIX_AND_RESTART };
+    if (error instanceof UnenforcedMetadataError) {
+      if (mayBringGuards.length === 0) return { error, ...FIX_AND_RESTART };
+      const names = mayBringGuards.map(({ id }) => `"${id}"`).join(' or ');
+      return {
+        error,
+        isOver: () => mayBringGuards.some(({ loaded }) => loaded),
+        mayEnd: () => true,
+        nextImport: `a call imports it again once lazy app ${names} is loaded, which may bring the guard`,
+      };
+    }
+    if (error instanceof DuplicatePluginError) return this.failureOfDuplicate(error);
+    return undefined;
+  }
+
+  /** The app installs a plugin a server can install once: twice itself, or beside what holds the plugin already. */
+  private failureOfDuplicate(error: DuplicatePluginError): LoadFailure | undefined {
+    if (error.isBySameApp) return { error, ...FIX_AND_RESTART };
+    const holder = oncePerServerInstallOf(this.scope, error.pluginName);
+    if (!holder) return undefined;
+    const isOver = () => holder.providers.isDisposed;
+    const { owner } = holder;
+    const holdingApp = this.scope.apps.getApps().find(({ id }) => owner?.kind === 'app' && id === owner.id);
+    const isLoading = () => holdingApp instanceof AppLazyInstance && holdingApp.loaded === undefined;
+    if (!isLoading()) return { error, ...FIX_AND_RESTART, isOver };
+    return {
+      error,
+      isOver,
+      mayEnd: () => isOver() || isLoading(),
+      nextImport: `a call imports it again if app "${holdingApp?.id}", which has the plugin, fails to load`,
+    };
   }
 
   /** An import that resolves after the server began shutting down does not start the app. */

@@ -12,6 +12,7 @@ import {
   type RemoteAppMetadata,
 } from '../common';
 import { InvalidEntityError, LazyAppConfigurationError, MissingProvideError } from '../errors';
+import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import { type AppLocalInstance } from './instances';
 
 export function collectAppMetadata(cls: AppType): LocalAppMetadata {
@@ -60,6 +61,7 @@ function isRemoteAppConfig(item: unknown): item is RemoteAppMetadata {
  */
 export function normalizeApp(item: AppType): AppRecord {
   if (isClass(item)) {
+    refuseClassHooks('App', item);
     const metadata = collectAppMetadata(item);
     return { kind: AppKind.LOCAL_CLASS, provide: item as Type<AppLocalInstance>, metadata };
   }

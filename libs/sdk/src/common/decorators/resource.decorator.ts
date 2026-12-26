@@ -31,6 +31,7 @@ import {
 import { captureCallerFile } from '../utils/caller-dir.utils';
 import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
+import { markHooksShared } from './class-hooks';
 
 /** Basenames of THIS decorator file, skipped so the captured frame is the module that declares the resource. */
 const RESOURCE_DECORATOR_BASENAMES = [
@@ -55,6 +56,7 @@ function FrontMcpResource(providedMetadata: ResourceMetadata): ClassDecorator {
     if (metadata.worker) registerWorkerResourceClass(target as WorkerResourceClass, metadata, workerModule);
 
     Reflect.defineMetadata(FrontMcpResourceTokens.type, true, target);
+    markHooksShared(target);
 
     const extended: Record<string, unknown> = {};
     for (const property in metadata) {
@@ -78,6 +80,7 @@ function FrontMcpResourceTemplate(providedMetadata: ResourceTemplateMetadata): C
     if (metadata.worker) registerWorkerResourceClass(target as WorkerResourceClass, metadata, workerModule);
 
     Reflect.defineMetadata(FrontMcpResourceTemplateTokens.type, true, target);
+    markHooksShared(target);
 
     const extended: Record<string, unknown> = Object.create(null);
     for (const property in metadata) {

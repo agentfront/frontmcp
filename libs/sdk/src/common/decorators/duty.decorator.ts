@@ -6,6 +6,7 @@ import { dutyMetadataSchema, type DutyMetadata } from '../metadata/duty.metadata
 import { defineDutyMetadata } from '../metadata/duty.resolved';
 import { FrontMcpProviderTokens } from '../tokens';
 import { PARSE_ONCE } from '../utils/parse-once';
+import { markHooksShared } from './class-hooks';
 
 type DutyClass = abstract new (...args: never[]) => DutyInterface;
 
@@ -25,6 +26,7 @@ export function Duty(metadata: DutyMetadata): (target: DutyClass) => void {
       throw new InvalidDecoratorMetadataError('Duty', 'run', `${target.name} has no run() method`);
     }
     Reflect.defineMetadata(FrontMcpProviderTokens.type, true, target);
+    markHooksShared(target);
     defineDutyMetadata(target, { ...result.data, name: result.data.name ?? target.name });
   };
 }

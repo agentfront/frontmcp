@@ -12,6 +12,7 @@ import {
 import { adapterInitOptionsOf } from '../common/dynamic/dynamic.adapter';
 import { isAdapterInstance } from '../common/dynamic/dynamic.utils';
 import { InvalidEntityError, InvalidRegistryKindError, RegistryNotInitializedError } from '../errors';
+import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import PromptRegistry from '../prompt/prompt.registry';
 import type ProviderRegistry from '../provider/provider.registry';
 import ResourceRegistry from '../resource/resource.registry';
@@ -97,6 +98,7 @@ export class AdapterInstance extends AdapterEntry {
           "To build one from options, use SomeAdapter.init({ name, inject, useFactory }) and return the adapter's options from useFactory",
       );
     }
+    refuseClassHooks('Adapter', adapter.constructor);
 
     this.logger?.debug(`Adapter constructed (kind=${rec.kind})`);
     if (adapter.options['description']) {

@@ -12,6 +12,7 @@ function accepts(schema: Json, value: unknown): boolean {
   return checkValue(compileSchemaCheck(schema).schema, value).ok;
 }
 
+const id = '23e4567-e89b-12d3-a456-426614174000';
 const line = { $ref: '#/$defs/line' };
 const $defs = { line: { type: 'object', properties: { sku: { type: 'string' } }, required: ['sku'] } };
 
@@ -200,6 +201,59 @@ describe('compileSchemaCheck', () => {
     expect(unchecked).toEqual(['/properties/a/pattern']);
     expect(checkValue(check, { a: 'x', b: 'b' }).ok).toBe(true);
     expect(checkValue(check, { b: 'x' }).ok).toBe(false);
+  });
+
+  it.each<[string, Json, unknown, unknown]>([
+    ['a class of letters', { type: 'string', pattern: '^\\p{Lu}\\p{L}+$' }, 'Zoë', 'zoë'],
+    ['a character outside the first plane', { type: 'string', pattern: '^.{2}$' }, '😀😀', '😀'],
+    ['a pattern without a type', { pattern: '^\\p{L}+$' }, 'é', '1'],
+    [
+      'a pattern beside a $ref',
+      { $ref: '#/$defs/a', pattern: 'é$', $defs: { a: { pattern: '^\\p{Lu}' } } },
+      'Éé',
+      'éé',
+    ],
+    ['a pattern beside a format', { type: 'string', format: 'uuid', pattern: '^\\p{Lu}' }, `A${id}`, `a${id}`],
+    ['a pattern in an anyOf', { anyOf: [{ pattern: '^\\p{L}$' }, { pattern: '^-$' }] }, 'é', '1'],
+    ['a pattern with a default', { type: ['string', 'null'], pattern: '^\\p{L}$', default: 'é' }, 'è', '1'],
+    ['a pattern of names', { patternProperties: { '^\\p{L}+$': { type: 'number' } } }, { é: 1 }, { é: 'one' }],
+    [
+      'the names a closed object takes',
+      { properties: { id_1: {} }, patternProperties: { '^\\p{L}+$': {} }, additionalProperties: false },
+      { id_1: 1, é: 2 },
+      { id_2: 1 },
+    ],
+    [
+      'the names a closed object takes, beside propertyNames',
+      { patternProperties: { '^\\p{L}+$': {} }, additionalProperties: false, propertyNames: { maxLength: 2 } },
+      { éé: 1 },
+      { ééé: 1 },
+    ],
+  ])('reads patterns with Unicode: %s', (_form, schema, accepted, refused) => {
+    expect(uncheckedSchemaKeywords(schema)).toEqual([]);
+    expect(accepts(schema, accepted)).toBe(true);
+    expect(accepts(schema, refused)).toBe(false);
+  });
+
+  it('still reads a pattern that is a regular expression only without Unicode', () => {
+    const schema = { type: 'string', pattern: '^[\\w-.]+\\@[a-z]+$' };
+
+    expect(uncheckedSchemaKeywords(schema)).toEqual([]);
+    expect(accepts(schema, 'a-b.c@example')).toBe(true);
+    expect(accepts(schema, 'a b@example')).toBe(false);
+  });
+
+  it('leaves out, by itself, a pattern that is a regular expression only with Unicode', () => {
+    const pattern = '^[\\u0020-\\uD7FF\\uD800\\uDC00-\\uDBFF\\uDFFF]*$';
+    const schema = { type: 'object', properties: { note: { type: 'string', pattern } }, required: ['note'] };
+
+    expect(uncheckedSchemaKeywords(schema)).toEqual(['/properties/note/pattern']);
+    expect(accepts(schema, { note: 'a' })).toBe(true);
+    expect(accepts(schema, { note: 1 })).toBe(false);
+  });
+
+  it('leaves out a pattern whose matching time can grow out of proportion when it is read with Unicode', () => {
+    expect(uncheckedSchemaKeywords({ type: 'string', pattern: '^\\p{L}+\\p{Lu}+$' })).toEqual(['/pattern']);
   });
 
   it('matches a required name of any length with the patterns of property names', () => {

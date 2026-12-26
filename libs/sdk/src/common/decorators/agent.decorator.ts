@@ -28,6 +28,7 @@ import { AgentKind, type AgentEsmTargetRecord, type AgentRemoteRecord } from '..
 import { extendedAgentMetadata, FrontMcpAgentTokens } from '../tokens';
 import { PARSE_ONCE } from '../utils/parse-once';
 import { validateRemoteUrl } from '../utils/validate-remote-url';
+import { markHooksShared } from './class-hooks';
 
 // Forward reference - AgentContext will be defined in agent.interface.ts
 type AgentContextBase = { execute: (...args: any[]) => any };
@@ -53,6 +54,7 @@ function FrontMcpAgent<
   return (target: any) => {
     const metadata = frontMcpAgentMetadataSchema.parse(providedMetadata, PARSE_ONCE);
     Reflect.defineMetadata(FrontMcpAgentTokens.type, true, target);
+    markHooksShared(target);
     const extended: Record<string, unknown> = {};
     for (const property in metadata) {
       if (FrontMcpAgentTokens[property as keyof typeof FrontMcpAgentTokens]) {

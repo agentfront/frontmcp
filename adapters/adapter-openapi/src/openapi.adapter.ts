@@ -372,8 +372,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
   }
 
   /**
-   * The generator goes on without what it can't read: a keyword of a schema (`type: int`), or a `$ref` that leads to
-   * nothing. Say where, but not what stands there: that text can be a value the log must not hold.
+   * The generator goes on without what it can't read: a keyword of a schema (`type: int`), a `$ref` that leads to
+   * nothing, or a summary that is no text. Say where, but not what stands there: that text can be a value the log must not hold.
    */
   private warnOfSpecMistakes(generator: OpenAPIToolGenerator): void {
     const diagnostics = generator.getDiagnostics?.() ?? [];
@@ -385,6 +385,10 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       {
         code: 'UNRESOLVED_REFERENCE',
         text: 'The spec has $refs that are not resolved, so a tool can take any value there, miss an input, or not be made',
+      },
+      {
+        code: 'INVALID_FIELD_TYPE',
+        text: 'The spec has fields of another type than OpenAPI gives them, so a tool is made without them',
       },
     ];
     for (const { code, text } of warnings) {

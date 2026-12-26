@@ -1,5 +1,5 @@
 import { z } from '@frontmcp/lazy-zod';
-import { createSafeRegExp } from '@frontmcp/utils';
+import { analyzePattern, createSafeRegExp } from '@frontmcp/utils';
 
 type Json = Record<string, unknown>;
 
@@ -21,9 +21,44 @@ export function compileSchemaCheck(jsonSchema: unknown): SchemaCheck {
   const { checkable, unchecked } = readJsonSchema(jsonSchema);
   const schema = z.fromJSONSchema(
     checkable as Parameters<typeof z.fromJSONSchema>[0],
-    { defaultTarget: 'draft-2020-12' } as Parameters<typeof z.fromJSONSchema>[1],
+    { defaultTarget: 'draft-2020-12', registry: patternRegistry } as Parameters<typeof z.fromJSONSchema>[1],
   );
   return { schema: schema as z.ZodTypeAny, unchecked };
+}
+
+/** Stands beside `pattern` and `patternProperties`, so that `z.fromJSONSchema` hands the schema it made of them on. */
+const HAS_PATTERN = 'x-frontmcp-has-pattern';
+
+/** `z.fromJSONSchema` compiles every pattern without Unicode: a schema it registers gets those of {@link regExpOf}. */
+const patternRegistry = {
+  add(schema: z.ZodTypeAny, { [HAS_PATTERN]: hasPattern, ...meta }: Json): void {
+    if (hasPattern) usePatternsAsRead(schema);
+    if (Object.keys(meta).length > 0) z.globalRegistry.add(schema, meta);
+  },
+};
+
+/** The parts of a Zod schema that `z.fromJSONSchema` makes of one JSON Schema. */
+interface SchemaParts {
+  innerType?: z.ZodTypeAny;
+  out?: z.ZodTypeAny;
+  left?: z.ZodTypeAny;
+  right?: z.ZodTypeAny;
+  keyType?: z.ZodTypeAny;
+  options?: z.ZodTypeAny[];
+  checks?: { _zod: { def: { format?: string; pattern?: RegExp } } }[];
+}
+
+function usePatternsAsRead(schema: z.ZodTypeAny, seen = new Set<z.ZodTypeAny>()): void {
+  if (seen.has(schema)) return;
+  seen.add(schema);
+  const { innerType, out, left, right, keyType, options = [], checks = [] } = schema._zod.def as SchemaParts;
+  for (const { _zod: check } of checks) {
+    const { format, pattern } = check.def;
+    if (format === 'regex' && pattern) check.def.pattern = regExpOf(pattern.source) ?? pattern;
+  }
+  for (const part of [innerType, out, left, right, keyType, ...options]) {
+    if (part) usePatternsAsRead(part, seen);
+  }
 }
 
 /** What a check says of a value: the value with the schema's defaults filled in, or what the schema refuses in it. */
@@ -472,13 +507,24 @@ function declareRequiredProperties(checked: Json): void {
 
 /** Whether JavaScript reads the pattern, and matches it in a time in proportion to the value. */
 function isUsablePattern(pattern: unknown): pattern is string {
-  return typeof pattern === 'string' && createSafeRegExp(pattern) !== null;
+  return typeof pattern === 'string' && regExpOf(pattern) !== null;
+}
+
+/**
+ * The pattern as JSON Schema reads it, with Unicode, or without where JavaScript reads it only so, such as `[\w-.]`;
+ * null for one it can't read, or whose matching time can grow out of proportion to the value. `z.fromJSONSchema` compiles
+ * every pattern without Unicode first, so one that is valid only with it is left out too.
+ */
+function regExpOf(pattern: string): RegExp | null {
+  if (analyzePattern(pattern, 'polynomial', '').vulnerabilityType === 'invalid_syntax') return null;
+  const isUnicode = analyzePattern(pattern, 'polynomial', 'u').vulnerabilityType !== 'invalid_syntax';
+  return createSafeRegExp(pattern, isUnicode ? 'u' : '');
 }
 
 /** The usable patterns of `patternProperties`. */
 function patternsOf(checked: Json): RegExp[] {
   return Object.keys((checked['patternProperties'] ?? {}) as Json)
-    .map((pattern) => createSafeRegExp(pattern))
+    .map(regExpOf)
     .filter((pattern) => pattern !== null);
 }
 
@@ -518,11 +564,26 @@ function inEnforcedForm(schema: Json): Json {
   }
   const hasLimit = constraints.some((keyword) => LIMIT_KEYWORDS.has(keyword));
   const compositions = constraints.filter((keyword) => COMPOSITION_KEYWORDS.has(keyword));
-  const enforced = { ...schema };
+  const enforced = closedByNames(schema);
   if (schema['type'] === undefined && (hasLimit || compositions.length > 1)) enforced['type'] = EVERY_TYPE;
   const limitsLength = schema['minItems'] !== undefined || schema['maxItems'] !== undefined;
   if (limitsLength && schema['items'] === undefined && schema['prefixItems'] === undefined) enforced['items'] = true;
+  if (schema['pattern'] !== undefined || schema['patternProperties'] !== undefined) enforced[HAS_PATTERN] = true;
   return enforced;
+}
+
+/** `additionalProperties: false` beside patterns as a limit of the names, whose patterns {@link regExpOf} can read. */
+function closedByNames(schema: Json): Json {
+  const patterns = Object.keys((schema['patternProperties'] ?? {}) as Json);
+  if (schema['additionalProperties'] !== false || patterns.length === 0) return { ...schema };
+  const { additionalProperties: _closed, propertyNames, ...open } = schema;
+  const taken = {
+    anyOf: [
+      { enum: Object.keys((schema['properties'] ?? {}) as Json) },
+      ...patterns.map((pattern) => inEnforcedForm({ type: 'string', pattern })),
+    ],
+  };
+  return { ...open, propertyNames: propertyNames === undefined ? taken : { allOf: [propertyNames, taken] } };
 }
 
 /** A keyword that is read alone and the constraints beside it, as two schemas the value must both match. */

@@ -33,12 +33,23 @@ export class UnenforcedMetadataError extends PublicMcpError {
 
 /** Thrown at startup when a server installs twice a plugin that can be installed once per server (`@Plugin({ oncePerServer })`). */
 export class DuplicatePluginError extends PublicMcpError {
-  constructor(pluginName: string, reason: string) {
+  /** Whether one app installs it twice, so that the server cannot start or load that app before its code changes. */
+  readonly isBySameApp: boolean;
+
+  /** `installers` names what installs it, first the one that has it: `app "billing"`, or `the server`. */
+  constructor(
+    readonly pluginName: string,
+    reason: string,
+    installers?: readonly [holder: string, refused: string],
+  ) {
+    const [holder, refused] = installers ?? [];
+    const by = holder === refused ? `twice by ${holder}` : `by ${holder} and by ${refused}`;
     super(
-      `Plugin "${pluginName}" can be installed once per server, and this server installs it twice. ${reason}`,
+      `Plugin "${pluginName}" can be installed once per server, and this server installs it twice. ${reason}${holder ? ` It is installed ${by}.` : ''}`,
       'DUPLICATE_PLUGIN',
       500,
     );
+    this.isBySameApp = holder !== undefined && holder === refused;
   }
 }
 

@@ -10,6 +10,7 @@ import {
   setServerlessHandlerError,
   setServerlessHandlerPromise,
 } from '../../front-mcp/serverless-handler';
+import { refuseClassHooks } from '../../hooks/entry-class-hooks';
 import { isOffloadWorker } from '../../offload/offload-worker.globals';
 import { type FrontMcpMetadata, type FrontMcpMetadataInput } from '../metadata';
 import { withoutStores, withStoresOf } from '../metadata/front-mcp-stores';
@@ -82,6 +83,7 @@ export function FrontMcp(providedMetadata: FrontMcpMetadataInput): ClassDecorato
   const sourceDir = captureCallerDir(FRONT_MCP_DECORATOR_BASENAMES);
 
   return (target: Function) => {
+    refuseClassHooks('FrontMcp', target);
     // Inject the captured dir BEFORE parsing so the schema's `__sourceDir`
     // passthrough preserves it (and a user-supplied value is never overwritten).
     const withSourceDir =

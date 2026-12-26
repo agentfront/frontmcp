@@ -26,6 +26,7 @@ import { InvalidHttpRouteError, InvalidPeopleAuthOptionsError } from '../errors'
 import { matchRoutePath } from '../flows/flow.http-path';
 import { assertEntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { servedHealthPaths } from '../health/health.routes';
+import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import type { Scope } from '../scope/scope.instance';
 import { assertNotReserved, computeReservedPaths } from '../server/custom-routes.helper';
 import { webhookWorkflows } from '../workflow/trigger/workflow-triggers';
@@ -249,6 +250,7 @@ export async function attachHttpRoutes(
     if (!metadata) {
       throw new InvalidHttpRouteError('?', String((target as { name?: string }).name), 'not an @HttpRoute class');
     }
+    refuseClassHooks('HttpRoute', target as Function);
     const { method } = metadata;
     const path = typeof metadata.path === 'function' ? metadata.path() : metadata.path;
     if (!isHttpRoutePath(path)) throw new InvalidHttpRouteError(method, String(path), HTTP_ROUTE_PATH_MESSAGE);

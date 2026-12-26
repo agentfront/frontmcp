@@ -110,9 +110,24 @@ export interface HookMetadata<Name extends FlowName = FlowName, Stage = string, 
   pluginName?: string;
   /**
    * Set by the SDK on a hook declared on a CONTEXT-scoped provider: builds (or reuses) the instance of
-   * that provider for the run, which the hook then runs on in place of `target`.
+   * that provider for the run, which the hook then runs on in place of `target`; a `static` one runs on its class.
    *
    * @internal
    */
-  contextTarget?: (run: HookContextRun) => Promise<object | undefined>;
+  contextTarget?: (run: HookContextRun) => Promise<object>;
+  /**
+   * Set by the SDK on a provider's hook: an object for the providers registered together, and the provider's instance,
+   * unless it is CONTEXT-scoped. Providers of one registration can give a run the same instance.
+   *
+   * @internal
+   */
+  provided?: { readonly registration: object; readonly instance?: object };
+  /**
+   * Set by the SDK on the hooks one class declares more than once for the same point and place, each time with another
+   * `filter` or `appliesTo`: one object for them all, and another one each time the class is registered. A run calls
+   * the method for one of them.
+   *
+   * @internal
+   */
+  declaredAgain?: object;
 }

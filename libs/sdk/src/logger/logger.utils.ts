@@ -7,6 +7,7 @@ import {
   type LogTransportType,
 } from '../common';
 import { InvalidEntityError } from '../errors';
+import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import { LoggerKind, type LoggerRecord } from './logger.types';
 
 export function collectLoggerMetadata(cls: LogTransportType): LogTransportMetadata {
@@ -25,6 +26,7 @@ export function collectLoggerMetadata(cls: LogTransportType): LogTransportMetada
  */
 export function normalizeLogger(item: any): LoggerRecord {
   if (isClass(item)) {
+    refuseClassHooks('LogTransport', item);
     const metadata = collectLoggerMetadata(item);
     return { kind: LoggerKind.CLASS_TOKEN, provide: item as Type<LogTransportInterface>, metadata };
   }

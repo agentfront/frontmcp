@@ -247,7 +247,7 @@ Find the entries of an area:
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301, BC2-332                                                                                                                                                                                                                                                                                                                                                       |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296                                                                                                                                                                                                                                                                                                                                                                                  |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-347                                                                                                                                                                                                                                                                                                                   |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347                                                                                                                                                                                                                                                                                                          |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                  |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                                                                                                |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -4393,6 +4393,24 @@ await this.get(RememberEraserToken).eraseOwner({ userId, issuer: '' }); // what 
 Have clients subscribe again when their callback gets the `terminated` notice.
 
 **Verify:** a value such a user stores in `user` scope is there in another session of theirs, and a new subscription gets events.
+
+#### BC2-338: A hook on a class that runs none stops the server
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-338-a-hook-on-a-class-that-runs-none-stops-the-server)
+
+**Applies when:** a class decorated with `@App`, `@FrontMcp`, `@Skill`, `@Adapter`, `@Channel`, `@Workflow`, `@Event`,
+`@HttpRoute` or `@LogTransport` has a hook of its own or of a base class, a provider has a `useFactory` or `useValue`
+and a class with hooks, or the providers of an ESM package or of an `@Agent` have hooks, which run for its calls:
+
+```bash
+rg -n "\.(Will|Did|Around|Stage|Finally)\(|useFactory|useValue" -g '*.ts' -g '!node_modules'
+```
+
+**Change:** move the hook to a provider or a plugin of the app. Register the factory for the class it builds,
+`{ provide: RequestGuard, useFactory, scope: ProviderScope.CONTEXT }`, and give an instance of that class each time, not
+`undefined`.
+
+**Verify:** the server starts without `InvalidHookFlowError`, and a call runs without `ProviderConstructionError`.
 
 #### BC2-339: An issuer is one, with a slash at its end or without
 
