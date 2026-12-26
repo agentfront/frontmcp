@@ -8,6 +8,8 @@ module.exports = {
     ...require('../../jest.imports-mapper'),
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',
     '^@frontmcp/utils$': '<rootDir>/../../libs/utils/src/index.ts',
+    // The example imports the plugin by its published name
+    '^@frontmcp/plugin-remember$': '<rootDir>/src/index.ts',
   },
   transform: {
     '^.+\\.[tj]s$': [
@@ -38,6 +40,8 @@ module.exports = {
   },
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: '../../coverage/unit/plugin-remember',
+  // `index.ts` only re-exports; the example loads it
+  coveragePathIgnorePatterns: ['/node_modules/', '<rootDir>/src/index.ts'],
   coverageThreshold: {
     global: {
       statements: 87,

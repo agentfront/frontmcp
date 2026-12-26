@@ -10,8 +10,10 @@ export default [
         {
           ignoredFiles: [
             '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
-            // Test helpers aren't built (tsconfig.lib.json excludes them), so their imports aren't runtime dependencies.
+            // Test helpers and the example aren't built (tsconfig.lib.json excludes them), so their imports aren't
+            // runtime dependencies.
             '{projectRoot}/src/**/__tests__/**',
+            '{projectRoot}/examples/**',
           ],
         },
       ],
@@ -22,6 +24,8 @@ export default [
   },
   {
     files: ['**/*.ts', '**/*.tsx'],
+    // The example imports the adapter by its published name, as its users do
+    ignores: ['**/examples/**'],
     rules: {
       // Allow mcp-from-openapi imports despite being mocked in tests
       '@nx/enforce-module-boundaries': ['error', { allow: ['mcp-from-openapi'] }],

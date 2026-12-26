@@ -34,6 +34,9 @@ import { App } from '@frontmcp/sdk';
 export class OrdersApp {}
 ```
 
+[`examples/basic`](https://github.com/agentfront/frontmcp/tree/main/plugins/plugin-result-handles/examples/basic) is a
+small server you can run, with an answer that folds and a test.
+
 An answer of 500 orders then reaches the client as:
 
 ```json
@@ -185,19 +188,6 @@ remedy for the model:
 | `RESULT_SLICE_TOO_LARGE`       | The slice is larger than `thresholdBytes`: read fewer items, fewer fields or a deeper path.            |
 | `INVALID_INPUT`                | Both `page` and `offset`, a view of a value that isn't a list, a bad condition, field or grep pattern. |
 
-## Who can read a handle
-
-A handle is a random UUID, never derived from the answer. It's bound to the call's verified session and, unless the
-caller is anonymous, to the signed-in caller: its subject, with the issuer that named it when that is not the server
-itself, and its tenant. A different session or a different caller gets `RESULT_HANDLE_NOT_FOUND`, the same answer as
-for a handle that never existed, and never the data.
-
-The store never sees the handle. Each answer is encrypted with AES-256-GCM, and both its encryption key and its
-storage key are derived (HKDF-SHA256) from the handle, the session and the caller. The storage holds nothing readable
-without the handle, and a lookup by another session or caller finds no record at all, as for an unknown or expired
-handle. A signed-in caller's answers saved by FrontMCP 1.x are not found by 2.0: request the answer again for a new
-handle.
-
 ## Options
 
 | Option               | Default                           | Description                                                                                                              |
@@ -228,15 +218,59 @@ SQLite needs `@frontmcp/storage-sqlite`. In a browser build (`create()` in a web
 throw `BrowserStoreUnavailableError` from `init()`, naming `storage: { type: 'memory' }`: a page has no TCP socket and
 no file. `{ type: 'auto' }` picks memory there.
 
-Each folded answer is kept, encrypted, until its TTL runs out. A memory store holds 1000 answers at most
-(`DEFAULT_MEMORY_MAX_ENTRIES`); set `storage.memory.maxEntries` to change it, or to `0` for no limit. It applies to the
-memory store only, also when `type: 'auto'` picks it, and not when `auto` picks Redis or SQLite.
+## Several callers
 
-The limits are shared fairly between callers (a session and its signed-in user): past the answer limit or
-`maxStoredBytes`, the caller that holds the most answers or bytes loses its least recently saved or read answer, so one
-caller that folds many answers drops its own, never another caller's; an answer that alone would make its caller the
-one that holds the most is sent whole, with a warning, rather than take another caller's room. To keep handles that are in use, turn on
-`slidingTtl`:
+A handle is a random UUID, never derived from the answer. It's bound to the call's verified session and, unless the
+caller is anonymous, to the signed-in caller: its subject, with the issuer that named it when that is not the server
+itself, and its tenant. A different session or a different caller gets `RESULT_HANDLE_NOT_FOUND`, the same answer as
+for a handle that never existed, and never the data.
+
+| The caller                   | Who can read the handle                     |
+| ---------------------------- | ------------------------------------------- |
+| Signed in, in a session      | The same caller, in the same session        |
+| Signed in, without a session | The same caller, in calls without a session |
+| Anonymous, in a session      | The same session                            |
+| Anonymous, without a session | Nobody, so the answer is sent whole         |
+
+The callers share the space for answers, and each loses only its own answers, see [Limits](#limits).
+
+## Security
+
+- **The store holds nothing readable.** It never sees the handle. Each answer is encrypted with AES-256-GCM, and both
+  its encryption key and its storage key are derived (HKDF-SHA256) from the handle, the session and the caller. A
+  lookup by another session or caller finds no record at all, as for an unknown or expired handle. A signed-in caller's
+  answers saved by FrontMCP 1.x are not found by 2.0: request the answer again for a new handle.
+- **Access is decided when the tool runs.** `result_query` checks the session and the caller, not the `authorities` of
+  the tool that gave the answer. A caller who loses access to the tool can read its answer until the TTL runs out, so
+  keep `ttlSeconds` short for data like that, or leave the tool out with `foldPolicy`.
+- **Folding hides nothing.** The caller gets a preview and can read all of the rest. Remove what a caller must not see
+  in the tool itself.
+- **Queries run no code.** `where` has a fixed list of comparisons, and a `grep` pattern can't backtrack.
+
+## Limits
+
+| Limit                                         | Default                               | Option                                    |
+| --------------------------------------------- | ------------------------------------- | ----------------------------------------- |
+| Size from which an answer folds               | 16 KiB                                | `thresholdBytes`                          |
+| Size of one `result_query` slice              | 16 KiB                                | `thresholdBytes`                          |
+| How long an answer can be read                | 10 minutes                            | `ttlSeconds`                              |
+| The same with `slidingTtl`                    | A day after it was folded             | `maxLifetimeSeconds`                      |
+| Bytes of answers one copy of the plugin keeps | 64 MiB, counted as stored (encrypted) | `maxStoredBytes`                          |
+| Answers in a memory store                     | 1000                                  | `storage.memory.maxEntries`, `0` for none |
+| Items or characters `result_query` reads      | 20 items, 2000 characters             | Its `limit`                               |
+| `where` conditions, `sort` fields             | 20, 5                                 | None                                      |
+| Length of a `grep` pattern                    | 200 characters                        | None                                      |
+| Steps of a `grep` with `regex`                | 10,000,000                            | None                                      |
+
+The limit of 1000 answers applies to the memory store only, also when `type: 'auto'` picks it.
+
+Past the answer limit or `maxStoredBytes`, the caller (a session and its signed-in user) that holds the most answers or
+bytes loses its least recently saved or read answer, so one caller that folds many answers drops its own, never another
+caller's. An answer that alone would make its caller the one that holds the most is sent whole, with a warning, rather
+than take another caller's room. So is an answer larger than `maxStoredBytes`. On a shared store each instance counts
+the answers it folded itself.
+
+To keep handles that are in use, turn on `slidingTtl`:
 
 ```ts
 ResultHandlesPlugin.init({
@@ -247,12 +281,7 @@ ResultHandlesPlugin.init({
 });
 ```
 
-`maxStoredBytes` (64 MiB by default) counts the stored (encrypted) bytes of the answers this process folded, and is at
-least `thresholdBytes`; an answer larger than the whole budget is sent whole, with a warning. On a shared store each
-instance counts the answers it folded itself. `maxLifetimeSeconds` (a day by default, and at least `ttlSeconds`) ends a
-sliding handle that long after it was folded, however often it is read. Up to 1.13, `maxStoredBytes` had no default, a
-sliding handle could be renewed for ever, and past a limit the oldest answers went first whoever folded them; answers
-folded before the upgrade are not readable after it.
+`maxLifetimeSeconds` ends a sliding handle that long after it was folded, however often it is read.
 
 ## Docs
 

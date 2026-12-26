@@ -14,8 +14,7 @@ npm install @frontmcp/plugin-cache @frontmcp/sdk
 ```
 
 Requires Node.js 24 or later. Keep `@frontmcp/sdk` on the same version as this package. The Redis
-client (`ioredis`) is included. `@upstash/redis` is an optional peer dependency: install it to use Upstash through
-`type: 'global-store'`.
+client (`ioredis`) is included. `@upstash/redis` isn't: install it to use Upstash through `type: 'global-store'`.
 
 ## Usage
 
@@ -64,7 +63,7 @@ A tool is cached when it has `cache`, or its name matches `toolPatterns`. Nothin
 | `cache: { ttl: 60, slideWindow: true }` | 60 seconds     | Gives it a full 60 seconds again                           |
 | `cache: { ttl: 0 }`, or a negative TTL  | Not stored     | The tool isn't cached, even when `toolPatterns` matches it |
 
-The key is a SHA-256 hash of the caller (see below), the tool (`<app id>:<tool name>`), and the validated arguments
+The key is a SHA-256 hash of the caller (see [Several callers](#several-callers)), the tool (`<app id>.<tool name>`), and the validated arguments
 with object keys sorted. What an input schema makes of an argument is keyed by its value: plain JSON, a bigint, a `Date`,
 `URL`, `Map`, `Set` or typed array. A call with anything else in its arguments, such as an instance of your own class, is
 not cached, with a warning once per tool: return a plain object from the schema and build the instance in the tool. A result the tool returns with `isError: true` isn't stored.
@@ -135,52 +134,6 @@ With `invalidation: true`, when a caller's `authProviders` credential changes (`
 With `invalidation` off, entries stay until they expire, and a server with an `authProvidersVault` says so once at
 startup.
 
-## Who gets which entry
-
-With `keyByIdentity: true`, the default, each caller gets their own entries: a signed-in user is keyed by their token's
-subject, so one user never gets another user's cached answer. When the server sets `auth.tenant`, the caller's tenant
-is part of the key too, so the same subject in two tenants gets two entries; without it the key is unchanged.
-
-The default key, `partition: 'grants'` (2.0, #1644), also holds a hash of the caller's granted scopes, roles and
-permissions, so a result computed under broader access is not served under narrower access; 1.x entries are missed
-once after the upgrade. `partition: 'caller'` keeps the 1.x key, the caller alone. The account a tool reaches through
-`authProviders` is not in the key: add it with `keyBy: keyByCredential('github')`.
-
-- **A caller with no identity skips the cache.** A caller without a token subject, a client id or a session the server
-  verified, such as an MCP 2026-07-28 client without authentication, runs the tool on every call, and the plugin
-  neither reads nor stores an entry for it. An anonymous id (`anon:…`) counts as no identity. There's no error or
-  warning.
-- **A call that names another caller than its request skips the cache.** `this.callTool()` never makes one; code that
-  runs the `tools:call-tool` flow with an auth info of its choice can. The cached tool finds the request's caller in
-  `this.auth`, so its answer is not one for the caller the call names. An entry that every caller shares is still used,
-  and `cache: { invalidates: [{ caller: 'current' }] }` drops the entries of the request's caller.
-- **With `partition: 'token'`, so does a call that names another token than its request**, also one of the same caller,
-  such as `this.callTool()` of an event object from a listener that a later request of its caller sets off.
-- **For tools whose answer is the same for everyone** (exchange rates, a public catalog), set
-  `keyByIdentity: false`. Every caller then shares one entry per tool and arguments, so never use it for tools whose
-  answer depends on the caller's account, tenant or permissions.
-
-### Callers a host names in process
-
-A host names a caller in the `authContext` of a direct call or of the WebMCP plugin, in the `session` and `authToken` of
-a connected client, or with `setAuthInfo()` of an in-memory server. What it gives decides whose the entries are:
-
-| The host gives                                                                     | The entries are of                                                                             | Other sessions find them |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
-| `user.sub`; with `setAuthInfo()`, the same id as `clientId` too                    | the user                                                                                       | yes                      |
-| `user.sub` and another `clientId`, or none, with `setAuthInfo()`                   | the user, with that client and token                                                           | no                       |
-| a `clientId` and a `token`, without a `user.sub`                                   | the application, with that token                                                               | yes                      |
-| a `clientId` alone                                                                 | every caller given that `clientId`                                                             | yes                      |
-| a `token` alone, or with a `user` that has no `sub`                                | the token                                                                                      | no                       |
-| a `user` without a `sub`, and no `token`, in a direct call or a connected client   | every caller given no more than that                                                           | yes                      |
-| a `user` without a `sub`, and no `token`, with `setAuthInfo()` or on a WebMCP page | every such caller of the session                                                               | no                       |
-| an `anon:…` id as `user.sub`, with an `iss` of the host's own                      | every such caller of the session, whichever `token` they have; with `setAuthInfo()`, the token | no                       |
-| a tenant alone (`extra.tenant`)                                                    | the tenant                                                                                     | no                       |
-
-Give every user a `sub`; a number is its text, and an `anon:…` one names nobody. A direct caller known by a token alone
-shares no entries with other sessions, so another process on the same Redis, or the same one after a restart, starts
-with none, as a new token does.
-
 ## Options
 
 | Option          | Default                      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -188,7 +141,7 @@ with none, as a new token does.
 | `type`          | `'memory'`                   | Where entries are kept: `'memory'`, `'redis'`, `'redis-client'`, `'storage'` or `'global-store'`. Required when you pass options. Any other value makes `init()` throw a `CachePluginConfigurationError`.                                                                                                                                                                                                                                                                                                                                                                  |
 | `defaultTTL`    | `86400` (a day)              | Seconds an entry lives when the tool's `cache` gives no `ttl`, and for tools matched by `toolPatterns`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `invalidation`  | `false`                      | Turn on `this.cache.invalidate()`, `cache.tags` and `cache.invalidates`. Each lookup then reads the generations of its call first. See [Invalidation](#invalidation).                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `keyByIdentity` | `true`                       | Keep separate entries per caller. See [Who gets which entry](#who-gets-which-entry).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `keyByIdentity` | `true`                       | Keep separate entries per caller. See [Several callers](#several-callers).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `singleFlight`  | `true`                       | Run concurrent identical cache misses once: the first call runs the tool and the others wait for its entry, up to `waitMs` (`{ waitMs }`, default 10 seconds), then run it themselves. On Redis and Upstash the first call takes a lock, so other instances wait too. `false` runs every miss (the 1.x default, #1643).                                                                                                                                                                                                                                                    |
 | `keyBy`         |                              | A function of the tool context whose result is added to the key, so entries are kept apart per value, such as a connected account. It may return strings, numbers, booleans, bigints, Dates, and arrays and plain objects of them; anything else (`undefined` included), or a throw, leaves the call uncached with a warning. A tool's `cache.keyBy` applies too. `keyByGrants` keys by a hash of the caller's scopes, roles and permissions, and `keyByCredential(provider)` by a hash of the caller's credential for that provider (a caller without one is not cached). |
 | `partition`     | `'grants'`                   | `'grants'` keys entries by the caller and a hash of their grants; `'caller'` by the caller alone (the 1.x key); `'token'` by a hash of the bearer token instead, the strictest isolation, and a call without a token isn't cached. A tool's `cache.partition` wins over the plugin's.                                                                                                                                                                                                                                                                                      |
@@ -263,6 +216,88 @@ CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' }, defaultT
 A browser build (`create()` in a web page, WebMCP) has no TCP socket for Redis: there `'redis'` and `'redis-client'`
 throw `BrowserStoreUnavailableError` from `init()`, and `'global-store'` on a Redis `redis` throws it when the server
 starts, before anything connects. The message names `type: 'memory'`. Upstash, over HTTPS, is allowed.
+
+## Several callers
+
+The plugin keeps the results of cached tools from one call to the next, and no arguments: the key holds a hash of them.
+With `keyByIdentity: true`, the default, each caller gets their own entries: a signed-in user is keyed by their token's
+subject, so one user never gets another user's cached answer. When the server sets `auth.tenant`, the caller's tenant
+is part of the key too, so the same subject in two tenants gets two entries; without it the key is unchanged.
+
+The default key, `partition: 'grants'` (2.0, #1644), also holds a hash of the caller's granted scopes, roles and
+permissions, so a result computed under broader access is not served under narrower access; 1.x entries are missed
+once after the upgrade. `partition: 'caller'` keeps the 1.x key, the caller alone. The account a tool reaches through
+`authProviders` is not in the key: add it with `keyBy: keyByCredential('github')`.
+
+- **A caller with no identity skips the cache.** A caller without a token subject, a client id or a session the server
+  verified, such as an MCP 2026-07-28 client without authentication, runs the tool on every call, and the plugin
+  neither reads nor stores an entry for it. An anonymous id (`anon:…`) counts as no identity. There's no error or
+  warning.
+- **A call that names another caller than its request skips the cache.** `this.callTool()` never makes one; code that
+  runs the `tools:call-tool` flow with an auth info of its choice can. The cached tool finds the request's caller in
+  `this.auth`, so its answer is not one for the caller the call names. An entry that every caller shares is still used,
+  and `cache: { invalidates: [{ caller: 'current' }] }` drops the entries of the request's caller.
+- **With `partition: 'token'`, so does a call that names another token than its request**, also one of the same caller,
+  such as `this.callTool()` of an event object from a listener that a later request of its caller sets off.
+- **For tools whose answer is the same for everyone** (exchange rates, a public catalog), set
+  `keyByIdentity: false`. Every caller then shares one entry per tool and arguments, so never use it for tools whose
+  answer depends on the caller's account, tenant or permissions.
+
+### Callers a host names in process
+
+A host names a caller in the `authContext` of a direct call or of the WebMCP plugin, in the `session` and `authToken` of
+a connected client, or with `setAuthInfo()` of an in-memory server. What it gives decides whose the entries are:
+
+| The host gives                                                                     | The entries are of                                                                             | Other sessions find them |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
+| `user.sub`; with `setAuthInfo()`, the same id as `clientId` too                    | the user                                                                                       | yes                      |
+| `user.sub` and another `clientId`, or none, with `setAuthInfo()`                   | the user, with that client and token                                                           | no                       |
+| a `clientId` and a `token`, without a `user.sub`                                   | the application, with that token                                                               | yes                      |
+| a `clientId` alone                                                                 | every caller given that `clientId`                                                             | yes                      |
+| a `token` alone, or with a `user` that has no `sub`                                | the token                                                                                      | no                       |
+| a `user` without a `sub`, and no `token`, in a direct call or a connected client   | every caller given no more than that                                                           | yes                      |
+| a `user` without a `sub`, and no `token`, with `setAuthInfo()` or on a WebMCP page | every such caller of the session                                                               | no                       |
+| an `anon:…` id as `user.sub`, with an `iss` of the host's own                      | every such caller of the session, whichever `token` they have; with `setAuthInfo()`, the token | no                       |
+| a tenant alone (`extra.tenant`)                                                    | the tenant                                                                                     | no                       |
+
+Give every user a `sub`; a number is its text, and an `anon:…` one names nobody. A direct caller known by a token alone
+shares no entries with other sessions, so another process on the same Redis, or the same one after a restart, starts
+with none, as a new token does.
+
+## Security
+
+- **A hit skips `execute()` and nothing before it.** The SDK checks the caller's sign-in, the tool's authorities, its
+  credentials and its rate limit on every call, a cached one too. A check your tool makes inside `execute()` doesn't run
+  on a hit, so put it in `authorities`, or keep its result in the key with `keyBy`.
+- **The key holds the caller, the caller's grants, the tool and its arguments.** Anything else the answer depends on,
+  such as a header, the locale or a connected account, belongs in `keyBy`.
+- **Results are stored readable.** They are plain JSON in the process, in Redis, in Upstash or in the `storage` store,
+  and the plugin doesn't encrypt them. Keys are hashes, but the keys that `invalidation` adds have the tool's name or
+  the tag in them, so put no secret in a tag. Choose what may be cached with the store's readers in mind.
+- **The store is trusted.** Whoever can write to it decides what a cached tool answers. An entry must match the tool's
+  `outputSchema`, when it has one, and nothing else is checked. Use a store that nothing else writes to, with a password
+  from the environment and `tls`. A `keyPrefix` keeps the entries of two servers apart, but it protects neither.
+- **Any client can skip the cache** with the bypass header, so the cache is no limit on the calls that reach your
+  backend. Use `rateLimit` for that.
+- **Left to you:** which tools to cache. The plugin caches every tool that `toolPatterns` matches, one that changes
+  something too, and a hit doesn't make the change again.
+
+## Limits
+
+| Limit                                | Default          | Option                                  |
+| ------------------------------------ | ---------------- | --------------------------------------- |
+| How long an entry lives              | A day            | `defaultTTL`, and `cache.ttl` of a tool |
+| Entries in memory                    | 10,000           | `maxEntries`                            |
+| Size of the entries in memory        | 64 MiB           | `maxBytes`                              |
+| Wait for an identical call that runs | 10 seconds       | `singleFlight.waitMs`                   |
+| How long an invalidation is kept     | At least 30 days | None, see [Invalidation](#invalidation) |
+
+- An entry larger than `maxBytes` isn't stored. `defaultTTL: 0` keeps entries until they are evicted or invalidated.
+- `maxEntries` and `maxBytes` are for `type: 'memory'` only. In Redis, Upstash and a `storage` store, set the limits on
+  the store.
+- The plugin sets no timeout of its own for the store: that of the Redis or Upstash client counts. A call of a cached
+  tool needs the store, and fails when the store doesn't answer.
+- Only tool calls are cached: no resources, no prompts, and no result with `isError: true`.
 
 ## Docs
 
