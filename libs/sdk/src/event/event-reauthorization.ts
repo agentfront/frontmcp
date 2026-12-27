@@ -5,7 +5,7 @@ import { isFrontMcpError } from '@frontmcp/utils';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { type EventEntry, type EventSubscriber, type ScopeEntry } from '../common';
 import {
-  entryPushCheck,
+  assertedTokenCheck,
   isWorkloadOwned,
   isWorkloadOwnerLive,
   WORKLOAD_ENTRY_DISABLED,
@@ -21,9 +21,14 @@ import {
 } from './event-owner';
 import { type EventSubscriptionRecord } from './subscription/event-subscription.store';
 
-/** What checking a subscriber again found: still allowed, refused, or not known because the check could not be made. */
+/**
+ * What checking a subscriber again found: still allowed, refused, or not known because the check could not be made;
+ * `isSlow` when the next one may take seconds too.
+ */
 export type EventReauthorization =
-  { outcome: 'granted' } | { outcome: 'refused'; reason: string } | { outcome: 'failed'; error: unknown };
+  | { outcome: 'granted' }
+  | { outcome: 'refused'; reason: string }
+  | { outcome: 'failed'; error: unknown; isSlow?: true };
 
 export interface ReauthorizeSubscriberArgs {
   scope: Pick<ScopeEntry, 'authoritiesEngine' | 'authoritiesContextBuilder'> & {
@@ -178,7 +183,8 @@ export async function reauthorizeWorkloadOwner(
 /**
  * What an open stream asks before it sends more: whether the assertion grant entry its caller's token was issued under is
  * still live. Undefined for a caller whose token names none. A person's stored subscription outlives a changed entry
- * ({@link mayKeepOwner}); a stream ends with the token it was opened with.
+ * ({@link mayKeepOwner}); a stream ends with the token it was opened with. While the host cannot say, the check fails,
+ * and may take seconds to: a publish waits for the first one only.
  */
 export function streamOwnerCheck(
   scope: ReauthorizeSubscriberArgs['scope'],
@@ -186,10 +192,14 @@ export function streamOwnerCheck(
   authInfo: Partial<AuthInfo>,
 ): (() => Promise<EventReauthorization>) | undefined {
   if (isWorkloadOwned(subscriber)) return () => reauthorizeWorkloadOwner(scope, subscriber);
-  const isLive = entryPushCheck(scope.auth, { ...authInfo });
-  if (!isLive) return undefined;
-  return async () =>
-    (await isLive()) ? { outcome: 'granted' } : { outcome: 'refused', reason: WORKLOAD_ENTRY_DISABLED };
+  const stateOf = assertedTokenCheck(scope.auth, { ...authInfo });
+  if (!stateOf) return undefined;
+  return async () => {
+    const state = await stateOf();
+    if (state === 'live') return { outcome: 'granted' };
+    if (state === 'ended') return { outcome: 'refused', reason: WORKLOAD_ENTRY_DISABLED };
+    return { outcome: 'failed', error: 'the identity provider entry of its token could not be checked', isSlow: true };
+  };
 }
 
 /**

@@ -483,6 +483,25 @@ describe('EventStream', () => {
       expect(received[2].params).toMatchObject({ eventId: 'evt_checked' });
     });
 
+    it('leaves a slow check that could not be made to the heartbeat, so what is published meanwhile does not wait', async () => {
+      const checkOwner = jest
+        .fn()
+        .mockResolvedValueOnce({ ...failed, isSlow: true })
+        .mockResolvedValue(granted);
+      const { stream, buffer, received } = openable({}, { checkOwner });
+      await stream.open();
+
+      for (const id of ['evt_1', 'evt_2', 'evt_3']) await stream.offer(buffer.append(occurrence(id)));
+      expect(checkOwner).toHaveBeenCalledTimes(1);
+      await settle(HEARTBEAT_MS);
+      await stream.offer(buffer.append(occurrence('evt_4')));
+      await settle();
+
+      expect(methodsOf(received)).toEqual(['active', 'active', 'heartbeat', 'event']);
+      expect(received[1].params).toMatchObject({ truncated: true });
+      expect(received[3].params).toMatchObject({ eventId: 'evt_4' });
+    });
+
     it('checks the entry before each replayed occurrence of a cursor', async () => {
       const checkOwner = jest.fn().mockResolvedValueOnce(granted).mockResolvedValueOnce(entryRefused);
       const { stream: template, buffer } = openable();
