@@ -18,7 +18,7 @@ import {
 } from '../../errors';
 import { sessionCallerOf } from '../../notification/notification.service';
 import { ownerIdentityOf } from '../event-owner';
-import { mayKeepOwner, reauthorizeOwner, reauthorizeSubscriber } from '../event-reauthorization';
+import { mayKeepOwner, reauthorizeOwner, reauthorizeSubscriber, streamOwnerCheck } from '../event-reauthorization';
 import { eventSubscriberOf } from '../event-subscriber';
 
 const IDP = 'https://idp.example.com';
@@ -182,28 +182,70 @@ describe('the tenant of a stored owner', () => {
     ['one listed for the issuer that named them', partnerIn('acme'), true],
     ['one that is not listed for it', partnerIn('globex'), false],
     ["any, for the server's own user", callerOf({ iss: IDP, sub: 'ada' }, undefined, { tenant: 'globex' }), true],
-  ])('is kept when it is %s', (_label, caller, kept) => {
+  ])('is kept when it is %s', async (_label, caller, kept) => {
     const { owner, ...earlier } = recordOf(caller);
     const { tenantId: _tenantId, ...subscriber } = earlier.subscriber;
 
-    expect(mayKeepOwner({ auth }, { ...earlier, owner })).toBe(kept);
+    expect(await mayKeepOwner({ auth }, { ...earlier, owner })).toBe(kept);
     // Also as the owner alone, and the owner key of one stored without it, name it
-    expect(mayKeepOwner({ auth }, { ...earlier, subscriber, owner })).toBe(kept);
-    expect(mayKeepOwner({ auth }, { ...earlier, subscriber })).toBe(kept);
+    expect(await mayKeepOwner({ auth }, { ...earlier, subscriber, owner })).toBe(kept);
+    expect(await mayKeepOwner({ auth }, { ...earlier, subscriber })).toBe(kept);
+  });
+});
+
+describe('the check of an open stream before it sends more', () => {
+  const claims = { iss: IDP, sub: 'ada', id_jag: { iss: PARTNER, entry: 'entry-1' } };
+  const checkOf = (caller: Partial<AuthInfo>, auth: Record<string, unknown>) =>
+    streamOwnerCheck({ auth } as unknown as ScopeEntry, recordOf(caller).subscriber, caller);
+
+  it('refuses a person an ID-JAG named once the entry of their token is not as it was', async () => {
+    const isIssuedTokenLive = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const check = checkOf(callerOf(claims), { isIssuedTokenLive });
+
+    expect(await check?.()).toEqual({ outcome: 'granted' });
+    expect(await check?.()).toEqual({ outcome: 'refused', reason: 'entry_disabled' });
+  });
+
+  it('asks nothing for a person who signed in here', () => {
+    const isIssuedTokenLive = jest.fn();
+    expect(checkOf(callerOf({ iss: IDP, sub: 'ada' }), { isIssuedTokenLive })).toBeUndefined();
   });
 });
 
 describe('the subscription of a person an ID-JAG named', () => {
   const claims = { iss: IDP, sub: 'ada', id_jag: { iss: PARTNER, entry: 'entry-1' } };
 
-  it('is kept only while the server says that their provider still has an entry', () => {
+  it('is kept only while the server says that their provider still has an entry', async () => {
     const record = recordOf(callerOf(claims));
     for (const hasEntry of [true, false]) {
-      const mayKeepAssertedOwner = jest.fn(() => hasEntry);
-      expect(mayKeepOwner({ auth: { mayKeepAssertedOwner } }, record)).toBe(hasEntry);
-      expect(mayKeepAssertedOwner).toHaveBeenCalledWith(
+      const checkAssertedOwner = jest.fn(async () => ({ mayStay: hasEntry }));
+      expect(await mayKeepOwner({ auth: { checkAssertedOwner } }, record)).toBe(hasEntry);
+      expect(checkAssertedOwner).toHaveBeenCalledWith(
         expect.objectContaining({ idJagEntry: { issuer: PARTNER, entry: 'entry-1' } }),
       );
+    }
+  });
+
+  it('is neither kept nor ended while the server cannot say', async () => {
+    const checkAssertedOwner = () => Promise.reject(new Error('database down'));
+    await expect(mayKeepOwner({ auth: { checkAssertedOwner } }, recordOf(callerOf(claims)))).rejects.toThrow(
+      'database down',
+    );
+  });
+
+  it('keeps a tenant that the entry answered for their provider lists', async () => {
+    const options = { mode: 'local', tenant: 'org' };
+    const listed = { ...options, issuerTenants: { [PARTNER]: ['acme'] } };
+    const entry = { profile: 'id-jag', issuer: PARTNER, tenant: 'acme' };
+    const checkAssertedOwner = async () => ({ mayStay: true, entry });
+    const tenantOptionsWith = (checked?: object) => (checked === entry ? listed : options);
+    const auth = { options, issuer: IDP, checkAssertedOwner, tenantOptionsWith } as never;
+    for (const [tenant, kept] of [
+      ['acme', true],
+      ['globex', false],
+    ] as const) {
+      const caller = callerOf({ ...claims, org: tenant }, undefined, { principalIssuer: PARTNER, tenant });
+      expect(await mayKeepOwner({ auth }, recordOf(caller))).toBe(kept);
     }
   });
 });

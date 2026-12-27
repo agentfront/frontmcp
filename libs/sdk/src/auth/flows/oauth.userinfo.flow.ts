@@ -34,7 +34,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
-import { revokedTokenDescription } from '../../common/utils/workload-owner.utils';
+import { refusedTokenDescription } from '../../common/utils/workload-owner.utils';
 import { dpopAlgorithmsOf, dpopOptionsOf, presentedTokenOf, tokenBindingRefusal } from '../dpop-binding';
 import type { LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 
@@ -119,7 +119,9 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
     if (!result.ok) return this.refuseToken(result.error ?? 'Token verification failed');
 
     const payload = result.payload ?? {};
-    if (!(await this.isTokenLive(payload))) return this.refuseToken(revokedTokenDescription(payload));
+    // The token of an assertion grant answers only while its entry is live, as at session verification
+    const state = (await (localAuth as Partial<LocalPrimaryAuth>).issuedTokenState?.(payload)) ?? 'live';
+    if (state !== 'live') return this.refuseToken(refusedTokenDescription(payload, state));
 
     const sub = (payload['sub'] as string | undefined) ?? result.sub;
     if (!sub) return this.refuseToken('Token has no subject');
@@ -163,12 +165,6 @@ export default class OauthUserInfoFlow extends FlowBase<typeof name> {
         body: { error, error_description: description },
       }),
     );
-  }
-
-  /** The token of an assertion grant answers only while its entry is live, as at session verification. */
-  private async isTokenLive(claims: Record<string, unknown>): Promise<boolean> {
-    const auth = this.scope.auth as Partial<LocalPrimaryAuth> | undefined;
-    return auth?.isIssuedTokenLive ? auth.isIssuedTokenLive(claims) : true;
   }
 }
 

@@ -6,37 +6,25 @@ import type {
   AssertionGrantEntryFields,
   AssertionGrantsOptions,
   IdJagGrantEntry,
+  ResolvedPerson,
 } from '../assertion-grants/assertion-grants.types';
+import { otherMeaningOf } from '../assertion-grants/tenant-claim';
 import { wagTenantFor } from '../assertion-grants/wag/wag.claims';
-import { WAG_TOKEN_RESERVED_CLAIMS } from '../assertion-grants/wag/wag.redemption';
 import { wagTenantClaimFor } from '../assertion-grants/wag/wag.setup';
 import { resolveTenant, type TenantResolver } from '../authorities/authorities.context';
 import type { AuthoritiesClaimsMapping } from '../authorities/authorities.profiles';
 import { normalizeIssuer } from '../jwks/jwks.utils';
-import { PRINCIPAL_KIND_CLAIMS } from '../session/utils/principal';
-import { isReservedJwtClaim, isUnverifiedEmail } from '../utils/sign-in-claims';
-import { issuerSubjectIdentifier, SUBJECT_ID_CLAIM } from '../utils/subject-identifier';
+import { isUnverifiedEmail } from '../utils/sign-in-claims';
+import {
+  issuerSubjectIdentifier,
+  serverSubjectIdentifier,
+  SUBJECT_ID_CLAIM,
+  type IssuerSubjectIdentifier,
+  type OpaqueSubjectIdentifier,
+} from '../utils/subject-identifier';
 import { ID_JAG_ENTRY_CLAIM } from './id-jag.constants';
 
 type Claims = Readonly<Record<string, unknown>>;
-
-/** What `authorities.claimsMapping` may read from a claim that a tenant must not become. */
-const MAPPED_RIGHTS = ['roles', 'permissions', 'userId'] as const;
-
-/**
- * What else a claim says, so that the tenant of an ID-JAG's token is never written to it: a value of the token itself,
- * who the caller is, or what they may do, as this server reads it by default or `authorities.claimsMapping` tells it to.
- */
-function otherMeaningOf(claim: string, mapping: AuthoritiesClaimsMapping | undefined): string | undefined {
-  const mapped = MAPPED_RIGHTS.find((right) => mapping?.[right] === claim);
-  if (mapped !== undefined) return `the claim authorities.claimsMapping.${mapped} reads`;
-  const isReserved =
-    WAG_TOKEN_RESERVED_CLAIMS.includes(claim) ||
-    isReservedJwtClaim(claim) ||
-    PRINCIPAL_KIND_CLAIMS.has(claim) ||
-    claim === 'email_verified';
-  return isReserved ? 'a claim with another meaning' : undefined;
-}
 
 /** Whether an entry is one of the `id-jag` profile. */
 export function isIdJagEntry(entry: AssertionGrantEntryFields): entry is IdJagGrantEntry {
@@ -96,18 +84,47 @@ function entryState(entry: IdJagGrantEntry): string {
   });
 }
 
-/** The `id-jag` entry a token names: its issuer, and which state of the entry it was (`idJagEntryKeys`). */
-export interface IdJagEntryRef {
-  issuer: string;
-  entry: string;
+/** Who the access token of an ID-JAG names: their subject, who named it (`sub_id`), and what it says of them. */
+export interface IdJagTokenPerson {
+  sub: string;
+  subjectId?: IssuerSubjectIdentifier | OpaqueSubjectIdentifier;
+  profile: Claims;
 }
 
-/** The entry a token says it was issued under; undefined for a token that names none. */
-export function idJagEntryOf(claims: Claims): IdJagEntryRef | undefined {
-  const named = claims[ID_JAG_ENTRY_CLAIM];
-  if (typeof named !== 'object' || named === null) return undefined;
-  const { iss, entry } = named as Record<string, unknown>;
-  return typeof iss === 'string' && typeof entry === 'string' ? { issuer: iss, entry } : undefined;
+/** The person of an ID-JAG as a user of the provider: `subject` is theirs after the entry's prefix. */
+export function providersPerson(entry: IdJagGrantEntry, subject: string, asserted: Claims): IdJagTokenPerson {
+  const { email, name, tenant } = asserted;
+  return {
+    sub: subject,
+    ...(entry.subjects !== 'server' && {
+      subjectId: issuerSubjectIdentifier(normalizeIssuer(entry.issuer), subject),
+    }),
+    profile: {
+      ...(email !== undefined && { email }),
+      ...(email !== undefined && isUnverifiedEmail(asserted) && { email_verified: false }),
+      ...(name !== undefined && { name }),
+      ...(tenant !== undefined && { tenant }),
+    },
+  };
+}
+
+/**
+ * The person of an ID-JAG as the user of this server the host named, spelled as the token of their sign-in spells them:
+ * by the issuer of their provider (`ownIssuer` is remote mode's), or as a subject this server named. What the ID-JAG
+ * says of them is left out, since a rule may tell users apart by it; an email the host took over from it stays marked.
+ */
+export function hostsPerson(person: ResolvedPerson, ownIssuer: string | undefined, asserted: Claims): IdJagTokenPerson {
+  const { sub, issuer = ownIssuer, email, name } = person;
+  const isAsserted = email !== undefined && String(asserted['email']).toLowerCase() === email.toLowerCase();
+  return {
+    sub,
+    subjectId: issuer === undefined ? serverSubjectIdentifier(sub) : issuerSubjectIdentifier(issuer, sub),
+    profile: {
+      ...(email !== undefined && { email }),
+      ...(isAsserted && isUnverifiedEmail(asserted) && { email_verified: false }),
+      ...(name !== undefined && { name }),
+    },
+  };
 }
 
 /** What the access token of an ID-JAG is built from; nothing else reaches it. */
@@ -115,12 +132,9 @@ export interface IdJagTokenInput {
   entry: IdJagGrantEntry;
   /** The name of the entry's state, see {@link idJagEntryKeys}. */
   entryKey: string;
-  /** The person's subject, after the entry's prefix. */
-  subject: string;
+  person: IdJagTokenPerson;
   clientId: string;
   scopes: readonly string[];
-  /** The verified claims of the ID-JAG: its `email`, `email_verified`, `name` and `tenant` are read. */
-  asserted: Claims;
   /** The tenant the entry chose, and the claim it is written to. */
   tenant?: { claim: string; value: string };
   dpopJkt?: string;
@@ -132,20 +146,16 @@ export interface IdJagTokenInput {
 
 /** The claims of an ID-JAG's access token, apart from `iss`, `aud`, `iat`, `exp` and `jti`. */
 export function idJagAccessTokenClaims(input: IdJagTokenInput): Record<string, unknown> {
-  const { entry, entryKey, subject, asserted, tenant } = input;
-  const { email, name, tenant: namedTenant } = asserted;
+  const { entry, entryKey, person, tenant } = input;
+  const { tenant: namedTenant, ...profile } = person.profile;
   return {
-    sub: subject,
-    ...(entry.subjects !== 'server' && {
-      [SUBJECT_ID_CLAIM]: issuerSubjectIdentifier(normalizeIssuer(entry.issuer), subject),
-    }),
+    sub: person.sub,
+    ...(person.subjectId && { [SUBJECT_ID_CLAIM]: person.subjectId }),
     client_id: input.clientId,
     gty: JWT_BEARER_GRANT_TYPE,
     [ID_JAG_ENTRY_CLAIM]: { iss: entry.issuer, entry: entryKey },
     scope: input.scopes.join(' '),
-    ...(email !== undefined && { email }),
-    ...(email !== undefined && isUnverifiedEmail(asserted) && { email_verified: false }),
-    ...(name !== undefined && { name }),
+    ...profile,
     // An entry that chose the tenant writes it itself, so what the ID-JAG named is not copied beside it
     ...(tenant ? { [tenant.claim]: tenant.value } : namedTenant !== undefined && { tenant: namedTenant }),
     ...(input.authorizedApps && { authorized_apps: [...input.authorizedApps] }),
@@ -203,10 +213,9 @@ function readsBack(
   const sample = idJagAccessTokenClaims({
     entry,
     entryKey: '',
-    subject: 'startup-check',
+    person: providersPerson(entry, 'startup-check', {}),
     clientId: 'startup-check',
     scopes: [],
-    asserted: {},
     tenant: carried,
     issuingServer,
   });

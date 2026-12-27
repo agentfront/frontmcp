@@ -5,9 +5,9 @@
 import {
   detectPrincipalForMode,
   IN_PROCESS_ISSUER,
+  isIdJagToken,
   isStaticMode,
   isTransparentMode,
-  JWT_BEARER_GRANT_TYPE,
   principalIssuerOf,
   subjectIdIssuerOf,
   subjectIdOriginOf,
@@ -194,8 +194,8 @@ function namesOwnUser(
   { claims, workload }: Pick<EventSubscriber, 'claims' | 'workload'>,
 ): boolean {
   if (workload) return true;
-  if (claims['gty'] === JWT_BEARER_GRANT_TYPE) return auth.saysWhoseUser?.(claims) ?? true;
   const token = { ...claims, sub };
+  if (isIdJagToken(claims)) return auth.saysWhoseUser?.(token) ?? true;
   const subject = { subjectIssuer: subjectIdIssuerOf(token), subjectOrigin: subjectIdOriginOf(token) };
   return auth.acceptsGrantSubject?.(subject) ?? true;
 }

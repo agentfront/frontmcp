@@ -12,7 +12,6 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
-import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { followUpRequest } from '../../context/request-owner';
 import { EventForbiddenError, EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
 import { sessionCallerOf } from '../../notification/notification.service';
@@ -26,7 +25,7 @@ import {
   readerSubscriptionOf,
   type EventReader,
 } from '../event-gates';
-import { reauthorizeSubscriber, reauthorizeWorkloadOwner } from '../event-reauthorization';
+import { reauthorizeSubscriber, streamOwnerCheck } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import { EventStream } from '../stream/event-stream';
 import { type EventStreams } from '../stream/event-streams';
@@ -183,7 +182,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
     const subscriptionArguments = this.state.required.arguments;
     const { dialect } = this.state.required;
     const inRequest = followUpRequest(this.scope);
-    const checkOwner = () => reauthorizeWorkloadOwner(this.scope, reader.subscriber);
+    const checkOwner = streamOwnerCheck(this.scope, reader.subscriber, authInfo);
     const { expiresAt } = sessionCallerOf(authInfo);
     const stream = new EventStream({
       requestId: this.input.requestId,
@@ -207,7 +206,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
           arguments: subscriptionArguments,
           authInfo,
         }),
-      ...(isWorkloadOwned(reader.subscriber) && {
+      ...(checkOwner && {
         // Whoever takes the next notification asks too, in a browser after it passed its turn on: no request to leave
         checkOwner: () => (getAsyncContextMode() === 'native' ? runOutsideRequest(checkOwner) : checkOwner()),
       }),

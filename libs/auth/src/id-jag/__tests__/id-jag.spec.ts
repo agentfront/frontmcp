@@ -14,6 +14,7 @@ import {
   type IdJagCheck,
 } from '../id-jag';
 import { redeemIdJag, requestIdJag, TokenEndpointError } from '../id-jag.client';
+import { IdJagIssuers } from '../id-jag.entries';
 
 const IDP = 'https://acme.idp.example';
 const AS = 'https://auth.chat.example/';
@@ -60,7 +61,9 @@ async function refusalOf(verifier: IdJagVerifier, assertion: string, fields: Par
   }
 }
 
-const verifierOf = (...issuers: AssertionGrantEntryFields[]) => new IdJagVerifier({ issuers });
+const issuersOf = (issuers: AssertionGrantEntryFields[]) =>
+  new IdJagIssuers({ issuers }, ({ issuer }) => `entry of ${issuer}`);
+const verifierOf = (...issuers: AssertionGrantEntryFields[]) => new IdJagVerifier(issuersOf(issuers));
 
 async function verify(assertion: string) {
   return verifierOf(entry()).verify(check(assertion));
@@ -129,7 +132,7 @@ describe('IdJagVerifier', () => {
     const OTHER = 'https://other.idp';
 
     async function tenantRefusal(issuers: AssertionGrantEntryFields[], claims: Record<string, unknown>) {
-      return refusalOf(new IdJagVerifier({ issuers }), await idJag(claims), { isThisResource: () => true });
+      return refusalOf(new IdJagVerifier(issuersOf(issuers)), await idJag(claims), { isThisResource: () => true });
     }
 
     it('needs no list for an issuer whose ID-JAG names no tenant', async () => {
@@ -170,17 +173,14 @@ describe('IdJagVerifier with discovery', () => {
   /** A verifier whose provider answers `documents` by URL, and what it was asked for. */
   function discovering(documents: Record<string, unknown>, configured = DISCOVERY) {
     const requested: string[] = [];
-    const verifier = new IdJagVerifier(
-      { issuers: [entry(configured)] },
-      {
-        resolveHost: async () => ({ allowed: true, reason: '', addresses: [{ address: '203.0.113.7', family: 4 }] }),
-        fetchFor: () => async (url: string | URL | Request) => {
-          requested.push(String(url));
-          const document = documents[String(url)];
-          return document === undefined ? new Response('no', { status: 404 }) : Response.json(document);
-        },
+    const verifier = new IdJagVerifier(issuersOf([entry(configured)]), {
+      resolveHost: async () => ({ allowed: true, reason: '', addresses: [{ address: '203.0.113.7', family: 4 }] }),
+      fetchFor: () => async (url: string | URL | Request) => {
+        requested.push(String(url));
+        const document = documents[String(url)];
+        return document === undefined ? new Response('no', { status: 404 }) : Response.json(document);
       },
-    );
+    });
     return { verifier, requested };
   }
 

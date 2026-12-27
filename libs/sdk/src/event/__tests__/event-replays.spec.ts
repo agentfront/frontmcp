@@ -784,6 +784,22 @@ describe('EventReplays', () => {
       await replays.stop();
     });
 
+    it('asks nothing about the owner of a subscription that is not due', async () => {
+      const storedWithoutTenant = jest.fn().mockReturnValue(false);
+      const { replays, event, check, records } = await harness(undefined, storedWithoutTenant);
+      const record = subscription({ replay: position });
+      records.set(record.id, record);
+      check.mockResolvedValue({ events: [], cursor: '1', nextPollMs: 3 * INTERVAL_MS });
+
+      await replays.start([event]);
+      await jest.advanceTimersByTimeAsync(2 * INTERVAL_MS);
+      expect(storedWithoutTenant).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(INTERVAL_MS);
+      expect(storedWithoutTenant).toHaveBeenCalledTimes(2);
+      expect(check).toHaveBeenCalledTimes(2);
+      await replays.stop();
+    });
+
     it('ends a subscription whose owner is refused, and reads nothing more for it', async () => {
       const { replays, event, check, records, reauthorize, terminate, enqueue } = await harness();
       const refused = subscription({ replay: position, lastAuthorizedAt: longAgo });

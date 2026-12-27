@@ -12,6 +12,20 @@ export function isIdJagToken(tokenClaims: Claims): boolean {
   return tokenClaims[ID_JAG_ENTRY_CLAIM] !== undefined || tokenClaims['gty'] === JWT_BEARER_GRANT_TYPE;
 }
 
+/** The `id-jag` entry a token names: its issuer, and which state of the entry it was (`idJagEntryKeys`). */
+export interface IdJagEntryRef {
+  issuer: string;
+  entry: string;
+}
+
+/** The entry a token says it was issued under; undefined for a token that names none. */
+export function idJagEntryOf(claims: Claims): IdJagEntryRef | undefined {
+  const named = claims[ID_JAG_ENTRY_CLAIM];
+  if (typeof named !== 'object' || named === null) return undefined;
+  const { iss, entry } = named as Record<string, unknown>;
+  return typeof iss === 'string' && typeof entry === 'string' ? { issuer: iss, entry } : undefined;
+}
+
 /** Whether a token of this server was issued for an assertion grant, an ID-JAG or a WAG, rather than for a sign-in. */
 export function isAssertionGrantToken(tokenClaims: Claims): boolean {
   return isIdJagToken(tokenClaims) || tokenClaims['gty'] === WAG_GRANT_PROFILE;

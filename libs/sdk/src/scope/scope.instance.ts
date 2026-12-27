@@ -12,6 +12,7 @@ import AppRegistry from '../app/app.registry';
 import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
+import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
 import { layoutScopeOf, signInIssuerOf, userStoreIssuerOf } from '../auth/user-store-issuer';
 import { CREDENTIAL_CHANGES } from '../auth/vault/credential-changes.token';
@@ -2241,7 +2242,11 @@ export class Scope extends ScopeEntry {
 
     try {
       const { authoritiesFromConfig } = await import('../front-mcp/authorities-engine.js');
-      const authorities = authoritiesFromConfig(config, () => this.auth.options, this.logger);
+      const optionsFor = (claims: Readonly<Record<string, unknown>>) => {
+        const auth = this.auth as Partial<LocalPrimaryAuth> & Pick<typeof this.auth, 'options'>;
+        return auth.tenantOptionsOf?.(claims) ?? auth.options;
+      };
+      const authorities = authoritiesFromConfig(config, optionsFor, this.logger);
       this._authoritiesEngine = authorities.engine;
       this._authoritiesContextBuilder = authorities.contextBuilder;
       this._authoritiesScopeMapping = authorities.scopeMapping;

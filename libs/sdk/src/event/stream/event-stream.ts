@@ -50,7 +50,7 @@ export interface EventStreamOptions {
   reauthorizeEveryMs: number;
   /** Check the reader again: its event's `authorities`, then its `authorize()`. */
   reauthorize: () => Promise<EventReauthorization>;
-  /** Check a WAG reader's entry before each delivery; unset for a reader that is not a WAG principal. */
+  /** Check the assertion grant entry of the reader's token before each delivery; unset for a token of another grant. */
   checkOwner?: () => Promise<EventReauthorization>;
   /** When the reader's credentials expire, in epoch milliseconds: the stream ends then, for the client to open again. */
   expiresAt?: number;

@@ -35,12 +35,12 @@ const MAX_LOGGED_TENANTS = 1000;
  * once: rules are evaluated many times in a request.
  */
 function issuerTenantCheck(
-  authOptions: () => object | undefined,
+  authOptions: (claims: Readonly<Record<string, unknown>>) => object | undefined,
   logger: Pick<FrontMcpLogger, 'warn'> | undefined,
-): (issuer: string, tenant: string) => boolean {
+): NonNullable<ContextBuilderOptions['mayIssuerNameTenant']> {
   const logged = new Set<string>();
-  return (issuer, tenant) => {
-    if (mayIssuerNameTenant(authOptions(), issuer, tenant)) return true;
+  return (issuer, tenant, claims) => {
+    if (mayIssuerNameTenant(authOptions(claims), issuer, tenant)) return true;
     const pair = JSON.stringify([issuer, tenant]);
     if (!logged.has(pair)) {
       if (logged.size >= MAX_LOGGED_TENANTS) logged.clear();
@@ -53,11 +53,12 @@ function issuerTenantCheck(
 
 /**
  * What a scope enforces `@FrontMcp({ authorities })` with: the engine, the context builder and the scope mapping.
- * `authOptions` are the scope's, which say which tenants another issuer than its own may name.
+ * `authOptions` are the scope's for a caller with these claims, which say which tenants another issuer than its own may
+ * name.
  */
 export function authoritiesFromConfig(
   config: Record<string, unknown>,
-  authOptions: () => object | undefined = () => undefined,
+  authOptions: (claims: Readonly<Record<string, unknown>>) => object | undefined = () => undefined,
   logger?: Pick<FrontMcpLogger, 'warn'>,
 ): {
   engine: AuthoritiesEngine;

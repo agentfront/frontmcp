@@ -1,5 +1,11 @@
 import type { AssertionGrantsOptions } from '../../assertion-grants.types';
-import { wagEntriesOf, wagEntryBindingOf, wagTenantClaimFor, wagTenantSetupProblem } from '../wag.setup';
+import {
+  wagEntriesOf,
+  wagEntryBindingOf,
+  wagTenantClaimFor,
+  wagTenantClaimProblem,
+  wagTenantSetupProblem,
+} from '../wag.setup';
 import type { WagGrantEntry } from '../wag.types';
 
 const WIP = 'https://wip.example.com';
@@ -50,12 +56,26 @@ describe('wagTenantSetupProblem', () => {
   });
 
   it('refuses a claim with another meaning', () => {
-    for (const claim of ['sub', 'permissions', 'scopes', 'scp']) {
+    for (const claim of ['sub', 'permissions', 'scopes', 'scp', 'idtyp', 'email_verified', 'frontmcp_server']) {
       expect(wagTenantSetupProblem(grantsWith(wagEntry({ tenant: 'acme' })), claim, {})).toMatch(/cannot carry/);
     }
-    expect(wagTenantSetupProblem(grantsWith(wagEntry({ tenant: 'acme' })), 'server', { server: 'x' })).toMatch(
-      /cannot carry/,
-    );
+  });
+
+  it('refuses a claim that roles, permissions or the user are read from, for an entry and for the registry', () => {
+    const grants = grantsWith(wagEntry({ tenant: 'acme' }));
+    for (const right of ['roles', 'permissions', 'userId']) {
+      const problem = `cannot carry their tenant in 'org_id', the claim authorities.claimsMapping.${right} reads`;
+      expect(wagTenantSetupProblem(grants, 'org_id', {}, { [right]: 'org_id' })).toContain(problem);
+      expect(wagTenantClaimProblem(grantsWith(), 'org_id', { [right]: 'org_id' })).toContain(problem);
+    }
+    const byFunction = { ...grants, tenantClaim: 'org' };
+    const readsOrg = (claims: Readonly<Record<string, unknown>>) => claims['org'] as string;
+    expect(wagTenantSetupProblem(byFunction, readsOrg, {}, { roles: 'org' })).toContain('claimsMapping.roles');
+
+    const others = { tenantId: 'org_id', roles: 'groups' };
+    expect(wagTenantSetupProblem(grants, 'org_id', {}, others)).toBeUndefined();
+    expect(wagTenantClaimProblem(grantsWith(), 'org_id', others)).toBeUndefined();
+    expect(wagTenantSetupProblem(grantsWith(wagEntry()), 'org_id', {}, { roles: 'org_id' })).toBeUndefined();
   });
 
   it('refuses an auth.tenant that does not read each tenant back, audTenants included', () => {

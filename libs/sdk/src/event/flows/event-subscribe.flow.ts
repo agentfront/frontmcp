@@ -258,7 +258,7 @@ export default class EventSubscribeFlow extends FlowBase<typeof name> {
     this.subscriptions.sweepIfDue();
 
     let stored = await this.subscriptions.store.get(identity.id);
-    if (stored && this.subscriptions.isStoredWithoutTenant(stored)) {
+    if (stored && (await this.subscriptions.isStoredWithoutTenant(stored))) {
       // Stored before owner keys had the tenant (`auth.tenant`): ended, never taken over by this caller
       const { outbox, metrics } = this.events;
       const error = accessRevokedError(stored.dialect);

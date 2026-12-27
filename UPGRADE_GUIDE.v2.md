@@ -4494,16 +4494,17 @@ ten minutes.
 
 **Package:** `@frontmcp/auth`, `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-344-the-client-of-an-id-jag-authenticates-and-the-tenant-an-id-jag-names-counts)
 
-**Applies when:** a release candidate of 2.0 redeems ID-JAGs on your server:
+**Applies when:** a release candidate of 2.0 redeems ID-JAGs on your server, or workload grants with a tenant:
 
 ```bash
-rg -n "profile: 'id-jag'" -g '!node_modules'
+rg -n "profile: '(id-jag|wag)'|registry: \{" -g '!node_modules'
 ```
 
 **Change:** register each client with a secret or a key, or set `allowPublicClients: true` on the entry. Name this server
 in the `resource` parameter, and ask in `scope` for something the ID-JAG and `allowedScopes` have, or leave it out. Say with
 `tenant` or `audTenants` which tenant an `aud_tenant` stands for, and give the entries of one customer the same
-`organization`. A string `auth.tenant` names a claim with no other meaning: not one that tokens use for another value, nor
+`organization`. For ID-JAGs and workload grants, the claim that carries the tenant (a string `auth.tenant`, or
+`assertionGrants.tenantClaim` when it is a function) has no other meaning: not one that tokens use for another value, nor
 one that scopes, roles, permissions or the user are read from.
 
 **Verify:** your client gets a token, and a request without client authentication answers `invalid_client`.
