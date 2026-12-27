@@ -309,7 +309,7 @@ createEdgeMcp({
 
 ## Workers Limitations
 
-- **Bundle size**: Workers have a 1 MB compressed / 10 MB uncompressed limit (paid plan: 10 MB / 30 MB). Review dependencies and remove unused packages to reduce bundle size.
+- **Worker size**: at most 64 MiB uncompressed, on the free and the paid plan. The compressed size has no limit. `npx wrangler deploy --dry-run --outdir bundled/` prints the size that counts as `Total Upload`. A Worker also has 1 second to start, and a larger one takes longer, so remove the packages it doesn't use.
 - **CPU time**: 10 ms CPU time on free plan, 30 seconds on paid. Long-running operations must be optimized or use Durable Objects.
 - **JSON Schemas**: a Worker can't run code made from text, as Ajv makes it, so entries with a JSON Schema or a TypeBox schema, and elicitation answers, are checked with `@cfworker/json-schema`, in a browser build too. Its messages differ, and it takes some values that Ajv on Node.js refuses:
   - `multipleOf` allows a difference of about 1e-7: with `multipleOf: 1`, `3.00000001` passes.
@@ -444,7 +444,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 **Build**
 
 - [ ] `frontmcp build --target cloudflare` completes without errors
-- [ ] Bundle size is within Cloudflare plan limits (free: 1 MB compressed)
+- [ ] `Total Upload` of `npx wrangler deploy --dry-run --outdir bundled/` is below 64 MiB
 
 **Configuration**
 

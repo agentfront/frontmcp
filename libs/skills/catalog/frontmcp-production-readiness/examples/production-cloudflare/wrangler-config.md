@@ -27,7 +27,7 @@ Checklist for verifying the `wrangler.toml` produced by `frontmcp build --target
 - [ ] The build adapter wrote `main = "dist/cloudflare/index.js"` to `wrangler.toml` — **do not hand-edit this line**; the adapter overwrites it on every build (PR #374 — overriding silently breaks `wrangler deploy`)
 - [ ] `dist/cloudflare/index.js` exists after build and is what `wrangler deploy` uploads
 - [ ] No hand-written `src/worker.ts` with a fictional `createCloudflareHandler(...)` — the build emits the entry; your code stays the decorated `@FrontMcp` class
-- [ ] Bundle size is < 10 MB compressed (Workers limit)
+- [ ] Worker size is < 64 MiB uncompressed (Workers limit on every plan)
 
 ## Routes & domains
 
