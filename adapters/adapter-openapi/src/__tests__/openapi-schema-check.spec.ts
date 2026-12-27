@@ -413,6 +413,25 @@ describe('compileSchemaCheck', () => {
       expect(performance.now() - started).toBeLessThan(10_000);
     });
 
+    it('is refused in a value with many items too, and by a copy of the schema', () => {
+      const { schema } = compileSchemaCheck({
+        type: 'object',
+        properties: { id: { type: 'string', pattern: '[a-z]+@' }, tags: { type: 'array', items: { type: 'string' } } },
+      });
+      const tags = Array.from({ length: 5_000 }, () => 'a');
+      const refused = { ...tooLong(21_000), path: ['id'] };
+
+      expect(checkValue(schema, { id: 'a@', tags }).ok).toBe(true);
+      expect(checkValue(schema, { id: 'a'.repeat(21_000), tags })).toEqual({
+        ok: false,
+        problems: [refused, { path: [], message: expect.stringMatching(/^the value is large/) }],
+      });
+      expect(checkValue(schema.describe('A copy'), { id: 'a'.repeat(21_000) })).toEqual({
+        ok: false,
+        problems: [refused],
+      });
+    });
+
     it('adds up with the others of the call', () => {
       const { schema } = compileSchemaCheck({
         type: 'object',

@@ -113,7 +113,26 @@ describe('Server with v1 handlers', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it('names an issue without a path or a message as the request and "invalid"', async () => {
+  it('names the first problems of a large request only', async () => {
+    const server = new Server({ name: 'test', version: '1.0.0' });
+    const params = z.object({ tags: z.array(z.string()) });
+    server.setRequestHandler(z.object({ method: z.literal('skills/search'), params }), async () => ({}));
+    const client = await connected(server);
+
+    const refused = await client
+      .request(
+        { method: 'skills/search', params: { tags: Array(5_000).fill(1) } },
+        { '~standard': { version: 1, vendor: 'test', validate: (value: unknown) => ({ value }) } },
+      )
+      .catch((error: unknown) => error as McpError);
+
+    expect(refused).toMatchObject({ code: ErrorCode.InvalidParams });
+    expect((refused as McpError).message.slice(0, 250)).toMatch(
+      /Invalid params: params\.tags\.0: Invalid input: expected string, received number; the value is large: [\w ]+$/,
+    );
+  });
+
+  it('names an issue without a path or a message as "invalid"', async () => {
     const server = new Server({ name: 'test', version: '1.0.0' });
     const schema = {
       shape: { method: { value: 'skills/search' } },
@@ -132,7 +151,7 @@ describe('Server with v1 handlers', () => {
       .catch((error: unknown) => error as McpError);
 
     expect(refused).toMatchObject({ code: ErrorCode.InvalidParams });
-    expect((refused as McpError).message).toContain('Invalid params: : invalid');
+    expect((refused as McpError).message).toContain('Invalid params: invalid');
   });
 
   it("passes on a schema's error with an empty issues list, as an internal error", async () => {

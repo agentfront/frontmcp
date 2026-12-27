@@ -502,4 +502,21 @@ describe('slowPatternsIn', () => {
 
     expect(slowPatternsIn(node)).toEqual([{ pattern: '^(a|a)*$', path: '' }]);
   });
+
+  it('has room for 100 patterns for lists in a minute, not for 400, and starts again in the next one', () => {
+    const start = Date.now();
+    const clock = jest.spyOn(Date, 'now');
+    const namesOneAfter = (lists: number, minute: number): boolean => {
+      clock.mockReturnValue(start + minute * 61_000);
+      const pattern = (index: number) => `^[^,]+(,\\s*[^,]+)*${minute}_${index}$`;
+      slowPatternsIn({ anyOf: Array.from({ length: lists }, (_, index) => ({ pattern: pattern(index) })) });
+      return slowPatternsIn({ pattern: `^(a|a)*${minute}$` }).length > 0;
+    };
+
+    try {
+      expect([namesOneAfter(100, 1), namesOneAfter(400, 2), namesOneAfter(0, 3)]).toEqual([true, false, true]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
 });

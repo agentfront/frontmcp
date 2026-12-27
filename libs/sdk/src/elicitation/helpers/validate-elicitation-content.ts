@@ -7,7 +7,7 @@
  * @module elicitation/helpers/validate-elicitation-content
  */
 
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import { matchLimitCheck } from '@frontmcp/utils';
 
 /**
@@ -70,7 +70,7 @@ export function validateElicitationContent(
         defaultTarget: 'draft-2020-12',
       } as Parameters<typeof z.fromJSONSchema>[1],
     );
-    const parseResult = zodSchema.safeParse(content);
+    const parseResult = safeParseInput(zodSchema, content);
 
     if (parseResult.success) {
       return { success: true };

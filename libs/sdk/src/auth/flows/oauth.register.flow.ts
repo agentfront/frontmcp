@@ -40,7 +40,7 @@
  */
 
 import { clientRegistrationSchema, isLoopbackRedirectUri, type RegisteredClient } from '@frontmcp/auth';
-import { internalZ as z, type ZodError } from '@frontmcp/lazy-zod';
+import { safeParseInput, internalZ as z, type ZodError } from '@frontmcp/lazy-zod';
 import { base64urlEncode, parseBearerToken, randomBytes, randomUUID } from '@frontmcp/utils';
 
 import {
@@ -163,7 +163,7 @@ export default class OauthRegisterFlow extends FlowBase<typeof name> {
     const dcrEnabled = this.localAuth.isDcrEnabled?.() ?? true;
 
     const { request } = this.rawInput;
-    const parsed = registrationRequestSchema.safeParse(request.body || {});
+    const parsed = safeParseInput(registrationRequestSchema, request.body || {});
     this.invalidMetadata = parsed.error;
     this.state.set(parsed.success ? { body: parsed.data, dcrEnabled } : { dcrEnabled });
   }

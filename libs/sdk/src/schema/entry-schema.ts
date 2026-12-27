@@ -3,6 +3,7 @@ import { eagerZ, isLazy, toJSONSchema, ZodType, type ZodRawShape } from '@frontm
 import { EntrySchemaError } from '../errors/entry-schema.errors';
 import type { JsonSchemaObject, StandardSchemaV1 } from './entry-schema.types';
 import { compileJsonSchemaCheck, type JsonSchemaCheck } from './json-schema-check';
+import { bridgeSources } from './parse-given';
 
 export type SchemaIo = 'input' | 'output';
 export type JsonSchema = Record<string, unknown>;
@@ -25,7 +26,6 @@ const JSON_SCHEMA_TARGETS = ['draft-2020-12', 'draft-07'] as const;
 const TYPEBOX_KIND = Symbol.for('TypeBox.Kind');
 
 const resolvedSchemas = new WeakMap<object, ResolvedEntrySchema>();
-const bridgeSources = new WeakMap<ZodType, ResolvedEntrySchema>();
 
 /** A Zod 4 schema, recognised by its `_zod` definition so a second copy of zod is recognised too. */
 export function isZodSchema(value: unknown): value is ZodType {
