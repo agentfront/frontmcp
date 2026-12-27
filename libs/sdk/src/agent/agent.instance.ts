@@ -70,6 +70,7 @@ import type ProviderRegistry from '../provider/provider.registry';
 import { normalizeProvider } from '../provider/provider.utils';
 import { isResourceTemplate, normalizeResource, normalizeResourceTemplate } from '../resource/resource.utils';
 import { isZodRawShape, resolveEntrySchema } from '../schema/entry-schema';
+import { parseGiven } from '../schema/parse-given';
 import { assertEntryEnabled, isEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { isToolRefusedTo } from '../tool/tool-call-gate';
 import { resolveStructuredContentValidation } from '../tool/tool-output-policy';
@@ -1195,7 +1196,7 @@ export class AgentInstance<
   override async parseInput(input: CallToolRequest['params']): Promise<AgentCallArgs> {
     const resolved = resolveEntrySchema(this.inputSchema ?? {});
     const args = resolved.vendor === 'zod' ? input.arguments : (input.arguments ?? {});
-    return (await resolved.zod.parseAsync(args)) as AgentCallArgs;
+    return (await parseGiven(resolved.zod, args)) as AgentCallArgs;
   }
 
   override parseOutput(raw: Out | Partial<Out> | unknown): ParsedAgentResult {

@@ -59,6 +59,46 @@ describe('compileJsonSchemaCheck with the validator of a browser or a Worker', (
     ]);
   });
 
+  it('checks a value with a schema that has references', () => {
+    const reply = { type: 'object', properties: { replies: { type: 'array', items: { $ref: '#/$defs/any' } } } };
+    const any = {
+      anyOf: [
+        { type: 'string', maxLength: 5 },
+        { ...reply, required: ['replies'] },
+      ],
+    };
+    const check = compileJsonSchemaCheck({
+      type: 'object',
+      properties: { thread: { $ref: '#/$defs/any' } },
+      $defs: { any },
+    });
+    const nested = (levels: number, end: unknown) => {
+      let thread = end;
+      for (let level = 0; level < levels; level++) thread = { replies: ['yes', thread] };
+      return { thread };
+    };
+
+    expect(check(nested(3, 'done'))).toBeUndefined();
+    expect(check(nested(2, 'too long'))).toContainEqual({
+      path: ['thread', 'replies', 1, 'replies', 1],
+      message: expect.stringContaining('too long'),
+    });
+  });
+
+  it('checks a value with a schema of several kinds that refer to it', () => {
+    const kinds = ['a', 'b', 'c'].map((kind) => ({
+      properties: { next: { $ref: '#' }, kind: { const: kind } },
+      required: ['kind'],
+    }));
+    const check = compileJsonSchemaCheck({ type: 'object', anyOf: kinds });
+
+    expect(check({ kind: 'a', next: { kind: 'b', next: { kind: 'c' } } })).toBeUndefined();
+    expect(check({ kind: 'a', next: { kind: 'b', next: { kind: 'd' } } })).toContainEqual({
+      path: ['next', 'next', 'kind'],
+      message: 'Instance does not match "a".',
+    });
+  });
+
   it('asks for one item that `contains` takes, also beside maxContains', () => {
     const list = { type: 'array', contains: { type: 'number' }, maxContains: 2 };
     const check = compileJsonSchemaCheck({ properties: { list, contains: {}, maxContains: {} } });
@@ -79,6 +119,52 @@ describe('compileJsonSchemaCheck with the validator of a browser or a Worker', (
     expect(() =>
       answerValidatorOf('A tool', { debug: jest.fn() }).getValidator({ items: { $dynamicRef: '#a' } }),
     ).toThrow('A JSON Schema with the $dynamicRef "#a" cannot be checked in a Worker or a browser.');
+  });
+
+  it('reads the outputSchema of an answer in the same way', () => {
+    const { getValidator } = answerValidatorOf('The remote app "crm"', { debug: jest.fn() });
+    const $defs = { item: { $dynamicAnchor: 'item', type: 'string' } };
+    const list = { type: 'object', properties: { list: { contains: { type: 'number' }, maxContains: 2 } } };
+
+    expect(() => getValidator({ $defs, type: 'object', properties: { value: { $dynamicRef: '#item' } } })).toThrow(
+      'A JSON Schema with the $dynamicRef "#item" cannot be checked in a Worker or a browser.',
+    );
+    expect(getValidator(list)({ list: [1] })).toMatchObject({ valid: true });
+    expect(getValidator(list)({ list: [] })).toMatchObject({ valid: false });
+  });
+
+  it.each(['example', 'default', 'x-form'])(
+    'takes a $dynamicRef in %s for one only where a $ref leads there',
+    (keyword) => {
+      const schema = { properties: { a: { type: 'string' } }, [keyword]: { $dynamicRef: '#node' } };
+      const check = compileJsonSchemaCheck(schema);
+
+      expect(check({ a: 'b' })).toBeUndefined();
+      expect(check({ a: 1 })?.length).toBeGreaterThan(0);
+      expect(() => compileJsonSchemaCheck({ ...schema, items: { $ref: `#/${keyword}` } })).toThrow(
+        'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser.',
+      );
+    },
+  );
+
+  it.each(['x-form', 'example', 'default'])(
+    'takes a $dynamicRef in %s for one beside a $ref that is not followed',
+    (keyword) => {
+      const refusal = 'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser.';
+      const held = { [keyword]: { $dynamicRef: '#node' } };
+      const $defs = { other: { $anchor: 'other', type: 'string' } };
+      const properties = { a: { $ref: '#other' }, b: { $ref: `#/${keyword}` } };
+
+      expect(() => compileJsonSchemaCheck({ $defs, properties, ...held })).toThrow(refusal);
+      expect(() => compileJsonSchemaCheck({ items: { $ref: 'https://example.com/other' }, ...held })).toThrow(refusal);
+    },
+  );
+
+  it('takes the name of a property for a name beside a $ref that is not followed', () => {
+    const items = { $ref: 'https://example.com/other' };
+
+    expect(() => compileJsonSchemaCheck({ items, properties: { $dynamicRef: true } })).not.toThrow();
+    expect(() => compileJsonSchemaCheck({ items, dependentRequired: { $dynamicRef: ['a'] } })).not.toThrow();
   });
 
   it.each([

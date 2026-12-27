@@ -233,6 +233,27 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, { id: 1, amount: 2, note: 3 })).toBe(false);
   });
 
+  it('keeps a branch of a oneOf closed, however long it takes to match the names beside it', () => {
+    const names = Array.from(
+      { length: 30 },
+      (_, index) => `internationalizati${String.fromCharCode(97 + (index % 26))}${index}`,
+    );
+    const kind = { required: ['kind'], properties: { kind: { type: 'string' } } };
+    const patternProperties = { '^[a-z]+\\d*$': {}, '^([a-z]+-?)+_$': {} };
+    const schema = {
+      properties: Object.fromEntries(names.map((name) => [name, { type: 'string' }])),
+      oneOf: [
+        { ...kind, patternProperties, additionalProperties: false },
+        { ...kind, required: ['kind', 'A'] },
+      ],
+    };
+
+    expect(uncheckedSchemaKeywords(schema)).toEqual([]);
+    expect(accepts(schema, { kind: 'a' })).toBe(true);
+    expect(accepts(schema, { kind: 'a', A: 1 })).toBe(true);
+    expect(accepts({ ...schema, oneOf: [schema.oneOf[0], kind] }, { kind: 'a' })).toBe(false);
+  });
+
   it('checks a pattern that can take a text in more than one way, beside the others', () => {
     const schema = { properties: { a: { pattern: '^(a+)+$' }, b: { pattern: '^b' } } };
     const { schema: check, unchecked } = compileSchemaCheck(schema);
@@ -392,6 +413,25 @@ describe('compileSchemaCheck', () => {
       expect(performance.now() - started).toBeLessThan(10_000);
     });
 
+    it('is refused in a value with many items too, and by a copy of the schema', () => {
+      const { schema } = compileSchemaCheck({
+        type: 'object',
+        properties: { id: { type: 'string', pattern: '[a-z]+@' }, tags: { type: 'array', items: { type: 'string' } } },
+      });
+      const tags = Array.from({ length: 5_000 }, () => 'a');
+      const refused = { ...tooLong(21_000), path: ['id'] };
+
+      expect(checkValue(schema, { id: 'a@', tags }).ok).toBe(true);
+      expect(checkValue(schema, { id: 'a'.repeat(21_000), tags })).toEqual({
+        ok: false,
+        problems: [refused, { path: [], message: expect.stringMatching(/^the value is large/) }],
+      });
+      expect(checkValue(schema.describe('A copy'), { id: 'a'.repeat(21_000) })).toEqual({
+        ok: false,
+        problems: [refused],
+      });
+    });
+
     it('adds up with the others of the call', () => {
       const { schema } = compileSchemaCheck({
         type: 'object',
@@ -514,8 +554,9 @@ describe('compileAnswerCheck', () => {
   });
 
   it('checks one with a schema that has an $id or an anchor inside, and an example with an id', () => {
-    const $defs = { mail: { ...mail, $id: 'https://example.com/mail.json', $anchor: 'mail', example: { id: '#1/a' } } };
-    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/mail' } } });
+    const address = { $id: 'https://example.com/address.json', $anchor: 'address', example: { id: '#1/a' } };
+    const $defs = { address: { ...address, $ref: '#/$defs/mail' }, mail };
+    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/address' } } });
 
     expect(check({ count: 1, to: 'a@b' })).toEqual({ ok: true, value: { count: 1, to: 'a@b' } });
     expect(check({ count: 1, to: 'ab' })).toMatchObject({ ok: false, problems: [{ path: ['to'] }] });

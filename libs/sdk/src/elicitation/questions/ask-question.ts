@@ -3,6 +3,7 @@ import { randomUUID } from '@frontmcp/utils';
 
 import { ElicitationNotSupportedError, InvalidInputError } from '../../errors';
 import { elicitRequestedSchemaOf } from '../../schema/entry-schema';
+import { safeParseGiven } from '../../schema/parse-given';
 import { DEFAULT_ELICIT_TTL, type ElicitOptions, type ElicitResult, type PersistOptions } from '../elicitation.types';
 import { type ElicitHelperDeps } from '../helpers/elicit.helper';
 import { questionSubjectOf } from './question-subject';
@@ -42,7 +43,7 @@ async function delivered<S extends ZodType>(
 ): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> {
   type Result = ElicitResult<S extends ZodType<infer O> ? O : unknown>;
   if (answer.status !== 'accept') return { status: answer.status } as Result;
-  const parsed = await schema.safeParseAsync(answer.content);
+  const parsed = await safeParseGiven(schema, answer.content);
   if (!parsed.success) {
     throw new InvalidInputError('The answer does not match the requested schema', parsed.error.issues);
   }

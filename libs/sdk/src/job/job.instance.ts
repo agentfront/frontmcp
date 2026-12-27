@@ -23,6 +23,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { outputCheckOf, resolveEntrySchema } from '../schema/entry-schema';
+import { parseGiven } from '../schema/parse-given';
 import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { jobClassHooksJoin } from './flows/execute-job.flow';
 
@@ -150,7 +151,7 @@ export class JobInstance<
   override async parseInput(input: unknown): Promise<In> {
     // Zod parses as declared; any other schema validates through its own `~standard.validate`, which may be async
     const resolved = resolveEntrySchema(this.inputSchema);
-    return (await resolved.zod.parseAsync(resolved.vendor === 'zod' ? input : (input ?? {}))) as In;
+    return (await parseGiven(resolved.zod, resolved.vendor === 'zod' ? input : (input ?? {}))) as In;
   }
 
   /** The result as the job's `outputSchema` accepts it; an empty raw shape checks nothing. */

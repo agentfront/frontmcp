@@ -33,6 +33,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { resolveEntrySchema } from '../schema/entry-schema';
+import { parseGiven } from '../schema/parse-given';
 import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { toolClassHooksJoin } from './flows/call-tool.flow';
 import { resolveStructuredContentValidation, toolOutputPolicies } from './tool-output-policy';
@@ -221,7 +222,7 @@ export class ToolInstance<
     // Zod parses as declared; any other schema validates through its own `~standard.validate`, which may be async
     const resolved = resolveEntrySchema(this.inputSchema);
     const args = resolved.vendor === 'zod' ? input.arguments : (input.arguments ?? {});
-    return (await resolved.zod.parseAsync(args)) as CallToolRequest['params']['arguments'];
+    return (await parseGiven(resolved.zod, args)) as CallToolRequest['params']['arguments'];
   }
 
   /**
