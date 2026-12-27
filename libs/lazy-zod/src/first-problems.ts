@@ -26,6 +26,11 @@ export interface Reading {
   /** Whether there was a function of the host or a pipe, and whether problems for one were left out. */
   isAsked: boolean;
   isCut: boolean;
+  /** How many copies are being run inside of each other. */
+  depth: number;
+  /** Whether the copy has no answer for this value, see {@link giveUp}, and whether that holds for every value. */
+  isGivenUp: boolean;
+  hasNoCopy: boolean;
 }
 
 export const newReading = (): Reading => ({
@@ -37,12 +42,21 @@ export const newReading = (): Reading => ({
   shared: 0,
   isAsked: false,
   isCut: false,
+  depth: 0,
+  isGivenUp: false,
+  hasNoCopy: false,
 });
 
+type CopyPart = (part: $ZodType) => $ZodType;
 type Noted = 'dropping' | 'seen' | 'piped' | 'handedOn' | 'shared';
 
 /** A function of the host gets up to this many problems of a large value. With more, it is not called. */
 const MOST_SEEN = 4_000;
+
+/** A copy needs more of the stack than the schema itself, which reads a value that is deeper than this. */
+const MOST_DEPTH = 250;
+/** As many arguments take more of the stack than so many copies inside of each other. */
+const ARGUMENTS_OF_ROOM = 50_000;
 
 /** Where the context of such a parse holds its {@link Reading}. */
 export const READING = Symbol('reading');
@@ -64,7 +78,7 @@ const IS_DROPPING: Record<string, ((value: unknown) => boolean) | undefined> = {
 /** By the internals of the original, which a stand-in of lazyZ shares with the schema it stands for. Null: no copy. */
 const copies = new WeakMap<object, $ZodType | null>();
 
-/** Thrown for a schema that has no copy, also when a parse with the copy of another one first comes to it. */
+/** Thrown for a schema that has no copy, but never in a parse: see {@link lateCopyOf}. */
 const NO_COPY = new Error('the schema has no copy');
 
 /**
@@ -82,13 +96,33 @@ export function namingFirstProblems<S extends $ZodType>(schema: S): S | undefine
   }
 }
 
-/**
- * Whether a parse with a copy threw because of the copy: it came to a part that has none, or a deep value needs more of
- * the stack than with the schema itself. All else is thrown by the schema itself too, such as an error of the host.
- */
-export function isErrorOfCopy(schema: $ZodType, error: unknown): boolean {
-  if (error === NO_COPY) copies.set(schema._zod, null);
-  return error === NO_COPY || (error instanceof Error && /call stack|too much recursion/.test(error.message));
+/** Whether the stack has room for a copy, which needs more of it than the schema itself. */
+export function hasRoom(): boolean {
+  try {
+    Reflect.apply(() => undefined, undefined, Array(ARGUMENTS_OF_ROOM));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Leaves the copy of a schema out from now on. */
+export const forgetCopy = (schema: $ZodType): void => void copies.set(schema._zod, null);
+
+/** Whether an error can come from the copy, which needs more of the stack. All else is thrown by the schema itself too. */
+export const isStackError = (error: unknown): boolean =>
+  error instanceof Error && /call stack|too much recursion/.test(error.message);
+
+/** The copy of a part that a parse first comes to. Without one, the parse is given up there. */
+function lateCopyOf(schema: $ZodType): $ZodType {
+  try {
+    return copyOf(schema);
+  } catch {
+    return withRun(schema, (payload, ctx) => {
+      readingOf(ctx).hasNoCopy = true;
+      return giveUp(readingOf(ctx), payload);
+    });
+  }
 }
 
 function copyOf(schema: $ZodType): $ZodType {
@@ -96,7 +130,7 @@ function copyOf(schema: $ZodType): $ZodType {
   if (known) return known;
   if (known === null) throw NO_COPY;
   // For a part that leads back to this schema before its copy is there
-  const later = realZ.lazy(() => copyOf(schema) as realZ.ZodType);
+  const later = realZ.lazy(() => lateCopyOf(schema) as realZ.ZodType);
   copies.set(schema._zod, later);
   try {
     const copy = newCopyOf(schema);
@@ -130,10 +164,11 @@ function newCopyOf(schema: $ZodType): $ZodType {
     if (part) keep(key, Array.isArray(part) ? part.map(copyPart) : copyPart(part));
   }
   const copyField = (field: $ZodType) => fieldOf(loop, copyOf(field));
+  const lateField = (field: $ZodType) => fieldOf(loop, lateCopyOf(field));
   if (def['items']) keep('items', (def['items'] as $ZodType[]).map(copyField));
-  if (def.type === 'object') keep('shape', fieldsOf(def as unknown as { shape: Shape }, copyField));
+  if (def.type === 'object') keep('shape', fieldsOf(def as unknown as { shape: Shape }, copyField, lateField));
   if (def['out']) keep('out', nextOf(copyOf(def['out'] as $ZodType)));
-  if (def.type === 'lazy') keep('getter', () => copyOf((original as unknown as { innerType: $ZodType }).innerType));
+  if (def.type === 'lazy') keep('getter', () => lateCopyOf((original as unknown as { innerType: $ZodType }).innerType));
   if (def['keyType']) {
     const key = copyOf(def['keyType'] as $ZodType);
     // A loose record takes a wrong key, and one with a list of its keys names all others in one problem
@@ -166,7 +201,8 @@ function newCopyOf(schema: $ZodType): $ZodType {
       if (issue.schema === copy) issue.schema = named;
     }
   };
-  const seen = def.checks?.some(isSeen) ? def.checks.map((check) => checkAfter(nameIt, check)) : undefined;
+  let hasLateNames = false;
+  const seen = def.checks?.some(isSeen) && checksAfter(nameIt, def.checks, () => (hasLateNames = true));
   if (seen) keep('checks', seen);
   const copy = build(parts);
   if (isReplaced(original, copy._zod, build(emptied(parts))._zod)) throw NO_COPY;
@@ -179,8 +215,31 @@ function newCopyOf(schema: $ZodType): $ZodType {
     });
   }
   const { run, parse } = copy._zod;
-  // Zod changes `parse` in the first parse
-  copy._zod.run = (payload, ctx) => readAfter((run === parse ? copy._zod.parse : run)(payload, ctx), nameIt);
+  const finish = (reading: Reading, result?: ParsePayload) => {
+    if (hasLateNames) reading.isGivenUp = reading.hasNoCopy = true;
+    if (!result) return;
+    if (result.issues.length > 0) nameIt(result);
+    if (reading.isGivenUp) giveUp(reading, result);
+  };
+  copy._zod.run = (payload, ctx) => {
+    const reading = readingOf(ctx);
+    if (reading.isGivenUp || reading.depth >= MOST_DEPTH) return giveUp(reading, payload);
+    reading.depth++;
+    try {
+      // Zod changes `parse` in the first parse
+      const result = (run === parse ? copy._zod.parse : run)(payload, ctx);
+      // The promise is given on as it is: see `notedRun`
+      if (result instanceof Promise) {
+        void result.then(
+          (done) => finish(reading, done),
+          () => finish(reading),
+        );
+      } else finish(reading, result);
+      return result;
+    } finally {
+      reading.depth--;
+    }
+  };
   if (seen) copy._zod.run = notedRun('seen', copy._zod.run);
   if (isRecursive(schema)) copy._zod.run = notedRun('shared', copy._zod.run);
   return copy;
@@ -367,7 +426,7 @@ function declaredShapeOf(def: { shape: Shape }): Shape | undefined {
 }
 
 /** The fields of an object. A getter that was not read yet stays one, as it can give a new object each time. */
-function fieldsOf(def: { shape: Shape }, copyField: (field: $ZodType) => $ZodType): object {
+function fieldsOf(def: { shape: Shape }, copyField: CopyPart, lateField: CopyPart): object {
   const declared = declaredShapeOf(def);
   const fields = Object.getOwnPropertyDescriptors(declared ?? def.shape) as Record<PropertyKey, PropertyDescriptor>;
   for (const name of Reflect.ownKeys(fields)) {
@@ -375,7 +434,7 @@ function fieldsOf(def: { shape: Shape }, copyField: (field: $ZodType) => $ZodTyp
     fields[name] =
       declared && value
         ? { value: copyField(value as $ZodType), enumerable }
-        : { get: () => copyField(def.shape[name]), enumerable };
+        : { get: () => lateField(def.shape[name]), enumerable };
   }
   return Object.defineProperties({}, fields);
 }
@@ -420,14 +479,39 @@ function around(zod: Zod, start: () => () => void): void {
   };
 }
 
-/** A check that calls `read` with the problems so far before it runs. */
-function checkAfter(read: (payload: ParsePayload) => void, check: $ZodCheck): $ZodCheck {
-  const { _zod: zod } = check;
-  const value = (payload: ParsePayload) => {
-    read(payload);
-    return zod.check(payload as never);
-  };
-  return { _zod: Object.create(zod, { check: { value } }) };
+/**
+ * The checks of a copy: each calls `nameIt` with the problems so far before it runs. After an async one, Zod names the copy
+ * in all new problems: `atLateName` is called if a function of the host that gets them can still wait then.
+ */
+function checksAfter(
+  nameIt: (payload: ParsePayload) => void,
+  checks: $ZodCheck[],
+  atLateName: () => void,
+): $ZodCheck[] {
+  const waiting = new WeakSet<ParsePayload>();
+  return checks.map((check) => {
+    const { _zod: zod } = check;
+    const value = (payload: ParsePayload) => {
+      nameIt(payload);
+      const result = zod.check(payload as never) as unknown;
+      if (result instanceof Promise) {
+        if (waiting.has(payload) && isSeen(check)) atLateName();
+        waiting.add(payload);
+      }
+      return result;
+    };
+    return { _zod: Object.create(zod, { check: { value } }) };
+  });
+}
+
+/**
+ * Gives a parse with the copy up: its answer is dropped, and the schema itself decides. Nothing is thrown: Zod goes on to the
+ * end as usual. It calls no function after this problem, and each copy that ends later has one too.
+ */
+function giveUp(reading: Reading, payload: ParsePayload): ParsePayload {
+  reading.isGivenUp = true;
+  payload.issues.push({ code: 'custom', input: payload.value, path: [], continue: false });
+  return payload;
 }
 
 /** Calls `read` with a result before Zod reads it. A promise is given on as it is: see {@link notedRun}. */
@@ -447,8 +531,9 @@ function noted(as: Noted, part: $ZodType, isSo?: (value: unknown) => boolean): $
 
 function notedRun(as: Noted, run: Run, isSo = (_value: unknown) => true): Run {
   return (payload, ctx) => {
-    if (!isSo(payload.value)) return run(payload, ctx);
     const reading = readingOf(ctx);
+    if (reading.isGivenUp) return giveUp(reading, payload);
+    if (!isSo(payload.value)) return run(payload, ctx);
     const end = () => void reading[as]--;
     reading[as]++;
     if (as === 'seen' || as === 'piped') reading.isAsked = true;
