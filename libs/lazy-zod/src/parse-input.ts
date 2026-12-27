@@ -2,13 +2,13 @@ import type { ZodSafeParseResult, ZodType } from 'zod';
 import type { $ZodIssue, ParseContext } from 'zod/v4/core';
 
 import {
-  forgetCopy,
+  allRead,
   hasRoom,
-  isStackError,
+  isInside,
   namingFirstProblems,
   newReading,
   READING,
-  refusalOfLevels,
+  refusalOf,
   type Reading,
 } from './first-problems';
 
@@ -16,6 +16,7 @@ import {
 export const PARTS_WITH_ALL_PROBLEMS = 4_000;
 
 const LARGE_VALUE = 'the value is large: there can be more problems than the ones named';
+const TOO_MANY_LEVELS = 'the value has too many levels';
 
 /** A value with many levels counts as large with fewer parts too. */
 const MOST_OF_LEVELS = 500_000;
@@ -32,12 +33,11 @@ export function safeParseInput<T>(schema: ZodType<T>, value: unknown): ZodSafePa
     const reading = newReading();
     try {
       const parsed = copy.safeParse(value, contextOf(reading));
-      if (isAnswer(parsed, reading)) return parsed;
+      if (isExact(parsed, reading) || !isInside(reading)) return answerOf(parsed, reading);
     } catch (error) {
-      if (!reading.isGivenUp && !isStackError(error)) throw error;
+      if (!reading.isTooDeep) throw error;
+      return refusalOf(TOO_MANY_LEVELS);
     }
-    if (reading.isTooDeep) return refusalOfLevels();
-    if (reading.hasNoCopy) forgetCopy(schema);
   }
   return schema.safeParse(value);
 }
@@ -64,12 +64,12 @@ export async function safeParseInputAsync<T>(schema: ZodType<T>, value: unknown)
     const reading = newReading();
     try {
       const parsed = await copy.safeParseAsync(value, contextOf(reading));
-      if (isAnswer(parsed, reading)) return parsed;
+      if (!isExact(parsed, reading)) await allRead(reading);
+      if (isExact(parsed, reading) || !isInside(reading)) return answerOf(parsed, reading);
     } catch (error) {
-      if (!reading.isGivenUp && !isStackError(error)) throw error;
+      if (!reading.isTooDeep) throw error;
+      return refusalOf(TOO_MANY_LEVELS);
     }
-    if (reading.isTooDeep) return refusalOfLevels();
-    if (reading.hasNoCopy) forgetCopy(schema);
   }
   return schema.safeParseAsync(value);
 }
@@ -88,14 +88,20 @@ function contextOf(reading: Reading): ParseContext<$ZodIssue> {
 }
 
 /**
- * A refusal is one, with a last line added. The schema itself decides if a part was not read, if a function of the host
- * did not get all problems, or if the copy was given up.
+ * Whether the schema itself would answer the same. It can take a value that the copy refuses, or the other way round, if a
+ * function of the host did not get all problems, or can have seen the copy.
  */
-function isAnswer(parsed: ZodSafeParseResult<unknown>, { ended, isAsked, isCut, isGivenUp }: Reading): boolean {
-  if (isGivenUp) return false;
-  if (parsed.success) return ended === 0 && !(isAsked && isCut);
-  parsed.error.issues.push({ code: 'custom', path: [], message: LARGE_VALUE });
-  return true;
+function isExact({ success }: ZodSafeParseResult<unknown>, reading: Reading): boolean {
+  const { isAsked, isCut, isInexact, isRefused, isTooDeep } = reading;
+  return isTooDeep || isRefused || (!isInexact && !(success && isAsked && isCut));
+}
+
+/** The answer of the copy. A value outside the limits is taken only if it is sure that the schema itself takes it. */
+function answerOf<T>(parsed: ZodSafeParseResult<T>, reading: Reading): ZodSafeParseResult<T> {
+  if (reading.isTooDeep) return refusalOf(TOO_MANY_LEVELS);
+  if (!parsed.success) parsed.error.issues.push({ code: 'custom', path: [], message: LARGE_VALUE });
+  else if (!isExact(parsed, reading)) return refusalOf(LARGE_VALUE);
+  return parsed;
 }
 
 /**
