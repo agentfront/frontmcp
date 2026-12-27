@@ -230,6 +230,7 @@ export class IdJagIssuers {
     previous: AnsweredEntry | undefined,
     calls: Promise<unknown>[],
   ): Promise<KnownIssuer> {
+    const asked = this.now();
     const answer = await this.askHost(issuer, calls);
     if (answer === undefined) return this.keepUnfound(issuer);
     const parsed = idJagGrantEntrySchema.safeParse(answer);
@@ -243,7 +244,8 @@ export class IdJagIssuers {
     if (conflict !== undefined) return this.keepUnfound(issuer, conflict);
     const keySource = assertionGrantKeySource(entry);
     const keys = previous?.keySource === keySource ? previous.keys : this.keysOf(entry);
-    const until = this.now() + ID_JAG_KNOWN_ISSUER_TTL_MS;
+    // The minute counts from the question: other entries were asked for since, and the host may have removed this one
+    const until = asked + ID_JAG_KNOWN_ISSUER_TTL_MS;
     const found = { entry, key: this.entryKey(entry), keys, keySource, until };
     this.unfound.delete(issuer);
     this.answered.keep(found);

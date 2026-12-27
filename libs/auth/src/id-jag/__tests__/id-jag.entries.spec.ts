@@ -410,6 +410,32 @@ describe('resolveIssuer', () => {
     expect(resolveIssuer.mock.calls).toEqual([[CUSTOMER], [NEXT]]);
   });
 
+  it('counts the minute of an entry from when it was asked for, also when another one was asked for since', async () => {
+    const NEXT = 'https://next.idp.example';
+    const stored = new Map([[CUSTOMER, customer()]]);
+    const { issuers, clock } = setup({
+      answer: async (issuer) => {
+        const found = stored.get(issuer);
+        // The next provider is removed while the host looks for the one it replaced
+        if (found === undefined) {
+          clock.ms += 4_000;
+          stored.delete(NEXT);
+        }
+        return found;
+      },
+    });
+    await issuers.find(CUSTOMER);
+    stored.delete(CUSTOMER);
+    stored.set(NEXT, customer({ issuer: NEXT }));
+
+    clock.ms += 60_000;
+    expect(await issuers.find(NEXT)).toBeDefined();
+    clock.ms += 55_999;
+    expect(await issuers.find(NEXT)).toBeDefined();
+    clock.ms += 1;
+    expect(await issuers.find(NEXT)).toBeUndefined();
+  });
+
   it('keeps one of two entries that the host answered at once with one tenant for two organizations', async () => {
     const answer = async (issuer: string) =>
       customer({ issuer, subjectPrefix: `${issuer}:`, tenant: 'shared', organization: issuer });

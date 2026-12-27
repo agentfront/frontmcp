@@ -1814,6 +1814,8 @@ export class NotificationService {
       const current = this.registeredFor(sessionId, server);
       // Time passed: the credentials may have expired meanwhile, those of a new caller too
       if (!current || hasExpiredCaller(current)) return;
+      // The client may have ended its subscription to the resource meanwhile
+      if (method === 'notifications/resources/updated' && !current.resourceUris?.has(String(params?.['uri']))) return;
       if (!isSameCaller(current.caller, caller)) return this.sendToNewCaller(current, method, params);
       if (isLive) this.writeNotification(server, sessionId, method, params);
     });
