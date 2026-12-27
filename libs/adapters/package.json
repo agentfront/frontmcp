@@ -1,6 +1,6 @@
 {
   "name": "@frontmcp/adapters",
-  "version": "1.15.9",
+  "version": "1.15.10",
   "description": "Meta-package that installs and re-exports the FrontMCP adapters (OpenapiAdapter), and has the skill bundle tools of Skilled OpenAPI",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/adapters/openapi",
@@ -70,14 +70,14 @@
     "node": ">=24.0.0"
   },
   "dependencies": {
-    "@frontmcp/adapter-openapi": "1.15.9",
-    "@frontmcp/auth": "1.15.9",
-    "@frontmcp/di": "1.15.9",
-    "@frontmcp/sdk": "1.15.9",
-    "@frontmcp/utils": "1.15.9",
+    "@frontmcp/adapter-openapi": "1.15.10",
+    "@frontmcp/auth": "1.15.10",
+    "@frontmcp/di": "1.15.10",
+    "@frontmcp/sdk": "1.15.10",
+    "@frontmcp/utils": "1.15.10",
     "mcp-from-openapi": "2.12.0"
   },
   "peerDependencies": {
-    "@frontmcp/lazy-zod": "1.15.9"
+    "@frontmcp/lazy-zod": "1.15.10"
   }
 }
