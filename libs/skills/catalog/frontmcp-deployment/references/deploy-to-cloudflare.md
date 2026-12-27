@@ -7,7 +7,7 @@ description: Deploy a FrontMCP server to Cloudflare Workers with KV, D1, and Dur
 
 This skill guides you through deploying a FrontMCP server to Cloudflare Workers.
 
-`--target cloudflare` is a stable build target since 2.0. The Worker runs FrontMCP's Web-standard fetch handler (no Express), keeps sessions and sign-in state in Durable Objects, and keeps rate limits, tasks, credentials, Remember and the cache in the Worker's own KV, D1 and Durable Object storage. Every release is checked against a real deploy. The build prints a link to this guide, and warns only about a config that fails or degrades on Workers, such as `local` or `remote` auth without a shared store for its sign-ins. The platform's own limits still apply: see [Workers Limitations](#workers-limitations).
+`--target cloudflare` is a stable build target since 2.0. The Worker runs FrontMCP's Web-standard fetch handler (no Express), keeps sessions and sign-in state in Durable Objects, and keeps rate limits, credentials, Remember and the cache in the Worker's own KV, D1 and Durable Object storage. Every release is checked against a real deploy. The build prints a link to this guide, and warns only about a config that fails or degrades on Workers, such as `local` or `remote` auth without a shared store for its sign-ins. The platform's own limits still apply: see [Workers Limitations](#workers-limitations).
 
 ## When to Use This Skill
 
@@ -203,7 +203,41 @@ Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV
 
 ### Background tasks
 
-Background tasks need a store that outlives a single request and is shared between isolates, which an edge runtime cannot provide in-process. FrontMCP disables them automatically when no distributed store is configured, and the worker serves normally without them — no `tasks: { enabled: false }` opt-out is needed. Keep them in D1 or the Durable Object store with `tasks.storage: { type: 'cloudflare-d1' }` (or `'cloudflare-durable-object'`): a status change is a compare-and-set there, so a `tasks/cancel` and a finishing task never overwrite each other. Neither has pub/sub, so a running task reads its record once a second and aborts when a `tasks/cancel` handled by another isolate marked it cancelled. `tasks.storage: { type: 'cloudflare-kv' }` is refused (KV has no compare-and-set). `tasks: { enabled: true }` without `tasks.storage` or `tasks.redis` fails the build rather than the deployed worker.
+Leave background tasks off on a Worker. They are off as long as the config has no `tasks.enabled: true`, `tasks.storage` or `tasks.redis`, and the Worker serves normally without them. The runner works in the server's process, after the response, and a Worker stops there: a task that a client on protocol 2026-07-28 starts keeps the status `working`, and its tool never finishes. A server with tasks on says so at startup (`task bodies will not execute`), and `tasks.strict: true` refuses to start. Only a task that an older client starts in a session (`deployments[].sessions`) runs, in the session's Durable Object, and it ends when the platform stops that object.
+
+Use one of these instead:
+
+- **Work that fits in one request:** do it in the call. With tasks off, a tool with `execution: { taskSupport: 'optional' }` runs in the call for every client.
+- **Longer work:** send it to a [Cloudflare Queue](https://developers.cloudflare.com/queues/), let a consumer Worker do it and store the result, and give the model a second tool that reads the result by its id.
+- **Tools that need tasks:** deploy them with `--target node`.
+
+```ts
+// wrangler.toml: a [[queues.producers]] with queue = "exports" and binding = "EXPORTS". The consumer Worker writes
+// the result into the D1 table exports (id, owner, result).
+@Tool({ name: 'start_export', description: 'Start an export. Read it with get_export.', inputSchema: {} })
+class StartExport extends ToolContext {
+  async execute() {
+    const queue = this.workerEnv?.EXPORTS as Queue;
+    const id = randomUUID(); // from @frontmcp/utils
+    await queue.send({ id, owner: this.auth.user.sub });
+    return { id, status: 'queued' };
+  }
+}
+
+@Tool({ name: 'get_export', description: 'Read an export by its id', inputSchema: { id: z.string() } })
+class GetExport extends ToolContext {
+  async execute({ id }: { id: string }) {
+    const database = this.workerEnv?.FRONTMCP_DB as D1Database;
+    const row = await database
+      .prepare('SELECT result FROM exports WHERE id = ? AND owner = ?')
+      .bind(id, this.auth.user.sub)
+      .first<{ result: string }>();
+    return row ? { status: 'done', result: row.result } : { status: 'working' };
+  }
+}
+```
+
+`tasks.storage` keeps a task's record, not its run: D1 and the Durable Object store can hold it, `cloudflare-kv` is refused (KV has no compare-and-set), and `tasks: { enabled: true }` without `tasks.storage` or `tasks.redis` fails the build.
 
 ### Startup checks
 
@@ -332,16 +366,16 @@ FrontMCP's stores take a `@frontmcp/utils` store config, and three run on the Wo
 | D1             | `cloudflare-d1`             | `FRONTMCP_DB`    | Strong (every statement on the primary)                           | Atomic                    | Any                |
 | KV             | `cloudflare-kv`             | `FRONTMCP_KV`    | Eventual (a write can take 60 s or more to reach other locations) | None (they throw)         | 60 seconds or more |
 
-| What is kept                    | Option                                                         | Use                                   |
-| ------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
-| Sessions                        | `deployments[].sessions`                                       | The session Durable Object            |
-| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV        |
-| Accepted signed requests        | An Upstash `redis`, else the store of sign-ins                 | Upstash, Durable Object or D1, not KV |
-| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV |
-| Background tasks                | `tasks.storage`                                                | D1 or Durable Object, never KV        |
-| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                  |
-| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine   |
-| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object       |
+| What is kept                    | Option                                                         | Use                                       |
+| ------------------------------- | -------------------------------------------------------------- | ----------------------------------------- |
+| Sessions                        | `deployments[].sessions`                                       | The session Durable Object                |
+| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV            |
+| Accepted signed requests        | An Upstash `redis`, else the store of sign-ins                 | Upstash, Durable Object or D1, not KV     |
+| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV     |
+| Background tasks                | None: leave them off                                           | See [Background tasks](#background-tasks) |
+| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                      |
+| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine       |
+| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object           |
 
 ```ts
 import { CloudflareDurableObjectStorageAdapter } from '@frontmcp/edge';
@@ -353,7 +387,6 @@ import RememberPlugin from '@frontmcp/plugin-remember';
   apps: [MyApp],
   auth: { mode: 'local', tokenStorage: { adapter: new CloudflareDurableObjectStorageAdapter() } },
   throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
-  tasks: { enabled: true, storage: { type: 'cloudflare-d1' } },
   plugins: [
     RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } }),
     CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),
