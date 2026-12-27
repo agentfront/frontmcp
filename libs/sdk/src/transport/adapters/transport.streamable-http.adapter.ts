@@ -8,6 +8,7 @@ import { InternalMcpError } from '../../errors';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import { onConnection, requestConnectionOf } from '../../notification/request-connection';
 import { type AuthenticatedServerRequest } from '../../server/server.types';
+import { createPlainNamesEventStore } from '../event-stores/plain-names.event-store';
 import { createSessionScopedEventStore } from '../event-stores/session-scoped.event-store';
 import { streamHeartbeatMs } from '../stream-keep-alive';
 import { rpcRequest } from '../transport.error';
@@ -47,7 +48,9 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     // (GHSA-84j6-jc92-77jm). Scope it to this session, which is known right here.
     // A transport that serves one request has no stream to resume
     const sharedEventStore = this.key.type === 'stateless-http' ? undefined : this.scope.eventStore;
-    const eventStore = sharedEventStore ? createSessionScopedEventStore(sharedEventStore, sessionId) : undefined;
+    const eventStore = sharedEventStore
+      ? createPlainNamesEventStore(createSessionScopedEventStore(sharedEventStore, sessionId), sessionId)
+      : undefined;
 
     if (!RecreateableTransport) {
       throw new InternalMcpError(
