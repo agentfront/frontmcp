@@ -189,6 +189,18 @@ describe('compileJsonSchemaCheck', () => {
     expect(any({ amount: 11 })).toBeUndefined();
   });
 
+  it.each(['schema', 'schema#', 'meta/core'])(
+    'takes no schema with the address of a meta-schema as its $id (%s)',
+    (name) => {
+      const $id = `https://json-schema.org/draft/2020-12/${name}`;
+
+      expect(() => compileJsonSchemaCheck({ $id, ...weatherJsonSchema })).toThrow('already exists');
+      expect(() => compileJsonSchemaCheck({ type: 'object', properties: { city: { $id, type: 'string' } } })).toThrow(
+        'resolves to more than one schema',
+      );
+    },
+  );
+
   describe('a text that a pattern is matched with', () => {
     const message = expect.stringMatching(/^a text of 21000 characters is not matched with the pattern \[a-z\]\+@: /);
     const long = 'a'.repeat(21_000);

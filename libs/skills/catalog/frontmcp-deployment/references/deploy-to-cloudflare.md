@@ -286,6 +286,8 @@ createEdgeMcp({
   A call of an entry whose schema has a `$dynamicRef` fails there, as nothing would check what it stands for: write a `$ref`.
   So does a call of a remote app's tool whose `outputSchema` has one, before it is sent.
 
+  A check there makes 300,000 reads of a value where a schema has a `$ref`, on Node.js 3,000,000, so it refuses some values that Node.js takes, with `the value is not checked`: those with several levels of a schema whose `anyOf` has branches that all take the value. Give each branch a required property with a `const` of its own, such as `kind`, and the check takes them there too.
+
   If one of these matters, check the value in your own code too, or use a Zod schema, which is the same everywhere.
 
 - **No native modules**: `better-sqlite3` and other native Node.js modules are not available. Use KV, D1, or Upstash Redis for storage, or FrontMCP's SQLite stores in a Durable Object, which run on the object's own SQLite database without `better-sqlite3` (see `setup-sqlite`, "In a Cloudflare Durable Object").
