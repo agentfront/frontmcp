@@ -80,6 +80,16 @@ class BounceMailTool extends ToolContext {
   }
 }
 
+const ZONES = Array.from({ length: 500 }, (_, index) => `Area/City_${index}`) as [string, ...string[]];
+
+@Tool({ name: 'calls.book', description: 'Books a call', inputSchema: { zone: z.enum(ZONES) } })
+class BookCallTool extends ToolContext {
+  async execute({ zone }: { zone: string }) {
+    executed.push(`calls.book:${zone}`);
+    return { booked: zone };
+  }
+}
+
 @Tool({ name: 'admin.purge', description: 'Purges everything', inputSchema: {} })
 class PurgeTool extends ToolContext {
   async execute() {
@@ -149,6 +159,7 @@ function serverConfig({ codecall, approvalPlugin = false, elicitation = false }:
       CloseUserTool,
       SendMailTool,
       BounceMailTool,
+      BookCallTool,
       PurgeTool,
       MergeUsersTool,
       ExportUsersTool,
@@ -278,6 +289,24 @@ describe.each(RUNTIMES)('CodeCall review on the %s runtime', (runtime) => {
       ]);
       expect(executed).toEqual([]);
       expect((await readRun(client, outcome.runId as string))?.reviewDecision).toBe('needs_changes');
+    });
+
+    it('asks for changes to a value that is none of a long list, also when the finding cannot show all of it', async () => {
+      const client = await open(setup);
+
+      const outcome = await execute(client, "return await callTool('calls.book', { zone: 'Nowhere' });");
+
+      expect(outcome).toMatchObject({
+        status: 'needs_changes',
+        findings: [
+          {
+            rule: 'input-schema',
+            message: expect.stringMatching(/^calls\.book: "zone" must be one of "Area\/City_0", "Area\/City_1"/),
+            toolName: 'calls.book',
+          },
+        ],
+      });
+      expect(executed).toEqual([]);
     });
 
     it('checks the real arguments of a call the script computes', async () => {

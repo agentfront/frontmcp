@@ -61,6 +61,43 @@ describe('a session of a WAG principal', () => {
     expect(methods()).toEqual(['notifications/tools/list_changed']);
   });
 
+  it('gets an update that was checked again for other bindings before what was sent after it', async () => {
+    const answers: ((live: boolean) => void)[] = [];
+    const isWorkloadOwnerLive = jest.fn(() => new Promise<boolean>((resolve) => answers.push(resolve)));
+    const { service, methods } = serviceWith(isWorkloadOwnerLive);
+    service.subscribeResource('session-1', 'file://menu.txt', { tenant: 'acme' });
+
+    service.notifyResourceUpdated('file://menu.txt');
+    await settle();
+    service.sendProgressNotification('session-1', 'token-1', 1);
+    service.subscribeResource('session-1', 'file://other.txt', { tenant: 'globex' });
+    for (let asked = 0; asked < 3; asked++) {
+      answers[asked]?.(true);
+      await settle();
+      await settle();
+    }
+
+    expect(methods()).toEqual(['notifications/resources/updated', 'notifications/progress']);
+  });
+
+  it('gets what was sent after an update also while each check of the update meets other bindings', async () => {
+    let isBusy = true;
+    const isWorkloadOwnerLive = jest.fn(async () => {
+      if (isBusy) service.subscribeResource('session-1', 'file://other.txt', { tenant: 'globex' });
+      return true;
+    });
+    const { service, methods } = serviceWith(isWorkloadOwnerLive);
+    service.subscribeResource('session-1', 'file://menu.txt', { tenant: 'acme' });
+
+    service.notifyResourceUpdated('file://menu.txt');
+    await settle();
+    service.sendProgressNotification('session-1', 'token-1', 1);
+    for (let turn = 0; turn < 20; turn++) await settle();
+    isBusy = false;
+
+    expect(methods()).toContain('notifications/progress');
+  });
+
   it('gets no update of a resource that its client unsubscribed from during the check', async () => {
     const answers: ((live: boolean) => void)[] = [];
     const isWorkloadOwnerLive = jest.fn(() => new Promise<boolean>((resolve) => answers.push(resolve)));

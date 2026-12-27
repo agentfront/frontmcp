@@ -187,8 +187,9 @@ export async function createInMemoryServer(
         }
         throw error;
       }
-      // Several questions of one connection may be open: the answer is checked against its own (#1869)
-      const output = await scope.runFlow('elicitation:result', { sessionId, elicitId, result: answer });
+      // Several questions of one connection may be open, also under one id: the answer is checked against its own (#1869)
+      const { questionId } = pendingRecord;
+      const output = await scope.runFlow('elicitation:result', { sessionId, elicitId, questionId, result: answer });
       return (output?.result ?? { status: answer.action }) as ElicitResult<S extends ZodType<infer O> ? O : unknown>;
     },
   });

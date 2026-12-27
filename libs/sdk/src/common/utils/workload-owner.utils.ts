@@ -80,9 +80,30 @@ export async function isWorkloadOwnerLive(auth: unknown, owner: WorkloadOwnerRef
   return check.isWorkloadOwnerLive(owner);
 }
 
-/** The auth instance's check of the tokens it issued (`LocalPrimaryAuth.isIssuedTokenLive`). */
+/** The auth instance's checks of the tokens it issued (`LocalPrimaryAuth`). */
 interface IssuedTokenCheck {
   isIssuedTokenLive?(claims: Record<string, unknown>): Promise<boolean>;
+  issuedTokenState?(claims: Record<string, unknown>): Promise<IdJagTokenState>;
+}
+
+/** The claims of a caller's token that names the ID-JAG entry it was issued under; undefined for any other caller. */
+function assertedClaimsOf(caller: Partial<Record<string, unknown>> | undefined): Record<string, unknown> | undefined {
+  const claims = caller && resolvePrincipal(caller).claims;
+  return claims && idJagEntryOf(claims) ? claims : undefined;
+}
+
+/**
+ * What {@link entryPushCheck} asks for a person an ID-JAG named, with why not: `'unchecked'` while the entry of their
+ * token cannot be asked for. Undefined for any other caller.
+ */
+export function assertedTokenCheck(
+  auth: unknown,
+  caller: Partial<Record<string, unknown>> | undefined,
+): (() => Promise<IdJagTokenState>) | undefined {
+  const issuer = auth as IssuedTokenCheck | undefined;
+  const claims = issuer?.issuedTokenState && assertedClaimsOf(caller);
+  if (!claims) return undefined;
+  return async () => (await issuer?.issuedTokenState?.(claims).catch(() => undefined)) ?? 'unchecked';
 }
 
 /**
@@ -97,7 +118,7 @@ export function entryPushCheck(
   const owner = workloadOwnerOf(caller);
   if (isWorkloadOwned(owner)) return () => isWorkloadOwnerLive(auth, owner).catch(() => false);
   const issuer = auth as IssuedTokenCheck | undefined;
-  const claims = caller && issuer?.isIssuedTokenLive ? resolvePrincipal(caller).claims : undefined;
-  if (claims === undefined || idJagEntryOf(claims) === undefined) return undefined;
+  const claims = issuer?.isIssuedTokenLive && assertedClaimsOf(caller);
+  if (!claims) return undefined;
   return async () => (await issuer?.isIssuedTokenLive?.(claims).catch(() => false)) === true;
 }

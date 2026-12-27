@@ -46,11 +46,11 @@ interface NamedCall {
   location?: ScriptLocation;
 }
 
-/** Enclave refuses an answer with more findings, or a longer reason, as out of shape. */
+/** Enclave refuses an answer with more findings, or with a longer reason or text in a finding, as out of shape. */
 const MAX_FINDINGS = 100;
-const MAX_REASON_CHARS = 4096;
-/** A script can name any string as a tool; a finding shows at most this much of it. */
-const MAX_TOOL_NAME_CHARS = 128;
+export const MAX_TEXT_CHARS = 4096;
+/** A script can name any string as a tool; a finding shows at most this much of it, the longest name it can call. */
+const MAX_TOOL_NAME_CHARS = 256;
 
 export const NO_APPROVAL_CHANNEL =
   'nobody can approve it here: the server has no Approval plugin, and cannot ask through elicitation, which is not ' +
@@ -60,12 +60,21 @@ function locationOf(call: { location?: ScriptLocation } | undefined): Pick<Revie
   return call?.location ? { location: { line: call.location.line, column: call.location.column } } : {};
 }
 
-function shownNameOf(toolName: string): string {
+export function shownNameOf(toolName: string): string {
   return toolName.slice(0, MAX_TOOL_NAME_CHARS);
 }
 
+/** As many findings as an answer can have, each with as much of its texts as fits: they can list what a schema allows. */
+function shownFindings(findings: ReviewFinding[]): ReviewFinding[] {
+  return findings.slice(0, MAX_FINDINGS).map(({ message, suggestion, ...finding }) => ({
+    ...finding,
+    message: message.slice(0, MAX_TEXT_CHARS),
+    ...(suggestion !== undefined && { suggestion: suggestion.slice(0, MAX_TEXT_CHARS) }),
+  }));
+}
+
 function needsChanges(findings: ReviewFinding[]): RulesVerdict {
-  return { refusal: { decision: 'needs_changes', findings: findings.slice(0, MAX_FINDINGS) }, approvalCalls: [] };
+  return { refusal: { decision: 'needs_changes', findings: shownFindings(findings) }, approvalCalls: [] };
 }
 
 function namesOf(analysis: ScriptAnalysis, indexes: readonly number[]): string {
@@ -128,8 +137,8 @@ export class ReviewRules {
   }
 
   private denial(findings: ReviewFinding[]): RulesVerdict {
-    const reason = [...new Set(findings.map((finding) => finding.message))].join('; ').slice(0, MAX_REASON_CHARS);
-    return { refusal: { decision: 'denied', reason, findings: findings.slice(0, MAX_FINDINGS) }, approvalCalls: [] };
+    const reason = [...new Set(findings.map((finding) => finding.message))].join('; ').slice(0, MAX_TEXT_CHARS);
+    return { refusal: { decision: 'denied', reason, findings: shownFindings(findings) }, approvalCalls: [] };
   }
 
   private isComplete(call: ScriptToolCall): boolean {
