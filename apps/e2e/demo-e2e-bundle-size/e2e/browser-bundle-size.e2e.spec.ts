@@ -131,9 +131,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // registrations of connections with one session id, plus 1,024 bytes of room
   // Then +115 and +115: a list of nested problems that several unions share is counted once
   // Then +559 and +555: @modelcontextprotocol/sdk 1.32.2 -> 1.32.3
-  // Then +8,350 and +8,362: large inputs name their first problems only, plus 300 bytes of room
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_432_388 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_439_958 },
+  // Then +8,350 and +8,362: large inputs name their first problems only, plus 600 bytes of room
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_432_688 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_440_258 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
@@ -177,8 +177,8 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
 // Then +164: the choice of no channel that an in-process client takes to its next session, and its roots asked for again
 // Then +115: a list of nested problems that several unions share is counted once
 // Then +568: @modelcontextprotocol/sdk 1.32.2 -> 1.32.3
-// Then +8,247: large inputs name their first problems only, plus 300 bytes of room
-const VITE_INITIAL_CHUNK_MAX_BYTES = 837_933;
+// Then +8,247: large inputs name their first problems only, plus 600 bytes of room
+const VITE_INITIAL_CHUNK_MAX_BYTES = 838_233;
 
 // What create() never needs: the parser behind @enclave-vm/ast (#885), the MCP client (#886) and server-only code
 const NEVER_BUNDLED: Record<string, RegExp> = {

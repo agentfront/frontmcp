@@ -15,8 +15,10 @@ export interface Reading {
   dropping: number;
   /** Those whose problems a function of the host can get, see {@link isSeen}. */
   seen: number;
-  /** Those in a pipe, which goes on after an unknown key only, and can lose it on the way. */
+  /** Those in a pipe to a transform, which gets the problems too. It is called after unknown keys only. */
   piped: number;
+  /** Those in a pipe to another schema: Zod can lose the unknown keys on the way, and take the value. */
+  handedOn: number;
   /** Those of a recursive schema. Zod gives what it made of a value to all its places, so it has to fit each of them. */
   shared: number;
   /** Whether there was a function of the host or a pipe, and whether problems for one were left out. */
@@ -29,12 +31,13 @@ export const newReading = (): Reading => ({
   dropping: 0,
   seen: 0,
   piped: 0,
+  handedOn: 0,
   shared: 0,
   isAsked: false,
   isCut: false,
 });
 
-type Noted = 'dropping' | 'seen' | 'piped' | 'shared';
+type Noted = 'dropping' | 'seen' | 'piped' | 'handedOn' | 'shared';
 
 /** A function of the host gets up to this many problems of a large value. With more, it is not called. */
 const MOST_SEEN = 4_000;
@@ -143,7 +146,10 @@ function newCopyOf(schema: $ZodType): $ZodType {
   }
 
   const from = def['in'] as $ZodType | undefined;
-  if (from) keep('in', from._zod.def.type === 'transform' ? copyOf(from) : noted('piped', copyOf(from)));
+  if (from && from._zod.def.type !== 'transform') {
+    const isLast = (def['out'] as $ZodType)._zod.def.type === 'transform';
+    keep('in', noted(isLast ? 'piped' : 'handedOn', copyOf(from)));
+  } else if (from) keep('in', copyOf(from));
 
   const { _cachedInner, ...own } = Object.getOwnPropertyDescriptors(def);
   const build = (changed: PropertyDescriptorMap) =>
@@ -457,12 +463,10 @@ function lateItems(reading: Reading): (result: ParsePayload) => void {
  * only where each problem lets it go on, such as that of a short text, and not after a wrong type.
  */
 function isForHost(reading: Reading, kept: Kept, issues: Issues): boolean {
-  const { seen, piped, shared } = reading;
-  const isAsked =
-    seen + shared > 0
-      ? issues.every((issue) => issue.continue === true)
-      : piped > 0 && issues.every(({ code }) => code === 'unrecognized_keys');
-  if (!isAsked) return false;
+  const { seen, piped, handedOn, shared } = reading;
+  const isOfKeys = piped + handedOn > 0 && issues.every(({ code }) => code === 'unrecognized_keys');
+  if (isOfKeys && handedOn > 0) return true;
+  if (!isOfKeys && (seen + shared === 0 || issues.some((issue) => issue.continue !== true))) return false;
   kept.seen += issues.length;
   if (kept.seen <= MOST_SEEN) return true;
   cut(reading, issues);

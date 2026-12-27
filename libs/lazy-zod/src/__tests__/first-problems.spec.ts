@@ -514,6 +514,18 @@ describe('the first problems of a large value', () => {
     });
   });
 
+  it('takes a list of strict rows through a pipe, and drops their unknown keys as Zod does', () => {
+    const rows = Array.from({ length: 5_000 }, () => ({ id: 'ab', more: 1 }));
+    const data = rows.map(({ id }) => ({ id }));
+    const other: z.ZodType<unknown, { id: string }[]> = z.union([z.array(z.number()), z.array(z.any())]) as never;
+    const piped = z.array(z.strictObject({ id: z.string() })).pipe(other);
+
+    expect(piped.safeParse(rows).data).toEqual(data);
+    expect(safeParseInput(piped, rows).data).toEqual(data);
+    expect(safeParseInput(piped.or(z.any()), rows).data).toEqual(data);
+    expect(messagesOf(safeParseInput(piped, listOf('no row')))).toHaveLength(2);
+  });
+
   describe('a function of the host that gets the problems', () => {
     const forgive = jest.fn((_value: unknown, ctx: { issues: unknown[] }) => void (ctx.issues.length = 0));
     const short = z.string().min(2);
@@ -548,14 +560,15 @@ describe('the first problems of a large value', () => {
       expect(forgive).toHaveBeenCalledTimes(2);
     });
 
-    it('is not called with more in an option of a union, and the schema itself decides if another one fits', () => {
+    it('is not called with more in an option of a union, and the schema itself decides if another one fits or a catch does', () => {
       const [checked, texts] = [z.array(short).superRefine(forgive), Array(5_000).fill('a')];
 
       expect(safeParseInput(checked.or(z.null()), texts).success).toBe(false);
       expect(forgive).not.toHaveBeenCalled();
       const other = z.array(z.string()).transform((list) => list.length);
       expect(safeParseInput(checked.or(other), texts).data).toEqual(texts);
-      expect(forgive).toHaveBeenCalledTimes(1);
+      expect(safeParseInput(checked.catch([]), texts).data).toEqual(texts);
+      expect(forgive).toHaveBeenCalledTimes(2);
     });
 
     it('gets the problems of an option only if Zod takes them from the union', () => {
@@ -564,6 +577,17 @@ describe('the first problems of a large value', () => {
 
       expect(schema.safeParse({ id: 'a', texts }).success).toBe(false);
       expect(safeParseInput(schema, { id: 'a', texts }).success).toBe(false);
+    });
+
+    it('gets up to 4,000 unknown keys in a transform', () => {
+      const rows = z.array(z.strictObject({ id: z.string() })).transform((list, ctx) => forgive(list, ctx as never));
+      const valueOf = (count: number) => Array.from({ length: count }, () => ({ id: 'ab', more: 1 }));
+
+      expect(safeParseInput(z.object({ items: ids, rows }), { items: listOf('a'), rows: valueOf(4_000) }).success).toBe(
+        true,
+      );
+      expect(messagesOf(safeParseInput(rows, valueOf(5_000)))).toHaveLength(4_002);
+      expect(forgive).toHaveBeenCalledTimes(1);
     });
 
     it('leaves the short answer to a transform that comes after a pipe', () => {
