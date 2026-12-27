@@ -256,4 +256,19 @@ describe('the sandbox memory limit, without the sidecar', () => {
       error: { message: expect.stringContaining('Memory limit exceeded') },
     });
   });
+
+  it('of node-vm scripts is 1 MiB unless vm.memoryLimitBytes raises it, which the error names', async () => {
+    const scriptOver1MiB =
+      "let text = '';\nfor (const n of Array.from({ length: 600 }, (_, i) => i)) text += 'x'.repeat(1000);\nreturn text.length;";
+    const byDefault = await open(serverConfig({ vm: { preset: 'secure' } }), 'memory-default');
+    const outcome = await execute(byDefault, scriptOver1MiB);
+    expect(outcome.status).toBe('runtime_error');
+    expect(outcome.error?.message).toMatch(/^Memory limit exceeded: .* \(set by vm\.memoryLimitBytes\)$/);
+
+    const raised = serverConfig({ vm: { preset: 'secure', memoryLimitBytes: 4 * 1024 * 1024 } });
+    expect(await execute(await open(raised, 'memory-raised'), scriptOver1MiB)).toMatchObject({
+      status: 'ok',
+      result: 600_000,
+    });
+  });
 });

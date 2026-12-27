@@ -55,9 +55,9 @@
     "@frontmcp/utils": "1.15.11"
   },
   "peerDependencies": {
-    "@enclave-vm/ast": "^2.21.4",
-    "@enclave-vm/browser": "^2.21.4",
-    "@enclave-vm/core": "^2.21.4",
+    "@enclave-vm/ast": "^2.21.10",
+    "@enclave-vm/browser": "^2.21.10",
+    "@enclave-vm/core": "^2.21.10",
     "@frontmcp/lazy-zod": "1.15.11",
     "@frontmcp/sdk": "1.15.11",
     "undici": "^8.14.1"

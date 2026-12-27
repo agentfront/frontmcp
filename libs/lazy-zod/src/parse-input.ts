@@ -1,22 +1,13 @@
-import type { ZodSafeParseResult, ZodType } from 'zod';
+import { z as realZ, type ZodSafeParseResult, type ZodType } from 'zod';
 import type { $ZodIssue, ParseContext } from 'zod/v4/core';
 
-import {
-  allRead,
-  hasRoom,
-  isInside,
-  namingFirstProblems,
-  newReading,
-  READING,
-  refusalOf,
-  type Reading,
-} from './first-problems';
+import { nameFirst, namingFirstProblems, newReading, READING, refusalOf, type Reading } from './first-problems';
 
 /** Up to this many parts of an input (list items and object entries, at every depth), a refusal names every problem. */
 export const PARTS_WITH_ALL_PROBLEMS = 4_000;
 
-const LARGE_VALUE = 'the value is large: there can be more problems than the ones named';
-const TOO_MANY_LEVELS = 'the value has too many levels';
+export const LARGE_VALUE = 'the value is large: there can be more problems than the ones named';
+export const TOO_MANY_LEVELS = 'the value has too many levels';
 
 /** A value with many levels counts as large with fewer parts too. */
 const MOST_OF_LEVELS = 500_000;
@@ -28,18 +19,18 @@ const MOST_OF_LEVELS = 500_000;
  * @internal
  */
 export function safeParseInput<T>(schema: ZodType<T>, value: unknown): ZodSafeParseResult<T> {
-  const copy = copyFor(schema, value, 'safeParse');
-  if (copy) {
-    const reading = newReading();
+  const reading = isLarge(value) ? newReading() : undefined;
+  const copy = reading && namingFirstProblems(schema, reading);
+  if (reading && copy) {
     try {
-      const parsed = copy.safeParse(value, contextOf(reading));
-      if (isExact(parsed, reading) || !isInside(reading)) return answerOf(parsed, reading);
+      return answerOf(parsedBy(copy, value, contextOf(reading)), reading);
     } catch (error) {
       if (!reading.isTooDeep) throw error;
       return refusalOf(TOO_MANY_LEVELS);
     }
   }
-  return schema.safeParse(value);
+  if (reading?.isTooDeep) return refusalOf(TOO_MANY_LEVELS);
+  return parsedBy(schema, value);
 }
 
 /**
@@ -59,48 +50,49 @@ export function parseInput<T>(schema: ZodType<T>, value: unknown): T {
  * @internal
  */
 export async function safeParseInputAsync<T>(schema: ZodType<T>, value: unknown): Promise<ZodSafeParseResult<T>> {
-  const copy = copyFor(schema, value, 'safeParseAsync');
-  if (copy) {
-    const reading = newReading();
+  const reading = isLarge(value) ? newReading() : undefined;
+  const copy = reading && namingFirstProblems(schema, reading);
+  if (reading && copy) {
     try {
-      const parsed = await copy.safeParseAsync(value, contextOf(reading));
-      if (!isExact(parsed, reading)) await allRead(reading);
-      if (isExact(parsed, reading) || !isInside(reading)) return answerOf(parsed, reading);
+      return answerOf(await parsedAsyncBy(copy, value, contextOf(reading)), reading);
     } catch (error) {
       if (!reading.isTooDeep) throw error;
       return refusalOf(TOO_MANY_LEVELS);
     }
   }
-  return schema.safeParseAsync(value);
+  if (reading?.isTooDeep) return refusalOf(TOO_MANY_LEVELS);
+  return parsedAsyncBy(schema, value);
 }
 
-/** The copy for a value that needs one. Zod adds `method` at its first use: for a schema that was frozen before, both throw. */
-function copyFor<T>(
+function parsedBy<T>(schema: ZodType<T>, value: unknown, context?: ParseContext<$ZodIssue>): ZodSafeParseResult<T> {
+  if (hasMethod(schema, 'safeParse')) return schema.safeParse(value, context);
+  return realZ.safeParse(schema, value, context);
+}
+
+function parsedAsyncBy<T>(
   schema: ZodType<T>,
   value: unknown,
-  method: 'safeParse' | 'safeParseAsync',
-): ZodType<T> | undefined {
-  return isLarge(value) && schema[method] && hasRoom() ? namingFirstProblems(schema) : undefined;
+  context?: ParseContext<$ZodIssue>,
+): Promise<ZodSafeParseResult<T>> {
+  if (hasMethod(schema, 'safeParseAsync')) return schema.safeParseAsync(value, context);
+  return realZ.safeParseAsync(schema, value, context);
+}
+
+/** Whether a schema has the method, or can get it: Zod adds one when it is first read, which a frozen schema does not allow. */
+function hasMethod(schema: ZodType, name: 'safeParse' | 'safeParseAsync'): boolean {
+  return Object.isExtensible(schema) || Object.hasOwn(schema, name) || !('_zod' in schema);
 }
 
 function contextOf(reading: Reading): ParseContext<$ZodIssue> {
   return { [READING]: reading } as ParseContext<$ZodIssue>;
 }
 
-/**
- * Whether the schema itself would answer the same. It can take a value that the copy refuses, or the other way round, if a
- * function of the host did not get all problems, or can have seen the copy.
- */
-function isExact({ success }: ZodSafeParseResult<unknown>, reading: Reading): boolean {
-  const { isAsked, isCut, isInexact, isRefused, isTooDeep } = reading;
-  return isTooDeep || isRefused || (!isInexact && !(success && isAsked && isCut));
-}
-
-/** The answer of the copy. A value outside the limits is taken only if it is sure that the schema itself takes it. */
+/** The answer of the copy. A value is refused if a function of the host did not get problems that it could have taken away. */
 function answerOf<T>(parsed: ZodSafeParseResult<T>, reading: Reading): ZodSafeParseResult<T> {
   if (reading.isTooDeep) return refusalOf(TOO_MANY_LEVELS);
-  if (!parsed.success) parsed.error.issues.push({ code: 'custom', path: [], message: LARGE_VALUE });
-  else if (!isExact(parsed, reading)) return refusalOf(LARGE_VALUE);
+  if (parsed.success) return reading.isAsked && reading.isCut ? refusalOf(LARGE_VALUE) : parsed;
+  nameFirst(parsed.error.issues);
+  parsed.error.issues.push({ code: 'custom', path: [], message: LARGE_VALUE });
   return parsed;
 }
 

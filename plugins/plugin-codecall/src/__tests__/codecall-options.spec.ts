@@ -26,6 +26,7 @@ function vmIssues(vm: unknown): string[] {
 }
 
 const INTERPRETER_BUDGETS = Object.keys(INTERPRETER_BUDGET_LIMITS) as CodeCallInterpreterBudget[];
+const INTERPRETER_ONLY_BUDGETS = INTERPRETER_BUDGETS.filter((budget) => budget !== 'memoryLimitBytes');
 
 describe('CodeCallPluginOptions Zod Schema', () => {
   describe('default values', () => {
@@ -258,7 +259,7 @@ describe('CodeCall vm runtime and budgets', () => {
       expect(resolved.maxToolCalls).toBe(5000);
       expect(maxToolCallsOf(resolved)).toBe(5000);
       expect(resolved.maxInterpreterSteps).toBe(1_000_000);
-      expect(resolved.memoryLimitBytes).toBe(1024 * 1024);
+      expect(resolved).not.toHaveProperty('memoryLimitBytes');
       expect(resolved.maxCallDepth).toBe(256);
       expect(resolved.maxPendingCalls).toBe(4096);
       expect(resolved).not.toHaveProperty('maxSteps');
@@ -363,15 +364,25 @@ describe('CodeCall vm runtime and budgets', () => {
       expect(resolvedVmOf({ runtime: 'interpreter', [budget]: 1 })[budget]).toBe(1);
     });
 
-    it.each(INTERPRETER_BUDGETS)('refuse vm.%s with an explicit node-vm, which does not enforce it', (budget) => {
+    it.each(INTERPRETER_ONLY_BUDGETS)('refuse vm.%s with an explicit node-vm, which does not enforce it', (budget) => {
       expect(vmIssues({ runtime: 'node-vm', [budget]: 1 })).toEqual([
         `vm.${budget} applies only to vm.runtime 'interpreter'; the 'node-vm' runtime does not enforce it`,
       ]);
     });
 
-    it.each(INTERPRETER_BUDGETS)('refuse vm.%s when vm.runtime is unset, which runs node-vm', (budget) => {
+    it.each(INTERPRETER_ONLY_BUDGETS)('refuse vm.%s when vm.runtime is unset, which runs node-vm', (budget) => {
       expect(vmIssues({ [budget]: 1 })).toEqual([
         `vm.${budget} applies only to vm.runtime 'interpreter'; the 'node-vm' runtime does not enforce it`,
+      ]);
+    });
+
+    it.each([{}, { runtime: 'node-vm' }])('take vm.memoryLimitBytes from 1 MiB up with %j', (vm) => {
+      const { default: least, max } = INTERPRETER_BUDGET_LIMITS.memoryLimitBytes;
+      expect(resolvedVmOf({ ...vm, memoryLimitBytes: least }).memoryLimitBytes).toBe(least);
+      expect(resolvedVmOf({ ...vm, memoryLimitBytes: max }).memoryLimitBytes).toBe(max);
+      expect(vmIssues({ ...vm, memoryLimitBytes: max + 1 })).not.toEqual([]);
+      expect(vmIssues({ ...vm, memoryLimitBytes: least - 1 })).toEqual([
+        "vm.memoryLimitBytes must be at least 1048576 (1 MiB) with the 'node-vm' runtime, whose scripts have that much without it",
       ]);
     });
 

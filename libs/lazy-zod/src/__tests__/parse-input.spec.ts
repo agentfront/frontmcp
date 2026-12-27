@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { internalZ, lazyZ, safeParseInput, safeParseInputAsync } from '../index';
+import { internalZ, isOverLimits, lazyZ, safeParseInput, safeParseInputAsync } from '../index';
 import { PARTS_WITH_ALL_PROBLEMS } from '../parse-input';
 
 const NOTE = 'the value is large: there can be more problems than the ones named';
@@ -127,5 +127,17 @@ describe('safeParseInput', () => {
     value['self'] = value;
 
     expect(safeParseInput(z.object({ id: z.string() }), value)).toEqual({ success: true, data: { id: 'a' } });
+  });
+});
+
+describe('isOverLimits', () => {
+  it('knows a refusal for the limits from one that names a problem, or none', () => {
+    const list = Array(PARTS_WITH_ALL_PROBLEMS + 1).fill(1);
+    const custom = (message: string) => new z.ZodError([{ code: 'custom', path: [], message, input: undefined }]);
+
+    expect(isOverLimits(custom(NOTE))).toBe(true);
+    expect(isOverLimits(custom('no'))).toBe(false);
+    expect(isOverLimits(new z.ZodError([]))).toBe(false);
+    expect(isOverLimits(safeParseInput(texts, list).error ?? custom(NOTE))).toBe(false);
   });
 });

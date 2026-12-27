@@ -106,6 +106,23 @@ describe('a check with a schema that has references', () => {
       { path: ['shape', 'name'], message: "must have required property 'name'" },
     ]);
   });
+
+  it('counts the path of a repeated problem once', () => {
+    const name = 'k'.repeat(30_000);
+    const branchOf = (type: string) => ({ properties: { [name]: { type } } });
+    const messagesOf = (repeated: number) => {
+      const anyOf = [...Array<object>(repeated).fill(branchOf('number')), branchOf('boolean')];
+      const rows = { type: 'array', items: { $ref: '#/$defs/row' } };
+      const check = compileJsonSchemaCheck({
+        properties: { rows, one: { anyOf } },
+        $defs: { row: { type: 'number' } },
+      });
+      return check({ rows: Array(20_000).fill(1), one: { [name]: 'a' } })?.map(({ message }) => message);
+    };
+
+    expect(messagesOf(5)).toEqual(['must be number', 'must be boolean']);
+    expect(messagesOf(50)).toEqual(['must be number']);
+  });
 });
 
 describe('a check with a schema that refers to a meta-schema', () => {
@@ -183,6 +200,17 @@ describe('a check with a schema that has no references', () => {
     expect(problemsOf(20)[19]).toEqual({ path: [19], message: 'must be string' });
     expect(problemsOf(30)).toHaveLength(20);
     expect(problemsOf(30)[19]).toEqual({ path: [], message: '11 more problems are not named' });
+  });
+
+  it('names fewer problems where their paths are long, with the property in them', () => {
+    const check = compileJsonSchemaCheck({ type: 'object', additionalProperties: false });
+    const issuesOf = (length: number) =>
+      check(Object.fromEntries(Array.from({ length: 10 }, (_, index) => [index + 'k'.repeat(length - 1), 1]))) ?? [];
+
+    expect(issuesOf(10_000)).toHaveLength(10);
+    expect(issuesOf(30_000).map(({ path }) => path.join('.').length)).toEqual([30_000, 30_000, 30_000, 0]);
+    expect(issuesOf(30_000)[3].message).toBe('7 more problems are not named');
+    expect(issuesOf(200_000).map(({ path }) => path.join('.').length)).toEqual([200_000, 0]);
   });
 
   it.each([

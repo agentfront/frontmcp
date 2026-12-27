@@ -149,7 +149,7 @@
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^0.104.0 || ^1.0.0",
-    "@enclave-vm/core": "^2.21.4",
+    "@enclave-vm/core": "^2.21.10",
     "@frontmcp/host-express": "1.15.11",
     "@frontmcp/observability": "1.15.11",
     "@frontmcp/storage-sqlite": "1.15.11",

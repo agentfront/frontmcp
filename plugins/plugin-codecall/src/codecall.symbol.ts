@@ -42,11 +42,11 @@ export interface ResolvedCodeCallVmOptions {
   /** Tool calls one script may make: `vm.maxToolCalls`, else the preset's. */
   maxToolCalls: number;
   // The interpreter's budgets, with defaults applied whatever the runtime: only `runtime: 'interpreter'` enforces
-  // them, and the options refuse setting one with `'node-vm'`.
+  // them, and the options refuse setting one with `'node-vm'`, except `memoryLimitBytes`.
   /** Interpreter instructions one script may run. */
   maxInterpreterSteps: number;
-  /** Bytes one script may allocate, by the interpreter's estimate, and the most its result may serialize to. */
-  memoryLimitBytes: number;
+  /** The memory limit of one script, and the most its result may serialize to; with `'node-vm'` only when set. */
+  memoryLimitBytes?: number;
   /** How deep a script's calls may nest. */
   maxCallDepth: number;
   /** Calls of a script that may be unfinished at once. */

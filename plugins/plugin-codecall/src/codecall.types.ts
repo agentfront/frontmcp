@@ -94,8 +94,8 @@ export const DEFAULT_VM_RUNTIME: CodeCallVmRuntime = 'node-vm';
 export const MAX_TOOL_CALLS = 100_000;
 
 /**
- * Budgets only the `'interpreter'` runtime enforces. Each maximum is Enclave's own default or ceiling for the
- * interpreter, which Enclave's tests cover: a server may lower a budget, never raise it past that.
+ * Budgets only the `'interpreter'` runtime enforces, except `memoryLimitBytes`. Each maximum is Enclave's own default
+ * or ceiling for the interpreter, which Enclave's tests cover: a server may lower a budget, never raise it past that.
  */
 export const INTERPRETER_BUDGET_LIMITS = {
   /**
@@ -105,8 +105,8 @@ export const INTERPRETER_BUDGET_LIMITS = {
   maxInterpreterSteps: { default: 1_000_000, max: 5_000_000 },
   /**
    * Bytes a script may allocate, by the interpreter's estimate; also the most its result may serialize to. The
-   * default is Enclave's own `memoryLimit` default, the limit `'node-vm'` scripts run under; the maximum is the
-   * interpreter's allocation ceiling.
+   * default is Enclave's own `memoryLimit` default, the limit `'node-vm'` scripts run under unless the server sets
+   * a higher one; the maximum is the interpreter's allocation ceiling.
    */
   memoryLimitBytes: { default: 1024 * 1024, max: 64 * 1024 * 1024 },
   /** How deep a script's calls may nest. */
@@ -174,8 +174,7 @@ export const codeCallVmOptionsSchema = z
     maxInterpreterSteps: interpreterBudgetSchema('maxInterpreterSteps'),
 
     /**
-     * Bytes one script may allocate, by the interpreter's estimate, and the most its result may serialize to
-     * (`runtime: 'interpreter'` only). An integer from 1 to 64 MiB.
+     * The memory limit of one script and of its result, in bytes: up to 64 MiB, and with `'node-vm'` at least 1 MiB.
      * @default 1_048_576 (1 MiB)
      */
     memoryLimitBytes: interpreterBudgetSchema('memoryLimitBytes'),
@@ -248,7 +247,18 @@ export const codeCallVmOptionsSchema = z
     const runtime = vm.runtime ?? DEFAULT_VM_RUNTIME;
     if (runtime === 'interpreter') return;
     for (const budget of INTERPRETER_BUDGETS) {
-      if (vm[budget] === undefined) continue;
+      const value = vm[budget];
+      if (value === undefined) continue;
+      if (budget === 'memoryLimitBytes') {
+        const { default: least } = INTERPRETER_BUDGET_LIMITS.memoryLimitBytes;
+        if (value >= least) continue;
+        ctx.addIssue({
+          code: 'custom',
+          path: [budget],
+          message: `vm.memoryLimitBytes must be at least ${least} (1 MiB) with the '${runtime}' runtime, whose scripts have that much without it`,
+        });
+        continue;
+      }
       ctx.addIssue({
         code: 'custom',
         path: [budget],

@@ -83,6 +83,7 @@ export const URL_PATTERN =
 /** How many problems a check names, with one for the number of the others, and how many characters of paths. */
 const MAX_PROBLEMS = 20;
 const MAX_PATH_CHARACTERS = 100_000;
+const MAX_CHARACTERS_READ = 10 * MAX_PATH_CHARACTERS;
 /** Of a value that breaks its schemas more often, a check names no problem. */
 const MAX_FAILURES = 100_000;
 
@@ -424,10 +425,16 @@ function firstOf(errors: AjvError[], keyOf?: (error: AjvError) => unknown): AjvE
   const named = new Map<unknown, AjvError>();
   const most = errors.length > MAX_PROBLEMS ? MAX_PROBLEMS - 1 : MAX_PROBLEMS;
   let characters = 0;
+  let charactersRead = 0;
   for (const error of errors) {
-    if (named.size === most || characters > MAX_PATH_CHARACTERS) break;
-    characters += error.instancePath.length;
-    named.set(keyOf ? keyOf(error) : error, error);
+    const length = error.instancePath.length + (propertyOf(error)?.length ?? 0);
+    charactersRead += length;
+    if (named.size === most || (named.size > 0 && charactersRead > MAX_CHARACTERS_READ)) break;
+    const key = keyOf ? keyOf(error) : error;
+    if (named.has(key)) continue;
+    characters += length;
+    if (named.size > 0 && characters > MAX_PATH_CHARACTERS) break;
+    named.set(key, error);
   }
   return [...named.values()];
 }
@@ -490,10 +497,15 @@ function withoutUndefined(value: unknown): unknown {
   return Object.fromEntries(defined.map(([key, part]) => [key, withoutUndefined(part)]));
 }
 
+function propertyOf({ params }: AjvError): string | undefined {
+  const property = params['missingProperty'] ?? params['additionalProperty'];
+  return typeof property === 'string' ? property : undefined;
+}
+
 function ajvIssue(error: AjvError): SchemaIssue {
   const path: (string | number)[] = error.instancePath.split('/').slice(1).map(unescapePointerSegment);
-  const missing = error.params['missingProperty'] ?? error.params['additionalProperty'];
-  if (typeof missing === 'string') path.push(missing);
+  const property = propertyOf(error);
+  if (property !== undefined) path.push(property);
   return { path, message: error.message ?? `must pass "${error.keyword}"` };
 }
 
