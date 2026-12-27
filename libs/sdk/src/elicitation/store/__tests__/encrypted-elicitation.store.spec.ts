@@ -66,6 +66,25 @@ describe('EncryptedElicitationStore', () => {
     }
   });
 
+  it('deletes the question it is told, and keeps another one under the same elicitation ID', async () => {
+    const record: PendingElicitRecord = {
+      elicitId: 'elicit-1',
+      sessionId: testSessionId1,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 300_000,
+      message: 'Go on now?',
+      mode: 'form',
+      questionId: 'question 2',
+    };
+    await encryptedStore.setPending(record);
+
+    await encryptedStore.deletePending(testSessionId1, 'elicit-1', 'question 1');
+    expect(await encryptedStore.getPending(testSessionId1, 'elicit-1')).toEqual(record);
+
+    await encryptedStore.deletePending(testSessionId1, 'elicit-1', 'question 2');
+    expect(await storage.count('*')).toBe(0);
+  });
+
   describe('setPending / getPending', () => {
     it('should store and retrieve pending record', async () => {
       const record: PendingElicitRecord = {

@@ -26,6 +26,11 @@ export function takesPlainText(mediaRange: string): boolean {
   return /^(?:\*|text)\/\*$/.test(essenceOf(mediaRange));
 }
 
+/** Whether a range of media types has `application/json` or a type like it in it, rather than files, as `image/*` has. */
+export function takesJson(mediaRange: string): boolean {
+  return /^(?:\*|text|application)\//.test(essenceOf(mediaRange));
+}
+
 function essenceOf(mediaType: string): string {
   return mediaType.split(';', 1)[0].trim().toLowerCase();
 }

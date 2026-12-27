@@ -33,6 +33,7 @@ function approvalsWith(
   granted: string[] | Set<string> = [],
   approvalContext?: { type: string; identifier: string },
   runId = 'run-1',
+  isOver?: () => boolean,
 ) {
   return new ReviewApprovals({
     scriptHash: 'a'.repeat(64),
@@ -43,6 +44,7 @@ function approvalsWith(
     granted: new Set(granted),
     ledger,
     runId,
+    isOver,
   });
 }
 
@@ -151,6 +153,21 @@ describe('ReviewApprovals', () => {
     expect(await approvalsWith(service).stateOf(reference, true)).toBe('approved');
     expect(await approvalsWith(service).stateOf(reference, false)).toBe('missing');
     expect(await approvalsWith(service, [], undefined, 'run-2').stateOf(reference, true)).toBe('missing');
+  });
+
+  it('leaves a grant to the next call when the run ended before its use is counted, and not once it is', async () => {
+    const reference = approvalsWith().referenceFor(CALL);
+    const service = serviceWith({ [reference.id]: [approved()] });
+    const isOver = jest.fn(() => true);
+    const approvals = approvalsWith(service, [], undefined, 'run-1', isOver);
+
+    expect(await approvals.stateOf(reference, true)).toBe('missing');
+    expect(await approvalsWith(service).stateOf(reference, false)).toBe('approved');
+
+    // The run is still going as its call looks for the grant, and over once the use is counted
+    isOver.mockReturnValueOnce(false);
+    await approvals.stateOf(reference, true);
+    expect(await approvalsWith(service).stateOf(reference, true)).toBe('missing');
   });
 
   it('lets a grant of the exact call run as many calls as its maxCalls, and each grant its own', async () => {

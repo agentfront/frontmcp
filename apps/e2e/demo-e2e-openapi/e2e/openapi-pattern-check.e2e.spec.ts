@@ -1,8 +1,8 @@
 /**
  * E2E tests for the `pattern` of an OpenAPI request body property, over HTTP:
- * - a pattern with overlapping adjacent quantifiers (`^Bearer\s+(.+)$`) is left to the API, so a long value that
- *   would take it quadratic time is sent at once;
- * - a pattern without them (`^[A-Z]+[a-z]+$`) is still checked, without flags, and a value it refuses is not sent.
+ * - a pattern with overlapping adjacent quantifiers (`^Bearer\s+(.+)$`) is checked like any other: a value of usual
+ *   length is sent, and one that it would take too many steps to match is refused at once and not sent;
+ * - a pattern without them (`^[A-Z]+[a-z]+$`) is checked too, without flags, and a value it refuses is not sent.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
@@ -87,17 +87,29 @@ describe('OpenAPI adapter — request body patterns', () => {
     received.length = 0;
   });
 
-  it('sends a long value for a pattern with overlapping quantifiers at once, leaving the pattern to the API', async () => {
+  it('checks a pattern with overlapping quantifiers, and sends a value of usual length', async () => {
+    expect(await client.tools.call('getSession', { authorization: 'Basic abc', name: 'Ada' })).toBeError(
+      'INVALID_INPUT',
+    );
+    expect(received).toEqual([]);
+
+    const authorization = `Bearer ${'a1B2'.repeat(500)}`;
+    expect(await client.tools.call('getSession', { authorization, name: 'Ada' })).toBeSuccessful();
+    expect(received).toEqual([{ authorization, name: 'Ada' }]);
+  });
+
+  it('refuses a value that such a pattern would take too many steps to match, at once, and sends nothing', async () => {
     const authorization = `Bearer${'\t'.repeat(40_000)}\n`;
     const started = performance.now();
     const result = await client.tools.call('getSession', { authorization, name: 'Ada' });
 
-    expect(result).toBeSuccessful();
+    expect(result).toBeError('INVALID_INPUT');
+    expect(result).toHaveTextContent('is not matched with the pattern');
     expect(performance.now() - started).toBeLessThan(2000);
-    expect(received).toEqual([{ authorization, name: 'Ada' }]);
+    expect(received).toEqual([]);
   });
 
-  it('still checks a pattern without overlapping quantifiers, without flags, and sends nothing it refuses', async () => {
+  it('checks a pattern without overlapping quantifiers, without flags, and sends nothing it refuses', async () => {
     expect(await client.tools.call('getSession', { name: 'ada' })).toBeError();
     expect(await client.tools.call('getSession', { name: 'ADA' })).toBeError();
     expect(received).toEqual([]);

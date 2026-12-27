@@ -1,19 +1,28 @@
 // file: plugins/plugin-skilled-openapi/src/executor/schema-cache.ts
 //
-// Per-operation cache of the compiled input and output schemas. `compileSchemaCheck` of the OpenAPI adapter turns the
-// JSON Schemas into Zod schemas and leaves out only the keywords it can't check, which `uncheckedKeywordsOf` names.
+// Per-operation cache of the compiled input and output schemas. `compileSchemaCheck` and `compileAnswerCheck` of the
+// OpenAPI adapter turn the JSON Schemas into Zod schemas and leave out only the keywords they can't check, which
+// `uncheckedKeywordsOf` names.
 //
 // Cache invalidation: entries are keyed by the operation object, so a swapped
 // bundle's operations compile afresh and the old entries are garbage collected.
 
-import { compileSchemaCheck, uncheckedSchemaKeywords } from '@frontmcp/adapters/openapi';
+import {
+  checkValue,
+  compileAnswerCheck,
+  compileSchemaCheck,
+  uncheckedSchemaKeywords,
+  type CheckedAnswer,
+} from '@frontmcp/adapters/openapi';
 import { z } from '@frontmcp/lazy-zod';
+import { slowPatternsIn } from '@frontmcp/utils';
 
 export type CompiledSchema = z.ZodTypeAny;
 
 export interface CompiledOpSchemas {
   input: CompiledSchema;
-  output: CompiledSchema;
+  /** Checks an answer with the output schema. A text of it that is too long to match is no reason to refuse it. */
+  checkAnswer(answer: unknown): CheckedAnswer;
   /** True when there is no JSON Schema, and any object passes, or when it can't be read, and no value does. */
   inputConversionFailed: boolean;
   outputConversionFailed: boolean;
@@ -29,18 +38,23 @@ export interface OperationSchemas {
 
 const compiled = new WeakMap<OperationSchemas, CompiledOpSchemas>();
 
-interface CompiledOne {
-  schema: CompiledSchema;
+interface CompiledOne<Check> {
+  check: Check;
   failed: boolean;
   unreadable?: string;
 }
 
-function compileOne(jsonSchema: Record<string, unknown> | undefined): CompiledOne {
-  if (!isSchema(jsonSchema)) return { schema: z.looseObject({}), failed: true };
+/** `ofSchema` makes a check of a Zod schema where there is no JSON Schema for `compile`, or none it can read. */
+function compileOne<Check>(
+  jsonSchema: Record<string, unknown> | undefined,
+  compile: (jsonSchema: Record<string, unknown>) => Check,
+  ofSchema: (schema: CompiledSchema) => Check,
+): CompiledOne<Check> {
+  if (!jsonSchema || !isSchema(jsonSchema)) return { check: ofSchema(z.looseObject({})), failed: true };
   try {
-    return { schema: compileSchemaCheck(jsonSchema).schema, failed: false };
+    return { check: compile(jsonSchema), failed: false };
   } catch (error) {
-    return { schema: z.never(), failed: true, unreadable: (error as Error).message };
+    return { check: ofSchema(z.never()), failed: true, unreadable: (error as Error).message };
   }
 }
 
@@ -61,6 +75,22 @@ export function uncheckedKeywordsOf(operation: OperationSchemas): string[] {
   });
 }
 
+/** A pattern of an operation's schema and where it is, as `<pattern> at <schema> <JSON Pointer>`. */
+export interface SlowPattern {
+  schema: 'inputSchema' | 'outputSchema';
+  place: string;
+}
+
+/** The patterns of an operation's schemas that can take too long for a text of 1,000 characters. */
+export function slowPatternsOf(operation: OperationSchemas): SlowPattern[] {
+  return (['inputSchema', 'outputSchema'] as const).flatMap((schema) =>
+    slowPatternsIn(operation[schema]).map(({ pattern, path }) => ({
+      schema,
+      place: `${pattern} at ${schema} ${path || '/'}`,
+    })),
+  );
+}
+
 /**
  * Compiled input/output schemas of one operation, built on first access. The cache is keyed by the operation
  * object: an applied bundle brings new operation objects, so a bundle changed without a new version never
@@ -70,12 +100,20 @@ export function getCompiledOpSchemas(operation: OperationSchemas): CompiledOpSch
   const hit = compiled.get(operation);
   if (hit) return hit;
 
-  const input = compileOne(operation.inputSchema);
-  const output = compileOne(operation.outputSchema);
+  const input = compileOne(
+    operation.inputSchema,
+    (schema) => compileSchemaCheck(schema).schema,
+    (schema) => schema,
+  );
+  const output = compileOne(
+    operation.outputSchema,
+    compileAnswerCheck,
+    (schema) => (answer: unknown) => checkValue(schema, answer),
+  );
   const unreadable = input.unreadable ?? output.unreadable;
   const value: CompiledOpSchemas = {
-    input: input.schema,
-    output: output.schema,
+    input: input.check,
+    checkAnswer: output.check,
     inputConversionFailed: input.failed,
     outputConversionFailed: output.failed,
     ...(unreadable === undefined ? {} : { unreadable }),

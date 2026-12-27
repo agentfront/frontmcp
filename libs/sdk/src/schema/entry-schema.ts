@@ -1,4 +1,4 @@
-import { eagerZ, toJSONSchema, ZodType, type ZodRawShape } from '@frontmcp/lazy-zod';
+import { eagerZ, isLazy, toJSONSchema, ZodType, type ZodRawShape } from '@frontmcp/lazy-zod';
 
 import { EntrySchemaError } from '../errors/entry-schema.errors';
 import type { JsonSchemaObject, StandardSchemaV1 } from './entry-schema.types';
@@ -67,6 +67,22 @@ export function outputCheckOf(schema: unknown): ZodType | undefined {
   if (!schema || typeof schema === 'string' || Array.isArray(schema)) return undefined;
   if (isZodRawShape(schema) && Object.keys(schema).length === 0) return undefined;
   return resolveEntrySchema(schema).zod;
+}
+
+/**
+ * The JSON Schema FrontMCP itself checks a declared schema's values with; none where the schema's own library does, or
+ * where that library cannot convert it.
+ */
+export function checkedJsonSchemaOf(schema: unknown): object | undefined {
+  // A lazy Zod schema is not built for this
+  if (isLazy(schema) || isZodSchema(schema) || isZodRawShape(schema)) return undefined;
+  if (!isStandardSchema(schema)) return isPlainObject(schema) ? schema : undefined;
+  if (schema['~standard'].vendor !== 'json-schema') return undefined;
+  try {
+    return resolveEntrySchema(schema).jsonSchema('input');
+  } catch {
+    return undefined;
+  }
 }
 
 /** The declared schema a Zod schema stands for when FrontMCP built it around a Standard Schema or a JSON Schema. */

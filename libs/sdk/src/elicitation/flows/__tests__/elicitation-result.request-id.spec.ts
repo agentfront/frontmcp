@@ -34,3 +34,22 @@ describe('ElicitationResultFlow lookupPending', () => {
     expect(await pendingFoundFor(undefined)).toEqual(PENDING);
   });
 });
+
+describe('ElicitationResultFlow publishResult', () => {
+  it('hands the answer on under the id of its question', async () => {
+    const publishResult = jest.fn();
+    const elicitResult = { status: 'decline' };
+    const flow = {
+      logger: { verbose: jest.fn(), warn: jest.fn() },
+      scope: { elicitationStore: { publishResult } },
+      state: {
+        required: { sessionId: 'session-1' },
+        pendingRecord: { ...PENDING, questionId: 'question 1' },
+        elicitResult,
+        set: jest.fn(),
+      },
+    };
+    await ElicitationResultFlow.prototype.publishResult.call(flow);
+    expect(publishResult.mock.calls).toEqual([['elicit-1', 'session-1', elicitResult, 'question 1']]);
+  });
+});

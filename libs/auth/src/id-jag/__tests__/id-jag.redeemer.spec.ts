@@ -2,9 +2,14 @@ import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from 'j
 
 import { MemoryStorageAdapter } from '@frontmcp/utils';
 
-import type { AssertionGrantsOptions, IdJagGrantEntry } from '../../assertion-grants/assertion-grants.types';
+import type {
+  AssertionGrantsOptions,
+  IdJagGrantEntry,
+  IdJagResolvedEntry,
+} from '../../assertion-grants/assertion-grants.types';
 import type { WagStore } from '../../assertion-grants/wag/wag.store';
 import type { AuthLogger } from '../../common/auth-logger.interface';
+import { IdJagIssuers } from '../id-jag.entries';
 import {
   IdJagRedeemer,
   type IdJagClientCheck,
@@ -85,9 +90,14 @@ async function setup({ entry, options, grants, deps, clock = { seconds: NOW } }:
   };
   const signed: Array<Record<string, unknown>> = [];
   const store = await memory();
+  const allGrants: AssertionGrantsOptions = {
+    issuers: [{ profile: 'id-jag', issuer: IDP, jwks: { keys: [jwk] }, ...entry }],
+    ...grants,
+  };
+  const now = () => clock.seconds * 1000;
   const redeemer = new IdJagRedeemer(
     {
-      grants: { issuers: [{ profile: 'id-jag', issuer: IDP, jwks: { keys: [jwk] }, ...entry }], ...grants },
+      grants: allGrants,
       allowedScopes: ['read', 'write'],
       incrementalAuth: false,
       ...options,
@@ -99,10 +109,10 @@ async function setup({ entry, options, grants, deps, clock = { seconds: NOW } }:
         signed.push(claims);
         return 'signed-token';
       },
-      entryKey: ({ issuer }) => `entry of ${issuer}`,
+      issuers: new IdJagIssuers(allGrants, ({ issuer }) => `entry of ${issuer}`, { now, logger }),
       issuingServer: { frontmcp_server: 'chat' },
       isReservedSubject: (subject) => subject.startsWith('wag:') || subject.startsWith('client:'),
-      now: () => clock.seconds * 1000,
+      now,
       ...deps,
     },
   );
@@ -355,6 +365,19 @@ describe('IdJagRedeemer', () => {
 
       const open = await setup({ entry: { allowPublicClients: true } });
       expect(await open.redeemer.redeem(request(await idJag()), publicClient)).toHaveProperty('access_token');
+    });
+
+    it('accepts a public client only while the entry that verifies the ID-JAG does', async () => {
+      const entry: IdJagGrantEntry = { profile: 'id-jag', issuer: IDP, jwks: { keys: [jwk] } };
+      const issuers = new IdJagIssuers({ issuers: [entry] }, () => 'entry');
+      const { redeemer, signed } = await setup({ deps: { issuers } });
+      // The host changed the entry between the two times it is read for one request
+      jest
+        .spyOn(issuers, 'configuredEntry')
+        .mockReturnValueOnce({ entry: { ...entry, allowPublicClients: true }, key: 'before' });
+
+      expect(await redeemer.redeem(request(await idJag()), publicClient)).toEqual(INVALID_CLIENT);
+      expect(signed).toEqual([]);
     });
 
     it('answers a client that does not authenticate alike whether the issuer has an entry or not', async () => {
@@ -665,6 +688,380 @@ describe('IdJagRedeemer', () => {
       expect(reasonIn(lines)).toBe('wrong_tenant');
       expect(JSON.stringify(lines)).toContain('names a tenant that auth.issuerTenants does not list');
       expect(signed).toHaveLength(1);
+    });
+  });
+
+  describe('resolvePerson', () => {
+    type ResolvePerson = NonNullable<AssertionGrantsOptions['resolvePerson']>;
+    const NO_ACCESS = { error: 'access_denied', error_description: 'Access to this server was denied' };
+    const CLAIMS = { email: 'dana@acme.example', email_verified: true, name: 'Dana' };
+
+    async function resolving(answer: unknown, { grants, ...rest }: Setup = {}) {
+      const resolvePerson = jest.fn(
+        typeof answer === 'function' ? (answer as ResolvePerson) : () => answer as Awaited<ReturnType<ResolvePerson>>,
+      );
+      return { resolvePerson, ...(await setup({ ...rest, grants: { ...grants, resolvePerson } })) };
+    }
+
+    it('is given the verified facts, and not the ID-JAG', async () => {
+      const entry = { id: 'acme-idp', organization: 'acme', tenant: 'acme', subjectPrefix: 'acme:' };
+      const { redeemer, resolvePerson } = await resolving(undefined, { entry, options: { tenant: 'tenant' } });
+
+      await redeemer.redeem(request(await idJag(CLAIMS), { requestedScopes: ['read'] }), registered);
+
+      expect(resolvePerson.mock.calls).toEqual([
+        [
+          {
+            issuer: IDP,
+            entryId: 'acme-idp',
+            organization: 'acme',
+            subject: 'U1',
+            email: 'dana@acme.example',
+            emailVerified: true,
+            name: 'Dana',
+            tenant: 'acme',
+            clientId: 'agent',
+            scopes: ['read'],
+          },
+        ],
+      ]);
+    });
+
+    it.each([
+      ['says false', { email_verified: false }],
+      ['says nothing', {}],
+      ['says no as text', { email_verified: 'false' }],
+    ])('is told an email is not verified when the provider %s', async (_case, claims) => {
+      const { redeemer, resolvePerson } = await resolving(undefined);
+      await redeemer.redeem(request(await idJag({ email: 'dana@acme.example', ...claims })), registered);
+      expect(resolvePerson).toHaveBeenCalledWith(expect.objectContaining({ emailVerified: false }));
+    });
+
+    it("names the host's user as their own sign-in does, without what the provider says of them", async () => {
+      const { redeemer, signed } = await resolving({ sub: 'user-7' }, { entry: { subjectPrefix: 'acme:' } });
+
+      const answer = await redeemer.redeem(request(await idJag(CLAIMS)), registered);
+
+      expect(answer).toMatchObject({ access_token: 'signed-token', scope: 'read write' });
+      expect(signed[0]).toEqual({
+        sub: 'user-7',
+        sub_id: { format: 'opaque', id: 'user-7' },
+        client_id: 'agent',
+        gty: JWT_BEARER,
+        id_jag: { iss: IDP, entry: expect.any(String) },
+        scope: 'read write',
+        frontmcp_server: 'chat',
+        iss: AS,
+        aud: AS,
+        iat: NOW,
+        exp: NOW + 3600,
+        jti: expect.any(String),
+      });
+    });
+
+    it('names a user of the remote provider, and of one of several, by the issuer of that provider', async () => {
+      const REMOTE = 'https://login.example.com';
+      const remote = await resolving({ sub: 'user-7' }, { options: { ownIssuer: () => REMOTE } });
+      await remote.redeemer.redeem(request(await idJag()), registered);
+      expect(remote.signed[0]['sub_id']).toEqual({ format: 'iss_sub', iss: REMOTE, sub: 'user-7' });
+
+      // As that provider names them at sign-in, whatever spelling the host answers
+      const options = { signInIssuer: (issuer: string) => (issuer === `${REMOTE}/` ? REMOTE : undefined) };
+      const several = await resolving({ sub: 'user-7', issuer: `${REMOTE}/` }, { options });
+      await several.redeemer.redeem(request(await idJag()), registered);
+      expect(several.signed[0]['sub_id']).toEqual({ format: 'iss_sub', iss: REMOTE, sub: 'user-7' });
+    });
+
+    it('keeps an unverified email marked when the host names it too', async () => {
+      const { redeemer, signed } = await resolving({ sub: 'user-7', email: 'Dana@acme.example', name: 'D.' });
+      await redeemer.redeem(request(await idJag({ email: 'dana@acme.example' })), registered);
+      expect(signed[0]).toMatchObject({ email: 'Dana@acme.example', email_verified: false, name: 'D.' });
+
+      const own = await resolving({ sub: 'user-7', email: 'dana@host.example' });
+      await own.redeemer.redeem(request(await idJag({ email: 'dana@acme.example' })), registered);
+      expect(own.signed[0]).toMatchObject({ email: 'dana@host.example' });
+      expect(own.signed[0]).not.toHaveProperty('email_verified');
+    });
+
+    it('leaves the person a user of their provider when it answers nothing', async () => {
+      const { redeemer, signed } = await resolving(undefined, { entry: { subjectPrefix: 'acme:' } });
+      await redeemer.redeem(request(await idJag()), registered);
+      expect(signed[0]).toMatchObject({
+        sub: 'acme:U1',
+        sub_id: { format: 'iss_sub', iss: IDP, sub: 'acme:U1' },
+      });
+    });
+
+    it('denies a person without an account, saying no more, and uses up nothing', async () => {
+      const answers: unknown[] = [false, { sub: 'user-7' }];
+      const { redeemer, signed, lines } = await resolving(() => answers.shift());
+      const assertion = await idJag(CLAIMS);
+
+      expect(await redeemer.redeem(request(assertion), registered)).toEqual(NO_ACCESS);
+      expect(signed).toEqual([]);
+      expect(JSON.stringify(lines)).not.toMatch(/U1|dana/i);
+      expect(await redeemer.redeem(request(assertion), registered)).toHaveProperty('access_token');
+    });
+
+    it.each<[string, unknown]>([
+      ['null', null],
+      ['true', true],
+      ['text', 'user-7'],
+      ['a list', ['user-7']],
+      ['no sub', { userId: 'user-7' }],
+      ['an empty sub', { sub: '' }],
+      ['a sub that is no text', { sub: 7 }],
+      ['an issuer nobody signs in through', { sub: 'user-7', issuer: IDP }],
+      ['a tenant that is no text', { sub: 'user-7', tenant: 7 }],
+      ['scopes that are no list', { sub: 'user-7', scopes: 'read' }],
+      ['an email that is no text', { sub: 'user-7', email: 7 }],
+      ['a name that is no text', { sub: 'user-7', name: {} }],
+    ])('refuses when it answers %s, and logs an error', async (_case, answer) => {
+      const { redeemer, signed, lines } = await resolving(answer);
+      expect(await redeemer.redeem(request(await idJag()), registered)).toEqual(NEUTRAL);
+      expect(reasonIn(lines)).toBe('person_not_resolved');
+      expect(lines.filter((line) => line.level === 'error')).toHaveLength(1);
+      expect(signed).toEqual([]);
+    });
+
+    it('refuses when it fails, and logs the kind of error without its text', async () => {
+      const { redeemer, lines } = await resolving(async () => {
+        throw new TypeError('no row for dana@acme.example');
+      });
+      expect(await redeemer.redeem(request(await idJag(CLAIMS)), registered)).toEqual(NEUTRAL);
+      expect(reasonIn(lines)).toBe('person_not_resolved');
+      expect(JSON.stringify(lines)).toContain('TypeError');
+      expect(JSON.stringify(lines)).not.toContain('dana');
+    });
+
+    it('refuses when it does not answer within five seconds', async () => {
+      const assertion = await idJag();
+      const { redeemer, lines } = await resolving(() => new Promise(() => undefined));
+      jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+      try {
+        const answer = redeemer.redeem(request(assertion), registered);
+        while (jest.getTimerCount() === 0) await new Promise((resolve) => setImmediate(resolve));
+        jest.advanceTimersByTime(5000);
+        expect(await answer).toEqual(NEUTRAL);
+      } finally {
+        jest.useRealTimers();
+      }
+      expect(reasonIn(lines)).toBe('person_not_resolved');
+    });
+
+    it.each([
+      ['a reserved subject', { sub: 'wag:acme:a1' }],
+      ['an anonymous subject', { sub: 'anon:1' }],
+      ['the client itself', { sub: 'agent' }],
+    ])('refuses %s', async (_case, answer) => {
+      const { redeemer, signed } = await resolving(answer);
+      expect(await redeemer.redeem(request(await idJag()), registered)).toMatchObject({ error: 'invalid_grant' });
+      expect(signed).toEqual([]);
+    });
+
+    it('takes scopes away, and never adds one', async () => {
+      const { redeemer, signed } = await resolving({ sub: 'user-7', scopes: ['read', 'admin'] });
+      expect(await redeemer.redeem(request(await idJag({ scope: 'read write' })), registered)).toMatchObject({
+        scope: 'read',
+      });
+      expect(signed[0]['scope']).toBe('read');
+
+      const none = await resolving({ sub: 'user-7', scopes: [] });
+      const asked = request(await idJag(), { requestedScopes: ['read'] });
+      expect(await none.redeemer.redeem(asked, registered)).toMatchObject({ error: 'invalid_scope' });
+      expect(await none.redeemer.redeem(request(await idJag()), registered)).not.toHaveProperty('scope');
+    });
+
+    it.each<[string, Partial<IdJagGrantEntry>, Record<string, unknown>, string | undefined, string | undefined]>([
+      ["the host's tenant for an entry without one", {}, {}, 'acme', 'acme'],
+      ['one the entry lists', { tenants: ['acme', 'globex'] }, {}, 'globex', 'globex'],
+      ["the entry's tenant, confirmed", { tenant: 'acme' }, {}, 'acme', 'acme'],
+      ["the entry's tenant, when the host names none", { tenant: 'acme' }, {}, undefined, 'acme'],
+      ["the ID-JAG's tenant, when the host names none", { tenants: ['acme'] }, { tenant: 'acme' }, undefined, 'acme'],
+    ])('gives %s', async (_case, entry, claims, tenant, expected) => {
+      const { redeemer, signed } = await resolving({ sub: 'user-7', tenant }, { entry, options: { tenant: 'tenant' } });
+      expect(await redeemer.redeem(request(await idJag(claims)), registered)).toHaveProperty('access_token');
+      expect(signed[0]['tenant']).toBe(expected);
+    });
+
+    it('issues a token without a tenant only where the server serves one', async () => {
+      const required = await resolving({ sub: 'user-7' }, { options: { tenant: 'tenant' } });
+      expect(await required.redeemer.redeem(request(await idJag()), registered)).toMatchObject({
+        error: 'invalid_grant',
+      });
+      expect(reasonIn(required.lines)).toBe('wrong_tenant');
+
+      const optional = await resolving({ sub: 'user-7' }, { options: { tenant: 'tenant', tenantRequired: false } });
+      expect(await optional.redeemer.redeem(request(await idJag()), registered)).toHaveProperty('access_token');
+      expect(optional.signed[0]).not.toHaveProperty('tenant');
+    });
+
+    it.each<[string, Partial<IdJagGrantEntry>, Record<string, unknown>]>([
+      ["than the entry's one", { tenant: 'acme' }, {}],
+      ['than those the entry lists', { tenants: ['acme'] }, {}],
+      ['than those the entry maps', { audTenants: { 'ws-1': 'acme', 'ws-2': 'beta' } }, { aud_tenant: 'ws-1' }],
+      ['than the ID-JAG names', { tenants: ['acme', 'globex'] }, { tenant: 'acme' }],
+    ])('refuses another tenant %s', async (_case, entry, claims) => {
+      const answer = { sub: 'user-7', tenant: 'globex' };
+      const { redeemer, signed, lines } = await resolving(answer, { entry, options: { tenant: 'tenant' } });
+      expect(await redeemer.redeem(request(await idJag(claims)), registered)).toEqual(NEUTRAL);
+      expect(reasonIn(lines)).toBe('person_not_resolved');
+      expect(signed).toEqual([]);
+    });
+
+    describe('with an auth.tenant that reads the domain of the email', () => {
+      const tenant = (claims: Readonly<Record<string, unknown>>) => String(claims['email']).split('@')[1];
+      const user = { sub: 'user-7', email: 'dana@acme.example' };
+
+      it('accepts a user in a tenant the entry lists', async () => {
+        const entry = { tenants: ['acme.example'] };
+        const { redeemer, signed } = await resolving(user, { entry, options: { tenant } });
+        expect(await redeemer.redeem(request(await idJag()), registered)).toHaveProperty('access_token');
+        expect(signed[0]).toMatchObject({ sub: 'user-7', email: 'dana@acme.example' });
+      });
+
+      it.each<[string, Setup, string]>([
+        ['another than the entry lists', { entry: { tenants: ['globex.example'] } }, "none of the entry's tenants"],
+        ['one for an entry that lists none', {}, 'a tenant that resolvePerson answers itself'],
+        [
+          "one for an entry of remote mode's provider that lists none",
+          { options: { ownIssuer: () => IDP } },
+          'a tenant that resolvePerson answers itself',
+        ],
+      ])('refuses %s, and says what to answer', async (_case, { entry, options }, why) => {
+        const { redeemer, signed, lines } = await resolving(user, { entry, options: { ...options, tenant } });
+        expect(await redeemer.redeem(request(await idJag()), registered)).toEqual({
+          error: 'invalid_grant',
+          error_description: 'The identity assertion was refused: wrong_tenant',
+        });
+        expect(JSON.stringify(lines)).toContain(why);
+        expect(signed).toEqual([]);
+      });
+
+      it('accepts the tenant the host answers itself', async () => {
+        const { redeemer } = await resolving({ ...user, tenant: 'acme.example' }, { options: { tenant } });
+        expect(await redeemer.redeem(request(await idJag()), registered)).toHaveProperty('access_token');
+      });
+    });
+
+    it('refuses a user of a sign-in provider that auth.issuerTenants does not let into the tenant', async () => {
+      const LOGIN = 'https://login.example.com';
+      const options: Partial<IdJagRedeemerOptions> = {
+        tenant: 'tenant',
+        tenantRequired: false,
+        signInIssuer: (issuer) => (issuer === LOGIN ? issuer : undefined),
+        mayNameTenant: (issuer, tenant, { issuer: provider }) =>
+          issuer === LOGIN && tenant === 'acme' && provider === IDP,
+      };
+      const inTenant = (tenant?: string) => ({ sub: 'user-7', issuer: LOGIN, ...(tenant && { tenant }) });
+
+      for (const tenant of ['acme', undefined]) {
+        const { redeemer } = await resolving(inTenant(tenant), { options });
+        expect(await redeemer.redeem(request(await idJag()), registered)).toHaveProperty('access_token');
+      }
+      const other = await resolving(inTenant('globex'), { options });
+      expect(await other.redeemer.redeem(request(await idJag()), registered)).toMatchObject({ error: 'invalid_grant' });
+      expect(JSON.stringify(other.lines)).toContain('auth.issuerTenants does not list globex');
+
+      // Remote mode's provider names the server's own users, in any tenant
+      const own = await resolving(inTenant('globex'), { options: { ...options, ownIssuer: () => LOGIN } });
+      expect(await own.redeemer.redeem(request(await idJag()), registered)).toHaveProperty('access_token');
+    });
+
+    it('refuses a tenant whose claim authorities.claimsMapping reads roles from', async () => {
+      const answer = { sub: 'user-7', tenant: 'acme' };
+      const options = { tenant: 'org_id', claimsMapping: { roles: 'org_id' } };
+      const { redeemer, signed, lines } = await resolving(answer, { options });
+      expect(await redeemer.redeem(request(await idJag()), registered)).toMatchObject({ error: 'invalid_grant' });
+      expect(JSON.stringify(lines)).toContain(
+        "no tenant can be in 'org_id', the claim authorities.claimsMapping.roles",
+      );
+      expect(signed).toEqual([]);
+
+      const other = await resolving(answer, { options: { ...options, claimsMapping: { roles: 'groups' } } });
+      expect(await other.redeemer.redeem(request(await idJag()), registered)).toHaveProperty('access_token');
+      expect(other.signed[0]['org_id']).toBe('acme');
+    });
+
+    it('refuses a tenant when auth.tenant would not read it from the token', async () => {
+      const answer = { sub: 'user-7', tenant: 'acme' };
+      for (const tenant of [undefined, 'client_id', () => 'globex']) {
+        const { redeemer, signed } = await resolving(answer, { options: { tenant } });
+        expect(await redeemer.redeem(request(await idJag()), registered)).toMatchObject({ error: 'invalid_grant' });
+        expect(signed).toEqual([]);
+      }
+    });
+
+    it('is asked only for an ID-JAG that passed every other check of it', async () => {
+      const { redeemer, resolvePerson } = await resolving({ sub: 'user-7' }, { entry: { tenant: 'acme' } });
+      const refused = [
+        request(await idJag({ exp: NOW + 601 })),
+        request(await idJag({ aud_tenant: 'globex' })),
+        request(await idJag({ client_id: 'other' })),
+        request(await idJag(), { resource: 'https://elsewhere.example' }),
+      ];
+      for (const each of refused) expect(await redeemer.redeem(each, registered)).toHaveProperty('error');
+      expect(await redeemer.redeem(request(await idJag()), publicClient)).toHaveProperty('error');
+      expect(resolvePerson).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('resolveIssuer', () => {
+    const answered = (issuer: string): IdJagResolvedEntry => ({
+      profile: 'id-jag',
+      issuer,
+      jwks: { keys: [jwk] },
+      subjectPrefix: 'acme:',
+    });
+
+    it('redeems an ID-JAG of an issuer the host knows, under the entry it answered', async () => {
+      const resolveIssuer = jest.fn(async (issuer: string) => answered(issuer));
+      const { redeemer, signed } = await setup({ grants: { issuers: [], resolveIssuer } });
+
+      expect(await redeemer.redeem(request(await idJag()), registered)).toHaveProperty('access_token');
+      expect(signed[0]).toMatchObject({ sub: 'acme:U1', sub_id: { format: 'iss_sub', iss: IDP, sub: 'acme:U1' } });
+      expect(resolveIssuer).toHaveBeenCalledWith(IDP);
+    });
+
+    it('answers an issuer the host does not know, and one it could not look up', async () => {
+      const unknown = await setup({ grants: { issuers: [], resolveIssuer: () => undefined } });
+      expect(await unknown.redeemer.redeem(request(await idJag()), registered)).toEqual({
+        error: 'invalid_grant',
+        error_description: 'The identity assertion was refused: untrusted_issuer',
+      });
+
+      const resolveIssuer = () => Promise.reject(new Error('database down'));
+      const failing = await setup({ grants: { issuers: [], resolveIssuer } });
+      expect(await failing.redeemer.redeem(request(await idJag()), registered)).toEqual(NEUTRAL);
+      expect(reasonIn(failing.lines)).toBe('issuer_not_resolved');
+      expect(failing.lines.some((line) => line.level === 'error')).toBe(true);
+    });
+
+    it('gives a client that proves nothing one answer, whether the host knows the issuer or not', async () => {
+      for (const answer of [answered, () => undefined]) {
+        const { redeemer } = await setup({ grants: { issuers: [], resolveIssuer: answer } });
+        for (const claims of [{}, { aud: 'https://elsewhere.example' }]) {
+          expect(await redeemer.redeem(request(await idJag(claims)), publicClient)).toEqual({
+            error: 'invalid_client',
+            error_description: 'Client authentication failed',
+          });
+        }
+      }
+    });
+
+    it('is not asked for an ID-JAG that is for another server or client, or has expired', async () => {
+      const resolveIssuer = jest.fn(answered);
+      const { redeemer } = await setup({ grants: { issuers: [], resolveIssuer } });
+      for (const claims of [
+        { aud: 'https://elsewhere.example' },
+        { client_id: 'other' },
+        { iat: NOW - 400, exp: NOW - 100 },
+      ]) {
+        expect(await redeemer.redeem(request(await idJag(claims)), registered)).toMatchObject({
+          error: 'invalid_grant',
+        });
+      }
+      expect(resolveIssuer).not.toHaveBeenCalled();
     });
   });
 

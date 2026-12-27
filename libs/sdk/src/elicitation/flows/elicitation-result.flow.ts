@@ -227,7 +227,7 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
     }
 
     try {
-      await store.publishResult(pendingRecord.elicitId, sessionId, elicitResult);
+      await store.publishResult(pendingRecord.elicitId, sessionId, elicitResult, pendingRecord.questionId);
       this.state.set('handled', true);
       this.logger.verbose('publishResult:done', {
         elicitId: pendingRecord.elicitId,

@@ -794,6 +794,16 @@ describe('WAG startup checks', () => {
     ).rejects.toThrow(/does not read the tenant/);
   });
 
+  it('refuses a tenant claim that roles are read from, for an entry and for the registry', async () => {
+    const authorities = { claimsMapping: { roles: 'org_id' } };
+    const registry = { admins: { roles: { any: ['registry-admin'] } } };
+    for (const assertionGrants of [{ issuers: [wagEntry({ tenant: 'acme' })] }, { issuers: [], registry }]) {
+      await expect(start({ tenant: 'org_id', assertionGrants }, { authorities })).rejects.toThrow(
+        'authorities.claimsMapping.roles reads',
+      );
+    }
+  });
+
   it('accepts a function auth.tenant that reads tenantClaim', async () => {
     const server = await start({
       tenant: (claims: Record<string, unknown>) => claims['org'] as string,

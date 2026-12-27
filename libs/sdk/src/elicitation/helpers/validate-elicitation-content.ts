@@ -8,6 +8,7 @@
  */
 
 import { internalZ as z } from '@frontmcp/lazy-zod';
+import { matchLimitCheck } from '@frontmcp/utils';
 
 /**
  * Validation result interface.
@@ -57,6 +58,12 @@ export function validateElicitationContent(
   jsonSchema: Record<string, unknown>,
 ): ElicitationValidationResult {
   try {
+    const unmatched = matchLimitCheck(jsonSchema, 'zod')?.(content);
+    if (unmatched) {
+      const { path, message } = unmatched;
+      return { success: false, errors: [{ path: path.map(String), message }] };
+    }
+
     const zodSchema = z.fromJSONSchema(
       jsonSchema as Parameters<typeof z.fromJSONSchema>[0],
       {

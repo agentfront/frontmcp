@@ -574,6 +574,22 @@ describe('OpenapiAdapter - Edge Cases', () => {
       expect(result.data).toBe('');
     });
 
+    it.each<[string, Response, unknown]>([
+      ['a 204', new Response(null, { status: 204 }), { status: 204, ok: true, data: null }],
+      [
+        'a 205 with a content type',
+        new Response(null, { status: 205, headers: { 'content-type': 'application/json' } }),
+        { status: 205, ok: true, data: null },
+      ],
+      [
+        'an error to a HEAD request',
+        new Response(null, { status: 404 }),
+        { status: 404, ok: false, data: null, error: 'HTTP 404 error' },
+      ],
+    ])('reads %s, which has no body, as null', async (_answer, response, parsed) => {
+      expect(await parseResponse(response)).toEqual(parsed);
+    });
+
     it('should handle JSON response with empty object', async () => {
       const response = {
         ok: true,

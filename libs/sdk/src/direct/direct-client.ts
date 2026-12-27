@@ -29,6 +29,7 @@ import { FrontMcpContextStorage } from '../context';
 import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
 import { PublicMcpError, ToolCallError } from '../errors';
 import { EventsClient } from '../event-client';
+import { answerValidatorOf } from '../schema/answer-validator';
 import type { Scope } from '../scope/scope.instance';
 import { SkillsExtensionClient, type SkillDirectoryResource, type SkillFile } from '../skill-client';
 import { isSkillUri, SKILL_URI_SCHEME } from '../skill/sep-2640/sep-2640.constants';
@@ -188,6 +189,7 @@ export class DirectClientImpl implements DirectClient {
           ...(options?.onElicitation && { elicitation: { form: {}, url: {} } }),
           ...options?.capabilities,
         },
+        jsonSchemaValidator: answerValidatorOf('A tool of this server', scope.logger),
       };
 
       const { Client } = await loadProtocolClient();

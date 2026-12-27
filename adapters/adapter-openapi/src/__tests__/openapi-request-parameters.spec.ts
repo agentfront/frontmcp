@@ -51,6 +51,8 @@ describe('buildRequest parameters', () => {
       { size: { gte: 5 } },
       '?color%5Bsize%5D%5Bgte%5D=5',
     ],
+    ['an object without values and spaces between them', { style: 'spaceDelimited', explode: false }, {}, '?color='],
+    ['an object without values and pipes between them', { style: 'pipeDelimited', explode: false }, {}, '?color='],
     ['reserved characters with allowReserved', { allowReserved: true }, 'a/b:c?d,e', '?color=a/b:c?d,e'],
     [
       'what ends a pair with allowReserved',
@@ -126,6 +128,18 @@ describe('buildRequest parameters', () => {
       });
 
       expect(targetOf(request)).toBe('/items?name=a+b&tags=x&tags=y');
+    });
+
+    it('has a pair for each item of a list, an object as its JSON text', async () => {
+      const request = await requestOf(wholeQuery('application/x-www-form-urlencoded', { type: 'object' }), {
+        filter: { sort: [{ by: 'a' }, 'b', 1] },
+      });
+
+      expect([...new URL(request.url).searchParams]).toEqual([
+        ['sort', '{"by":"a"}'],
+        ['sort', 'b'],
+        ['sort', '1'],
+      ]);
     });
 
     it('is the text of the value in another media type', async () => {

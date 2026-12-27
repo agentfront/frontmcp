@@ -204,6 +204,46 @@ export function extractSecuritySchemes(tools: McpOpenAPITool[]): Set<string> {
   return schemes;
 }
 
+/**
+ * The operations the document requires a credential for that are called without one, by the name of each security scheme
+ * they require. The generator leaves out a requirement whose scheme is not defined. When the document defines none at
+ * all, the operation still makes a tool, with no place for a credential: `staticAuth`, `authProviderMapper` and
+ * `securityResolver` only fill the schemes a tool has.
+ */
+export function operationsWithoutScheme(tools: McpOpenAPITool[], document: unknown): Map<string, string[]> {
+  const { paths = {}, security: ofDocument } = (document ?? {}) as SecuredDocument;
+  const operations = new Map<string, string[]>();
+  for (const { metadata } of tools) {
+    // An empty list: the operation has requirements, or says it has none, and no scheme is left of them
+    if (metadata.security?.length !== 0) continue;
+    const { path, method } = metadata;
+    const own = (paths[path]?.[method] ?? paths[path]?.['additionalOperations']?.[method])?.security;
+    // Without validation the document's can be one requirement that is in no list (`security: { login: [] }`)
+    const requirements = Array.isArray(own) ? own : [ofDocument].flat();
+    const schemes = requirements.filter(isRequirement).map((requirement) => Object.keys(requirement));
+    // `{}` is a call without a credential, which the API takes
+    if (schemes.some((names) => names.length === 0)) continue;
+    for (const scheme of new Set(schemes.flat())) {
+      operations.set(scheme, [...(operations.get(scheme) ?? []), `${method.toUpperCase()} ${path}`]);
+    }
+  }
+  return operations;
+}
+
+function isRequirement(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The parts of an OpenAPI document that hold security requirements. */
+interface SecuredDocument {
+  security?: unknown;
+  paths?: Record<string, Record<string, SecuredOperation & Record<string, SecuredOperation>>>;
+}
+
+interface SecuredOperation {
+  security?: unknown;
+}
+
 /** The security schemes a set of tools uses, by name, as their mapper entries describe them. */
 function describeSecuritySchemes(tools: McpOpenAPITool[]): Map<string, SecurityParameterInfo> {
   const schemes = new Map<string, SecurityParameterInfo>();

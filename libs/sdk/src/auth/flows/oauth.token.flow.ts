@@ -67,7 +67,6 @@ import {
   clientAssertionAudiences,
   ID_JAG_NOT_REDEEMED_DESCRIPTION,
   JWT_BEARER_GRANT_TYPE,
-  redeemsIdJags,
   wagClientCredentials,
   wagErrorResponse,
   wagResourceOf,
@@ -715,14 +714,15 @@ export default class OauthTokenFlow extends FlowBase<typeof name> {
     switch (checked.header.profile) {
       case 'id-jag':
         // Refused before client authentication, so a client's proof is not spent on a grant nothing redeems
-        if (!redeemsIdJags(localAuth.assertionGrantsOptions.issuers)) {
+        if (!localAuth.hasIdJagEntries()) {
           this.respondWithTokenError('invalid_grant', ID_JAG_NOT_REDEEMED_DESCRIPTION);
           return;
         }
+        // Counted per address only with `resolveIssuer`, and then for configured issuers too, whose name is not read yet
+        if (localAuth.assertionGrantsOptions.resolveIssuer && !(await this.withinJwtBearerRate(localAuth))) return;
         await this.redeemIdJag(body, localAuth);
         return;
       case 'wag':
-        // Only workload grants count against the per-IP limit, so an ID-JAG never depends on the limit's store
         if (!(await this.withinJwtBearerRate(localAuth))) return;
         await this.redeemWag(body, localAuth);
         return;

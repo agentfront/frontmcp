@@ -9,7 +9,7 @@
 import type { Type } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
-import { namespacedName } from '@frontmcp/utils';
+import { namespacedName, uncountedKeywordIn } from '@frontmcp/utils';
 
 import {
   PromptKind,
@@ -31,7 +31,7 @@ import { parseSetToolKeys } from '../../common/metadata/set-tool-keys.parse';
 import { EntryValidationError } from '../../errors/registry.errors';
 import { isStandardSchema, isZodRawShape, isZodSchema, type JsonSchema } from '../../schema/entry-schema';
 import type { StandardSchemaV1 } from '../../schema/entry-schema.types';
-import { compileJsonSchemaCheck, type JsonSchemaCheck } from '../../schema/json-schema-check';
+import { compileJsonSchemaSteps } from '../../schema/json-schema-check';
 import {
   createEsmPromptContextClass,
   createEsmResourceContextClass,
@@ -112,17 +112,21 @@ function toolInputSchemaOf(schema: Record<string, unknown> | undefined): object 
  * whole schema, which decides: Zod's reading refuses some arguments it accepts (a `oneOf` of `required` lists). One the arguments cannot be checked against has no JSON Schema to list, which stops the tool's load.
  */
 function packageJsonSchema(schema: JsonSchema): StandardSchemaV1 {
-  let check: JsonSchemaCheck | undefined;
-  const checkOf = () => (check ??= compileJsonSchemaCheck(schema));
+  let steps: ReturnType<typeof compileJsonSchemaSteps> | undefined;
+  const stepsOf = () => (steps ??= compileJsonSchemaSteps(schema));
   const reader = zodReaderOf(schema);
   const listed = () => {
-    checkOf();
+    stepsOf();
     return { ...schema };
   };
   const validate = (value: unknown): StandardSchemaV1.Result<unknown> => {
+    // Zod matches the texts too, so they are counted before it does
+    const { limit, check } = stepsOf();
+    const unmatched = limit?.(value);
+    if (unmatched) return { issues: unmatched };
     const read = reader?.safeParse(value);
     const filled = read?.success ? read.data : value;
-    const issues = checkOf()(filled);
+    const issues = check(filled);
     if (!issues) return { value: filled };
     return { issues: read && !read.success ? read.error.issues : issues };
   };
@@ -131,8 +135,12 @@ function packageJsonSchema(schema: JsonSchema): StandardSchemaV1 {
   } as StandardSchemaV1;
 }
 
-/** Zod's reading of a JSON Schema, which fills in `default`s; none for a schema Zod cannot read. */
+/**
+ * Zod's reading of a JSON Schema, which fills in `default`s; none for a schema Zod cannot read. One with a `$ref` that it
+ * reads otherwise than the check is none either, where a text has a limit.
+ */
 function zodReaderOf(jsonSchema: JsonSchema): z.ZodType | undefined {
+  if (uncountedKeywordIn(jsonSchema, 'zod')) return undefined;
   try {
     return z.fromJSONSchema(
       jsonSchema as Parameters<typeof z.fromJSONSchema>[0],

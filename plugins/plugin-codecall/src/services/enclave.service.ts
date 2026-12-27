@@ -504,6 +504,9 @@ export default class EnclaveService {
       gate.close();
       // The calls still running in their tools: a refusal held while they settle is not one (see `releaseRefusal`).
       const pendingToolCalls = journal.running();
+      for (const { decision, callIndex } of result.review?.decisions ?? []) {
+        if (decision === 'review_failed' && callIndex !== undefined) journal.markReviewFailed(callIndex);
+      }
       replay?.endedWith(callsEndedWith(result, toolFailures));
       replay?.endedWith(refusalsEndedWith(result.review?.decisions ?? [], result.error).flatMap(callIndexOf));
       const mapped = this.mapEnclaveResult(result, logs, toolFailures, script, pendingToolCalls);

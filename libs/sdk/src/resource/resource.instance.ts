@@ -28,6 +28,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { resolveEntrySchema } from '../schema/entry-schema';
+import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { buildResourceContent as buildParsedResourceResult } from '../utils/content.utils';
 import { resourceClassHooksJoin } from './flows/read-resource.flow';
 
@@ -70,6 +71,8 @@ export class ResourceInstance<
       // Pre-parse the URI template for efficient matching
       this.templateInfo = parseUriTemplate(this.uriTemplate);
       assertParamsSchemaFitsTemplate(templateMetadata, this.templateInfo.paramNames);
+      const { paramsSchema } = templateMetadata;
+      warnOfSlowPatterns(`Resource template "${this.name}"`, { paramsSchema }, this.scope);
     } else {
       const resourceMetadata = record.metadata as ResourceMetadata;
       this.uri = resourceMetadata.uri;

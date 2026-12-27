@@ -1,0 +1,5 @@
+name = "frontmcp-json-schemas-worker"
+main = "dist/cloudflare/index.js"
+tsconfig = "tsconfig.worker.json"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]

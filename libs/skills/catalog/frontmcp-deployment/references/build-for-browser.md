@@ -46,19 +46,20 @@ frontmcp build --target browser -e ./src/client.ts   # Custom entry file
 
 Not all FrontMCP features are available in browser environments:
 
-| Feature                     | Browser Support | Notes                                                                  |
-| --------------------------- | --------------- | ---------------------------------------------------------------------- |
-| Tools (client-side)         | Yes             | Can define and run tools                                               |
-| Resources                   | Yes             | Read-only access                                                       |
-| Prompts                     | Yes             | Full support                                                           |
-| Redis                       | No              | Use in-memory or connect to server                                     |
-| SQLite                      | No              | No filesystem access                                                   |
-| File system utilities       | No              | `@frontmcp/utils` fs ops throw in browser                              |
-| Crypto (`@frontmcp/utils`)  | Yes             | Uses WebCrypto API; `sha1()` is Node-only and throws in a browser      |
-| Direct client (`connect()`) | Yes             | In-memory connection                                                   |
-| `ConfigPlugin`              | Yes             | No `.env` / `config.yml` files: schema defaults and `process.env` only |
-| Shared server, Unix socket  | No              | `runShared()` and `runUnixSocket()` reject in a page                   |
-| Skilled OpenAPI plugin      | Yes             | See [Skilled OpenAPI in a Page](#skilled-openapi-in-a-page)            |
+| Feature                     | Browser Support | Notes                                                                                                                                                                                     |
+| --------------------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tools (client-side)         | Yes             | Can define and run tools                                                                                                                                                                  |
+| Resources                   | Yes             | Read-only access                                                                                                                                                                          |
+| Prompts                     | Yes             | Full support                                                                                                                                                                              |
+| JSON Schema, TypeBox        | Yes             | Checked with `@cfworker/json-schema`, which takes a few values that Ajv on Node.js refuses: see "JSON Schemas" in [`deploy-to-cloudflare`](./deploy-to-cloudflare.md#workers-limitations) |
+| Redis                       | No              | Use in-memory or connect to server                                                                                                                                                        |
+| SQLite                      | No              | No filesystem access                                                                                                                                                                      |
+| File system utilities       | No              | `@frontmcp/utils` fs ops throw in browser                                                                                                                                                 |
+| Crypto (`@frontmcp/utils`)  | Yes             | Uses WebCrypto API; `sha1()` is Node-only and throws in a browser                                                                                                                         |
+| Direct client (`connect()`) | Yes             | In-memory connection                                                                                                                                                                      |
+| `ConfigPlugin`              | Yes             | No `.env` / `config.yml` files: schema defaults and `process.env` only                                                                                                                    |
+| Shared server, Unix socket  | No              | `runShared()` and `runUnixSocket()` reject in a page                                                                                                                                      |
+| Skilled OpenAPI plugin      | Yes             | See [Skilled OpenAPI in a Page](#skilled-openapi-in-a-page)                                                                                                                               |
 
 A store never picks Redis or SQLite on its own in a page. When the config would give one to a store, `create()` fails at startup, before any store opens, with one `BrowserStoreUnavailableError` (`BROWSER_STORE_UNAVAILABLE`) that names every such store and its switch:
 

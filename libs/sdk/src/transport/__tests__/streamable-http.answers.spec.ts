@@ -137,6 +137,15 @@ class ConfirmAgainTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'count_twice', inputSchema: {} })
+class CountTwiceTool extends ToolContext {
+  async execute() {
+    const ask = async () =>
+      (await this.elicit('How many?', z.object({ count: z.number() }), { elicitationId: 'count' })).content?.count;
+    return { counts: [await ask(), await ask()] };
+  }
+}
+
 /** Whether each answer to an elicitation was handed to a tool that waits for it. */
 const results: Array<{ handled?: boolean }> = [];
 
@@ -158,6 +167,7 @@ class ResultsPlugin {
     ReadRootsUnawaitedTool,
     ConfirmTool,
     ConfirmAgainTool,
+    CountTwiceTool,
   ],
   agents: [RootReaderAgent],
   resources: [RootsResource],
@@ -465,6 +475,22 @@ describe('the answers of a client over Streamable HTTP', () => {
     });
     while (results.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
     expect(results).toEqual([{ handled: true }]);
+  });
+
+  it('go to each question of a tool that asks two under one id', async () => {
+    results.length = 0;
+    const client = await openSession();
+    const call = await client.call('count_twice');
+
+    for (const count of [1, 2]) {
+      const { id } = (await call.next()).value as unknown as Question;
+      await client.answer(id, { result: { action: 'accept', content: { count } } });
+    }
+
+    const { result } = (await call.next()).value as unknown as CallAnswer;
+    expect(result.structuredContent).toEqual({ counts: [1, 2] });
+    while (results.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(results).toEqual([{ handled: true }, { handled: true }]);
   });
 
   it('go by the question they answer, not by what they hold', async () => {

@@ -13,7 +13,7 @@ import 'reflect-metadata';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { App, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
+import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '@frontmcp/sdk';
 
 import { DashboardApp } from '../app/dashboard.app';
 import { resetDashboardOptions } from '../dashboard.config-store';
@@ -41,7 +41,10 @@ interface Running {
   close: () => Promise<void>;
 }
 
-async function startServer(options: DashboardPluginOptionsInput): Promise<Running> {
+async function startServer(
+  options: DashboardPluginOptionsInput,
+  config: Partial<FrontMcpConfigInput> = {},
+): Promise<Running> {
   resetDashboardOptions();
   const app = (await FrontMcpInstance.createHandler({
     info: { name: 'inventory', version: '1.0.0' },
@@ -49,7 +52,8 @@ async function startServer(options: DashboardPluginOptionsInput): Promise<Runnin
     plugins: [DashboardPlugin.init(options)],
     auth: { mode: 'public' },
     logging: { level: LogLevel.Off, enableConsole: false },
-  })) as http.RequestListener;
+    ...config,
+  } as FrontMcpConfigInput)) as http.RequestListener;
   const server = http.createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
@@ -131,6 +135,7 @@ async function callToolInSession(
   sessionId: string,
   name: string,
   headers: Record<string, string> = {},
+  args: Record<string, unknown> = {},
 ): Promise<{ status: number; body: string }> {
   const res = await fetch(`${baseUrl}/dashboard`, {
     method: 'POST',
@@ -141,7 +146,7 @@ async function callToolInSession(
       'mcp-protocol-version': '2025-06-18',
       ...headers,
     },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: {} } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }),
   });
   return { status: res.status, body: await res.text() };
 }
@@ -403,6 +408,28 @@ describe('Dashboard MCP endpoint', () => {
       expect(answered(res.body)).toBe(false);
       expect(res.status).toBe(404);
     });
+  });
+});
+
+describe('Dashboard list tools for a session whose client takes no questions', () => {
+  it('name the tool that takes the answers in full', async () => {
+    const server = await startServer({ enabled: true }, { elicitation: { enabled: true } });
+    try {
+      const { sessionId } = await initialize(server.baseUrl, '/dashboard');
+      const args = { filter: 'sendElicitationResult' };
+      const { body } = await callToolInSession(server.baseUrl, String(sessionId), 'dashboard.list-tools', {}, args);
+      const answer = JSON.parse(/^data: (.*)$/m.exec(body)?.[1] ?? body);
+
+      expect(answer.result.structuredContent.tools).toEqual([
+        expect.objectContaining({
+          name: 'sendElicitationResult',
+          fullName: expect.stringMatching(/.[.:/]sendElicitationResult$/),
+        }),
+      ]);
+    } finally {
+      await server.close();
+      resetDashboardOptions();
+    }
   });
 });
 

@@ -8,6 +8,7 @@ import {
   wagTenantReadsBack,
   wagTenantSetupProblem,
   type AssertionGrantsOptions,
+  type AuthoritiesClaimsMapping,
   type TenantResolver,
   type WagGrantEntry,
   type WagRegistry,
@@ -51,8 +52,9 @@ export function checkWagTenantSetup(
   grants: AssertionGrantsOptions,
   tenant: TenantResolver | undefined,
   issuingServer: Readonly<Record<string, unknown>>,
+  mapping?: AuthoritiesClaimsMapping,
 ): void {
-  const problem = wagTenantSetupProblem(grants, tenant, issuingServer);
+  const problem = wagTenantSetupProblem(grants, tenant, issuingServer, mapping);
   if (problem !== undefined) throw new WagStartupError(problem);
 }
 
@@ -271,10 +273,10 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
 export function checkWagRegistryTenantSetup(
   grants: AssertionGrantsOptions,
   tenant: TenantResolver | undefined,
-  issuingServer: Readonly<Record<string, unknown>>,
+  mapping?: AuthoritiesClaimsMapping,
 ): void {
   if (!grants.registry || tenant === undefined) return;
-  const problem = wagTenantClaimProblem(grants, tenant, issuingServer);
+  const problem = wagTenantClaimProblem(grants, tenant, mapping);
   if (problem !== undefined) throw new WagStartupError(problem);
 }
 

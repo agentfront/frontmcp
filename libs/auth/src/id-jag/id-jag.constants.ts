@@ -17,5 +17,13 @@ export const ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS = 3600;
 export const ID_JAG_DEFAULT_MAX_ASSERTION_LIFETIME_SECONDS = 600;
 /** The most `maxAssertionLifetimeSeconds` may allow. */
 export const ID_JAG_MAX_ASSERTION_LIFETIME_SECONDS = 3600;
+/** The longest `iss` that `assertionGrants.resolveIssuer` is asked about. */
+export const ID_JAG_MAX_ISSUER_LENGTH = 512;
+/** How long an entry `assertionGrants.resolveIssuer` answered is kept, so when a removed one ends. */
+export const ID_JAG_KNOWN_ISSUER_TTL_MS = 60_000;
+/** How long an issuer `assertionGrants.resolveIssuer` does not know is not asked for again. */
+export const ID_JAG_UNKNOWN_ISSUER_TTL_MS = 10_000;
+/** How long `assertionGrants.resolveIssuer` and `resolvePerson` may take. */
+export const ID_JAG_RESOLVER_TIMEOUT_MS = 5000;
 /** Clock skew allowed each way when an ID-JAG's times are checked, in seconds. */
 export const ID_JAG_CLOCK_TOLERANCE_SECONDS = 30;

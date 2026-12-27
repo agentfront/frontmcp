@@ -154,7 +154,10 @@ describe('DirectClientImpl', () => {
       const mockScope = createMockScope();
       await DirectClientImpl.create(mockScope as Scope);
 
-      expect(MockClient).toHaveBeenCalledWith({ name: 'mcp-client', version: '1.0.0' }, { capabilities: {} });
+      expect(MockClient).toHaveBeenCalledWith(
+        { name: 'mcp-client', version: '1.0.0' },
+        expect.objectContaining({ capabilities: {} }),
+      );
     });
 
     it('should use custom clientInfo when provided', async () => {
@@ -163,7 +166,10 @@ describe('DirectClientImpl', () => {
         clientInfo: { name: 'custom-agent', version: '2.0.0' },
       });
 
-      expect(MockClient).toHaveBeenCalledWith({ name: 'custom-agent', version: '2.0.0' }, { capabilities: {} });
+      expect(MockClient).toHaveBeenCalledWith(
+        { name: 'custom-agent', version: '2.0.0' },
+        expect.objectContaining({ capabilities: {} }),
+      );
     });
 
     it('declares the elicitation capability when an onElicitation handler is passed', async () => {
@@ -172,9 +178,10 @@ describe('DirectClientImpl', () => {
         onElicitation: async () => ({ action: 'decline' }),
       });
 
-      expect(MockClient).toHaveBeenCalledWith(expect.anything(), {
-        capabilities: { elicitation: { form: {}, url: {} } },
-      });
+      expect(MockClient).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ capabilities: { elicitation: { form: {}, url: {} } } }),
+      );
     });
 
     it('should generate session ID when not provided', async () => {
@@ -285,9 +292,10 @@ describe('DirectClientImpl', () => {
         capabilities: { roots: { listChanged: true } },
       });
 
-      expect(MockClient).toHaveBeenCalledWith(expect.anything(), {
-        capabilities: { roots: { listChanged: true } },
-      });
+      expect(MockClient).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ capabilities: { roots: { listChanged: true } } }),
+      );
     });
 
     it('should throw if server version is not available', async () => {

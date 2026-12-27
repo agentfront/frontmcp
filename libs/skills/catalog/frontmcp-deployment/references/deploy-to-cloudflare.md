@@ -277,6 +277,17 @@ createEdgeMcp({
 
 - **Bundle size**: Workers have a 1 MB compressed / 10 MB uncompressed limit (paid plan: 10 MB / 30 MB). Review dependencies and remove unused packages to reduce bundle size.
 - **CPU time**: 10 ms CPU time on free plan, 30 seconds on paid. Long-running operations must be optimized or use Durable Objects.
+- **JSON Schemas**: a Worker can't run code made from text, as Ajv makes it, so entries with a JSON Schema or a TypeBox schema, and elicitation answers, are checked with `@cfworker/json-schema`, in a browser build too. Its messages differ, and it takes some values that Ajv on Node.js refuses:
+  - `multipleOf` allows a difference of about 1e-7: with `multipleOf: 1`, `3.00000001` passes.
+  - The formats `byte`, `int32`, `int64`, `iso-time` and `iso-date-time` are not checked. `time` passes without an offset, `email` without a dot in the domain, and `ipv4` with leading zeros.
+  - `enum` and `const` take `{}` for `[]`, and an object with the keys `"0"`, `"1"`, … for the list with the same items.
+  - With `$schema` set to draft-07, keywords beside a `$ref` are ignored, as that draft says. Put the `$ref` in an `allOf`.
+
+  A call of an entry whose schema has a `$dynamicRef` fails there, as nothing would check what it stands for: write a `$ref`.
+  So does a call of a remote app's tool whose `outputSchema` has one, before it is sent.
+
+  If one of these matters, check the value in your own code too, or use a Zod schema, which is the same everywhere.
+
 - **No native modules**: `better-sqlite3` and other native Node.js modules are not available. Use KV, D1, or Upstash Redis for storage, or FrontMCP's SQLite stores in a Durable Object, which run on the object's own SQLite database without `better-sqlite3` (see `setup-sqlite`, "In a Cloudflare Durable Object").
 - **Streaming**: Streamable HTTP works, including SSE responses (`POST` with `Accept: text/event-stream`) and, with stateful sessions, the server→client SSE `GET` stream. The worker uses the SDK's `WebStandardStreamableHTTPServerTransport` — which **is** the standard Streamable HTTP transport (the Node `StreamableHTTPServerTransport` is a thin `req`/`res` wrapper over it, so there's one engine). **Server→client notifications** on the standalone `GET` stream require **stateful sessions** — set `sessions: {}` and bind the `SessionDurableObject` (Durable Object) per `Mcp-Session-Id`. Without it the worker is stateless and answers `GET` with `405`, as the spec allows for a server that offers no `GET` stream. A stateless worker also returns no `Mcp-Session-Id` to a session-based (2025-06-18) client; each of its requests is served on its own.
 

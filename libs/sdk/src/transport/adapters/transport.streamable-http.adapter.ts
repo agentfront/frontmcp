@@ -242,6 +242,7 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     });
 
     const { elicitId, expiresAt, requestParams, pendingRecord } = flowOutput;
+    const { questionId } = pendingRecord;
     const ttl = expiresAt - Date.now();
 
     // Send the elicitation/create request
@@ -260,11 +261,11 @@ export class TransportStreamableHttpAdapter extends LocalTransportAdapter<Recrea
     } catch (error) {
       this.logger.error('[StreamableHttpAdapter] sendElicitRequest: transport.send() failed', error);
       // Clean up pending record to avoid stale state
-      void cleanUpElicitation(this.logger, elicitId, () => store.deletePending(sessionId, elicitId));
+      void cleanUpElicitation(this.logger, elicitId, () => store.deletePending(sessionId, elicitId, questionId));
       throw error;
     }
 
-    return this.awaitElicitAnswer(store, { elicitId, requestId, relatedRequestId, ttl });
+    return this.awaitElicitAnswer(store, { elicitId, questionId, requestId, relatedRequestId, ttl });
   }
 
   override get isInitialized(): boolean {

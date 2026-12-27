@@ -586,11 +586,12 @@ describe('what a person an ID-JAG named left on the server', () => {
     const owners = async (assertionGrants?: unknown) => {
       const server = await serverWith({ assertionGrants });
       const auth = server.instance.getScopes()[0].auth as unknown as LocalPrimaryAuth;
-      return [
-        auth.mayKeepAssertedOwner({ claims: { sub: 'U1' }, idJagEntry: { issuer: IDP, entry: 'entry-1' } }),
-        auth.mayKeepAssertedOwner({ claims: { sub: 'U1', gty: JWT_BEARER_GRANT_TYPE } }),
-        auth.mayKeepAssertedOwner({ claims: { sub: 'dana' } }),
-      ];
+      const checks = await Promise.all([
+        auth.checkAssertedOwner({ claims: { sub: 'U1' }, idJagEntry: { issuer: IDP, entry: 'entry-1' } }),
+        auth.checkAssertedOwner({ claims: { sub: 'U1', gty: JWT_BEARER_GRANT_TYPE } }),
+        auth.checkAssertedOwner({ claims: { sub: 'dana' } }),
+      ]);
+      return checks.map(({ mayStay }) => mayStay);
     };
 
     expect(await owners(grants({ issuer: IDP }))).toEqual([true, false, true]);

@@ -34,7 +34,7 @@ export interface EventSubscriptionsOptions {
   /** Whether owner keys have the caller's tenant: `auth.tenant` is set. */
   keysByTenant?: boolean;
   /** Whether a subscription still says whose it is (`mayKeepOwner`). @default always */
-  mayKeepOwner?: (subscription: OwnedSubscription) => boolean;
+  mayKeepOwner?: (subscription: OwnedSubscription) => Promise<boolean>;
   /** A request that names no caller, for an end its owner did not ask for. @default outside every request */
   nobody?: () => RequestEntry;
   /** Runs the `events:ended` flow for a subscription that ended; the scope sets it. */
@@ -116,14 +116,15 @@ export class EventSubscriptions {
    * (`auth.tenant`), or with one the owner's issuer may not name (`auth.issuerTenants`), so a request of the owner has
    * it no longer. The same holds for one that does not say whose user an ID-JAG named. It is ended, never served or
    * taken over by a refresh.
+   * @throws when the host could not say whether the provider of an ID-JAG's person still has an entry
    */
-  isStoredWithoutTenant({
+  async isStoredWithoutTenant({
     tenantKeyed,
     subscriber,
     ...named
-  }: Pick<EventSubscriptionRecord, 'tenantKeyed'> & Partial<OwnedSubscription>): boolean {
+  }: Pick<EventSubscriptionRecord, 'tenantKeyed'> & Partial<OwnedSubscription>): Promise<boolean> {
     if (this.keysByTenant && tenantKeyed !== true) return true;
-    return subscriber !== undefined && this.options.mayKeepOwner?.({ ...named, subscriber }) === false;
+    return subscriber !== undefined && (await this.options.mayKeepOwner?.({ ...named, subscriber })) === false;
   }
 
   /** The identity of a subscription: the same owner, callback, event and arguments always give the same id. */

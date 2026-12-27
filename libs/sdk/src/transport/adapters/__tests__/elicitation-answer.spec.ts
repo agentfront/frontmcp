@@ -13,6 +13,10 @@ import { TransportStreamableHttpAdapter } from '../transport.streamable-http.ada
 const REFUSES = async () => {
   throw new Error('store is out of reach');
 };
+const QUESTION_ID = '0b8e3c1a-5d7f-4f0e-9a51-6f2f7c1d2e3b';
+/** The id in the record of the question: over SSE the transport stores it itself. */
+const questionIdOf = ({ setPending }: { setPending: jest.Mock }) =>
+  setPending.mock.calls[0]?.[0].questionId ?? QUESTION_ID;
 const HANGS = () => new Promise<never>(() => undefined);
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -51,7 +55,7 @@ describe.each([
           elicitId,
           expiresAt: Date.now() + options.ttl,
           requestParams: {},
-          pendingRecord: { mode: 'form' },
+          pendingRecord: { mode: 'form', questionId: QUESTION_ID },
         }),
       },
       widgetCalls: new Map(),
@@ -84,7 +88,10 @@ describe.each([
 
       expect(send).toHaveBeenLastCalledWith(...cancelled);
       expect(unsubscribe).toHaveBeenCalledTimes(1);
-      expect(store.deletePending.mock.calls).toEqual([['session-1', elicitId]]);
+      expect(store.subscribeResult.mock.calls).toEqual([
+        [elicitId, expect.any(Function), 'session-1', questionIdOf(store)],
+      ]);
+      expect(store.deletePending.mock.calls).toEqual([['session-1', elicitId, questionIdOf(store)]]);
       expect(warn).toHaveBeenCalledTimes(warnings);
     });
 
@@ -96,7 +103,7 @@ describe.each([
       await tick();
 
       expect(send).toHaveBeenLastCalledWith(...cancelled);
-      expect(store.deletePending.mock.calls).toEqual([['session-1', elicitId]]);
+      expect(store.deletePending.mock.calls).toEqual([['session-1', elicitId, questionIdOf(store)]]);
       expect(warn).toHaveBeenCalledTimes(warnings);
     });
 
@@ -155,6 +162,16 @@ describe.each([
     expect(await moved.answer).toEqual({ status: 'decline' });
   });
 
+  if (Adapter === TransportStreamableHttpAdapter) {
+    it('deletes a question that cannot be sent', async () => {
+      const { answer, store } = ask({ send: jest.fn().mockRejectedValue(new Error('the stream is closed')) });
+
+      await expect(answer).rejects.toThrow('the stream is closed');
+
+      expect(store.deletePending.mock.calls).toEqual([['session-1', elicitId, QUESTION_ID]]);
+    });
+  }
+
   it('leaves a question alone that the session asks at the same time', async () => {
     const { adapter, answer, reply } = ask({ ttl: 20 });
     const other = adapter.sendElicitRequest(2, 'And here?', z.object({}), { ttl: 5_000 });
@@ -166,7 +183,9 @@ describe.each([
   });
 
   it('makes room for the next question of the session, which the client is told before that one', async () => {
-    const { adapter, answer, reply, send } = ask();
+    const { adapter, answer, reply, send, store } = ask({
+      getPending: async () => ({ elicitId, questionId: QUESTION_ID }),
+    });
     await tick();
 
     const next = adapter.sendElicitRequest(2, 'And now?', z.object({}), { ttl: 5_000 });
@@ -181,5 +200,6 @@ describe.each([
       'elicitation/create',
     ]);
     expect(send.mock.calls[1]).toEqual(cancelled);
+    expect(store.publishResult.mock.calls).toEqual([[elicitId, 'session-1', { status: 'cancel' }, QUESTION_ID]]);
   });
 });

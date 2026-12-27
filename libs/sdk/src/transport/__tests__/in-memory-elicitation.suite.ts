@@ -262,6 +262,7 @@ export function describeInMemoryElicitation(asyncContext: string): void {
       [', also when the store cannot delete it', () => Promise.reject(new Error('store is out of reach'))],
       [', also when the store takes long to delete it', () => new Promise<void>(() => undefined)],
     ])('fails an unanswered question with ElicitationTimeoutError%s', async (_store, deletePending) => {
+      const stored = jest.spyOn(StorageElicitationStore.prototype, 'setPending');
       const deleted = jest.spyOn(StorageElicitationStore.prototype, 'deletePending').mockImplementation(deletePending);
       const client = await connect(config(), { onElicitation: () => new Promise(() => undefined) });
 
@@ -273,7 +274,10 @@ export function describeInMemoryElicitation(asyncContext: string): void {
 
       expect(result.isError).toBe(true);
       expect(result.content?.[0]?.text).toContain('Elicitation request timed out. The user did not respond');
-      expect(deleted).toHaveBeenCalledTimes(1);
+      const [{ sessionId, elicitId, questionId }] = stored.mock.calls[0];
+      expect(questionId).toEqual(expect.any(String));
+      expect(deleted.mock.calls).toEqual([[sessionId, elicitId, questionId]]);
+      stored.mockRestore();
       deleted.mockRestore();
     });
   });

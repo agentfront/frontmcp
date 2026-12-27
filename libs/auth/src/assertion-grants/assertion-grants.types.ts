@@ -75,17 +75,35 @@ export type AssertionGrantProfile = AssertionGrantEntry['profile'];
  */
 export interface AssertionGrantsRateLimit {
   /**
-   * Requests per client IP, for every jwt-bearer request; unset, 600 per minute on a server with a `wag` entry and no
-   * limit otherwise. `false` turns it off. A hosted platform's agents can share egress IPs, so raise it or turn it off
-   * for such a platform and rely on the per-entry `rateLimit`.
+   * Requests per client IP, for each workload grant, and for each ID-JAG on a server with `resolveIssuer`; unset, 600
+   * per minute on a server with a `wag` entry or `resolveIssuer`. `false` turns it off. A hosted platform's agents can
+   * share egress IPs, so raise it or turn it off for such a platform and rely on the per-entry `rateLimit`.
    */
   perIp?: false | { maxRequests: number; windowMs?: number };
 }
 
 /** `auth.assertionGrants`: the issuers whose JWT authorization grants the token endpoint redeems (RFC 7523). */
 export interface AssertionGrantsOptions {
-  /** One entry per issuer and profile; may be empty when `registry` is set. */
+  /** One entry per issuer and profile; may be empty when `registry` or `resolveIssuer` is set. */
   issuers: AssertionGrantEntry[];
+  /**
+   * Find the `id-jag` entry of an issuer that is not in `issuers`, such as a customer kept in your database. It is asked
+   * with the `iss` of an ID-JAG nobody vouched for yet: an https URL of at most 512 characters, before any key is
+   * fetched. The answer is checked like a configured entry, and what {@link IdJagResolvedEntry} says. An entry is kept
+   * for 60 seconds, so a removed one ends within that time with its tokens; an unknown issuer is asked for again after 10
+   * seconds. An error refuses, and so does an entry that cannot be used, which the log names once; neither says that the
+   * issuer is gone.
+   */
+  resolveIssuer?: (issuer: string) => IdJagEntryAnswer | Promise<IdJagEntryAnswer>;
+  /**
+   * Say whose user the person of an ID-JAG is, once every check of it passed. Without this, or when it answers
+   * undefined, the entry says so with its `subjects`: a user of the provider, apart from this server's users, unless it
+   * is `'server'`. The user it names is the same caller everywhere as when they sign in here, so answer one only from a
+   * link your server stored for the `issuer` and `subject`, never because an email matches. An error or an answer of
+   * another form refuses. It may be asked more than once for one ID-JAG, and its answer stays in the token until that
+   * expires.
+   */
+  resolvePerson?: (person: AssertedPerson) => AssertedPersonAnswer | Promise<AssertedPersonAnswer>;
   /**
    * Keep `wag` entries in the token storage and write them at runtime through the `WagRegistry` service; its presence
    * enables WAG. Needs `JWT_SECRET` and a token storage with compare-and-set (Redis, Upstash, SQLite, D1 or Durable
@@ -139,3 +157,61 @@ export interface AssertionGrantEntryFields extends AssertionGrantKeySource {
   /** The claim that tells apart the entries of one profile on one issuer. */
   match?: unknown;
 }
+
+/**
+ * An entry `assertionGrants.resolveIssuer` answers. Its people are the provider's, and `subjectPrefix` tells them from
+ * those of every other entry. With a tenant it names the `organization` that tenant belongs to.
+ */
+export type IdJagResolvedEntry = IdJagGrantEntry & { subjects?: 'provider'; subjectPrefix: string } & (
+    { organization: string } | { tenant?: undefined; audTenants?: undefined; tenants?: undefined }
+  );
+
+/** What `assertionGrants.resolveIssuer` answers: the issuer's entry, or nothing for an issuer it does not know. */
+export type IdJagEntryAnswer = IdJagResolvedEntry | null | undefined;
+
+/** The person of a verified ID-JAG, as `assertionGrants.resolvePerson` is asked about them. */
+export interface AssertedPerson {
+  /** The identity provider that named them: the entry's `issuer`. */
+  readonly issuer: string;
+  /** Their subject at that provider, without the entry's `subjectPrefix`. It names them only together with `issuer`. */
+  readonly subject: string;
+  /** The entry's `id` and `organization`, when it has them. */
+  readonly entryId?: string;
+  readonly organization?: string;
+  readonly email?: string;
+  /** Whether the provider said that the email is theirs (`email_verified: true`). */
+  readonly emailVerified: boolean;
+  readonly name?: string;
+  /** The tenant the entry or the ID-JAG puts them in. */
+  readonly tenant?: string;
+  /** The client that redeems the ID-JAG. */
+  readonly clientId: string;
+  /** The scopes the token gets, unless the answer names fewer. */
+  readonly scopes: readonly string[];
+}
+
+/** A user of this server, as they sign in without an ID-JAG. */
+export interface ResolvedPerson {
+  /** Their `sub` when they sign in here. */
+  sub: string;
+  /**
+   * For a user who signs in through `auth.providers`, one provider or several: the issuer that names them at sign-in,
+   * which is the provider's `issuer` (its token endpoint when it has none) or one of its `additionalIssuers`. Without
+   * it, `sub` is a user your own login names, or in remote mode one of the provider.
+   */
+  issuer?: string;
+  /**
+   * Their tenant. One the entry or the ID-JAG names already can only be confirmed, and an entry with `tenants` allows
+   * only those. An entry without them lets `auth.tenant` read no other claim of this user, such as `email`, so answer
+   * the tenant here then.
+   */
+  tenant?: string;
+  /** The scopes they may have; the token gets those of its scopes that are listed. */
+  scopes?: string[];
+  /** The email of your own user record, never the one you were asked with: rules may tell your users apart by it. */
+  email?: string;
+  name?: string;
+}
+
+/** `false`: this server has no account for them, the client gets `access_denied`. Undefined: as without the callback. */
+export type AssertedPersonAnswer = ResolvedPerson | false | undefined;

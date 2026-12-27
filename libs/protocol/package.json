@@ -53,7 +53,7 @@
     },
     "#mcp-server": {
       "types": "./src/node-mcp-server.ts",
-      "workerd": "./src/node-mcp-server.ts",
+      "workerd": "./src/browser-mcp-server.ts",
       "browser": "./src/browser-mcp-server.ts",
       "require": "./src/lazy-mcp-server.ts",
       "import": "./src/node-mcp-server.ts",

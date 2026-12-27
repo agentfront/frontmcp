@@ -83,6 +83,15 @@ describe('bundle.schema', () => {
       expect(result.success).toBe(false);
     });
 
+    it('rejects a baseUrl with a fragment, behind which a path is never sent, and takes one with a query', () => {
+      const withBaseUrl = (baseUrl: string) => ({ ...validBundle, services: [{ id: 'billing', baseUrl }] });
+      const result = resolvedBundleSchema.safeParse(withBaseUrl('https://api.example.com/v1#top'));
+      expect(result.error?.issues.map(({ path, message }) => [path.join('.'), message])).toEqual([
+        ['services.0.baseUrl', 'baseUrl must not have a fragment: the path is added to its end'],
+      ]);
+      expect(resolvedBundleSchema.safeParse(withBaseUrl('https://proxy.example.com/?url=')).success).toBe(true);
+    });
+
     it('rejects bad generatedAt', () => {
       const result = resolvedBundleSchema.safeParse({ ...validBundle, generatedAt: 'yesterday' });
       expect(result.success).toBe(false);

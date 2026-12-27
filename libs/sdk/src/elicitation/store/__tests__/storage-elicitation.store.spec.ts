@@ -34,6 +34,8 @@ describe('StorageElicitationStore', () => {
   });
 
   describe('a question asked while the one before it is deleted', () => {
+    const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+
     /** Reads or deletes at once, or so late that a test can store something in between. */
     class LateStorage extends MemoryStorageAdapter {
       late: Promise<void> | undefined;
@@ -41,35 +43,37 @@ describe('StorageElicitationStore', () => {
       constructor(
         private readonly isLate: 'reads' | 'deletes',
         private readonly comparesInOneStep: boolean,
+        private readonly lateKeys = '',
       ) {
         super();
       }
 
       override async get(key: string) {
         const value = await super.get(key);
-        if (this.isLate === 'reads') await this.late;
+        if (this.isLate === 'reads' && key.includes(this.lateKeys)) await this.late;
         return value;
       }
 
       override async delete(key: string) {
-        if (this.isLate === 'deletes') await this.late;
+        if (this.isLate === 'deletes' && key.includes(this.lateKeys)) await this.late;
         return super.delete(key);
       }
 
       override async deleteIfEquals(key: string, expected: string) {
         if (!this.comparesInOneStep) throw new StorageNotSupportedError('deleteIfEquals', 'this storage');
-        if (this.isLate === 'deletes') await this.late;
+        if (this.isLate === 'deletes' && key.includes(this.lateKeys)) await this.late;
         return super.deleteIfEquals(key, expected);
       }
     }
 
-    const asked = (elicitId: string): PendingElicitRecord => ({
+    const asked = (elicitId: string, questionId?: string): PendingElicitRecord => ({
       elicitId,
       sessionId: testSessionId,
       createdAt: Date.now(),
       expiresAt: Date.now() + 300_000,
       message: 'Go on?',
       mode: 'form',
+      ...(questionId && { questionId }),
     });
 
     it.each([
@@ -96,6 +100,109 @@ describe('StorageElicitationStore', () => {
       expect(await lateStore.getPending(testSessionId, 'second')).toEqual(second);
       await adapter.disconnect();
     });
+
+    it.each([
+      ['reads late', new LateStorage('reads', true), 'first'],
+      ['deletes late', new LateStorage('deletes', true), 'first'],
+      ['deletes late, and is not told which one to delete', new LateStorage('deletes', true), undefined],
+      ['reads late, and has no compare-and-delete', new LateStorage('reads', false), 'first'],
+      ['deletes the record under its id late', new LateStorage('deletes', true, 'pending-elicit'), 'first'],
+    ])('is kept when it has the same id, in a storage that %s', async (_storage, adapter, elicitId) => {
+      await adapter.connect();
+      const lateStore = new StorageElicitationStore(createRootStorage(adapter));
+      await lateStore.setPending(asked('first', 'question 1'));
+      let goOn: () => void = () => undefined;
+      adapter.late = new Promise((resolve) => (goOn = resolve));
+
+      const deleted = lateStore.deletePending(testSessionId, elicitId, elicitId && 'question 1');
+      await tick();
+      const again = asked('first', 'question 2');
+      await lateStore.setPending(again);
+      goOn();
+      await deleted;
+
+      expect(await lateStore.getPending(testSessionId)).toEqual(again);
+      expect(await lateStore.getPending(testSessionId, 'first')).toEqual(again);
+      await adapter.disconnect();
+    });
+
+    it('is kept when the one before it is read as its time is over', async () => {
+      const adapter = new LateStorage('reads', true);
+      await adapter.connect();
+      const lateStore = new StorageElicitationStore(createRootStorage(adapter));
+      const first = { ...asked('first', 'question 1'), expiresAt: Date.now() + 2_000 };
+      await lateStore.setPending(first);
+      let goOn: () => void = () => undefined;
+      adapter.late = new Promise((resolve) => (goOn = resolve));
+
+      const read = lateStore.getPending(testSessionId, 'first');
+      await tick();
+      const again = asked('first', 'question 2');
+      await lateStore.setPending(again);
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(first.expiresAt + 1);
+      goOn();
+      try {
+        expect(await read).toBeNull();
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(await lateStore.getPending(testSessionId)).toEqual(again);
+      expect(await lateStore.getPending(testSessionId, 'first')).toEqual(again);
+      await adapter.disconnect();
+    });
+
+    it.each([
+      ['names both ids', 'first'],
+      ['names the question alone', undefined],
+    ])('is kept when the deletion of the one before it begins later and %s', async (_which, elicitId) => {
+      const again = asked('first', 'question 2');
+      await store.setPending(asked('first', 'question 1'));
+      await store.setPending(again);
+
+      await store.deletePending(testSessionId, elicitId, 'question 1');
+      expect(await store.getPending(testSessionId)).toEqual(again);
+      expect(await store.getPending(testSessionId, 'first')).toEqual(again);
+
+      await store.deletePending(testSessionId, elicitId, 'question 2');
+      expect(await store.getPending(testSessionId)).toBeNull();
+      expect(await store.getPending(testSessionId, 'first')).toBeNull();
+    });
+
+    it.each([
+      ['never ends', () => new Promise<void>(() => undefined)],
+      ['fails', () => Promise.reject(new Error('The store is out of reach'))],
+    ])('waits for nothing, nor does the answer to the one before it, when its deletion %s', async (_how, late) => {
+      const adapter = new LateStorage('deletes', true);
+      await adapter.connect();
+      const lateStore = new StorageElicitationStore(createRootStorage(adapter));
+      await lateStore.setPending(asked('first', 'question 1'));
+      const again = asked('first', 'question 2');
+      const isStored = new Promise<void>((resolve, reject) => {
+        const heard = () => void lateStore.setPending(again).then(resolve, reject);
+        void lateStore.subscribeResult('first', heard, testSessionId, 'question 1');
+      });
+      adapter.late = late();
+      adapter.late.catch(() => undefined);
+
+      lateStore.publishResult('first', testSessionId, { status: 'decline' }, 'question 1').catch(() => undefined);
+
+      await isStored;
+      expect(await lateStore.getPending(testSessionId, 'first')).toEqual(again);
+      await adapter.disconnect();
+    });
+  });
+
+  it.each([
+    ['names the question it answers', 'question 1'],
+    ['names none', undefined],
+  ])('hands an answer on as it is when it %s', async (_which, questionId) => {
+    const heard = jest.fn();
+    await store.subscribeResult('elicit-1', heard, testSessionId, 'question 1');
+
+    await store.publishResult('elicit-1', testSessionId, { status: 'accept', content: { count: 1 } }, questionId);
+
+    expect(heard.mock.calls).toEqual([[{ status: 'accept', content: { count: 1 } }]]);
   });
 
   describe('pending elicitation', () => {

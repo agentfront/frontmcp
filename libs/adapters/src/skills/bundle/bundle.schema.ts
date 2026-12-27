@@ -68,7 +68,11 @@ const serviceDescriptorSchema = z
       .min(1)
       .max(128)
       .regex(/^[a-zA-Z0-9_-]+$/, 'service id must be alphanumeric / `-` / `_`'),
-    baseUrl: z.string().url().max(2048),
+    baseUrl: z
+      .string()
+      .url()
+      .max(2048)
+      .refine((v) => !v.includes('#'), { message: 'baseUrl must not have a fragment: the path is added to its end' }),
     description: z.string().max(4096).optional(),
   })
   .strict();

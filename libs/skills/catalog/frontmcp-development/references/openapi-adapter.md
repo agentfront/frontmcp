@@ -66,24 +66,29 @@ operation's schema before any request goes out: a value outside an `enum` or a m
 `Invalid arguments for tool '<name>': <field>: <problem>` (up to 1.9.1 such arguments were sent as given).
 Every limit counts, also in a part of the schema without a `type`, beside a `$ref`, `enum` or `const`, and in combined
 schemas. `not` (other than `not: {}`), `if` with `then` or `else`, a `$ref` that names nothing in the document, a
-pattern whose matching time can grow out of proportion to the value, a `type` that no
-value of the `enum` or `const` beside it has (`type: string` with `enum: [1, 2]`), `unevaluatedProperties` or
+`type` that no value of the `enum` or `const` beside it has (`type: string` with `enum: [1, 2]`), `unevaluatedProperties` or
 `unevaluatedItems` beside a combined schema, and `additionalProperties: false` for the properties a combined schema
 adds are left to the API, each by itself; a warning at startup names them: `[createRefund] Arguments are not checked
-against /properties/code/pattern of the input schema, only by the API`.
+against /properties/code/not of the input schema, only by the API`.
 A mistake in the document (`type: int`, `enum: []`, a pattern that JavaScript can't read) is left out of the tool, and
 another warning names its place in the document: `[OpenAPI Adapter: petstore] The spec has
 mistakes in its schemas, so a tool can take a value that only the API refuses (/paths/~1pets/get/parameters/0/schema/type)`.
 A `summary` or `description` of an operation that is no text is named the same way, and the tool is made as if it were
 absent (since 2.0). A `pattern` matches whole Unicode characters, as JSON Schema wants (since 2.0), or, if it is
 only valid without that, as a plain JavaScript regular expression. One that is only valid with it, such as
-`[\u{1F600}-\u{1F64F}]`, is left to the API: the warning about unchecked arguments names it. A property name is
-matched with `patternProperties` up to 1,024 characters; a call with a longer one is refused, unless the `properties` or
-`required` beside the patterns have it (since 2.0).
+`[\u{1F600}-\u{1F64F}]`, is left to the API: the warning about unchecked arguments names it. A call whose texts would take
+too long to match with the patterns is refused and not sent (since 2.0): 200,000,000 steps for all of them together, about
+a second. A warning at startup names the patterns it finds to be too slow for 1,000 characters, such as `^([^,]+,?)+$`.
 `format` is not enforced (an annotation in JSON Schema 2020-12), a `oneOf` passes when any branch matches, and a
 credential argument (`securitySchemesInInput`) may be left out when the server supplies the credential. A required
 parameter with a spec `default` that the model leaves out is sent with that default (up to 1.9.2 the call failed with
 `Required query parameter '<name>' … is missing`).
+
+An operation that makes no tool (a security scheme or a place of a parameter that can't be used) is named by its place
+in the document in another warning at startup, and its reason is written to the console.
+Where the document requires a security scheme and defines none, a warning names the operations that are called without a
+credential: `staticAuth`, `authProviderMapper` and `securityResolver` can't fill them. Define the scheme in
+`components.securitySchemes` of the document or of an overlay.
 
 A header the HTTP client, a credential or a proxy sets (`Accept`, `Content-Type`, `Authorization`, `Host`,
 `X-Forwarded-*`, ...) is not an input (send it with `additionalHeaders`, `headersMapper` or a security scheme), nor is

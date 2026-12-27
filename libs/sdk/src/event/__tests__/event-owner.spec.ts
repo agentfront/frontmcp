@@ -332,7 +332,7 @@ describe('the owner of a stored subscription', () => {
       const record = { principalKey: `principal:${IDP}#ada`, subscriber: subscriber(IDP, claims) };
 
       expect(ownerAuthInfoOf(server, record)?.clientId).toBe(isSaid ? 'ada' : undefined);
-      expect(saysWhoseUser).toHaveBeenCalledWith(claims);
+      expect(saysWhoseUser).toHaveBeenCalledWith({ ...claims, sub: 'ada' });
     });
 
     it('finds who named the user beside a `sub` claim that is a mapped one', () => {

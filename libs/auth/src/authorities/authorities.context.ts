@@ -229,10 +229,10 @@ export interface AuthoritiesContextBuilderOptions {
   claimsResolver?: ClaimsResolverFn;
   relationshipResolver?: RelationshipResolver;
   /**
-   * Whether an issuer other than the server's own may place its users in a tenant. Without it, the claim
-   * `claimsMapping.tenantId` names counts only for the server's own users.
+   * Whether an issuer other than the server's own may place its users in a tenant, for a caller with these claims.
+   * Without it, the claim `claimsMapping.tenantId` names counts only for the server's own users.
    */
-  mayIssuerNameTenant?: (issuer: string, tenant: string) => boolean;
+  mayIssuerNameTenant?: (issuer: string, tenant: string, claims: Readonly<Record<string, unknown>>) => boolean;
 }
 
 /**
@@ -341,15 +341,16 @@ export class AuthoritiesContextBuilder {
   unlistedTenantOf(authInfo: Partial<AuthInfoLike>): string | undefined {
     const principalIssuer = principalIssuerOf(authInfo);
     if (this.claimsResolver || principalIssuer === undefined) return undefined;
-    const tenant = this.claimedTenantOf(mergedClaimsOf(authInfo, resolveAuthUser(authInfo)));
-    return tenant === undefined || this.mayIssuerNameTenant(principalIssuer, tenant) ? undefined : tenant;
+    const claims = mergedClaimsOf(authInfo, resolveAuthUser(authInfo));
+    const tenant = this.claimedTenantOf(claims);
+    return tenant === undefined || this.mayIssuerNameTenant(principalIssuer, tenant, claims) ? undefined : tenant;
   }
 
   /** The tenant the claim `claimsMapping.tenantId` names, when the issuer that named the user may name it. */
   private mappedTenantOf(claims: Record<string, unknown>, principalIssuer: string | undefined): string | undefined {
     const tenant = this.claimedTenantOf(claims);
     if (tenant === undefined || principalIssuer === undefined) return tenant;
-    return this.mayIssuerNameTenant(principalIssuer, tenant) ? tenant : undefined;
+    return this.mayIssuerNameTenant(principalIssuer, tenant, claims) ? tenant : undefined;
   }
 
   /** The tenant the claim `claimsMapping.tenantId` names, whoever issued it. */

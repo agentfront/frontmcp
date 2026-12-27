@@ -218,15 +218,15 @@ describe('WAG registry startup', () => {
   it('fails when auth.tenant cannot read back the tenant of a stored entry', () => {
     const grants = { issuers: [], registry: { admins: [] } };
 
-    expect(() => checkWagRegistryTenantSetup(grants, () => undefined, {})).toThrow(WagStartupError);
-    expect(() => checkWagRegistryTenantSetup(grants, 'org', {})).not.toThrow();
+    expect(() => checkWagRegistryTenantSetup(grants, () => undefined)).toThrow(WagStartupError);
+    expect(() => checkWagRegistryTenantSetup(grants, 'org')).not.toThrow();
   });
 
   it('starts with a tenant function that knows only real tenants, and checks each tenant a write stores', () => {
     const grants = { issuers: [], registry: { admins: [] }, tenantClaim: 'org' };
     const knownTenants = (claims: Record<string, unknown>) => (claims['org'] === 'acme' ? 'acme' : undefined);
 
-    expect(() => checkWagRegistryTenantSetup(grants, knownTenants, {})).not.toThrow();
+    expect(() => checkWagRegistryTenantSetup(grants, knownTenants)).not.toThrow();
     const readsBack = wagRegistryTenantReadsBack(grants, knownTenants, {});
     expect(readsBack?.('acme')).toBe(true);
     expect(readsBack?.('globex')).toBe(false);

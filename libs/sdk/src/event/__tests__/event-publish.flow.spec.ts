@@ -9,6 +9,7 @@ import { generateStandardWebhookSecret, signingKeyOf, verifyWebhookSignature } f
 
 import { renewBeforeTerminatedNotice } from '../../__test-utils__/helpers/event-terminated-notice.helpers';
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { type LocalPrimaryAuth } from '../../auth/instances/instance.local-primary-auth';
 import {
   App,
   Event,
@@ -841,6 +842,7 @@ describe('events:publish', () => {
           { matched: 0 },
         );
         await expect(subscriptions().store.get(legacy.id)).resolves.toBeUndefined();
+        expect((await deliveries(1))[0].json['type']).toBe('terminated');
       });
 
       it('leaves a person-owned subscription alone, with no registry read', async () => {
@@ -865,6 +867,23 @@ describe('events:publish', () => {
         await expect(subscriptions().store.get(kept.id)).resolves.toBeDefined();
         live.mockRestore();
       });
+    });
+
+    it('neither delivers to nor ends a subscription whose owner could not be checked, and serves the others', async () => {
+      const [unchecked, checked] = [await subscribed(), await subscribed({ subscriber: owner('bob') })];
+      const mayKeep = jest
+        .spyOn(scope.auth as unknown as LocalPrimaryAuth, 'checkAssertedOwner')
+        .mockImplementation(async (subscriber) => {
+          if ((subscriber as EventSubscriber).sub === 'ada') throw new Error('database down');
+          return { mayStay: true };
+        });
+
+      const occurrence = { orderId: 'o-unchecked', status: 'paid' };
+      expect((await publisher().publish(orderCreated, occurrence)).matched).toBe(1);
+
+      expect((await deliveries(1))[0].headers['x-mcp-subscription-id']).toBe(checked.id);
+      await expect(subscriptions().store.get(unchecked.id)).resolves.toBeDefined();
+      mayKeep.mockRestore();
     });
 
     it('neither delivers to nor ends a subscription whose check could not be made', async () => {
