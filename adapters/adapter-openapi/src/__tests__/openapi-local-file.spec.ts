@@ -1,11 +1,14 @@
 /**
  * `url` takes a local file, as its JSDoc says: an absolute path, a path relative to the working directory, or a
  * `file:` URL. External `$ref`s, which the default `refResolution` leaves unresolved, are named in one warning.
+ * A YAML document can use merge keys, and from OpenAPI 3.1 on the text beside a `$ref` describes the input.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+import { FrontMcpToolTokens } from '@frontmcp/sdk';
 
 import OpenapiAdapter, { specFilePath } from '../openapi.adapter';
 import { createMockLogger } from './fixtures';
@@ -110,5 +113,62 @@ describe('OpenapiAdapter — a spec from a local file', () => {
 
     expect(JSON.stringify(adapter['generator']?.getDocument())).toContain('petName');
     expect(logger.warn.mock.calls.map(([message]) => String(message)).join('\n')).not.toContain('unresolved');
+  });
+});
+
+describe('OpenapiAdapter — a YAML document from a local file', () => {
+  const orders = (version: string, properties: string) => `openapi: ${version}
+info: { title: Orders, version: '1.0.0' }
+x-audit: &audit
+  reason: { type: string }
+  changedBy: { type: string }
+components:
+  schemas:
+    Address: { type: object, description: An address, properties: { city: { type: string } } }
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { ${properties} } }
+      responses: { '200': { description: ok } }
+`;
+
+  /** The inputs of the one tool the adapter makes of `text`. */
+  async function inputsOf(text: string) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-openapi-yaml-'));
+    try {
+      const url = path.join(dir, 'openapi.yaml');
+      await writeFile(url, text);
+      const adapter = new OpenapiAdapter({
+        name: 'yaml-file',
+        baseUrl: 'https://api.example.com',
+        url,
+        logger: createMockLogger(),
+      } as never);
+      const { tools = [] } = await adapter.fetch();
+      expect(tools).toHaveLength(1);
+      return (tools[0] as unknown as Record<symbol, { rawInputSchema: { properties: Record<string, object> } }>)[
+        FrontMcpToolTokens.metadata
+      ].rawInputSchema.properties;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('adds the fields of a merge key to the inputs', async () => {
+    const inputs = await inputsOf(orders('3.0.3', '<<: *audit, name: { type: string }'));
+    expect(Object.keys(inputs)).toEqual(['reason', 'changedBy', 'name']);
+  });
+
+  it.each([
+    ['3.0.3', 'An address'],
+    ['3.1.0', 'Where to send the invoice'],
+  ])('describes an input with a text beside its $ref in OpenAPI %s as "%s"', async (version, description) => {
+    const billing = `{ $ref: '#/components/schemas/Address', description: Where to send the invoice }`;
+    const inputs = await inputsOf(orders(version, `billing: ${billing}`));
+    expect(inputs['billing']).toMatchObject({ description, properties: { city: { type: 'string' } } });
   });
 });
