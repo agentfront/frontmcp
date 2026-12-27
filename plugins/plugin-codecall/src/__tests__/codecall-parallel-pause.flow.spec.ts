@@ -359,9 +359,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
 
       const paused = await call(client, 'codecall:execute', { script });
 
-      // A failed parallel() ends the script with its first failure on node-vm, and with its list of failures on the interpreter.
       expect(paused).toMatchObject({
-        status: runtime === 'node-vm' ? 'tool_error' : 'runtime_error',
+        status: 'tool_error',
         paused: { call: { position: 3, tool: 'orders.refund' } },
       });
       expect(['o1', 'o2', 'o3', 'o4', 'o5'].map((id) => ran('orders.refund', id))).toEqual([1, 1, 0, 1, 1]);

@@ -283,9 +283,9 @@ pauses at that call, and a resume answers the others from the record and runs on
 five calls whose third needs approval resolves, once a person approves it, to the same five results, and only the third
 call runs. Several calls that stop: the run pauses at the first in call order (a `needs_approval` first); the others did
 not run and are asked again on resume, so it may pause again at the next, one approval at a time. A refusal the script
-got (refused input, `needs_changes`, `denied`) pauses the run only when the script ended with it, alone or in the failed
-`parallel()`'s error, and made no call after; on `node-vm` such a run answers `tool_error` (its first failure), on
-`interpreter` `runtime_error` (the list of failures). The wait ends before the review hook times out
+got (refused input, `needs_changes`, `denied`) pauses the run only when the script ended with it, alone or as the first
+failure of a `parallel()`, and made no call after; for refused input such a run answers `tool_error`. The wait ends
+before the review hook times out
 (`review.timeoutMs`, 30 s by default) and with `vm.timeoutMs`; a call still running then keeps the run from pausing,
 and it answers as before. A record with calls after the paused one pauses only when the run made them within 5 s of its
 first call, fewer than 100 of them, within `vm.rapidEnumerationThreshold`. Up to 1.13 a stopping call inside a

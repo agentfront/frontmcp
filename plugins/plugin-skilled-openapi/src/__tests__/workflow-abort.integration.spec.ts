@@ -120,7 +120,7 @@ describe('run_workflow and the requests of a workflow that ends', () => {
 
     expect(result.structuredContent).toMatchObject({
       success: false,
-      error: `Execution timed out after ${mockWorkflowTimeLimitMs}ms`,
+      error: `Script execution timed out after ${mockWorkflowTimeLimitMs}ms`,
     });
     expect(sentRequests.map((request) => request.url)).toEqual([`${SERVICE_URL}/reports`]);
     expect(sentRequests[0]?.signal.aborted).toBe(true);
