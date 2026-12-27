@@ -18,15 +18,15 @@ type AnswerCheck<Value> =
 const MAX_WARNINGS = 20;
 const MAX_WARNING_LENGTH = 300;
 
-/** What the validators say of a valid schema that they do not check, in the message alone. */
+/** What the validators say of a schema that they do not check, in the message alone. */
 const NOT_CHECKED_MESSAGE = /^(?:Unresolved \$ref |JSON Schema declares an unsupported dialect )/;
 
 /**
  * The client's own validator, with the limits of `compileVerdict` and `matchLimitCheck`. The call has run when its answer
  * comes, so an answer above a limit is given on without a check, and a debug line says why.
  *
- * The answers for a valid schema that can't be checked are given on too, and a warning says why, once for each reason. For
- * one that is not valid, `getValidator` throws: the client then refuses each call of that tool before it goes out.
+ * The answers for a schema that can't be checked are given on too, and a warning says why, once for each reason. Where a
+ * mistake in it is found first, `getValidator` throws: the client then refuses each call of that tool before it goes out.
  *
  * @param source - Whose tools the client calls, as the lines name it, such as `The remote app "crm"`
  */
@@ -88,5 +88,6 @@ export function answerValidatorOf(source: string, logger: Pick<FrontMcpLogger, '
 
 function isNotChecked(error: unknown): error is Error {
   if (!(error instanceof Error)) return false;
-  return error instanceof EntrySchemaError || 'missingRef' in error || NOT_CHECKED_MESSAGE.test(error.message);
+  if (error instanceof EntrySchemaError) return error.message.includes('cannot be checked');
+  return 'missingRef' in error || NOT_CHECKED_MESSAGE.test(error.message);
 }

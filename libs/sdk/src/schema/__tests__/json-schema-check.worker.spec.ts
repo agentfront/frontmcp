@@ -126,6 +126,22 @@ describe('compileJsonSchemaCheck with the validator of a browser or a Worker', (
     expect(getValidator(list)({ list: [] })).toMatchObject({ valid: false });
   });
 
+  it('refuses a schema with a $dynamicRef that is no text, also for the answers of a remote tool', () => {
+    const warn = jest.fn();
+    const { getValidator } = answerValidatorOf('The remote app "crm"', { debug: jest.fn(), warn });
+    const refusal = expect.objectContaining({
+      code: 'ENTRY_SCHEMA_INVALID',
+      message: 'The $dynamicRef of a JSON Schema must be a text.',
+    });
+
+    for (const $dynamicRef of [5, null, ['cannot be checked']]) {
+      const schema = { type: 'object', properties: { value: { $dynamicRef } } };
+      expect(() => compileJsonSchemaCheck(schema)).toThrow(refusal);
+      expect(() => getValidator(schema)).toThrow(refusal);
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a $dynamicRef', { $dynamicRef: '#item' }, 'A JSON Schema with the $dynamicRef "#item" cannot be checked'],
     ['a $ref that leads nowhere', { $ref: '#/$defs/missing' }, 'Unresolved $ref "#/$defs/missing"'],

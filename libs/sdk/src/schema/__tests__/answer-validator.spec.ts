@@ -66,6 +66,7 @@ describe('answerValidatorOf', () => {
     ['an unknown type', { type: 'total' }],
     ['a pattern that is none', { type: 'string', pattern: '(' }],
     ['a $ref that is no text', { $ref: 5 }],
+    ['a $dynamicRef that is no text', { $dynamicRef: 5 }],
   ])('refuses a schema with %s before the call', (_name, value) => {
     const logger = createMockLogger();
     const { getValidator } = answerValidatorOf('The server', logger);

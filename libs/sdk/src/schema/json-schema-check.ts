@@ -471,6 +471,7 @@ function compileForWorker(
 function refuseDynamicRef(schema: JsonSchemaObject): void {
   const dynamicRef = dynamicRefIn(schema, 'cfworker');
   if (dynamicRef === undefined) return;
+  if (typeof dynamicRef !== 'string') throw new EntrySchemaError('The $dynamicRef of a JSON Schema must be a text.');
   throw new EntrySchemaError(
     `A JSON Schema with the $dynamicRef ${JSON.stringify(dynamicRef)} cannot be checked in a Worker or a browser. ` +
       'Refer to the schema with $ref.',
