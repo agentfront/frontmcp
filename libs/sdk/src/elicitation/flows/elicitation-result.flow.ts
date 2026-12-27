@@ -23,6 +23,8 @@ const inputSchema = z.object({
   requestId: z.union([z.string(), z.number()]).optional(),
   /** The elicitation the answer is for: when given, it is checked against that elicitation's record only */
   elicitId: z.string().optional(),
+  /** The question the answer is for: when given, it does not answer another one asked under the same elicitId */
+  questionId: z.string().optional(),
   /** The result from the client */
   result: z.object({
     action: z.enum(['accept', 'cancel', 'decline']),
@@ -43,6 +45,7 @@ const stateSchema = z.object({
   sessionId: z.string(),
   requestId: z.union([z.string(), z.number()]).optional(),
   elicitId: z.string().optional(),
+  questionId: z.string().optional(),
   action: z.enum(['accept', 'cancel', 'decline']),
   content: z.unknown().optional(),
   pendingRecord: z.any().optional() as z.ZodType<PendingElicitRecord | undefined>,
@@ -104,6 +107,7 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
       sessionId: input.sessionId,
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(input.elicitId === undefined ? {} : { elicitId: input.elicitId }),
+      ...(input.questionId === undefined ? {} : { questionId: input.questionId }),
       action: input.result.action,
       content: input.result.content,
     });
@@ -124,10 +128,13 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
       throw new ElicitationStoreNotInitializedError();
     }
 
-    const { requestId, elicitId } = this.state;
+    const { requestId, elicitId, questionId } = this.state;
     const found = await store.getPending(sessionId, elicitId);
     // A response under another id answers another request, not the pending one
-    const pendingRecord = found && (requestId === undefined || found.requestId === requestId) ? found : undefined;
+    const isAnswered =
+      (requestId === undefined || found?.requestId === requestId) &&
+      (questionId === undefined || found?.questionId === questionId);
+    const pendingRecord = found && isAnswered ? found : undefined;
     this.state.set('pendingRecord', pendingRecord);
 
     if (!pendingRecord) {

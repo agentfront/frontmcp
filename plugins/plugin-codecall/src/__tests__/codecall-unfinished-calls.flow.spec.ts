@@ -276,7 +276,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])(
           : {
               message:
                 'Tool "labels.void" needs a person\'s approval, but labels.mail already started in this script; once ' +
-                'approved, the whole script, labels.mail included, would run again',
+                'approved, the whole script, those calls included, would run again',
               suggestion: `labels.mail already started; send ${only}. ${UNFINISHED.tool}`,
             },
       );
