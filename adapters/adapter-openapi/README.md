@@ -1374,8 +1374,8 @@ branch matches. A keyword that can't be checked is left to the API by itself: `n
 has (of `type: string` with `enum: [1, 2]` only the `enum` is checked), `unevaluatedProperties` or `unevaluatedItems`
 beside a combined schema, `additionalProperties: false` for the properties a combined schema adds, and a pattern that is
 only valid with Unicode, such as `[\u{1F600}-\u{1F64F}]`. With `loadOptions: { dereference: false }`, so is a `$ref` into
-the document; in a schema that `schemaTransforms.input` returns, also in a changed copy of the one it is given, `#` is
-that schema, and it is checked. One warning at startup names up to ten of the places:
+the document; in a schema that `schemaTransforms.input` returns, also where that is the one it is given, `#` is that
+schema, and it is checked. One warning at startup names up to ten of the places:
 
 ```text
 [createRefund] Arguments are not checked against /properties/code/not of the input schema, only by the API

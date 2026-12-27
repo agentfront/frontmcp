@@ -801,11 +801,9 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     let newOutputSchema = tool.outputSchema as JsonSchemaType | undefined;
 
     // 1. Apply input schema transforms
-    if (opts.input) {
-      const inputTransform = this.collectInputSchemaTransform(tool);
-      if (inputTransform) {
-        newInputSchema = inputTransform(newInputSchema, ctx);
-      }
+    const inputTransform = this.collectInputSchemaTransform(tool);
+    if (inputTransform) {
+      newInputSchema = inputTransform(newInputSchema, ctx);
     }
 
     // 2. Apply output schema transforms
@@ -816,8 +814,8 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
       }
     }
 
-    // If nothing changed, return original tool
-    if (newInputSchema === tool.inputSchema && newOutputSchema === tool.outputSchema) {
+    // If nothing changed, return original tool. An input transform can change the schema that it is given, and return it
+    if (!inputTransform && newOutputSchema === tool.outputSchema) {
       return tool;
     }
 
@@ -831,7 +829,7 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
         ...tool.metadata,
         adapter: {
           ...(tool.metadata as ExtendedToolMetadata).adapter,
-          isInputSchemaGiven: newInputSchema !== tool.inputSchema,
+          isInputSchemaGiven: inputTransform !== undefined,
         },
       },
     } as ExtendedMcpOpenAPITool;

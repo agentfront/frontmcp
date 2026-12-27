@@ -30,6 +30,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { assertObjectInputJsonSchema, requiredJsonSchema, resolveEntrySchema } from '../schema/entry-schema';
+import { safeParseGiven } from '../schema/parse-given';
 import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { promptClassHooksJoin } from './flows/get-prompt.flow';
 import { buildParsedPromptResult } from './prompt.utils';
@@ -134,7 +135,7 @@ export class PromptInstance extends PromptEntry {
   override async parseArguments(args?: Record<string, string>): Promise<Record<string, unknown>> {
     const { argsSchema } = this.metadata;
     if (argsSchema === undefined) return this.listedArguments(args);
-    const parsed = await resolveEntrySchema(argsSchema).zod.safeParseAsync(args ?? {});
+    const parsed = await safeParseGiven(resolveEntrySchema(argsSchema).zod, args ?? {});
     if (!parsed.success) throw new InvalidInputError('Invalid prompt arguments', parsed.error.issues);
     return parsed.data as Record<string, unknown>;
   }

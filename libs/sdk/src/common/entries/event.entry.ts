@@ -1,5 +1,5 @@
 import type { AuthoritiesMetadata } from '@frontmcp/auth';
-import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
+import { safeParseInput, toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 
 import type { EventContext } from '../interfaces';
@@ -13,6 +13,13 @@ type JsonSchema = Record<string, unknown>;
 function toObjectSchema(schema: EventSchemaType): z.ZodObject {
   const isZodSchema = typeof (schema as { safeParse?: unknown }).safeParse === 'function';
   return isZodSchema ? (schema as z.ZodObject) : z.object(schema as z.ZodRawShape);
+}
+
+/** What the schema makes of a value that a caller sends, or its ZodError thrown. */
+function parsedInput(schema: z.ZodObject, value: unknown): Record<string, unknown> {
+  const parsed = safeParseInput(schema, value);
+  if (!parsed.success) throw parsed.error;
+  return parsed.data;
 }
 
 /** The JSON Schema of a zod object or raw shape. */
@@ -57,13 +64,12 @@ export abstract class EventEntry extends BaseEntry<EventRecord, EventContext, Ev
   /** The arguments of a subscription, validated against `inputSchema`; an event without one takes none. */
   parseArguments(args: Record<string, unknown>): Record<string, unknown> {
     const { inputSchema } = this.metadata;
-    const schema = inputSchema ? toObjectSchema(inputSchema) : z.object({}).strict();
-    return schema.parse(args) as Record<string, unknown>;
+    return parsedInput(inputSchema ? toObjectSchema(inputSchema) : z.object({}).strict(), args);
   }
 
   /** The `data` of an occurrence, validated against `payloadSchema`. */
   parsePayload(data: unknown): Record<string, unknown> {
-    return toObjectSchema(this.metadata.payloadSchema).parse(data) as Record<string, unknown>;
+    return parsedInput(toObjectSchema(this.metadata.payloadSchema), data);
   }
 
   /** The declared argument schema, or an empty closed object for an event that takes no arguments. */

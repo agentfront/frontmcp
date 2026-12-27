@@ -8,7 +8,7 @@
  * and result decoration.
  */
 import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import {
   frameworkMcpError,
   MCP_20260728_ERROR_CODES,
@@ -248,11 +248,11 @@ function invalidParamsOf(
   schema: McpHandler['requestSchema'],
   body: Record<string, unknown>,
 ): InvalidRequestParamsError | undefined {
-  const issues = [schema.safeParse(body), MRTR_PARAMS_SCHEMA.safeParse(body)].flatMap((parsed) =>
-    parsed.success ? [] : parsed.error.issues,
+  const issues = [safeParseInput<unknown>(schema, body), safeParseInput<unknown>(MRTR_PARAMS_SCHEMA, body)].flatMap(
+    (parsed) => (parsed.success ? [] : parsed.error.issues),
   );
   if (issues.length === 0) return undefined;
-  const problems = issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+  const problems = issues.map(({ path, message }) => (path.length > 0 ? `${path.join('.')}: ${message}` : message));
   return new InvalidRequestParamsError(`Invalid params: ${problems.join('; ')}`, issues);
 }
 

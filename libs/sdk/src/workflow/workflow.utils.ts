@@ -8,6 +8,7 @@ import { extendedWorkflowMetadata, FrontMcpWorkflowTokens } from '../common/toke
 import { InvalidEntityError, InvalidInputError } from '../errors';
 import { refuseClassHooks } from '../hooks/entry-class-hooks';
 import { resolveEntrySchema } from '../schema/entry-schema';
+import { safeParseGiven } from '../schema/parse-given';
 
 export function collectWorkflowMetadata(cls: WorkflowType): WorkflowMetadata {
   const extended = getMetadata(extendedWorkflowMetadata, cls);
@@ -64,7 +65,7 @@ export async function parseWorkflowInput(
 ): Promise<Record<string, unknown>> {
   const schema = workflow.metadata.inputSchema;
   if (!schema) return input ?? {};
-  const parsed = await resolveEntrySchema(schema).zod.safeParseAsync(input ?? {});
+  const parsed = await safeParseGiven(resolveEntrySchema(schema).zod, input ?? {});
   if (!parsed.success) {
     throw new InvalidInputError(`Invalid input for workflow "${workflow.name}"`, parsed.error.issues);
   }

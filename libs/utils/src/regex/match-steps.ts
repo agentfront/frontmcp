@@ -103,14 +103,21 @@ const LINEAR_COPIES = 8;
 const COUNTED_COPIES = [64, 8, 0];
 const MAX_FIXED_COPIES = 64;
 /** The size of a pattern: its steps, those on all ways from each one to the next characters, and its groups in groups. */
-const MAX_LINEAR_STEPS = 5_000;
-const MAX_STEPS = 200_000;
-const MAX_WORK = 500_000;
+const MAX_STEPS = 50_000;
+const MAX_WORK = 100_000;
 const MAX_DEPTH = 200;
 /** The most ways that can be open for one character: how often linear matching reads it at most. */
 const MAX_LINEAR_WAYS = 16;
-const MAX_LINEAR_WORK = 200_000;
-const MAX_WORK_FOR_WAYS = 20_000;
+/** What it can take to show that, for a pattern and for each of its characters: usual patterns take 7 for a character. */
+const LINEAR_WORK = 1_000;
+const LINEAR_WORK_FOR_CHARACTER = 20;
+/** The most for one pattern, and for all patterns of a schema. */
+const MAX_LINEAR_WORK = 20_000;
+const MAX_LINEAR_WORK_OF_SCHEMA = 2_000_000;
+/** What it takes to know which characters an atom takes, as steps of the pattern: only once for the same atoms. */
+const STEPS_FOR_ATOM = 10;
+/** What it takes to read a pattern, as steps of the matcher: for each of its steps, and each one on the ways between. */
+const STEPS_TO_READ = 100;
 /** What it takes to count, as steps of the matcher: for each step that is open at a character, and for each turn. */
 const STEPS_TO_COUNT = 20;
 const STEPS_TO_TURN = 100;
@@ -122,29 +129,88 @@ const WORK_FOR_MATCH = 10;
 /** V8 interprets a pattern the first time, at a tenth of the speed, unless the text has a thousand characters. */
 const SHORT_TEXT_LENGTH = 1_000;
 const STEPS_FOR_FIRST_TEXT = 10;
-/** How many steps a pattern keeps by the character that leads to them, and how many all patterns keep. */
+/** How many steps a pattern keeps by the character that leads to them, and how many all patterns do. */
+const MAX_FOUND = 200_000;
+/** The size of all patterns that are kept, and how many characters they have. */
 const MAX_KEPT = 200_000;
-const MAX_KEPT_BY_ALL = 2_000_000;
+const MAX_KEPT_LENGTH = 2_000_000;
 
 /** All but `v`, whose classes this can't read. `g`, `y` and `d` don't change the steps. */
 const KNOWN_FLAGS = /^[dgimsuy]*$/;
 
 /** Schemas repeat their patterns, and a document is read more than once. */
-const areLinear = new Map<string, boolean>();
-const counters = new Map<string, StepCounter | undefined>();
+const proofs = new Map<string, LinearProof>();
 const MAX_KNOWN = 1_000;
+/** A longer pattern is not kept, but read again. */
+export const MAX_KNOWN_LENGTH = 10_000;
 const MAX_SAMPLES = 8;
-let keptByAll = 0;
+
+/** The patterns that were read, until they are too many or too big: then all of them have to be read again. */
+class KeptPatterns {
+  private readonly patterns = new Map<string, ReadPattern>();
+  private size = 0;
+  private length = 0;
+
+  get(key: string): ReadPattern | undefined {
+    return this.patterns.get(key);
+  }
+
+  add(key: string, read: ReadPattern): void {
+    const size = read.counter?.size ?? 0;
+    this.size += size;
+    this.length += key.length;
+    if (this.size > MAX_KEPT || this.length > MAX_KEPT_LENGTH || this.patterns.size >= MAX_KNOWN) {
+      this.patterns.clear();
+      this.size = size;
+      this.length = key.length;
+    }
+    this.patterns.set(key, read);
+  }
+
+  /** Drops what was found by character with any pattern: that is little work to find again. */
+  forgetFound(): void {
+    for (const { counter } of this.patterns.values()) counter?.forgetFound();
+  }
+}
+
+const kept = new KeptPatterns();
+let foundByAll = 0;
+
+/** Whether it is shown that the time to match a pattern grows in proportion to the text, and what it took to know. */
+interface LinearProof {
+  isLinear: boolean;
+  work: number;
+}
 
 /** Whether it is shown that the time to match `pattern` grows in proportion to the text. */
-export function isShownLinear(pattern: RegExp): boolean {
-  return remember(areLinear, pattern, () => {
-    const isLinear = unlessNotRead(() => {
-      const reader = new PatternReader(pattern, LINEAR_COPIES, MAX_LINEAR_STEPS);
+export const isShownLinear = (pattern: RegExp): boolean => proofOf(pattern).isLinear;
+
+/**
+ * {@link isShownLinear} for the patterns of one schema. Where they take more than {@link MAX_LINEAR_WORK_OF_SCHEMA},
+ * nothing is shown of the others. A pattern that is known takes as much as a new one: the same schema has the same answers.
+ */
+export class LinearPatterns {
+  private work = 0;
+
+  has(pattern: RegExp): boolean {
+    if (this.work > MAX_LINEAR_WORK_OF_SCHEMA) return false;
+    const { isLinear, work } = proofOf(pattern);
+    this.work += work;
+    return isLinear;
+  }
+}
+
+function proofOf(pattern: RegExp): LinearProof {
+  return remember(proofs, pattern, () => {
+    const maxWork = Math.min(LINEAR_WORK + LINEAR_WORK_FOR_CHARACTER * pattern.source.length, MAX_LINEAR_WORK);
+    const proof = unlessNotRead(() => {
+      const reader = new PatternReader(pattern, LINEAR_COPIES, maxWork);
       const start = reader.read();
-      return !reader.hasLongTurns && new LinearReader(start).isLinear();
+      if (reader.hasLongTurns) return { isLinear: false, work: reader.work };
+      const linear = new LinearReader(start, maxWork);
+      return { isLinear: linear.isLinear(), work: reader.work + linear.work };
     });
-    return isLinear ?? false;
+    return proof ?? { isLinear: false, work: maxWork };
   });
 }
 
@@ -166,7 +232,7 @@ const ONCE: Matching = { times: 1, slowest: 0 };
 /** The cost is Infinity where it is more than `limit`, or where the pattern is too big to count. */
 export function matchStepsOf(pattern: RegExp, text: string, limit: number, matching = ONCE): MatchCost {
   const price = priceOf(text.length, matching);
-  const { steps, work } = counterOf(pattern)?.count(text, limit, price) ?? { steps: Infinity, work: 0 };
+  const { steps, work } = readPattern(pattern).counter?.count(text, limit, price) ?? { steps: Infinity, work: 0 };
   const cost = costOf(steps, price) + work;
   if (cost > limit) return { cost: Infinity, slowest: Infinity };
   return { cost, slowest: price.first > 0 ? Math.max(steps, matching.slowest) : matching.slowest };
@@ -185,31 +251,61 @@ function priceOf(length: number, matching: Matching): Price {
 const costOf = (steps: number, { times, slowest, first }: Price): number =>
   steps * times + (first > 0 && steps > slowest ? (steps - slowest) * first : 0);
 
-/** Whether a text of `length` characters that repeats one or two can take more than `limit` steps, with no match. */
-export function canTakeMoreSteps(pattern: RegExp, length: number, limit: number): boolean {
-  const counter = counterOf(pattern);
-  if (!counter) return true;
+/**
+ * Whether a text of `length` characters that repeats one or two can take more than `limit` steps, with no match, and what
+ * it took to find that, as steps of the matcher.
+ */
+export function tryRepeatedTexts(pattern: RegExp, length: number, limit: number): { isSlow: boolean; steps: number } {
+  const { counter, work } = readPattern(pattern);
+  let steps = work * STEPS_TO_READ;
+  if (!counter) return { isSlow: true, steps };
   const price = priceOf(length, ONCE);
-  return counter.samples.some(
-    (sample) => counter.countAll(sample.repeat(length / sample.length), limit, price).steps === Infinity,
-  );
+  const isSlow = counter.samples.some((sample) => {
+    const counted = counter.countAll(sample.repeat(length / sample.length), limit, price);
+    steps += counted.work;
+    return counted.steps === Infinity;
+  });
+  return { isSlow, steps };
 }
 
-function counterOf(pattern: RegExp): StepCounter | undefined {
-  if (keptByAll > MAX_KEPT_BY_ALL) {
-    counters.clear();
-    keptByAll = 0;
+/** A pattern that was read to count its steps, and what that took; no counter where the pattern is too big. */
+interface ReadPattern {
+  counter?: StepCounter;
+  work: number;
+}
+
+/**
+ * What it takes to read the patterns of one value, as steps of the matcher. A pattern is read again where so many others
+ * come between that it is not kept. What was read before the value does not count: the same value takes the same steps.
+ */
+export class PatternReads {
+  private readonly kept = new KeptPatterns();
+
+  stepsToRead(pattern: RegExp): number {
+    const key = String(pattern);
+    if (this.kept.get(key)) return 0;
+    const read = readPattern(pattern);
+    this.kept.add(key, read);
+    return read.work * STEPS_TO_READ;
   }
-  return remember(counters, pattern, () => {
-    for (const copies of COUNTED_COPIES) {
-      const counter = unlessNotRead(() => new StepCounter(pattern, copies));
-      if (counter) return counter;
-    }
-    return undefined;
-  });
+}
+
+function readPattern(pattern: RegExp): ReadPattern {
+  const key = String(pattern);
+  const known = kept.get(key);
+  if (known) return known;
+  const read: ReadPattern = { work: 0 };
+  for (const copies of COUNTED_COPIES) {
+    read.counter = unlessNotRead(() => new StepCounter(pattern, copies));
+    read.work += read.counter?.size ?? MAX_STEPS + MAX_WORK;
+    if (read.counter) break;
+  }
+  kept.add(key, read);
+  return read;
 }
 
 function remember<Value>(known: Map<string, Value>, pattern: RegExp, read: () => Value): Value {
+  if (pattern.source.length > MAX_KNOWN_LENGTH) return read();
   const key = String(pattern);
   if (known.has(key)) return known.get(key) as Value;
   const value = read();
@@ -261,6 +357,11 @@ class PatternReader {
     this.flags = this.hasModifiers ? [`s${unicode}`, `is${unicode}`] : [flags.replace(/[dgmy]/g, '')];
   }
 
+  /** What it took to read the pattern, in steps of it. */
+  get work(): number {
+    return this.size + STEPS_FOR_ATOM * this.known.size;
+  }
+
   /** The first step: the pattern at the start of the text, or after any characters. */
   read(): Step {
     const pattern = this.alternatives();
@@ -281,8 +382,12 @@ class PatternReader {
   }
 
   private step(kind: Step['kind'], ...next: Step[]): Step {
-    if (++this.size > this.maxSize) throw new NotReadError();
+    this.count();
     return { kind, next, ways: 0, nextWays: 0 };
+  }
+
+  private count(): void {
+    if (++this.size > this.maxSize) throw new NotReadError();
   }
 
   private take(token: RegExp): RegExpExecArray | null {
@@ -304,13 +409,18 @@ class PatternReader {
     return {
       least: options.reduce((least, option) => Math.min(least, option.least), Infinity),
       most: options.reduce((most, option) => Math.max(most, option.most), 0),
-      build: (next) => this.step('fork', ...options.map((option) => option.build(next))),
+      build: (next) => {
+        const fork = this.step('fork');
+        for (const option of options) fork.next.push(option.build(next));
+        return fork;
+      },
     };
   }
 
   private sequence(): Part {
     const parts: Part[] = [];
     while (this.at < this.source.length && !'|)'.includes(this.source[this.at])) parts.push(this.repeated(this.part()));
+    if (parts.length === 0) return this.nothing();
     if (this.isBackwards) parts.reverse();
     return {
       least: parts.reduce((sum, { least }) => sum + least, 0),
@@ -319,8 +429,17 @@ class PatternReader {
     };
   }
 
+  /** An empty alternative, or a part with `{0}`. It has no step of its own, but counts as one. */
+  private nothing(): Part {
+    const build = (next: Step) => {
+      this.count();
+      return next;
+    };
+    return { ...NOTHING_READ, build };
+  }
+
   private part(): Part {
-    // Each is a step at least, unless `{0}` follows, so a pattern with more of them is left before they are all kept
+    // Each is a step at least, so a pattern with more of them is left before they are all kept
     if (++this.parts > this.maxSize) throw new NotReadError();
     const char = this.source[this.at];
     if (char === '(') return this.group();
@@ -384,10 +503,11 @@ class PatternReader {
     const isLazy = lazy !== '';
     const min = sign ? Number(sign === '+') : Number(least);
     const max = sign ? (sign === '?' ? 1 : Infinity) : isRange ? Number(most || Infinity) : min;
+    if (max === 0) return this.nothing();
     const read = { least: part.least * min, most: part.most === 0 ? 0 : part.most * max };
     const isFixed = min === max && part.least === part.most && this.maxCopies > 0;
     const maxCopies = isFixed ? MAX_FIXED_COPIES : this.maxCopies;
-    if (max <= maxCopies || max === 0) return { ...read, build: (next) => this.copies(part, min, max, isLazy, next) };
+    if (max <= maxCopies) return { ...read, build: (next) => this.copies(part, min, max, isLazy, next) };
     // Of a part that can be empty, `(a?){30}`, each copy has its own ways: 2^30 of them take 15 characters
     const before = Math.max(part.least === 0 ? min - 1 : Math.min(min - 1, maxCopies), 0);
     const isExact = max === Infinity && before >= min - 1;
@@ -425,8 +545,11 @@ class PatternReader {
     if (!found) {
       const readers = this.flags.map((flags) => new RegExp(`^(?:${atom})$`, flags));
       let chars = ASCII_OR_SPACE.test(atom) ? 0n : OTHERS;
+      // A character that means itself is no other one, unless case is ignored
+      const isItself = atom.length === 1 && atom !== '.' && !this.flags.some((flags) => flags.includes('i'));
       COMPARED.forEach((char, index) => {
-        if (readers.some((reader) => reader.test(char))) chars |= 1n << BigInt(index);
+        const isTaken = isItself ? char === atom : readers.some((reader) => reader.test(char));
+        if (isTaken) chars |= 1n << BigInt(index);
       });
       found = { chars, reader: readers[0] };
       this.known.set(atom, found);
@@ -484,14 +607,17 @@ function beginRound(step: Step, begun: Set<Step>): (() => void) | undefined {
 
 /** Follows the steps of one pattern for every text at once. */
 class LinearReader {
-  private work = 0;
+  work = 0;
   private readonly first: Step[];
   /** Every step that reads, by its number. */
   private readonly ids = new Map<Step, number>();
   /** The steps from which the pattern can still fail: from any other the match is found, whatever text follows. */
   private readonly undecided: Set<Step>;
 
-  constructor(start: Step) {
+  constructor(
+    start: Step,
+    private readonly maxWork: number,
+  ) {
     this.first = this.readsOf(start, true).steps;
     const all = new Set(this.first);
     for (const read of all) this.readsOf(read.next[0]).steps.forEach((next) => all.add(next));
@@ -508,13 +634,13 @@ class LinearReader {
 
   private count(work = 1): void {
     this.work += work;
-    if (this.work > MAX_LINEAR_WORK) throw new NotReadError();
+    if (this.work > this.maxWork) throw new NotReadError();
   }
 
   private readsOf(step: Step, isAtStart = false): Reads {
-    if (isAtStart) return readsFrom(step, true, MAX_LINEAR_WORK);
+    if (isAtStart) return readsFrom(step, true, this.maxWork);
     if (!step.reads) {
-      step.reads = readsFrom(step, false, MAX_LINEAR_WORK);
+      step.reads = readsFrom(step, false, this.maxWork);
       this.count(step.reads.visited);
     }
     return step.reads;
@@ -563,9 +689,8 @@ class LinearReader {
     return isMerging ? this.hasFewWays() : hasFewPartners(openWith);
   }
 
-  /** Whether there is no text that leaves more ways open, as far as this can tell with little work. */
+  /** Whether there is no text that leaves more ways open. */
   private hasFewWays(): boolean {
-    const lastWork = this.work + MAX_WORK_FOR_WAYS;
     const seen = new Set<string>();
     const open = [countOf(this.first.map((step) => [step, 1]))];
     for (const ways of open) {
@@ -576,7 +701,7 @@ class LinearReader {
       if (seen.has(key)) continue;
       seen.add(key);
       const count = [...ways.values()].reduce((sum, there) => sum + there, 0);
-      if (count > MAX_LINEAR_WAYS || this.work > lastWork) return false;
+      if (count > MAX_LINEAR_WAYS) return false;
       for (const chars of this.setsOf([...ways.keys()])) {
         const next: [Step, number][] = [];
         for (const [step, there] of ways) {
@@ -650,7 +775,9 @@ class StepCounter {
   private readonly canStop: boolean;
   /** Texts to repeat: see {@link PatternReader.samples}. */
   readonly samples: string[];
-  private kept = 0;
+  /** Its steps, and those on all ways between the characters. */
+  readonly size: number;
+  private found = 0;
 
   constructor(pattern: RegExp, maxCopies: number) {
     const reader = new PatternReader(pattern, maxCopies, MAX_STEPS);
@@ -676,7 +803,7 @@ class StepCounter {
       }
     }
     this.heads = [...all];
-    keptByAll += work + reader.size;
+    this.size = work + reader.work;
   }
 
   /** The steps up to the first match, or on every way where there may be none, or where that is little anyway. */
@@ -795,12 +922,25 @@ class StepCounter {
     const known = reads.after[char];
     if (known) return known;
     const after = reads.steps.filter((step) => takes(step, char)).map(({ next }) => next[0]);
-    if (this.kept < MAX_KEPT) {
-      this.kept += after.length + 1;
-      keptByAll += after.length + 1;
+    if (this.found < MAX_FOUND) {
+      if (foundByAll > MAX_FOUND) {
+        kept.forgetFound();
+        foundByAll = 0;
+      }
+      this.found += after.length + 1;
+      foundByAll += after.length + 1;
       reads.after[char] = after;
     }
     return after;
+  }
+
+  forgetFound(): void {
+    if (this.found === 0) return;
+    this.found = 0;
+    for (const { reads, readsAtStart } of this.heads) {
+      if (reads) reads.after = [];
+      if (readsAtStart) readsAtStart.after = [];
+    }
   }
 }
 

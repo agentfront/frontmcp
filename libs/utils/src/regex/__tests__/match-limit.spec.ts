@@ -373,6 +373,31 @@ describe('matchLimitCheck, for a schema with a keyword that is not followed', ()
     }
   });
 
+  it.each<[string, Json]>([
+    ['examples', { examples: [{ pattern: SLOW }] }],
+    ['an example', { example: { pattern: SLOW } }],
+    ['a default', { default: { pattern: SLOW } }],
+  ])('has no limit for a $dynamicRef where only %s has such a pattern, and no $ref leads there', (_name, values) => {
+    const schema = { items: { $dynamicRef: '#a' }, ...values };
+    const [at] = Object.keys(values).map((keyword) => (keyword === 'examples' ? '#/examples/0' : `#/${keyword}`));
+
+    expect(matchLimitCheck(schema)).toBeUndefined();
+    expect(uncountedKeywordIn({ ...schema, not: { $ref: at } }, 'ajv')).toEqual({
+      keyword: '$dynamicRef',
+      path: '/items',
+    });
+  });
+
+  it.each<[string, Json]>([
+    ['a definition', { $defs: { a: { $dynamicAnchor: 'a', pattern: SLOW } } }],
+    ['a keyword of your own', { 'x-form': { a: { $dynamicAnchor: 'a', pattern: SLOW } } }],
+  ])('refuses every value for a $dynamicRef beside %s with such a pattern', (_name, keywords) => {
+    expect(uncountedKeywordIn({ items: { $dynamicRef: '#a' }, ...keywords })).toEqual({
+      keyword: '$dynamicRef',
+      path: '/items',
+    });
+  });
+
   it.each(schemas)('has no limit without such a pattern, beside the %s at %s', (_keyword, _path, schema) => {
     const free = { ...schema, properties: { name: { pattern: '^[a-z]+$' } } };
 
@@ -460,10 +485,38 @@ describe('slowPatternsIn', () => {
     },
   );
 
+  it('names a long pattern in each schema and place that has it', () => {
+    const pattern = `^(a|a)*(?:${Array.from({ length: 2_000 }, (_, index) => `w${index}`).join('|')})$`;
+    const schema = { pattern, items: { pattern } };
+    const places = [
+      { pattern, path: '' },
+      { pattern, path: '/items' },
+    ];
+
+    expect([slowPatternsIn(schema), slowPatternsIn(schema)]).toEqual([places, places]);
+  });
+
   it('reads a schema that refers to itself', () => {
     const node: Json = { pattern: '^(a|a)*$' };
     node['anyOf'] = [node];
 
     expect(slowPatternsIn(node)).toEqual([{ pattern: '^(a|a)*$', path: '' }]);
+  });
+
+  it('has room for 100 patterns for lists in a minute, not for 400, and starts again in the next one', () => {
+    const start = Date.now();
+    const clock = jest.spyOn(Date, 'now');
+    const namesOneAfter = (lists: number, minute: number): boolean => {
+      clock.mockReturnValue(start + minute * 61_000);
+      const pattern = (index: number) => `^[^,]+(,\\s*[^,]+)*${minute}_${index}$`;
+      slowPatternsIn({ anyOf: Array.from({ length: lists }, (_, index) => ({ pattern: pattern(index) })) });
+      return slowPatternsIn({ pattern: `^(a|a)*${minute}$` }).length > 0;
+    };
+
+    try {
+      expect([namesOneAfter(100, 1), namesOneAfter(400, 2), namesOneAfter(0, 3)]).toEqual([true, false, true]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

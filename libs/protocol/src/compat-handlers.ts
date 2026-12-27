@@ -9,6 +9,8 @@
  */
 import type { BaseContext, StandardSchemaV1 } from '@modelcontextprotocol/server';
 
+import { parseInput, type ZodType } from '@frontmcp/lazy-zod';
+
 import { ErrorCode, frameworkMcpError, toV1RequestError } from './compat-errors';
 import type { MessageExtraInfo, RequestHandlerExtra, RequestInfo } from './compat-types';
 
@@ -105,12 +107,12 @@ export function adaptRequestHandler(
  */
 function parseRequest(schema: MethodSchema, request: { method: string; params: Record<string, unknown> }): unknown {
   try {
-    return schema.parse(request);
+    return '_zod' in schema ? parseInput(schema as unknown as ZodType, request) : schema.parse(request);
   } catch (error) {
     const issues = (error as { issues?: Array<{ path?: PropertyKey[]; message?: string }> }).issues;
     if (!Array.isArray(issues) || issues.length === 0) throw error;
-    const problems = issues.map(
-      (issue) => `${(issue.path ?? []).map(String).join('.')}: ${issue.message ?? 'invalid'}`,
+    const problems = issues.map(({ path = [], message = 'invalid' }) =>
+      path.length > 0 ? `${path.map(String).join('.')}: ${message}` : message,
     );
     throw frameworkMcpError(ErrorCode.InvalidParams, `Invalid params: ${problems.join('; ')}`);
   }

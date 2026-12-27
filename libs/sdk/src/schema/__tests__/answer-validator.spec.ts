@@ -48,6 +48,20 @@ describe('answerValidatorOf', () => {
     ]);
   });
 
+  it('checks an answer with a schema that has references', () => {
+    const logger = createMockLogger();
+    const comment = { type: 'object', properties: { text: { type: 'string' }, reply: { $ref: '#/$defs/comment' } } };
+    const thread = { type: 'object', properties: { thread: { $ref: '#/$defs/comment' } }, $defs: { comment } };
+    const check = answerValidatorOf('The remote app "crm"', logger).getValidator(thread);
+
+    expect(check({ thread: { reply: { text: 'done' } } })).toMatchObject({ valid: true });
+    expect(check({ thread: { reply: { text: 5 } } })).toMatchObject({
+      valid: false,
+      errorMessage: 'data/thread/reply/text must be string',
+    });
+    expect(logger.debug).not.toHaveBeenCalled();
+  });
+
   it('refuses a schema that is not one before the call', () => {
     const validator = answerValidatorOf('A tool of this server', createMockLogger());
 
@@ -75,6 +89,33 @@ describe('answerValidatorOf', () => {
     expect([text('a').valid, count('a').valid]).toEqual([true, false]);
     expect([text(1).valid, count(1).valid]).toEqual([false, true]);
     expect(() => getValidator({ $ref: $id })).toThrow(/answer\.json/);
+  });
+
+  it.each(['https://json-schema.org/tool-answer', 'https://json-schema.org/draft/2020-12/answer#'])(
+    'checks an answer with a schema that refers to itself by its $id, %s',
+    ($id) => {
+      const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+      const done = { $ref: `${$id.replace('#', '')}#/$defs/flag` };
+      const check = getValidator({ $id, properties: { done }, $defs: { flag: { type: 'boolean' } } });
+
+      expect([check({ done: true }).valid, check({ done: 'yes' }).valid]).toEqual([true, false]);
+    },
+  );
+
+  it.each([
+    ['https://json-schema.org/draft/2020-12/schema', 'meta/validation'],
+    ['https://json-schema.org/draft/2019-09/schema', 'meta/validation'],
+    ['http://json-schema.org/draft-07/schema#', '#/definitions/limit'],
+  ])('checks an answer with its own schema where the $id of that is %s', ($id, $ref) => {
+    const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+    const definitions = { limit: { properties: { maximum: { type: 'number' } } } };
+    const check = getValidator({ $schema: $id, $id, required: ['maximum'], allOf: [{ $ref }], definitions });
+
+    expect([check({ maximum: 5 }).valid, check({ maximum: 'five' }).valid, check({}).valid]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 
   it('is what connect() checks the answers of tools with', async () => {

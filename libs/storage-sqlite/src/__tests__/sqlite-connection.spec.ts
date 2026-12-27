@@ -354,11 +354,11 @@ describe('shared SQLite connections', () => {
     it.each([
       [
         'SqliteKvStore',
-        (dbPath: string) => new SqliteKvStore({ path: dbPath, ttlCleanupIntervalMs: 10, busyTimeoutMs: 200 }),
+        (dbPath: string) => new SqliteKvStore({ path: dbPath, ttlCleanupIntervalMs: 10, busyTimeoutMs: 600 }),
       ],
       [
         'SqliteEventStore',
-        (dbPath: string) => new SqliteEventStore({ path: dbPath, ttlCleanupIntervalMs: 10, busyTimeoutMs: 200 }),
+        (dbPath: string) => new SqliteEventStore({ path: dbPath, ttlCleanupIntervalMs: 10, busyTimeoutMs: 600 }),
       ],
     ])("runs %s's sweep of expired rows on the queue, so it neither blocks nor throws", async (_store, open) => {
       const store = open(dbPath);
@@ -372,9 +372,10 @@ describe('shared SQLite connections', () => {
         lastTickAt = Date.now();
       }, 5);
       try {
-        await holdWriteLock(foreign, 400);
+        await holdWriteLock(foreign, 800);
         await new Promise((resolve) => setTimeout(resolve, 100));
-        expect(longestGapMs).toBeLessThan(150);
+        // A sweep that blocks does so for all of `busyTimeoutMs`
+        expect(longestGapMs).toBeLessThan(400);
         expect(kv.getDatabase().prepare("SELECT key FROM kv WHERE key = 'stale'").get()).toEqual(
           store instanceof SqliteKvStore ? undefined : { key: 'stale' },
         );
