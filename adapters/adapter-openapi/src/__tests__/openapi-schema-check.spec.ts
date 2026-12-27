@@ -514,8 +514,9 @@ describe('compileAnswerCheck', () => {
   });
 
   it('checks one with a schema that has an $id or an anchor inside, and an example with an id', () => {
-    const $defs = { mail: { ...mail, $id: 'https://example.com/mail.json', $anchor: 'mail', example: { id: '#1/a' } } };
-    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/mail' } } });
+    const address = { $id: 'https://example.com/address.json', $anchor: 'address', example: { id: '#1/a' } };
+    const $defs = { address: { ...address, $ref: '#/$defs/mail' }, mail };
+    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/address' } } });
 
     expect(check({ count: 1, to: 'a@b' })).toEqual({ ok: true, value: { count: 1, to: 'a@b' } });
     expect(check({ count: 1, to: 'ab' })).toMatchObject({ ok: false, problems: [{ path: ['to'] }] });

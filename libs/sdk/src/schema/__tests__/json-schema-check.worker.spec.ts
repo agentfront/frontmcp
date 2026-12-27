@@ -81,6 +81,30 @@ describe('compileJsonSchemaCheck with the validator of a browser or a Worker', (
     ).toThrow('A JSON Schema with the $dynamicRef "#a" cannot be checked in a Worker or a browser.');
   });
 
+  it.each(['example', 'default', 'x-form'])(
+    'takes a $dynamicRef in %s for one only where a $ref leads there',
+    (keyword) => {
+      const schema = { properties: { a: { type: 'string' } }, [keyword]: { $dynamicRef: '#node' } };
+      const check = compileJsonSchemaCheck(schema);
+
+      expect(check({ a: 'b' })).toBeUndefined();
+      expect(check({ a: 1 })?.length).toBeGreaterThan(0);
+      expect(() => compileJsonSchemaCheck({ ...schema, items: { $ref: `#/${keyword}` } })).toThrow(
+        'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser.',
+      );
+    },
+  );
+
+  it('takes a $dynamicRef in a keyword of your own for one beside a $ref to another document', () => {
+    const items = { $ref: 'https://example.com/other' };
+
+    expect(() => compileJsonSchemaCheck({ items, 'x-form': { $dynamicRef: '#node' } })).toThrow(
+      'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser.',
+    );
+    expect(() => compileJsonSchemaCheck({ items, example: { $dynamicRef: '#node' } })).not.toThrow();
+    expect(() => compileJsonSchemaCheck({ items, dependentRequired: { $dynamicRef: ['a'] } })).not.toThrow();
+  });
+
   it.each([
     ['dependentRequired', {}],
     ['dependencies', { $schema: 'http://json-schema.org/draft-07/schema#' }],

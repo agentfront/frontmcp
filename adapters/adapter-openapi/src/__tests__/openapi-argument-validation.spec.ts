@@ -11,6 +11,7 @@ import type { CallToolResult } from '@frontmcp/protocol';
 import { App, FrontMcpInstance, LogLevel, type DirectMcpServer } from '@frontmcp/sdk';
 
 import OpenapiAdapter from '../openapi.adapter';
+import type { JsonSchemaType } from '../openapi.types';
 import { createMockLogger } from './fixtures';
 
 const spec: OAS30.OpenAPIObject = {
@@ -391,5 +392,15 @@ describe('the arguments a tool does not check', () => {
     const schemaTransforms = { input: { global: () => ({ type: 'object', properties: { code: { $ref: '#' } } }) } };
 
     expect(await warningsFor({ type: 'string' }, { loadOptions, schemaTransforms })).toEqual([]);
+  });
+
+  it('bring no warning for a $ref that an input transform adds to the schema it is given, with references kept', async () => {
+    const toFirst = (schema: JsonSchemaType) => {
+      Object.assign(schema.properties ?? {}, { second: { $ref: '#/properties/code' } });
+      return schema;
+    };
+    const options = { loadOptions: { dereference: false }, schemaTransforms: { input: { global: toFirst } } };
+
+    expect(await warningsFor({ type: 'string' }, options)).toEqual([]);
   });
 });

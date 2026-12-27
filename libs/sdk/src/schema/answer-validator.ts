@@ -23,12 +23,12 @@ type AnswerCheck<Value> =
  * @param source - Whose tools the client calls, as the line names it, such as `The remote app "crm"`
  */
 export function answerValidatorOf(source: string, logger: Pick<FrontMcpLogger, 'debug'>): AnswerValidator {
-  let validator: AjvJsonSchemaValidator | undefined;
   return {
     getValidator<Value>(schema: object) {
-      // A validator keeps each schema under its `$id`: another tool with the same one would get its check, or refer to it
-      const own = hasAddress(schema) ? new AjvJsonSchemaValidator() : (validator ??= new AjvJsonSchemaValidator());
-      const unmatchedIn = matchLimitOf(schema, own);
+      // A validator keeps every schema it is given, each under its `$id`: those of a list of tools go with that list, and
+      // another tool with the same `$id` does not get this one's check, or refer to it
+      const validator = new AjvJsonSchemaValidator();
+      const unmatchedIn = matchLimitOf(schema, validator);
       const uncounted = unmatchedIn?.uncounted;
       if (uncounted) {
         throw new EntrySchemaError(
@@ -36,7 +36,7 @@ export function answerValidatorOf(source: string, logger: Pick<FrontMcpLogger, '
             'pattern that can take too long: the texts for it are not counted there.',
         );
       }
-      const check = own.getValidator<Value>(readableFor(own, schema));
+      const check = validator.getValidator<Value>(readableFor(validator, schema));
       return (value): AnswerCheck<Value> => {
         const unmatched = unmatchedIn?.(value);
         if (!unmatched) return check(value);
@@ -52,6 +52,3 @@ export function answerValidatorOf(source: string, logger: Pick<FrontMcpLogger, '
     },
   };
 }
-
-/** Whether a schema has an `$id`, in itself or in any part of it. */
-const hasAddress = (schema: object): boolean => JSON.stringify(schema).includes('"$id":');

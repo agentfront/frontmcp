@@ -22,6 +22,7 @@
  */
 
 export {
+  dynamicRefIn,
   MAX_MATCH_STEPS,
   matchLimitCheck,
   slowPatternsIn,

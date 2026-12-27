@@ -6,6 +6,7 @@ type Json = Record<string, unknown>;
 function read(root: Json, reader: SchemaReader | undefined = 'ajv'): unknown {
   const references = readReferences(root, reader);
   if ('unread' in references) return references.unread;
+  if (references.dynamic) return references.dynamic;
   return Object.fromEntries([...references.targets].map(([schema, to]) => [schema['title'], titleOf(to)]));
 }
 const titleOf = (schema: unknown) => (typeof schema === 'object' ? (schema as Json)['title'] : schema);
@@ -83,9 +84,30 @@ describe('readReferences', () => {
       '$ref',
       '/example/a',
     ],
-    ['a pointer with an escape', { $defs: { 'a b': to }, items: from('#/$defs/a%20b') }, '$ref'],
-    ['a pointer with a space', { $defs: { 'a b': to }, items: from('#/$defs/a b') }, '$ref'],
-    ['a pointer with another letter', { $defs: { é: to }, items: from('#/$defs/é') }, '$ref'],
+    ['a pointer with an escaped #', { $defs: { 'a#b': to }, items: from('#/$defs/a%23b') }, '$ref'],
+    ['a pointer with an escaped %', { $defs: { '100%': to }, items: from('#/$defs/100%25') }, '$ref'],
+    ['a pointer with an escaped /', { $defs: { a: { b: to } }, items: from('#/$defs/a%2Fb') }, '$ref'],
+    ['a pointer with an escaped ~', { $defs: { 'a/b': to }, items: from('#/$defs/a%7e1b') }, '$ref'],
+    ['a pointer with a tab', { $defs: { ab: to, 'a\tb': to }, items: from('#/$defs/a\tb') }, '$ref'],
+    ['a pointer with an escaped tab', { $defs: { 'a\tb': to }, items: from('#/$defs/a%09b') }, '$ref'],
+    ['a pointer with a space at its end', { $defs: { 'a ': to }, items: from('#/$defs/a ') }, '$ref'],
+    ['a pointer with a line separator', { $defs: { a: to, 'a\u2028b': to }, items: from('#/$defs/a\u2028b') }, '$ref'],
+    [
+      'a pointer with an escaped line separator',
+      { $defs: { 'a\u2028b': to }, items: from('#/$defs/a%E2%80%A8b') },
+      '$ref',
+    ],
+    [
+      'a pointer with an escaped paragraph separator',
+      { $defs: { 'a\u2029b': to }, items: from('#/$defs/a%e2%80%a9b') },
+      '$ref',
+    ],
+    ['a pointer with an escape that is none', { $defs: { 'a%zz': to }, items: from('#/$defs/a%zz') }, '$ref'],
+    [
+      'a pointer with bytes that are no character',
+      { $defs: { 'a%E2%28': to }, items: from('#/$defs/a%E2%28') },
+      '$ref',
+    ],
     ['a name with a dot', { $defs: { a: { $id: 'a.json' } }, items: from('a.json') }, '$ref'],
     ['a name of no schema', { $defs: { a: to }, items: from('T0') }, '$ref'],
     [
@@ -134,6 +156,76 @@ describe('readReferences', () => {
     ],
   ])('names the keyword and its place for %s', (_name, schema, keyword, path = '/items') => {
     expect(read(schema)).toEqual({ keyword, path });
+  });
+
+  it.each([
+    ['a space', 'My Address', ['My Address', 'My%20Address']],
+    ['< and >', 'Page<User>', ['Page<User>', 'Page%3CUser%3E', 'Page%3cUser%3e']],
+    ['a +', 'Shop+Item', ['Shop+Item', 'Shop%2BItem', 'Shop%2bItem']],
+    ['a scope', '@shop/item', ['@shop~1item', '%40shop~1item']],
+    ['another script', '住所', ['住所', '%E4%BD%8F%E6%89%80', '%e4%bd%8f所']],
+    ['an accent', 'é', ['é', '%C3%A9']],
+    ['a letter that is escaped', 'ab', ['a%62', '%61%62']],
+  ])('follows a pointer to a name with %s', (_name, key, spellings) => {
+    for (const spelling of spellings) {
+      const schema = { $defs: { [key]: { properties: { a: to } } }, items: from(`#/$defs/${spelling}/properties/a`) };
+
+      expect(read(schema)).toEqual({ from: 'to' });
+      expect(read({ $id: 'https://a.com/b', ...schema })).toEqual({ from: 'to' });
+    }
+  });
+
+  it.each([
+    ['one is the other with an escape', 'a<b', 'a%3Cb', 'a<b'],
+    ['one is the other with an escape, named so', 'a<b', 'a%3Cb', 'a%3Cb'],
+    ['one has half of a surrogate pair', 'a \ufffd', 'a \ud800', 'a \ufffd'],
+  ])('does not follow a pointer to one of two keys where %s', (_name, one, two, spelling) => {
+    const $defs = { a: { properties: { [one]: to, [two]: {} } } };
+
+    expect(read({ $defs, items: from(`#/$defs/a/properties/${spelling}`) })).toEqual({
+      keyword: '$ref',
+      path: '/items',
+    });
+  });
+
+  it('follows a pointer to one of two keys that no escape makes the same', () => {
+    const $defs = { 'e\u0301': {}, é: to, 'a<b': {}, 'c%zz': {} };
+
+    expect(read({ $defs, items: from('#/$defs/é') })).toEqual({ from: 'to' });
+  });
+
+  it('follows a pointer to a key of letters beside one that is the same with an escape', () => {
+    const properties = { name: to, 'n%61me': {} };
+
+    expect(read({ $defs: { 'a b': { properties } }, items: from('#/$defs/a b/properties/name') })).toEqual({
+      from: 'to',
+    });
+  });
+
+  it.each(['#/$defs/a+b', '#/$defs/a%2Bb', '#/$defs/@ab', '#/$defs/abé', 'https://a.com/b#/$defs/ab%C3%A9'])(
+    'follows a pointer beside the address of another part with one more character: %s',
+    ($id) => {
+      expect(read({ $defs: { ab: to, other: { $id } }, items: from('#/$defs/ab') })).toEqual({ from: 'to' });
+    },
+  );
+
+  it.each([
+    ['with escapes', '#/$defs/%E4%BD%8F%E6%89%80'],
+    ['with escapes again', '#/$defs/%25E4%25BD%258F%25E6%2589%2580'],
+    ['as it is', 'https://a.com/b#/$defs/住所'],
+    ['with white space', '#/$defs/住 所\n'],
+  ])('does not follow a pointer to a name that another part has as its address, %s', (_name, $id) => {
+    const schema = { $defs: { 住所: to }, items: from('#/$defs/住所') };
+
+    expect(read({ ...schema, examples: [{ $id: 'https://a.com/#/orders/5' }] })).toEqual({ from: 'to' });
+    expect(read({ ...schema, 'x-other': { $id } })).toEqual({ keyword: '$ref', path: '/items' });
+  });
+
+  it('does not follow a pointer with a space that another part has as its address, with an escape', () => {
+    const schema = { $defs: { 'a b': to }, items: from('#/$defs/a b') };
+
+    expect(read(schema)).toEqual({ from: 'to' });
+    expect(read({ ...schema, 'x-other': { $id: '#/$defs/a%20b' } })).toEqual({ keyword: '$ref', path: '/items' });
   });
 
   it.each<[string, string | undefined, Json]>([
@@ -240,6 +332,36 @@ describe('readReferences', () => {
     expect(read(schema)).toEqual({ from: 'to' });
     expect(read(schema, 'zod')).toEqual({ keyword: '$ref', path: '/items' });
     expect(readReferences(schema)).toEqual({ unread: { keyword: '$ref', path: '/items' } });
+  });
+
+  it('follows a pointer beside a property with the name of a keyword', () => {
+    const properties = {
+      id: { type: 'string' },
+      $id: { type: 'string' },
+      $anchor: { type: 'string' },
+      a: from('#/$defs/a'),
+    };
+
+    for (const reader of ['ajv', 'cfworker'] as const) {
+      expect(read({ $defs: { a: to }, properties }, reader)).toEqual({ from: 'to' });
+    }
+  });
+
+  it('does not follow a pointer that its own part and another one have as their address', () => {
+    const $defs = { a: { ...to, $id: '#/$defs/a' } };
+
+    expect(read({ $defs, items: from('#/$defs/a') })).toEqual({ from: 'to' });
+    expect(read({ 'x-other': { $id: '#/$defs/a' }, $defs, items: from('#/$defs/a') })).toEqual({
+      keyword: '$ref',
+      path: '/items',
+    });
+  });
+
+  it('reads a schema again that also stands below an $id', () => {
+    const shared = from('#/$defs/a');
+    const schema = { $defs: { a: to }, properties: { one: shared, two: { $id: 'T0', not: shared } } };
+
+    expect(read(schema)).toEqual({ keyword: '$ref', path: '/properties/two/not' });
   });
 
   it('takes any name of a definition for Zod', () => {
