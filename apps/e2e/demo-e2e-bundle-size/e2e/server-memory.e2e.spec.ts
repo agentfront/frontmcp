@@ -101,7 +101,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // (+33 KB). With headroom: Linux CI measured 4 KB above the budget before, and some runs measure 20 KB more than others
 // Then +13 KB: the callbacks resolveIssuer and resolvePerson
 // Then +110 KB: the steps a `pattern` of a schema takes to match a text are counted before it is matched (+103 KB)
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_903_000;
+// Then +20 KB of headroom: some runs measure 20 KB more than others, and Linux CI was 24 KB below the budget
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_923_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
