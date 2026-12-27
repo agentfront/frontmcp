@@ -54,14 +54,18 @@ import {
   reviewContextOf,
   type RunReviewCaller,
 } from '../review/create-run-review';
+import { anyCalled, EffectsOfRun, type EffectsSoFar } from '../review/effects-of-run';
 import { ApprovalServiceViewToken } from '../review/review-approvals';
 import { invocationScriptOf, reviewInvocation } from '../review/review-invocation';
 import {
   callsStillRunning,
   reviewDecisionOf,
   reviewResultOf,
+  saysOfCalls,
   unpausedResultOf,
+  withCallsNow,
   withNote,
+  withUnfinishedCalls,
   type CodeCallReviewResult,
 } from '../review/review-result';
 import CodeCallReviewService from '../review/review.service';
@@ -86,7 +90,7 @@ import {
   pendingCallOf,
   retrySourceOf,
   sentArgumentsOf,
-  stillUnderWay,
+  unfinishedCallsOf,
   type PausedRun,
 } from '../runs/run-pause';
 import type { CodeCallPausedRunRecord, CodeCallRunInput, CodeCallRunStore } from '../runs/run-record.store';
@@ -170,8 +174,10 @@ interface ReviewedAttempt {
   journal: RunJournal;
   review?: RunReview;
   budgets?: BudgetMeter;
-  /** The tools that are not read-only and reached their tool in the run, in the order they first did. */
-  effectsSoFar: () => readonly string[];
+  /** The tools that are not read-only and that the run called, and what its findings say of them. */
+  effects: EffectsOfRun;
+  /** Whether this caller can discover the tool, so that an answer may name it for a call that did not get there. */
+  maySee: (tool: string) => boolean;
   /** The approvals a person gave the run that no call spent, and by its place in the run the one each call spent. */
   approvals: { granted: Set<string>; spentAt: ReadonlyMap<number, string> };
   /** The calls that reached the host in the attempts before this one, after a person approved. */
@@ -192,7 +198,7 @@ interface ReviewedAttempt {
    * The tools with effects that calls other than the ones at `positions` reached in the run, with the calls at
    * `entered`, which a client signal stopped after they entered their tool.
    */
-  effectsBesides: (positions?: ReadonlySet<number>, entered?: ReadonlySet<number>) => readonly string[];
+  effectsBesides: (positions?: ReadonlySet<number>, entered?: ReadonlySet<number>) => EffectsSoFar;
 }
 
 /** Thrown by a run a client signal stopped: `result` is what its record keeps, `signal` what the client gets. */
@@ -244,23 +250,28 @@ function unretriedStopOf(attempt: ReviewedAttempt, isResumed: boolean): CodeCall
   if (stoppedFor === undefined) return undefined;
   // Only the call whose request goes out is asked again: a call beside it that asked too after it entered its tool ran
   const effects = attempt.effectsBesides(signalAt === undefined ? undefined : new Set([signalAt]), enteredAt);
-  if (!isResumed && effects.length === 0) return undefined;
-  return unwaitedStopOf(
-    attempt,
-    isResumed
-      ? 'the run could not be kept paused, and a retry could not go on with it'
-      : `${effects.map((name) => `"${name}"`).join(', ')} already ran, and a retry would run the script again`,
-  );
+  if (isResumed) {
+    return unwaitedStopOf(attempt, 'the run could not be kept paused, and a retry could not go on with it');
+  }
+  if (!anyCalled(effects)) return undefined;
+  const alreadyRan =
+    effects.ran.length > 0 ? `${effects.ran.map((name) => `"${name}"`).join(', ')} already ran, and ` : '';
+  return unwaitedStopOf(attempt, `${alreadyRan}a retry would run the script again`);
 }
 
 /** What a run answers instead of the signal it stopped for, when it cannot wait for the client for the reason `why`. */
-function unwaitedStopOf({ stoppedFor, result }: ReviewedAttempt, why: string): CodeCallExecuteResult | undefined {
+function unwaitedStopOf(
+  { stoppedFor, result, effects }: ReviewedAttempt,
+  why: string,
+): CodeCallExecuteResult | undefined {
   if (result.status !== 'tool_error') return undefined;
   const { toolName } = result.error;
   const needs = NEEDS_BY_CODE[signalCodeOf(stoppedFor)] ?? 'the client';
-  const message =
-    `Tool "${toolName}" needs ${needs}, which this run cannot wait for: ${why}. ` +
-    `Call "${toolName}" on its own with codecall.invoke, then run what is left of the script.`;
+  const message = effects.say(
+    (_, unfinished) =>
+      `Tool "${toolName}" needs ${needs}, which this run cannot wait for: ${why}. ` +
+      `Call "${toolName}" on its own with codecall.invoke, then run what is left of the script${unfinished}.`,
+  );
   return { status: 'tool_error', error: { ...result.error, message } };
 }
 
@@ -355,27 +366,29 @@ function unapprovedAttemptOf(attempt: ReviewedAttempt, reason: string, why: stri
 }
 
 /**
- * The result of a run that ended: the `denied` of one nobody approved also names the calls that ran before, with those
- * of the run it resumed that its script left out this time, and those that had not ended. These go on, also into their
- * tools: a person may have approved one of them. One that stays paused names none: its resume goes on from them, and a
- * new script with the calls that did not run would make the paused call too. Any result says so when the call the run was
- * resumed with corrected arguments for did not run with them.
+ * The result of a run that ended, with what it says of the run's calls as they stand now. One that failed names those
+ * that had not ended: after it, of the calls that had not reached their tools, only one that used an approval runs. The
+ * `denied` of a run nobody approved also names the calls that ran before, with those of the run it resumed that its
+ * script left out this time. One that stays paused names none: its resume goes on from them, and a new script with the
+ * calls that did not run would make the paused call too. Any result says so when the call the run was resumed with
+ * corrected arguments for did not run with them.
  */
 function endedResultOf(
   result: CodeCallExecuteResult,
-  { result: ended, journal, unapproved }: ReviewedAttempt,
+  { result: ended, journal, effects, maySee, unapproved }: ReviewedAttempt,
 ): CodeCallExecuteResult {
-  const notRun = correctedCallNotRunOf(journal, result.status);
+  const notRun = correctedCallNotRunOf(journal, result.status, maySee);
   if (notRun) {
     journal.callOff();
-    return withNote(ended, notRun);
+    return withNote(withCallsNow(ended, effects), notRun);
   }
-  if (!unapproved || result.status !== 'denied') return result;
+  const unfinished = unfinishedCallsOf(journal, maySee);
+  if (saysOfCalls(result, effects)) return withCallsNow(result, effects, unfinished);
+  if (!unapproved || result.status !== 'denied') return withUnfinishedCalls(result, unfinished);
   const ran = alreadyRanIn([...journal.entriesSoFar(), ...(journal.replay?.callsNotMade ?? [])]);
-  const underWay = journal.entriesSoFar().filter(({ kind, outcome }) => kind === undefined && outcome === 'unfinished');
-  if (!ran && underWay.length === 0) return result;
+  if (!ran && !unfinished) return result;
   const reason = `${result.reason}. ${ran ? `${ran}; send` : 'Send'} only the calls that did not run, in a new script`;
-  return { ...result, reason: underWay.length > 0 ? `${reason}. ${stillUnderWay(underWay)}` : reason };
+  return withUnfinishedCalls({ ...result, reason }, unfinished);
 }
 
 /** The approval a stopped run waits for: the one its result names, from its budgets or its review. */
@@ -580,23 +593,20 @@ export abstract class CodeCallScriptTool extends ToolContext {
         this.call.withdrawQuestions();
         attempt = { ...attempt, result: instead, stoppedFor: undefined, unapproved: attempt.askedClient };
       }
-      const { result: ended } = attempt;
-      const unpaused = endedResultOf(
-        unpausedResultOf(ended, pendingApprovalOf(attempt), attempt.effectsSoFar()),
-        attempt,
-      );
+      const { result: ended, effects } = attempt;
+      const unpaused = endedResultOf(unpausedResultOf(ended, pendingApprovalOf(attempt), effects), attempt);
       const paused =
         runs && !stoppedForClient ? this.pausedRunOf(runs, runOf(ended), attempt, input, resumed?.source) : undefined;
       run = paused?.run ?? runOf(unpaused);
       runId = runs ? await this.keepRun(runs, run, paused?.ttlSeconds, !resumed) : undefined;
-      const result = paused && runId ? ended : unpaused;
+      const result = paused && runId ? withCallsNow(ended, effects) : unpaused;
       const traceLines = traceOf(result.status, journal, trace);
       if ((review || budgets) && 'findings' in result && result.findings) spans?.recordFindings(result.findings);
-      // A call still on its way to its tool goes on after its run, so it counts as one that reached it
+      // A call that has not ended may have acted, or still may after a script that returned
       if ((runId && run.pause) || journal.close().some(({ outcome }) => outcome === 'unfinished'))
         this.call.used = true;
       // A retry of the request, sent because another part of it asked the client for something, repeats no call
-      if (attempt.effectsSoFar().length > 0) this.call.next = { runId: this.scriptRunId, ended: true };
+      if (effects.any()) this.call.next = { runId: this.scriptRunId, ended: true };
       const kept = keptNamesOf(journal.entriesOfRun);
       const pausedAnswer = runId && run.pause && { paused: pausedAnswerOf(run.pause) };
       return {
@@ -644,7 +654,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
   private unaskedApprovalOnRetry(attempt: ReviewedAttempt, isCorrected: boolean): CodeCallExecuteResult | undefined {
     const { result } = attempt;
     if (result.status !== 'needs_approval') return undefined;
-    if (this.runRequest !== undefined && !isCorrected && attempt.effectsSoFar().length === 0) return undefined;
+    if (this.runRequest !== undefined && !isCorrected && !attempt.effects.any()) return undefined;
     return this.unaskedApproval(attempt, result.reason, NOT_PAUSED_REASON).result;
   }
 
@@ -936,7 +946,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       // On 2026-07-28 the retry runs the script again, and it can pause once a call that was too slow ends in time
       const mayPause = isRetried && pendingCallOf(attempt.result.status, attempt.journal, { onceSettled: true });
       if (!next && !mayPause) {
-        if (!isRetried && attempt.effectsSoFar().length > 0) break;
+        if (!isRetried && attempt.effects.any()) break;
         return this.unaskedApproval(attempt, reason, NOT_PAUSED_REASON);
       }
       const { stoppedAt, isAnotherCall: isOther } = stoppedCallOf(attempt.journal, pending, answered);
@@ -944,7 +954,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
       const isAnotherCall = isOther && pendingCallOf(attempt.result.status, attempt.journal) === undefined;
       if (isAnotherCall && !isRetried) return this.unaskedApproval(attempt, reason, ANOTHER_CALL_REASON);
       if (!(await this.call.mayAsk())) {
-        if (!resumed && attempt.effectsSoFar().length === 0) throw keptAnswersLimitError();
+        if (!resumed && !attempt.effects.any()) throw keptAnswersLimitError();
         return this.unaskedApproval(attempt, reason, NOT_KEPT_REASON);
       }
       let answer: Awaited<ReturnType<typeof this.elicit<typeof approvalAnswerSchema>>>;
@@ -1035,14 +1045,16 @@ export abstract class CodeCallScriptTool extends ToolContext {
       journal,
       canPause: () => pausableSoFar(journal),
     };
-    const review = reviewService ? await createRunReview(reviewService, caller, scriptHash) : undefined;
+    const effects = new EffectsOfRun(effectsSoFarOf(caller));
+    const review = reviewService ? await createRunReview(reviewService, caller, scriptHash, effects) : undefined;
     const approval = {
       approvals: approvalsOf(caller, scriptHash, reviewService),
       grantedByPerson: approvedByPerson,
       onApproved: caller.onApproved,
       canApprove: caller.approvalService !== undefined || canElicit,
-      effectsSoFar: effectsSoFarOf(caller),
+      effects,
       canPause: (callIndex?: number) => pausableSoFar(journal, callIndex),
+      onApprovedCall: (callIndex: number) => journal.markApproved(callIndex),
       toolOf: ({ toolName, callIndex }: BudgetCall) => {
         const access = judge(toolName, callIndex);
         return access.allowed && (caller.allowedTools?.has(toolName) ?? true) ? access.entry.fullName : undefined;
@@ -1053,18 +1065,23 @@ export abstract class CodeCallScriptTool extends ToolContext {
       },
     };
     const budgets = budgetMeterOf(this.tryGet(CodeCallBudgetStoreToken), this, approval, this.logger);
-    const effectsSoFar = () => approval.effectsSoFar();
     const effectsBesides = (positions?: ReadonlySet<number>, entered?: ReadonlySet<number>) =>
       effectsBesidesOf(caller, positions, entered);
+    // `getTool` answers synchronously, so the tools withheld from the caller are judged now.
+    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
+    const maySee = (toolName: string) => {
+      const access = this.checkToolPolicy(toolName, surface);
+      return access.allowed && !withheld.has(access.entry.fullName);
+    };
     const approvals = { granted: approvedByPerson, spentAt };
+    const attempt = { journal, review, budgets, approvals, effects, maySee, effectsBesides };
     try {
-      const result = await this.runScript(input, journal, judge, review, budgets);
-      return { result, journal, review, budgets, approvals, effectsSoFar, effectsBesides };
+      return { ...attempt, result: await this.runScript(input, journal, judge, withheld, review, budgets) };
     } catch (error: unknown) {
       if (!(error instanceof RunStoppedForClient)) throw error;
       const { signal, positions, signalAt, entered } = error;
       const stopped = { stoppedFor: signal, stoppedAt: positions, signalAt, enteredAt: entered };
-      return { result: error.result, journal, review, budgets, approvals, effectsSoFar, effectsBesides, ...stopped };
+      return { ...attempt, result: error.result, ...stopped };
     }
   }
 
@@ -1163,6 +1180,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
     input: ExecuteToolInput,
     journal: RunJournal,
     judge: JudgeTool<ToolEntry>,
+    withheld: ReadonlySet<string>,
     review?: RunReview,
     budgets?: BudgetMeter,
   ): Promise<CodeCallExecuteResult> {
@@ -1208,8 +1226,6 @@ export abstract class CodeCallScriptTool extends ToolContext {
 
     // Set up the VM environment with tool integration
     const allowedToolSet = allowedTools ? new Set(allowedTools) : null;
-    // `getTool` answers synchronously, so the tools withheld from the caller are judged now.
-    const withheld = await toolsWithheldFromCaller(this.scope, this.authInfo);
     const callNameOf = callNamesOf(this.scope);
 
     const environment: CodeCallVmEnvironment = {
@@ -1317,7 +1333,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
                 // The call flow calls this right before the tool's execute(): from here on the tool may have acted.
                 beforeExecute: async () => {
                   if (review?.reachedNoTool(call?.callIndex)) throw new ToolNotFoundError(name);
-                  if (journal.isCalledOff) throw new ExecutionEndedError(`tool "${name}"`);
+                  if (journal.isCalledOff(call?.callIndex)) throw new ExecutionEndedError(`tool "${name}"`);
                   if (stoppedFor === undefined) await budgetedCall?.dispatch.beforeExecute();
                   if (signal?.aborted) {
                     await budgetedCall?.cancel();
@@ -1538,6 +1554,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
         hooks && { hooks, context: reviewContextOf(this, callerSurface) },
         signal,
       );
+      // Only a script that returned leaves the calls it did not wait for on their way to their tools
+      const calledOff = executionResult.success ? 0 : journal.callOff();
       const durationMs = elapsed(executionResult.stats?.duration);
       if (executionResult.cancelled) {
         audit?.logExecutionFailure(executionId, script, durationMs, 'cancelled');
@@ -1564,7 +1582,7 @@ export abstract class CodeCallScriptTool extends ToolContext {
         audit?.logExecutionTimeout(executionId, script, durationMs);
         // A tool that was still running when the script ended may yet complete: say so, since
         // nothing rolls its effects back.
-        const stillRunning = callsStillRunning(executionResult.stats?.pendingToolCalls ?? 0);
+        const stillRunning = callsStillRunning((executionResult.stats?.pendingToolCalls ?? 0) - calledOff);
         return {
           status: 'timeout',
           error: {
@@ -1638,6 +1656,8 @@ export abstract class CodeCallScriptTool extends ToolContext {
         logs: executionResult.logs.length > 0 ? executionResult.logs : undefined,
       };
     } catch (error: unknown) {
+      // Nor does a call get to its tool once the run stopped for the client, or the enclave failed
+      journal.callOff({ evenApproved: stoppedFor !== undefined });
       if (stoppedFor !== undefined) {
         const { toolName, message, code } = stoppedFor.error;
         throw new RunStoppedForClient(

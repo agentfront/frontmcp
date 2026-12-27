@@ -261,9 +261,85 @@ describe('RunJournal', () => {
     journal.callOff();
 
     expect(journal.mayEnterTool(2)).toBe(false);
-    expect(journal.entriesSoFar().map((entry) => journal.isUnderWay(entry))).toEqual([false, true, false]);
-    inTool.succeed({});
+    const entries = journal.entriesSoFar();
+    expect(entries.map((entry) => journal.isUnderWay(entry))).toEqual([false, true, false]);
+    expect(entries.map((entry) => journal.isOnItsWay(entry))).toEqual([false, false, true]);
+    expect(entries.map((entry) => journal.hasEnded(entry))).toEqual([true, false, false]);
+    // One that the run called off did not reach its tool, whatever its own end says later
     before.fail(new Error('called off'));
+    expect(entries).toMatchObject([
+      { outcome: 'success' },
+      { outcome: 'unfinished' },
+      { outcome: 'failure', phase: 'access' },
+    ]);
+    expect(entries.map(reachedTool)).toEqual([true, true, false]);
+    expect(journal.running()).toBe(1);
+    inTool.succeed({});
+    expect(journal.running()).toBe(0);
+  });
+
+  it('lets a call that used an approval enter its tool once the others are called off', () => {
+    const journal = new RunJournal();
+    journal.begin('orders.list', {}, 0);
+    const approved = journal.begin('orders.void', {}, 1);
+    journal.markApproved(1);
+
+    journal.callOff();
+
+    expect([0, 1].map((callIndex) => journal.isCalledOff(callIndex))).toEqual([true, false]);
+    expect(journal.entriesSoFar().map((entry) => journal.isUnderWay(entry))).toEqual([false, true]);
+    expect([0, 1].map((callIndex) => journal.mayEnterTool(callIndex))).toEqual([false, true]);
+    approved.succeed({});
+    expect(journal.running()).toBe(0);
+  });
+
+  it('leaves a call off that was called off before it used an approval', () => {
+    const journal = new RunJournal();
+    journal.begin('orders.void', {}, 0);
+    journal.callOff();
+
+    journal.markApproved(0);
+
+    expect(journal.entriesSoFar().map((entry) => journal.isOnItsWay(entry))).toEqual([true]);
+    expect(journal.mayEnterTool(0)).toBe(false);
+  });
+
+  it('calls off a call that used an approval too when it is asked to', () => {
+    const journal = new RunJournal();
+    journal.begin('orders.void', {}, 0);
+    journal.begin('orders.list', {}, 1);
+    journal.markApproved(0);
+    expect(journal.mayEnterTool(1)).toBe(true);
+
+    expect(journal.callOff({ evenApproved: true })).toBe(1);
+
+    expect([0, 1].map((callIndex) => journal.isCalledOff(callIndex))).toEqual([true, false]);
+    expect(journal.entriesSoFar().map((entry) => journal.isOnItsWay(entry))).toEqual([true, false]);
+  });
+
+  it('tells the calls in review: none that has its entry, is a kept value or ended the run as its review failed', () => {
+    const journal = new RunJournal();
+    ['orders.list', 'orders.void', 'orders.note', 'codecall.keep', 'orders.audit'].forEach((tool, callIndex) =>
+      journal.markInReview(callIndex, tool),
+    );
+    journal.begin('orders.list', {}, 0);
+    journal.refuse('orders.void', {}, 1, { decision: 'denied', reason: 'No' });
+    journal.markReviewFailed(4);
+
+    expect(journal.callsInReview).toEqual([{ position: 3, tool: 'orders.note' }]);
+    expect(journal.isClosed).toBe(false);
+    expect(journal.close()).toHaveLength(2);
+    expect(journal.isClosed).toBe(true);
+  });
+
+  it('takes a call without its number for one in its tool, since nobody can say when it enters it', () => {
+    const journal = new RunJournal();
+    journal.begin('orders.note', {});
+
+    journal.callOff();
+
+    expect(journal.entriesSoFar()).toMatchObject([{ outcome: 'unfinished' }]);
+    expect(journal.entriesSoFar().map((entry) => journal.isUnderWay(entry))).toEqual([true]);
   });
 
   it('keeps the first 128 characters of a tool name', () => {

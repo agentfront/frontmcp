@@ -17,6 +17,7 @@ import {
 } from '../security';
 import { isOutOfReach, toolsInReach, toolsWithheldFromCaller } from '../security/codecall-discovery-authorities';
 import type { CodeCallApprovalLedger } from './approval-ledger';
+import { EffectsOfRun, type EffectsSoFar } from './effects-of-run';
 import { ReviewApprovals, type ApprovalServiceView } from './review-approvals';
 import { ReviewRules, type ReviewedTool } from './review-rules';
 import type CodeCallReviewService from './review.service';
@@ -105,7 +106,15 @@ function reviewerToolsOf(caller: RunReviewCaller, isCallable: (tool: ToolEntry) 
 export function approvalsOf(
   caller: Pick<
     RunReviewCaller,
-    'authInfo' | 'approvalService' | 'granted' | 'onApproved' | 'onSpent' | 'approvalLedger' | 'runId' | 'reviewersOnly'
+    | 'authInfo'
+    | 'approvalService'
+    | 'granted'
+    | 'onApproved'
+    | 'onSpent'
+    | 'approvalLedger'
+    | 'runId'
+    | 'journal'
+    | 'reviewersOnly'
   >,
   scriptHash: string,
   service?: CodeCallReviewService,
@@ -122,6 +131,7 @@ export function approvalsOf(
     ledger: caller.approvalLedger,
     runId: caller.runId,
     forRunOnly: caller.reviewersOnly,
+    isOver: () => caller.journal?.isClosed === true,
   });
 }
 
@@ -161,39 +171,57 @@ function entriesBefore(journal: RunJournal | undefined, call?: JournaledCall): C
   return entries;
 }
 
-/** Whether a tool call reached its tool: a call a client signal's stop kept from its tool (a moot one) never did. */
-function ranItsTool(journal: RunJournal | undefined, entry: CodeCallJournalEntry): boolean {
-  return entry.kind === undefined && reachedTool(entry) && journal?.isMoot(entry.position) !== true;
-}
-
 /**
- * The tools with effects whose calls reached the tool in the run so far, in the order they first ran; given
- * the call that is starting, its own entry is left out.
+ * Whether a tool call reached its tool, or had not ended as the run did, wherever it was. A client signal's stop kept a
+ * moot call from its tool.
  */
-export function effectsSoFarOf(caller: RunReviewCaller): (starting?: JournaledCall) => string[] {
-  return (starting) => {
-    const ranTools = entriesBefore(caller.journal, starting)
-      .filter((entry) => ranItsTool(caller.journal, entry) && !ranReadOnlyTool(caller, entry))
-      .map((entry) => entry.tool);
-    return [...new Set(ranTools)];
-  };
+function mayHaveRun(journal: RunJournal | undefined, entry: CodeCallJournalEntry): boolean {
+  if (entry.kind !== undefined || journal?.isMoot(entry.position)) return false;
+  return reachedTool(entry) || journal?.isOnItsWay(entry) === true;
+}
+
+/** The effects of the calls of `entries`, by whether they ended. */
+function effectsIn(caller: RunReviewCaller, entries: readonly CodeCallJournalEntry[]): EffectsSoFar {
+  const ran = new Set<string>();
+  const started = new Set<string>();
+  const calledOff = new Set<string>();
+  for (const entry of entries) {
+    if (ranReadOnlyTool(caller, entry)) continue;
+    if (entry.outcome === 'unfinished') started.add(entry.tool);
+    else (reachedTool(entry) ? ran : calledOff).add(entry.tool);
+  }
+  const without = (tools: Set<string>, ...others: Array<Set<string>>) =>
+    [...tools].filter((tool) => !others.some((other) => other.has(tool)));
+  return { ran: [...ran], started: without(started, ran), calledOff: without(calledOff, ran, started) };
 }
 
 /**
- * The tools with effects that calls other than the ones at `positions` reached in the run so far. A call at
- * `entered` reached its tool before a client signal stopped it, so it counts although its retry runs it again.
+ * The tools with effects whose calls reached the tool in the run so far, or have not ended; given the call that is
+ * starting, its own entry is left out.
+ */
+export function effectsSoFarOf(caller: RunReviewCaller): (starting?: JournaledCall) => EffectsSoFar {
+  return (starting) =>
+    effectsIn(
+      caller,
+      entriesBefore(caller.journal, starting).filter((entry) => mayHaveRun(caller.journal, entry)),
+    );
+}
+
+/**
+ * The same of the calls other than the ones at `positions`. A call at `entered` reached its tool before a client signal
+ * stopped it, so it counts although its retry runs it again.
  */
 export function effectsBesidesOf(
   caller: RunReviewCaller,
   positions?: ReadonlySet<number>,
   entered?: ReadonlySet<number>,
-): string[] {
+): EffectsSoFar {
   const reached = (entry: CodeCallJournalEntry) =>
-    ranItsTool(caller.journal, entry) || (entry.kind === undefined && entered?.has(entry.position) === true);
-  const ranTools = entriesBefore(caller.journal)
-    .filter((entry) => !positions?.has(entry.position) && reached(entry) && !ranReadOnlyTool(caller, entry))
-    .map((entry) => entry.tool);
-  return [...new Set(ranTools)];
+    mayHaveRun(caller.journal, entry) || (entry.kind === undefined && entered?.has(entry.position) === true);
+  return effectsIn(
+    caller,
+    entriesBefore(caller.journal).filter((entry) => !positions?.has(entry.position) && reached(entry)),
+  );
 }
 
 /** The review of one script for this caller: its rules, the server's reviewers and the approvals people granted. */
@@ -201,6 +229,7 @@ export async function createRunReview(
   service: CodeCallReviewService,
   caller: RunReviewCaller,
   scriptHash: string,
+  effects = new EffectsOfRun(effectsSoFarOf(caller)),
 ): Promise<RunReview> {
   const { options } = service;
   const withheld = await toolsWithheldFromCaller(caller.scope, caller.authInfo);
@@ -246,8 +275,9 @@ export async function createRunReview(
   return new RunReview({
     rules,
     hasApprovalChannel,
-    effectsSoFar: effectsSoFarOf(caller),
+    effects,
     canPause: caller.canPause,
+    onApprovedCall: (callIndex) => caller.journal?.markApproved(callIndex),
     spendsAtScriptReview: caller.directCall === true,
     replaysRecord: caller.reviewersOnly === true || caller.journal?.replay?.replaysRun === true,
     reviewers: async () => (service.hasReviewers ? service.reviewersFor(reviewerToolsOf(caller, isCallable)) : []),
