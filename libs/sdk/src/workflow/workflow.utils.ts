@@ -1,5 +1,5 @@
 import { getMetadata, isClass } from '@frontmcp/di';
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 
 import { type WorkflowEntry } from '../common/entries/workflow.entry';
 import { type WorkflowType } from '../common/interfaces/workflow.interface';
@@ -62,7 +62,7 @@ export function parseWorkflowInput(
 ): Record<string, unknown> {
   const shape = workflow.metadata.inputSchema;
   if (!shape) return input ?? {};
-  const parsed = z.object(shape).safeParse(input ?? {});
+  const parsed = safeParseInput(z.object(shape), input ?? {});
   if (!parsed.success) {
     throw new InvalidInputError(`Invalid input for workflow "${workflow.name}"`, parsed.error.issues);
   }

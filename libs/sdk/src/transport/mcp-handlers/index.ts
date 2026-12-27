@@ -1,3 +1,4 @@
+import { parseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import type { McpServer } from '@frontmcp/protocol';
 
 import { servesSkillResources } from '../../skill/sep-2640/sep-2640.serving';
@@ -47,6 +48,9 @@ export function requestHandlerContext<Context>(context: Context): Context {
   return rest as Context;
 }
 
+/** The methods with a schema of FrontMCP: the MCP SDK reads their name only, and the handler's request is parsed here. */
+const OWN_METHOD = /^(skills|events|resources\/directory)\//;
+
 /**
  * Register a handler on a session's protocol server. The server calls a handler of a client notification only when it
  * was set with `setNotificationHandler`, and passes it no request context: it gets `notificationContext` instead.
@@ -57,10 +61,13 @@ export function registerMcpHandler(
   handle: (message: never, context: never) => unknown,
   notificationContext: object = {},
 ): void {
-  if (!methodOfSchema(schema)?.startsWith('notifications/')) {
+  const method = methodOfSchema(schema);
+  if (!method?.startsWith('notifications/')) {
+    const isOwn = OWN_METHOD.test(method ?? '');
     server.setRequestHandler(
-      schema as never,
-      ((request: never, context: never) => handle(request, requestHandlerContext(context))) as never,
+      (isOwn ? z.looseObject({ method: z.literal(method) }) : schema) as never,
+      ((request: never, context: never) =>
+        handle(isOwn ? (parseInput(schema, request) as never) : request, requestHandlerContext(context))) as never,
     );
     return;
   }

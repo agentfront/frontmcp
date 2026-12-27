@@ -1,4 +1,4 @@
-import { internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
+import { safeParseInputAsync, internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
 
 import { InvalidInputError } from '../../errors/mcp.error';
 import { type ElicitOptions, type ElicitResult } from '../elicitation.types';
@@ -17,7 +17,7 @@ export async function checkedElicitAnswer<S extends ZodType>(
   type Result = ElicitResult<S extends ZodType<infer O> ? O : unknown>;
   if (answer.status !== 'accept' || options?.mode === 'url') return { status: answer.status } as Result;
   const schema = requestedSchema instanceof z.ZodType ? requestedSchema : z.object(requestedSchema as z.ZodRawShape);
-  const parsedContent = await schema.safeParseAsync(answer.content);
+  const parsedContent = await safeParseInputAsync(schema, answer.content);
   if (!parsedContent.success) {
     throw new InvalidInputError(
       'The elicitation answer does not match the requested schema',

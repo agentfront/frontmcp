@@ -1,4 +1,4 @@
-import { toJSONSchema, internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
+import { safeParseInputAsync, toJSONSchema, internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
 import { randomUUID } from '@frontmcp/utils';
 
 import { ElicitationNotSupportedError, InvalidInputError } from '../../errors';
@@ -41,7 +41,7 @@ async function delivered<S extends ZodType>(
 ): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> {
   type Result = ElicitResult<S extends ZodType<infer O> ? O : unknown>;
   if (answer.status !== 'accept') return { status: answer.status } as Result;
-  const parsed = await schema.safeParseAsync(answer.content);
+  const parsed = await safeParseInputAsync(schema, answer.content);
   if (!parsed.success) {
     throw new InvalidInputError('The answer does not match the requested schema', parsed.error.issues);
   }

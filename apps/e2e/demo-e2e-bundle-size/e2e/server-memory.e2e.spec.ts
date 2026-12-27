@@ -12,7 +12,8 @@ import { resolve } from 'node:path';
 import { workspaceRoot } from './helpers/browser-bundle';
 
 // 31.8 MB on the node:http host (34.3 MB on Express), plus 2 MB of headroom
-const LIVE_HEAP_MAX_BYTES = 33_800_000;
+// Then +55 KB: large inputs name their first problems only (+35 KB), with 20 KB of headroom
+const LIVE_HEAP_MAX_BYTES = 33_855_000;
 // 32 MiB: still twice the official SDK's 16 MiB (#948), but another doubling fails
 const NEW_SPACE_MAX_BYTES = 33_554_432;
 // require('@frontmcp/sdk') alone: 22.9 MB, its cold chunks and @frontmcp/auth unread (#948), plus 1.5 MB of headroom.

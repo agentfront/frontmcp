@@ -1,5 +1,5 @@
 import { type Token } from '@frontmcp/di';
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { parseInput, internalZ as z } from '@frontmcp/lazy-zod';
 
 import {
   type EntryOwnerRef,
@@ -149,7 +149,7 @@ export class JobInstance<
 
   override parseInput(input: unknown): In {
     const inputSchema = z.object(this.inputSchema);
-    return inputSchema.parse(input) as In;
+    return parseInput(inputSchema, input) as In;
   }
 
   /** The result as the job's `outputSchema` accepts it; an empty raw shape checks nothing. */

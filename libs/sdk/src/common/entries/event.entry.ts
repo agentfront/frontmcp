@@ -1,5 +1,5 @@
 import type { AuthoritiesMetadata } from '@frontmcp/auth';
-import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
+import { parseInput, toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 
 import type { EventContext } from '../interfaces';
@@ -58,12 +58,12 @@ export abstract class EventEntry extends BaseEntry<EventRecord, EventContext, Ev
   parseArguments(args: Record<string, unknown>): Record<string, unknown> {
     const { inputSchema } = this.metadata;
     const schema = inputSchema ? toObjectSchema(inputSchema) : z.object({}).strict();
-    return schema.parse(args) as Record<string, unknown>;
+    return parseInput(schema, args);
   }
 
   /** The `data` of an occurrence, validated against `payloadSchema`. */
   parsePayload(data: unknown): Record<string, unknown> {
-    return toObjectSchema(this.metadata.payloadSchema).parse(data) as Record<string, unknown>;
+    return parseInput(toObjectSchema(this.metadata.payloadSchema), data);
   }
 
   /** The declared argument schema, or an empty closed object for an event that takes no arguments. */

@@ -2,7 +2,7 @@
 
 import { AuthorityDeniedError, type AuthoritiesMetadata } from '@frontmcp/auth';
 import { type Token } from '@frontmcp/di';
-import { toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
+import { parseInput, toJSONSchema, internalZ as z } from '@frontmcp/lazy-zod';
 import { type CallToolRequest, type CallToolResult, type TextContent, type Tool } from '@frontmcp/protocol';
 
 import { ConfigService } from '../builtin/config';
@@ -1129,7 +1129,7 @@ export class AgentInstance<
 
   override parseInput(input: CallToolRequest['params']): AgentCallArgs {
     const inputSchema = z.object(this.inputSchema ?? {});
-    return inputSchema.parse(input.arguments);
+    return parseInput(inputSchema, input.arguments);
   }
 
   override parseOutput(raw: Out | Partial<Out> | unknown): ParsedAgentResult {
