@@ -65,6 +65,9 @@ describe('safeParseInput', () => {
       expect(safeParseInput(schema, valueOf(list)).data).toEqual({ id: 'a', list });
     }
     expect(read).toHaveBeenCalledTimes(2);
+
+    const more = Object.defineProperty(['a'], '1', { get: unread });
+    expect(safeParseInput(schema, { id: 'a', list: ['b'], more }).data).toEqual({ id: 'a', list: ['b'] });
     expect(unread).not.toHaveBeenCalled();
   });
 

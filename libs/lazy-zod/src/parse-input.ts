@@ -80,7 +80,7 @@ function isAnswer(parsed: ZodSafeParseResult<unknown>, { ended, isAsked, isCut }
   return true;
 }
 
-/** Whether a value has many parts. It calls no getter: an object with one goes to the schema itself. */
+/** Whether a value has many parts. It calls no getter: an object or a list with one goes to the schema itself. */
 function isLarge(value: unknown): boolean {
   let left = PARTS_WITH_ALL_PROBLEMS;
   const open = [value];
@@ -90,7 +90,11 @@ function isLarge(value: unknown): boolean {
     if (Array.isArray(part)) {
       left -= part.length;
       if (left < 0) return true;
-      for (const item of part) if (typeof item === 'object') open.push(item);
+      for (let index = 0; index < part.length; index++) {
+        const own = Object.getOwnPropertyDescriptor(part, index);
+        if (own && !('value' in own)) return false;
+        if (typeof own?.value === 'object') open.push(own.value);
+      }
       continue;
     }
     for (const key in part) {
