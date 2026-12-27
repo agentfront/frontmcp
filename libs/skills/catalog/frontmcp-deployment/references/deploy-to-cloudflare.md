@@ -284,7 +284,7 @@ createEdgeMcp({
   - With `$schema` set to draft-07, keywords beside a `$ref` are ignored, as that draft says. Put the `$ref` in an `allOf`.
 
   A call of an entry whose schema has a `$dynamicRef` fails there, as nothing would check what it stands for: write a `$ref`.
-  So does a call of a remote app's tool whose `outputSchema` has one, before it is sent.
+  The answers of a remote app's tool whose `outputSchema` has one are given on without a check, and a warning says so.
 
   A check there makes 300,000 reads of a value where a schema has a `$ref`, on Node.js 3,000,000, so it refuses some values that Node.js takes, with `the value is not checked`: those with several levels of a schema whose `anyOf` has branches that all take the value. Give each branch a required property with a `const` of its own, such as `kind`, and the check takes them there too.
 
