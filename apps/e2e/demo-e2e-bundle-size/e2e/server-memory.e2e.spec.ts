@@ -50,7 +50,9 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // (+37 KB)
 // Then +16 KB: the callbacks resolveIssuer and resolvePerson
 // Then +115 KB: the steps a `pattern` of a schema takes to match a text are counted before it is matched (+111 KB)
-const LIVE_HEAP_MAX_BYTES = 25_546_000;
+// Then +33 KB: the event store that keeps the plain stream names (+3 KB), with headroom: Linux CI measured 3 KB above the
+// budget before
+const LIVE_HEAP_MAX_BYTES = 25_579_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
