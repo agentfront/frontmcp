@@ -272,9 +272,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +4,421 and +4,407: which references of a schema are followed to count the steps, and the warning about others
   // Then +1,471 and +1,483: more forms of a $ref are followed, and what it takes to read a pattern has a limit
   // Then +1,578 and +1,578: one end for the work on all patterns of a schema, and patterns beside examples left out
-  // Then +10,443 and +10,448: large inputs name their first problems only
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_606_275 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_614_118 },
+  // Then +11,296 and +11,295: large inputs name their first problems only
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_607_128 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_614_965 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
