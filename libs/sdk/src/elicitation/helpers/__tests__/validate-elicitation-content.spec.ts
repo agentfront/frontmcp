@@ -328,4 +328,11 @@ describe('validateElicitationContent', () => {
       expect(result.success).toBe(true);
     });
   });
+
+  it('takes a pattern that is only valid without Unicode', () => {
+    const schema = { type: 'object', properties: { id: { type: 'string', pattern: '^[\\w-.]+$' } } };
+
+    expect(validateElicitationContent({ id: 'a-b.c' }, schema).success).toBe(true);
+    expect(validateElicitationContent({ id: 'a b' }, schema).success).toBe(false);
+  });
 });

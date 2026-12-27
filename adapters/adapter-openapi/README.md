@@ -1372,14 +1372,20 @@ beside a `$ref`, `enum` or `const`, and in combined schemas; `format` is an anno
 branch matches. A keyword that can't be checked is left to the API by itself: `not` (other than `not: {}`), `if` with
 `then` or `else`, a `$ref` that names nothing in the document, a `type` that no value of the `enum` or `const` beside it
 has (of `type: string` with `enum: [1, 2]` only the `enum` is checked), `unevaluatedProperties` or `unevaluatedItems`
-beside a combined schema, `additionalProperties: false` for the properties a combined schema adds, and a pattern whose
-matching time can grow out of proportion to the value. With `loadOptions: { dereference: false }`, so is a `$ref` into
+beside a combined schema, `additionalProperties: false` for the properties a combined schema adds, and a pattern that is
+only valid with Unicode, such as `[\u{1F600}-\u{1F64F}]`. With `loadOptions: { dereference: false }`, so is a `$ref` into
 the document; in a schema that `schemaTransforms.input` returns, also in a changed copy of the one it is given, `#` is
 that schema, and it is checked. One warning at startup names up to ten of the places:
 
 ```text
-[createRefund] Arguments are not checked against /properties/code/pattern of the input schema, only by the API
+[createRefund] Arguments are not checked against /properties/code/not of the input schema, only by the API
 ```
+
+A call whose texts would take too long to match is refused, and not sent: the matching of all its texts with the patterns
+of the operation can take 200,000,000 steps together, about a second. Usual texts stay far below that. But `^([^,]+,?)+$`
+can take one item in many ways, so a short list with `,,` at its end is too much for it. `^[^,]+(,[^,]+)*,?$` takes the
+same lists, of any length. A warning at startup names the patterns it finds to be too slow for 1,000 characters. It tries
+texts that repeat one character or two, so a pattern without a warning can still be too slow for another text.
 
 A mistake in the document (`type: int`, `enum: []`, a pattern that JavaScript can't read) is left out of the tool, and a
 schema `$ref` that leads to nothing takes any value. Another warning names their places in the document, to correct them there:
@@ -1401,6 +1407,11 @@ says so when `additionalHeaders` or `headersMapper` could add the credential, an
 `compileSchemaCheck(jsonSchema)` returns the `schema` and the keywords left `unchecked` for a JSON Schema of your own, and
 `checkValue(schema, value)` checks a value: `{ ok: true, value }` with the defaults filled in, or `{ ok: false, problems }`.
 For a schema taken out of a document, whose `#` is not the schema itself, call `compileSchemaCheck(jsonSchema, false)`.
+
+`compileAnswerCheck(jsonSchema)` is for the answer to a request that has been made: `(answer) => { ok, … }`. An answer with a
+text that would take too long to match is checked without the slow patterns and what depends on them (the schema for the names
+that one matches and the `additionalProperties` beside it, `maxContains` where the `contains` has one, and that only one branch
+of a `oneOf` takes the answer), and `unmatched` names the text and the pattern.
 
 ### 4. Request Building
 

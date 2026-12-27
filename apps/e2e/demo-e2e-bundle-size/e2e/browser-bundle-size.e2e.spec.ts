@@ -267,8 +267,11 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // that never run
   // Then +2,415 and +2,409: whether an ID-JAG's person may still get what is pushed, and the options resolveIssuer and
   // resolvePerson
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_566_271 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_574_098 },
+  // Then +22,091 and +22,104: the steps a `pattern` of a schema takes to match a text are counted before it is matched
+  // (+21,383 and +21,374), with 1,024 bytes to spare
+  // Then +4,421 and +4,407: which references of a schema are followed to count the steps, and the warning about others
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_592_783 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_600_609 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

@@ -1,0 +1,5 @@
+{
+  // Without the `paths` of the repository, which give the bundler the Node.js variant of `#mcp-server`: the packages are
+  // read as npm installs them
+  "compilerOptions": { "target": "es2022" }
+}

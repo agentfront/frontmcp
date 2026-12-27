@@ -41,6 +41,7 @@ import {
   TransportNotConnectedError,
   UnsupportedTransportTypeError,
 } from '../errors/transport.errors';
+import { answerValidatorOf } from '../schema/answer-validator';
 import { isCredentialName } from '../scope/flows/request-log.redaction';
 import { remoteUrlForLog } from '../utils/remote-url';
 import { withAnswerLimit } from './answer-limit';
@@ -1201,7 +1202,7 @@ export class McpClientService {
     let transport = this.createTransport(protocolClient, request, headers, requestScopes);
     const client = new protocolClient.Client(
       { name: this.options.clientName, version: this.options.clientVersion },
-      { capabilities: {} },
+      { capabilities: {}, jsonSchemaValidator: answerValidatorOf(`The remote app "${appId}"`, this.logger) },
     );
     try {
       await this.connectWithin(appId, client, transport);

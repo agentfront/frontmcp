@@ -2,7 +2,7 @@ import { type McpOpenAPITool } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { escapeControlCharacters, isRedirectResponse } from '@frontmcp/utils';
+import { escapeControlCharacters, isRedirectResponse, slowPatternsIn } from '@frontmcp/utils';
 
 import { OpenApiRedirectNotFollowedError, OpenApiUpstreamError } from './openapi.errors';
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
@@ -519,15 +519,25 @@ function relaxSchema(schema: unknown): unknown {
 }
 
 /**
- * The check of a call's arguments, and a warning that names the keywords it leaves out.
+ * The check of a call's arguments, and warnings that name the keywords it leaves out and the patterns that can take too
+ * long to match.
  */
 function getArgumentCheck(openapiTool: McpOpenAPITool, logger: FrontMcpLogger, isWhole: boolean): z.ZodTypeAny {
-  const { schema, unchecked } = compileSchemaCheck(toArgumentJsonSchema(openapiTool), isWhole);
+  const argumentSchema = toArgumentJsonSchema(openapiTool);
+  const { schema, unchecked } = compileSchemaCheck(argumentSchema, isWhole);
   if (unchecked.length > 0) {
     const more = unchecked.length > 10 ? `, and ${unchecked.length - 10} more` : '';
     const names = escapeControlCharacters(unchecked.slice(0, 10).map(shortened).join(', '));
     logger.warn(
       `[${openapiTool.name}] Arguments are not checked against ${names}${more} of the input schema, only by the API`,
+    );
+  }
+  for (const { pattern, path } of slowPatternsIn(argumentSchema)) {
+    logger.warn(
+      escapeControlCharacters(
+        `[${openapiTool.name}] The pattern ${pattern} at ${path || '/'} of the input schema can take too long for a ` +
+          'text of 1,000 characters. The call is refused then, and not sent to the API',
+      ),
     );
   }
   return schema;

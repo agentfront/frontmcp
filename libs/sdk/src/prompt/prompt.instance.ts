@@ -30,6 +30,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { assertObjectInputJsonSchema, requiredJsonSchema, resolveEntrySchema } from '../schema/entry-schema';
+import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { promptClassHooksJoin } from './flows/get-prompt.flow';
 import { buildParsedPromptResult } from './prompt.utils';
 
@@ -53,6 +54,7 @@ export class PromptInstance extends PromptEntry {
   }
 
   protected async initialize(): Promise<void> {
+    warnOfSlowPatterns(`Prompt "${this.name}"`, { argsSchema: this.metadata.argsSchema }, this.scope);
     const validFlows = ['prompts:get-prompt', 'prompts:list-prompts'];
     const hooks = normalizeHooksFromCls(this.record.provide);
     const className = (this.record.provide as { name?: string } | undefined)?.name ?? this.name;

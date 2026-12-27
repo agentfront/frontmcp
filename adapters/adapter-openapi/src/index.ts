@@ -21,8 +21,10 @@ export {
 } from './openapi.security';
 export {
   checkValue,
+  compileAnswerCheck,
   compileSchemaCheck,
   uncheckedSchemaKeywords,
+  type CheckedAnswer,
   type CheckedValue,
   type SchemaCheck,
   type SchemaProblem,

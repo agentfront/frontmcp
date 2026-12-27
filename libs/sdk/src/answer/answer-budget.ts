@@ -2,6 +2,7 @@
 
 import { z } from '@frontmcp/lazy-zod';
 import type { CallToolResult, ReadResourceResult } from '@frontmcp/protocol';
+import { matchLimitCheck, type MatchLimitCheck } from '@frontmcp/utils';
 
 import { withUndeclaredKeysAllowed, type BudgetListPolicy, type OutputBudget } from '../common/metadata/output-policy';
 
@@ -42,7 +43,13 @@ interface FitContext {
 }
 
 const NOTED_OMISSIONS = 5;
-const listedSchemaParsers = new WeakMap<object, z.ZodType | Error>();
+/** A listed `outputSchema` as a check of values, with the limit of their texts. */
+interface ListedSchemaReader {
+  parser: z.ZodType | Error;
+  unmatchedIn?: MatchLimitCheck;
+}
+
+const listedSchemaReaders = new WeakMap<object, ListedSchemaReader>();
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const encoder = new TextEncoder();
 
@@ -314,8 +321,8 @@ export function fitResourceAnswer(result: ReadResourceResult, budget: OutputBudg
   };
 }
 
-function parserOf(outputSchema: Record<string, unknown>): z.ZodType | Error {
-  const known = listedSchemaParsers.get(outputSchema);
+function readerOf(outputSchema: Record<string, unknown>): ListedSchemaReader {
+  const known = listedSchemaReaders.get(outputSchema);
   if (known) return known;
   let parser: z.ZodType | Error;
   try {
@@ -326,22 +333,22 @@ function parserOf(outputSchema: Record<string, unknown>): z.ZodType | Error {
   } catch (error) {
     parser = error instanceof Error ? error : new Error(String(error));
   }
-  listedSchemaParsers.set(outputSchema, parser);
-  return parser;
+  const reader = { parser, unmatchedIn: matchLimitCheck(outputSchema, 'zod') };
+  listedSchemaReaders.set(outputSchema, reader);
+  return reader;
 }
 
 /**
  * Why a fitted `structuredContent` no longer matches the `outputSchema` a client validates it
- * against (a cut below `minItems`, a shortened tuple or pattern), or `undefined` when it matches.
+ * against (a cut below `minItems`, a shortened tuple or pattern), or `undefined` when it matches. A
+ * text can take longer to match than before the cut, so the limit of `matchLimitCheck` holds here too.
  */
 export function outputSchemaMismatch(
   outputSchema: Record<string, unknown>,
   structuredContent: unknown,
 ): string | undefined {
-  const parser = parserOf(outputSchema);
+  const { parser, unmatchedIn } = readerOf(outputSchema);
   if (parser instanceof Error) return `the schema could not be checked: ${parser.message}`;
-  const parsed = parser.safeParse(structuredContent);
-  if (parsed.success) return undefined;
-  const [issue] = parsed.error.issues;
-  return `${['$', ...issue.path.map(String)].join('.')}: ${issue.message}`;
+  const problem = unmatchedIn?.(structuredContent) ?? parser.safeParse(structuredContent).error?.issues[0];
+  return problem && `${['$', ...problem.path.map(String)].join('.')}: ${problem.message}`;
 }

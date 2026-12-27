@@ -23,6 +23,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { outputCheckOf, resolveEntrySchema } from '../schema/entry-schema';
+import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { jobClassHooksJoin } from './flows/execute-job.flow';
 
 /**
@@ -60,6 +61,8 @@ export class JobInstance<
     // A schema with no JSON Schema to list stops startup here
     this.getInputJsonSchema();
     this.getOutputJsonSchema();
+    const { inputSchema, outputSchema } = this;
+    warnOfSlowPatterns(`Job "${this.name}"`, { inputSchema, outputSchema }, this.scope);
 
     if (this.record.kind === JobKind.DYNAMIC) {
       return; // Dynamic jobs don't have hooks from classes

@@ -4,7 +4,7 @@
  * Pure functions for evaluating RBAC, ABAC, and ReBAC policies.
  */
 
-import { isPatternSafe } from '@frontmcp/utils';
+import { isPatternSafe, matchLimitCheck } from '@frontmcp/utils';
 
 import { isAnonymousSubject, noopRelationshipResolver, resolveDotPath } from './authorities.context';
 import type {
@@ -176,6 +176,7 @@ export function unmatchableReason(actual: unknown, pattern: unknown): string | u
   if (typeof actual === 'string' && actual.length > MAX_MATCHED_LENGTH) {
     return `the value is longer than ${MAX_MATCHED_LENGTH} characters`;
   }
+  if (matchLimitCheck({ pattern })?.(actual)) return 'the pattern can take too long to match the value';
   return undefined;
 }
 

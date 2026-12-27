@@ -247,7 +247,7 @@ Find the entries of an area:
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339, BC2-343, BC2-344, BC2-345 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301, BC2-332                                                                                                                                                                                                                                                                                                                                                                                  |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347                                                                                                                                                                                                                                                                                                                                     |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347, BC2-349                                                                                                                                                                                                                                                                                                                            |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                                                                                                                           |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -4587,6 +4587,30 @@ callback hangs: watch `pendingDeliveries` of `/readyz`. Nothing else is needed.
 
 **Verify:** a callback that answers `503` for a minute gets the events published after that without a new
 `events/subscribe`.
+
+#### BC2-349: A text that a pattern takes too long to match is refused
+
+**Package:** `@frontmcp/adapter-openapi`, `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/utils` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-349-a-text-that-a-pattern-takes-too-long-to-match-is-refused)
+
+**Applies when:** a JSON Schema, a TypeBox schema or an OpenAPI document has a pattern that can take the same text in more
+than one way, or one that is searched for in long texts:
+
+```bash
+rg -n "pattern(Properties)?['\"]?:|op: 'matches'"
+```
+
+**Change:** the patterns that the log names at the start ("can take too long for a text of 1,000 characters"). Let each
+take a text in one way only:
+
+```ts
+{ type: 'string', pattern: '^[^,]+(,[^,]+)*,?$' } // takes the same texts, of any length
+```
+
+Where the log names a `$ref`, a `$dynamicRef` or a `$recursiveRef` with its place ("can't be counted"), every call is refused:
+put the schema that it refers to into `$defs`, and write `{ $ref: '#/$defs/name' }`.
+
+**Verify:** the log names no pattern and no reference at the start, and the longest text your clients send is accepted. The log names the
+patterns it finds, which need not be all.
 
 #### BC2-350: A webhook delivery outlasts a longer outage of its callback
 

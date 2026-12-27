@@ -1,0 +1,95 @@
+import { answerValidatorOf } from '../answer-validator';
+import { compileJsonSchemaCheck } from '../json-schema-check';
+
+// What @frontmcp/protocol serves under this name in a browser or a Worker build
+jest.mock('@frontmcp/protocol', () => {
+  const { CfWorkerJsonSchemaValidator: AjvJsonSchemaValidator } = jest.requireActual(
+    '@modelcontextprotocol/server/validators/cf-worker',
+  );
+  return { AjvJsonSchemaValidator };
+});
+
+const trip = {
+  type: 'object',
+  properties: {
+    city: { type: 'string', pattern: '^[^,]+(,\\s*[^,]+)*$' },
+    stops: { type: 'array', items: { type: 'object', required: ['name'] } },
+  },
+  required: ['city'],
+};
+
+describe('compileJsonSchemaCheck with the validator of a browser or a Worker', () => {
+  it('checks a value and says where it is wrong', () => {
+    const check = compileJsonSchemaCheck(trip);
+    expect(check({ city: 'Rome', stops: [{ name: 'Forum' }] })).toBeUndefined();
+    expect(check({ city: 5 })).toContainEqual({
+      path: ['city'],
+      message: 'Instance type "number" is invalid. Expected "string".',
+    });
+  });
+
+  it('takes an undefined property for a missing one', () => {
+    const check = compileJsonSchemaCheck(trip);
+    expect(check({ city: 'Rome', stops: undefined })).toBeUndefined();
+    expect(check({ city: 'Rome', stops: [{ name: 'Forum', note: undefined }] })).toBeUndefined();
+    expect(check({ city: undefined })).toEqual([
+      { path: [], message: 'Instance does not have required property "city".' },
+    ]);
+    expect(check({ city: 'Rome', stops: [{ name: undefined }] })).toContainEqual({
+      path: ['stops', 0],
+      message: 'Instance does not have required property "name".',
+    });
+  });
+
+  it('refuses a text that a pattern takes too long to match', () => {
+    const cities = (count: number) => Array(count).fill('Rome').join(', ');
+    const check = compileJsonSchemaCheck(trip);
+    expect(check({ city: cities(500) })).toBeUndefined();
+    expect(check({ city: `${cities(20)},` })).toEqual([
+      { path: ['city'], message: expect.stringContaining('a text of 119 characters is not matched') },
+    ]);
+  });
+
+  it('counts the first item of a tuple for `items` too, which it is matched with where it breaks its own schema', () => {
+    const check = compileJsonSchemaCheck({ prefixItems: [{ type: 'number' }], items: { pattern: '[a-z]+@' } });
+
+    expect(check([1, 'a@'])).toBeUndefined();
+    expect(check(['a'.repeat(21_000)])).toEqual([
+      { path: [0], message: expect.stringContaining('a text of 21000 characters is not matched') },
+    ]);
+  });
+
+  it('asks for one item that `contains` takes, also beside maxContains', () => {
+    const list = { type: 'array', contains: { type: 'number' }, maxContains: 2 };
+    const check = compileJsonSchemaCheck({ properties: { list, contains: {}, maxContains: {} } });
+
+    expect(check({ list: [1, 'a'] })).toBeUndefined();
+    expect(check({ list: ['a'] })?.length).toBeGreaterThan(0);
+    expect(check({ list: [1, 2, 3] })?.length).toBeGreaterThan(0);
+    expect(compileJsonSchemaCheck({ ...list, minContains: 0 })(['a'])).toBeUndefined();
+  });
+
+  it('refuses a schema with $dynamicRef, which it would take any value for', () => {
+    const $defs = { node: { $dynamicAnchor: 'node', type: 'object' } };
+
+    expect(() => compileJsonSchemaCheck({ $defs, properties: { a: { $dynamicRef: '#node' } } })).toThrow(
+      'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser. Refer to the schema with $ref.',
+    );
+    expect(compileJsonSchemaCheck({ properties: { $dynamicRef: { const: { $dynamicRef: 1 } } } })({})).toBeUndefined();
+    expect(() =>
+      answerValidatorOf('A tool', { debug: jest.fn() }).getValidator({ items: { $dynamicRef: '#a' } }),
+    ).toThrow('A JSON Schema with the $dynamicRef "#a" cannot be checked in a Worker or a browser.');
+  });
+
+  it.each([
+    ['dependentRequired', {}],
+    ['dependencies', { $schema: 'http://json-schema.org/draft-07/schema#' }],
+  ])('takes the names of %s for names', (keyword, dialect) => {
+    const names = { $dynamicRef: ['a'], contains: ['b'], maxContains: ['b'] };
+    const check = compileJsonSchemaCheck({ ...dialect, type: 'object', [keyword]: names });
+
+    expect(check({ $dynamicRef: 1, a: 1, minContains: 1 })).toBeUndefined();
+    expect(check({ $dynamicRef: 1 })?.length).toBeGreaterThan(0);
+    expect(check({ contains: 1 })?.length).toBeGreaterThan(0);
+  });
+});
