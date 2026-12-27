@@ -233,6 +233,27 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, { id: 1, amount: 2, note: 3 })).toBe(false);
   });
 
+  it('keeps a branch of a oneOf closed, however long it takes to match the names beside it', () => {
+    const names = Array.from(
+      { length: 30 },
+      (_, index) => `internationalizati${String.fromCharCode(97 + (index % 26))}${index}`,
+    );
+    const kind = { required: ['kind'], properties: { kind: { type: 'string' } } };
+    const patternProperties = { '^[a-z]+\\d*$': {}, '^([a-z]+-?)+_$': {} };
+    const schema = {
+      properties: Object.fromEntries(names.map((name) => [name, { type: 'string' }])),
+      oneOf: [
+        { ...kind, patternProperties, additionalProperties: false },
+        { ...kind, required: ['kind', 'A'] },
+      ],
+    };
+
+    expect(uncheckedSchemaKeywords(schema)).toEqual([]);
+    expect(accepts(schema, { kind: 'a' })).toBe(true);
+    expect(accepts(schema, { kind: 'a', A: 1 })).toBe(true);
+    expect(accepts({ ...schema, oneOf: [schema.oneOf[0], kind] }, { kind: 'a' })).toBe(false);
+  });
+
   it('checks a pattern that can take a text in more than one way, beside the others', () => {
     const schema = { properties: { a: { pattern: '^(a+)+$' }, b: { pattern: '^b' } } };
     const { schema: check, unchecked } = compileSchemaCheck(schema);
@@ -514,8 +535,9 @@ describe('compileAnswerCheck', () => {
   });
 
   it('checks one with a schema that has an $id or an anchor inside, and an example with an id', () => {
-    const $defs = { mail: { ...mail, $id: 'https://example.com/mail.json', $anchor: 'mail', example: { id: '#1/a' } } };
-    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/mail' } } });
+    const address = { $id: 'https://example.com/address.json', $anchor: 'address', example: { id: '#1/a' } };
+    const $defs = { address: { ...address, $ref: '#/$defs/mail' }, mail };
+    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/address' } } });
 
     expect(check({ count: 1, to: 'a@b' })).toEqual({ ok: true, value: { count: 1, to: 'a@b' } });
     expect(check({ count: 1, to: 'ab' })).toMatchObject({ ok: false, problems: [{ path: ['to'] }] });

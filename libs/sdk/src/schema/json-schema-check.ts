@@ -1,5 +1,5 @@
 import { AjvJsonSchemaValidator } from '@frontmcp/protocol';
-import { matchLimitCheck, type MatchLimitCheck } from '@frontmcp/utils';
+import { dynamicRefIn, matchLimitCheck, type MatchLimitCheck } from '@frontmcp/utils';
 
 import { EntrySchemaError } from '../errors/entry-schema.errors';
 import type { JsonSchemaObject } from './entry-schema.types';
@@ -68,12 +68,25 @@ function compileUncounted(schema: JsonSchemaObject, validatorProvider: AjvJsonSc
   };
 }
 
-/** `schema` as the validator of this build reads it: {@link asWorkersRead}. */
+/**
+ * `schema` as the validator of this build reads it: {@link asWorkersRead}.
+ *
+ * @throws EntrySchemaError for a `$dynamicRef` that `@cfworker/json-schema` comes to: it does not know that keyword, so
+ *   whatever stands there would pass
+ */
 export function readableFor(
   validator: AjvJsonSchemaValidator,
   schema: object,
 ): Parameters<AjvJsonSchemaValidator['getValidator']>[0] {
-  return ('ajv' in validator ? schema : asWorkersRead(schema)) as ReturnType<typeof readableFor>;
+  if ('ajv' in validator) return schema as ReturnType<typeof readableFor>;
+  const dynamicRef = dynamicRefIn(schema, 'cfworker');
+  if (dynamicRef !== undefined) {
+    throw new EntrySchemaError(
+      `A JSON Schema with the $dynamicRef ${JSON.stringify(dynamicRef)} cannot be checked in a Worker or a browser. ` +
+        'Refer to the schema with $ref.',
+    );
+  }
+  return asWorkersRead(schema) as ReturnType<typeof readableFor>;
 }
 
 /** The keywords with a value, not a schema, and those with a schema for each name. */
@@ -90,18 +103,10 @@ const NAMED_SCHEMAS = new Set([
 /**
  * `schema` in the form that `@cfworker/json-schema` checks as Ajv does. With `maxContains` and no `minContains`, it would
  * take a list without any item that `contains` asks for.
- *
- * @throws EntrySchemaError for `$dynamicRef`, which it does not know: whatever stands there would pass
  */
 function asWorkersRead(schema: unknown, isSchema = true): unknown {
   if (typeof schema !== 'object' || schema === null) return schema;
   if (Array.isArray(schema)) return schema.map((part) => asWorkersRead(part, isSchema));
-  if (isSchema && '$dynamicRef' in schema) {
-    throw new EntrySchemaError(
-      `A JSON Schema with the $dynamicRef ${JSON.stringify(schema.$dynamicRef)} cannot be checked in a Worker or a ` +
-        'browser. Refer to the schema with $ref.',
-    );
-  }
   const read = Object.fromEntries(
     Object.entries(schema).map(([key, part]) => {
       const isData = isSchema && DATA.has(key);

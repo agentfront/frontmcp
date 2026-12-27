@@ -1,4 +1,4 @@
-import { canTakeMoreSteps, isShownLinear, matchStepsOf } from './match-steps';
+import { LinearPatterns, matchStepsOf, MAX_KNOWN_LENGTH, PatternReads, tryRepeatedTexts } from './match-steps';
 import { readReferences, segmentOf, textOf, type KeywordPlace, type SchemaReader } from './plain-references';
 
 /** The most steps that matching all texts of one value with the patterns of its schema can take: about a second. */
@@ -60,11 +60,31 @@ export function uncountedKeywordIn(schema: unknown, reader?: SchemaReader): Keyw
   return matchLimitCheck(schema, reader)?.uncounted;
 }
 
+/**
+ * The first `$dynamicRef` that the validator can come to; undefined where there is none. One that only stands in an example,
+ * in another value or in an unknown keyword is not among them, unless a `$ref` leads there. Where the schema has a `$ref`
+ * that is not followed, each of them is: that one could lead there, and so could others that are not looked at then.
+ */
+export function dynamicRefIn(schema: unknown, reader: SchemaReader): unknown {
+  const references = readReferences(schema, reader);
+  const schemas = 'unread' in references ? partsOf(schemasIn(schema, NAME_LISTS)) : [...references.applied];
+  return schemas.map(({ $dynamicRef }) => $dynamicRef).find((it) => it !== undefined);
+}
+
 /** A text can need so many characters without being a long one. */
 export const SLOW_TEXT_LENGTH = 1_000;
 
+/** The most steps that the search for slow patterns can take in a minute. */
+const MAX_SEARCH_STEPS = 3 * MAX_MATCH_STEPS;
+const searched = { since: 0, steps: 0 };
+/** Whether a pattern was found to be slow: schemas repeat their patterns. A long one is known in its schema only. */
+const tried = new Map<string, boolean>();
+const MAX_TRIED = 1_000;
+
 /** The keywords with a value, not a schema, and those with a schema for each name. */
-const DATA = new Set(['const', 'enum', 'default', 'examples', 'example']);
+const DATA = new Set(['const', 'enum', 'default', 'examples', 'example', 'dependentRequired']);
+/** Those of them that no `$ref` finds a schema in. */
+const NAME_LISTS = new Set(['dependentRequired']);
 const NAMED_SCHEMAS = new Set([
   'properties',
   'patternProperties',
@@ -77,15 +97,27 @@ const NAMED_SCHEMAS = new Set([
 /**
  * The patterns of a schema that its author should write in another way: see {@link matchLimitCheck}. Each is tried with
  * texts of {@link SLOW_TEXT_LENGTH} characters that repeat one or two, so one that only other texts are slow for is not
- * among them.
+ * among them. The schemas of a server share the end of the search: no more is tried in the same minute after
+ * {@link MAX_SEARCH_STEPS}. A value is counted all the same.
  */
 export function slowPatternsIn(schema: unknown): PatternPlace[] {
   const found: PatternPlace[] = [];
+  const linear = new LinearPatterns();
+  const triedHere = new Map<string, boolean>();
+  if (Date.now() - searched.since > 60_000) Object.assign(searched, { since: Date.now(), steps: 0 });
   for (const { pattern, path } of patternPlacesIn(schema)) {
-    const isSlow = readingsOf(pattern).some(
-      (reading) => !isShownLinear(reading) && canTakeMoreSteps(reading, SLOW_TEXT_LENGTH, MAX_MATCH_STEPS),
-    );
-    if (isSlow) found.push({ pattern, path });
+    const known = pattern.length > MAX_KNOWN_LENGTH ? triedHere : tried;
+    if (!known.has(pattern) && searched.steps <= MAX_SEARCH_STEPS) {
+      const isSlow = readingsOf(pattern).some((reading) => {
+        if (linear.has(reading)) return false;
+        const result = tryRepeatedTexts(reading, SLOW_TEXT_LENGTH, MAX_MATCH_STEPS);
+        searched.steps += result.steps;
+        return result.isSlow;
+      });
+      if (known.size >= MAX_TRIED) known.clear();
+      known.set(pattern, isSlow);
+    }
+    if (known.get(pattern)) found.push({ pattern, path });
   }
   return found;
 }
@@ -96,8 +128,8 @@ function* patternPlacesIn(schema: unknown): Generator<PatternPlace & { holder: J
   }
 }
 
-/** Every schema in `schema`, itself included, and where it is. An example or another value in it is none. */
-function* schemasIn(schema: unknown): Generator<{ part: Json; path: string }> {
+/** Every schema in `schema`, itself included, and where it is. What stands in a keyword of `data` is none. */
+function* schemasIn(schema: unknown, data: ReadonlySet<string> = DATA): Generator<{ part: Json; path: string }> {
   const seen = new Set<unknown>();
   const open = [{ part: schema, path: '', isSchema: true }];
   for (const { part, path, isSchema } of open) {
@@ -105,7 +137,7 @@ function* schemasIn(schema: unknown): Generator<{ part: Json; path: string }> {
     seen.add(part);
     if (isSchema && isRecord(part)) yield { part, path };
     for (const [key, inner] of Object.entries(part)) {
-      if (isSchema && DATA.has(key)) continue;
+      if (isSchema && data.has(key)) continue;
       const isNamed = isSchema && NAMED_SCHEMAS.has(key);
       open.push({
         part: inner,
@@ -115,6 +147,8 @@ function* schemasIn(schema: unknown): Generator<{ part: Json; path: string }> {
     }
   }
 }
+
+const partsOf = (places: Iterable<{ part: Json }>): Json[] => [...places].map(({ part }) => part);
 
 type Json = Record<string, unknown>;
 
@@ -147,6 +181,7 @@ class SchemaLimits {
   /** Every pattern of the schema, with the ways to read it. */
   readonly patterns = new Map<string, Readings>();
   readonly counted = new Set<string>();
+  private readonly linear = new LinearPatterns();
   /** The parts of the schema that have a pattern with a limit, in themselves or in what they hold or refer to. */
   private readonly limited = new Set<unknown>();
   private readonly besides = new Map<Json, Json[]>();
@@ -170,7 +205,14 @@ class SchemaLimits {
       this.uncounted = references.unread;
       return;
     }
-    this.targets = references.targets;
+    const { applied, dynamic, targets } = references;
+    if (dynamic) {
+      // It can lead to any schema, but not to an example or another value, unless a `$ref` leads there too
+      const schemas = [...applied, ...partsOf(schemasIn(root))];
+      if (schemas.some((part) => patternsIn(part).some((it) => this.counted.has(it)))) this.uncounted = dynamic;
+      return;
+    }
+    this.targets = targets;
 
     const holders = new Map<unknown, unknown[]>();
     for (const part of parts) {
@@ -195,9 +237,10 @@ class SchemaLimits {
 
   private readPatterns(part: Json): void {
     for (const pattern of patternsIn(part)) {
+      if (this.patterns.has(pattern)) continue;
       const readings = readingsOf(pattern);
       this.patterns.set(pattern, readings);
-      if (!readings.every(isShownLinear)) this.counted.add(pattern);
+      if (!readings.every((reading) => this.linear.has(reading))) this.counted.add(pattern);
     }
   }
 
@@ -240,6 +283,7 @@ class ValueReader {
   private steps = 0;
   /** For each pattern, the most steps that a short text took. */
   private readonly slowest = new Map<string, number>();
+  private readonly reads = new PatternReads();
   /** What is still to be read, and what to do behind the parts of a value. */
   private readonly open: ({ place: Place; schemas: Schemas } | (() => void))[] = [];
   /** The values that hold the one that is read, each with the schemas it is read with there. */
@@ -309,6 +353,7 @@ class ValueReader {
     if (!this.limits.counted.has(pattern)) return undefined;
     const before = this.slowest.get(pattern) ?? 0;
     for (const reading of this.limits.readingsFor(pattern, place.value)) {
+      this.steps += this.reads.stepsToRead(reading);
       const matching = { times, slowest: before };
       const { cost, slowest } = matchStepsOf(reading, place.value, MAX_MATCH_STEPS - this.steps, matching);
       this.steps += cost;

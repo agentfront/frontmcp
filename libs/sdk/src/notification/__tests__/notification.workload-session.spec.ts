@@ -83,6 +83,7 @@ describe('a session of a WAG principal', () => {
   it('gets what was sent after an update also while each check of the update meets other bindings', async () => {
     let isBusy = true;
     const isWorkloadOwnerLive = jest.fn(async () => {
+      await settle();
       if (isBusy) service.subscribeResource('session-1', 'file://other.txt', { tenant: 'globex' });
       return true;
     });

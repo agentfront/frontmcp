@@ -9,8 +9,16 @@ export interface KeywordPlace {
 /** What checks values with a schema: the validators of the MCP SDK, or `z.fromJSONSchema`. */
 export type SchemaReader = 'ajv' | 'cfworker' | 'zod';
 
-/** Whether {@link readReferences} found where each `$ref` leads, or a keyword that it does not follow. */
-export type References = { targets: ReadonlyMap<Json, unknown> } | { unread: KeywordPlace };
+/** What {@link readReferences} found: where each `$ref` leads, or a keyword that it does not follow. */
+export type References = FollowedReferences | { unread: KeywordPlace };
+
+interface FollowedReferences {
+  targets: ReadonlyMap<Json, unknown>;
+  /** The schemas that a validator comes to by the other keywords. */
+  applied: ReadonlySet<Json>;
+  /** The first `$dynamicRef` in them, which is not followed. */
+  dynamic?: KeywordPlace;
+}
 
 /** The keywords with one schema for a part of a value, those with a list of schemas, and those with one for each name. */
 const ONE_SCHEMA = [
@@ -32,10 +40,10 @@ const NAMED_SCHEMAS = ['properties', 'patternProperties', 'dependentSchemas', 'd
 const WITH_NAMES = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
 
 /** References that lead to another place in each validator, or that depend on how it came there. */
-const UNREAD = ['$dynamicRef', '$recursiveRef', '__absolute_ref__', '__absolute_recursive_ref__'];
+const UNREAD = ['$recursiveRef', '__absolute_ref__', '__absolute_recursive_ref__'];
 
-/** A pointer that is the same in a URL. */
-const POINTER = /^#(?:\/(?:[\w$./-]|~[01])+)?$/;
+/** A pointer without what a URL drops, and without escapes that would divide it once they are read. */
+const POINTER = /^#(?:\/(?:[^#%~\s\p{C}]|~[01]| (?!$)|%(?!0|1|2[35f]|7[ef]|e2%80%a[89])[\da-f]{2})+)?$/iu;
 /** The pointers that `z.fromJSONSchema` reads to their end. */
 const DEFINITION = /^#(?:\/(?:\$defs|definitions)\/[^/%]+)?$/;
 const NAME = /^[\w-]+$/;
@@ -56,9 +64,10 @@ interface Place {
 /**
  * Where the `$ref`s of a JSON Schema lead, if each of them is of a form that needs no address to be resolved:
  *
- * - `#`, or a JSON Pointer of plain characters to a part of the same document, where no `$id` but that of the root stands
- *   above. For `z.fromJSONSchema`, and where no reader is given, that is `#/$defs/name` only: Zod reads no more of a longer
- *   one.
+ * - `#`, or a JSON Pointer to a part of the same document, where no `$id` but that of the root stands above. Each key in it
+ *   can be escaped, if no other key of the same part is the same text with or without escapes; one of letters, digits, `_`,
+ *   `$`, `.`, `~` and `-` without an escape always means itself. For `z.fromJSONSchema`, and where no reader is given, that
+ *   is `#/$defs/name` only: Zod reads no more of a longer one.
  * - A plain name that is the `$id` of one part, where each `$id` in the schema is such a name, and no key above that part
  *   needs an escape in a pointer. TypeBox writes its recursive types so.
  *
@@ -68,21 +77,23 @@ interface Place {
  */
 export function readReferences(root: unknown, reader?: SchemaReader): References {
   const targets = new Map<Json, unknown>();
-  const seen = [new Set<unknown>(), new Set<unknown>()];
+  const seen = [new Set<Json>(), new Set<Json>()];
   const places: Place[] = [{ part: root, step: undefined, isBelow: false }];
+  const shared: SharedTexts = new Map();
   let addresses: Addresses | undefined;
   let hasAddress = false;
   let named: Place | undefined;
+  let dynamic: KeywordPlace | undefined;
 
   const targetOf = (reference: string, isBelow: boolean): Place | undefined => {
-    if (reader === 'zod') return DEFINITION.test(reference) ? partAt(root, reference, reader) : undefined;
+    if (reader === 'zod') return DEFINITION.test(reference) ? partAt(root, reference, shared, reader) : undefined;
     addresses ??= addressesIn(root, reader);
     if (NAME.test(reference)) return addresses.names.get(reference);
     const isPlain = POINTER.test(reference) && (reader !== undefined || DEFINITION.test(reference));
-    const target = isPlain && !isBelow ? partAt(root, reference, reader) : undefined;
+    const target = isPlain && !isBelow ? partAt(root, reference, shared, reader) : undefined;
     const { pointers } = addresses;
-    const isTaken = pointers.has(reference.slice(1)) && pointers.get(reference.slice(1)) !== target?.part;
-    return isTaken ? undefined : target;
+    const pointer = plainPointerOf(reference.slice(1));
+    return pointers.has(pointer) && pointers.get(pointer) !== target?.part ? undefined : target;
   };
 
   for (const place of places) {
@@ -91,6 +102,10 @@ export function readReferences(root: unknown, reader?: SchemaReader): References
     seen[Number(isBelow)].add(part);
     const wrong = wrongKeywordIn(part, reader);
     if (wrong) return { unread: { keyword: wrong, path: pathOf(step) } };
+    // `z.fromJSONSchema` applies nothing for it
+    if (reader !== 'zod' && part['$dynamicRef'] !== undefined) {
+      dynamic ??= { keyword: '$dynamicRef', path: pathOf(step) };
+    }
     const id = idOf(part, reader);
     hasAddress ||= id !== undefined && !NAME.test(id);
     for (const inner of schemasOf(place, reader)) places.push(inner);
@@ -105,7 +120,8 @@ export function readReferences(root: unknown, reader?: SchemaReader): References
     targets.set(part, target.part);
     places.push(target);
   }
-  return named && hasAddress ? { unread: { keyword: '$ref', path: pathOf(named.step) } } : { targets };
+  if (named && hasAddress) return { unread: { keyword: '$ref', path: pathOf(named.step) } };
+  return { targets, applied: new Set([...seen[0], ...seen[1]]), dynamic };
 }
 
 /** The schemas that the keywords of a schema apply. */
@@ -142,15 +158,35 @@ function wrongKeywordIn(schema: Json, reader?: SchemaReader): string | undefined
   return unread ?? NAMED_SCHEMAS.find((keyword) => Array.isArray(schema[keyword]));
 }
 
+/** For each part, the texts that more than one of its keys stands for, read with and without escapes. */
+type SharedTexts = Map<object, Set<string>>;
+
+/** The key that a segment of a pointer means; undefined where another key could be meant, too. */
+function keyOf(part: object, segment: string, shared: SharedTexts): string | undefined {
+  const text = unescaped(segment);
+  // Bytes that are no character
+  if (text.includes('%')) return undefined;
+  const key = text.replaceAll('~1', '/').replaceAll('~0', '~');
+  if (/^[\w$.~-]+$/.test(segment)) return key;
+  let twice = shared.get(part);
+  if (!twice) {
+    twice = new Set();
+    const once = new Set<string>();
+    for (const known of Object.keys(part).map(unescaped)) (once.has(known) ? twice : once).add(known);
+    shared.set(part, twice);
+  }
+  return twice.has(unescaped(key)) ? undefined : key;
+}
+
 /** What a JSON Pointer leads to. */
-function partAt(root: unknown, pointer: string, reader?: SchemaReader): Place | undefined {
+function partAt(root: unknown, pointer: string, shared: SharedTexts, reader?: SchemaReader): Place | undefined {
   let part = root;
   let step: Step;
   let isBelow = false;
   let hasNames = false;
   for (const segment of pointer.split('/').slice(1)) {
-    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
-    if (!isObject(part) || !Object.hasOwn(part, key)) return undefined;
+    const key = isObject(part) ? keyOf(part, segment, shared) : undefined;
+    if (key === undefined || !Object.hasOwn(part as object, key)) return undefined;
     part = (part as Json)[key];
     step = { key, from: step };
     hasNames = !hasNames && WITH_NAMES.has(key);
@@ -161,7 +197,7 @@ function partAt(root: unknown, pointer: string, reader?: SchemaReader): Place | 
 
 /** What stands under the `$id`s and anchors of a schema. */
 interface Addresses {
-  /** The part with an address that ends in `#` and a text, by that text; undefined where several have it. */
+  /** The part with an address that ends in `#` and a text, by its plain characters; undefined where several have them. */
   pointers: Map<string, unknown>;
   /** The part for each plain name; undefined where that is not sure. */
   names: Map<string, Place | undefined>;
@@ -173,7 +209,7 @@ function addressesIn(root: unknown, reader?: SchemaReader): Addresses {
   const names = new Map<string, Place | undefined>();
   const addPointer = (text: string, part: unknown) => {
     const [, fragment = ''] = text.split('#', 2);
-    const pointer = plainOf(fragment);
+    const pointer = plainPointerOf(fragment);
     if (pointer) pointers.set(pointer, pointers.has(pointer) && pointers.get(pointer) !== part ? undefined : part);
   };
   const seen = [new Set<unknown>(), new Set<unknown>()];
@@ -193,7 +229,7 @@ function addressesIn(root: unknown, reader?: SchemaReader): Addresses {
       }
     }
     const { $anchor } = part as Json;
-    if ($anchor && (!hasNames || typeof $anchor === 'string')) addPointer(`#${textOf($anchor)}`, part);
+    if ($anchor) addPointer(`#${textOf($anchor)}`, part);
     for (const [key, inner] of Object.entries(part)) {
       if (!isObject(inner)) continue;
       open.push({
@@ -231,6 +267,21 @@ export const segmentOf = (key: string): string => key.replaceAll('~', '~0').repl
 function plainOf(address: string): string {
   const [text] = address.replace(/[\0- ]/g, '').split(/[\u2028\u2029]/, 1);
   return text.replace(/%(?:25)*([2-7][\da-f])/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+}
+
+/** A pointer to compare: two that any validator takes for the same are one. All characters outside ASCII are the same here. */
+const plainPointerOf = (pointer: string): string =>
+  plainOf(pointer)
+    .replace(/[ \x7f]/g, '')
+    .replace(/(?:%[89a-f][\da-f]|[^!-~])+/gi, '\ufffd');
+
+/** A text with its escapes read, if it can be read so. Half of a surrogate pair is another character in a URL. */
+function unescaped(text: string): string {
+  try {
+    return decodeURIComponent(text).replace(/\p{Cs}/gu, '\ufffd');
+  } catch {
+    return text.replace(/\p{Cs}/gu, '\ufffd');
+  }
 }
 
 /** The text that a URL or a pattern is made of for a value of any type. */
