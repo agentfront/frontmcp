@@ -8,7 +8,7 @@
  * and result decoration.
  */
 import { isAnonymousSubject, tenantOf } from '@frontmcp/auth';
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_ERROR_CODES,
   MCP_20260728_REMOVED_METHODS,
@@ -230,11 +230,11 @@ const MRTR_PARAMS_SCHEMA = z.object({
 
 /** Name what a request gets wrong for its method, or `undefined` when it fits the handler's request schema. */
 function describeInvalidParams(schema: McpHandler['requestSchema'], body: Record<string, unknown>): string | undefined {
-  const issues = [schema.safeParse(body), MRTR_PARAMS_SCHEMA.safeParse(body)].flatMap((parsed) =>
-    parsed.success ? [] : parsed.error.issues,
+  const issues = [safeParseInput<unknown>(schema, body), safeParseInput<unknown>(MRTR_PARAMS_SCHEMA, body)].flatMap(
+    (parsed) => (parsed.success ? [] : parsed.error.issues),
   );
   if (issues.length === 0) return undefined;
-  const problems = issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
+  const problems = issues.map(({ path, message }) => (path.length > 0 ? `${path.join('.')}: ${message}` : message));
   return `Invalid params: ${problems.join('; ')}`;
 }
 

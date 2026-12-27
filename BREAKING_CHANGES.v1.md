@@ -2260,3 +2260,27 @@ await callTool('addNote', { queryId: '7', bodyId: '7', title: 'a' }); // POST /n
 ```
 
 **Automatic fix:** no
+
+## BC-099: 1.15.10: large inputs name their first problems only
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+With Zod 4.6.1 or later, large inputs name their first problems only, and the last entry of the refusal says that there can be more. This holds for the input of a tool, an agent, a job, a workflow and an event, for the answer to an elicitation, for the arguments of a tool made from an OpenAPI document and of an operation of a skill, and for the requests that FrontMCP adds to MCP, such as `skills/search`. Smaller inputs name every problem, as before, and so do some schemas, such as compiled ones. Which inputs are accepted, and the data a tool gets, is as before.
+
+To change: nothing. A client that corrects a large input by the problems it names sends it again to get the next ones. We recommend Zod 4.6.1 or later.
+
+**Before:**
+
+```typescript
+// `items` is a large list: the refusal names its problems
+await callTool('addItems', { items });
+```
+
+**After:**
+
+```typescript
+// `items` is a large list: the refusal names the first problems, and "the value is large: there can be more problems than the ones named"
+await callTool('addItems', { items });
+```
+
+**Automatic fix:** no

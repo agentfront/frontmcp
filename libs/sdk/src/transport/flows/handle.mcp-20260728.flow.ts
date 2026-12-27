@@ -15,7 +15,7 @@
  * @see https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
  */
 import { isAnonymousSubject } from '@frontmcp/auth';
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import {
   MCP_20260728_META,
   StreamEventsRequestSchema,
@@ -392,7 +392,7 @@ export default class HandleMcp20260728Flow extends FlowBase<typeof name> {
       return;
     }
 
-    const parsedParams = subscriptionParamsSchema.safeParse((body['params'] as Record<string, unknown>) ?? {});
+    const parsedParams = safeParseInput(subscriptionParamsSchema, body['params'] ?? {});
     if (!parsedParams.success) {
       this.respond(
         errorResponse(

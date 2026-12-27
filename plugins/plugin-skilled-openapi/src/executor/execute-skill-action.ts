@@ -11,6 +11,7 @@
 
 import { type SkillAuditWriter } from '@frontmcp/adapters/skills';
 import type { AuthoritiesResult } from '@frontmcp/auth';
+import { safeParseInput } from '@frontmcp/lazy-zod';
 import type { FrontMcpLogger } from '@frontmcp/sdk';
 
 import { type HiddenOpEntry, type OperationListings } from '../registry/hidden-op.registry';
@@ -67,7 +68,7 @@ function formatZodIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey
  * is returned as given: validation refuses it before anything is sent.
  */
 export function effectiveInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): Record<string, unknown> {
-  const parsed = getCompiledOpSchemas(entry.op).input.safeParse(input);
+  const parsed = safeParseInput(getCompiledOpSchemas(entry.op).input, input);
   if (!parsed.success) return input;
   const effective = { ...(parsed.data as Record<string, unknown>) };
   const properties = (entry.op.inputSchema['properties'] ?? {}) as Record<string, { default?: unknown } | null>;
@@ -196,7 +197,7 @@ export async function executeSkillAction(args: {
 
   // 2) Compile (cached) input/output schemas, then validate input strictly.
   const schemas = getCompiledOpSchemas(entry.op);
-  const inputParse = schemas.input.safeParse(effectiveInput);
+  const inputParse = safeParseInput(schemas.input, effectiveInput);
   if (!inputParse.success) {
     const error = `input validation failed: ${formatZodIssues(inputParse.error.issues)}`;
     detach(audit?.writer.writeHttpCallFailure(auditCtx, { status: 0, error }), 'http-call-failure');

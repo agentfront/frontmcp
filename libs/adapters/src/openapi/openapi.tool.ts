@@ -1,6 +1,6 @@
 import { type McpOpenAPITool } from 'mcp-from-openapi';
 
-import { z, type JSONSchema } from '@frontmcp/lazy-zod';
+import { safeParseInput, z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
 import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
 
@@ -201,7 +201,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
       // What the server fills is no argument, except where the schema still asks for it
       const hiddenPlaces = injectedPlaces.filter(({ isListed }) => !isListed);
       const checkedInput = withoutInjected(input, hiddenPlaces, taken);
-      const validation = argumentCheck.schema.safeParse(checkedInput);
+      const validation = safeParseInput(argumentCheck.schema, checkedInput);
       if (!validation.success) {
         const problems = validation.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`);
         throw new InvalidInputError(`Invalid arguments for tool '${openapiTool.name}': ${problems.join('; ')}`);

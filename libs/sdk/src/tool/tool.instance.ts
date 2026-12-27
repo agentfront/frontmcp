@@ -1,6 +1,6 @@
 // file: libs/sdk/src/tool/tool.instance.ts
 
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { parseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import type { CallToolRequest } from '@frontmcp/protocol';
 
 import {
@@ -214,7 +214,7 @@ export class ToolInstance<
     }
 
     // For local tools, use strict validation
-    return this.inputObjectSchema().parse(input.arguments);
+    return parseInput(this.inputObjectSchema(), input.arguments);
   }
 
   /** `z.object(inputSchema)`, built once per shape: building one per call recompiles its parser every call. */
