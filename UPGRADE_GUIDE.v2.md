@@ -183,9 +183,9 @@ In the same edit as the FrontMCP packages, it raises each package below that a p
 to the range 2.0 takes for it, keeping the spec's `^`, `~` or exact form, and prints them under `Peers raised`: npm's
 install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds none the project doesn't list.
 
-- `@enclave-vm/ast@^2.21.4`, `@enclave-vm/browser@^2.21.4`, `@enclave-vm/core@^2.21.4` and `undici@^8.14.1` (BC2-173)
+- `@enclave-vm/ast@^2.21.10`, `@enclave-vm/browser@^2.21.10`, `@enclave-vm/core@^2.21.10` and `undici@^8.14.1` (BC2-173)
 - `ioredis@^6.2.0` (BC2-195)
-- `@enclave-vm/core@^2.21.4` (BC2-196)
+- `@enclave-vm/core@^2.21.10` (BC2-196)
 - `openai@^6.0.0` and `@anthropic-ai/sdk@^0.104.0` (BC2-200)
 - `@opentelemetry/core@^3.1.2`, `@opentelemetry/resources@^3.1.2`, `@opentelemetry/sdk-node@^0.302.0` and
   `@opentelemetry/exporter-trace-otlp-http@^0.302.0` (BC2-201)
@@ -1909,19 +1909,19 @@ registry has, registry access for the build machine (`.npmrc`), or remove a depe
 **Package:** `@frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-173-frontmcpplugin-skilled-openapis-optional-enclave-and-undici-peers-have-version-ranges)
 
 **Applies when:** the project installs `@frontmcp/plugin-skilled-openapi` and has `@enclave-vm/ast`,
-`@enclave-vm/browser` or `@enclave-vm/core` below 2.21.4, or `undici` outside `^8.14.1` (6.x, 7.x, 8.0 to 8.14.0):
+`@enclave-vm/browser` or `@enclave-vm/core` below 2.21.10, or `undici` outside `^8.14.1` (6.x, 7.x, 8.0 to 8.14.0):
 
 ```bash
 rg -n -g 'package.json' '"(@frontmcp/plugin-skilled-openapi|@enclave-vm/[^"]+|undici)"\s*:'
 npm ls @enclave-vm/core @enclave-vm/ast @enclave-vm/browser undici
 ```
 
-**Change:** the plugin's optional peers now have ranges, `^2.21.4` and `^8.14.1`, and npm refuses (`ERESOLVE`) a project
+**Change:** the plugin's optional peers now have ranges, `^2.21.10` and `^8.14.1`, and npm refuses (`ERESOLVE`) a project
 that has one outside them (yarn and pnpm warn). `frontmcp upgrade` (Phase 2) already raised the copies a package.json
 lists; by hand, move the ones the project has. A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
 
 ```bash
-npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1
+npm i @enclave-vm/core@^2.21.10 @enclave-vm/ast@^2.21.10 undici@^8.14.1
 ```
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/plugin-skilled-openapi`, and `npm ls`
@@ -2003,11 +2003,11 @@ const redis = { client: new Redis(process.env.REDIS_URL!, { protocol: 2 }) };
 `redis-cli CLIENT LIST` shows FrontMCP's connections with `lib-name=ioredis`, `lib-ver=6.x` and `resp=3` (`resp=2`
 where you kept RESP2).
 
-#### BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
+#### BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.10
 
-**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-196-frontmcpsdks-optional-enclave-vmcore-peer-is-2214)
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-196-frontmcpsdks-optional-enclave-vmcore-peer-is-22110)
 
-**Applies when:** the project has `@enclave-vm/core` below 2.21.4:
+**Applies when:** the project has `@enclave-vm/core` below 2.21.10:
 
 ```bash
 npm ls @enclave-vm/core
@@ -2017,11 +2017,11 @@ npm ls @enclave-vm/core
 by hand, move it there. npm refuses (`ERESOLVE`) one below it (yarn and pnpm warn).
 
 ```bash
-npm i @enclave-vm/core@^2.21.4
+npm i @enclave-vm/core@^2.21.10
 ```
 
 **Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/sdk`, and `npm ls @enclave-vm/core` shows
-2.21.4 or later.
+2.21.10 or later.
 
 #### BC2-200: The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x
 

@@ -58,6 +58,7 @@ export function toEnclaveOptions(spec: CodeCallScriptRunSpec): CreateEnclaveOpti
   return {
     securityLevel: CODECALL_ENCLAVE_SECURITY_LEVEL,
     timeout: spec.timeoutMs,
+    ...(spec.memoryLimitBytes !== undefined && { memoryLimit: spec.memoryLimitBytes }),
     maxToolCalls: spec.maxToolCalls,
     maxIterations: spec.maxIterations,
     maxSanitizeDepth: spec.maxSanitizeDepth,
