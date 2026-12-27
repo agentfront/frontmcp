@@ -322,8 +322,8 @@ paused run.
 ### Inside `parallel()`
 
 A call that stops the run can be one of several running at once: a `parallel()`'s, or calls a script started without
-awaiting each. Enclave answers a `needs_approval` by stopping the run at once, and a failed `parallel()` (on the
-`node-vm` runtime) ends the script at its first failure, while the other calls are still running in their tools. Their
+awaiting each. Enclave answers a `needs_approval` by stopping the run at once, and a failed `parallel()` ends the
+script at its first failure, while the other calls are still running in their tools. Their
 effects happen, but nothing would record their results, so a resume would have to run them again. So CodeCall waits
 first:
 
@@ -349,13 +349,10 @@ first:
   had not got it yet. A refusal before the paused call that the script caught is answered from the record too.
 - **A refusal the script got.** A call the call flow refused before its tool ran (its input, or a budget as it
   started), or a call-phase `needs_changes` or `denied`, goes to the script, which may catch it. The run pauses there
-  only when the script ended with it, uncaught, alone or in the failed `parallel()`'s error that lists its whole
-  message (one the sandbox cut off where the list reaches 16 KB doesn't count), and no call reached the host after
-  the script got it. The answer keeps its status: on `node-vm` a failed `parallel()` ends the
-  script with its first failure (`tool_error` for a call refused before its tool), and on `interpreter` with an error
-  that lists every failure (`runtime_error`). A script that went on to another call after it got the refusal does
-  not pause there: it caught it, or (on `interpreter`, whose `parallel()` waits for every callback) a callback made
-  a second call that depends on the order the results came in.
+  only when the script ended with it, uncaught, alone or as the first failure of a `parallel()`, and no call reached
+  the host after the script got it. The answer keeps its status: a failed `parallel()` ends the script with its first
+  failure (`tool_error` for a call refused before its tool). A script that went on to another call after it got the
+  refusal does not pause there.
 - **Limits.** The wait ends before the review hook would time out (`review.timeoutMs`, 30 seconds by default, less a
   tenth of it, at most a second), and with the script (`vm.timeoutMs`). A call still running then keeps the run from
   pausing: it answers as before (`approval-after-effects` for an approval after a tool with effects ran, or a
