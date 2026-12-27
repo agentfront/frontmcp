@@ -24,6 +24,7 @@ export { internalZ } from './internal-z';
 export { lazyZ, LazyZodSchema, LAZY_BRAND, LAZY_TARGET, type InferLazy } from './lazy-schema';
 export { isLazy, forceMaterialize, hasTransform } from './utils';
 /** @internal For FrontMCP's own packages. */
+export { isOverLimits } from './over-limits';
 export { parseInput, safeParseInput, safeParseInputAsync } from './parse-input';
 
 // JSON-Schema conversion. Kept here so consumer code never reaches past the

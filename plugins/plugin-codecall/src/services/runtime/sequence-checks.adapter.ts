@@ -118,37 +118,44 @@ export function argumentsRefusalOf(toolName: string, args: unknown): string | un
   return `Suspicious pattern detected: ${pattern.description} [${pattern.id}]`;
 }
 
-/** One run's checks, as the context's `beforeToolCall`. */
+/** One run's checks, as the context's `beforeToolCall`. Replayed calls skip them, and a refused call does not count. */
 function sequenceCheck(
   policy: CodeCallRapidEnumerationPolicy,
   context: ExecutionContext,
 ): (toolName: string, args: unknown) => boolean {
   const replayed = context.replayedCalls ?? [];
-  const resumeAtMs = context.replayedCallsResumeAtMs ?? replayed.at(-1)?.elapsedMs ?? 0;
+  let resumeAtMs = context.replayedCallsResumeAtMs;
   const history: PastCall[] = [];
-  let nextReplayed = 0;
-  let passed = 0;
-  let live = false;
+  let replaying = true;
+  let latestRecordedMoment: { elapsedMs: number; reachedAt: number } | undefined;
+
+  const placeReplayedCalls = (now: number): void => {
+    if (history.length === replayed.length && resumeAtMs !== undefined) {
+      latestRecordedMoment = { elapsedMs: resumeAtMs, reachedAt: now };
+      resumeAtMs = undefined;
+    }
+    if (!latestRecordedMoment) return;
+    const { elapsedMs, reachedAt } = latestRecordedMoment;
+    history.forEach((call, index) => (call.timestamp = reachedAt + replayed[index].elapsedMs - elapsedMs));
+  };
 
   return (toolName, args) => {
-    const listed = replayed[nextReplayed];
-    const isReplayed = !live && listed?.callIndex === passed && listed.toolName === toolName;
-    passed++;
-    if (isReplayed) {
-      nextReplayed++;
-      history.push({ operationName: toolName, timestamp: listed.elapsedMs });
-      return true;
-    }
     const now = Date.now();
-    if (!live) {
-      live = true;
-      for (const call of history) call.timestamp += now - resumeAtMs;
+    if (replaying) {
+      const listed = replayed[history.length];
+      if (listed?.callIndex === history.length && listed.toolName === toolName) {
+        latestRecordedMoment = { elapsedMs: listed.elapsedMs, reachedAt: now };
+        history.push({ operationName: toolName, timestamp: now });
+        return true;
+      }
+      placeReplayedCalls(now);
     }
     for (const pattern of SEQUENCE_PATTERNS) {
       if (!pattern.detect(toolName, args, history, policy)) continue;
       context.onRefusedCall?.({ code: 'SUSPICIOUS_SEQUENCE', toolName, pattern: pattern.id });
       throw new Error(`Suspicious pattern detected: ${pattern.description} [${pattern.id}]`);
     }
+    replaying = false;
     history.push({ operationName: toolName, timestamp: now });
     return true;
   };

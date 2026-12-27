@@ -441,8 +441,8 @@ A run that pauses has no such calls: each of them ended (see below).
 ### Inside `parallel()`
 
 A call that stops the run can be one of several running at once: a `parallel()`'s, or calls a script started without
-awaiting each. Enclave answers a `needs_approval` by stopping the run at once, and a failed `parallel()` (on the
-`node-vm` runtime) ends the script at its first failure, while the other calls are still running in their tools. Their
+awaiting each. Enclave answers a `needs_approval` by stopping the run at once, and a failed `parallel()` ends the
+script at its first failure, while the other calls are still running in their tools. Their
 effects happen, but nothing would record their results, so a resume would have to run them again. So CodeCall waits
 first:
 
@@ -980,8 +980,9 @@ CodeCallPlugin.init({
 ```
 
 The interpreter has budgets of its own. Each one applies only with `vm.runtime: 'interpreter'`, and setting one with
-`'node-vm'` (set or left as the default) is refused when the plugin starts. Each must be an integer from 1 to its
-maximum. You can lower a budget, but you can't raise it past Enclave's own default or ceiling, and you can't turn it off.
+`'node-vm'` (set or left as the default) is refused when the plugin starts, except `vm.memoryLimitBytes` (below the
+table). Each must be an integer from 1 to its maximum. You can lower a budget, but you can't raise it past Enclave's own
+default or ceiling, and you can't turn it off.
 
 | Option                   | Default   | Maximum   | What it bounds                                                                        |
 | ------------------------ | --------- | --------- | ------------------------------------------------------------------------------------- |
@@ -989,6 +990,21 @@ maximum. You can lower a budget, but you can't raise it past Enclave's own defau
 | `vm.memoryLimitBytes`    | 1 MiB     | 64 MiB    | What a script may allocate, by the interpreter's estimate, and the size of its result |
 | `vm.maxCallDepth`        | 256       | 256       | How deep a script's calls may nest                                                    |
 | `vm.maxPendingCalls`     | 4096      | 4096      | Calls of a script unfinished at once, running or waiting                              |
+
+`vm.memoryLimitBytes` is also the memory limit of `'node-vm'`. There it takes 1 MiB, which a script has without the
+option, to 64 MiB; a lower value is refused when the plugin starts. On `'node-vm'` the value bounds:
+
+- what the texts and lists a script builds come to together, and the size of its result (50 MiB at most, with either
+  runtime);
+- at 128 times the value, everything a run makes along the way, copies included, such as a list copied into a new one
+  for each item it gets.
+
+Tool results count with the interpreter only, which also runs `'node-vm'` scripts in a browser build. A script over the
+limit ends with an error that names the option. Raise it only as far as your scripts need: 4 MiB allows 512 MB along the
+way.
+
+A resumed run works under the `vm` options of the server that resumes it. Servers that share `runs.storage` need the
+same ones: a run paused under a higher limit can otherwise end at the lower one while its recorded calls are replayed.
 
 Time, steps, tool calls, memory and, on Cloudflare, the platform's own CPU and memory limits are all finite on purpose.
 They're part of how CodeCall runs scripts safely. A sandbox can't be promised unbreakable, and none of these limits
@@ -1017,7 +1033,7 @@ await server.callTool('codecall.execute', { script: "return await callTool('user
   `mcpLog` and `mcpNotify`, tool namespaces, the sidecar, the console, review and replay work as on Node.
 - A script gives the same answer as on Node: its result, the names and messages of errors, the order in which the calls
   of a `parallel()` reach the server, and the grace period of a call still running at `vm.timeoutMs`. It needs
-  `@enclave-vm/core` 2.21.9 or later, which the plugin depends on. What differs: only `parallel()` runs calls side by
+  `@enclave-vm/core` 2.21.10 or later, which the plugin depends on. What differs: only `parallel()` runs calls side by
   side, so a call that isn't awaited is waited for where it is made and throws there; a script can read the `code` of
   an error it caught; a host function that throws (`mcpLog` with an unknown level) gives `Global function failed`; and
   the byte counts in a memory-limit message are the interpreter's own.
@@ -1030,8 +1046,9 @@ await server.callTool('codecall.execute', { script: "return await callTool('user
   applies it, with its shorter message (`Rapid enumeration of resources`). The double VM's operation rate limit needs
   `node:vm` and doesn't apply in a page. `vm.runtime: 'interpreter'` applies the same sequence checks through
   Enclave's runner.
-- The interpreter budgets (`vm.maxInterpreterSteps` and the others above) still need `vm.runtime: 'interpreter'`; with
-  `'node-vm'` in a page, the interpreter uses Enclave's own defaults.
+- `vm.maxInterpreterSteps`, `vm.maxCallDepth` and `vm.maxPendingCalls` still need `vm.runtime: 'interpreter'`; with
+  `'node-vm'` in a page, the interpreter uses Enclave's own defaults for them. `vm.memoryLimitBytes` applies in a page
+  too, from 1 MiB up, for what the interpreter counts: tool results included.
 - Stores on Redis or SQLite are refused at startup in a page, as for every plugin; keep `runs`, `keep`, `budgets` and
   `review` on memory.
 - On Node and in Cloudflare Workers nothing changes: a Worker bundle (`workerd` condition) gets the Node variant, which

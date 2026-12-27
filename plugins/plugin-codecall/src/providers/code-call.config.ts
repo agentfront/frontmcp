@@ -143,21 +143,25 @@ type PresetDefaults = Omit<
 
 /**
  * The `vm` options with every default applied. Expects options the schema has parsed, which refuses the
- * contradictions (an interpreter budget with `'node-vm'`).
+ * contradictions (an interpreter budget other than `memoryLimitBytes` with `'node-vm'`).
  */
 export function resolveVmOptions(vmOptions?: CodeCallVmOptions): ResolvedCodeCallVmOptions {
   const preset: CodeCallVmPreset = vmOptions?.preset ?? 'secure';
 
   const base = presetDefaults(preset);
+  const runtime = vmOptions?.runtime ?? DEFAULT_VM_RUNTIME;
+  const memoryLimitBytes =
+    vmOptions?.memoryLimitBytes ??
+    (runtime === 'interpreter' ? INTERPRETER_BUDGET_LIMITS.memoryLimitBytes.default : undefined);
 
   return {
     preset,
-    runtime: vmOptions?.runtime ?? DEFAULT_VM_RUNTIME,
+    runtime,
     timeoutMs: vmOptions?.timeoutMs ?? base.timeoutMs,
     allowLoops: vmOptions?.allowLoops ?? base.allowLoops,
     maxToolCalls: vmOptions?.maxToolCalls ?? base.maxToolCalls,
     maxInterpreterSteps: vmOptions?.maxInterpreterSteps ?? INTERPRETER_BUDGET_LIMITS.maxInterpreterSteps.default,
-    memoryLimitBytes: vmOptions?.memoryLimitBytes ?? INTERPRETER_BUDGET_LIMITS.memoryLimitBytes.default,
+    ...(memoryLimitBytes !== undefined && { memoryLimitBytes }),
     maxCallDepth: vmOptions?.maxCallDepth ?? INTERPRETER_BUDGET_LIMITS.maxCallDepth.default,
     maxPendingCalls: vmOptions?.maxPendingCalls ?? INTERPRETER_BUDGET_LIMITS.maxPendingCalls.default,
     disabledBuiltins: vmOptions?.disabledBuiltins ?? base.disabledBuiltins,

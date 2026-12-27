@@ -10,7 +10,8 @@ import { createInterpreterRuntime } from '../services/runtime/interpreter.runtim
 import { createNodeVmRuntime } from '../services/runtime/node-vm.runtime';
 import { SEQUENCE_PATTERNS } from '../services/runtime/sequence-checks.adapter';
 
-jest.setTimeout(30000);
+// The comparison with the double VM runs 1,080 scripts, about 14 seconds of CPU
+jest.setTimeout(120_000);
 
 function spec(): CodeCallScriptRunSpec {
   return {
@@ -74,6 +75,38 @@ describe.each(runtimes)('sequence checks: %s', (_name, runtime) => {
         "await callTool('users.list', {}); await callTool('users.get', { id: 1 }); return 'done';",
       );
       expect(result).toMatchObject({ success: true, value: 'done' });
+    } finally {
+      runner.dispose();
+    }
+  });
+});
+
+describe.each(runtimes)('a replay on %s', (_name, runtime) => {
+  it('goes on after a call the checks refused and the script caught, as in the recorded run', async () => {
+    const runner = await runtime().createRunner({
+      ...spec(),
+      toolResultOrder: 'call',
+      clock: () => Date.now(),
+      random: () => 0.5,
+      replayedCalls: [
+        { callIndex: 0, toolName: 'users.list', elapsedMs: 0 },
+        { callIndex: 1, toolName: 'audit.note', elapsedMs: 1_000 },
+        { callIndex: 2, toolName: 'users.delete', elapsedMs: 60_000 },
+      ],
+      replayedCallsResumeAtMs: 64_000,
+    });
+    try {
+      const result = await runner.run(`
+        await callTool('users.list', {});
+        let refusal = 'none';
+        try { await callTool('messages.send', {}); } catch (error) { refusal = error.message; }
+        await callTool('audit.note', {});
+        await callTool('users.delete', {});
+        await callTool('messages.send', {});
+        return refusal;
+      `);
+      expect(result.error).toBeUndefined();
+      expect(result.value).toBe(`Suspicious pattern detected: ${descriptionOf('EXFIL_LIST_SEND')} [EXFIL_LIST_SEND]`);
     } finally {
       runner.dispose();
     }
