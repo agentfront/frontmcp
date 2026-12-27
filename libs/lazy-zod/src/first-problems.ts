@@ -31,6 +31,10 @@ export interface Reading {
   /** Whether the copy has no answer for this value, see {@link giveUp}, and whether that holds for every value. */
   isGivenUp: boolean;
   hasNoCopy: boolean;
+  /** What the problems count so far, see {@link MOST_WEIGHT}. */
+  weight: number;
+  /** Whether the value has too many levels for the copy, and is refused. */
+  isTooDeep: boolean;
 }
 
 export const newReading = (): Reading => ({
@@ -45,6 +49,8 @@ export const newReading = (): Reading => ({
   depth: 0,
   isGivenUp: false,
   hasNoCopy: false,
+  isTooDeep: false,
+  weight: 0,
 });
 
 type CopyPart = (part: $ZodType) => $ZodType;
@@ -53,10 +59,19 @@ type Noted = 'dropping' | 'seen' | 'piped' | 'handedOn' | 'shared';
 /** A function of the host gets up to this many problems of a large value. With more, it is not called. */
 const MOST_SEEN = 4_000;
 
-/** A copy needs more of the stack than the schema itself, which reads a value that is deeper than this. */
-const MOST_DEPTH = 250;
-/** As many arguments take more of the stack than so many copies inside of each other. */
-const ARGUMENTS_OF_ROOM = 50_000;
+/**
+ * How many problems of a recursive schema {@link isForHost} keeps: fewer the more levels they are down. Above this count
+ * only the first ones stay, and no other item is read.
+ */
+const MOST_WEIGHT = 4_000_000;
+/** What a problem without a path counts. */
+const WEIGHT_OF_PROBLEM = 20;
+
+/** So many copies run inside of each other at most: 250 levels of an object in an optional field, or 166 of any JSON. */
+const MOST_DEPTH = 500;
+/** So many calls with so many arguments take more of the stack than these copies. An engine can refuse more in one call. */
+const CALLS_OF_ROOM = 2;
+const ARGUMENTS_OF_ROOM = 40_000;
 
 /** Where the context of such a parse holds its {@link Reading}. */
 export const READING = Symbol('reading');
@@ -99,12 +114,20 @@ export function namingFirstProblems<S extends $ZodType>(schema: S): S | undefine
 /** Whether the stack has room for a copy, which needs more of it than the schema itself. */
 export function hasRoom(): boolean {
   try {
-    Reflect.apply(() => undefined, undefined, Array(ARGUMENTS_OF_ROOM));
+    const call = (calls: number): unknown =>
+      calls > 0 && Reflect.apply(() => call(calls - 1), undefined, Array(ARGUMENTS_OF_ROOM));
+    call(CALLS_OF_ROOM);
     return true;
   } catch {
     return false;
   }
 }
+
+/** The answer for a value with more levels than a copy reads. */
+export const refusalOfLevels = (): realZ.ZodSafeParseError<never> =>
+  realZ
+    .custom<never>(() => false, 'the value has too many levels')
+    .safeParse(undefined) as realZ.ZodSafeParseError<never>;
 
 /** Leaves the copy of a schema out from now on. */
 export const forgetCopy = (schema: $ZodType): void => void copies.set(schema._zod, null);
@@ -158,7 +181,11 @@ function newCopyOf(schema: $ZodType): $ZodType {
     if (item) keep(key, def.type === 'set' ? copyOf(item) : itemOf(loop, copyOf(item)));
   }
   const isDropping = IS_DROPPING[def.type];
-  const copyPart = (part: $ZodType) => (isDropping ? noted('dropping', copyOf(part), isDropping) : copyOf(part));
+  const isOfSides = def.type === 'intersection';
+  const copyPart = (part: $ZodType) => {
+    if (isDropping) return noted('dropping', copyOf(part), isDropping);
+    return isOfSides ? sideOf(loop, copyOf(part)) : copyOf(part);
+  };
   for (const key of PARTS) {
     const part = def[key];
     if (part) keep(key, Array.isArray(part) ? part.map(copyPart) : copyPart(part));
@@ -206,7 +233,7 @@ function newCopyOf(schema: $ZodType): $ZodType {
   if (seen) keep('checks', seen);
   const copy = build(parts);
   if (isReplaced(original, copy._zod, build(emptied(parts))._zod)) throw NO_COPY;
-  if (def.type === 'object' || def['items'] || ITEMS.some((key) => def[key])) {
+  if (def.type === 'object' || isOfSides || def['items'] || ITEMS.some((key) => def[key])) {
     // An item can start another loop of the same schema
     around(copy._zod, () => {
       const outer = { ...loop };
@@ -215,6 +242,13 @@ function newCopyOf(schema: $ZodType): $ZodType {
     });
   }
   const { run, parse } = copy._zod;
+  if (isDropping && run !== parse) {
+    // Its checks would run on the value that it takes in the place of one that was not read to the end
+    copy._zod.parse = (payload, ctx) =>
+      readAfter(parse(payload, ctx), (result) => {
+        if (readingOf(ctx).isGivenUp) giveUp(readingOf(ctx), result);
+      });
+  }
   const finish = (reading: Reading, result?: ParsePayload) => {
     if (hasLateNames) reading.isGivenUp = reading.hasNoCopy = true;
     if (!result) return;
@@ -223,7 +257,12 @@ function newCopyOf(schema: $ZodType): $ZodType {
   };
   copy._zod.run = (payload, ctx) => {
     const reading = readingOf(ctx);
-    if (reading.isGivenUp || reading.depth >= MOST_DEPTH) return giveUp(reading, payload);
+    if (reading.isGivenUp) return giveUp(reading, payload);
+    // A missing value has no levels
+    if (reading.depth >= MOST_DEPTH && payload.value !== undefined) {
+      reading.isTooDeep = true;
+      return giveUp(reading, payload);
+    }
     reading.depth++;
     try {
       // Zod changes `parse` in the first parse
@@ -505,8 +544,8 @@ function checksAfter(
 }
 
 /**
- * Gives a parse with the copy up: its answer is dropped, and the schema itself decides. Nothing is thrown: Zod goes on to the
- * end as usual. It calls no function after this problem, and each copy that ends later has one too.
+ * Gives a parse with the copy up: its answer is dropped, and the schema itself decides, or the value is refused for its
+ * levels. Nothing is thrown: Zod goes on to the end as usual. It calls no function after this problem, and each copy that ends later has one too. No other part is read.
  */
 function giveUp(reading: Reading, payload: ParsePayload): ParsePayload {
   reading.isGivenUp = true;
@@ -551,20 +590,27 @@ function notedRun(as: Noted, run: Run, isSo = (_value: unknown) => true): Run {
  */
 function itemOf(loop: Loop, item: $ZodType): $ZodType {
   return withRun(item, (payload, ctx) => {
+    const reading = readingOf(ctx);
+    if (reading.isGivenUp && !loop.isOver) {
+      // Zod can drop the problem that a missing field had
+      loop.isOver = true;
+      return giveUp(reading, payload);
+    }
     if (loop.isOver || loop.isSkipped) {
       loop.isSkipped = false;
       return payload;
     }
     const result = item._zod.run(payload, ctx);
     if (result instanceof Promise) {
-      loop.late ??= lateItems(readingOf(ctx), loop.kept);
+      loop.late ??= lateItems(reading, loop.kept);
       return readAfter(result, loop.late);
     }
-    const reading = readingOf(ctx);
     if (result.issues.length === 0 || isForHost(reading, loop.kept, result.issues)) return result;
-    if (reading.dropping > 0) return isNews(loop.kept, result.issues) ? result : { ...result, issues: [] };
+    if (isFull(reading)) leaveFirst(result.issues);
+    else if (reading.dropping > 0) return isNews(loop.kept, result.issues) ? result : { ...result, issues: [] };
     loop.isOver = true;
-    reading.ended++;
+    // What is around has this problem then, so it is dropped with it
+    if (reading.dropping === 0) reading.ended++;
     // No check then runs on the value, as it would see unread items
     endAt(result.issues);
     return result;
@@ -578,7 +624,9 @@ function itemOf(loop: Loop, item: $ZodType): $ZodType {
 function lateItems(reading: Reading, kept: Kept): (result: ParsePayload) => void {
   return (result) => {
     const { issues } = result;
-    if (issues.length > 0 && !isForHost(reading, kept, issues) && !isNews(kept, issues)) result.issues = [];
+    if (issues.length === 0 || isForHost(reading, kept, issues)) return;
+    if (isFull(reading)) leaveFirst(issues);
+    if (!isNews(kept, issues)) result.issues = [];
   };
 }
 
@@ -588,13 +636,26 @@ function lateItems(reading: Reading, kept: Kept): (result: ParsePayload) => void
  */
 function isForHost(reading: Reading, kept: Kept, issues: Issues): boolean {
   const { seen, piped, handedOn, shared } = reading;
+  if (shared > 0) for (const { path } of issues) reading.weight += WEIGHT_OF_PROBLEM + (path?.length ?? 0);
   const isOfKeys = piped + handedOn > 0 && issues.every(({ code }) => code === 'unrecognized_keys');
-  if (isOfKeys && handedOn > 0) return true;
+  if (isOfKeys && handedOn > 0) {
+    if (!isFull(reading)) return true;
+    // A function behind the pipe can take them away
+    reading.isAsked = true;
+  }
   if (!isOfKeys && (seen + shared === 0 || issues.some((issue) => issue.continue !== true))) return false;
   kept.seen += issues.length;
-  if (kept.seen <= MOST_SEEN) return true;
+  if (kept.seen <= MOST_SEEN && !isFull(reading)) return true;
   cut(reading, issues);
   return false;
+}
+
+const isFull = ({ weight }: Reading) => weight > MOST_WEIGHT;
+
+/** Leaves the first problem, and of the others only what tells something new. */
+function leaveFirst(issues: Issues): void {
+  const { kept } = newLoop();
+  issues.splice(0, issues.length, ...issues.filter((issue) => isNews(kept, [issue])));
 }
 
 /** Leaves out the problems for a function of the host that come next: Zod runs no check after one of `issues`. */
@@ -612,10 +673,23 @@ function fieldOf(loop: Loop, field: $ZodType): $ZodType {
   const item = itemOf(loop, field);
   return withRun(field, (payload, ctx) => {
     if (payload.value !== undefined) return item._zod.run(payload, ctx);
-    const { kept } = loop;
+    if (readingOf(ctx).isGivenUp) return giveUp(readingOf(ctx), payload);
+    const [reading, { kept }] = [readingOf(ctx), loop];
     const { optin, optout } = field._zod;
-    return readAfter(field._zod.run(payload, ctx), ({ issues }) => {
-      if (issues.length > 0 && !(optin && optout === 'optional')) isForHost(readingOf(ctx), kept, issues);
+    return readAfter(field._zod.run(payload, ctx), (result) => {
+      const { issues } = result;
+      if (issues.length === 0 || (optin && optout === 'optional') || isForHost(reading, kept, issues)) return;
+      if (isFull(reading) && !isNews(kept, issues)) result.issues = [];
+    });
+  });
+}
+
+/** A side of an intersection: a function of the host around it gets the problems of both. */
+function sideOf(loop: Loop, side: $ZodType): $ZodType {
+  return withRun(side, (payload, ctx) => {
+    const { kept } = loop;
+    return readAfter(side._zod.run(payload, ctx), ({ issues }) => {
+      if (issues.length > 0) isForHost(readingOf(ctx), kept, issues);
     });
   });
 }
@@ -623,11 +697,11 @@ function fieldOf(loop: Loop, field: $ZodType): $ZodType {
 /** The schema of the keys of a record, as {@link itemOf}: after a wrong key, the others are not read or not named. */
 function keyOf(loop: Loop, key: $ZodType): $ZodType {
   return withRun(key, (payload, ctx) => {
-    if (loop.isOver) return payload;
+    const reading = readingOf(ctx);
+    if (loop.isOver || reading.isGivenUp) return payload;
     const { value } = payload;
     const result = key._zod.run(payload, ctx);
     if (result instanceof Promise || result.issues.length === 0) return result;
-    const reading = readingOf(ctx);
     // Zod tries it as a number next
     if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) return result;
     if (reading.dropping === 0) {
@@ -665,9 +739,10 @@ function isNews(so: Kept, issues: Issues): boolean {
 
 /** What a pipe hands its value to, such as a transform. Zod can do so despite a problem, but not with unread items. */
 function nextOf(next: $ZodType): $ZodType {
-  return withRun(next, (payload, ctx) =>
-    payload.issues.some((issue) => issue.continue === false) ? payload : next._zod.run(payload, ctx),
-  );
+  return withRun(next, (payload, ctx) => {
+    if (readingOf(ctx).isGivenUp) return giveUp(readingOf(ctx), payload);
+    return payload.issues.some((issue) => issue.continue === false) ? payload : next._zod.run(payload, ctx);
+  });
 }
 
 function withRun(schema: $ZodType, run: Run): $ZodType {

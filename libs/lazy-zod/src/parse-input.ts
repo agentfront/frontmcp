@@ -8,6 +8,7 @@ import {
   namingFirstProblems,
   newReading,
   READING,
+  refusalOfLevels,
   type Reading,
 } from './first-problems';
 
@@ -16,8 +17,12 @@ export const PARTS_WITH_ALL_PROBLEMS = 4_000;
 
 const LARGE_VALUE = 'the value is large: there can be more problems than the ones named';
 
+/** A value with many levels counts as large with fewer parts too. */
+const MOST_OF_LEVELS = 500_000;
+
 /**
- * `schema.safeParse(value)` of a value that a caller sends: of a large one, a refusal names the first problems only.
+ * `schema.safeParse(value)` of a value that a caller sends: of a large one, a refusal names the first problems only, and one
+ * that a recursive schema reads through too many levels is refused.
  *
  * @internal
  */
@@ -31,6 +36,7 @@ export function safeParseInput<T>(schema: ZodType<T>, value: unknown): ZodSafePa
     } catch (error) {
       if (!reading.isGivenUp && !isStackError(error)) throw error;
     }
+    if (reading.isTooDeep) return refusalOfLevels();
     if (reading.hasNoCopy) forgetCopy(schema);
   }
   return schema.safeParse(value);
@@ -62,12 +68,13 @@ export async function safeParseInputAsync<T>(schema: ZodType<T>, value: unknown)
     } catch (error) {
       if (!reading.isGivenUp && !isStackError(error)) throw error;
     }
+    if (reading.isTooDeep) return refusalOfLevels();
     if (reading.hasNoCopy) forgetCopy(schema);
   }
   return schema.safeParseAsync(value);
 }
 
-/** The copy for a large value. Zod adds `method` at its first use: for a schema that was frozen before, both throw. */
+/** The copy for a value that needs one. Zod adds `method` at its first use: for a schema that was frozen before, both throw. */
 function copyFor<T>(
   schema: ZodType<T>,
   value: unknown,
@@ -91,29 +98,35 @@ function isAnswer(parsed: ZodSafeParseResult<unknown>, { ended, isAsked, isCut, 
   return true;
 }
 
-/** Whether a value has many parts. It calls no getter: an object or a list with one goes to the schema itself. */
+/**
+ * Whether a value has many parts, or fewer at many levels. It calls no getter: an object or a list with one goes to the
+ * schema itself.
+ */
 function isLarge(value: unknown): boolean {
   let left = PARTS_WITH_ALL_PROBLEMS;
-  const open = [value];
-  while (open.length > 0) {
-    const part = open.pop();
-    if (typeof part !== 'object' || part === null || ArrayBuffer.isView(part)) continue;
-    if (Array.isArray(part)) {
-      left -= part.length;
-      if (left < 0) return true;
-      for (let index = 0; index < part.length; index++) {
-        const own = Object.getOwnPropertyDescriptor(part, index);
-        if (own && !('value' in own)) return false;
-        if (typeof own?.value === 'object') open.push(own.value);
+  let levels = 0;
+  for (let level = [value]; level.length > 0; levels++) {
+    const next: unknown[] = [];
+    for (const part of level) {
+      if (typeof part !== 'object' || part === null || ArrayBuffer.isView(part)) continue;
+      if (Array.isArray(part)) {
+        left -= part.length;
+        if (left < 0) return true;
+        for (let index = 0; index < part.length; index++) {
+          const own = Object.getOwnPropertyDescriptor(part, index);
+          if (own && !('value' in own)) return false;
+          if (typeof own?.value === 'object') next.push(own.value);
+        }
+        continue;
       }
-      continue;
+      for (const key in part) {
+        if (left-- === 0) return true;
+        const own = Object.getOwnPropertyDescriptor(part, key);
+        if (!own || !('value' in own)) return false;
+        if (typeof own.value === 'object') next.push(own.value);
+      }
     }
-    for (const key in part) {
-      if (left-- === 0) return true;
-      const own = Object.getOwnPropertyDescriptor(part, key);
-      if (!own || !('value' in own)) return false;
-      open.push(own.value);
-    }
+    level = next;
   }
-  return false;
+  return (PARTS_WITH_ALL_PROBLEMS - left) * levels ** 2 > MOST_OF_LEVELS;
 }
