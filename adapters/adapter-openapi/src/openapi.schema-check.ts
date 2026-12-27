@@ -30,8 +30,10 @@ export type CheckedAnswer = CheckedValue & { unmatched?: UnmatchedText };
 
 /**
  * Compiles a JSON Schema as {@link compileSchemaCheck} does, for the answers to requests that are made already. One with a
- * text that would take too long to match is not refused for it: it is checked with the rest of the schema, without the
- * patterns that have such a limit.
+ * text that would take too long to match is not refused for it: it is checked without the patterns that have such a limit.
+ * What only they can decide goes with them, so that no answer is refused for it: the schema for the names one matches and
+ * the `additionalProperties` beside it, `maxContains` where the `contains` has one, and that a second branch of a `oneOf`
+ * does not take the answer.
  */
 export function compileAnswerCheck(jsonSchema: unknown): (answer: unknown) => CheckedAnswer {
   const { schema, unmatchedIn } = compileUncounted(jsonSchema, {});
@@ -58,7 +60,8 @@ function compileUncounted(jsonSchema: unknown, reading: Reading): SchemaCheck & 
     checkable as Parameters<typeof z.fromJSONSchema>[0],
     { defaultTarget: 'draft-2020-12', registry: patternRegistry } as Parameters<typeof z.fromJSONSchema>[1],
   );
-  return { schema: schema as z.ZodTypeAny, unchecked, unmatchedIn: matchLimitCheck(checkable) };
+  const unmatchedIn = matchLimitCheck(checkable, 'zod');
+  return { schema: schema as z.ZodTypeAny, unchecked, unmatchedIn };
 }
 
 /** Reads the texts of a value before the schema matches any of them with a pattern. */

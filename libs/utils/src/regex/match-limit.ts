@@ -1,4 +1,5 @@
 import { canTakeMoreSteps, isShownLinear, matchStepsOf } from './match-steps';
+import { readReferences, segmentOf, textOf, type KeywordPlace, type SchemaReader } from './plain-references';
 
 /** The most steps that matching all texts of one value with the patterns of its schema can take: about a second. */
 export const MAX_MATCH_STEPS = 200_000_000;
@@ -18,7 +19,11 @@ export interface PatternPlace {
 }
 
 /** The first text found in a value that is not matched with a pattern of its schema; undefined where there is none. */
-export type MatchLimitCheck = (value: unknown) => UnmatchedText | undefined;
+export interface MatchLimitCheck {
+  (value: unknown): UnmatchedText | undefined;
+  /** The keyword for which it refuses every value: see {@link uncountedKeywordIn}. */
+  readonly uncounted?: KeywordPlace;
+}
 
 /**
  * The one rule for a caller's texts and the patterns of a JSON Schema (`pattern`, and `patternProperties` for names),
@@ -28,25 +33,46 @@ export type MatchLimitCheck = (value: unknown) => UnmatchedText | undefined;
  *
  * Returns undefined for a schema where every pattern is of the first kind. A value with a text above the limit has to be
  * refused, as that text was not matched. Every schema that can apply to a text counts, each branch of an `anyOf` too, and
- * one that several of them refer to counts as often.
+ * one that several of them refer to counts as often. Where the schema has a keyword of {@link uncountedKeywordIn}, every
+ * value is refused.
+ *
+ * @param reader - What checks the value after it. Without one, the limit holds for each of them, and takes the fewest forms
+ *   of a `$ref`: see {@link readReferences}
  */
-export function matchLimitCheck(schema: unknown, validator: ValidatorHabits = {}): MatchLimitCheck | undefined {
-  const limits = new SchemaLimits(schema);
-  return limits.hasAny ? (value) => new ValueReader(limits, validator).firstUnmatched(value) : undefined;
+export function matchLimitCheck(schema: unknown, reader?: SchemaReader): MatchLimitCheck | undefined {
+  const limits = new SchemaLimits(schema, reader);
+  const { uncounted } = limits;
+  if (uncounted) {
+    const message =
+      `its texts are not matched with the patterns of its schema: they are not counted where that has ` +
+      `${uncounted.keyword} at ${uncounted.path || '/'}`;
+    return Object.assign(() => ({ path: [], message }), { uncounted });
+  }
+  return limits.hasAny ? (value) => new ValueReader(limits, reader).firstUnmatched(value) : undefined;
 }
 
-/** What a validator does otherwise than the others. */
-export interface ValidatorHabits {
-  /** Reads the items from the first one on that breaks `prefixItems` with `items` too, as `@cfworker/json-schema`. */
-  rereadsItems?: boolean;
+/**
+ * The first keyword of a schema that {@link matchLimitCheck} does not follow, where the schema has a pattern with a limit:
+ * `$dynamicRef`, `$recursiveRef`, or a `$ref` of another form than {@link readReferences} takes for the same reader. What
+ * applies to a text there depends on the reader.
+ */
+export function uncountedKeywordIn(schema: unknown, reader?: SchemaReader): KeywordPlace | undefined {
+  return matchLimitCheck(schema, reader)?.uncounted;
 }
 
 /** A text can need so many characters without being a long one. */
 export const SLOW_TEXT_LENGTH = 1_000;
 
 /** The keywords with a value, not a schema, and those with a schema for each name. */
-const DATA = new Set(['const', 'enum', 'default', 'examples']);
-const NAMED_SCHEMAS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
+const DATA = new Set(['const', 'enum', 'default', 'examples', 'example']);
+const NAMED_SCHEMAS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies',
+]);
 
 /**
  * The patterns of a schema that its author should write in another way: see {@link matchLimitCheck}. Each is tried with
@@ -65,18 +91,25 @@ export function slowPatternsIn(schema: unknown): PatternPlace[] {
 }
 
 function* patternPlacesIn(schema: unknown): Generator<PatternPlace & { holder: Json }> {
+  for (const { part, path } of schemasIn(schema)) {
+    for (const pattern of patternsIn(part)) yield { pattern, path, holder: part };
+  }
+}
+
+/** Every schema in `schema`, itself included, and where it is. An example or another value in it is none. */
+function* schemasIn(schema: unknown): Generator<{ part: Json; path: string }> {
   const seen = new Set<unknown>();
   const open = [{ part: schema, path: '', isSchema: true }];
   for (const { part, path, isSchema } of open) {
     if (!isObject(part) || seen.has(part)) continue;
     seen.add(part);
-    if (isSchema && isRecord(part)) for (const pattern of patternsIn(part)) yield { pattern, path, holder: part };
+    if (isSchema && isRecord(part)) yield { part, path };
     for (const [key, inner] of Object.entries(part)) {
       if (isSchema && DATA.has(key)) continue;
       const isNamed = isSchema && NAMED_SCHEMAS.has(key);
       open.push({
         part: inner,
-        path: `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`,
+        path: `${path}/${segmentOf(key)}`,
         isSchema: !isNamed,
       });
     }
@@ -117,22 +150,27 @@ class SchemaLimits {
   /** The parts of the schema that have a pattern with a limit, in themselves or in what they hold or refer to. */
   private readonly limited = new Set<unknown>();
   private readonly besides = new Map<Json, Json[]>();
-  private readonly anchors = new Map<string, unknown>();
-  private hasInnerIds = false;
-  /** Every limit for every text: stands for a reference that is not resolved here. */
-  private readonly everyLimit: Json = {};
+  /** Where each `$ref` leads. */
+  private readonly targets: ReadonlyMap<Json, unknown> = new Map();
+  /** A keyword that is not followed: then nothing is known of the texts. */
+  readonly uncounted?: KeywordPlace;
 
-  constructor(readonly root: unknown) {
+  constructor(
+    readonly root: unknown,
+    reader?: SchemaReader,
+  ) {
     const parts = new Set([root]);
     for (const part of parts) {
-      if (isRecord(part)) this.readPart(part);
+      if (isRecord(part)) this.readPatterns(part);
       for (const inner of valuesOf(part)) if (isObject(inner)) parts.add(inner);
     }
-    const limits = [...this.counted].map((pattern) => ({ pattern }));
-    if (limits.length === 0) return;
-    const texts: Json = { allOf: limits };
-    Object.assign(this.everyLimit, texts, { propertyNames: texts });
-    this.everyLimit['items'] = this.everyLimit['additionalProperties'] = this.everyLimit;
+    if (this.counted.size === 0) return;
+    const references = readReferences(root, reader);
+    if ('unread' in references) {
+      this.uncounted = references.unread;
+      return;
+    }
+    this.targets = references.targets;
 
     const holders = new Map<unknown, unknown[]>();
     for (const part of parts) {
@@ -144,7 +182,6 @@ class SchemaLimits {
       }
       if (isRecord(part) && patternsIn(part).some((it) => this.counted.has(it))) this.limited.add(part);
     }
-    for (const part of [...limits, texts, this.everyLimit]) this.limited.add(part);
     for (const part of this.limited) holders.get(part)?.forEach((holder) => this.limited.add(holder));
   }
 
@@ -156,36 +193,16 @@ class SchemaLimits {
     return this.limited.has(schema);
   }
 
-  private readPart(part: Json): void {
+  private readPatterns(part: Json): void {
     for (const pattern of patternsIn(part)) {
       const readings = readingsOf(pattern);
       this.patterns.set(pattern, readings);
       if (!readings.every(isShownLinear)) this.counted.add(pattern);
     }
-    for (const anchor of [part['$anchor'], part['$dynamicAnchor']]) {
-      if (typeof anchor === 'string') this.anchors.set(anchor, part);
-    }
-    if (typeof part['$id'] === 'string' && part !== this.root) this.hasInnerIds = true;
   }
 
   private referredBy(schema: Json): unknown[] {
-    return [schema['$ref'], schema['$dynamicRef'], schema['$recursiveRef']]
-      .filter((reference) => typeof reference === 'string')
-      .map((reference) => this.resolve(reference) ?? this.everyLimit);
-  }
-
-  private resolve(reference: string): unknown {
-    // With an `$id` inside, where a reference starts from depends on where it stands
-    if (!reference.startsWith('#') || this.hasInnerIds) return undefined;
-    if (reference === '#') return this.root;
-    if (!reference.startsWith('#/')) return this.anchors.get(reference.slice(1));
-    let part = this.root;
-    for (const segment of reference.slice(2).split('/')) {
-      const key = keyOf(segment);
-      if (!isObject(part) || !Object.hasOwn(part, key)) return undefined;
-      part = part[key];
-    }
-    return part;
+    return this.targets.has(schema) ? [this.targets.get(schema)] : [];
   }
 
   /** The schemas that `schema` applies to the same value, as far as they have limits: one twice where it stands twice. */
@@ -230,7 +247,7 @@ class ValueReader {
 
   constructor(
     private readonly limits: SchemaLimits,
-    private readonly validator: ValidatorHabits,
+    private readonly reader?: SchemaReader,
   ) {}
 
   firstUnmatched(value: unknown): UnmatchedText | undefined {
@@ -341,8 +358,9 @@ class ValueReader {
       for (const [schema, times] of schemas) {
         for (const ofItem of itemSchemas(schema, index)) inner.push([ofItem, times]);
         const { items: others, prefixItems } = schema;
-        const isTwofold = this.validator.rereadsItems && Array.isArray(prefixItems) && index < prefixItems.length;
-        if (isTwofold) inner.push([others, times]);
+        // `@cfworker/json-schema` reads those from the first one on that breaks `prefixItems` with `items` too
+        const isTwofold = this.reader === undefined || this.reader === 'cfworker';
+        if (isTwofold && Array.isArray(prefixItems) && index < prefixItems.length) inner.push([others, times]);
       }
       return this.inPlace(inner);
     };
@@ -427,7 +445,8 @@ function itemSchemas(schema: Json, index: number): unknown[] {
 
 function patternsIn({ pattern, patternProperties }: Json): string[] {
   const names = isRecord(patternProperties) ? Object.keys(patternProperties) : [];
-  return typeof pattern === 'string' ? [pattern, ...names] : names;
+  // `@cfworker/json-schema` makes a text of a list
+  return typeof pattern === 'string' || Array.isArray(pattern) ? [textOf(pattern), ...names] : names;
 }
 
 const readingsOf = (pattern: string): Readings => ['u', ''].flatMap((flags) => regExpOf(pattern, flags) ?? []);
@@ -438,15 +457,6 @@ function regExpOf(pattern: string, flags: string): RegExp | undefined {
     return new RegExp(pattern, flags);
   } catch {
     return undefined;
-  }
-}
-
-/** The key a segment of a JSON Pointer in a URI fragment stands for. */
-function keyOf(segment: string): string {
-  try {
-    return decodeURIComponent(segment).replaceAll('~1', '/').replaceAll('~0', '~');
-  } catch {
-    return segment;
   }
 }
 

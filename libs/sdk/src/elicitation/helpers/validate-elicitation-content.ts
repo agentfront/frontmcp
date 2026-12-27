@@ -58,7 +58,7 @@ export function validateElicitationContent(
   jsonSchema: Record<string, unknown>,
 ): ElicitationValidationResult {
   try {
-    const unmatched = matchLimitCheck(jsonSchema)?.(content);
+    const unmatched = matchLimitCheck(jsonSchema, 'zod')?.(content);
     if (unmatched) {
       const { path, message } = unmatched;
       return { success: false, errors: [{ path: path.map(String), message }] };

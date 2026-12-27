@@ -54,6 +54,29 @@ describe('answerValidatorOf', () => {
     expect(() => validator.getValidator({ properties: { a: { $ref: '#/$defs/missing' } } })).toThrow(/missing/);
   });
 
+  it('refuses a schema with a pattern and a keyword that is not followed before the call', () => {
+    const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+    const $defs = { note: { $anchor: 'note', type: 'string', pattern: '^[a-z]+$' } };
+    const schema = { $defs, properties: { note: { $ref: '#note' } } };
+
+    expect(getValidator(schema)({ note: 'a' }).valid).toBe(true);
+    expect(getValidator(schema)({ note: 'A' }).valid).toBe(false);
+    expect(() => getValidator({ ...schema, items: NOTES.properties.notes.items })).toThrow(
+      'An outputSchema with the keyword $ref at /properties/note is not checked',
+    );
+  });
+
+  it('checks each answer with the schema it was given, where several have the same $id', () => {
+    const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+    const $id = 'https://example.com/answer.json';
+    const text = getValidator({ $id, type: 'string' });
+    const count = getValidator({ $id, type: 'number' });
+
+    expect([text('a').valid, count('a').valid]).toEqual([true, false]);
+    expect([text(1).valid, count(1).valid]).toEqual([false, true]);
+    expect(() => getValidator({ $ref: $id })).toThrow(/answer\.json/);
+  });
+
   it('is what connect() checks the answers of tools with', async () => {
     const server = await create({ info: { name: 'notes', version: '1.0.0' }, tools: [GetNotesTool] });
     const client = await server.connect();

@@ -69,12 +69,20 @@ export function outputCheckOf(schema: unknown): ZodType | undefined {
   return resolveEntrySchema(schema).zod;
 }
 
-/** The JSON Schema FrontMCP itself checks a declared schema's values with; none where the schema's own library does. */
+/**
+ * The JSON Schema FrontMCP itself checks a declared schema's values with; none where the schema's own library does, or
+ * where that library cannot convert it.
+ */
 export function checkedJsonSchemaOf(schema: unknown): object | undefined {
   // A lazy Zod schema is not built for this
   if (isLazy(schema) || isZodSchema(schema) || isZodRawShape(schema)) return undefined;
   if (!isStandardSchema(schema)) return isPlainObject(schema) ? schema : undefined;
-  return schema['~standard'].vendor === 'json-schema' ? resolveEntrySchema(schema).jsonSchema('input') : undefined;
+  if (schema['~standard'].vendor !== 'json-schema') return undefined;
+  try {
+    return resolveEntrySchema(schema).jsonSchema('input');
+  } catch {
+    return undefined;
+  }
 }
 
 /** The declared schema a Zod schema stands for when FrontMCP built it around a Standard Schema or a JSON Schema. */

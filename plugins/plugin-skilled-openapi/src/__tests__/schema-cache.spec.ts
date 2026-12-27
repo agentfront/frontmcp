@@ -81,8 +81,8 @@ describe('schema-cache', () => {
       expect.objectContaining({ path: ['name'], message: expect.stringMatching(/^a text of 24 characters /) }),
     ]);
     expect(slowPatternsOf(operation)).toEqual([
-      '^(a+)+$ at inputSchema /properties/name',
-      '^(b|b)*$ at outputSchema /',
+      { schema: 'inputSchema', place: '^(a+)+$ at inputSchema /properties/name' },
+      { schema: 'outputSchema', place: '^(b|b)*$ at outputSchema /' },
     ]);
   });
 

@@ -1,3 +1,4 @@
+import { answerValidatorOf } from '../answer-validator';
 import { compileJsonSchemaCheck } from '../json-schema-check';
 
 // What @frontmcp/protocol serves under this name in a browser or a Worker build
@@ -75,5 +76,20 @@ describe('compileJsonSchemaCheck with the validator of a browser or a Worker', (
       'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser. Refer to the schema with $ref.',
     );
     expect(compileJsonSchemaCheck({ properties: { $dynamicRef: { const: { $dynamicRef: 1 } } } })({})).toBeUndefined();
+    expect(() =>
+      answerValidatorOf('A tool', { debug: jest.fn() }).getValidator({ items: { $dynamicRef: '#a' } }),
+    ).toThrow('A JSON Schema with the $dynamicRef "#a" cannot be checked in a Worker or a browser.');
+  });
+
+  it.each([
+    ['dependentRequired', {}],
+    ['dependencies', { $schema: 'http://json-schema.org/draft-07/schema#' }],
+  ])('takes the names of %s for names', (keyword, dialect) => {
+    const names = { $dynamicRef: ['a'], contains: ['b'], maxContains: ['b'] };
+    const check = compileJsonSchemaCheck({ ...dialect, type: 'object', [keyword]: names });
+
+    expect(check({ $dynamicRef: 1, a: 1, minContains: 1 })).toBeUndefined();
+    expect(check({ $dynamicRef: 1 })?.length).toBeGreaterThan(0);
+    expect(check({ contains: 1 })?.length).toBeGreaterThan(0);
   });
 });

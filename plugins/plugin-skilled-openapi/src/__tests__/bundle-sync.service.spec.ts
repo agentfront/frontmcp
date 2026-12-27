@@ -137,7 +137,7 @@ describe('BundleSyncService', () => {
     bundle.operations['createInvoice'].inputSchema = {
       properties: { id: { not: { const: 'x' } }, codes: { pattern: '^(a+)+$' } },
     };
-    bundle.operations['createInvoice'].outputSchema = { $ref: 'invoice.json' };
+    bundle.operations['createInvoice'].outputSchema = { $ref: 'invoice.json', pattern: '^(b|b)*$' };
     const sync = new BundleSyncService(
       new FakeRegistry() as unknown as SkillRegistryInterface,
       new HiddenOpRegistry(),
@@ -152,6 +152,10 @@ describe('BundleSyncService', () => {
       [
         '[bundle-sync] operation "createInvoice" has the pattern ^(a+)+$ at inputSchema /properties/codes, which can ' +
           'take too long for a text of 1,000 characters; the call is refused then',
+      ],
+      [
+        '[bundle-sync] operation "createInvoice" has the pattern ^(b|b)*$ at outputSchema /, which can take too long ' +
+          'for a text of 1,000 characters; an answer is then checked without the slow patterns',
       ],
       [
         '[bundle-sync] operation "createInvoice" is not checked against inputSchema /properties/id/not, ' +

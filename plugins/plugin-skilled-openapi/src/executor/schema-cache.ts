@@ -75,10 +75,19 @@ export function uncheckedKeywordsOf(operation: OperationSchemas): string[] {
   });
 }
 
-/** The patterns of an operation's schemas that can take too long for a text of 1,000 characters, and where they are. */
-export function slowPatternsOf(operation: OperationSchemas): string[] {
-  return (['inputSchema', 'outputSchema'] as const).flatMap((name) =>
-    slowPatternsIn(operation[name]).map(({ pattern, path }) => `${pattern} at ${name} ${path || '/'}`),
+/** A pattern of an operation's schema and where it is, as `<pattern> at <schema> <JSON Pointer>`. */
+export interface SlowPattern {
+  schema: 'inputSchema' | 'outputSchema';
+  place: string;
+}
+
+/** The patterns of an operation's schemas that can take too long for a text of 1,000 characters. */
+export function slowPatternsOf(operation: OperationSchemas): SlowPattern[] {
+  return (['inputSchema', 'outputSchema'] as const).flatMap((schema) =>
+    slowPatternsIn(operation[schema]).map(({ pattern, path }) => ({
+      schema,
+      place: `${pattern} at ${schema} ${path || '/'}`,
+    })),
   );
 }
 

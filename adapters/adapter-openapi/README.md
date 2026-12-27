@@ -1409,7 +1409,9 @@ says so when `additionalHeaders` or `headersMapper` could add the credential, an
 For a schema taken out of a document, whose `#` is not the schema itself, call `compileSchemaCheck(jsonSchema, false)`.
 
 `compileAnswerCheck(jsonSchema)` is for the answer to a request that has been made: `(answer) => { ok, … }`. An answer with a
-text that would take too long to match is checked without the slow patterns, and `unmatched` names the text and the pattern.
+text that would take too long to match is checked without the slow patterns and what depends on them (the schema for the names
+that one matches and the `additionalProperties` beside it, `maxContains` where the `contains` has one, and that only one branch
+of a `oneOf` takes the answer), and `unmatched` names the text and the pattern.
 
 ### 4. Request Building
 

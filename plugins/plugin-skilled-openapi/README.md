@@ -109,8 +109,9 @@ is applied, the server logs a warning that names them:
 A call whose texts would take too long to match with the patterns of the operation is refused, and no request goes out: all
 of them together can take 200,000,000 steps, about a second. Another warning names the patterns it finds to be too slow for
 1,000 characters, such as `^([^,]+,?)+$`. `^[^,]+(,[^,]+)*,?$` takes the same lists, of any length. An answer with such a
-text is not refused, as its request has been made: it is checked with the rest of its output schema, and a debug line names
-the pattern.
+text is not refused, as its request has been made: it is checked without the slow patterns of its output schema and what
+depends on them, which is the schema for the names that one matches and the `additionalProperties` beside it, `maxContains`
+where the `contains` has one, and that no second branch of a `oneOf` takes the answer. A debug line names the pattern.
 
 `compileSkilledBundleFromOpenApi` leaves a mistake in the OpenAPI document (`type: int`, a pattern JavaScript can't read)
 out of the bundle, so no warning names it. It throws for an operation a skill names that makes no tool, and, without a

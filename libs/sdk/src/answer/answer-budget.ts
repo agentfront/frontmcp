@@ -333,7 +333,7 @@ function readerOf(outputSchema: Record<string, unknown>): ListedSchemaReader {
   } catch (error) {
     parser = error instanceof Error ? error : new Error(String(error));
   }
-  const reader = { parser, unmatchedIn: matchLimitCheck(outputSchema) };
+  const reader = { parser, unmatchedIn: matchLimitCheck(outputSchema, 'zod') };
   listedSchemaReaders.set(outputSchema, reader);
   return reader;
 }

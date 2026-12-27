@@ -86,6 +86,7 @@ for (const [pkgDir, splits] of Object.entries(EXPECT)) {
           isBrowserPath(resolved),
           `${pkgDir} ${imp}: Cloudflare must resolve to the browser stub (got ${resolved})`,
         );
+        assert.equal(resolved, entry.browser, `${pkgDir} ${imp}: Cloudflare should match the browser impl`);
       }
     }
   });

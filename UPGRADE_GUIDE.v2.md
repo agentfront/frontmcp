@@ -4606,7 +4606,10 @@ take a text in one way only:
 { type: 'string', pattern: '^[^,]+(,[^,]+)*,?$' } // takes the same texts, of any length
 ```
 
-**Verify:** the log names no pattern at the start, and the longest text your clients send is accepted. The log names the
+Where the log names a `$ref`, a `$dynamicRef` or a `$recursiveRef` with its place ("can't be counted"), every call is refused:
+put the schema that it refers to into `$defs`, and write `{ $ref: '#/$defs/name' }`.
+
+**Verify:** the log names no pattern and no reference at the start, and the longest text your clients send is accepted. The log names the
 patterns it finds, which need not be all.
 
 #### BC2-350: A webhook delivery outlasts a longer outage of its callback

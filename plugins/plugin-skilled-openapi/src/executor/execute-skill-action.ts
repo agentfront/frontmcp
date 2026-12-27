@@ -191,7 +191,7 @@ function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult, logger: F
     if (checked.unmatched) {
       const { pattern, path = '' } = checked.unmatched.pattern ?? {};
       const place = pattern === undefined ? '' : `, such as the pattern ${pattern} at ${path || '/'}`;
-      const line = `the answer of action "${entry.op.operationId}" can take too long to match, so it was checked without the slow patterns of its output schema${place}`;
+      const line = `the answer of action "${entry.op.operationId}" can take too long to match, so it was checked without the slow patterns of its output schema${place}, and without what depends on them`;
       logger.debug(`[skilled-openapi] ${escapeControlCharacters(line)}`);
     }
     if (!checked.ok) {

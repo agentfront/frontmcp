@@ -9,7 +9,7 @@
 import type { Type } from '@frontmcp/di';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
-import { namespacedName } from '@frontmcp/utils';
+import { namespacedName, uncountedKeywordIn } from '@frontmcp/utils';
 
 import {
   PromptKind,
@@ -135,8 +135,12 @@ function packageJsonSchema(schema: JsonSchema): StandardSchemaV1 {
   } as StandardSchemaV1;
 }
 
-/** Zod's reading of a JSON Schema, which fills in `default`s; none for a schema Zod cannot read. */
+/**
+ * Zod's reading of a JSON Schema, which fills in `default`s; none for a schema Zod cannot read. One with a `$ref` that it
+ * reads otherwise than the check is none either, where a text has a limit.
+ */
 function zodReaderOf(jsonSchema: JsonSchema): z.ZodType | undefined {
+  if (uncountedKeywordIn(jsonSchema, 'zod')) return undefined;
   try {
     return z.fromJSONSchema(
       jsonSchema as Parameters<typeof z.fromJSONSchema>[0],

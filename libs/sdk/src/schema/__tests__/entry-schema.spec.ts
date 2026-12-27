@@ -142,6 +142,18 @@ describe('checkedJsonSchemaOf', () => {
     expect(checkedJsonSchemaOf({ city: z.string() })).toBeUndefined();
     expect(build).not.toHaveBeenCalled();
   });
+
+  it('gives none for a schema that cannot be converted', () => {
+    const fail = () => {
+      throw new Error('No JSON Schema');
+    };
+    const jsonSchema = { input: fail, output: fail };
+    const props = { version: 1, vendor: 'json-schema', validate: (value: unknown) => ({ value }), jsonSchema };
+
+    expect(checkedJsonSchemaOf({ '~standard': props })).toBeUndefined();
+    jsonSchema.input = () => weatherJsonSchema as never;
+    expect(checkedJsonSchemaOf({ '~standard': props })).toBe(weatherJsonSchema);
+  });
 });
 
 describe('compileJsonSchemaCheck', () => {

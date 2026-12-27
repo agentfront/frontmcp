@@ -232,6 +232,7 @@ const NOTHING_READ = { least: 0, most: 0 };
 class PatternReader {
   private at = 0;
   size = 0;
+  private parts = 0;
   private depth = 0;
   private isBackwards = false;
   private readonly source: string;
@@ -319,6 +320,8 @@ class PatternReader {
   }
 
   private part(): Part {
+    // Each is a step at least, unless `{0}` follows, so a pattern with more of them is left before they are all kept
+    if (++this.parts > this.maxSize) throw new NotReadError();
     const char = this.source[this.at];
     if (char === '(') return this.group();
     if (char === '^' || char === '$') {

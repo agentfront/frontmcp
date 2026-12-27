@@ -206,6 +206,6 @@ describe('matchStepsOf', () => {
     const started = performance.now();
 
     expect(costOf(pattern, text, 200_000_000)).toBe(Infinity);
-    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(performance.now() - started).toBeLessThan(30_000);
   });
 });

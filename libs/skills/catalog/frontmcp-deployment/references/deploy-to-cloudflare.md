@@ -284,6 +284,7 @@ createEdgeMcp({
   - With `$schema` set to draft-07, keywords beside a `$ref` are ignored, as that draft says. Put the `$ref` in an `allOf`.
 
   A call of an entry whose schema has a `$dynamicRef` fails there, as nothing would check what it stands for: write a `$ref`.
+  So does a call of a remote app's tool whose `outputSchema` has one, before it is sent.
 
   If one of these matters, check the value in your own code too, or use a Zod schema, which is the same everywhere.
 

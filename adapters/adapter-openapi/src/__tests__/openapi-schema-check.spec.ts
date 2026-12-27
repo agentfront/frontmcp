@@ -513,8 +513,18 @@ describe('compileAnswerCheck', () => {
     expect(check({ count: 1, mail: long, code: 'A' })).toMatchObject({ ok: false, problems: [{ path: ['code'] }] });
   });
 
+  it('checks one with a schema that has an $id or an anchor inside, and an example with an id', () => {
+    const $defs = { mail: { ...mail, $id: 'https://example.com/mail.json', $anchor: 'mail', example: { id: '#1/a' } } };
+    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/mail' } } });
+
+    expect(check({ count: 1, to: 'a@b' })).toEqual({ ok: true, value: { count: 1, to: 'a@b' } });
+    expect(check({ count: 1, to: 'ab' })).toMatchObject({ ok: false, problems: [{ path: ['to'] }] });
+    expect(check({ count: 1, to: long })).toMatchObject({ ok: true, unmatched: { path: ['to'] } });
+  });
+
   it.each<[string, Json, unknown]>([
     ['one of two branches', { oneOf: [mail, { type: 'string' }] }, long],
+    ['a second item for maxContains', { type: 'array', contains: mail, maxContains: 1 }, [long, 'a@']],
     [
       'a name with a schema of its own',
       { patternProperties: { 'x+@': { type: 'number' } } },

@@ -754,9 +754,11 @@ export class BundleSyncService {
   /** Name the keywords of each operation's schemas that its calls are not checked against, and its slow patterns. */
   private warnOfSchemas(): void {
     for (const op of new Set([...this.hiddenOps.values()].map((entry) => entry.op))) {
-      for (const pattern of slowPatternsOf(op)) {
-        const text = `operation "${op.operationId}" has the pattern ${pattern}, which can take too long for a text of`;
-        this.logger.warn(`[bundle-sync] ${escapeControlCharacters(text)} 1,000 characters; the call is refused then`);
+      for (const { schema, place } of slowPatternsOf(op)) {
+        const text = `operation "${op.operationId}" has the pattern ${place}, which can take too long for a text of`;
+        const outcome =
+          schema === 'inputSchema' ? 'the call is refused then' : 'an answer is then checked without the slow patterns';
+        this.logger.warn(`[bundle-sync] ${escapeControlCharacters(text)} 1,000 characters; ${outcome}`);
       }
       const keywords = uncheckedKeywordsOf(op);
       if (keywords.length === 0) continue;

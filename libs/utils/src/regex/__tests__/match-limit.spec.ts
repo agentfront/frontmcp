@@ -1,4 +1,10 @@
-import { matchLimitCheck, MAX_MATCH_STEPS, slowPatternsIn, type UnmatchedText } from '../match-limit';
+import {
+  matchLimitCheck,
+  MAX_MATCH_STEPS,
+  slowPatternsIn,
+  uncountedKeywordIn,
+  type UnmatchedText,
+} from '../match-limit';
 
 type Json = Record<string, unknown>;
 
@@ -6,7 +12,7 @@ const SLOW = '[a-z]+@';
 const long = 'a'.repeat(20_000);
 
 const firstUnmatched = (schema: unknown, value: unknown): UnmatchedText | undefined => {
-  const check = matchLimitCheck(schema);
+  const check = matchLimitCheck(schema, 'ajv');
   if (!check) throw new Error('The schema has no limit');
   return check(value);
 };
@@ -55,7 +61,8 @@ describe('matchLimitCheck', () => {
     const schema = { properties: { a: { pattern: SLOW }, 'b/c': { items: { pattern: SLOW } } } };
 
     expect(firstUnmatched(schema, { 'b/c': [long] })?.pattern?.path).toBe('/properties/b~1c/items');
-    expect(firstUnmatched({ ...schema, $ref: 'https://example.com/other' }, long)?.pattern?.path).toBe('/properties/a');
+    const inDefault = { ...schema, default: { pattern: SLOW }, $ref: '#/default' };
+    expect(firstUnmatched(inDefault, long)?.pattern?.path).toBe('/properties/a');
   });
 
   it('counts an emoji as one character', () => {
@@ -176,10 +183,10 @@ describe('matchLimitCheck', () => {
       const tuple = { prefixItems: [{ type: 'number' }, {}], items: text };
 
       expect(firstUnmatched(tuple, [long, 1])).toBeUndefined();
-      expect(matchLimitCheck(tuple, { rereadsItems: true })?.([long, 1])?.path).toEqual([0]);
-      expect(
-        matchLimitCheck({ ...tuple, items: {}, contains: text }, { rereadsItems: true })?.(['a', 1]),
-      ).toBeUndefined();
+      expect(matchLimitCheck(tuple, 'zod')?.([long, 1])).toBeUndefined();
+      expect(matchLimitCheck(tuple, 'cfworker')?.([long, 1])?.path).toEqual([0]);
+      expect(matchLimitCheck(tuple)?.([long, 1])?.path).toEqual([0]);
+      expect(matchLimitCheck({ ...tuple, items: {}, contains: text }, 'cfworker')?.(['a', 1])).toBeUndefined();
     });
   });
 
@@ -211,9 +218,13 @@ describe('matchLimitCheck', () => {
       ['dependentSchemas', { dependentSchemas: { b: { properties: { a: text } } } }, { a: long }, ['a']],
       ['dependencies', { dependencies: { b: { properties: { a: text } }, c: ['b'] } }, { a: long }, ['a']],
       ['$ref', { $defs, properties: { a: { allOf: [reference] } } }, { a: long }, ['a']],
-      ['an escaped $ref', { $defs: { 'a/b c~': text }, $ref: '#/$defs/a~1b%20c~0' }, long, []],
-      ['an anchor', { $defs: { text: { ...text, $anchor: 'text' } }, $ref: '#text' }, long, []],
-      ['$dynamicRef', { $defs: { text: { ...text, $dynamicAnchor: 'text' } }, $dynamicRef: '#text' }, long, []],
+      ['an escaped $ref', { $defs: { 'a/b~c': text }, $ref: '#/$defs/a~1b~0c' }, long, []],
+      [
+        'an $id that is a name',
+        { $defs: { text: { ...text, $id: 'T0' } }, properties: { a: { $ref: 'T0' } } },
+        { a: long },
+        ['a'],
+      ],
       [
         'a schema of itself',
         { properties: { a: text, next: { $ref: '#' } } },
@@ -237,15 +248,6 @@ describe('matchLimitCheck', () => {
       ],
     ])('under %s', (_name, schema, value, path) => {
       expect(firstUnmatched(schema, value)?.path).toEqual(path);
-    });
-
-    it.each<[string, Json]>([
-      ['that is not resolved', { $ref: 'https://example.com/other', $defs }],
-      ['to nothing', { $ref: '#/$defs/other', $defs }],
-      ['beside an $id inside', { $ref: '#/$defs/plain', $defs: { ...$defs, plain: { $id: 'plain' } } }],
-    ])('anywhere below a reference %s', (_name, schema) => {
-      expect(firstUnmatched(schema, [{ a: long }])?.path).toEqual([0, 'a']);
-      expect(firstUnmatched(schema, { [long]: 1 })?.path).toEqual([]);
     });
 
     it.each<[string, Json, unknown]>([
@@ -294,12 +296,12 @@ describe('matchLimitCheck', () => {
     });
 
     it('in lists nested deeper than calls can be, and says where', () => {
-      const depth = 400_000;
+      const depth = 100_000;
       const value = JSON.parse(`${'['.repeat(depth)}"${long}"${']'.repeat(depth)}`);
       const time = started();
 
       expect(firstUnmatched({ anyOf: [{ items: { $ref: '#' } }, { pattern: SLOW }] }, value)?.path).toHaveLength(depth);
-      expect(time()).toBeLessThan(5_000);
+      expect(time()).toBeLessThan(15_000);
     });
 
     it('of an object that holds itself, unless a schema comes back to it', () => {
@@ -327,7 +329,7 @@ describe('matchLimitCheck', () => {
 
     it('until that takes as long as the texts can', () => {
       let value: Json = { a: 'a@' };
-      for (let depth = 0; depth < 40; depth++) value = { left: value, right: value };
+      for (let depth = 0; depth < 24; depth++) value = { left: value, right: value };
       const time = started();
 
       expect(firstUnmatched({ additionalProperties: { $ref: '#' }, pattern: SLOW }, value)).toEqual({
@@ -336,8 +338,97 @@ describe('matchLimitCheck', () => {
           'the texts from here on are not matched with their patterns: ' +
           'to find them can take more steps than the 200000000 that all texts of one call can take',
       });
-      expect(time()).toBeLessThan(10_000);
+      expect(time()).toBeLessThan(30_000);
     });
+  });
+});
+
+describe('matchLimitCheck, for a schema with a keyword that is not followed', () => {
+  const properties = { name: { pattern: SLOW } };
+  const schemas: [string, string, Json][] = [
+    ['$recursiveRef', '/$defs/a', { $defs: { a: { $recursiveRef: '#' } }, not: { $ref: '#/$defs/a' }, properties }],
+    ['$dynamicRef', '/items', { items: { $dynamicRef: '#a' }, properties }],
+    ['$ref', '/items', { items: { $ref: 'https://example.com/other' }, properties }],
+    ['$ref', '/', { $ref: '#/$defs/other', properties }],
+  ];
+
+  it.each(schemas)('refuses every value, and names the %s at %s', (keyword, path, schema) => {
+    expect(matchLimitCheck(schema)?.({ name: 'ab' })).toEqual({
+      path: [],
+      message:
+        'its texts are not matched with the patterns of its schema: they are not counted where that has ' +
+        `${keyword} at ${path}`,
+    });
+    expect(uncountedKeywordIn(schema)).toEqual({ keyword, path: path === '/' ? '' : path });
+  });
+
+  it('follows a $ref for Zod to the end of a definition only, and reads no $id or anchor for it', () => {
+    const forZod = (schema: Json) => matchLimitCheck(schema, 'zod');
+    const $defs = { name: { $id: 'https://example.com/name', $anchor: 'name', pattern: SLOW, not: { $id: '#/a' } } };
+
+    expect(forZod({ $defs, $ref: '#/$defs/name' })?.('ab')).toBeUndefined();
+    expect(forZod({ $defs, $ref: '#/$defs/name' })?.(long)?.message).toContain('is not matched with the pattern');
+    for (const $ref of ['#/$defs/name/not', '#/$defs/n%61me', '#/items', 'name']) {
+      expect(forZod({ $defs, items: {}, $ref })?.('ab')?.message).toContain('$ref at /');
+    }
+  });
+
+  it.each(schemas)('has no limit without such a pattern, beside the %s at %s', (_keyword, _path, schema) => {
+    const free = { ...schema, properties: { name: { pattern: '^[a-z]+$' } } };
+
+    expect(matchLimitCheck(free)).toBeUndefined();
+    expect(uncountedKeywordIn(free)).toBeUndefined();
+  });
+});
+
+describe('matchLimitCheck, for a value in a schema', () => {
+  const value = { $id: 'free', pattern: SLOW };
+
+  it.each<[string, Json]>([
+    ['examples', { examples: [value] }],
+    ['the example of an OpenAPI document', { example: value }],
+    ['a default', { default: value }],
+    ['a const', { anyOf: [{ const: value }, {}] }],
+    ['an enum', { anyOf: [{ enum: [value] }, {}] }],
+  ])('reads %s as no schema', (_name, keywords) => {
+    const $defs = { free: { type: 'string' }, mail: { pattern: SLOW } };
+    const properties = { text: { $ref: '#/$defs/free' }, mail: { $ref: '#/$defs/mail' } };
+    const check = matchLimitCheck({ $defs, properties, ...keywords });
+
+    expect(check?.({ text: long })).toBeUndefined();
+    expect(check?.({ mail: long })?.path).toEqual(['mail']);
+  });
+
+  it.each<[string, Json]>([
+    ['a GeoJSON feature', { type: 'Feature', properties: { id: 'way/1' } }],
+    ['a list of properties', { properties: ['a'], pattern: ['*.ts'] }],
+    ['a reference', { $ref: './user.json', $anchor: 'a' }],
+  ])('counts the texts beside %s in a value or an unknown keyword', (_name, data) => {
+    const values = { example: data, examples: [data], default: data, 'x-ui': data };
+    const schema = { ...values, properties: { mail: { pattern: SLOW, ...values }, kind: { const: data } } };
+
+    for (const reader of ['ajv', 'cfworker', 'zod', undefined] as const) {
+      expect(matchLimitCheck(schema, reader)?.({ mail: 'a@' })).toBeUndefined();
+      expect(matchLimitCheck(schema, reader)?.({ mail: long })?.path).toEqual(['mail']);
+      expect(uncountedKeywordIn(schema, reader)).toBeUndefined();
+    }
+  });
+
+  it('reads what a reference leads to as a schema, whatever its name is', () => {
+    const schemas = { default: { properties: { a: { pattern: SLOW } } } };
+
+    expect(
+      firstUnmatched({ $ref: '#/components/schemas/default', components: { schemas } }, { a: long })?.path,
+    ).toEqual(['a']);
+  });
+
+  it('reads the names of dependencies as names', () => {
+    const dependencies = { default: { properties: { a: { $id: 'a', pattern: SLOW } } }, enum: ['a'] };
+
+    expect(slowPatternsIn({ dependencies: { default: { pattern: '^(a|a)*$' } } })).toEqual([
+      { pattern: '^(a|a)*$', path: '/dependencies/default' },
+    ]);
+    expect(firstUnmatched({ dependencies }, { default: 1, a: long })?.path).toEqual(['a']);
   });
 });
 

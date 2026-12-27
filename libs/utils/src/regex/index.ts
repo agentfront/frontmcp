@@ -25,9 +25,11 @@ export {
   MAX_MATCH_STEPS,
   matchLimitCheck,
   slowPatternsIn,
+  uncountedKeywordIn,
   type MatchLimitCheck,
   type PatternPlace,
   type UnmatchedText,
 } from './match-limit';
+export { type SchemaReader } from './plain-references';
 export * from './safe-regex';
 export * from './patterns';

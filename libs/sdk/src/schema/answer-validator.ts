@@ -1,8 +1,9 @@
 import { AjvJsonSchemaValidator } from '@frontmcp/protocol';
-import { escapeControlCharacters, type MatchLimitCheck } from '@frontmcp/utils';
+import { escapeControlCharacters } from '@frontmcp/utils';
 
 import type { FrontMcpLogger } from '../common';
-import { matchLimitOf } from './json-schema-check';
+import { EntrySchemaError } from '../errors/entry-schema.errors';
+import { matchLimitOf, readableFor } from './json-schema-check';
 
 /** The validator an MCP client checks a tool's `structuredContent` with, as its `jsonSchemaValidator`. */
 export interface AnswerValidator {
@@ -16,20 +17,28 @@ type AnswerCheck<Value> =
  * The client's own validator, with the limit of `matchLimitCheck` before it. The call has run when its answer comes, so an
  * answer with a text above the limit is given on without a check, and a debug line names the pattern.
  *
+ * For a schema that can't be checked so, `getValidator` throws: the client then refuses each call of that tool before it
+ * goes out.
+ *
  * @param source - Whose tools the client calls, as the line names it, such as `The remote app "crm"`
  */
 export function answerValidatorOf(source: string, logger: Pick<FrontMcpLogger, 'debug'>): AnswerValidator {
   let validator: AjvJsonSchemaValidator | undefined;
   return {
     getValidator<Value>(schema: object) {
-      validator ??= new AjvJsonSchemaValidator();
-      const own = validator;
-      const check = own.getValidator<Value>(schema as Parameters<AjvJsonSchemaValidator['getValidator']>[0]);
-      // A client compiles the schemas of all tools with the first answer, and most of them are never needed
-      let limit: { unmatchedIn?: MatchLimitCheck } | undefined;
+      // A validator keeps each schema under its `$id`: another tool with the same one would get its check, or refer to it
+      const own = hasAddress(schema) ? new AjvJsonSchemaValidator() : (validator ??= new AjvJsonSchemaValidator());
+      const unmatchedIn = matchLimitOf(schema, own);
+      const uncounted = unmatchedIn?.uncounted;
+      if (uncounted) {
+        throw new EntrySchemaError(
+          `An outputSchema with the keyword ${uncounted.keyword} at ${uncounted.path || '/'} is not checked where it has a ` +
+            'pattern that can take too long: the texts for it are not counted there.',
+        );
+      }
+      const check = own.getValidator<Value>(readableFor(own, schema));
       return (value): AnswerCheck<Value> => {
-        limit ??= { unmatchedIn: matchLimitOf(schema, own) };
-        const unmatched = limit.unmatchedIn?.(value);
+        const unmatched = unmatchedIn?.(value);
         if (!unmatched) return check(value);
         const { pattern, path = '' } = unmatched.pattern ?? {};
         const place = pattern === undefined ? '' : ` with the pattern ${pattern} at ${path || '/'}`;
@@ -43,3 +52,6 @@ export function answerValidatorOf(source: string, logger: Pick<FrontMcpLogger, '
     },
   };
 }
+
+/** Whether a schema has an `$id`, in itself or in any part of it. */
+const hasAddress = (schema: object): boolean => JSON.stringify(schema).includes('"$id":');

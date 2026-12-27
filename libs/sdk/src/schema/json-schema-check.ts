@@ -51,7 +51,7 @@ export function compileJsonSchemaSteps(schema: JsonSchemaObject): { limit?: Json
 
 /** `matchLimitCheck` for the way the validator of this build goes through a value. */
 export function matchLimitOf(schema: unknown, validator: AjvJsonSchemaValidator): MatchLimitCheck | undefined {
-  return matchLimitCheck(schema, { rereadsItems: !('ajv' in validator) });
+  return matchLimitCheck(schema, 'ajv' in validator ? 'ajv' : 'cfworker');
 }
 
 function compileUncounted(schema: JsonSchemaObject, validatorProvider: AjvJsonSchemaValidator): JsonSchemaCheck {
@@ -61,17 +61,31 @@ function compileUncounted(schema: JsonSchemaObject, validatorProvider: AjvJsonSc
     const validate = engine.compile(schema);
     return (value) => (validate(value) ? undefined : (validate.errors ?? []).map(ajvIssue));
   }
-  const readable = engine ? schema : asWorkersRead(schema);
-  const validate = validatorProvider.getValidator(readable as Parameters<AjvJsonSchemaValidator['getValidator']>[0]);
+  const validate = validatorProvider.getValidator(readableFor(validatorProvider, schema));
   return (value) => {
     const result = validate(engine ? value : withoutUndefined(value));
     return result.valid ? undefined : messageIssues(result.errorMessage);
   };
 }
 
+/** `schema` as the validator of this build reads it: {@link asWorkersRead}. */
+export function readableFor(
+  validator: AjvJsonSchemaValidator,
+  schema: object,
+): Parameters<AjvJsonSchemaValidator['getValidator']>[0] {
+  return ('ajv' in validator ? schema : asWorkersRead(schema)) as ReturnType<typeof readableFor>;
+}
+
 /** The keywords with a value, not a schema, and those with a schema for each name. */
-const DATA = new Set(['const', 'enum', 'default', 'examples']);
-const NAMED_SCHEMAS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
+const DATA = new Set(['const', 'enum', 'default', 'examples', 'dependentRequired']);
+const NAMED_SCHEMAS = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependencies',
+]);
 
 /**
  * `schema` in the form that `@cfworker/json-schema` checks as Ajv does. With `maxContains` and no `minContains`, it would
