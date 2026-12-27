@@ -67,7 +67,15 @@ const bundle = {
       name: 'invoices',
       description: 'Look up and refund invoices.',
       instructions: '# Invoices',
-      operationIds: ['getInvoice', 'listInvoices', 'refundInvoice', 'getBalance', 'getReport', 'exportInvoices'],
+      operationIds: [
+        'getInvoice',
+        'listInvoices',
+        'refundInvoice',
+        'getBalance',
+        'getReport',
+        'exportInvoices',
+        'sendInvoice',
+      ],
     },
   ],
   operations: {
@@ -87,6 +95,12 @@ const bundle = {
     }),
     getReport: operation('getReport', 'GET', '/reports', { timeoutMs: REPORT_TIMEOUT_MS }),
     exportInvoices: operation('exportInvoices', 'POST', '/exports'),
+    sendInvoice: operation('sendInvoice', 'POST', '/invoices/{id}/mails', {
+      outputSchema: {
+        type: 'object',
+        properties: { to: { type: 'string', pattern: '[a-z]+@' }, sent: { type: 'boolean' } },
+      },
+    }),
   },
 };
 
@@ -95,6 +109,12 @@ const REFUND_TOO_LARGE = {
   error: 'refund_too_large',
   message: 'Refund 500 exceeds the paid amount 120.',
   maxRefund: 120,
+};
+/** What the API answers to a mail, by the invoice it is for. */
+const MAILS: Record<string, unknown> = {
+  inv_1: { to: 'a'.repeat(20_000), sent: true },
+  inv_2: { to: 'nobody', sent: true },
+  inv_3: { to: 'a'.repeat(20_000), sent: 'yes' },
 };
 const LARGE_ERROR = { error: 'export_failed', rows: Array.from({ length: 300 }, (_, row) => `row ${row} failed`) };
 
@@ -121,6 +141,8 @@ function billingApi(url: string, init?: RequestInit): Response | Promise<Respons
   if (path === '/v1/invoices') return jsonResponse(200, [INVOICE]);
   if (path === '/v1/invoices/inv_1/void') return new Response(null, { status: 204 });
   if (path === '/v1/invoices/inv_1/refunds') return jsonResponse(422, REFUND_TOO_LARGE);
+  const mailed = /^\/v1\/invoices\/(\w+)\/mails$/.exec(path);
+  if (mailed) return jsonResponse(200, MAILS[mailed[1]]);
   if (path === '/v1/balance') return jsonResponse(200, { balance: 'lots' });
   if (path === '/v1/reports') return abandonedWhenAborted(init?.signal);
   if (path === '/v1/exports') return jsonResponse(500, LARGE_ERROR);
@@ -361,6 +383,18 @@ describe('execute_action', () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toBe(`timeout after ${REPORT_TIMEOUT_MS}ms`);
     expect(result.structuredContent).toEqual({ ok: false, status: 0, error: `timeout after ${REPORT_TIMEOUT_MS}ms` });
+  });
+
+  it('gives on an answer with a text that is only too long to match, as its request has been made', async () => {
+    const long = await executeAction('sendInvoice', { id: 'inv_1' });
+    const broken = await executeAction('sendInvoice', { id: 'inv_2' });
+    const brokenBeside = await executeAction('sendInvoice', { id: 'inv_3' });
+
+    expect(long.isError).toBeFalsy();
+    expect(long.structuredContent).toEqual(MAILS['inv_1']);
+    expect(textOf(broken)).toMatch(/^upstream response failed output schema: to: /);
+    expect(textOf(brokenBeside)).toMatch(/^upstream response failed output schema: sent: /);
+    expect(sent).toHaveLength(3);
   });
 
   it("fails an answer that doesn't match the action's output schema", async () => {

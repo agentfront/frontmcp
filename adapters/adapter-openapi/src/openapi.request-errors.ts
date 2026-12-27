@@ -64,8 +64,11 @@ interface FailureContext {
 export function unbuiltRequest(tool: McpOpenAPITool, error: unknown): Error {
   const context: FailureContext = error instanceof RequestBuildError ? (error.context ?? {}) : {};
   const { param: key, location: type, header, cookie } = context;
-  // A credential for a query that is no list of pairs: the input has no part in it
-  if ('wholeQuery' in context) return new Error(`The query of operation '${tool.name}' cannot carry its credential`);
+  // A query that is one value takes neither a credential nor the query of the path: the input has no part in it
+  if ('wholeQuery' in context) {
+    const other = key === undefined ? 'the query in its path' : 'its credential';
+    return new Error(`The query of operation '${tool.name}' cannot carry ${other}`);
+  }
   const problem = 'cannot be sent as the document describes it';
   if (key !== undefined && type === 'path') return refusedPath(tool, key, problem);
   if (key !== undefined && type !== undefined) return refusedInput(tool, `${labelOf({ type, key })} ${problem}`);

@@ -250,11 +250,14 @@ describe('AuthoritiesContextBuilder', () => {
     });
 
     it('asks mayIssuerNameTenant about the tenant claimsMapping.tenantId names', () => {
-      const mayIssuerNameTenant = jest.fn((_issuer: string, tenant: string) => tenant === 'globex');
+      const mayIssuerNameTenant = jest.fn(
+        (_issuer: string, tenant: string, { sub }: Record<string, unknown>) => tenant === 'globex' && sub === '1042',
+      );
       const builder = new AuthoritiesContextBuilder({ claimsMapping: { tenantId: 'org' }, mayIssuerNameTenant });
 
       expect(builder.build(caller).user.tenantId).toBe('globex');
-      expect(mayIssuerNameTenant).toHaveBeenCalledWith(PARTNER, 'globex');
+      expect(mayIssuerNameTenant).toHaveBeenCalledWith(PARTNER, 'globex', expect.objectContaining({ sub: '1042' }));
+      expect(builder.unlistedTenantOf(caller)).toBeUndefined();
     });
 
     it('tells a caller whose issuer may not name the tenant from one whose token names none', () => {

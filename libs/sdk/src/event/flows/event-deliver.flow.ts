@@ -143,7 +143,15 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       this.state.set('outcome', { result: 'dropped', reason: subscription ? 'replaced' : 'gone' });
       return;
     }
-    if (this.subscriptions.isStoredWithoutTenant(subscription)) {
+    let isEnded: boolean;
+    try {
+      isEnded = await this.subscriptions.isStoredWithoutTenant(subscription);
+    } catch (error) {
+      this.logger.warn(`loadSubscription: the owner of subscription ${subscription.id} could not be checked`, error);
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
+      return;
+    }
+    if (isEnded) {
       // Stored before owner keys had the tenant (`auth.tenant`): ended, and nothing more is sent to it
       const { outbox, metrics } = this.events;
       const error = accessRevokedError(subscription.dialect);
@@ -177,13 +185,15 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
    * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
    * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery until the check is made.
    * The subscription is then read again, and the delivery is sent only while it is still the revision that was checked.
+   * So is one of a person an ID-JAG named, since the check of `loadSubscription` may have waited for the host.
    */
   @Stage('checkOwner')
   async checkOwner() {
     const { subscription } = this.state;
     if (this.state.outcome || !subscription) return;
-    const waited = this.input.delivery.ownerWaitSince !== undefined;
-    if (!isWorkloadOwned(subscription.subscriber) && !waited) return;
+    const { subscriber } = subscription;
+    const waited = this.input.delivery.ownerWaitSince !== undefined || subscriber.idJagEntry !== undefined;
+    if (!isWorkloadOwned(subscriber) && !waited) return;
     const check = await this.checkAccess(subscription);
     if (check.outcome === 'failed') {
       this.logger.warn(`checkOwner: the access of subscription ${subscription.id} could not be checked`, check.error);

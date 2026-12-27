@@ -1,6 +1,6 @@
+import { idJagEntryOf } from '../../assertion-grants/assertion-grants.tokens';
 import type { AssertionGrantsOptions, IdJagGrantEntry } from '../../assertion-grants/assertion-grants.types';
-import { IdJagLiveEntries } from '../id-jag.entries';
-import { idJagAccessTokenClaims, idJagEntryKeys, idJagEntryOf, idJagTenantSetupProblem } from '../id-jag.token';
+import { idJagAccessTokenClaims, idJagEntryKeys, idJagTenantSetupProblem, providersPerson } from '../id-jag.token';
 
 const IDP = 'https://acme.idp.example';
 const KEY_A = { kty: 'EC', crv: 'P-256', x: 'a', y: 'a', kid: 'a' };
@@ -22,53 +22,10 @@ const tokenOf = (issuedUnder: IdJagGrantEntry) =>
   idJagAccessTokenClaims({
     entry: issuedUnder,
     entryKey: entryKey(issuedUnder),
-    subject: 'U1',
+    person: providersPerson(issuedUnder, 'U1', {}),
     clientId: 'agent',
     scopes: [],
-    asserted: {},
   });
-
-describe('IdJagLiveEntries', () => {
-  it.each<[string, Partial<IdJagGrantEntry>]>([
-    ['another id', { id: 'acme-idp' }],
-    ['another token lifetime', { accessTokenTtlSeconds: 60 }],
-    ['another limit of the ID-JAG lifetime', { maxAssertionLifetimeSeconds: 60 }],
-    ['its keys and tenants in another order', { jwks: { keys: [KEY_B, KEY_A] }, tenants: ['globex', 'acme'] }],
-    ['a default written out', { subjects: 'provider', subjectPrefix: '' }],
-  ])('keeps a token of an entry that only got %s', (_case, fields) => {
-    expect(new IdJagLiveEntries([entry(fields)], entryKey).isLive(tokenOf(entry()))).toBe(true);
-  });
-
-  it.each<[string, Partial<IdJagGrantEntry>]>([
-    ['other keys', { jwks: { keys: [KEY_A] } }],
-    ['another prefix', { subjectPrefix: 'acme:' }],
-    ['other tenants', { tenants: ['acme'] }],
-    ['other people', { subjects: 'server' }],
-    ['another organization', { organization: 'acme' }],
-    ['other apps', { apps: ['crm'] }],
-    ['public clients', { allowPublicClients: true }],
-  ])('ends a token of an entry that got %s, and still knows its issuer', (_case, fields) => {
-    const entries = new IdJagLiveEntries([entry(fields)], entryKey);
-    expect(entries.isLive(tokenOf(entry()))).toBe(false);
-    expect(entries.hasIssuer(IDP)).toBe(true);
-  });
-
-  it('ends a token whose issuer has no id-jag entry any more, and one that names no entry', () => {
-    const others = [entry({ issuer: 'https://other.idp.example' }), { ...entry(), profile: 'wag' }];
-    const entries = new IdJagLiveEntries(others, entryKey);
-    expect(entries.isLive(tokenOf(entry()))).toBe(false);
-    expect(entries.hasIssuer(IDP)).toBe(false);
-
-    const unnamed = { ...tokenOf(entry()), id_jag: undefined };
-    expect(new IdJagLiveEntries([entry()], entryKey).isLive(unnamed)).toBe(false);
-  });
-
-  it('goes by the entry a token names, whatever grant it says it is from', () => {
-    const entries = new IdJagLiveEntries([entry()], entryKey);
-    expect(entries.isLive({ ...tokenOf(entry()), gty: undefined })).toBe(true);
-    expect(entries.isLive({ ...tokenOf(entry({ apps: ['crm'] })), gty: undefined })).toBe(false);
-  });
-});
 
 describe('idJagEntryKeys', () => {
   it('names an entry alike on every instance, and otherwise under another secret', () => {

@@ -1,24 +1,25 @@
 /** What tells the token of an assertion grant, and that nothing outliving it is made from its claims. */
 import { GrantFromAssertionError } from '../../errors/auth-internal.errors';
-import { idJagAccessTokenClaims } from '../../id-jag/id-jag.token';
+import { idJagAccessTokenClaims, providersPerson } from '../../id-jag/id-jag.token';
 import { buildCodeRecord, buildRefreshTokenRecord } from '../../session/authorization.store';
 import { signIncrementalAuthTicket } from '../../session/incremental-auth-ticket';
 import { signInClaimsOf } from '../../utils/sign-in-claims';
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants.constants';
 import { isAssertionGrantToken, isIdJagToken } from '../assertion-grants.tokens';
+import type { IdJagGrantEntry } from '../assertion-grants.types';
 import { wagAccessTokenClaims } from '../wag/wag.redemption';
 
 const IDP = 'https://acme.idp.example';
 const CLIENT = 'agent';
 const APP_CALLBACK = 'http://127.0.0.1:5555/cb';
 
+const idJagEntry: IdJagGrantEntry = { profile: 'id-jag', issuer: IDP };
 const idJagToken = idJagAccessTokenClaims({
-  entry: { profile: 'id-jag', issuer: IDP },
+  entry: idJagEntry,
   entryKey: 'entry-1',
-  subject: 'dana',
+  person: providersPerson(idJagEntry, 'dana', {}),
   clientId: CLIENT,
   scopes: ['read'],
-  asserted: {},
 });
 const wagToken = wagAccessTokenClaims({
   issuer: 'https://chat.example.com',

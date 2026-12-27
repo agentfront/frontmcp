@@ -186,11 +186,21 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
       loaded = targeted?.eventName === occurrence.name ? [targeted] : [];
     }
     // One stored before owner keys had the tenant (`auth.tenant`) is ended, so its owner subscribes again
+    const checks = await Promise.allSettled(loaded.map((record) => subscriptions.isStoredWithoutTenant(record)));
     const served: EventSubscriptionRecord[] = [];
-    for (const subscription of loaded) {
-      if (!subscriptions.isStoredWithoutTenant(subscription)) {
+    for (const [index, subscription] of loaded.entries()) {
+      const check = checks[index];
+      if (check.status === 'rejected') {
+        // As for a check of `reauthorize` that could not be made: neither delivered nor ended, and made again next time
+        this.logger.warn(
+          `loadSubscriptions: the owner of subscription ${subscription.id} could not be checked`,
+          check.reason,
+        );
+      } else if (check.value) {
+        await this.terminate(subscription, accessRevokedError(subscription.dialect));
+      } else {
         served.push({ ...subscription, subscriber: namedSubscriber(this.scope, subscription) });
-      } else await this.terminate(subscription, accessRevokedError(subscription.dialect));
+      }
     }
     this.state.set('subscriptions', served);
   }

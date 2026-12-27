@@ -5,6 +5,7 @@ import {
   advertisedScopes,
   assertionGrantProfileUrns,
   CLIENT_ASSERTION_SIGNING_ALGORITHMS,
+  ID_JAG_PROFILE,
   JWT_BEARER_GRANT_TYPE,
   WAG_PROFILE,
   type AssertionGrantProfile,
@@ -209,8 +210,10 @@ export default class WellKnownAsFlow extends FlowBase<typeof name> {
     const redeemedEntries = assertionGrants?.issuers.filter((entry) => REDEEMED_GRANT_PROFILES.has(entry.profile));
     // The registry enables WAG with no static wag entry
     const registryProfile = assertionGrants?.registry ? [{ profile: WAG_PROFILE, issuer: '' }] : [];
+    // `resolveIssuer` enables ID-JAGs with no configured entry
+    const resolvedProfile = assertionGrants?.resolveIssuer ? [{ profile: ID_JAG_PROFILE, issuer: '' }] : [];
     const grantProfiles = redeemsHere
-      ? assertionGrantProfileUrns([...(redeemedEntries ?? []), ...registryProfile])
+      ? assertionGrantProfileUrns([...(redeemedEntries ?? []), ...registryProfile, ...resolvedProfile])
       : [];
 
     this.state.set(

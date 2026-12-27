@@ -646,6 +646,8 @@ export interface ExtendedToolMetadata extends ToolMetadata {
     preToolTransform?: PreToolTransform;
     /** Post-tool output transform to apply at runtime */
     postToolTransform?: PostToolTransform;
+    /** Whether `schemaTransforms.input` gave the input schema, so that its `#` is that schema */
+    isInputSchemaGiven?: boolean;
   };
 }
 
@@ -670,6 +672,8 @@ interface BaseOptions {
    * This is used to construct the full URL for each request.
    * For example, if the API is hosted at https://api.example.com/v1,
    * the baseUrl should be set to https://api.example.com/v1.
+   * An http(s) URL with a host and without a fragment, or the adapter throws. A query stays before the path, for a
+   * proxy: https://proxy.example.com/?url=https://api.example.com/v1.
    * This overrides the baseUrl in LoadOptions.
    */
   baseUrl: string;

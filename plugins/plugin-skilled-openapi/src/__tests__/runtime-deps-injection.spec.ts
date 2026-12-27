@@ -70,7 +70,7 @@ function scopeWith(controller: SkilledOpenApiRuntimeDeps) {
   };
 }
 
-const JWKS_URL = 'https://cloud.example.dev/.well-known/jwks.json';
+const JWKS_URL = 'https://cloud.example.invalid/.well-known/jwks.json';
 
 // The saas source verifies its pull token against the SaaS's JWKS before every pull.
 let jwks: { keys: JWK[] };
@@ -80,7 +80,7 @@ beforeAll(async () => {
   jwks = { keys: [{ ...(await exportJWK(publicKey)), kid: 'saas-1', alg: 'RS256', use: 'sig' }] };
   pullToken = await new SignJWT({})
     .setProtectedHeader({ alg: 'RS256', kid: 'saas-1' })
-    .setIssuer('https://cloud.example.dev')
+    .setIssuer('https://cloud.example.invalid')
     .setAudience('acme:prod')
     .setExpirationTime('1h')
     .sign(privateKey);
@@ -96,11 +96,11 @@ function getSyncFactory() {
   const providers = SkilledOpenApiPlugin.dynamicProviders({
     source: {
       type: 'saas',
-      endpoint: 'https://cloud.example.dev/v1/bundles/acme',
+      endpoint: 'https://cloud.example.invalid/v1/bundles/acme',
       authToken: pullToken,
       expectedAudience: 'acme:prod',
       jwksUrl: JWKS_URL,
-      expectedIssuer: 'https://cloud.example.dev',
+      expectedIssuer: 'https://cloud.example.invalid',
       pollIntervalMs: 20,
     },
     requireSignature: false,
@@ -207,5 +207,8 @@ describe('skilled-openapi runtime-deps injection', () => {
     expect(sync).toBeInstanceOf(BundleSyncService);
     await waitFor(() => store.current() != null);
     expect(store.current()?.bundleId).toBe('plugin:node');
+
+    // It polls: a pull after this test would use the real `fetch`
+    await (sync as unknown as { source: { stop(): Promise<void> } }).source.stop();
   });
 });

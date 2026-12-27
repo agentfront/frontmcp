@@ -218,7 +218,7 @@ one entry per tool call: `position` (from 1, in the order the host's tool handle
 runtimes), `tool`, `argumentsHash` (SHA-256 of the arguments' canonical JSON), `outcome` (`success`, `failure`, or
 `unfinished` when the run ended first), `phase` for a failure (`access`, `input`, `limit`, `execute`, `result` or
 `review`; `execute` once the call flow entered the tool, whatever its error's code, or when it may have; `access` also
-for a call that a hook refused before its tool; `result` for a result refused after its tool ran; `review` for a call a
+for a call that a hook refused before its tool, or that had not reached it when a run ended other than `ok`; `result` for a result refused after its tool ran; `review` for a call a
 call-phase decision of the review or a budget refused before it reached its tool),
 `durationMs` and `resultBytes`. A call's result is kept
 only with `runs.resume: true`, and only while the run's results fit in `runs.maxRecordBytes`; with it are kept the
@@ -307,11 +307,11 @@ tool is asked again when the call gets other arguments. A tool of yours that ask
 `RUN_CORRECTION_TOO_LARGE`, with `position` as well. The answer is a `codecall.execute` result, which may pause again. A
 resume with corrected arguments makes its call with exactly these, or not at all: a run that stops for another call
 while that one did not run is over (no `paused`), unless the script got that call's refusal and went on to a later call,
-and the answer names the call that did not run, every one that ran, those still in their tools as the run ended (check
-their effect before you send them again) and, in `kept`, what the run kept. Send only the calls that did not run, in a
-new script, which can `recall` what is still kept. An approval the reviewers want for corrected
-arguments counts for that run only. `codecall.status` reads a run, and `codecall.cancel` ends a paused one and removes
-the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`),
+and the answer names the calls that did not run, every one that ran, those still in their tools, or on their way there
+with an approval they had used, as the run ended (check their effect before you send them again) and, in `kept`, what the
+run kept. Send only the calls that did not run, in a new script, which can `recall` what is still kept. An approval the
+reviewers want for corrected arguments counts for that run only. `codecall.status` reads a run, and `codecall.cancel`
+ends a paused one and removes the link of its request (a later resume or retry gets `RUN_CANCELLED`). A run resumes once (a claim in `runs.storage`),
 only for its owner, within `runs.pause.waitSeconds` and `runs.pause.lifetimeSeconds` (30 minutes each). A client that
 cancels the request of a `codecall.execute` or `codecall.resume` ends the run at once: the script calls no further tool,
 a tool still running gets the abort on `this.signal`, and the run is kept `cancelled` (a resumed run without a call yet
@@ -327,6 +327,12 @@ CodeCallPlugin.init({
   runs: { resume: true, pause: { waitSeconds: 1800, lifetimeSeconds: 1800 } }, // the defaults
 });
 ```
+
+A run that ends other than `ok` starts no further call: one that had not entered its tool by then does not run, and one in
+its tool, or one that used an approval (unless the client cancelled the request, or the run ended since another call needs something of the client), is not stopped. The answer names both with position and tool (`Did not run, as the run ended first: …`, `Still
+under way when the run ended: …; check the effect of each before you send it again`), in `error.message`, the `reason` of
+`denied` or a finding (`unfinished-calls` when no other says which calls to send). After `ok`, a call the script did not
+await goes on.
 
 Inside `parallel()` (or any calls running at once), the answer that stops the run is held until the other calls that
 reached the host finish, so each is recorded with its result: they are neither cancelled nor run again. The run then
@@ -427,8 +433,7 @@ not run (`KEPT_ANSWERS_LIMIT`), so let the client make it as a call of its own. 
 effects, that was still running 30 seconds after another one asked. When it takes 30 seconds more, that round runs
 nothing and gives `RUN_STILL_RUNNING`: send the same request again later. Arguments longer than 8192 characters are not
 asked about (`needs_approval` stays for the Approval plugin, else `denied`). The `denied` of a call that nobody approved
-names the tools that already ran in the script and, as still under way, the calls that had not ended (they go on: check
-their effect before you send them again), unless the result has `paused`: then resume the run, or cancel it.
+names the calls that already ran in the script, unless the result has `paused`: then resume the run, or cancel it.
 An approved script runs again from the start, so a call that needs approval after a tool with effects (without `readOnlyHint`, or with `destructiveHint`) already ran in the script gets `needs_changes`
 (`approval-after-effects`): send that call in a script of its own, or run the earlier calls separately. Where the run
 cannot pause (`runs` or `runs.resume` off, a caller without an owner), nobody is asked about a call after read-only ones

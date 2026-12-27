@@ -140,16 +140,10 @@ class SentNames {
   }
 }
 
-/**
- * A test for the names that some API reads as one of these, as a part of it, or as what it is a part of.
- *
- * @param object - The `deepObject` the tested names are in: one of these that it is within is none of them
- */
-export function namesReadAs(names: readonly string[], object?: string): (name: string) => boolean {
+/** A test for the names that some API reads as one of these, as a part of it, or as what it is a part of. */
+export function namesReadAs(names: readonly string[]): (name: string) => boolean {
   const sent = new SentNames();
-  for (const name of names) {
-    if (object === undefined || !isBeginningOf(name, object)) sent.add(name, name);
-  }
+  for (const name of names) sent.add(name, name);
   return (name) => sent.ownerOf(name) !== undefined;
 }
 
@@ -204,9 +198,8 @@ export class ObjectNames {
 
   /** Checks that no API reads a name the server fills as that of a credential. Not every one is known at startup. */
   private assertNoCredential(value: StyledValue, filled: string[]): void {
-    const object = value.style === 'deepObject' ? value.key : undefined;
     for (const credential of this.credentials) {
-      const isCredential = namesReadAs([credential], object);
+      const isCredential = namesReadAs([credential]);
       const property = filled.find((name) => isCredential(nameOf(value, name)));
       if (property === undefined) continue;
       const shown = `'${escapeControlCharacters(property)}'`;
@@ -310,7 +303,8 @@ export class ObjectNames {
       if (other.style === 'deepObject' || !sendsPropertyNames(other)) continue;
       for (const property of this.propertiesOf(other)) add(objectProperties, property, other.key);
     }
-    for (const name of this.credentials) add(parameters, name, name);
+    // A credential keeps its name in any case, also before brackets
+    for (const name of this.credentials) parameters.add(name, name);
     return { parameters, objectProperties };
   }
 

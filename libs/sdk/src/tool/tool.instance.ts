@@ -33,6 +33,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { resolveEntrySchema } from '../schema/entry-schema';
+import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { toolClassHooksJoin } from './flows/call-tool.flow';
 import { resolveStructuredContentValidation, toolOutputPolicies } from './tool-output-policy';
 import { buildParsedToolResult, buildParsedToolResultAsync } from './tool.utils';
@@ -124,6 +125,8 @@ export class ToolInstance<
     // A schema with no JSON Schema to list, or arguments that are not an object, stop startup here
     this.getInputJsonSchema();
     this.getOutputJsonSchema();
+    const { inputSchema, outputSchema } = this;
+    warnOfSlowPatterns(`Tool "${this.name}"`, { inputSchema, outputSchema }, this.scope);
   }
 
   getMetadata() {

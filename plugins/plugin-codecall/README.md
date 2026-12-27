@@ -382,10 +382,12 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   pause, since the arguments are kept for the paused call only. The answer has no `paused` (a `needs_approval` becomes
   `needs_changes` with the finding `corrected-arguments`: nothing would use the approval) and says that the run is over,
   which call did not run with the corrected arguments (its position and tool, never the arguments), and every call that
-  already ran. A call that was in its tool as the run ended is named apart, as still under way: check its effect before
-  you send it again. Any other call that had not reached its tool by then does not run any more, and is not named. Send
-  the calls that did not run, and only those, in a new script; any other finding, for example of a budget, has no
-  `suggestion` there. The answer has no results of the calls that ran, so a script keeps what a later one may need with
+  already ran. A call that was in its tool as the run ended goes on. So does one on its way there that had used a
+  person's approval: it can still start after the answer. Both are named apart, as still under way: check the effect of
+  each before you send it again. A check that finds nothing is no proof that the call will not run. Any other call that
+  had not reached its tool by then does not run any more, and is named among those that did not run. Send the calls that
+  did not run, and only those, in a new script; any other finding, for example of a budget, has no `suggestion` there.
+  The answer has no results of the calls that ran, so a script keeps what a later one may need with
   [`keep`](#keep-and-recall). What the run kept stays for its `keep.ttlSeconds`: `kept` names it, and the new script can
   `recall` it instead of keeping it again. `recall` gives `undefined` once the value expired, and the newer value once
   the name was kept again. A later resume of the run gets `RUN_NOT_PAUSED`. Update all instances that share
@@ -407,6 +409,34 @@ sends `notifications/cancelled`. The server's own time limit on `codecall.execut
   `needs_approval` is never answered from a record. The paused call is asked live, with its corrected arguments. Before
   the run is claimed, corrected arguments the `BULK_OPERATION` sequence check matches answer `denied`, and the run stays
   paused.
+
+### Calls that had not ended
+
+A script can end while some of its calls have not: those of a `parallel()` beside one that failed or stopped the run,
+one that took longer than `vm.timeoutMs`, or one the script never awaited.
+
+- **After an answer other than `ok`, the run starts no further call.** A call that had not entered its tool's
+  `execute()` by then does not run. One that a hook, its input's check or a budget at its tool still held has a `failure`
+  in the `access` phase as its journal entry. Until that hook or check ends it keeps its place in the tool's
+  `concurrency`, and it counts in the tool's `rateLimit`. One still in its review, the check of the budgets before it and
+  the look for its approval included, has no entry, and its approval stays, but for one case: when the run ends just as
+  the use of the approval is counted, the call does not run, the use stays spent, and a person is asked again.
+- **A call in its tool is not stopped by that**, and may still have its effect: its entry is `unfinished`. Nor is a call
+  past its review that used an approval, since that approval counts once: it goes on into its tool, and is named as still
+  under way. It does not run once the client cancelled the request, or when the run ends since another call needs
+  something of the client (its input, say) and the run cannot wait for it. An approval its review counted is used then;
+  one for a budget is not.
+- **The answer names those that did not run, and those that go on**, with position and tool, never the arguments:
+  `Did not run, as the run ended first: call 3 ("orders.note")` and
+  `Still under way when the run ended: call 1 ("orders.refund"); check the effect of each before you send it again`.
+  They are in the `error.message`, in the `reason` of a `denied`, or in a finding: at the end of the `suggestion` that
+  says which calls to send, else as one of its own, `unfinished-calls`. The number of calls a `timeout` gives is of
+  those in their tools. A call on its way to a tool the caller cannot discover is told by its position alone.
+- **It names a `keep` that was still writing too**, since its value can still replace what is kept under that name:
+  `Still being kept when the run ended: "total"; a new script needs another name for it`.
+- **After `ok`, a call the script did not await goes on**, also into its tool.
+
+A run that pauses has no such calls: each of them ended (see below).
 
 ### Inside `parallel()`
 
@@ -445,10 +475,10 @@ first:
 - **Limits.** The wait ends before the review hook would time out (`review.timeoutMs`, 30 seconds by default, less a
   tenth of it, at most a second), and with the script (`vm.timeoutMs`). A call still running then keeps the run from
   pausing: it answers as before (`approval-after-effects` for an approval after a tool with effects ran, or a
-  `timeout` that counts the calls still running). Enclave judges replayed calls by their recorded times only up to
-  the first call that runs live, the paused one; so a record that holds calls after the paused one pauses only when
-  the run made them, from its first call, within 5 seconds, fewer than 100 of them, and no more calls to one tool than
-  `vm.rapidEnumerationThreshold` allows.
+  `timeout`), and names the calls that [had not ended](#calls-that-had-not-ended). Enclave judges replayed calls by
+  their recorded times only up to the first call that runs live, the paused one; so a record that holds calls after the
+  paused one pauses only when the run made them, from its first call, within 5 seconds, fewer than 100 of them, and no
+  more calls to one tool than `vm.rapidEnumerationThreshold` allows.
 
 Up to 1.13, a run whose stopping call was inside a `parallel()` beside other calls did not pause: a `needs_approval`
 there stopped the run with the other calls cut off, two calls that needed approval kept it from pausing, and a refused
@@ -692,16 +722,16 @@ calls before it are not. A call that needs approval before the script runs asks 
 script is sent again.
 
 A run that cannot pause (without `runs.resume`, without an owner, on a runtime that cannot replay, or when its record
-would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool
-with effects has run (one without `readOnlyHint`, or with `destructiveHint`: sending an email, say), the answer is `needs_changes`, not `needs_approval`: the
-finding (`approval-after-effects`) names those tools, which already ran, and asks for the call and the others that did
-not run in a new script. No approval is asked for, by elicitation either. When only tools without effects ran, nobody is
-asked through elicitation either, since the script would stop at that call again: it waits for the Approval plugin
-(`needs_approval`), or is `denied` without it, saying which calls already ran and which were still under way, so the
-rest goes in a new script. A call under way goes on, also into its tool, since a person may have approved it: check its
-effect before you send it again. On
-protocol 2026-07-28 a person is asked in one such case: a call beside the one to approve took too long to end. The
-client's retry runs the script again, and the approved call runs if the other one ends in time, else it is `denied`.
+would not fit) would run again from the start once approved. So when its call needs approval after a call to a tool with
+effects has run (one without `readOnlyHint`, or with `destructiveHint`: sending an email, say), the answer is
+`needs_changes`, not `needs_approval`: the finding (`approval-after-effects`) names those tools, says which already ran
+and which only started, as they stand when the answer goes out, and asks for the call and the others that did not run in
+a new script. No approval is asked for, by elicitation either. When only tools without effects ran, nobody is asked
+through elicitation either, since the script would stop at that call again: it waits for the Approval plugin
+(`needs_approval`), or is `denied` without it, saying which calls already ran, which did not run and which were [still
+under way](#calls-that-had-not-ended), so the rest goes in a new script. On protocol 2026-07-28 a person is asked in one
+such case: a call beside the one to approve took too long to end. The client's retry runs the script again, and the
+approved call runs if the other one ends in time, else it is `denied`.
 
 When no call ran before it, a person is asked, and once they approve, the script runs again from its start. Their
 answer is for the call with the arguments they saw. A script that takes those from `Date` or `Math.random()` makes
@@ -910,10 +940,10 @@ async execute({ ids }: { ids: string[] }) {
   `budgets.storage` every call is refused, whatever the budgets count, and the server warns when it starts.
 - **A store that fails closes.** When the budgets can't be checked (the counts or an approval can't be read), the call
   is `denied` (`budget-unavailable`), and once a count couldn't be kept, or a refused call couldn't be taken back off
-  the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names
-  the tools with effects that already ran in the script and tells the agent to send only the calls that did not run,
-  in a new script, once the store answers, or to resume a run that paused there; a call stopped as it starts carries
-  the same advice in its error.
+  the count, the rest of that run is too. An approval wouldn't fix a store, so it isn't asked for. The finding names the
+  tools with effects that already ran or started in the script and tells the agent to send only the calls that did not
+  run, in a new script, once the store answers, or to resume a run that paused there; a call stopped as it starts
+  carries the same advice in its error.
 
 ## Runtime and process boundary
 

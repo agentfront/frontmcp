@@ -1,4 +1,4 @@
-import { getCompiledOpSchemas, uncheckedKeywordsOf } from '../executor/schema-cache';
+import { getCompiledOpSchemas, slowPatternsOf, uncheckedKeywordsOf } from '../executor/schema-cache';
 
 describe('schema-cache', () => {
   it('compiles an operation once, and returns the same schemas for it after', () => {
@@ -65,16 +65,25 @@ describe('schema-cache', () => {
     });
   });
 
-  it('leaves out a pattern whose matching time can grow out of proportion to the value', () => {
+  it('checks a pattern that can take a text in more than one way, and refuses a text that is too long for it', () => {
     const operation = {
-      inputSchema: { type: 'object', properties: { name: { type: 'string', pattern: '^(a+)+$', maxLength: 3 } } },
-      outputSchema: {},
+      inputSchema: { type: 'object', properties: { name: { type: 'string', pattern: '^(a+)+$' } } },
+      outputSchema: { patternProperties: { '^(b|b)*$': {} } },
     };
-    const { input } = getCompiledOpSchemas(operation);
+    const { input, checkAnswer } = getCompiledOpSchemas(operation);
 
-    expect(uncheckedKeywordsOf(operation)).toEqual(['inputSchema /properties/name/pattern']);
-    expect(input.safeParse({ name: 'b' }).success).toBe(true);
-    expect(input.safeParse({ name: 'aaaa' }).success).toBe(false);
+    expect(uncheckedKeywordsOf(operation)).toEqual([]);
+    expect(checkAnswer({ bbb: 1 })).toEqual({ ok: true, value: { bbb: 1 } });
+    expect(checkAnswer({ [`${'b'.repeat(28)}!`]: 1 })).toMatchObject({ ok: true, unmatched: { path: [] } });
+    expect(input.safeParse({ name: 'aaaa' }).success).toBe(true);
+    expect(input.safeParse({ name: 'b' }).success).toBe(false);
+    expect(input.safeParse({ name: `${'a'.repeat(23)}!` }).error?.issues).toEqual([
+      expect.objectContaining({ path: ['name'], message: expect.stringMatching(/^a text of 24 characters /) }),
+    ]);
+    expect(slowPatternsOf(operation)).toEqual([
+      { schema: 'inputSchema', place: '^(a+)+$ at inputSchema /properties/name' },
+      { schema: 'outputSchema', place: '^(b|b)*$ at outputSchema /' },
+    ]);
   });
 
   it('says why an operation cannot be called when a schema of it is not JSON', () => {

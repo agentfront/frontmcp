@@ -59,13 +59,18 @@ export {
   isRecordOfAssertionGrant,
 } from './assertion-grants.tokens';
 export type {
+  AssertedPerson,
+  AssertedPersonAnswer,
   AssertionGrantEntry,
   AssertionGrantEntryFields,
   AssertionGrantKeySource,
   AssertionGrantProfile,
   AssertionGrantsOptions,
   AssertionGrantsRateLimit,
+  IdJagEntryAnswer,
   IdJagGrantEntry,
+  IdJagResolvedEntry,
+  ResolvedPerson,
 } from './assertion-grants.types';
 export {
   WAG_CLOCK_TOLERANCE_SECONDS,

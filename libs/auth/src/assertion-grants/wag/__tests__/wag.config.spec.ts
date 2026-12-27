@@ -285,7 +285,7 @@ describe('auth.assertionGrants.registry', () => {
     expect(assertionGrantsConfigSchema.safeParse({ issuers: [], registry: { admins } }).success).toBe(true);
     const without = assertionGrantsConfigSchema.safeParse({ issuers: [] });
     expect(without.success).toBe(false);
-    expect(JSON.stringify(without.error?.issues)).toContain('unless auth.assertionGrants.registry is set');
+    expect(JSON.stringify(without.error?.issues)).toContain('unless auth.assertionGrants.registry or');
   });
 
   it('takes maxStalenessSeconds from 0 to 300, policy and scopesFor functions, and needs admins', () => {

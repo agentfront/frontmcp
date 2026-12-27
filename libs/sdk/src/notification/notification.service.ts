@@ -19,7 +19,7 @@ import { principalScopeIdentity } from '../auth/session-scope-identity';
 import type { SentChannelNotification } from '../channel/channel-notification.service';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
 import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
-import { workloadPushCheck } from '../common/utils/workload-owner.utils';
+import { entryPushCheck } from '../common/utils/workload-owner.utils';
 import { InvalidInputError } from '../errors/mcp.error';
 import type { Scope } from '../scope';
 import { announcesListChangeNow } from '../surface/list-change-batch';
@@ -504,7 +504,7 @@ export interface RegisteredServer {
   stdio?: boolean;
   /** The caller of the session's latest request, without its token: an event pushed to the session is checked against it */
   caller?: SessionCaller;
-  /** Settles when the notifications sent so far to a session of a WAG principal are written or dropped */
+  /** Settles when what was sent so far to a session whose caller's grant entry is checked is written or dropped */
   pushes?: Promise<void>;
   /** The platform bindings (`this.workerEnv`) of the session's latest subscribing request: an update is checked with them */
   platformEnv?: unknown;
@@ -1805,13 +1805,36 @@ export class NotificationService {
     const registered = this.registeredFor(sessionId, server);
     // A connection that closed, or goes on for another caller, gets nothing that was sent to the one before
     if (!registered) return;
-    const mayGoOn = workloadPushCheck(this.scope.auth, { ...registered.caller });
+    const { caller } = registered;
+    const mayGoOn = entryPushCheck(this.scope.auth, { ...caller });
     if (!mayGoOn) return this.writeNotification(server, sessionId, method, params);
     // One after the other, so the session gets them in the order they were sent
     registered.pushes = (registered.pushes ?? Promise.resolve()).then(async () => {
-      if (!(await mayGoOn()) || !this.registeredFor(sessionId, server)) return;
-      this.writeNotification(server, sessionId, method, params);
+      const isLive = await mayGoOn();
+      const current = this.registeredFor(sessionId, server);
+      // Time passed: the credentials may have expired meanwhile, those of a new caller too
+      if (!current || hasExpiredCaller(current)) return;
+      // The client may have ended its subscription to the resource meanwhile
+      if (method === 'notifications/resources/updated' && !current.resourceUris?.has(String(params?.['uri']))) return;
+      if (!isSameCaller(current.caller, caller)) return this.sendToNewCaller(current, method, params);
+      if (isLive) this.writeNotification(server, sessionId, method, params);
     });
+  }
+
+  /**
+   * Send what waited for the check of a session's caller to the caller a request put in their place meanwhile: checked
+   * for them from the start, and left out when it says more than that something changed.
+   */
+  private sendToNewCaller(
+    registered: RegisteredServer,
+    method: McpNotificationMethod,
+    params: Record<string, unknown> | undefined,
+  ): void {
+    const { server, sessionId } = registered;
+    if (params === undefined) this.sendNotificationToServer(server, sessionId, method);
+    else if (method === 'notifications/resources/updated') {
+      void this.notifyIfStillReadable(registered, String(params['uri']));
+    }
   }
 
   private writeNotification(

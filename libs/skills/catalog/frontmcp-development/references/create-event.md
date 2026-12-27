@@ -225,7 +225,9 @@ The first that does not allow the owner decides:
   `reauthorize: the access of subscription <id> could not be checked`, and the next publish checks it again. The same
   holds for a subscription stored by an earlier version that does not say exactly who its owner is, until the client
   refreshes it: one stored by 1.15.7 or earlier where a provider may name the user (local mode with `providers`, remote
-  mode with `additionalIssuers` or `verifyIssuer: false`), for example.
+  mode with `additionalIssuers` or `verifyIssuer: false`), for example. It holds too for a person an ID-JAG named, while
+  `assertionGrants.resolveIssuer` cannot say whether their provider still has an entry. That log line reads
+  `loadSubscriptions: the owner of subscription <id> could not be checked`.
 - **An `authorize()` that needs the owner's token** cannot be answered later: a tool of a remote app with `remoteAuth`
   mode `forward` has none to send, for example. An error that asks for credentials (`REMOTE_AUTH_ERROR`,
   `AUTHORIZATION_REQUIRED`, `TOOL_CREDENTIALS_REQUIRED`, also from a tool `authorize()` calls) is a check that could not

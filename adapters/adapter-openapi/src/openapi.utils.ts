@@ -36,7 +36,7 @@ export interface OpenApiResponse {
   status: number;
   /** Whether the response was successful (2xx status) */
   ok: boolean;
-  /** Response data (parsed JSON or text) */
+  /** Response data (parsed JSON or text), `null` for an answer without a body */
   data?: unknown;
   /** Error message for non-ok responses */
   error?: string;
@@ -79,7 +79,10 @@ export async function parseResponse(response: Response, options?: ParseResponseO
   const contentType = response.headers.get('content-type');
   let data: unknown;
 
-  if (contentType?.toLowerCase().includes('application/json')) {
+  if (response.body === null) {
+    // 204, 205 and the answer to HEAD have no body
+    data = null;
+  } else if (contentType?.toLowerCase().includes('application/json')) {
     try {
       data = JSON.parse(text);
     } catch {

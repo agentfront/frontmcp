@@ -47,6 +47,9 @@ export interface PendingElicitRecord {
 
   /** The JSON-RPC id of the `elicitation/create` request: only a client response under this id answers it. */
   requestId?: string | number;
+
+  /** Tells this question from another one asked under the same elicitation ID, at any instance. */
+  questionId?: string;
 }
 
 /**
@@ -118,8 +121,9 @@ export interface ElicitationStore {
    *
    * @param sessionId - The session ID of the elicitation
    * @param elicitId - The elicitation to delete (the session's latest when omitted)
+   * @param questionId - The question to delete: another one asked under the same elicitId stays
    */
-  deletePending(sessionId: string, elicitId?: string): Promise<void>;
+  deletePending(sessionId: string, elicitId?: string, questionId?: string): Promise<void>;
 
   /**
    * Subscribe to elicitation results for a specific elicit ID.
@@ -128,12 +132,14 @@ export interface ElicitationStore {
    * @param elicitId - The elicitation ID to subscribe to
    * @param callback - Called when a result is published for this elicit ID in this session
    * @param sessionId - The session the elicitation belongs to; required (a subscription without it is refused)
+   * @param questionId - The question asked: a result published for another one under the same elicitId is left out
    * @returns Unsubscribe function to clean up the subscription
    */
   subscribeResult<T = unknown>(
     elicitId: string,
     callback: ElicitResultCallback<T>,
     sessionId?: string,
+    questionId?: string,
   ): Promise<ElicitUnsubscribe>;
 
   /**
@@ -145,8 +151,14 @@ export interface ElicitationStore {
    * @param elicitId - The elicitation ID
    * @param sessionId - The session ID (for cleanup)
    * @param result - The elicitation result to publish
+   * @param questionId - The question it answers, as its pending record names it
    */
-  publishResult<T = unknown>(elicitId: string, sessionId: string, result: ElicitResult<T>): Promise<void>;
+  publishResult<T = unknown>(
+    elicitId: string,
+    sessionId: string,
+    result: ElicitResult<T>,
+    questionId?: string,
+  ): Promise<void>;
 
   /**
    * Clean up store resources.

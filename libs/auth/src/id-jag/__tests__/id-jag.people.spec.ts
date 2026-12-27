@@ -1,5 +1,5 @@
 import { type AssertionGrantEntryFields, type IdJagGrantEntry } from '../../assertion-grants/assertion-grants.types';
-import { idJagClaimsSayWhoseUser, idJagTokenTenantOf } from '../id-jag.people';
+import { idJagClaimsSayWhoseUser, idJagTokenTenantOf, signInIssuerNamed } from '../id-jag.people';
 
 const IDP = 'https://idp.example.com';
 const OWN = 'https://own.example.com';
@@ -65,5 +65,29 @@ describe('idJagTokenTenantOf', () => {
     const own = { ...options, ownIssuer: IDP };
     expect(idJagTokenTenantOf(entry(), claims, own)).toEqual({ tenant: 'globex', accepted: true });
     expect(idJagTokenTenantOf(entry({ tenants: ['acme'] }), claims, own).unlistedTenant).toBe('globex');
+  });
+});
+
+describe('signInIssuerNamed', () => {
+  it('gives the issuer as the sign-in at the provider spells it, however it was written', () => {
+    const tokenUrl = 'https://login.example.com/token/';
+    const providers = [{ issuer: OWN }, { issuer: tokenUrl }, { issuer: undefined }];
+    for (const written of [OWN, `${OWN}/`]) expect(signInIssuerNamed(written, providers)).toBe(OWN);
+    // One without an issuer names its people with its token endpoint
+    for (const written of [tokenUrl, tokenUrl.slice(0, -1)])
+      expect(signInIssuerNamed(written, providers)).toBe(tokenUrl);
+    expect(signInIssuerNamed(IDP, providers)).toBeUndefined();
+  });
+
+  it('knows the other issuers a provider names people with, and its own spelling first', () => {
+    const other = { issuer: OWN, additionalIssuers: [`${IDP}/`] };
+    for (const written of [IDP, `${IDP}/`]) expect(signInIssuerNamed(written, [other])).toBe(IDP);
+
+    const tokenUrl = 'https://login.example.com/token/';
+    const providers = [{ issuer: OWN, verifyIssuer: false }, { issuer: tokenUrl }];
+    expect(signInIssuerNamed(tokenUrl, providers)).toBe(tokenUrl);
+    expect(signInIssuerNamed(`${IDP}/`, providers)).toBe(IDP);
+    for (const written of ['http://idp.example.com', 'idp'])
+      expect(signInIssuerNamed(written, providers)).toBeUndefined();
   });
 });

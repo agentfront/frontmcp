@@ -30,7 +30,7 @@ import {
   type ServerRequest,
 } from '../../common';
 import { countsUnauthenticatedByIp } from '../../common/utils/unauthenticated-throttle.utils';
-import { workloadPushCheck } from '../../common/utils/workload-owner.utils';
+import { entryPushCheck } from '../../common/utils/workload-owner.utils';
 import { followUpRequest } from '../../context/request-owner';
 import { CrossOriginRequestError, InvalidHttpRouteResponseError, PersonNotSignedInError } from '../../errors';
 import { FlowContextProviders } from '../../provider/flow-context-providers';
@@ -341,7 +341,7 @@ export default class HttpRouteFlow extends FlowBase<typeof name> {
     if (route.auth !== 'bearer') return async () => (await this.verifyPerson(route.auth)) !== undefined;
     const { caller } = this.state;
     const unexpired = () => caller?.expiresAt === undefined || Date.now() < caller.expiresAt * 1000;
-    const isLive = workloadPushCheck(this.scope.auth, { ...caller });
+    const isLive = entryPushCheck(this.scope.auth, { ...caller });
     return isLive ? async () => unexpired() && (await isLive()) : unexpired;
   }
 

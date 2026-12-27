@@ -103,11 +103,11 @@ describe('webhook subscriptions stored before owner keys had the tenant', () => 
       await scope.dispose();
     });
 
-    it('marks only what it stores now, and takes one without the mark as stored before', () => {
+    it('marks only what it stores now, and takes one without the mark as stored before', async () => {
       const subscriptions = subscriptionsOf(scope);
       expect(subscriptions.keysByTenant).toBe(true);
-      expect(subscriptions.isStoredWithoutTenant({})).toBe(true);
-      expect(subscriptions.isStoredWithoutTenant({ tenantKeyed: true })).toBe(false);
+      expect(await subscriptions.isStoredWithoutTenant({})).toBe(true);
+      expect(await subscriptions.isStoredWithoutTenant({ tenantKeyed: true })).toBe(false);
     });
 
     it('ends a subscription without the mark when an event is published, and delivers the event to none of it', async () => {

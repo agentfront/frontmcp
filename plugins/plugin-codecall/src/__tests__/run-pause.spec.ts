@@ -12,6 +12,7 @@ import {
   resumeSourceOf,
   retrySourceOf,
   sentForCallOf,
+  unfinishedCallsOf,
 } from '../runs/run-pause';
 import type { CodeCallRunInput } from '../runs/run-record.store';
 import type { CodeCallCallDecision, CodeCallJournalEntry, CodeCallRunPause } from '../runs/run-record.types';
@@ -331,7 +332,39 @@ describe('resumeSourceOf', () => {
   });
 });
 
+describe('unfinishedCallsOf', () => {
+  it('names the calls that had not ended, and one on its way to a tool the caller cannot discover by its position', () => {
+    const journal = journalWithReplay();
+    journal.begin('orders.get', {}, 0).succeed({ id: 'o1' });
+    expect(unfinishedCallsOf(journal, () => true)).toBe('');
+    journal.begin('orders.note', {}, 1);
+    journal.begin('orders.audit', {}, 2);
+    journal.begin('orders.audit', {}, 3);
+    expect(journal.mayEnterTool(3)).toBe(true);
+    const check = 'check the effect of each before you send it again';
+
+    expect(unfinishedCallsOf(journal, (tool) => tool !== 'orders.audit')).toBe(
+      'Did not run, as the run ended first: call 2 ("orders.note"), call 3. ' +
+        `Still under way when the run ended: call 4 ("orders.audit"); ${check}`,
+    );
+  });
+
+  it('names a call in review with those on their way to their tools, by its position when its tool is not to be told', () => {
+    const journal = journalWithReplay();
+    ['orders.note', 'orders.audit', 'orders.note'].forEach((tool, callIndex) => journal.markInReview(callIndex, tool));
+    journal.begin('orders.note', {}, 2);
+
+    expect(unfinishedCallsOf(journal, (tool) => tool !== 'orders.audit')).toBe(
+      'Did not run, as the run ended first: calls 1, 3 ("orders.note"), call 2',
+    );
+  });
+});
+
 describe('correctedCallNotRunOf', () => {
+  /** The note for a caller that can discover each tool. */
+  const noteFor = (journal: RunJournal, status: Parameters<typeof correctedCallNotRunOf>[1]) =>
+    correctedCallNotRunOf(journal, status, () => true);
+
   /** A run resumed before its second call, with corrected arguments for it: its script made no call yet. */
   function resumedRun(kept: object = { arguments: { id: 'o2', note: 'corrected' } }): RunJournal {
     const first = journalWithReplay();
@@ -354,7 +387,7 @@ describe('correctedCallNotRunOf', () => {
     journal.refuse('orders.void', { id: 'o1' }, 1, DENIAL);
     journal.begin('orders.note', { id: 'o3' }, 2).succeed({ noted: 1 });
 
-    expect(correctedCallNotRunOf(journal, 'tool_error')).toBe(
+    expect(noteFor(journal, 'tool_error')).toBe(
       'The run is over, and nothing resumes it: call 2 ("orders.void") did not run with the corrected arguments. ' +
         'Already ran: call 1 ("orders.get"), call 3 ("orders.note"); send only the calls that did not run, in a new script',
     );
@@ -366,21 +399,22 @@ describe('correctedCallNotRunOf', () => {
     journal.begin('orders.get', { id: 'o9' }, 15).succeed({ id: 'o9' });
     journal.begin('orders.note', { index: 16 }, 16).succeed({ noted: 16 });
 
-    expect(correctedCallNotRunOf(journal, 'timeout')).toContain(
+    expect(noteFor(journal, 'timeout')).toContain(
       'Already ran: calls 1, 16 ("orders.get"), calls 3-15, 17 ("orders.note"); send only the calls that did not run',
     );
   });
 
-  it('names a call still in its tool apart, and neither as run one that had not reached its tool', () => {
+  it('names apart a call still in its tool, and one that had not reached its tool', () => {
     const journal = resumedJournal();
     journal.refuse('orders.void', { id: 'o1' }, 1, DENIAL);
     journal.begin('orders.note', { id: 'o3' }, 2);
     journal.begin('orders.list', {}, 3);
     expect(journal.mayEnterTool(2)).toBe(true);
 
-    expect(correctedCallNotRunOf(journal, 'tool_error')).toBe(
+    expect(noteFor(journal, 'tool_error')).toBe(
       'The run is over, and nothing resumes it: call 2 ("orders.void") did not run with the corrected arguments. ' +
         'Already ran: call 1 ("orders.get"); send only the calls that did not run, in a new script. ' +
+        'Did not run, as the run ended first: call 4 ("orders.list"). ' +
         'Still under way when the run ended: call 3 ("orders.note"); check the effect of each before you send it again',
     );
   });
@@ -389,17 +423,29 @@ describe('correctedCallNotRunOf', () => {
     const journal = resumedJournal();
     journal.begin('orders.void', { id: 'o2', note: 'corrected' }, 1);
 
-    expect(correctedCallNotRunOf(journal, 'timeout')).toContain('call 2 ("orders.void") did not run');
+    expect(noteFor(journal, 'timeout')).toContain('call 2 ("orders.void") did not run');
     expect(journal.mayEnterTool(1)).toBe(true);
-    expect(correctedCallNotRunOf(journal, 'timeout')).toBeUndefined();
+    expect(noteFor(journal, 'timeout')).toBeUndefined();
+  });
+
+  it('names the values a keep was still writing, each once', () => {
+    const journal = resumedJournal();
+    journal.refuse('orders.void', { id: 'o1' }, 1, DENIAL);
+    journal.begin('codecall.keep', { name: 'total', value: 3 }, 2);
+    journal.begin('codecall.keep', { name: 'total', value: 4 }, 3);
+    journal.begin('codecall.recall', { name: 'other' }, 4);
+
+    expect(noteFor(journal, 'tool_error')?.split('in a new script')[1]).toBe(
+      '. Still being kept when the run ended: "total"; a new script needs another name for it',
+    );
   });
 
   it('says that a value the run kept can expire or be replaced', () => {
     const journal = resumedJournal();
-    expect(correctedCallNotRunOf(journal, 'tool_error')).not.toContain('recall');
+    expect(noteFor(journal, 'tool_error')).not.toContain('recall');
     journal.begin('codecall.keep', { name: 'total', value: 3 }, 2).succeed(undefined);
 
-    expect(correctedCallNotRunOf(journal, 'tool_error')).toMatch(
+    expect(noteFor(journal, 'tool_error')).toMatch(
       /\. A value that "kept" names can expire or be replaced: recall\(name\) then gives undefined or the newer value$/,
     );
   });
@@ -412,7 +458,7 @@ describe('correctedCallNotRunOf', () => {
         const { fail } = journal.begin(tool, { id: 'other' }, callIndex);
         await callOrReplay(journal.replay, { callIndex }, tool, { id: 'other' }, live).catch(fail);
       }
-      return correctedCallNotRunOf(journal, 'runtime_error');
+      return noteFor(journal, 'runtime_error');
     };
 
     const atThatCall = await noteOf(resumedJournal(), [1, 'orders.void'], [2, 'orders.note']);
@@ -431,9 +477,9 @@ describe('correctedCallNotRunOf', () => {
     const refused = resumedJournal();
     refused.refuse('orders.void', { id: 'o2' }, 1, DENIAL);
 
-    expect(correctedCallNotRunOf(ran, 'tool_error')).toBeUndefined();
-    expect(correctedCallNotRunOf(refused, 'ok')).toBeUndefined();
-    expect(correctedCallNotRunOf(resumedJournal({}), 'tool_error')).toBeUndefined();
+    expect(noteFor(ran, 'tool_error')).toBeUndefined();
+    expect(noteFor(refused, 'ok')).toBeUndefined();
+    expect(noteFor(resumedJournal({}), 'tool_error')).toBeUndefined();
   });
 });
 

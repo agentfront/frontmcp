@@ -56,6 +56,22 @@ describe('SqliteElicitationStore', () => {
       expect(result).toBeNull();
     });
 
+    it.each([
+      ['with its elicitation ID', 'elicit-1'],
+      ['by the question alone', undefined],
+    ])('deletes the question it is told %s, and keeps another one under the same ID', async (_how, elicitId) => {
+      const again = { ...record, message: 'Confirm it now?', questionId: 'question 2' };
+      await store.setPending(again);
+
+      await store.deletePending('session-1', elicitId, 'question 1');
+      expect(await store.getPending('session-1')).toEqual(again);
+      expect(await store.getPending('session-1', 'elicit-1')).toEqual(again);
+
+      await store.deletePending('session-1', elicitId, 'question 2');
+      expect(await store.getPending('session-1')).toBeNull();
+      expect(await store.getPending('session-1', 'elicit-1')).toBeNull();
+    });
+
     it('should delete pending elicitation', async () => {
       await store.setPending(record);
       await store.deletePending('session-1');

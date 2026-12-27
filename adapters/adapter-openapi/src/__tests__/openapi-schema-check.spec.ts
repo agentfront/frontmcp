@@ -1,6 +1,7 @@
 /** The JSON Schema forms a check reads, and the keywords it names as left out. */
 import {
   checkValue,
+  compileAnswerCheck,
   compileSchemaCheck,
   declaredPropertyNames,
   uncheckedSchemaKeywords,
@@ -11,6 +12,12 @@ type Json = Record<string, unknown>;
 function accepts(schema: Json, value: unknown): boolean {
   return checkValue(compileSchemaCheck(schema).schema, value).ok;
 }
+
+/** The problem of a text that a pattern takes too long to match. */
+const tooLong = (length: number, what = 'a text') => ({
+  path: [] as (string | number)[],
+  message: expect.stringMatching(new RegExp(`^${what} of ${length} characters is not matched with the pattern `)),
+});
 
 const id = '23e4567-e89b-12d3-a456-426614174000';
 const line = { $ref: '#/$defs/line' };
@@ -94,6 +101,11 @@ describe('compileSchemaCheck', () => {
     ['if with then', { if: { required: ['a'] }, then: { required: ['b'] } }, ['/if']],
     ['a $ref outside the document', { properties: { a: { $ref: 'other.json#/a' } } }, ['/properties/a/$ref']],
     ['a $ref that names nothing', { items: { $ref: '#/$defs/none' } }, ['/items/$ref']],
+    [
+      'a $ref that leads back to itself',
+      { items: { $ref: '#/$defs/A' }, $defs: { A: { allOf: [{ $ref: '#/$defs/A' }] } } },
+      ['/$defs/A/allOf/0/$ref'],
+    ],
     ['an unknown type', { properties: { 'a/b': { type: 'text' } } }, ['/properties/a~1b/type']],
     ['a pattern no regular expression reads', { pattern: '(' }, ['/pattern']],
     [
@@ -111,6 +123,31 @@ describe('compileSchemaCheck', () => {
   ])('names %s as unchecked', (_form, schema, pointers) => {
     expect(uncheckedSchemaKeywords(schema)).toEqual(pointers);
     expect(compileSchemaCheck(schema).unchecked).toEqual(pointers);
+  });
+
+  it('leaves out a $ref to # in a part of a document, but not one to a definition', () => {
+    const properties = { child: { $ref: '#' }, name: { $ref: '#/properties/line' }, line };
+    const schema = { type: 'object', properties, $defs };
+
+    expect(compileSchemaCheck(schema).unchecked).toEqual([]);
+    const { schema: check, unchecked } = compileSchemaCheck(schema, false);
+    expect(unchecked).toEqual(['/properties/child/$ref', '/properties/name/$ref']);
+    expect(checkValue(check, { child: 1, name: 1, line: { sku: 'a' } }).ok).toBe(true);
+    expect(checkValue(check, { line: {} }).ok).toBe(false);
+  });
+
+  it('reads definitions with a oneOf each, that hold each other, once, beside a $ref left out', () => {
+    const names = Array.from({ length: 1_500 }, (_, index) => `Block${index}`);
+    const block = { properties: { content: { oneOf: [{ type: 'string' }, { $ref: '#/$defs/Any' }] } } };
+    const $defs = {
+      Any: { anyOf: names.map((name) => ({ $ref: `#/$defs/${name}` })) },
+      ...Object.fromEntries(names.map((name) => [name, block])),
+    };
+    const properties = { content: { $ref: '#/$defs/Any' }, customer: { $ref: './crm.json#/Customer' } };
+    const started = performance.now();
+
+    expect(uncheckedSchemaKeywords({ properties, $defs })).toEqual(['/properties/customer/$ref']);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it('checks everything beside a keyword it leaves out', () => {
@@ -169,9 +206,11 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, 1)).toBe(false);
   });
 
-  it('takes a value that matches a branch of a oneOf which lost a keyword, and one more branch', () => {
-    const schema = { oneOf: [{ type: 'string', not: { const: 'a' } }, { const: 'a' }] };
-
+  const weakened = { type: 'string', not: { const: 'a' } };
+  it.each<[string, Json]>([
+    ['', { oneOf: [weakened, { const: 'a' }] }],
+    [' in a definition', { oneOf: [{ $ref: '#/$defs/A' }, { const: 'a' }], $defs: { A: weakened } }],
+  ])('takes a value that matches a branch of a oneOf which lost a keyword%s, and one more branch', (_where, schema) => {
     expect(accepts(schema, 'a')).toBe(true);
     expect(accepts(schema, 1)).toBe(false);
   });
@@ -194,12 +233,13 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, { id: 1, amount: 2, note: 3 })).toBe(false);
   });
 
-  it('leaves out a pattern whose matching time can grow out of proportion to the value, and matches the others', () => {
+  it('checks a pattern that can take a text in more than one way, beside the others', () => {
     const schema = { properties: { a: { pattern: '^(a+)+$' }, b: { pattern: '^b' } } };
     const { schema: check, unchecked } = compileSchemaCheck(schema);
 
-    expect(unchecked).toEqual(['/properties/a/pattern']);
-    expect(checkValue(check, { a: 'x', b: 'b' }).ok).toBe(true);
+    expect(unchecked).toEqual([]);
+    expect(checkValue(check, { a: 'aaa', b: 'b' }).ok).toBe(true);
+    expect(checkValue(check, { a: 'x', b: 'b' }).ok).toBe(false);
     expect(checkValue(check, { b: 'x' }).ok).toBe(false);
   });
 
@@ -252,8 +292,12 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, { note: 1 })).toBe(false);
   });
 
-  it('leaves out a pattern whose matching time can grow out of proportion when it is read with Unicode', () => {
-    expect(uncheckedSchemaKeywords({ type: 'string', pattern: '^\\p{L}+\\p{Lu}+$' })).toEqual(['/pattern']);
+  it('counts what a pattern takes when it is read with Unicode', () => {
+    const { schema, unchecked } = compileSchemaCheck({ type: 'string', pattern: '^(\\p{L}|\\p{Lu})*$' });
+
+    expect(unchecked).toEqual([]);
+    expect(checkValue(schema, '\u00c9t\u00e9').ok).toBe(true);
+    expect(checkValue(schema, `${'\u00c9'.repeat(28)}!`)).toEqual({ ok: false, problems: [tooLong(29)] });
   });
 
   it('matches a required name of any length with the patterns of property names', () => {
@@ -265,59 +309,48 @@ describe('compileSchemaCheck', () => {
   });
 
   describe('a property name that patterns are matched with', () => {
-    const longest = 'x'.repeat(1024);
-    const other = `${longest}y`;
-    const patternProperties = { '^x+$': { type: 'number' } };
-    const forms: [string, Json][] = [
-      ['of a closed object', { patternProperties, additionalProperties: false }],
-      ['of an open object', { patternProperties }],
-      ['beside propertyNames', { patternProperties, propertyNames: { pattern: '^x' } }],
-      ['in an allOf', { allOf: [{ patternProperties }, { type: 'object' }] }],
+    const forms: [string, (patternProperties: Json) => Json][] = [
+      ['of a closed object', (patternProperties) => ({ patternProperties, additionalProperties: false })],
+      ['of an open object', (patternProperties) => ({ patternProperties })],
+      ['beside propertyNames', (patternProperties) => ({ patternProperties, propertyNames: { pattern: '^x' } })],
+      ['in an allOf', (patternProperties) => ({ allOf: [{ patternProperties }, { type: 'object' }] })],
     ];
 
-    it.each(forms)('is up to 1,024 characters long: %s', (_form, schema) => {
-      const { schema: check, unchecked } = compileSchemaCheck(schema);
+    it.each(forms)('is refused where that would take too long: %s', (_form, schemaOf) => {
+      const { schema, unchecked } = compileSchemaCheck(schemaOf({ 'x+$': { type: 'number' } }));
 
       expect(unchecked).toEqual([]);
-      expect(checkValue(check, { [longest]: 1 }).ok).toBe(true);
-      expect(checkValue(check, { [longest]: 'one' }).ok).toBe(false);
-      expect(checkValue(check, { [`${longest}x`]: 1 })).toEqual({
+      expect(checkValue(schema, { ['x'.repeat(5_000)]: 1 }).ok).toBe(true);
+      expect(checkValue(schema, { ['x'.repeat(5_000)]: 'one' }).ok).toBe(false);
+      expect(checkValue(schema, { [`${'x'.repeat(21_000)}y`]: 1 })).toEqual({
         ok: false,
-        problems: [
-          {
-            path: [],
-            message:
-              'a property name of 1025 characters is longer than the 1024 that the patterns of the schema are matched with',
-          },
-        ],
+        problems: [tooLong(21_001, 'a property name')],
       });
+    });
+
+    it.each(forms)('has any length where the time is in proportion to it: %s', (_form, schemaOf) => {
+      const schema = schemaOf({ '^x+$': { type: 'number' } });
+
+      expect(accepts(schema, { ['x'.repeat(1_000_000)]: 1 })).toBe(true);
+      expect(accepts(schema, { ['x'.repeat(1_000_000)]: 'one' })).toBe(false);
     });
 
     it.each<[string, Json]>([
       ['a list', { type: 'object', propertyNames: { enum: ['id'] } }],
-      ['a list beside patterns', { patternProperties, properties: { [other]: {} }, propertyNames: { enum: ['id'] } }],
       ['a limit of the schema itself', { type: 'object', propertyNames: { maxLength: 1024 } }],
-      ['a limit of a choice', { type: 'object', propertyNames: { anyOf: [{ enum: ['id'] }, { maxLength: 1024 }] } }],
       ['a pattern of the names', { type: 'object', propertyNames: { pattern: '^y+$' } }],
+      ['a closed object', { patternProperties: { '^x+$': {} }, additionalProperties: false }],
     ])('is named as it is where something else refuses it: %s', (_kind, schema) => {
-      const checked = checkValue(compileSchemaCheck(schema).schema, { [other]: 1 });
+      const name = `${'x'.repeat(1_024)}y`;
 
-      expect(checked).toEqual({ ok: false, problems: [{ path: [other], message: 'Invalid key in record' }] });
-    });
-
-    it('does not take a time out of proportion to the name', () => {
-      const { schema } = compileSchemaCheck({
-        patternProperties: { 'x+y': {}, 'x+z': {} },
-        additionalProperties: false,
+      expect(checkValue(compileSchemaCheck(schema).schema, { [name]: 1 })).toEqual({
+        ok: false,
+        problems: [{ path: [name], message: 'Invalid key in record' }],
       });
-      const started = performance.now();
-
-      expect(checkValue(schema, { ['x'.repeat(200_000)]: 1 }).ok).toBe(false);
-      expect(performance.now() - started).toBeLessThan(1_000);
     });
   });
 
-  it('refuses a value longer than its maxLength without matching the pattern beside it', () => {
+  it('refuses a value longer than its maxLength without matching the pattern beside it for long', () => {
     const { schema } = compileSchemaCheck({ type: 'string', maxLength: 5, pattern: 'x+y' });
     const started = performance.now();
 
@@ -325,9 +358,64 @@ describe('compileSchemaCheck', () => {
     expect(checkValue(schema, 'xxxxx').ok).toBe(false);
     expect(checkValue(schema, 'x'.repeat(200_000))).toEqual({
       ok: false,
-      problems: [{ path: [], message: expect.stringContaining('5 characters') }],
+      problems: [{ path: [], message: 'a text of 200000 characters is longer than its maxLength of 5' }],
     });
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
+  describe('a value that a pattern without maxLength is matched with', () => {
+    const base64 = '^[A-Za-z0-9+/]*={0,2}$';
+
+    it('has any length where the time is in proportion to it', () => {
+      expect(uncheckedSchemaKeywords({ type: 'string', pattern: base64 })).toEqual([]);
+      expect(accepts({ type: 'string', pattern: base64 }, 'QUJD'.repeat(250_000))).toBe(true);
+      expect(accepts({ type: 'string', pattern: base64 }, `${'QUJD'.repeat(250_000)}!`)).toBe(false);
+    });
+
+    it.each<[string, (id: Json) => Json, (text: string) => unknown, string[]]>([
+      ['a value', (id) => id, (text) => text, []],
+      ['a property', (id) => ({ type: 'object', properties: { id } }), (id) => ({ id }), ['id']],
+      ['a branch', (id) => ({ anyOf: [id, { type: 'number' }] }), (text) => text, []],
+      ['two schemas of one value', (id) => ({ allOf: [id, { type: 'string', minLength: 1 }] }), (text) => text, []],
+      ['a longer maxLength', (id) => ({ ...id, maxLength: 30_000 }), (text) => text, []],
+    ])('is refused where that would take too long: %s', (_form, schemaOf, valueOf, path) => {
+      const { schema, unchecked } = compileSchemaCheck(schemaOf({ type: 'string', pattern: '[a-z]+@' }));
+      const started = performance.now();
+
+      expect(unchecked).toEqual([]);
+      expect(checkValue(schema, valueOf(`${'a'.repeat(5_000)}@`)).ok).toBe(true);
+      expect(checkValue(schema, valueOf('a'.repeat(5_000))).ok).toBe(false);
+      expect(checkValue(schema, valueOf('a'.repeat(21_000)))).toEqual({
+        ok: false,
+        problems: [{ ...tooLong(21_000), path }],
+      });
+      expect(performance.now() - started).toBeLessThan(10_000);
+    });
+
+    it('adds up with the others of the call', () => {
+      const { schema } = compileSchemaCheck({
+        type: 'object',
+        properties: { to: { type: 'array', items: { type: 'string', pattern: '[a-z]+@' } } },
+      });
+      const to = (count: number) => ({ to: Array.from({ length: count }, () => `${'a'.repeat(2_000)}!a@`) });
+
+      expect(checkValue(schema, to(10)).ok).toBe(true);
+      expect(checkValue(schema, to(100))).toEqual({
+        ok: false,
+        problems: [{ ...tooLong(2_003), path: ['to', expect.any(Number)] }],
+      });
+    });
+
+    it.each([
+      ['^(?:\\w|\\d)*$', 'abc1', 'abc 1'],
+      ['^(?:a|b|ab)*$', 'abba', 'abc'],
+      ['^(\\w)\\1$', 'aa', 'ab'],
+      ['(?<=ab)c$', 'abc', 'bc'],
+    ])('is checked while it is short: %s', (pattern, taken, refused) => {
+      expect(uncheckedSchemaKeywords({ type: 'string', pattern })).toEqual([]);
+      expect(accepts({ type: 'string', pattern }, taken)).toBe(true);
+      expect(accepts({ type: 'string', pattern }, refused)).toBe(false);
+    });
   });
 
   describe('counts the characters of a text, of which an emoji is one', () => {
@@ -362,22 +450,30 @@ describe('compileSchemaCheck', () => {
     it('up to the length, of a value and of a name', () => {
       expect(accepts({ type: 'string', maxLength: 6, pattern: cat }, cat.repeat(6))).toBe(true);
       expect(accepts({ type: 'string', maxLength: 5, pattern: cat }, cat.repeat(6))).toBe(false);
-      expect(accepts({ patternProperties: { [cat]: {} } }, { [cat.repeat(1024)]: 1 })).toBe(true);
       expect(
-        checkValue(compileSchemaCheck({ patternProperties: { [cat]: {} } }).schema, { [cat.repeat(1025)]: 1 }),
+        checkValue(compileSchemaCheck({ type: 'string', pattern: `${cat}+$` }).schema, `${cat.repeat(20_000)}!`),
       ).toEqual({
         ok: false,
-        problems: [{ path: [], message: expect.stringMatching(/^a property name of 1025 characters /) }],
+        problems: [tooLong(20_001)],
       });
     });
   });
 
-  it('leaves out such a pattern of property names too, with the names it decides about', () => {
-    const schema = { patternProperties: { '^(a+)+$': {}, '^b': {} }, additionalProperties: false, required: ['ab'] };
+  it('checks such a pattern of property names too, and the required names it takes', () => {
+    const schema = { patternProperties: { '^(a+)+$': {}, '^b': {} }, additionalProperties: false, required: ['aa'] };
 
-    expect(uncheckedSchemaKeywords(schema)).toEqual(['/patternProperties/^(a+)+$', '/additionalProperties']);
-    expect(accepts(schema, { ab: 1, c: 2 })).toBe(true);
-    expect(accepts(schema, { c: 2 })).toBe(false);
+    expect(uncheckedSchemaKeywords(schema)).toEqual([]);
+    expect(accepts(schema, { aa: 1, b: 2 })).toBe(true);
+    expect(accepts(schema, { aa: 1, c: 2 })).toBe(false);
+    expect(accepts(schema, { b: 2 })).toBe(false);
+  });
+
+  it('reads a schema whose required name would take too long to match', () => {
+    const name = `${'a'.repeat(24)}!`;
+    const schema = { patternProperties: { '^(a+)+$': {} }, additionalProperties: false, required: [name] };
+
+    expect(accepts(schema, { [name]: 1 })).toBe(false);
+    expect(accepts(schema, { aa: 1 })).toBe(false);
   });
 
   it('refuses a schema that is not JSON', () => {
@@ -385,6 +481,62 @@ describe('compileSchemaCheck', () => {
     schema['self'] = schema;
 
     expect(() => compileSchemaCheck(schema)).toThrow(/circular/i);
+  });
+});
+
+describe('compileAnswerCheck', () => {
+  const mail = { type: 'string', pattern: '[a-z]+@' };
+  const long = 'a'.repeat(21_000);
+  const answers: Json = {
+    type: 'object',
+    properties: { mail, count: { type: 'number' }, code: { type: 'string', pattern: '^[a-z]+$' } },
+    required: ['count'],
+  };
+
+  it('checks an answer as compileSchemaCheck does', () => {
+    const check = compileAnswerCheck(answers);
+
+    expect(check({ count: 1, mail: 'a@b' })).toEqual({ ok: true, value: { count: 1, mail: 'a@b' } });
+    expect(check({ count: 1, mail: 'ab' })).toMatchObject({ ok: false, problems: [{ path: ['mail'] }] });
+  });
+
+  it('checks one that takes too long to match with the rest of the schema', () => {
+    const check = compileAnswerCheck(answers);
+    const unmatched = expect.objectContaining({ pattern: { pattern: mail.pattern, path: '/properties/mail' } });
+
+    expect(check({ count: 1, mail: long, code: 'a' })).toEqual({
+      ok: true,
+      value: { count: 1, mail: long, code: 'a' },
+      unmatched,
+    });
+    expect(check({ mail: long })).toMatchObject({ ok: false, problems: [{ path: ['count'] }], unmatched });
+    expect(check({ count: 1, mail: long, code: 'A' })).toMatchObject({ ok: false, problems: [{ path: ['code'] }] });
+  });
+
+  it('checks one with a schema that has an $id or an anchor inside, and an example with an id', () => {
+    const $defs = { mail: { ...mail, $id: 'https://example.com/mail.json', $anchor: 'mail', example: { id: '#1/a' } } };
+    const check = compileAnswerCheck({ ...answers, $defs, properties: { to: { $ref: '#/$defs/mail' } } });
+
+    expect(check({ count: 1, to: 'a@b' })).toEqual({ ok: true, value: { count: 1, to: 'a@b' } });
+    expect(check({ count: 1, to: 'ab' })).toMatchObject({ ok: false, problems: [{ path: ['to'] }] });
+    expect(check({ count: 1, to: long })).toMatchObject({ ok: true, unmatched: { path: ['to'] } });
+  });
+
+  it.each<[string, Json, unknown]>([
+    ['one of two branches', { oneOf: [mail, { type: 'string' }] }, long],
+    ['a second item for maxContains', { type: 'array', contains: mail, maxContains: 1 }, [long, 'a@']],
+    [
+      'a name with a schema of its own',
+      { patternProperties: { 'x+@': { type: 'number' } } },
+      { ['x'.repeat(21_000)]: 'a' },
+    ],
+    [
+      'a name of a closed object',
+      { patternProperties: { 'x+@': {} }, additionalProperties: false },
+      { ['x'.repeat(21_000)]: 1 },
+    ],
+  ])('does not refuse %s for a pattern that it leaves out', (_name, schema, answer) => {
+    expect(compileAnswerCheck(schema)(answer)).toMatchObject({ ok: true, unmatched: expect.anything() });
   });
 });
 

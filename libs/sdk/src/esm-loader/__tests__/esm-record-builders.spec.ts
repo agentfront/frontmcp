@@ -155,6 +155,15 @@ describe('esm-record-builders', () => {
       expect((await parse(inputSchema, refused)).success).toBe(false);
     });
 
+    it('checks the arguments against a JSON Schema with a pattern and a $ref into a definition', async () => {
+      const address = { type: 'string', pattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$' };
+      const $defs = { order: { type: 'object', properties: { mail: address } } };
+      const schema = { type: 'object', properties: { mail: { $ref: '#/$defs/order/properties/mail' } }, $defs };
+
+      expect(await parse(schema, { mail: 'a@b.co' })).toEqual({ success: true, data: { mail: 'a@b.co' } });
+      expect((await parse(schema, { mail: 'a@b' })).success).toBe(false);
+    });
+
     it('takes what a JSON Schema with a oneOf of required lists accepts', async () => {
       const schema = {
         type: 'object',

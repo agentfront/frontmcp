@@ -98,6 +98,8 @@ export class EncryptedElicitationStore implements ElicitationStore {
         elicitId: record.elicitId,
         createdAt: record.createdAt,
         expiresAt: record.expiresAt,
+        // (Tells it from another question under the same elicitId)
+        questionId: record.questionId,
         // All other fields (message, mode, requestedSchema, etc.) are encrypted inside the blob
         __encrypted: encrypted,
       } as unknown as PendingElicitRecord);
@@ -131,8 +133,8 @@ export class EncryptedElicitationStore implements ElicitationStore {
   /**
    * Delete a pending elicitation of a session: the given one, or else the session's latest.
    */
-  async deletePending(sessionId: string, elicitId?: string): Promise<void> {
-    await this.store.deletePending(sessionId, elicitId);
+  async deletePending(sessionId: string, elicitId?: string, questionId?: string): Promise<void> {
+    await this.store.deletePending(sessionId, elicitId, questionId);
   }
 
   // ============================================
@@ -146,6 +148,7 @@ export class EncryptedElicitationStore implements ElicitationStore {
     elicitId: string,
     callback: ElicitResultCallback<T>,
     sessionId?: string,
+    questionId?: string,
   ): Promise<ElicitUnsubscribe> {
     // Wrap the callback to decrypt messages
     const decryptingCallback: ElicitResultCallback<unknown> = async (rawResult) => {
@@ -174,19 +177,24 @@ export class EncryptedElicitationStore implements ElicitationStore {
       callback(rawResult as ElicitResult<T>);
     };
 
-    return this.store.subscribeResult(elicitId, decryptingCallback, sessionId);
+    return this.store.subscribeResult(elicitId, decryptingCallback, sessionId, questionId);
   }
 
   /**
    * Publish an elicitation result with encryption.
    */
-  async publishResult<T = unknown>(elicitId: string, sessionId: string, result: ElicitResult<T>): Promise<void> {
+  async publishResult<T = unknown>(
+    elicitId: string,
+    sessionId: string,
+    result: ElicitResult<T>,
+    questionId?: string,
+  ): Promise<void> {
     try {
       // Encrypt the result
       const encrypted = await encryptElicitationData(result, sessionId, this.secret);
 
       // Publish the encrypted blob
-      await this.store.publishResult(elicitId, sessionId, encrypted as unknown as ElicitResult<T>);
+      await this.store.publishResult(elicitId, sessionId, encrypted as unknown as ElicitResult<T>, questionId);
 
       this.logger?.debug('[EncryptedElicitationStore] Published encrypted result', {
         elicitId,

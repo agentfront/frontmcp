@@ -13,11 +13,11 @@ const WAG_CLAIMS = {
   wag: { iss: 'https://wip.acme.example', sub: 'agent-7', entry: 'acme-agents' },
 };
 
-function verifyFlow(entryIsLive: boolean) {
+function verifyFlow(state: 'live' | 'ended') {
   const scope = createMockScopeEntry({ auth: { mode: 'orchestrated' } as never });
   const auth = scope.auth as unknown as Record<string, jest.Mock>;
   auth['verifyGatewayToken'] = jest.fn().mockResolvedValue({ ok: true, sub: WAG_CLAIMS.sub, payload: WAG_CLAIMS });
-  auth['isIssuedTokenLive'] = jest.fn().mockResolvedValue(entryIsLive);
+  auth['issuedTokenState'] = jest.fn().mockResolvedValue(state);
   const input = createMockHttpRequest({
     method: 'POST',
     path: '/mcp',
@@ -32,16 +32,16 @@ function verifyFlow(entryIsLive: boolean) {
   } as unknown as FlowMetadata<'auth:verify'>;
   const deps = new Map<unknown, unknown>([[JwksService, {}]]);
   const flow = new AuthVerifyFlow(metadata, input as never, scope as ScopeEntry, jest.fn(), deps as never);
-  return { flow, isIssuedTokenLive: auth['isIssuedTokenLive'] };
+  return { flow, issuedTokenState: auth['issuedTokenState'] };
 }
 
 describe('auth:verify for a WAG token this server issued', () => {
   it('answers 401 once the entry the token names is disabled or removed', async () => {
-    const { flow, isIssuedTokenLive } = verifyFlow(false);
+    const { flow, issuedTokenState } = verifyFlow('ended');
 
     const { output } = await runFlowStages(flow, ['parseInput', 'determineAuthMode', 'verifyToken']);
 
-    expect(isIssuedTokenLive).toHaveBeenCalledWith(WAG_CLAIMS);
+    expect(issuedTokenState).toHaveBeenCalledWith(WAG_CLAIMS);
     expect(output).toEqual({
       kind: 'unauthorized',
       wwwAuthenticateHeader: expect.stringContaining('invalid_token'),
@@ -50,7 +50,7 @@ describe('auth:verify for a WAG token this server issued', () => {
   });
 
   it('lets the token through while its entry is live', async () => {
-    const { flow } = verifyFlow(true);
+    const { flow } = verifyFlow('live');
 
     const { output, state } = await runFlowStages(flow, ['parseInput', 'determineAuthMode', 'verifyToken']);
 

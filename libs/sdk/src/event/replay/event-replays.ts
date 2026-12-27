@@ -41,7 +41,7 @@ export interface EventReplaysOptions {
   /** End a subscription whose owner was refused for `reason`, as a publish does. */
   terminate: (record: EventSubscriptionRecord, reason: string) => Promise<void>;
   /** Whether a subscription was stored before owner keys had the tenant (`auth.tenant`): it is ended, not read for. */
-  storedWithoutTenant?: (record: EventSubscriptionRecord) => boolean;
+  storedWithoutTenant?: (record: EventSubscriptionRecord) => boolean | Promise<boolean>;
   logger: FrontMcpLogger;
 }
 
@@ -214,12 +214,13 @@ export class EventReplays {
     for (const record of subscriptions) {
       if (!this.isRunning(event.name)) return;
       if (!record.active || !record.replay) continue;
+      // Before anything is asked about the owner: that can wait for the host, and the next subscriptions with it
+      if ((this.nextCheckAt.get(record.id) ?? 0) > Date.now()) continue;
       try {
-        if (this.options.storedWithoutTenant?.(record)) {
+        if (await this.options.storedWithoutTenant?.(record)) {
           await this.options.terminate(record, 'stored without tenant');
           continue;
         }
-        if ((this.nextCheckAt.get(record.id) ?? 0) > Date.now()) continue;
         if (await this.isStillAuthorized(event, record)) await this.readFor(event, record, record.replay);
       } catch (error) {
         this.logger.warn(`The webhook loop of event "${event.name}" failed for subscription ${record.id}`, error);

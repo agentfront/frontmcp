@@ -2,11 +2,18 @@ import type { JWTPayload } from 'jose';
 
 import { randomUUID, sha256Base64url } from '@frontmcp/utils';
 
-import type { AssertionGrantsOptions, IdJagGrantEntry } from '../assertion-grants/assertion-grants.types';
+import { assertionGrantTenantsOf } from '../assertion-grants/assertion-grants.tenants';
+import type {
+  AssertionGrantsOptions,
+  IdJagGrantEntry,
+  ResolvedPerson,
+} from '../assertion-grants/assertion-grants.types';
+import { otherMeaningOf } from '../assertion-grants/tenant-claim';
 import { wagLogValue, wagReplayTtlSeconds } from '../assertion-grants/wag/wag.redemption';
 import { wagTenantClaimFor } from '../assertion-grants/wag/wag.setup';
 import { claimWagKey, type WagStore } from '../assertion-grants/wag/wag.store';
 import { isAnonymousSubject, resolveTenant, type TenantResolver } from '../authorities/authorities.context';
+import type { AuthoritiesClaimsMapping } from '../authorities/authorities.profiles';
 import type { AuthLogger } from '../common/auth-logger.interface';
 import { UNLISTED_TENANT_MESSAGE } from '../utils/issuer-tenants';
 import { grantScopes } from '../utils/scope-grant.utils';
@@ -19,8 +26,10 @@ import {
   type IdJagVerification,
 } from './id-jag';
 import { ID_JAG_CLOCK_TOLERANCE_SECONDS, ID_JAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './id-jag.constants';
+import type { IdJagIssuers } from './id-jag.entries';
 import { idJagTokenTenantOf } from './id-jag.people';
-import { idJagAccessTokenClaims, type IdJagEntryKeyOf } from './id-jag.token';
+import { askForPerson, PersonResolverError } from './id-jag.resolvers';
+import { hostsPerson, idJagAccessTokenClaims, providersPerson } from './id-jag.token';
 
 /** Where a used ID-JAG is recorded: `id-jag-jti:<sha256 of its issuer and jti>`. */
 const REPLAY_KEY_PREFIX = 'id-jag-jti:';
@@ -73,6 +82,12 @@ export interface IdJagRedeemerOptions {
   tenantRequired?: boolean;
   /** The issuer whose people are the server's own (remote mode's provider), known once the server is ready. */
   ownIssuer?: () => string | undefined;
+  /** The issuer as a provider that people of this server sign in through names them with it; undefined for none. */
+  signInIssuer?: (issuer: string) => string | undefined;
+  /** Whether each request with a token of `entry` may be in this tenant, for a user such a provider names. */
+  mayNameTenant?: (issuer: string, tenant: string, entry: IdJagGrantEntry) => boolean;
+  /** `authorities.claimsMapping`: the claims rules read roles, permissions and the user from carry no tenant. */
+  claimsMapping?: AuthoritiesClaimsMapping;
   /** Whether incremental authorization is on, so tokens carry `authorized_apps`. */
   incrementalAuth: boolean;
 }
@@ -80,12 +95,12 @@ export interface IdJagRedeemerOptions {
 /** The pieces a redeemer uses. */
 export interface IdJagRedeemerDeps {
   logger: AuthLogger;
+  /** The entries, shared with the check of the tokens issued under them. */
+  issuers: IdJagIssuers;
   /** Where used ID-JAGs are recorded, once for every instance; it rejects while it is not ready. */
   store: () => Promise<WagStore>;
   /** Signs an access token's claims, `iss`, `aud`, `iat`, `exp` and `jti` included. */
   sign: (claims: Record<string, unknown>) => Promise<string>;
-  /** Names the state of an entry in its tokens, as the check of each request does (`idJagEntryKeys`). */
-  entryKey: IdJagEntryKeyOf;
   /** The issuing-server claim of this server's tokens. */
   issuingServer: Readonly<Record<string, unknown>>;
   /** Whether a subject is one no person signs in under. */
@@ -105,6 +120,20 @@ const INVALID_CLIENT: IdJagTokenError = {
   error: 'invalid_client',
   error_description: 'Client authentication failed',
 };
+
+/** The answer for a person the host has no account for; the client may show it, so it says nothing of an account. */
+const NO_ACCESS: IdJagTokenError = {
+  error: 'access_denied',
+  error_description: 'Access to this server was denied',
+};
+
+/** The refusals this server or its host caused, which its operator has to look at. */
+const OWN_FAILURES: readonly IdJagRefusal[] = [
+  'use_not_recorded',
+  'key_fetch_failed',
+  'issuer_not_resolved',
+  'person_not_resolved',
+];
 
 /**
  * The refusals that tell whether an issuer has an entry, as long as no signature of it was verified: that it has none,
@@ -128,7 +157,8 @@ class TokenErrorAnswer extends Error {
 /**
  * Redeems ID-JAGs at the token endpoint. The order is what keeps a stranger's request cheap and an ID-JAG single-use:
  * read it, authenticate a client registered here, verify it under its issuer's keys, only then fetch the document of a
- * client known by its URL, and record its use after every other check, right before the token is signed.
+ * client known by its URL, ask the host whose user the person is, and record its use after every other check, right
+ * before the token is signed.
  */
 export class IdJagRedeemer {
   private readonly verifier: IdJagVerifier;
@@ -140,7 +170,7 @@ export class IdJagRedeemer {
   ) {
     // Read at each call, not kept from the start: a clock replaced later counts too
     this.now = deps.now ?? (() => Date.now());
-    this.verifier = new IdJagVerifier(options.grants, { now: this.now });
+    this.verifier = new IdJagVerifier(deps.issuers, { now: this.now });
   }
 
   /** Redeem one ID-JAG. A refusal tells the client no more than its OAuth error; the log has the reason. */
@@ -162,21 +192,25 @@ export class IdJagRedeemer {
     this.refuseOtherResource(request);
     // A client registered here authenticates before any key is fetched for it
     let isAuthenticated = client.readsDocument ? client.presentsCredentials : await this.authenticate(client);
-    const unverified = await this.verifier.read(request.assertion);
-    this.refuseUnproven(unverified.entry, unverified.claims, isAuthenticated, request);
+    const unverified = await this.verifier.read(request.assertion, {
+      audience: request.issuer,
+      clientId: request.clientId,
+    });
+    this.refuseUnproven(unverified.found?.entry, unverified.claims, isAuthenticated, request);
     if (unverified.claims['client_id'] !== request.clientId) throw new IdJagError('client_mismatch');
 
     const verified = await this.verify(request, isAuthenticated && !client.readsDocument);
     const { entry, claims } = verified;
-    if (client.readsDocument) {
-      isAuthenticated = await this.authenticate(client);
-      this.refuseUnproven(entry, claims, isAuthenticated, request);
-    }
+    if (client.readsDocument) isAuthenticated = await this.authenticate(client);
+    // Again for a registered client too: the host may have answered another entry since the ID-JAG was read
+    this.refuseUnproven(entry, claims, isAuthenticated, request);
     if (claims.cnf !== undefined && !provesKeyOf(claims, request.dpopJkt)) throw new IdJagError('key_not_proven');
 
-    const scopes = this.scopesOf(claims, request.requestedScopes);
+    const grantable = this.scopesOf(claims, request.requestedScopes);
+    const person = await this.personOf(verified, request, grantable);
+    const scopes = person?.scopes ? grantable.filter((scope) => person.scopes?.includes(scope)) : grantable;
     this.refuseNoScope(claims, scopes, request);
-    const tokenClaims = this.tokenClaimsOf(verified, request, scopes);
+    const tokenClaims = this.tokenClaimsOf(verified, request, scopes, person);
     await this.recordUse(entry, claims);
     this.refuseExpired(claims);
     return this.issue(entry, tokenClaims, scopes, request.dpopJkt);
@@ -254,8 +288,8 @@ export class IdJagRedeemer {
   ): void {
     if (requestedScopes.length === 0 || granted.length > 0 || typeof scope !== 'string' || scope === '') return;
     this.deps.logger.warn(
-      'Identity assertion refused at token endpoint: it gives none of the requested scopes, or auth.allowedScopes ' +
-        'has none of them',
+      'Identity assertion refused at token endpoint: it gives none of the requested scopes, or auth.allowedScopes or ' +
+        'resolvePerson leaves none of them',
       { client: wagLogValue(clientId) },
     );
     throw new TokenErrorAnswer({
@@ -264,31 +298,60 @@ export class IdJagRedeemer {
     });
   }
 
+  /** The user of this server the host names for the person; undefined when they stay a user of their provider. */
+  private async personOf(
+    { entry, claims, tenant }: IdJagVerification,
+    { clientId }: IdJagRedemptionRequest,
+    scopes: readonly string[],
+  ): Promise<ResolvedPerson | undefined> {
+    const { grants, signInIssuer = () => undefined } = this.options;
+    if (!grants.resolvePerson) return undefined;
+    const named = tenant ?? claims.tenant;
+    const question = { entry, claims, tenant: named, clientId, scopes };
+    try {
+      const answer = await askForPerson(grants.resolvePerson, question, {
+        // A tenant named already is only confirmed; else the entry's own tenants limit the answer
+        tenants: named === undefined ? assertionGrantTenantsOf(entry) : [named],
+        signInIssuer,
+      });
+      if (answer !== 'no account') return answer;
+    } catch (error) {
+      if (!(error instanceof PersonResolverError)) throw error;
+      throw new IdJagError('person_not_resolved', { cause: error });
+    }
+    this.deps.logger.info('Identity assertion refused at token endpoint: resolvePerson knows no account', {
+      issuer: entry.issuer,
+      client: wagLogValue(clientId),
+    });
+    throw new TokenErrorAnswer(NO_ACCESS);
+  }
+
   /**
    * The claims of the token but its times, refused when they name a reserved subject or a tenant the entry's people may
    * not have.
    */
   private tokenClaimsOf(
-    { entry, claims, tenant }: IdJagVerification,
+    { entry, key: entryKey, claims, tenant }: IdJagVerification,
     request: IdJagRedemptionRequest,
     scopes: readonly string[],
+    person: ResolvedPerson | undefined,
   ): Record<string, unknown> {
-    const subject = this.verifier.subjectOf(entry, claims.sub);
+    const subject = person ? person.sub : this.verifier.subjectOf(entry, claims.sub);
     // A token whose subject is its client speaks for the client itself (RFC 9068 §2.2), never for a person
     const namesClient = subject === request.clientId;
     if (subject === undefined || namesClient || isAnonymousSubject(subject) || this.deps.isReservedSubject(subject)) {
       throw new IdJagError('reserved_subject');
     }
+    const { ownIssuer, tenant: tenantResolver } = this.options;
     // The one of its `tenants` the provider names is written where `auth.tenant` reads it, like one the entry chose
-    const chosenTenant = tenant ?? (this.options.tenant === undefined ? undefined : claims.tenant);
+    const chosenTenant = person?.tenant ?? tenant ?? (tenantResolver === undefined ? undefined : claims.tenant);
     const tokenClaims = {
       ...idJagAccessTokenClaims({
         entry,
-        entryKey: this.deps.entryKey(entry),
-        subject,
+        entryKey,
+        person: person ? hostsPerson(person, ownIssuer?.(), claims) : providersPerson(entry, subject, claims),
         clientId: request.clientId,
         scopes,
-        asserted: claims,
         ...(chosenTenant !== undefined && { tenant: { claim: this.tenantClaim(), value: chosenTenant } }),
         ...(this.options.incrementalAuth && { authorizedApps: entry.apps ?? [] }),
         ...(request.dpopJkt !== undefined && { dpopJkt: request.dpopJkt }),
@@ -298,37 +361,54 @@ export class IdJagRedeemer {
       aud: request.audience,
       jti: randomUUID(),
     };
-    this.refuseOtherTenant(entry, tokenClaims, chosenTenant);
+    this.refuseOtherTenant(entry, tokenClaims, chosenTenant, person);
     return tokenClaims;
   }
 
-  /** Where the token carries its tenant; startup refuses a claim that has another meaning. */
+  /** Where the token carries its tenant. */
   private tenantClaim(): string {
-    return wagTenantClaimFor(this.options.grants, this.options.tenant) ?? 'tenant';
+    const { grants, tenant, claimsMapping } = this.options;
+    const claim = wagTenantClaimFor(grants, tenant) ?? 'tenant';
+    // Startup refuses such a claim for an entry with a tenant, but cannot know of a tenant the host names
+    const otherMeaning = otherMeaningOf(claim, claimsMapping);
+    if (otherMeaning === undefined) return claim;
+    throw wrongTenant(`no tenant can be in '${claim}', ${otherMeaning}`);
   }
 
   /**
-   * What `auth.tenant` reads from the token must be the tenant the entry or the ID-JAG named, or one the provider may
-   * name. A token without a tenant is not issued where the server would refuse it at each request
-   * (`auth.tenantRequired`).
+   * What `auth.tenant` reads from the token must be the tenant the entry, the ID-JAG or the host named, or one of the
+   * entry's `tenants`. A token without a tenant is not issued where the server would refuse it at each request
+   * (`auth.tenantRequired`), nor one whose user may not be in its tenant there (`auth.issuerTenants`).
    */
-  private refuseOtherTenant(entry: IdJagGrantEntry, tokenClaims: Record<string, unknown>, chosen?: string): void {
-    const { tenant: resolver, tenantRequired, ownIssuer } = this.options;
-    if (chosen !== undefined) {
-      if (resolver !== undefined && resolveTenant(tokenClaims, resolver) === chosen) return;
-      const cause = new Error('auth.tenant reads another tenant from the token than the one named for it, or none');
-      throw new IdJagError('wrong_tenant', { cause });
+  private refuseOtherTenant(
+    entry: IdJagGrantEntry,
+    tokenClaims: Record<string, unknown>,
+    chosen: string | undefined,
+    person: ResolvedPerson | undefined,
+  ): void {
+    const { tenant: resolver, tenantRequired, mayNameTenant } = this.options;
+    const ownIssuer = this.options.ownIssuer?.();
+    let tenant = chosen;
+    if (chosen === undefined) {
+      // The email of a user the host named may be the one it was asked with, so it names a tenant like the provider's
+      const provider = person ? undefined : ownIssuer;
+      const read = idJagTokenTenantOf(entry, tokenClaims, { tenant: resolver, tenantRequired, ownIssuer: provider });
+      if (read.unlistedTenant !== undefined) {
+        const unlisted = wagLogValue(read.unlistedTenant);
+        if (!person) throw wrongTenant(`${UNLISTED_TENANT_MESSAGE} (${unlisted})`);
+        const missing = assertionGrantTenantsOf(entry)
+          ? "is none of the entry's tenants"
+          : 'needs an entry that lists its tenants, or a tenant that resolvePerson answers itself';
+        throw wrongTenant(`the tenant auth.tenant reads from the user resolvePerson named (${unlisted}) ${missing}`);
+      }
+      if (!read.accepted) throw wrongTenant('no tenant is named, and auth.tenantRequired asks for one');
+      tenant = read.tenant;
+    } else if (resolver === undefined || resolveTenant(tokenClaims, resolver) !== chosen) {
+      throw wrongTenant('auth.tenant reads another tenant from the token than the one named for it, or none');
     }
-    const options = { tenant: resolver, tenantRequired, ownIssuer: ownIssuer?.() };
-    const { accepted, unlistedTenant } = idJagTokenTenantOf(entry, tokenClaims, options);
-    if (unlistedTenant !== undefined) {
-      const cause = new Error(`${UNLISTED_TENANT_MESSAGE} (${wagLogValue(unlistedTenant)})`);
-      throw new IdJagError('wrong_tenant', { cause });
-    }
-    if (accepted) return;
-    throw new IdJagError('wrong_tenant', {
-      cause: new Error('no tenant is named, and auth.tenantRequired asks for one'),
-    });
+    const issuer = person?.issuer === ownIssuer ? undefined : person?.issuer;
+    if (issuer === undefined || tenant === undefined || mayNameTenant?.(issuer, tenant, entry) === true) return;
+    throw wrongTenant(`auth.issuerTenants does not list ${wagLogValue(tenant)} for the issuer resolvePerson answered`);
   }
 
   /** Time passes after the signature is checked, while the client's document is fetched and the use is recorded. */
@@ -374,20 +454,29 @@ export class IdJagRedeemer {
     };
   }
 
-  /** One line per refusal: the reason and the client, never the assertion, its subject or its email. */
+  /**
+   * One line per refusal: the reason and the client, never the assertion, its subject or its email. Of an error the
+   * host's own callback threw, only the kind is written, since its text may name the person.
+   */
   private logRefusal(error: IdJagError, { clientId }: IdJagRedemptionRequest): void {
     const { cause } = error;
+    const thrownByHost = cause instanceof Error && cause.cause instanceof Error ? cause.cause.name : undefined;
     const fields = {
       client: wagLogValue(clientId),
       ...(cause instanceof Error && { cause: wagLogValue(cause.message) }),
+      ...(thrownByHost !== undefined && { error: wagLogValue(thrownByHost) }),
     };
     const line = `Identity assertion refused at token endpoint: ${error.reason}`;
-    if (error.reason === 'use_not_recorded' || error.reason === 'key_fetch_failed') {
+    if (OWN_FAILURES.includes(error.reason)) {
       this.deps.logger.error(line, fields);
     } else {
       this.deps.logger.warn(line, fields);
     }
   }
+}
+
+function wrongTenant(why: string): IdJagError {
+  return new IdJagError('wrong_tenant', { cause: new Error(why) });
 }
 
 function ttlSecondsOf(entry: IdJagGrantEntry): number {

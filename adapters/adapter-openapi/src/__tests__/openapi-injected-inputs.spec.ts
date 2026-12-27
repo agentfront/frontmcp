@@ -296,6 +296,17 @@ describe('an input transform for a name the document has in more than one place'
     await expect(sentBy(started, { body: {} })).rejects.toThrow('body');
   });
 
+  it('is sent for a tool whose input schema another option changes', async () => {
+    const schemaTransforms: OpenApiAdapterOptions['schemaTransforms'] = {
+      input: { global: (schema) => ({ ...schema, description: 'A note' }) },
+    };
+    const operations = [withPost('addNote', { parameters: [] })];
+    const tool = await start({ global: [id] }, operations, { schemaTransforms });
+
+    expect(tool.schema).toMatchObject({ description: 'A note' });
+    expect(await sentBy(tool, { title: 'a' })).toEqual({ query: '', body: '{"id":"7","title":"a"}' });
+  });
+
   it('can name one of the inputs, and fills that one', async () => {
     const fetched = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
     const { run, inputs, warnings } = await start({ global: [{ inputKey: 'queryId', inject: () => '7' }] });
@@ -587,11 +598,12 @@ describe('an input transform for a name the document has in more than one place'
     expect(await sentBy(started)).toEqual({ query: '', body: '{"ids":[["7"],["8"]]}' });
   });
 
-  it('is left out of a form that takes no list of objects', async () => {
+  it('is left out of a field of a form that takes no list of objects', async () => {
     const ids = { type: 'array', items: { type: 'object', properties: { role: text } } };
     const inForm = async (more: Schema, value: unknown) => {
       const schema = { type: 'object', properties: { ids, title: text }, ...more };
-      const requestBody = { required: true, content: { 'application/x-www-form-urlencoded': { schema } } };
+      const encoding = { ids: { style: 'form' } };
+      const requestBody = { required: true, content: { 'application/x-www-form-urlencoded': { schema, encoding } } };
       const inHeader = { name: 'ids', in: 'header', schema: { type: 'array', items: text } };
       const { inputs, ...started } = await start({ perTool: { addNote: [{ inputKey: 'ids', inject: () => value }] } }, [
         withPost('addNote', { parameters: more['additionalProperties'] ? [] : [inHeader], requestBody }),
@@ -1159,9 +1171,16 @@ describe('an input transform for a name the document has in more than one place'
   });
 
   describe('in an object beside a credential', () => {
-    const startSecured = (parameter: Schema, inputKey: string, name: string, options: object = {}) => {
+    const startSecured = (
+      parameter: Schema,
+      inputKey: string,
+      name: string,
+      options: object = {},
+      others: Schema[] = [],
+    ) => {
       const place = parameter['in'];
-      const { post: list } = withPost('listNotes', { security: [{ Key: [] }], parameters: [parameter] });
+      const parameters = [parameter, ...others];
+      const { post: list } = withPost('listNotes', { security: [{ Key: [] }], parameters });
       const spec = {
         openapi: '3.0.3',
         info: { title: 'Notes', version: '1.0.0' },
@@ -1178,7 +1197,7 @@ describe('an input transform for a name the document has in more than one place'
     });
     const notFilled =
       '[OpenAPI Adapter: notes] inputTransforms: an injected value is NOT filled in an object where its name is, or ' +
-      'can be read as, that of a credential the request has beside it:';
+      'can be read as, that of a credential the request can have beside it:';
 
     it.each(['api_key', 'api.key', 'API_KEY', 'api_key[]'])('is left out of the query as %s', async (name) => {
       const started = await startSecured(all(name), name, 'api_key');
@@ -1197,11 +1216,50 @@ describe('an input transform for a name the document has in more than one place'
       expect(await sentBy(inBrackets, { all: { title: 'a' } })).toEqual({ query: '?all[title]=a&all[key]=k' });
     });
 
-    it('is sent in brackets beside a credential of the name before them, as the document has both', async () => {
-      const started = await startSecured(all('size', { in: 'query', style: 'deepObject' }), 'all[size]', 'All');
+    it('is left out of brackets after the name of the credential, which the object cannot be sent beside', async () => {
+      const inBrackets = all('size', { in: 'query', style: 'deepObject' });
+      const started = await startSecured(inBrackets, 'all[size]', 'All');
 
-      expect(started.warnings).toEqual([expect.stringMatching(/ an injected value fills .*: 'all\[size\]' /)]);
-      expect(await sentBy(started)).toEqual({ query: '?all[size]=7&All=k' });
+      expect(started.warnings).toEqual([`${notFilled} 'all[size]' (listNotes: all.size)`]);
+      expect(await sentBy(started)).toEqual({ query: '?All=k' });
+      await expect(sentBy(started, { all: { title: 'a' } })).rejects.toThrow(
+        "Query parameter 'all' cannot have a property that is sent as part of query parameter 'All'",
+      );
+    });
+
+    it('fails the call in an object that is injected as a whole under the name of the credential', async () => {
+      const inBrackets = all('size', { in: 'query', style: 'deepObject' });
+      const whole = { global: [{ inputKey: 'all', inject: () => ({ size: '7' }) }] };
+      const startBeside = (name: string) => startSecured(inBrackets, 'all', name, { inputTransforms: whole });
+      const [started, other] = [await startBeside('All'), await startBeside('Key')];
+
+      expect(started.warnings).toEqual([
+        '[OpenAPI Adapter: notes] inputTransforms: a call with an injected object fails where a name in it can be ' +
+          "read as that of a credential the request can have beside it: 'all' (listNotes: all)",
+      ]);
+      await expect(sentBy(started)).rejects.toThrow(
+        "the value injected for query parameter 'all' cannot have a property",
+      );
+      expect(other.warnings).toEqual([]);
+      expect(await sentBy(other)).toEqual({ query: '?all[size]=7&Key=k' });
+    });
+
+    it('is left out of such an object that shares its name, unless the document requires it', async () => {
+      const whole = { global: [{ inputKey: 'all', inject: () => ({ size: '7' }) }] };
+      const startWith = (required: boolean) => {
+        const inBrackets = all('size', { in: 'query', style: 'deepObject', required });
+        const inCookies = all('size', { in: 'cookie', style: 'cookie', explode: true });
+        return startSecured(inBrackets, 'all', 'All', { inputTransforms: whole }, [inCookies]);
+      };
+      const [optional, required] = [await startWith(false), await startWith(true)];
+      const isAboutFailing = (line: string) => line.includes('a call with an injected object fails');
+
+      expect(optional.warnings.filter(isAboutFailing)).toEqual([]);
+      expect(await sentBy(optional)).toEqual({ query: '?All=k', cookie: 'size=7' });
+      expect(required.warnings.filter(isAboutFailing)).toEqual([
+        expect.stringMatching(/: 'all' \(listNotes: queryAll\)$/),
+      ]);
+      await expect(sentBy(required)).rejects.toThrow("the value injected for query parameter 'all'");
     });
 
     it('fails the call beside one that only its resolver names, and the error names the transforms', async () => {

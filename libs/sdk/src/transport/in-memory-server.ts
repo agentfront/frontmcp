@@ -154,13 +154,14 @@ export async function createInMemoryServer(
       requestedSchema: S,
       elicitOptions?: ElicitOptions,
     ): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> => {
-      const { elicitId, expiresAt, requestParams } = await scope.runFlowForOutput('elicitation:request', {
+      const asked = await scope.runFlowForOutput('elicitation:request', {
         relatedRequestId,
         sessionId,
         message,
         requestedSchema: toJSONSchema(requestedSchema),
         options: elicitOptions,
       });
+      const { elicitId, expiresAt, requestParams, pendingRecord } = asked;
       const ttl = Math.max(expiresAt - Date.now(), 0);
       let answer: { action: 'accept' | 'cancel' | 'decline'; content?: unknown };
       try {
@@ -179,7 +180,7 @@ export async function createInMemoryServer(
       } catch (error) {
         // (The tool gets the error at once, however long the store takes)
         void cleanUpElicitation(scope.logger, elicitId, () =>
-          scope.elicitationStore?.deletePending(sessionId, elicitId),
+          scope.elicitationStore?.deletePending(sessionId, elicitId, pendingRecord.questionId),
         );
         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
           throw new ElicitationTimeoutError(elicitId, ttl);

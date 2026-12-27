@@ -2,7 +2,7 @@ import { pathParameterProblem } from './path-parameter';
 
 const NO_SEPARATOR = "cannot contain '/' or '\\'";
 const SEMICOLON = "cannot start with ';', '.;' or '..;'";
-const SEGMENTS = "cannot have an empty, '.' or '..' segment";
+const SEGMENTS = "cannot have a segment that is empty, '.' or '..', or that starts with ';', '.;' or '..;'";
 
 describe('pathParameterProblem', () => {
   it.each(['42', 'v1.2', '...', ' ', 'a b', '%2e%2e', 'a%2Fb', '@scope', '日本', 'a;v=1', '...;v', 'a..;'])(

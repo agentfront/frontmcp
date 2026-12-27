@@ -182,11 +182,11 @@ describe('createEdgeMcp', () => {
       tasks: { enabled: false },
       managed: {
         loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
-        endpoint: 'https://cloud.example.dev/v1/bundles/acme',
+        endpoint: 'https://cloud.example.invalid/v1/bundles/acme',
         authToken: 'tok',
         expectedAudience: 'acme:prod',
-        jwksUrl: 'https://cloud.example.dev/.well-known/jwks.json',
-        expectedIssuer: 'https://cloud.example.dev',
+        jwksUrl: 'https://cloud.example.invalid/.well-known/jwks.json',
+        expectedIssuer: 'https://cloud.example.invalid',
       },
     });
     expect(typeof managed.fetch).toBe('function');
@@ -203,11 +203,11 @@ describe('createEdgeMcp', () => {
       tasks: { enabled: false },
       managed: {
         loadPlugin: () => import('@frontmcp/plugin-skilled-openapi'),
-        endpoint: 'https://cloud.example.dev/v1/bundles/acme',
+        endpoint: 'https://cloud.example.invalid/v1/bundles/acme',
         authToken: 'tok',
         expectedAudience: 'acme:prod',
-        jwksUrl: 'https://cloud.example.dev/.well-known/jwks.json',
-        expectedIssuer: 'https://cloud.example.dev',
+        jwksUrl: 'https://cloud.example.invalid/.well-known/jwks.json',
+        expectedIssuer: 'https://cloud.example.invalid',
         enableWebhook,
       },
     });
@@ -222,7 +222,7 @@ describe('createEdgeMcp', () => {
 });
 
 describe('a managed edge Cron run in an isolate that has served no request', () => {
-  const ISSUER = 'https://cloud.example.dev';
+  const ISSUER = 'https://cloud.example.invalid';
   const ENDPOINT = `${ISSUER}/v1/bundles/acme`;
   const JWKS_URL = `${ISSUER}/.well-known/jwks.json`;
   const AUDIENCE = 'acme:prod';
@@ -442,7 +442,7 @@ describe('a managed edge Cron run in an isolate that has served no request', () 
 });
 
 describe('a managed edge whose confirm option names an action', () => {
-  const ISSUER = 'https://cloud.example.dev';
+  const ISSUER = 'https://cloud.example.invalid';
   const ENDPOINT = `${ISSUER}/v1/bundles/billing`;
   const JWKS_URL = `${ISSUER}/.well-known/jwks.json`;
   const AUDIENCE = 'billing:prod';

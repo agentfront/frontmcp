@@ -23,6 +23,7 @@ export interface PendingElicitRecord {
   message: string;
   mode: string;
   requestedSchema?: Record<string, unknown>;
+  questionId?: string;
 }
 
 /**
@@ -85,13 +86,19 @@ export interface SqliteElicitationStoreOptions extends SqliteStorageOptions {
 export interface ElicitationStoreInterface {
   setPending(record: PendingElicitRecord): Promise<void>;
   getPending(sessionId: string, elicitId?: string): Promise<PendingElicitRecord | null>;
-  deletePending(sessionId: string, elicitId?: string): Promise<void>;
+  deletePending(sessionId: string, elicitId?: string, questionId?: string): Promise<void>;
   subscribeResult<T = unknown>(
     elicitId: string,
     callback: ElicitResultCallback<T>,
     sessionId?: string,
+    questionId?: string,
   ): Promise<ElicitUnsubscribe>;
-  publishResult<T = unknown>(elicitId: string, sessionId: string, result: ElicitResult<T>): Promise<void>;
+  publishResult<T = unknown>(
+    elicitId: string,
+    sessionId: string,
+    result: ElicitResult<T>,
+    questionId?: string,
+  ): Promise<void>;
   destroy?(): Promise<void>;
   setPendingFallback(record: PendingElicitFallback): Promise<void>;
   getPendingFallback(elicitId: string, sessionId?: string): Promise<PendingElicitFallback | null>;
@@ -169,21 +176,29 @@ export class SqliteElicitationStore implements ElicitationStoreInterface {
     );
   }
 
-  async deletePending(sessionId: string, elicitId?: string): Promise<void> {
-    // The session's latest stays when it is another elicitation
+  async deletePending(sessionId: string, elicitId?: string, questionId?: string): Promise<void> {
     const latest = this.kv.getJSON<PendingElicitRecord>(this.pendingKey(sessionId));
     const target = elicitId ?? latest?.elicitId;
-    if (latest && latest.elicitId === target) this.kv.del(this.pendingKey(sessionId));
-    if (target !== undefined) this.kv.del(this.elicitationPendingKey(sessionId, target));
+    if (target === undefined) return;
+    // Another elicitation stays, and so does another question asked under the same id
+    for (const key of [this.pendingKey(sessionId), this.elicitationPendingKey(sessionId, target)]) {
+      const record = this.kv.getJSON<PendingElicitRecord>(key);
+      const isMeant = questionId === undefined || record?.questionId === questionId;
+      if (record?.elicitId === target && isMeant) this.kv.del(key);
+    }
   }
 
   async subscribeResult<T = unknown>(
     elicitId: string,
     callback: ElicitResultCallback<T>,
     sessionId?: string,
+    questionId?: string,
   ): Promise<ElicitUnsubscribe> {
     const channel = this.resultChannel(requireSubscriberSession(sessionId), elicitId);
-    const handler = (result: ElicitResult<T>) => callback(result);
+    const handler = (result: ElicitResult<T>, answered?: string) => {
+      const isForAnother = questionId !== undefined && answered !== undefined && answered !== questionId;
+      if (!isForAnother) callback(result);
+    };
     this.emitter.on(channel, handler);
 
     return async () => {
@@ -191,11 +206,16 @@ export class SqliteElicitationStore implements ElicitationStoreInterface {
     };
   }
 
-  async publishResult<T = unknown>(elicitId: string, sessionId: string, result: ElicitResult<T>): Promise<void> {
+  async publishResult<T = unknown>(
+    elicitId: string,
+    sessionId: string,
+    result: ElicitResult<T>,
+    questionId?: string,
+  ): Promise<void> {
     // Clean up the pending record of this elicitation
-    await this.deletePending(sessionId, elicitId);
+    await this.deletePending(sessionId, elicitId, questionId);
     // Emit result to subscribers
-    this.emitter.emit(this.resultChannel(sessionId, elicitId), result);
+    this.emitter.emit(this.resultChannel(sessionId, elicitId), result, questionId);
   }
 
   async setPendingFallback(record: PendingElicitFallback): Promise<void> {

@@ -4,6 +4,7 @@
  */
 import 'reflect-metadata';
 
+import { ApprovalPlugin } from '@frontmcp/plugin-approval';
 import {
   App,
   connect,
@@ -20,7 +21,7 @@ import {
 
 import { CodeCallBudgetStore } from '../budgets/budget-store';
 import CodeCallPlugin from '../codecall.plugin';
-import type { CodeCallVmRuntime } from '../codecall.types';
+import type { CodeCallPluginOptionsInput, CodeCallVmRuntime } from '../codecall.types';
 
 jest.setTimeout(60_000);
 
@@ -28,6 +29,8 @@ jest.setTimeout(60_000);
 const printer = { color: true, closed: false };
 /** How many copies each call printed. */
 let printed: number[] = [];
+/** How many labels were voided. */
+let voided = 0;
 
 const gate = () => {
   let open!: () => void;
@@ -36,8 +39,8 @@ const gate = () => {
 };
 type Place = 'hook' | 'budget' | 'tool';
 /**
- * Where a call waits until the test releases it: `labels.mail` before its tool or in it, any call at its budget. And how
- * many copies went out by mail.
+ * Where a call waits until the test releases it: `labels.mail` before its tool or in it, `labels.void` before its tool,
+ * any call at its budget. And how many copies went out by mail.
  */
 let mail: { heldAt?: Place; waits: ReturnType<typeof gate>; released: ReturnType<typeof gate>; sent: number };
 
@@ -84,13 +87,39 @@ class MailLabelTool extends ToolContext {
   }
 }
 
-/** Refuses each call to a closed printer before the tool runs, with an error code of its own, once a held mail waits. */
+@Tool({
+  name: 'labels.approve',
+  description: 'Records the approval of a call',
+  inputSchema: { id: z.string() },
+  codecall: { visibleInListTools: true, enabledInCodeCall: false },
+})
+class ApproveCallTool extends ToolContext {
+  async execute({ id }: { id: string }) {
+    await this.approval.grantSessionApproval(id);
+    return { approved: id };
+  }
+}
+
+@Tool({
+  name: 'labels.void',
+  description: 'Voids the label of an order',
+  inputSchema: { id: z.string() },
+  annotations: { destructiveHint: true },
+})
+class VoidLabelTool extends ToolContext {
+  async execute(_input: { id: string }) {
+    voided += 1;
+    return { voided: true };
+  }
+}
+
+/** Refuses each call to a closed printer before the tool runs, with an error code of its own, once a held call waits. */
 @Plugin({ name: 'closed-printer' })
 class ClosedPrinterPlugin {
   @ToolHook.Will('execute')
   async refuse(flowCtx: { rawInput?: { request?: { params?: { name?: string } } } }) {
     const name = flowCtx.rawInput?.request?.params?.name;
-    if (name === 'labels.mail' && mail.heldAt) return heldAt('hook');
+    if ((name === 'labels.mail' || name === 'labels.void') && mail.heldAt) return heldAt('hook');
     if (!printer.closed || !name?.startsWith('labels.')) return;
     if (mail.heldAt) await mail.waits.opened;
     throw new PublicMcpError('The printer is closed', 'PRINTER_CLOSED', 403);
@@ -100,6 +129,7 @@ class ClosedPrinterPlugin {
 interface Answer {
   status: string;
   runId?: string;
+  approval?: { id: string };
   paused?: object;
   kept?: string[];
   error?: { message: string };
@@ -118,6 +148,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
   beforeEach(async () => {
     Object.assign(printer, { color: true, closed: false });
     printed = [];
+    voided = 0;
     mail = { waits: gate(), released: gate(), sent: 0 };
     givenBack.mockClear();
     const { reserveCall } = CodeCallBudgetStore.prototype;
@@ -129,6 +160,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
       await heldAt('budget');
       return { ...reservation, release: async () => givenBack(await reservation.release()) };
     });
+    client = await open();
+  });
+
+  const open = (options: CodeCallPluginOptionsInput = {}) => {
     const codecall = CodeCallPlugin.init({
       mode: 'codecall_only',
       vm: { preset: 'secure', runtime },
@@ -138,15 +173,16 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
         limits: [{ name: 'calls', counts: 'toolCalls', limit: 100, windowSeconds: 3600, onExceeded: 'denied' }],
         storage: { type: 'memory' },
       },
+      ...options,
     });
     @App({
       id: 'shop',
       name: 'Shop',
-      tools: [PrintLabelTool, PrintColorTool, MailLabelTool],
-      plugins: [codecall, ClosedPrinterPlugin],
+      tools: [PrintLabelTool, PrintColorTool, MailLabelTool, VoidLabelTool, ApproveCallTool],
+      plugins: [codecall, ApprovalPlugin.init({ storage: { type: 'memory' } }), ClosedPrinterPlugin],
     })
     class ShopApp {}
-    client = await connect(
+    return connect(
       {
         info: { name: 'codecall-corrected-call', version: '1.0.0' },
         apps: [ShopApp],
@@ -154,7 +190,7 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
       },
       { session: { id: `corrected-${runtime}`, user: { sub: 'ada' } } },
     );
-  });
+  };
 
   afterEach(async () => {
     jest.restoreAllMocks();
@@ -216,8 +252,8 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
   });
 
   it.each<[Place, string, number]>([
-    ['hook', '', 0],
-    ['budget', '', 0],
+    ['hook', '. Did not run, as the run ended first: call 2 ("labels.mail")', 0],
+    ['budget', '. Did not run, as the run ended first: call 2 ("labels.mail")', 0],
     [
       'tool',
       '. Still under way when the run ended: call 2 ("labels.mail"); check the effect of each before you send it again',
@@ -246,6 +282,34 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('a corrected call t
       expect(mail.sent).toBe(sent);
     },
   );
+
+  it('leaves a call beside it that used an approval to go on after the answer, and names it as under way', async () => {
+    await client.close();
+    client = await open({ review: {} });
+    const script = `${HEAD}return await parallel(color ? [0] : [0, 1], (copies) => copies === 0
+      ? callTool('labels.print', { id: 'o1', copies })
+      : callTool('labels.void', { id: 'o' + copies }));`;
+    printer.color = false;
+    const { approval } = await answerOf('codecall.execute', { script });
+    await client.callTool('labels.approve', { id: approval?.id });
+    printer.color = true;
+    const { runId, paused } = await answerOf('codecall.execute', { script });
+    expect(paused).toMatchObject({ call: { position: 1, tool: 'labels.print' } });
+    Object.assign(printer, { color: false, closed: true });
+    mail.heldAt = 'hook';
+
+    const answer = await answerOf('codecall.resume', { runId, arguments: { id: 'o1', copies: 5 } });
+
+    expect(answer.error?.message?.split('. The run is over')[1]).toBe(
+      ', and nothing resumes it: call 1 ("labels.print") did not run with the corrected arguments. ' +
+        'Already ran: none of its calls; send only the calls that did not run, in a new script. ' +
+        'Still under way when the run ended: call 2 ("labels.void"); check the effect of each before you send it again',
+    );
+    expect(voided).toBe(0);
+    mail.released.open();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(voided).toBe(1);
+  });
 
   it('does not make it after the answer when the run ended while it waited for its budget', async () => {
     const { runId, paused } = await answerOf('codecall.execute', { script: print('0') });

@@ -11,7 +11,7 @@ import {
 } from '@frontmcp/adapters/skills';
 import { generateRsaKeyPair, randomUUID, rsaSignBase64Url } from '@frontmcp/utils';
 
-export const ISSUER = 'https://cloud.example.dev';
+export const ISSUER = 'https://cloud.example.invalid';
 export const JWKS_URL = `${ISSUER}/.well-known/jwks.json`;
 export const ENDPOINT = `${ISSUER}/v1/bundles/acme`;
 export const AUDIENCE = 'acme:prod';

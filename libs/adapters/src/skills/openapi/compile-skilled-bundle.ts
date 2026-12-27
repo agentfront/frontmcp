@@ -44,7 +44,8 @@ export interface CompileSkilledBundleOptions {
   serviceId?: string;
   /**
    * Base URL for the service. Defaults to the OpenAPI doc's first `servers[].url`.
-   * Required if the document declares no servers.
+   * Required if the document declares no servers, or one no path can be added to: its URL
+   * has a query or a fragment, or is not an http(s) URL with a host.
    */
   baseUrl?: string;
   /** ISO timestamp for `generatedAt`. Defaults to now. */
@@ -104,7 +105,7 @@ export async function compileSkilledBundleFromOpenApi(
   options: CompileSkilledBundleOptions,
 ): Promise<CompiledSkilledBundle> {
   const serviceId = options.serviceId ?? 'api';
-  const baseUrl = options.baseUrl ?? (openapi as OpenApiDocLike).servers?.[0]?.url;
+  const baseUrl = options.baseUrl ?? serverUrlOf(openapi as OpenApiDocLike);
   if (!baseUrl) {
     throw new Error(
       'compileSkilledBundleFromOpenApi: no baseUrl — pass options.baseUrl or declare servers[] in the OpenAPI doc.',
@@ -131,7 +132,8 @@ export async function compileSkilledBundleFromOpenApi(
     const tool = byOperationId.get(opId);
     if (!tool) {
       throw new Error(
-        `compileSkilledBundleFromOpenApi: operationId "${opId}" is referenced by a skill but not defined in the OpenAPI document.`,
+        `compileSkilledBundleFromOpenApi: operationId "${opId}" is referenced by a skill but not defined in the OpenAPI ` +
+          'document, or its operation makes no tool (the reason is written to the console).',
       );
     }
     const tags = operationTags(tool);
@@ -167,6 +169,16 @@ export async function compileSkilledBundleFromOpenApi(
     })),
     operations,
   };
+}
+
+/** The URL of the document's first server, which the path of each operation is added to. */
+function serverUrlOf(openapi: OpenApiDocLike): string | undefined {
+  const url = openapi.servers?.[0]?.url?.trim();
+  if (!url || /^https?:\/\/[^/?#][^?#]*$/i.test(url)) return url;
+  throw new Error(
+    "compileSkilledBundleFromOpenApi: the URL of the OpenAPI document's first server has to be an http:// or https:// " +
+      'URL with a host, without a query or a fragment. Pass options.baseUrl to use another one.',
+  );
 }
 
 /** An operation's OpenAPI `tags` and its `x-frontmcp` tags, each once. */

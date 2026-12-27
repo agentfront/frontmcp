@@ -15,6 +15,7 @@ import {
 import { type FrontMcpContext } from '../context';
 import { contextStorageOf } from '../context/frontmcp-context-storage';
 import {
+  EntryUpdatingError,
   InvalidInputError,
   InvalidOutputError,
   isCalledToolError,
@@ -22,12 +23,14 @@ import {
   JobCancelledError,
   JobInterruptedError,
   JobTimeoutError,
+  LazyAppLoadError,
   PublicMcpError,
   WorkflowJobTimeoutError,
   WorkloadEntryDisabledError,
 } from '../errors';
 import { answeringErrorOf, failureOf } from '../errors/mcp-answer';
 import { outlasts } from '../provider/provider.lifecycle';
+import { SkillBundleNotLoadedError } from '../skill/errors/skill-bundle-not-loaded.error';
 import { type JobAdmissionGate, type JobAdmissionSlot } from './job-admission';
 import { type RunOwnerRef } from './job-run-access';
 import { type JobRunProgress } from './store/job-state.interface';
@@ -192,8 +195,9 @@ export async function parseJobInput(job: JobEntry, input: unknown): ReturnType<J
  * Whether a failed attempt is followed by another one. A result that failed the job's `outputSchema`
  * is not retried, because the job ran to completion and running it again would repeat its side
  * effects; nor is a `PublicMcpError` (bad input, a denial, a cancel, a shutdown, an admission refusal,
- * or a failure the job chose to report), which another attempt would only repeat. A timeout is. A failed
- * `this.callTool()` (`CalledToolError`) is judged by the error of the innermost tool that failed.
+ * or a failure the job chose to report), which another attempt would only repeat. A timeout is, and so is a public
+ * error that says to call again later, see {@link isNotReadyYet}. A failed `this.callTool()` (`CalledToolError`) is
+ * judged by the error of the innermost tool that failed.
  */
 export function willRetryJobAttempt(error: unknown, attempt: number, maxAttempts: number): boolean {
   if (attempt >= maxAttempts) return false;
@@ -201,7 +205,20 @@ export function willRetryJobAttempt(error: unknown, attempt: number, maxAttempts
   // A failed `this.callTool()`, maybe through tools calling tools: retried as the innermost tool's error would be
   while (isCalledToolError(cause)) cause = cause.cause;
   if (cause instanceof JobTimeoutError || cause instanceof WorkflowJobTimeoutError) return true;
+  if (isNotReadyYet(cause)) return true;
   return !(cause instanceof PublicMcpError || cause instanceof InvalidOutputError);
+}
+
+/**
+ * Whether the job, or the tool it called, was not run because the server was not ready for it: its apps kept changing, a
+ * lazy app did not load this time, or no skill bundle is loaded yet.
+ */
+function isNotReadyYet(error: unknown): boolean {
+  return (
+    error instanceof EntryUpdatingError ||
+    error instanceof SkillBundleNotLoadedError ||
+    (error instanceof LazyAppLoadError && error.retryable)
+  );
 }
 
 /** How long a job's `cleanup` may take when it sets no `timeoutMs`. */

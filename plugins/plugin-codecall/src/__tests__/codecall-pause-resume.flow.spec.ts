@@ -922,7 +922,14 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
     expect([called('orders.void'), called('orders.refund')]).toEqual([0, 1]);
   });
 
-  it.each(['hook', 'tool'] as const)('names a read held in a %s, which goes on, when nobody is asked', async (at) => {
+  it.each<['hook' | 'tool', string, number]>([
+    ['hook', '. Did not run, as the run ended first: call 3 ("orders.peek")', 0],
+    [
+      'tool',
+      '. Still under way when the run ended: call 3 ("orders.peek"); check the effect of each before you send it again',
+      1,
+    ],
+  ])('says of a read held in a %s what still holds after the answer, when nobody is asked', async (at, note, peeks) => {
     let endPeek: () => void = () => undefined;
     peekHeld = { at, until: new Promise((resolve) => (endPeek = resolve)) };
     const onElicitation = jest.fn(async () => ({ action: 'accept' as const, content: { approve: true } }));
@@ -941,11 +948,10 @@ describe.each<CodeCallVmRuntime>(['node-vm', 'interpreter'])('resuming safely on
 
     expect(answer.status).toBe('denied');
     expect(answer.reason?.split('nobody was asked to approve it. ')[1]).toBe(
-      '"orders.lookup" already ran; send only the calls that did not run, in a new script. ' +
-        'Still under way when the run ended: call 3 ("orders.peek"); check the effect of each before you send it again',
+      `"orders.lookup" already ran; send only the calls that did not run, in a new script${note}`,
     );
     expect(onElicitation).not.toHaveBeenCalled();
-    expect([called('orders.void'), called('orders.peek')]).toEqual([0, 1]);
+    expect([called('orders.void'), called('orders.peek')]).toEqual([0, peeks]);
   });
 
   it('asks a person when nothing ran before the approval, and nobody after a read, when the run cannot pause', async () => {
