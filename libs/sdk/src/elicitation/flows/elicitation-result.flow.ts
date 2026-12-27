@@ -11,6 +11,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 
 import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
 import { ElicitationStoreNotInitializedError, InvalidInputError } from '../../errors';
+import { MAX_REPORTED_VALIDATION_ISSUES } from '../../errors/mcp.error';
 import { sessionIdHash } from '../../logger/session-id-hash';
 import type { ElicitResult, ElicitStatus } from '../elicitation.types';
 import { validateElicitationContent } from '../helpers';
@@ -188,7 +189,7 @@ export default class ElicitationResultFlow extends FlowBase<typeof name> {
       this.logger.warn('validateContent:failed', {
         sessionIdHash: sessionIdHash(pendingRecord.sessionId),
         elicitId: pendingRecord.elicitId,
-        errors: validationResult.errors,
+        errors: validationResult.errors?.slice(0, MAX_REPORTED_VALIDATION_ISSUES),
       });
 
       // Throw same error as tool input validation so LLM can recognize and retry

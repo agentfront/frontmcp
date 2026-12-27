@@ -54,7 +54,8 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // budget before
 // Then +14 KB: more forms of a $ref are followed, and one end for the work on all patterns of a schema
 // Then +40 KB: large inputs name their first problems only
-const LIVE_HEAP_MAX_BYTES = 25_633_000;
+// Then +61 KB: one order for checking a value with a JSON Schema, with a count of its reads, and 11 KB of room
+const LIVE_HEAP_MAX_BYTES = 25_694_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -106,7 +107,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +20 KB of headroom: some runs measure 20 KB more than others, and Linux CI was 24 KB below the budget
 // Then +21 KB: more forms of a $ref are followed, and one end for the work on all patterns of a schema
 // Then +21 KB: large inputs name their first problems only
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 19_965_000;
+// Then +51 KB: one order for checking a value with a JSON Schema, with a count of its reads, and 10 KB of room
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_016_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;
