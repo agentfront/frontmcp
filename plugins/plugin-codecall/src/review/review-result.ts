@@ -7,6 +7,7 @@ import type {
   CodeCallNeedsChangesResult,
   CodeCallReviewFailedResult,
 } from '../tools/execute.schema';
+import type { EffectsOfRun } from './effects-of-run';
 import {
   APPROVAL_AFTER_EFFECTS_RULE,
   approvalAfterEffectsFindings,
@@ -20,12 +21,16 @@ export type CodeCallReviewResult =
 
 const REVIEW_STATUSES: ReadonlySet<string> = new Set(['needs_changes', 'needs_approval', 'denied', 'review_failed']);
 
+const CALLS_BEFORE_RAN = 'The calls before it ran, and their effects are not rolled back.';
+/** The same where not each of them ran, or ended, by then. */
+const SOME_BEFORE_RAN = 'The effects of the calls that ran before it are not rolled back.';
+
 /**
  * What a failed review leaves behind: nothing before the script ran, the calls before it after a call. In a run that
  * goes on from an earlier one, `resumed`, the calls that one made too.
  */
 function whatRanBefore(outcome: CodeCallReviewOutcome, resumed: boolean): string {
-  if (outcome.phase === 'call') return 'The calls before it ran, and their effects are not rolled back.';
+  if (outcome.phase === 'call') return CALLS_BEFORE_RAN;
   if (!resumed) return 'Nothing ran, so the same script can be sent again.';
   return (
     'No call ran now, and the effects of the calls the run made before are not rolled back; if the result has ' +
@@ -62,20 +67,63 @@ export function reviewResultOf(
 }
 
 /**
- * The result of a run that was not kept paused: a `needs_approval` of a call, after the run's calls with `effects`
- * (all it made, also after that call, in a `parallel()`), asks for the call in a script of its own, since approving it
+ * The result of a run that was not kept paused: a `needs_approval` of a call, in a run that called tools with `effects`
+ * (all it called, also after that call, in a `parallel()`), asks for the call in a script of its own, since approving it
  * would run those calls again.
  */
 export function unpausedResultOf(
   result: CodeCallExecuteResult,
   pending: PendingApproval | undefined,
-  effects: readonly string[],
+  effects: EffectsOfRun,
 ): CodeCallExecuteResult {
-  if (result.status !== 'needs_approval' || !pending?.call || effects.length === 0) return result;
+  if (result.status !== 'needs_approval' || !pending?.call || !effects.any()) return result;
   return {
     status: 'needs_changes',
     findings: approvalAfterEffectsFindings(pending.call.toolName, effects),
   };
+}
+
+/** Whether `result` has something the run's findings and refusals said of its calls. */
+export function saysOfCalls(result: CodeCallExecuteResult, effects: EffectsOfRun): boolean {
+  if ('error' in result) return effects.isSaidIn(result.error.message);
+  const findings = ('findings' in result && result.findings) || [];
+  return findings.some(({ message, suggestion = '' }) => effects.isSaidIn(message) || effects.isSaidIn(suggestion));
+}
+
+/** `result` with what it says of its run's calls as they stand now, and of the `unfinished` ones once the run is over. */
+export function withCallsNow(
+  result: CodeCallExecuteResult,
+  effects: EffectsOfRun,
+  unfinished = '',
+): CodeCallExecuteResult {
+  const now = (text: string) => effects.sayAgain(text, unfinished);
+  if ('error' in result) {
+    return { ...result, error: { ...result.error, message: now(result.error.message) } } as typeof result;
+  }
+  if (!('findings' in result) || !result.findings) return result;
+  const findings = result.findings.map((finding) => ({
+    ...finding,
+    message: now(finding.message),
+    ...(finding.suggestion !== undefined && { suggestion: now(finding.suggestion) }),
+  }));
+  return { ...result, findings } as typeof result;
+}
+
+/** `result` of a run that is over, with what is told of its `unfinished` calls where the agent reads why it ended. */
+export function withUnfinishedCalls(result: CodeCallExecuteResult, unfinished: string): CodeCallExecuteResult {
+  if (!unfinished) return result;
+  const told = (why: string) => `${why.replace(CALLS_BEFORE_RAN, SOME_BEFORE_RAN).replace(/\.$/, '')}. ${unfinished}`;
+  switch (result.status) {
+    case 'ok':
+      return result;
+    case 'needs_approval':
+    case 'denied':
+      return { ...result, reason: told(result.reason) };
+    case 'needs_changes':
+      return { ...result, findings: [...result.findings, { rule: 'unfinished-calls', message: unfinished }] };
+    default:
+      return { ...result, error: { ...result.error, message: told(result.error.message) } } as typeof result;
+  }
 }
 
 /**
@@ -102,8 +150,7 @@ export function callsStillRunning(count: number): string {
 /**
  * `result` of a run that is over, with `note` where the agent reads why; an `ok` result says it in its log. A
  * `needs_approval` becomes `needs_changes`: nothing goes on once that approval is given. The note alone says which
- * calls to send, and which were still in their tools, so a `timeout` does not count them: it counts those too that had
- * not reached their tools, which do not run any more.
+ * calls to send, and which were still in their tools, so a `timeout` does not count them.
  */
 export function withNote(result: CodeCallExecuteResult, note: string | undefined): CodeCallExecuteResult {
   if (note === undefined) return result;

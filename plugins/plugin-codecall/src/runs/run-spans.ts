@@ -32,6 +32,9 @@ export const RunTelemetryToken = Symbol.for('frontmcp:observability:telemetry-ac
 export class RunSpans implements RunJournalObserver {
   private readonly callSpans = new Map<CodeCallJournalEntry, RunTelemetrySpan>();
 
+  /** The calls that had not ended as the journal closed: one can still be called off, so its span ends with the run's. */
+  private readonly unfinishedCalls = new Map<CodeCallJournalEntry, RunCallValues | undefined>();
+
   constructor(private readonly runSpan: RunTelemetrySpan) {}
 
   callStarted(entry: CodeCallJournalEntry): void {
@@ -43,6 +46,11 @@ export class RunSpans implements RunJournalObserver {
   }
 
   callEnded(entry: CodeCallJournalEntry, values?: RunCallValues): void {
+    if (entry.outcome === 'unfinished') this.unfinishedCalls.set(entry, values);
+    else this.endCallSpan(entry, values);
+  }
+
+  private endCallSpan(entry: CodeCallJournalEntry, values?: RunCallValues): void {
     const span = this.callSpans.get(entry);
     if (!span) return;
     this.callSpans.delete(entry);
@@ -75,6 +83,7 @@ export class RunSpans implements RunJournalObserver {
 
   /** Ends the run span with what the run's record says, or with an error when the run threw before it had one. */
   end(run: CodeCallRunInput | undefined, runId: string | undefined): void {
+    for (const [entry, values] of this.unfinishedCalls) this.endCallSpan(entry, values);
     if (!run) {
       this.runSpan.endWithError('the run threw before it returned a result');
       return;

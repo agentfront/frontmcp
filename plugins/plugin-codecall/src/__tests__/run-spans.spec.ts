@@ -28,9 +28,11 @@ function fakeSpan(): RunTelemetrySpan & { attributes: Record<string, unknown>; e
 describe('RunSpans', () => {
   it('ends a call still running when the run ended as unfinished, without an error', () => {
     const runSpan = fakeSpan();
-    const journal = new RunJournal({ observer: new RunSpans(runSpan) });
+    const spans = new RunSpans(runSpan);
+    const journal = new RunJournal({ observer: spans });
     journal.begin('reports.build', {});
     journal.close();
+    spans.end(undefined, undefined);
 
     expect(runSpan.children).toEqual([
       expect.objectContaining({
@@ -40,6 +42,27 @@ describe('RunSpans', () => {
           'codecall.call.outcome': 'unfinished',
         }),
       }),
+    ]);
+  });
+
+  it('ends a call that was called off once its journal had closed with what the journal says of it', () => {
+    const runSpan = fakeSpan();
+    const spans = new RunSpans(runSpan);
+    const journal = new RunJournal({ observer: spans });
+    journal.begin('reports.build', {}, 0);
+    journal.begin('reports.send', {}, 1);
+    journal.mayEnterTool(1);
+    journal.close();
+    journal.callOff();
+    spans.end(undefined, undefined);
+
+    expect(journal.entriesSoFar()).toMatchObject([{ outcome: 'failure', phase: 'access' }, { outcome: 'unfinished' }]);
+    expect(runSpan.children).toMatchObject([
+      {
+        ended: 'error: failed in the access phase',
+        attributes: { 'codecall.call.outcome': 'failure', 'codecall.call.phase': 'access' },
+      },
+      { ended: 'ok', attributes: { 'codecall.call.outcome': 'unfinished' } },
     ]);
   });
 

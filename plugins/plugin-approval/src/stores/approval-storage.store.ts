@@ -237,7 +237,8 @@ export class ApprovalStorageStore implements ApprovalStore {
 
     if (this.options.cleanupIntervalSeconds > 0) {
       this.cleanupInterval = setInterval(() => {
-        void this.clearExpiredApprovals();
+        // When the store fails, the next cleanup tries again; a record's own expiry in the store holds meanwhile
+        this.clearExpiredApprovals().catch(() => undefined);
       }, this.options.cleanupIntervalSeconds * 1000);
       (this.cleanupInterval as { unref?: () => void }).unref?.();
     }
