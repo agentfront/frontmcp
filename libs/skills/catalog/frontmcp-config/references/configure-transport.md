@@ -151,6 +151,8 @@ transport: {
 
 From 1.7.2 each session gets a view over the shared store scoped to its own session id: an event id belonging to another session replays nothing.
 
+Sessions and stored events go on across an update of the server: on a shared store, a client resumes its stream on the new release, after a rollback, and on instances of two releases side by side. With the default `keyPrefix`, 1.x (and 2.0 up to rc.2) and 2.0 keep their sessions under different keys: a client opens a new session after an update from 1.x, and after a rollback to it. This holds for the server's own transports: a transport that your code builds stores its events under the names that the MCP SDK gives its streams, and those can change with an update.
+
 Code that builds its own transport can import the stores and transports: `createEventStore`, `MemoryEventStore`, `RedisEventStore`, `RecreateableStreamableHTTPServerTransport`, `RecreateableSSEServerTransport` and `SSEServerTransport` come from `@frontmcp/sdk`, and from `@frontmcp/sdk/transport`, which re-exports them from the root entry. Up to 1.10 neither loaded them at runtime: the root did not export them, and the subpath shipped type declarations only (`MODULE_NOT_FOUND` under `require`, `ERR_MODULE_NOT_FOUND` under `import`).
 
 ## Stream Keep-alive
