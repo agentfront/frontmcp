@@ -86,6 +86,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   private withheld = false;
   /** The last check of the reader's WAG entry could not be made: the queue is held until one grants. */
   private ownerUnknown = false;
+  /** That check may take seconds again: the heartbeat makes the next one, not a delivery a publish waits for. */
+  private ownerCheckIsSlow = false;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private checkTimer?: ReturnType<typeof setTimeout>;
   private expiryTimer?: ReturnType<typeof setTimeout>;
@@ -271,11 +273,8 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
   /** Deliver one occurrence not taken yet; the cursor moves only on a stream of published events. */
   private async deliver(buffered: BufferedEvent): Promise<void> {
     if (this.closed || buffered.sequence <= this.lastSequence) return;
-    if (this.accessUnchecked) {
-      this.withheld = true;
-      return;
-    }
-    if (!(await this.ownerAllows())) {
+    const leavesCheckToHeartbeat = this.accessUnchecked || (this.ownerUnknown && this.ownerCheckIsSlow);
+    if (leavesCheckToHeartbeat || !(await this.ownerAllows())) {
       this.withheld = true;
       return;
     }
@@ -440,6 +439,7 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
       this.terminate(this.options.refusalError(check.reason));
     } else {
       this.ownerUnknown = true;
+      this.ownerCheckIsSlow = check.isSlow === true;
       this.options.logger.warn(`The owner of stream ${this.subscription.id} could not be checked`, check.error);
     }
     return false;

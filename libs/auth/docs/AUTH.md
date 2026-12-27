@@ -1090,11 +1090,12 @@ assertionGrants: {
   the client closes it or the session ends.
 - **On every instance.** Instances that share a subscription store all need the callback: one that runs without it takes
   such a customer for removed, and ends the webhook subscriptions of their people.
-- **When it fails.** An error, or no answer within 5 seconds, refuses the ID-JAG (`issuer_not_resolved` in the log) and
-  answers 401 to a token whose entry is due ("could not be checked", not "was changed or removed"); an open stream of its
-  person ends or misses what is sent meanwhile. Nothing is kept of a failure, so the next request asks again. A webhook
-  subscription is not ended, but an event published meanwhile is not delivered to it, which the log says. A delivery
-  that was queued before waits, and is sent once you answer again.
+- **When it fails.** An error, or no answer within 5 seconds, refuses the ID-JAG (`issuer_not_resolved` in the log)
+  and answers 401 to a token whose entry is due ("could not be checked", not "was changed or removed"). Nothing is
+  kept of a failure, so the next request asks again. An open `events/stream` of such a person stays: it sends no
+  events meanwhile, asks again at each heartbeat, and reports the gap once you answer. Their other open streams end or
+  miss what is sent meanwhile. A webhook subscription is not ended, but an event published meanwhile is not delivered
+  to it, which the log says. A delivery that was queued before waits, and is sent once you answer again.
 - **Load.** At most 20 issuers nobody vouched for are asked for at once; one your callback did not answer in time counts
   until it does, for a minute at most. `rateLimit.perIp` is on by default (600 jwt-bearer requests per minute and
   address). An assistant's servers share addresses: raise it for many people, or set it to `false` behind a limit of

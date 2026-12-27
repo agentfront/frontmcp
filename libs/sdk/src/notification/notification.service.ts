@@ -1805,35 +1805,48 @@ export class NotificationService {
     const registered = this.registeredFor(sessionId, server);
     // A connection that closed, or goes on for another caller, gets nothing that was sent to the one before
     if (!registered) return;
-    const { caller } = registered;
-    const mayGoOn = entryPushCheck(this.scope.auth, { ...caller });
-    if (!mayGoOn) return this.writeNotification(server, sessionId, method, params);
+    const { caller, platformEnv } = registered;
+    if (!entryPushCheck(this.scope.auth, { ...caller })) {
+      return this.writeNotification(server, sessionId, method, params);
+    }
     // One after the other, so the session gets them in the order they were sent
-    registered.pushes = (registered.pushes ?? Promise.resolve()).then(async () => {
-      const isLive = await mayGoOn();
+    registered.pushes = (registered.pushes ?? Promise.resolve()).then(() =>
+      this.sendOnceChecked({ server, sessionId, caller, platformEnv }, method, params),
+    );
+  }
+
+  /**
+   * Send what has its turn once the caller it was sent for, `checked`, is checked. A request meanwhile can put another
+   * caller in their place, or give an update of a resource other bindings than it was checked with: it is then checked
+   * for those from the start, in the same turn, as often as {@link MAX_CALLER_RECHECKS} says: what comes after it
+   * waits. What says more than that something changed is not for another caller.
+   */
+  private async sendOnceChecked(
+    checked: Pick<RegisteredServer, 'server' | 'sessionId' | 'caller' | 'platformEnv'>,
+    method: McpNotificationMethod,
+    params: Record<string, unknown> | undefined,
+  ): Promise<void> {
+    const { server, sessionId } = checked;
+    const updatedUri = method === 'notifications/resources/updated' ? String(params?.['uri']) : undefined;
+    let { caller, platformEnv } = checked;
+    let mayRead = true;
+    for (let attempt = 0; attempt <= MAX_CALLER_RECHECKS; attempt++) {
+      const isLive = mayRead && ((await entryPushCheck(this.scope.auth, { ...caller })?.()) ?? true);
       const current = this.registeredFor(sessionId, server);
       // Time passed: the credentials may have expired meanwhile, those of a new caller too
       if (!current || hasExpiredCaller(current)) return;
       // The client may have ended its subscription to the resource meanwhile
-      if (method === 'notifications/resources/updated' && !current.resourceUris?.has(String(params?.['uri']))) return;
-      if (!isSameCaller(current.caller, caller)) return this.sendToNewCaller(current, method, params);
-      if (isLive) this.writeNotification(server, sessionId, method, params);
-    });
-  }
-
-  /**
-   * Send what waited for the check of a session's caller to the caller a request put in their place meanwhile: checked
-   * for them from the start, and left out when it says more than that something changed.
-   */
-  private sendToNewCaller(
-    registered: RegisteredServer,
-    method: McpNotificationMethod,
-    params: Record<string, unknown> | undefined,
-  ): void {
-    const { server, sessionId } = registered;
-    if (params === undefined) this.sendNotificationToServer(server, sessionId, method);
-    else if (method === 'notifications/resources/updated') {
-      void this.notifyIfStillReadable(registered, String(params['uri']));
+      if (updatedUri !== undefined && !current.resourceUris?.has(updatedUri)) return;
+      const isSame = isSameCaller(current.caller, caller);
+      if (isSame && (updatedUri === undefined || current.platformEnv === platformEnv)) {
+        if (isLive) this.writeNotification(server, sessionId, method, params);
+        return;
+      }
+      if (!isSame && updatedUri === undefined && params !== undefined) return;
+      ({ caller, platformEnv } = current);
+      if (updatedUri === undefined) continue;
+      const { callerMayStillRead } = await import('./resource-update-access.js');
+      mayRead = await callerMayStillRead(this.scope, { sessionId, platformEnv }, caller, updatedUri);
     }
   }
 

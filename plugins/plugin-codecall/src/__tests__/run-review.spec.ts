@@ -5,6 +5,7 @@ import { EffectsOfRun } from '../review/effects-of-run';
 import { ReviewApprovals, type ApprovalServiceView } from '../review/review-approvals';
 import { ReviewRules } from '../review/review-rules';
 import {
+  approvalAfterEffectsFindings,
   refusalsEndedWith,
   reviewOutcomeOf,
   RunReview,
@@ -299,6 +300,21 @@ describe('RunReview', () => {
     expect(review.pendingApproval).toBeUndefined();
   });
 
+  it("denies with the whole of what it adds to a reviewer's reason that fills the answer", async () => {
+    const reviewer = async (): Promise<ReviewDecision> => ({ decision: 'needs_approval', reason: 'r'.repeat(4096) });
+    const refused: ApprovalServiceView = {
+      queryApprovals: async () => [{ state: 'denied', scope: 'session', grantedAt: Date.now() }],
+    };
+    for (const [options, why] of [
+      [{ hasApprovalChannel: false }, / not supported by the client$/],
+      [{ approvals: approvalsWith(refused) }, /r; a person refused the approval$/],
+    ] as const) {
+      const decision = await reviewWith({ reviewers: [reviewer], ...options }).pre(scriptInput('return 1;'));
+      expect(decision).toMatchObject({ decision: 'denied', reason: expect.stringMatching(why) });
+      expect('reason' in decision && decision.reason).toHaveLength(4096);
+    }
+  });
+
   it("still honours a grant for a reviewer's needs_approval when nobody could ask again", async () => {
     const reviewer = async (): Promise<ReviewDecision> => ({ decision: 'needs_approval', reason: 'A person decides' });
     const id = approvalsWith().scriptReferenceFor().id;
@@ -403,6 +419,26 @@ describe('RunReview', () => {
     expect(decision.decision === 'needs_changes' && decision.findings[0]?.suggestion).toBe(
       `${tools.slice(0, 10).join(', ')} and 2 more already ran; send only users.close and the other calls that did not run, in a new script`,
     );
+  });
+
+  it('names all of them, and the tool in full, in a finding no longer than the sandbox takes', () => {
+    const [ran, started] = ['ran', 'started'].map((kind) =>
+      Array.from({ length: 10 }, (_, index) => `labels.${kind}.${index}.`.padEnd(128, 'x')),
+    );
+    const effects = new EffectsOfRun(() => ({ ran, started, calledOff: [] }));
+
+    // The longest name a script can call
+    const toolName = 'labels.void.'.padEnd(256, 'x');
+    const [finding] = approvalAfterEffectsFindings(toolName, effects);
+
+    const did = `${ran.join(', ')} already ran and ${started.join(', ')} already started`;
+    expect(finding).toMatchObject({
+      message: expect.stringContaining(`but ${did} in this script`),
+      suggestion: expect.stringContaining(`${did}; send only ${toolName} and the other calls`),
+      toolName,
+    });
+    expect(Math.max(finding.message.length, finding.suggestion?.length ?? 0)).toBeLessThanOrEqual(4096);
+    expect(approvalAfterEffectsFindings(`${toolName}x`, effects)[0].toolName).toBe(toolName);
   });
 
   it('still asks for approval before the script runs, whatever ran in other runs', async () => {

@@ -15,10 +15,10 @@ type CallsSentence = (effects: EffectsSoFar, unfinished: string) => string;
 
 const NO_EFFECTS: EffectsSoFar = { ran: [], started: [], calledOff: [] };
 
-/** How many tools a sentence names, within the length Enclave accepts for a finding's message. */
+/** How many tools a list names: a sentence with two of them stays within the length Enclave accepts for a finding's text. */
 const MAX_NAMED_TOOLS = 10;
 
-export function namesInShort(tools: readonly string[]): string {
+function namesInShort(tools: readonly string[]): string {
   const more = tools.length - MAX_NAMED_TOOLS;
   return `${tools.slice(0, MAX_NAMED_TOOLS).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }

@@ -247,6 +247,9 @@ arguments, at the first heartbeat after `subscriptions.reauthorizeEveryMs`:
   stream sends heartbeats but no events, and checks again at the next heartbeat. Once a check allows the reader,
   events flow again, after an `active` with `truncated: true` when published events were held back meanwhile. A
   stream of an event with `check()` does not call it while its access is unchecked.
+- For a reader an ID-JAG named, the entry behind their token is also checked before each event. While
+  `assertionGrants.resolveIssuer` cannot say whether it is as it was, the stream is held in the same way, logs
+  `The owner of stream <id> could not be checked`, and asks again at the next heartbeat.
 
 This is the split `events/subscribe` makes: it passes on what a public error says as the `reason`, and answers any
 other error with `the event refused it`. When subscribing, both refuse, since there is no subscription to keep yet.

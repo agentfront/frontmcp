@@ -199,16 +199,31 @@ describe('the check of an open stream before it sends more', () => {
     streamOwnerCheck({ auth } as unknown as ScopeEntry, recordOf(caller).subscriber, caller);
 
   it('refuses a person an ID-JAG named once the entry of their token is not as it was', async () => {
-    const isIssuedTokenLive = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
-    const check = checkOf(callerOf(claims), { isIssuedTokenLive });
+    const issuedTokenState = jest.fn().mockResolvedValueOnce('live').mockResolvedValueOnce('ended');
+    const check = checkOf(callerOf(claims), { issuedTokenState });
 
     expect(await check?.()).toEqual({ outcome: 'granted' });
     expect(await check?.()).toEqual({ outcome: 'refused', reason: 'entry_disabled' });
+    expect(issuedTokenState).toHaveBeenCalledWith(expect.objectContaining(claims));
+  });
+
+  it('refuses nobody while the host cannot say, and tells that the next check may take as long', async () => {
+    const issuedTokenState = jest
+      .fn()
+      .mockResolvedValueOnce('unchecked')
+      .mockRejectedValueOnce(new Error('database down'))
+      .mockResolvedValue('live');
+    const check = checkOf(callerOf(claims), { issuedTokenState });
+
+    const failed = { outcome: 'failed', error: expect.stringContaining('could not be checked'), isSlow: true };
+    expect(await check?.()).toEqual(failed);
+    expect(await check?.()).toEqual(failed);
+    expect(await check?.()).toEqual({ outcome: 'granted' });
   });
 
   it('asks nothing for a person who signed in here', () => {
-    const isIssuedTokenLive = jest.fn();
-    expect(checkOf(callerOf({ iss: IDP, sub: 'ada' }), { isIssuedTokenLive })).toBeUndefined();
+    const issuedTokenState = jest.fn();
+    expect(checkOf(callerOf({ iss: IDP, sub: 'ada' }), { issuedTokenState })).toBeUndefined();
   });
 });
 

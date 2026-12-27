@@ -9,9 +9,16 @@ import type {
 import { isKeptValueCall } from '../kept-values/kept-value-script';
 import { parallelFailuresOf } from '../utils/parallel-failure';
 import type { JournaledCall } from './create-run-review';
-import { namesInShort, whatRan, type EffectsOfRun } from './effects-of-run';
+import { whatRan, type EffectsOfRun } from './effects-of-run';
 import type { CodeCallApprovalReference, ReviewApprovals } from './review-approvals';
-import { NO_APPROVAL_CHANNEL, type ApprovalCall, type ReviewRules, type RulesVerdict } from './review-rules';
+import {
+  MAX_TEXT_CHARS,
+  NO_APPROVAL_CHANNEL,
+  shownNameOf,
+  type ApprovalCall,
+  type ReviewRules,
+  type RulesVerdict,
+} from './review-rules';
 import type { ReviewedScript, ScriptTools } from './script-tools';
 
 /** A `pre` hook of Enclave's review: CodeCall's own, or a reviewer the server configured. */
@@ -285,16 +292,18 @@ export class RunReview {
     callIndex?: number,
   ): Promise<ReviewDecision | undefined> {
     const state = await this.options.approvals.stateOf(pending.reference, consume, callIndex);
+    // A reviewer's reason can fill what an answer takes: it is cut, and what is added to it is not
+    const denied = (why: string): ReviewDecision => ({
+      ...request,
+      decision: 'denied',
+      reason: `${request.reason.slice(0, MAX_TEXT_CHARS - why.length - 2)}; ${why}`,
+    });
     if (state === 'approved') {
       if (consume && callIndex !== undefined) this.options.onApprovedCall?.(callIndex);
       return undefined;
     }
-    if (state === 'denied') {
-      return { ...request, decision: 'denied', reason: `${request.reason}; a person refused the approval` };
-    }
-    if (!this.options.hasApprovalChannel) {
-      return { ...request, decision: 'denied', reason: `${request.reason}; ${NO_APPROVAL_CHANNEL}` };
-    }
+    if (state === 'denied') return denied('a person refused the approval');
+    if (!this.options.hasApprovalChannel) return denied(NO_APPROVAL_CHANNEL);
     const { effects, canPause } = this.options;
     if (consume && pending.call && effects?.any() && !canPause?.())
       return needsOwnScript(pending.call.toolName, effects);
@@ -330,15 +339,15 @@ export function approvalAfterEffectsFindings(
   effects: EffectsOfRun,
   starting?: JournaledCall,
 ): ReviewFinding[] {
+  const shownName = shownNameOf(toolName);
   const message = effects.say((soFar) => {
     const did = whatRan(soFar);
-    if (!did) return `Tool "${toolName}" needs a person's approval, which this run could not wait for`;
-    const repeated = namesInShort([...soFar.ran, ...soFar.started]);
-    return `Tool "${toolName}" needs a person's approval, but ${did} in this script; once approved, the whole script, ${repeated} included, would run again`;
+    if (!did) return `Tool "${shownName}" needs a person's approval, which this run could not wait for`;
+    return `Tool "${shownName}" needs a person's approval, but ${did} in this script; once approved, the whole script, those calls included, would run again`;
   }, starting);
   const suggestion = effects.say((soFar, unfinished) => {
     const did = whatRan(soFar);
-    return `${did ? `${did}; send` : 'Send'} only ${toolName} and the other calls that did not run, in a new script${unfinished}`;
+    return `${did ? `${did}; send` : 'Send'} only ${shownName} and the other calls that did not run, in a new script${unfinished}`;
   }, starting);
-  return [{ rule: APPROVAL_AFTER_EFFECTS_RULE, message, suggestion, toolName }];
+  return [{ rule: APPROVAL_AFTER_EFFECTS_RULE, message, suggestion, toolName: shownName }];
 }
