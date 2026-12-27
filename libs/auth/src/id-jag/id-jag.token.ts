@@ -84,20 +84,6 @@ function entryState(entry: IdJagGrantEntry): string {
   });
 }
 
-/** The `id-jag` entry a token names: its issuer, and which state of the entry it was (`idJagEntryKeys`). */
-export interface IdJagEntryRef {
-  issuer: string;
-  entry: string;
-}
-
-/** The entry a token says it was issued under; undefined for a token that names none. */
-export function idJagEntryOf(claims: Claims): IdJagEntryRef | undefined {
-  const named = claims[ID_JAG_ENTRY_CLAIM];
-  if (typeof named !== 'object' || named === null) return undefined;
-  const { iss, entry } = named as Record<string, unknown>;
-  return typeof iss === 'string' && typeof entry === 'string' ? { issuer: iss, entry } : undefined;
-}
-
 /** Who the access token of an ID-JAG names: their subject, who named it (`sub_id`), and what it says of them. */
 export interface IdJagTokenPerson {
   sub: string;

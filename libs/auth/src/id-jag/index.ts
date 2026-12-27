@@ -22,6 +22,7 @@ export {
   IdJagIssuers,
   type FoundIdJagEntry,
   type IdJagIssuersDeps,
+  type IdJagOwnerCheck,
   type IdJagTokenCheck,
   type IdJagTokenState,
 } from './id-jag.entries';
@@ -35,13 +36,8 @@ export {
   type IdJagTokenError,
   type IdJagTokenResponse,
 } from './id-jag.redeemer';
-export {
-  idJagEntryKeys,
-  idJagEntryOf,
-  idJagTenantSetupProblem,
-  type IdJagEntryKeyOf,
-  type IdJagEntryRef,
-} from './id-jag.token';
+export { idJagEntryKeys, idJagTenantSetupProblem, type IdJagEntryKeyOf } from './id-jag.token';
+export { idJagEntryOf, type IdJagEntryRef } from '../assertion-grants/assertion-grants.tokens';
 export {
   redeemIdJag,
   requestIdJag,

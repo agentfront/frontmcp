@@ -91,6 +91,7 @@ import {
   type GrantTimes,
   type IdJagClientCheck,
   type IdJagGrantEntry,
+  type IdJagOwnerCheck,
   type IdJagRedemptionRequest,
   type IdJagTokenCheck,
   type IdJagTokenError,
@@ -787,19 +788,9 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return this.idJagIssuersImpl;
   }
 
-  /**
-   * Whether a stored owner may still stand for a person an ID-JAG named: only while the issuer their token was issued
-   * under has an entry, which is answered too. A changed entry ends the token, and leaves the work its people started.
-   * An owner that a release candidate stored names no entry, so nothing says that it still has one.
-   * @throws IdJagIssuerLookupError when `resolveIssuer` could not say, or answered an entry that cannot be used
-   */
-  async checkAssertedOwner({
-    claims,
-    idJagEntry,
-  }: Pick<EventSubscriber, 'claims' | 'idJagEntry'>): Promise<{ mayStay: boolean; entry?: IdJagGrantEntry }> {
-    if (idJagEntry === undefined) return { mayStay: !isIdJagToken(claims) };
-    const entry = await this.idJagIssuers.entryOf(idJagEntry.issuer);
-    return { mayStay: entry !== undefined, entry };
+  /** Whether a stored owner may still stand for a person an ID-JAG named ({@link IdJagIssuers.checkOwner}). */
+  async checkAssertedOwner(owner: Pick<EventSubscriber, 'claims' | 'idJagEntry'>): Promise<IdJagOwnerCheck> {
+    return this.idJagIssuers.checkOwner(owner);
   }
 
   /**

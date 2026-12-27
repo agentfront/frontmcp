@@ -190,6 +190,58 @@ describe('events:deliver', () => {
     mayKeep.mockRestore();
   });
 
+  describe('while the host is asked for the entry of the person an ID-JAG named', () => {
+    const idJagEntry = { issuer: 'https://acme.idp.example', entry: 'entry-1' };
+    const person = { sub: 'crm:U1', roles: [], permissions: [], scopes: [], claims: {}, idJagEntry };
+
+    /** Attempt a delivery to their subscription, which is `stored` anew before the host answers; then attempt it again. */
+    async function deliverWhile(stored: (subscription: EventSubscriptionRecord) => EventSubscriptionRecord) {
+      const subscription = await storedSubscription({ subscriber: person });
+      const next = stored(subscription);
+      const check = jest
+        .spyOn(scope.auth as unknown as LocalPrimaryAuth, 'checkAssertedOwner')
+        .mockImplementationOnce(async () => {
+          await subscriptions().store.upsert(next);
+          return { mayStay: true };
+        })
+        .mockResolvedValue({ mayStay: true });
+      const queued = deliveryTo(subscription.id, { subscriptionCreatedAt: subscription.createdAt });
+      const first = await deliver(queued);
+      const sentAtFirst = received.length;
+      const second = await deliver(queued);
+      check.mockRestore();
+      return { first, sentAtFirst, second };
+    }
+
+    it('is dropped when its subscription ends and is subscribed to again', async () => {
+      const outcomes = await deliverWhile((ended) => ({ ...ended, createdAt: ended.createdAt + 1 }));
+      const dropped = { result: 'dropped', reason: 'replaced' };
+      expect(outcomes).toEqual({ first: dropped, sentAtFirst: 0, second: dropped });
+      expect(received).toHaveLength(0);
+    });
+
+    it('waits when its subscription is refreshed, and is then signed with the new secret', async () => {
+      const outcomes = await deliverWhile((old) => ({
+        ...old,
+        updatedAt: old.updatedAt + 1,
+        delivery: { ...old.delivery, secret: OLD_SECRET },
+      }));
+      expect(outcomes).toEqual({
+        first: { result: 'waiting', reason: 'owner-unchecked' },
+        sentAtFirst: 0,
+        second: { result: 'delivered' },
+      });
+      const [{ headers, body }] = received;
+      const message = {
+        id: headers['webhook-id'] as string,
+        timestamp: headers['webhook-timestamp'] as string,
+        signature: headers['webhook-signature'] as string,
+        body,
+      };
+      expect(verifyWebhookSignature(message, [signingKeyOf(OLD_SECRET)])).toBe('valid');
+    });
+  });
+
   describe('an acknowledged delivery', () => {
     it('sends the stored body unchanged, signed, with the subscription id', async () => {
       const subscription = await storedSubscription();

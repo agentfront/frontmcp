@@ -8,14 +8,16 @@ interface Kept {
 }
 
 /**
- * The newest answered entries by issuer. Their prefixes and tenants are indexed, so that one entry is compared with the
- * few it could overlap, not with those of every customer.
+ * The newest answered entries by issuer. Their prefixes, tenants and ids are indexed, so that one entry is compared with
+ * the few it could overlap, not with those of every customer.
  */
 export class AnsweredEntries<Found extends Kept> {
   private readonly byIssuer = new Map<string, Found>();
   /** Sorted by `subjectPrefix`. None starts with the prefix of another, since such an entry is never kept. */
   private readonly byPrefix: Found[] = [];
   private readonly byTenant = new Map<string, Set<Found>>();
+  /** No two have one `id`, since such an entry is never kept. */
+  private readonly byId = new Map<string, Found>();
 
   constructor(private readonly limit: number) {}
 
@@ -36,6 +38,7 @@ export class AnsweredEntries<Found extends Kept> {
     for (const tenant of assertionGrantTenantsOf(entry) ?? []) {
       this.byTenant.set(tenant, (this.byTenant.get(tenant) ?? new Set()).add(found));
     }
+    if (entry.id !== undefined) this.byId.set(entry.id, found);
     const [oldest] = this.byIssuer.keys();
     if (this.byIssuer.size > this.limit) this.delete(oldest);
   }
@@ -44,6 +47,7 @@ export class AnsweredEntries<Found extends Kept> {
     const found = this.byIssuer.get(issuer);
     if (!found) return;
     this.byIssuer.delete(issuer);
+    if (found.entry.id !== undefined) this.byId.delete(found.entry.id);
     this.byPrefix.splice(this.placeOf(prefixOf(found.entry)), 1);
     for (const tenant of assertionGrantTenantsOf(found.entry) ?? []) {
       const sharing = this.byTenant.get(tenant);
@@ -54,7 +58,8 @@ export class AnsweredEntries<Found extends Kept> {
 
   /**
    * The kept entries `entry` may overlap, the one of its own issuer included: those whose prefix starts with its own,
-   * the one before them, which is the only one its prefix can start with, and those that name a tenant of it.
+   * the one before them, which is the only one its prefix can start with, and those that name a tenant of it or have its
+   * `id`.
    */
   near(entry: IdJagGrantEntry): Found[] {
     const prefix = prefixOf(entry);
@@ -62,7 +67,8 @@ export class AnsweredEntries<Found extends Kept> {
     let end = place;
     while (end < this.byPrefix.length && prefixOf(this.byPrefix[end].entry).startsWith(prefix)) end++;
     const sharing = (assertionGrantTenantsOf(entry) ?? []).flatMap((tenant) => [...(this.byTenant.get(tenant) ?? [])]);
-    return [...new Set([...this.byPrefix.slice(Math.max(place - 1, 0), end), ...sharing])];
+    const named = entry.id === undefined ? undefined : this.byId.get(entry.id);
+    return [...new Set([...this.byPrefix.slice(Math.max(place - 1, 0), end), ...sharing, ...(named ? [named] : [])])];
   }
 
   /** Where the first prefix that is not before `prefix` is, or would be. */

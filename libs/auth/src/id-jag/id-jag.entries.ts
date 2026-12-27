@@ -2,11 +2,13 @@
 import type { JWTVerifyGetKey } from 'jose';
 
 import {
+  assertionGrantIdConflict,
   assertionGrantKeySource,
   assertionGrantsConfigProblem,
   assertionGrantTenantConflict,
 } from '../assertion-grants/assertion-grants.config';
 import { assertionGrantTenantsOf } from '../assertion-grants/assertion-grants.tenants';
+import { idJagEntryOf, isIdJagToken, type IdJagEntryRef } from '../assertion-grants/assertion-grants.tokens';
 import type { IdJagGrantEntry } from '../assertion-grants/assertion-grants.types';
 import { wagIssuerProblem } from '../assertion-grants/wag/wag.config';
 import { WAG_SIGNING_ALGORITHMS } from '../assertion-grants/wag/wag.constants';
@@ -23,7 +25,7 @@ import {
   ID_JAG_UNKNOWN_ISSUER_TTL_MS,
 } from './id-jag.constants';
 import { settledWithin } from './id-jag.resolvers';
-import { idJagEntryOf, isIdJagEntry, type IdJagEntryKeyOf } from './id-jag.token';
+import { isIdJagEntry, type IdJagEntryKeyOf } from './id-jag.token';
 
 /** The most answers kept: entries the host gave, and issuers it does not know. A stranger adds to the second only. */
 const MAX_KNOWN_ISSUERS = 5000;
@@ -67,6 +69,12 @@ export type IdJagTokenState = 'live' | 'ended' | 'unchecked';
 /** What the check of a token found, with the entry its issuer has now: it says which tenants the token may name. */
 export interface IdJagTokenCheck {
   state: IdJagTokenState;
+  entry?: IdJagGrantEntry;
+}
+
+/** Whether a stored owner may stay, with the entry their issuer has now: it says which tenants it may name. */
+export interface IdJagOwnerCheck {
+  mayStay: boolean;
   entry?: IdJagGrantEntry;
 }
 
@@ -171,6 +179,21 @@ export class IdJagIssuers {
     const { found, problem } = await this.knownOf(issuer, 'own token');
     if (problem !== undefined) throw new IdJagIssuerLookupError(`${UNUSABLE_ANSWER}: ${problem}`);
     return found?.entry;
+  }
+
+  /**
+   * Whether a stored owner may still stand for a person an ID-JAG named: only while the issuer their token was issued
+   * under has an entry, which is answered too. A changed entry ends the token, and leaves the work its people started.
+   * An owner that a release candidate stored names no entry, so nothing says that it still has one.
+   * @throws IdJagIssuerLookupError when `resolveIssuer` could not say, or answered an entry that cannot be used
+   */
+  async checkOwner(owner: {
+    claims: Readonly<Record<string, unknown>>;
+    idJagEntry?: IdJagEntryRef;
+  }): Promise<IdJagOwnerCheck> {
+    if (owner.idJagEntry === undefined) return { mayStay: !isIdJagToken(owner.claims) };
+    const entry = await this.entryOf(owner.idJagEntry.issuer);
+    return { mayStay: entry !== undefined, entry };
   }
 
   private now(): number {
@@ -304,5 +327,5 @@ function conflictBetween(entry: IdJagGrantEntry, other: IdJagGrantEntry): string
   if (taken.startsWith(prefix) || prefix.startsWith(taken)) {
     return `subjectPrefix '${prefix}' and the '${taken}' of issuer '${other.issuer}' overlap`;
   }
-  return assertionGrantTenantConflict([other, entry]);
+  return assertionGrantIdConflict([other, entry]) ?? assertionGrantTenantConflict([other, entry]);
 }

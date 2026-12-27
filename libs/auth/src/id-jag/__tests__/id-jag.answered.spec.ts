@@ -35,6 +35,23 @@ describe('AnsweredEntries', () => {
     expect(near('0', { tenant: 'four' })).toEqual([]);
   });
 
+  it('finds the entry with the same id, until it has another one or is gone', () => {
+    const { entries, near } = entriesOf(
+      kept('a', 'a:', { id: 'crm' }),
+      kept('b', 'b:'),
+      kept('c', 'c:', { id: 'erp' }),
+    );
+    expect(near('0', { id: 'crm' })).toEqual(['a']);
+    expect(near('0', { id: 'other' })).toEqual([]);
+    expect(near('0')).toEqual([]);
+
+    entries.keep(kept('a', 'a:', { id: 'crm-2' }));
+    entries.delete('https://c.example');
+    expect(near('0', { id: 'crm' })).toEqual([]);
+    expect(near('0', { id: 'crm-2' })).toEqual(['a']);
+    expect(near('0', { id: 'erp' })).toEqual([]);
+  });
+
   it('forgets a deleted, a replaced and the oldest entry everywhere', () => {
     const { entries, near } = entriesOf(kept('a', 'a:', { tenant: 'one' }), kept('b', 'b:'), kept('c', 'c:'));
     entries.keep(kept('a', 'other:', { tenant: 'two' }));

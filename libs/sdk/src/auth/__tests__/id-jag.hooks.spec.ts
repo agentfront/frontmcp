@@ -319,6 +319,24 @@ describe('the user assertionGrants.resolvePerson names', () => {
     expect(await redeem(server)).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
   });
 
+  it("is in the entry's tenant when the provider they sign in through issued the ID-JAG, and in no other", async () => {
+    const entry = entryOf(LOGIN, { tenants: ['acme'], organization: 'acme' });
+    const tenants = ['acme', 'globex'];
+    const server = await serverWith({
+      providers: [PROVIDER],
+      tenant: 'tenant',
+      tenantRequired: false,
+      assertionGrants: {
+        issuers: [],
+        resolveIssuer: () => entry,
+        resolvePerson: () => ({ sub: 'dana', issuer: LOGIN, tenant: tenants.shift() }),
+      },
+    });
+    const { body } = await redeem(server, { iss: LOGIN });
+    expect((await call(server, 'whoami', body)).result).toEqual({ sub: 'dana', tenant: 'acme' });
+    expect(await redeem(server, { iss: LOGIN })).toMatchObject({ status: 400, body: { error: 'invalid_grant' } });
+  });
+
   it('is nobody without an answer: the person shares no key with the user of the same name', async () => {
     const auth = { ...signInWith(), assertionGrants: { issuers: [entryOf(ACME, { subjectPrefix: '' })] } };
     const server = await serverWith(auth);

@@ -1,11 +1,6 @@
+import { idJagEntryOf } from '../../assertion-grants/assertion-grants.tokens';
 import type { AssertionGrantsOptions, IdJagGrantEntry } from '../../assertion-grants/assertion-grants.types';
-import {
-  idJagAccessTokenClaims,
-  idJagEntryKeys,
-  idJagEntryOf,
-  idJagTenantSetupProblem,
-  providersPerson,
-} from '../id-jag.token';
+import { idJagAccessTokenClaims, idJagEntryKeys, idJagTenantSetupProblem, providersPerson } from '../id-jag.token';
 
 const IDP = 'https://acme.idp.example';
 const KEY_A = { kty: 'EC', crv: 'P-256', x: 'a', y: 'a', kid: 'a' };

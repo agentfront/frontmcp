@@ -1075,8 +1075,9 @@ assertionGrants: {
   `IdJagResolvedEntry` says all three). An entry that cannot be used is refused, and the log says why, once until the
   reason changes. It does not say that the customer is gone: until the next good answer their tokens get 401, their
   webhook subscriptions stay, without the events published meanwhile, and the prefix and tenants of the entry before it
-  stay theirs. A configured entry with the same tenant, or an overlapping prefix, always wins; among answered entries the
-  one in use does, as far as this instance knows them, so keep prefixes and tenants unique in your store too.
+  stay theirs. A configured entry with the same `id` or tenant, or an overlapping prefix, always wins; among answered
+  entries the one in use does, as far as this instance knows them, so keep ids, prefixes and tenants unique in your
+  store too.
 - **Whose tenants.** The tenants of an answered entry are for the tokens issued under it. A person who signs in at the
   same provider through `auth.providers` is in those that `auth.issuerTenants` lists.
 - **How long it holds.** An entry is kept for 60 seconds in each instance, an unknown issuer for 10. So a customer you
@@ -1148,7 +1149,9 @@ the ID-JAG names can only be confirmed. One that only you name is written to the
 meaning, and `auth.tenant` must read it back. When the entry lists its tenants, it must be one of them; when the entry has
 none, answer `tenant` yourself, since `auth.tenant` then reads none from another claim of your answer, such as the domain
 of `email`. A user of a provider in `auth.providers` is only in the tenants that `auth.issuerTenants` lists for it, as after
-their own sign-in. Anything else is refused, with `wrong_tenant` and the reason in the log.
+their own sign-in. When that provider issued the ID-JAG itself, the token may also name a tenant of its entry; for an entry
+`resolveIssuer` answered, their own sign-in still needs `auth.issuerTenants`. Anything else is refused, with
+`wrong_tenant` and the reason in the log.
 
 The email and name of the ID-JAG are left out of the token; what you answer is in it, and an unverified email stays marked.
 **Answer the email of your own user record, never the one you were asked with:** a rule may tell your users apart by it

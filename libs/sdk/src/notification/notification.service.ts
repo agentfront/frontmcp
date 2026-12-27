@@ -1812,7 +1812,8 @@ export class NotificationService {
     registered.pushes = (registered.pushes ?? Promise.resolve()).then(async () => {
       const isLive = await mayGoOn();
       const current = this.registeredFor(sessionId, server);
-      if (!current) return;
+      // Time passed: the credentials may have expired meanwhile, those of a new caller too
+      if (!current || hasExpiredCaller(current)) return;
       if (!isSameCaller(current.caller, caller)) return this.sendToNewCaller(current, method, params);
       if (isLive) this.writeNotification(server, sessionId, method, params);
     });

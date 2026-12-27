@@ -362,6 +362,27 @@ describe('resolveIssuer', () => {
     expect(await isFound('https://six.example')).toBe(true);
   });
 
+  it('refuses an entry with the id of another answered one, until the host says that one changed', async () => {
+    const NEXT = 'https://next.idp.example';
+    const next = customer({ issuer: NEXT, subjectPrefix: 'a:', id: 'crm' });
+    const stored = new Map([
+      [CUSTOMER, customer({ id: 'crm' })],
+      [NEXT, next],
+    ]);
+    const { issuers, clock, logger } = setup({ answer: (issuer) => stored.get(issuer) });
+    expect(await issuers.find(CUSTOMER)).toBeDefined();
+    expect(await issuers.find(NEXT)).toBeUndefined();
+    expect(logger.warn.mock.calls[0][1]).toEqual({ issuer: NEXT, problem: "id 'crm' names more than one entry" });
+
+    // Its own issuer keeps the id when the rest of the entry changes
+    stored.set(CUSTOMER, customer({ id: 'crm', apps: ['crm'] }));
+    clock.ms += 60_000;
+    expect((await issuers.find(CUSTOMER))?.entry).toEqual(stored.get(CUSTOMER));
+    stored.set(CUSTOMER, customer({ id: 'crm-old' }));
+    clock.ms += 60_000;
+    expect((await issuers.find(NEXT))?.entry).toEqual(next);
+  });
+
   it('gives the prefix and tenant of a provider the customer replaced to the new one, once the old answer is a minute old', async () => {
     const NEXT = 'https://next.idp.example';
     const fields = { tenant: 'customer', organization: 'customer' };
@@ -395,6 +416,20 @@ describe('resolveIssuer', () => {
     const { issuers } = setup({ answer });
     const found = await Promise.all([issuers.find('https://one.example'), issuers.find('https://two.example')]);
     expect(found.filter((each) => each !== undefined)).toHaveLength(1);
+  });
+
+  it('lets a stored owner stay while the issuer of their token has an entry, whatever changed in it', async () => {
+    let stored: IdJagResolvedEntry | undefined = customer({ apps: ['crm'] });
+    const { issuers, clock } = setup({ answer: () => stored });
+    const owner = { claims: { sub: 'U1' }, idJagEntry: { issuer: CUSTOMER, entry: 'another-state' } };
+    expect(await issuers.checkOwner(owner)).toEqual({ mayStay: true, entry: stored });
+    // One that signed in, and one stored before owners named their entry
+    expect(await issuers.checkOwner({ claims: { sub: 'dana' } })).toEqual({ mayStay: true });
+    expect(await issuers.checkOwner({ claims: tokenOf(customer()) })).toEqual({ mayStay: false });
+
+    stored = undefined;
+    clock.ms += 60_000;
+    expect(await issuers.checkOwner(owner)).toEqual({ mayStay: false });
   });
 
   it('answers the entry that says which tenants a token may name, and none while the host cannot say', async () => {

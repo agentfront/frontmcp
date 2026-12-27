@@ -185,13 +185,15 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
    * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
    * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery until the check is made.
    * The subscription is then read again, and the delivery is sent only while it is still the revision that was checked.
+   * So is one of a person an ID-JAG named, since the check of `loadSubscription` may have waited for the host.
    */
   @Stage('checkOwner')
   async checkOwner() {
     const { subscription } = this.state;
     if (this.state.outcome || !subscription) return;
-    const waited = this.input.delivery.ownerWaitSince !== undefined;
-    if (!isWorkloadOwned(subscription.subscriber) && !waited) return;
+    const { subscriber } = subscription;
+    const waited = this.input.delivery.ownerWaitSince !== undefined || subscriber.idJagEntry !== undefined;
+    if (!isWorkloadOwned(subscriber) && !waited) return;
     const check = await this.checkAccess(subscription);
     if (check.outcome === 'failed') {
       this.logger.warn(`checkOwner: the access of subscription ${subscription.id} could not be checked`, check.error);
