@@ -7,7 +7,7 @@
  */
 
 import type { Type } from '@frontmcp/di';
-import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
+import { isOverLimits, safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import type { CallToolResult } from '@frontmcp/protocol';
 import { namespacedName, uncountedKeywordIn } from '@frontmcp/utils';
 
@@ -125,6 +125,7 @@ function packageJsonSchema(schema: JsonSchema): StandardSchemaV1 {
     const unmatched = limit?.(value);
     if (unmatched) return { issues: unmatched };
     const read = reader && safeParseInput(reader, value);
+    if (read && !read.success && isOverLimits(read.error)) return { issues: read.error.issues };
     const filled = read?.success ? read.data : value;
     const issues = check(filled);
     if (!issues) return { value: filled };
