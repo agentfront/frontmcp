@@ -74,8 +74,11 @@ export function dynamicRefIn(schema: unknown, reader: SchemaReader): unknown {
 /** A text can need so many characters without being a long one. */
 export const SLOW_TEXT_LENGTH = 1_000;
 
-/** The most steps that the search for slow patterns can take in a minute. */
-const MAX_SEARCH_STEPS = 3 * MAX_MATCH_STEPS;
+/**
+ * The most steps that the search for slow patterns can take in a minute: as many as all texts of a value. It only finds
+ * what a warning names. Many patterns take none of them, and one such as `^[^,]+(,\s*[^,]+)*$` some hundred thousand.
+ */
+const MAX_SEARCH_STEPS = MAX_MATCH_STEPS;
 const searched = { since: 0, steps: 0 };
 /** Whether a pattern was found to be slow: schemas repeat their patterns. A long one is known in its schema only. */
 const tried = new Map<string, boolean>();
