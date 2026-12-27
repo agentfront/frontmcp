@@ -136,6 +136,24 @@ describe('esm-record-builders', () => {
       expect(await parse(schema, { item: 'tea' })).toEqual({ success: true, data: { item: 'tea', count: 1 } });
     });
 
+    it('refuses arguments with too many levels, and fills in the defaults of all others', async () => {
+      const node = { type: 'object', properties: { size: { default: 1 }, next: { $ref: '#/$defs/node' } } };
+      const schema = {
+        type: 'object',
+        properties: { unit: { default: 'kg' }, node: { $ref: '#/$defs/node' } },
+        $defs: { node },
+      };
+      const nodeOf = (levels: number, fields: object): object =>
+        levels > 1 ? { ...fields, next: nodeOf(levels - 1, fields) } : fields;
+
+      expect(await parse(schema, { node: nodeOf(20, {}) })).toEqual({
+        success: true,
+        data: { unit: 'kg', node: nodeOf(20, { size: 1 }) },
+      });
+      const { error } = await parse(schema, { node: nodeOf(300, {}) });
+      expect(error?.issues.map(({ message }) => message)).toEqual(['the value has too many levels']);
+    });
+
     it.each([
       ['not', { properties: { item: { type: 'string', not: { enum: ['none'] } } } }, { item: 'none' }],
       [
