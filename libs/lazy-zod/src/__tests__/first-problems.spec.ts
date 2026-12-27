@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import * as mini from 'zod/mini';
 
-import { safeParseInput, safeParseInputAsync } from '../index';
+import { z as lazyZ, safeParseInput, safeParseInputAsync } from '../index';
 
 const NOTE = 'the value is large: there can be more problems than the ones named';
 const COUNT = 4_100;
@@ -211,13 +211,498 @@ describe('the first problems of a large value', () => {
     });
   });
 
-  it('uses the schema itself for a value that is too deep for the copy', () => {
+  it('throws an error of the stack in a function of the host too, and calls it once', () => {
     const check = jest.fn().mockImplementationOnce(() => {
       throw new RangeError('Maximum call stack size exceeded');
     });
     const schema = z.array(z.string()).refine(check.mockReturnValue(true));
 
+    expect(() => safeParseInput(schema, listOf('a'))).toThrow(RangeError);
+    expect(check).toHaveBeenCalledTimes(1);
     expect(safeParseInput(schema, listOf('a')).success).toBe(true);
+  });
+
+  /** A schema without a copy. */
+  const replaced = z.object({ id: z.string() });
+  const { run } = replaced._zod;
+  replaced._zod.run = (payload, ctx) => run(payload, ctx);
+
+  describe('answers each value by itself, whatever was parsed before,', () => {
+    const late = z.array(
+      z.preprocess(
+        (value) => value,
+        z.lazy(() => replaced),
+      ),
+    );
+    const twice = ids.superRefine(async () => undefined).superRefine(async () => undefined);
+
+    it.each<[string, z.ZodType, unknown, number]>([
+      ['with a part that is not copied', late, [{ id: 'a' }], 1],
+      // The schema itself reads the value too
+      ['with two async functions of one schema', twice, ['a'], 2],
+    ])('%s', async (_name, part, value, calls) => {
+      const check = jest.fn(async () => true);
+      const later = z.preprocess(async (items) => items, ids);
+      const short = z.array(z.string().min(2)).superRefine(() => undefined);
+      const keys = z.record(z.string().regex(/^a/), z.any());
+      const optional = z.object({ short, keys }).partial().shape;
+      const schema = z.object({ first: z.string().refine(check), part, items: ids, later, ...optional });
+      const input = { first: 'a', part: value, items: listOf('a'), later: [] };
+
+      for (let round = 0; round < 3; round++) {
+        check.mockClear();
+        expect((await safeParseInputAsync(schema, input)).data).toEqual(input);
+        expect(check).toHaveBeenCalledTimes(calls);
+
+        for (const wrong of [{ items: listOf(1) }, { later: listOf(1) }]) {
+          check.mockClear();
+          expect(messagesOf(await safeParseInputAsync(schema, { ...input, ...wrong }))).toEqual([wrongText, NOTE]);
+          expect(check).toHaveBeenCalledTimes(1);
+        }
+        for (const wrong of [{ short: listOf('a') }, { keys: recordOf(1) }]) {
+          check.mockClear();
+          const messages = messagesOf(await safeParseInputAsync(schema, { ...input, ...wrong }));
+          expect(messages?.length).toBeLessThan(COUNT);
+          expect(messages?.at(-1)).toBe(NOTE);
+          expect(check).toHaveBeenCalledTimes(1);
+        }
+      }
+
+      const failure = new Error('only once');
+      check.mockRejectedValueOnce(failure);
+      await expect(safeParseInputAsync(schema, input)).rejects.toBe(failure);
+      expect((await safeParseInputAsync(schema, input)).data).toEqual(input);
+    });
+
+    it('names the first wrong key of a record that is the whole schema', async () => {
+      const check = jest.fn(() => true);
+      const schema = z.record(z.string().regex(/^a/).refine(check), twice);
+      const right = Object.fromEntries(Array.from({ length: COUNT }, (_, i) => [`a${i}`, []]));
+
+      expect((await safeParseInputAsync(schema, { ...right, a: ['a'] })).success).toBe(true);
+      check.mockClear();
+      const wrong = Object.fromEntries(Array.from({ length: COUNT }, (_, i) => [`b${i}`, []]));
+      expect(messagesOf(await safeParseInputAsync(schema, { a: ['a'], ...wrong }))).toEqual([
+        'Invalid key in record',
+        NOTE,
+      ]);
+      // For the right key and the first wrong one
+      expect(check).toHaveBeenCalledTimes(2);
+    });
+
+    it('and does not call the function of a list that is the whole schema for more than 4,000 problems', async () => {
+      const see = jest.fn();
+      const schema = z.tuple([twice], z.string().min(2)).superRefine(see);
+
+      expect((await safeParseInputAsync(schema, [['a'], ...listOf('ab')])).success).toBe(true);
+      see.mockClear();
+      expect((await safeParseInputAsync(schema, [['a'], ...listOf('a')])).success).toBe(false);
+      expect(see).not.toHaveBeenCalled();
+    });
+
+    describe('and refuses one with too many problems if a function can have changed the answer', () => {
+      const node = z.object({
+        tags: ids.optional(),
+        get next() {
+          return node.optional();
+        },
+      });
+      const slow = z.object({
+        tags: ids.optional(),
+        get next(): z.ZodType {
+          return z.preprocess(async (value) => value, slow.optional());
+        },
+      });
+      const wrongAt = (levels: number, tags: unknown[]) => {
+        let value: object = { tags };
+        for (let i = 1; i < levels; i++) value = { next: value };
+        return value;
+      };
+
+      it.each<[string, z.ZodType, unknown, z.ZodType, [number, number, boolean, number][]]>([
+        [
+          'two async functions',
+          twice,
+          ['a'],
+          node,
+          [
+            [60, 5, true, 2],
+            [160, 100, false, 1],
+            [60, 5, true, 2],
+          ],
+        ],
+        [
+          'a part that is not copied',
+          late,
+          [{ id: 'a' }],
+          node,
+          [
+            [60, 5, true, 1],
+            [160, 100, true, 1],
+          ],
+        ],
+        // A union does not wait for an option if another one fits
+        [
+          'an option that is still read',
+          twice,
+          ['a'],
+          slow,
+          [
+            [60, 5, true, 2],
+            [160, 100, false, 1],
+          ],
+        ],
+      ])('%s', async (_name, part, own, option, rounds) => {
+        const check = jest.fn(() => true);
+        const schema = z.object({ first: z.string().refine(check), part, any: z.union([option, z.any()]), items: ids });
+
+        for (const [levels, count, isTaken, calls] of rounds) {
+          check.mockClear();
+          const value = { first: 'a', part: own, any: wrongAt(levels, Array(count).fill(1)), items: listOf('a') };
+          const parsed = await safeParseInputAsync(schema, value);
+          expect(isTaken ? parsed.data : messagesOf(parsed)).toEqual(isTaken ? value : [NOTE]);
+          expect(check).toHaveBeenCalledTimes(calls);
+        }
+      });
+    });
+
+    it('and calls a function only for what the schema itself comes to', () => {
+      const [other, seen] = [jest.fn(() => true), jest.fn((_value: unknown) => true)];
+      const lateOf = () =>
+        z.object({
+          get late() {
+            return replaced.optional();
+          },
+          row: z.string().refine(other),
+        });
+      const input = { items: listOf('a'), part: { late: { id: 'a' }, row: 'b' } };
+
+      const parts: z.ZodType[] = [z.union([lateOf(), z.any().refine(() => other())]), lateOf().catch({ row: '' })];
+      for (const part of parts) {
+        other.mockClear();
+        seen.mockClear();
+        const schema = z.object({ items: ids, part: part.refine(seen) });
+        expect(safeParseInput(schema, input).data).toEqual(input);
+        expect(other).toHaveBeenCalledTimes(1);
+        expect(seen.mock.calls).toEqual([[input.part]]);
+      }
+
+      // Zod drops the problem that a missing field has
+      seen.mockClear();
+      const part = { row: 'b' };
+      expect(safeParseInput(z.object({ items: ids, part: lateOf().refine(seen) }), { ...input, part }).data).toEqual({
+        ...input,
+        part,
+      });
+      expect(seen.mock.calls).toEqual([[part]]);
+    });
+
+    it('but reads a value once for one async function beside others', async () => {
+      const calls = jest.fn();
+      const part = ids.superRefine(() => calls()).superRefine(async () => calls());
+
+      await safeParseInputAsync(z.object({ items: ids, part }), { items: listOf('a'), part: [] });
+      expect(calls).toHaveBeenCalledTimes(2);
+    });
+
+    it('where the stack has little room left', () => {
+      const parse = () => messagesOf(safeParseInput(ids, listOf(1)));
+      const within = (count: number, run: () => unknown): unknown => run.apply(undefined, Array(count) as []);
+
+      expect(within(10, parse)).toHaveLength(2);
+      expect(within(30_000, () => within(30_000, parse))).toHaveLength(COUNT);
+    });
+  });
+
+  describe('with many levels', () => {
+    const REFUSAL = [{ code: 'custom', path: [], message: 'the value has too many levels' }];
+    const node = z.object({
+      get next() {
+        return node.optional();
+      },
+    });
+    const filter = z.union([
+      z.object({ is: z.string() }),
+      z.object({
+        get and() {
+          return z.array(filter);
+        },
+      }),
+    ]);
+    const nested = <T>(levels: number, wrap: (value: T) => T, value: T): T =>
+      levels > 1 ? nested(levels - 1, wrap, wrap(value)) : value;
+    const deep = (levels: number) => nested<object>(levels, (next) => ({ next }), {});
+
+    it.each<[string, z.ZodType, (levels: number) => unknown, number]>([
+      ['an object with an optional field', node, deep, 250],
+      ['a filter', filter, (levels) => nested<object>(levels, (part) => ({ and: [part] }), { is: 'a' }), 166],
+      ['any JSON', z.json(), (levels) => nested<unknown>(levels, (part) => ({ part }), 'a'), 166],
+    ])('is read up to a limit, and refused above it, be it large or small: %s', async (_name, part, valueOf, most) => {
+      const schema = z.object({ part, items: ids });
+
+      for (const items of [['a'], listOf('a')]) {
+        const [value, deeper] = [most, most + 1].map((levels) => ({ part: valueOf(levels), items }));
+        expect(safeParseInput(schema, value).data).toEqual(value);
+        expect((await safeParseInputAsync(schema, value)).data).toEqual(value);
+        for (const parsed of [safeParseInput(schema, deeper), await safeParseInputAsync(schema, deeper)]) {
+          expect(parsed.data).toBeUndefined();
+          expect(parsed.error?.issues).toEqual(REFUSAL);
+        }
+      }
+    });
+
+    it('is refused with one problem beside others, and where the schema would take another value', () => {
+      const part = z.union([node, z.any()]).catch({});
+
+      for (const items of [[1, 1], listOf(1)]) {
+        const parsed = safeParseInput(z.object({ part, items: ids }), { part: deep(300), items });
+        expect(parsed.error?.issues).toEqual(REFUSAL);
+      }
+    });
+
+    it('names the first problems only, also with fewer parts, and all of them with few levels', async () => {
+      const schema = z.object({ part: node, items: ids });
+      const valueOf = (levels: number) => ({ part: deep(levels), items: Array(100).fill(1) });
+
+      for (const parseOf of [safeParseInput, safeParseInputAsync]) {
+        expect((await parseOf(schema, valueOf(50))).error?.issues).toEqual(schema.safeParse(valueOf(50)).error?.issues);
+        expect(messagesOf(await parseOf(schema, valueOf(60)))).toEqual([wrongText, NOTE]);
+      }
+
+      // An ordinary tree: about 500 objects at 8 levels
+      const tree = z.object({
+        id: z.string(),
+        get parts() {
+          return z.array(tree);
+        },
+      });
+      const treeOf = (levels: number): object => ({
+        id: levels,
+        parts:
+          levels > 1 ? [treeOf(levels - 1), ...(levels > 2 ? [treeOf(levels - 2)] : []), { id: 1, parts: [] }] : [],
+      });
+      const { issues } = tree.safeParse(treeOf(8)).error as z.ZodError;
+      expect(issues.length).toBeGreaterThan(50);
+      expect(safeParseInput(tree, treeOf(8)).error?.issues).toEqual(issues);
+    });
+
+    describe('and many problems', () => {
+      const names = Array.from({ length: 20 }, (_, index) => `field${index}`);
+      const fields = Object.fromEntries(names.map((name) => [name, z.string()]));
+      const full = z.object({
+        ...fields,
+        get next() {
+          return full.optional();
+        },
+      });
+      const noted = z.object({
+        notes: z.array(z.string().min(2)).optional(),
+        get next() {
+          return noted.optional();
+        },
+      });
+      const notedOf = (levels: number, notes: unknown[]) => nested<object>(levels, (next) => ({ next }), { notes });
+
+      const last = z.object({
+        get next() {
+          return last.optional();
+        },
+        ...fields,
+      });
+      const waiting = z.object({
+        id: z.string().refine(async () => true),
+        ...fields,
+        get next() {
+          return waiting.optional();
+        },
+      });
+      const waitingOf = (levels: number) => nested<object>(levels, (next) => ({ id: 'a', next }), { id: 'a' });
+
+      it.each<[string, z.ZodType, (levels: number) => object, typeof safeParseInputAsync]>([
+        ['before the one that leads back', full, deep, async (schema, value) => safeParseInput(schema, value)],
+        ['after it', last, deep, async (schema, value) => safeParseInput(schema, value)],
+        ['of parts with an async check', waiting, waitingOf, safeParseInputAsync],
+      ])('names a few of the missing fields only: %s', async (_name, schema, valueOf, parseOf) => {
+        expect(messagesOf(await parseOf(schema, valueOf(25)))).toHaveLength(500);
+        const parsed = await parseOf(schema, valueOf(110));
+        const issues = parsed.error?.issues ?? [];
+        expect(issues.length).toBeLessThan(100);
+        expect(issues[0]).toMatchObject({ code: 'invalid_type', path: expect.arrayContaining(['field0']) });
+        expect(issues.at(-1)?.message).toBe(NOTE);
+      });
+
+      it('gives a function fewer of them the more levels they are down', async () => {
+        const forgive = jest.fn((_value: unknown, ctx: { issues: unknown[] }) => void (ctx.issues.length = 0));
+        const schema = noted.superRefine(forgive);
+
+        for (const parseOf of [safeParseInput, safeParseInputAsync]) {
+          for (const [levels, count] of [
+            [15, 4_000],
+            [200, 100],
+          ]) {
+            const value = notedOf(levels, Array(count).fill('b'));
+            expect((await parseOf(schema, value)).data).toEqual(value);
+          }
+          expect(forgive).toHaveBeenCalledTimes(2);
+          expect((await parseOf(schema, notedOf(200, Array(200).fill('b')))).success).toBe(false);
+          expect(forgive).toHaveBeenCalledTimes(2);
+          forgive.mockClear();
+        }
+      });
+
+      it('gives the function of a catch fewer of them too, and names the first ones of an intersection', async () => {
+        const count = noted.catch((({ error }: { error: z.ZodError }) => error.issues.length) as never);
+        const sides = noted.and(z.looseObject({ id: z.string().optional() }));
+        const schema = z.object({ count, sides: sides.optional() });
+
+        for (const parseOf of [safeParseInput, safeParseInputAsync]) {
+          const countOf = async (levels: number, wrong: number) =>
+            Number((await parseOf(schema, { count: notedOf(levels, Array(wrong).fill(1)) })).data?.count);
+          expect([await countOf(60, 200), await countOf(200, 100)]).toEqual([200, 100]);
+          expect(await countOf(240, 150)).toBeLessThan(150);
+
+          const value = { count: {}, sides: notedOf(240, Array(5).fill(1)) };
+          expect(messagesOf(await parseOf(schema, value))).toEqual([wrongText, NOTE]);
+          const right = { count: {}, sides: { ...notedOf(240, ['ab']), id: 'a' } };
+          expect((await parseOf(schema, right)).data).toEqual(right);
+        }
+      });
+
+      it('takes a value that another option fits, and a catch replaces one that does not', async () => {
+        const value = { notes: ['ab'], next: deep(110) };
+        const strict = z.strictObject({
+          get next() {
+            return strict.optional();
+          },
+        });
+        const rows = Array.from({ length: 2 }, () => ({ extra: 1, next: deep(110) }));
+
+        for (const parseOf of [safeParseInput, safeParseInputAsync]) {
+          expect((await parseOf(z.union([full, noted]), value)).data).toEqual(value);
+          expect((await parseOf(z.union([z.array(full), z.array(z.looseObject({}))]), rows)).data).toEqual(rows);
+          const calls = jest.fn(() => true);
+          const beside = z.object({ first: z.string().refine(calls), rows: z.array(full).catch([]) });
+          expect((await parseOf(beside, { first: 'a', rows })).data).toEqual({ first: 'a', rows: [] });
+          expect(calls).toHaveBeenCalledTimes(1);
+
+          const extra = Array.from({ length: 2 }, () => nested<object>(240, (next) => ({ extra: 1, next }), {}));
+          const { error } = await parseOf(z.array(strict).pipe(z.array(z.any())), extra);
+          expect(error?.issues[0].message).toBe('Unrecognized key: "extra"');
+          expect(error?.issues.length).toBeLessThan(300);
+          expect((await parseOf(z.union([full, full]), value)).success).toBe(false);
+
+          // A transform behind the pipe could take the unknown keys away, but is not called for so many: refused in doubt
+          const forgive = jest.fn((_rows: unknown, ctx: { issues: unknown[] }) => (ctx.issues.length = 0));
+          const forgiven = z.array(strict).pipe(z.any().transform(forgive)).catch(1);
+          expect(messagesOf(await parseOf(forgiven, extra))).toEqual([NOTE]);
+          expect(forgive).not.toHaveBeenCalled();
+        }
+      });
+    });
+
+    it.each<[string, (key: z.ZodString) => z.ZodType, (deepOne: object) => unknown]>([
+      [
+        'a map',
+        (key) => z.preprocess((rows) => new Map(rows as [string, object][]), z.map(key, node)),
+        (deepOne) => [
+          ['first', deepOne],
+          ['later', {}],
+        ],
+      ],
+      ['a loose record', (key) => z.looseRecord(key, node), (deepOne) => ({ first: deepOne, later: {} })],
+      [
+        'a set',
+        (key) => z.preprocess((rows) => new Set(rows as unknown[]), z.set(z.union([key, node]))),
+        (deepOne) => [deepOne, 'later'],
+      ],
+      [
+        'the keys that a record names',
+        (key) => z.record(z.enum(['first', 'later']).check(z.refine((name) => key.safeParse(name).success)), node),
+        (deepOne) => ({ first: deepOne, later: {} }),
+      ],
+      ['a side', (key) => z.intersection(z.object({ a: node }), z.object({ b: key })), (a) => ({ a, b: 'later' })],
+      [
+        'the other side',
+        (key) => z.intersection(node, z.any().check(z.refine(() => key.safeParse('later').success))),
+        (deepOne) => deepOne,
+      ],
+    ])('reads no other part of %s after them', async (_name, schemaOf, valueOf) => {
+      const check = jest.fn((_value: string) => true);
+      const schema = schemaOf(z.string().refine(check) as z.ZodString);
+
+      expect(safeParseInput(schema, valueOf(deep(300))).error?.issues).toEqual(REFUSAL);
+      expect((await safeParseInputAsync(schema, valueOf(deep(300)))).error?.issues).toEqual(REFUSAL);
+      expect(check).not.toHaveBeenCalledWith('later');
+      expect(safeParseInput(schema, valueOf(deep(20))).success).toBe(true);
+    });
+
+    it('is refused beside two async functions that see the problems too', async () => {
+      const own = ids.superRefine(async () => undefined).superRefine(async () => undefined);
+      const id = z.string().refine(async () => {
+        for (let turns = 0; turns < 20; turns++) await null;
+        return true;
+      });
+      const chain = z.object({
+        get next() {
+          return chain.optional();
+        },
+        // Only an option of a union, far down, has too many levels
+        end: z.union([z.object({ id, node }), z.string()]).optional(),
+      });
+      const valueOf = (levels: number) => ({
+        own: ['a'],
+        chain: nested<object>(240, (next) => ({ next }), { end: { id: 'a', node: deep(levels) } }),
+      });
+
+      const schema = z.object({ own, chain });
+      expect((await safeParseInputAsync(schema, valueOf(12))).error?.issues).toEqual(REFUSAL);
+      expect((await safeParseInputAsync(schema, valueOf(2))).success).toBe(true);
+    });
+
+    it('is taken where the schema does not go into it', () => {
+      const value = { any: deep(3_000), other: deep(3_000), made: deep(3_000), items: ['a'] };
+      const made = z.any().transform((part: { next: object }) => Object.keys(part.next));
+      const schema = z.object({ any: z.any(), other: z.unknown(), made, items: ids });
+
+      for (const items of [['a'], listOf('a')]) {
+        const { success, data } = safeParseInput(schema, { ...value, items });
+        expect([success, data?.any === value.any, data?.made]).toEqual([true, true, ['next']]);
+      }
+    });
+
+    it('calls no function of the host once it is refused', async () => {
+      const calls = jest.fn((_value: unknown) => true);
+      const text = z.string().refine(calls);
+      const { and, or, rest } = {
+        and: z.object({ part: node, text, missing: z.any().refine(calls) }).refine(calls),
+        or: z.object({
+          part: z
+            .union([node, z.any().refine(calls)])
+            .catch({})
+            .refine(calls),
+          text,
+        }),
+        rest: z.record(z.string(), z.union([node, text])).transform(calls),
+      };
+      const replaced = z.object({ part: node.catch(calls as never), text });
+
+      for (const pad of [[], listOf('a')]) {
+        for (const schema of [and, or, rest, replaced]) {
+          const value = { value: { part: deep(300), text: 'a' }, pad };
+          const whole = z.object({ value: schema, pad: z.any(), after: z.preprocess(calls, z.any()) });
+          expect(safeParseInput(whole, value).error?.issues).toEqual(REFUSAL);
+          expect((await safeParseInputAsync(whole, value)).error?.issues).toEqual(REFUSAL);
+        }
+      }
+      expect(calls).not.toHaveBeenCalled();
+
+      const wait = z.preprocess(async (value) => value, z.any().refine(calls));
+      await safeParseInputAsync(z.object({ wait, part: node }), { wait: 'a', part: deep(300) });
+      expect(calls).not.toHaveBeenCalled();
+
+      safeParseInput(z.record(z.string().refine(calls), node), { part: deep(300), next: {} });
+      expect(calls.mock.calls).toEqual([['part']]);
+    });
   });
 
   it('names the first problems of items with an async check', async () => {
@@ -278,25 +763,11 @@ describe('the first problems of a large value', () => {
       return schema;
     };
 
-    it.each<[string, () => z.ZodType]>([
+    it.each<[string, () => z.ZodType, unknown?]>([
       ['the list', () => older(z.array(z.string()))],
       ['an item', () => z.array(older(z.string()))],
       ['a part without a version', () => z.array(older(z.string(), undefined))],
       ['the keys of a record', () => z.array(z.string().or(z.record(older(z.string()), z.string())))],
-      ['a part behind a lazy', () => z.array(z.string().or(z.lazy(() => older(z.string()))))],
-      [
-        'a field that is a getter',
-        () =>
-          z.array(
-            z.string().or(
-              z.object({
-                get id() {
-                  return older(z.string());
-                },
-              }),
-            ),
-          ),
-      ],
     ])('%s', async (_part, schemaOf) => {
       const [schema, other] = [schemaOf(), schemaOf()];
 
@@ -305,6 +776,26 @@ describe('the first problems of a large value', () => {
         expect(messagesOf(await safeParseInputAsync(other, listOf(1)))).toHaveLength(COUNT);
       }
       expect(safeParseInput(schema, listOf('a')).success).toBe(true);
+    });
+
+    it('but names the first problems if the parse comes to that part later', async () => {
+      const behind = z.array(z.string().or(z.lazy(() => older(z.string()))));
+      const field = z.object({
+        get id() {
+          return older(z.string());
+        },
+      });
+
+      for (const [schema, wrong, right] of [
+        [behind, 1, 'a'],
+        [z.array(field), { id: 1 }, { id: 'a' }],
+      ] as [z.ZodType, unknown, unknown][]) {
+        for (let parses = 0; parses < 2; parses++) {
+          expect(messagesOf(safeParseInput(schema, listOf(wrong)))).toHaveLength(2);
+          expect(messagesOf(await safeParseInputAsync(schema, listOf(wrong)))).toHaveLength(2);
+        }
+        expect(safeParseInput(schema, listOf(right)).success).toBe(true);
+      }
     });
   });
 
@@ -560,6 +1051,34 @@ describe('the first problems of a large value', () => {
       expect(forgive).toHaveBeenCalledTimes(2);
     });
 
+    it('gets up to 4,000 problems of both sides of an intersection', async () => {
+      const [left, right] = [z.object({ one: z.array(short) }), z.object({ two: z.array(short) })];
+      const schema = z.intersection(left, right).superRefine(forgive);
+      const valueOf = (count: number) => ({ one: Array(2_000).fill('b'), two: Array(count).fill('b') });
+
+      for (const parseOf of [safeParseInput, safeParseInputAsync]) {
+        forgive.mockClear();
+        expect((await parseOf(schema, valueOf(2_000))).success).toBe(true);
+        // Each value has its own count
+        expect((await parseOf(z.array(schema), [valueOf(100), valueOf(100)])).success).toBe(true);
+        expect(forgive).toHaveBeenCalledTimes(3);
+        expect((await parseOf(schema, valueOf(2_001))).success).toBe(false);
+        expect(forgive).toHaveBeenCalledTimes(3);
+      }
+    });
+
+    it('gets the problems that functions add to the items among these, but not those added to the value itself', () => {
+      const add = (count: number) => (_value: unknown, ctx: z.RefinementCtx) => {
+        for (let i = 0; i < count; i++) ctx.addIssue({ code: 'custom', message: 'added' });
+      };
+      const texts = listOf('a');
+
+      expect(safeParseInput(ids.superRefine(add(COUNT)).superRefine(forgive), texts).success).toBe(true);
+      expect(forgive).toHaveBeenCalledTimes(1);
+      expect(safeParseInput(z.array(z.string().superRefine(add(1))).superRefine(forgive), texts).success).toBe(false);
+      expect(forgive).toHaveBeenCalledTimes(1);
+    });
+
     it('is not called with more in an option of a union, and the schema itself decides if another one fits or a catch does', () => {
       const [checked, texts] = [z.array(short).superRefine(forgive), Array(5_000).fill('a')];
 
@@ -569,6 +1088,162 @@ describe('the first problems of a large value', () => {
       expect(safeParseInput(checked.or(other), texts).data).toEqual(texts);
       expect(safeParseInput(checked.catch([]), texts).data).toEqual(texts);
       expect(forgive).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['zod', z],
+      ['lazy-zod', lazyZ as unknown as typeof z],
+    ])('can compare the schema of a problem with its own, with the z of %s', async (_name, from) => {
+      const without = (name: 'inst' | 'schema', schemaOf: () => unknown) =>
+        ((ctx: { issues: { inst?: unknown; schema?: unknown }[] }) => {
+          ctx.issues = ctx.issues.filter((issue) => issue[name] !== schemaOf());
+        }) as never;
+      const plainRow = from.strictObject({ id: from.string() });
+      const row = plainRow.refine(({ id }) => id !== 'x').check(() => undefined);
+      const own: z.ZodType = from.strictObject({ items: ids }).check(without('inst', () => own));
+      const second: z.ZodType = from
+        .strictObject({ items: ids, row: z.any() })
+        .refine(() => false)
+        .check(without('schema', () => second));
+      const late: z.ZodType = from
+        .strictObject({ items: ids, row: row.refine(async () => true) })
+        .check(without('inst', () => late));
+      const isTaken = async (schema: z.ZodType, value: object) => {
+        const large = { items: listOf('a'), ...value };
+        return [(await schema.safeParseAsync(large)).success, (await safeParseInputAsync(schema, large)).success];
+      };
+      const beside = (part: z.ZodType) => from.strictObject({ items: ids, row: part });
+
+      expect(await isTaken(beside(row).check(without('inst', () => row)), { row: { id: 'a', more: 1 } })).toEqual([
+        true,
+        true,
+      ]);
+      expect(await isTaken(beside(row).check(without('schema', () => row)), { row: { id: 'x' } })).toEqual([
+        true,
+        true,
+      ]);
+      expect(await isTaken(own, { more: 1 })).toEqual([true, true]);
+      expect(await isTaken(second, { row: {} })).toEqual([true, true]);
+      expect(await isTaken(late, { row: { id: 'a' }, more: 1 })).toEqual([true, true]);
+      // A schema of lazy-zod is not the one that Zod names
+      const [isIt, isItHere] = await isTaken(beside(plainRow).check(without('inst', () => plainRow)), {
+        row: { id: 'a', more: 1 },
+      });
+      expect(isItHere).toBe(isIt);
+
+      const named: z.ZodType = from
+        .strictObject({}, { error: (issue) => (issue.inst === named ? 'a wrong row' : 'another') })
+        .check(() => undefined);
+      expect(messagesOf(safeParseInput(beside(named), { items: listOf('a'), row: { more: 1 } }))).toEqual([
+        'a wrong row',
+        NOTE,
+      ]);
+    });
+
+    describe('can compare it in the last of several async functions', () => {
+      type Context = { issues: { schema?: unknown }[] };
+      const wait = async (turns: number) => {
+        for (let i = 0; i < turns; i++) await null;
+      };
+      /** Whether Zod and the helper take a value for which each function but the last adds a problem after its turns. */
+      const isTaken = async (turns: number[], last: (ctx: Context, own: z.ZodType) => void, first?: z.ZodType) => {
+        const own: z.ZodType = turns.reduce<z.ZodType>(
+          (schema, count, index) =>
+            schema.superRefine(async (_value, ctx) => {
+              await wait(count);
+              if (index < turns.length - 1) ctx.addIssue({ code: 'custom', message: 'x' });
+              else last(ctx as unknown as Context, own);
+            }),
+          first ?? z.array(z.string()),
+        );
+        const [schema, value] = [z.object({ items: ids, own }), { items: listOf('a'), own: [] }];
+        return [(await schema.safeParseAsync(value)).success, (await safeParseInputAsync(schema, value)).success];
+      };
+      const forgiveIfOwn = (ctx: Context, own: z.ZodType) => {
+        if (ctx.issues.some(({ schema }) => schema === own)) ctx.issues.length = 0;
+      };
+      const dropOwn = (ctx: Context, own: z.ZodType) => {
+        ctx.issues = ctx.issues.filter(({ schema }) => schema !== own);
+      };
+
+      it('once Zod has named it, and not before', async () => {
+        expect(await isTaken([0, 5], forgiveIfOwn)).toEqual([true, true]);
+        expect(await isTaken([2, 0, 2], forgiveIfOwn)).toEqual([false, false]);
+      });
+
+      it('wherever a problem comes between the end of a function and its name', async () => {
+        for (let order = 0; order < 25; order++) {
+          expect(await isTaken([order % 5, Math.floor(order / 5), 12], dropOwn)).toEqual([true, true]);
+        }
+      });
+
+      it('beside a problem that Zod drops', async () => {
+        const own: z.ZodType = ids
+          .superRefine(async (_value, ctx) => {
+            await null;
+            ctx.addIssue({ code: 'custom', message: 'x' });
+          })
+          .superRefine(async (_value, ctx) => {
+            await wait(12);
+            forgiveIfOwn(ctx as unknown as Context, own);
+          });
+        const strict = (key: string) => z.strictObject({ [key]: z.string() });
+        const parts: [z.ZodType, object][] = [
+          [ids.or(z.any()), { part: [1] }],
+          [z.preprocess(() => [1], ids.optional()), {}],
+          [strict('a').and(strict('b')), { part: { a: 'a', b: 'b' } }],
+        ];
+
+        for (const [part, value] of parts) {
+          const schema = z.object({ items: ids, part, own });
+          const input = { items: listOf('a'), own: [], ...value };
+          expect((await schema.safeParseAsync(input)).success).toBe(true);
+          expect((await safeParseInputAsync(schema, input)).success).toBe(true);
+        }
+      });
+
+      it('after an async refine()', async () => {
+        const refined = z.array(z.string()).refine(async () => false);
+
+        expect(await isTaken([9], dropOwn, refined)).toEqual([true, true]);
+      });
+    });
+
+    it('gets up to 4,000 problems with those of missing fields, but without those of optional ones', () => {
+      const isTaken = (missing: number, field: z.ZodType) => {
+        const fields = Object.fromEntries(Array.from({ length: missing }, (_, i) => [`f${i}`, field]));
+        const schema = z.object({ items: ids, ...fields, id: short }).superRefine(forgive);
+        return safeParseInput(schema, { items: listOf('a'), id: 'a' }).success;
+      };
+
+      const text = z.coerce.string().min(20);
+      expect([isTaken(3_999, text), isTaken(4_000, text)]).toEqual([true, false]);
+      expect(
+        isTaken(
+          4_001,
+          z
+            .string()
+            .optional()
+            .refine(() => false),
+        ),
+      ).toBe(true);
+    });
+
+    it('gets up to 4,000 problems of an object with async and other fields', async () => {
+      const text = z.string().min(3);
+      const isTaken = async (count: number) => {
+        const names = Array.from({ length: count }, (_, i) => `f${i}`);
+        const shape = Object.fromEntries(names.map((name, i) => [name, i % 2 ? text : text.refine(async () => true)]));
+        const value = Object.fromEntries(names.map((name) => [name, 'a']));
+        return (
+          await safeParseInputAsync(z.object({ ...shape, items: ids }).superRefine(forgive), {
+            ...value,
+            items: listOf('a'),
+          })
+        ).success;
+      };
+
+      expect([await isTaken(4_000), await isTaken(4_001)]).toEqual([true, false]);
     });
 
     it('gets the problems of an option only if Zod takes them from the union', () => {
@@ -748,28 +1423,111 @@ describe('the first problems of a large value', () => {
     });
 
     const node: z.ZodType = z.looseObject({
+      note: z.string().min(2).optional(),
       get child() {
         return z.optional(node);
       },
     });
+    const another: z.ZodType = z.looseObject({
+      get child() {
+        return z.optional(another);
+      },
+      note: z.string().transform(String).optional(),
+    });
+    let made = 0;
+    const endless = (): z.ZodType => {
+      made++;
+      return z.looseObject({
+        get child() {
+          return z.optional(endless());
+        },
+      });
+    };
+    const nested: z.ZodType = z.looseObject({
+      note: z.string().min(2).optional(),
+      get child() {
+        return z.optional(nested.and(z.looseObject({ id: z.string().optional() })));
+      },
+    });
 
     it.each<[string, z.ZodType]>([
-      ['a z.lazy()', z.looseObject({ child: z.lazy(() => z.string()).optional() })],
+      ['a getter', node],
+      ['a getter with another intersection', nested],
+      ['a z.lazy()', z.lazy(() => node)],
+      ['a z.lazy() in a list', z.looseObject({ child: z.looseObject({ children: z.array(z.lazy(() => node)) }) })],
+      ['any JSON', z.json()],
+    ])('names the first problems if a side leads back to itself by %s', (_what, side) => {
+      const values = [
+        { id: 'a', child: { note: 'ab', child: { children: [{}], note: 'cd' } } },
+        { id: 'a', child: { note: 'a', children: [{ note: 'b' }, { note: 'c' }] } },
+        { id: 'a', child: 1 },
+      ];
+      const schemas: z.ZodType[] = [z.intersection(base, side), z.intersection(z.intersection(side, more), side)];
+      for (const schema of schemas) {
+        for (const value of values) {
+          const whole = { ...value, rows: listOf('a') };
+          const expected = schema.safeParse(whole);
+          const parsed = safeParseInput(schema, whole);
+          expect(parsed.data).toEqual(expected.data);
+          expect(messagesOf(parsed)?.slice(0, -1)).toEqual(messagesOf(expected));
+        }
+      }
+      const parsed = safeParseInput(z.intersection(base, side), { id: 'a', rows: listOf(1), child: {} });
+      expect(messagesOf(parsed)?.at(-1)).toBe(NOTE);
+      expect(messagesOf(parsed)?.length).toBeLessThan(5);
+    });
+
+    it.each<[string, z.ZodType]>([
+      ['a z.lazy() with a transform', z.looseObject({ child: z.lazy(() => z.string().transform(String)).optional() })],
       ['a rule for the keys', z.record(z.string().regex(/^[a-z]+$/), z.any())],
       ['a transform', z.looseObject({ note: z.string().transform(String).optional() })],
       ['a map', z.looseObject({ map: z.map(z.string(), z.string()).optional() })],
-      ['a part that leads back', node],
+      ['a part that leads back, and a transform', another],
+      ['a part that is a new one each time', endless()],
     ])('is parsed with the schema itself if a side has %s', (_what, side) => {
       for (const schema of [z.intersection(base, side), z.intersection(z.intersection(side, more), base)]) {
         expect(messagesOf(safeParseInput(schema, { id: 'a', rows: listOf(1) }))?.length).toBeGreaterThanOrEqual(COUNT);
       }
+      // It does not look for the end of a schema without one
+      expect(made).toBeLessThan(5_000);
     });
   });
 
-  it('gives the function of a catch every problem', () => {
-    const tags = z.array(z.number()).catch(({ error }) => [error.issues.length]);
+  it('gives the function of a catch the first 4,000 problems, as Zod does', async () => {
+    const problems = jest.fn((ctx: { error: { issues: unknown[] } }) => ctx.error.issues);
+    const row = z.union([z.string().min(2), z.strictObject({ id: z.number() }), z.record(z.string().max(2), z.any())]);
+    const rows = z.array(row).catch(problems as never);
+    const lengths = z.record(z.string().max(4), z.number()).catch(problems as never);
+    const unique = (z.fromJSONSchema({ type: 'array', uniqueItems: true }) as z.ZodType).catch(problems);
+    const schema = z.object({ items: ids, rows, lengths, unique });
+    const valueOf = (count: number) => ({
+      items: listOf('a'),
+      rows: Array.from({ length: count }, (_, index) => ['b', { id: 'a', more: 1 }, { long: 1 }, 1][index % 4]),
+      lengths: Object.fromEntries(Array.from({ length: count }, (_, index) => [`key${index}`, index % 2 ? 1 : 'a'])),
+      unique: Array(count + 1).fill('a'),
+    });
 
-    expect(safeParseInput(z.object({ tags }), { tags: listOf('a') }).data).toEqual({ tags: [COUNT] });
+    for (const parseOf of [safeParseInput, safeParseInputAsync]) {
+      const value = valueOf(4_000);
+      expect((await parseOf(schema, value)).data).toEqual(schema.safeParse(value).data);
+      problems.mockClear();
+      const { data } = await parseOf(schema, valueOf(COUNT));
+      expect(problems).toHaveBeenCalledTimes(3);
+      for (const key of ['rows', 'lengths', 'unique'] as const) {
+        const seen = (data as unknown as Record<string, unknown[]>)[key].length;
+        expect([key, seen >= 4_000 && seen < COUNT]).toEqual([key, true]);
+      }
+    }
+  });
+
+  it('calls the function of a catch once for each value it replaces, whether or not it takes the problems', () => {
+    const next = jest.fn(() => 0);
+    const row = z.object({ tags: z.array(z.string()).catch(() => [`${next()}`]) });
+    const schema = z.array(row).superRefine(() => undefined);
+
+    const rows = [{ tags: ['a'] }, { tags: listOf(1) }, { tags: 1 }, { tags: [1, 'a'] }];
+    expect(safeParseInput(schema, rows).data).toEqual([{ tags: ['a'] }, ...Array(3).fill({ tags: ['0'] })]);
+    expect(next).toHaveBeenCalledTimes(3);
   });
 
   it.each<[string, (seen: (value: unknown) => boolean) => z.ZodType, unknown[]]>([
@@ -787,6 +1545,22 @@ describe('the first problems of a large value', () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(safeParseInput(schema, [first, later, ...listOf('ab')]).success).toBe(true);
     expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a map one object for a key and a value that are one, where both have the same recursive schema', () => {
+    const node = z.object({
+      id: z.string(),
+      get next() {
+        return node.optional();
+      },
+    });
+    const isSame = z
+      .preprocess((value) => new Map([[value, value]]), z.map(node, node))
+      .transform((map) => [...map].map(([key, value]) => Object.is(key, value)));
+    const schema = z.object({ items: ids, isSame });
+
+    expect(schema.parse({ items: listOf('a'), isSame: { id: 'a' } }).isSame).toEqual([true]);
+    expect(safeParseInput(schema, { items: listOf('a'), isSame: { id: 'a' } }).data?.isSame).toEqual([true]);
   });
 
   it('merges what a recursive schema made of one value inside of a union and beside it', () => {
@@ -858,7 +1632,7 @@ describe('the first problems of a large value', () => {
   it.each<[string, (node: z.ZodType) => z.ZodType, string]>([
     ['themselves', (node) => node, NOTE],
     ['in a list that the host checks', (node) => z.array(node).superRefine(() => undefined), NOTE],
-    ['through a z.lazy(), by the schema itself', (node) => z.lazy(() => node), wrongText],
+    ['through a z.lazy()', (node) => z.lazy(() => node), NOTE],
     [
       'behind a getter in a list whose check has a condition of the host, by the schema itself',
       (node) =>
