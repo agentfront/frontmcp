@@ -240,6 +240,32 @@ describe('withSequenceChecks', () => {
     expect(() => check('a')).toThrow(RAPID_ENUMERATION_MESSAGE);
   });
 
+  it('goes on with the replay after a call it refused, which the record does not hold', async () => {
+    jest.useFakeTimers({ now: 1_000_000 });
+    const replayedCalls = [
+      { callIndex: 0, toolName: 'users.list', elapsedMs: 0 },
+      { callIndex: 1, toolName: 'audit.note', elapsedMs: 1_000 },
+      { callIndex: 2, toolName: 'users.delete', elapsedMs: 60_000 },
+    ];
+    const { check } = await checkOf({}, { replayedCalls, replayedCallsResumeAtMs: 64_000 });
+    check('users.list');
+    expect(() => check('messages.send')).toThrow('EXFIL_LIST_SEND');
+
+    expect(check('audit.note')).toBe(true);
+    expect(check('users.delete')).toBe(true);
+    expect(check('messages.send')).toBe(true);
+  });
+
+  it('judges a call that differs from the record with the latest replayed call at now', async () => {
+    const replayedCalls = [
+      { callIndex: 0, toolName: 'users.list', elapsedMs: 0 },
+      { callIndex: 1, toolName: 'audit.note', elapsedMs: 60_000 },
+    ];
+    const { check } = await checkOf({}, { replayedCalls, replayedCallsResumeAtMs: 90_000 });
+    check('users.list');
+    expect(() => check('messages.send')).toThrow('EXFIL_LIST_SEND');
+  });
+
   it('runs live from the first call that differs from the record', async () => {
     const replayedCalls = [
       { callIndex: 0, toolName: 'a', elapsedMs: 0 },

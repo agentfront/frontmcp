@@ -166,6 +166,8 @@ function stoppedBySandbox(
   return error.message.startsWith(ITERATION_LIMIT_PREFIX) || (!reportsRefusals && CALL_REFUSAL.test(error.message));
 }
 
+const MEMORY_LIMIT_CODES = new Set(['MEMORY_LIMIT_EXCEEDED', 'SERIALIZATION_LIMIT_EXCEEDED']);
+
 /** `@enclave-vm/ast`'s message for a script that doesn't parse. */
 const PARSE_FAILURE_PREFIX = 'Failed to parse AgentScript code: ';
 
@@ -450,8 +452,8 @@ export default class EnclaveService {
         maxInterpreterSteps: settings.maxInterpreterSteps,
         maxCallDepth: settings.maxCallDepth,
         maxPendingCalls: settings.maxPendingCalls,
-        memoryLimitBytes: settings.memoryLimitBytes,
       }),
+      ...(settings.memoryLimitBytes !== undefined && { memoryLimitBytes: settings.memoryLimitBytes }),
       maxSanitizeDepth: this.vmOptions.maxSanitizeDepth,
       maxSanitizeProperties: this.vmOptions.maxSanitizeProperties,
       toolHandler,
@@ -695,10 +697,11 @@ export default class EnclaveService {
     }
 
     // Generic error
+    const overMemoryLimit = error.code !== undefined && MEMORY_LIMIT_CODES.has(error.code);
     return {
       success: false,
       error: {
-        message: error.message,
+        message: overMemoryLimit ? `${error.message} (set by vm.memoryLimitBytes)` : error.message,
         name: error.name,
         stack: error.stack,
         code: error.code,

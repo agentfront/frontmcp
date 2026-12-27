@@ -178,7 +178,7 @@ scripts in Enclave's interpreter (`InterpreterAdapter` as the `sandboxAdapter`),
 CodeCall with no option to change. CodeCall applies Enclave's tool-call sequence checks there itself (`EXFIL_LIST_SEND`,
 `RAPID_ENUMERATION` with its threshold and overrides, `CREDENTIAL_EXFIL`, `BULK_OPERATION`, `DELETE_AFTER_ACCESS`), with
 Enclave's refusal messages; the double VM's operation rate limit needs `node:vm` and doesn't apply in a page. A script
-gives the same answer on every runtime (`@enclave-vm/core` 2.21.9 or later), errors and `parallel()` order included. Two
+gives the same answer on every runtime (`@enclave-vm/core` 2.21.10 or later), errors and `parallel()` order included. Two
 things differ in the interpreter: a call without `await` is waited for where it is made, and with
 `vm.runtime: 'interpreter'` a script ends at `vm.timeoutMs` with no grace period for a call still running.
 `'interpreter'`, Enclave's validated AgentScript interpreter, runs on Node and in Cloudflare Workers with
@@ -186,8 +186,11 @@ things differ in the interpreter: a call without `await` is waited for where it 
 execution fails closed. Select it explicitly in a Worker build. Its budgets,
 `vm.maxInterpreterSteps` (default 1,000,000, max 5,000,000), `vm.memoryLimitBytes` (default 1 MiB, max 64 MiB),
 `vm.maxCallDepth` (max 256) and `vm.maxPendingCalls` (max 4096), are integers that can be lowered but not raised past
-those maxima or turned off, and setting one without `vm.runtime: 'interpreter'` is refused. Enclave's security level
-is `STANDARD` for every script, and no option turns off its validation or transformation.
+those maxima or turned off, and setting one without `vm.runtime: 'interpreter'` is refused, except
+`vm.memoryLimitBytes`: with `'node-vm'` it takes 1 MiB to 64 MiB, for what the texts and lists of a script come to
+together and for its result, and 128 times it for everything a run makes along the way, copies included. Raise it only as
+far as the scripts need: 4 MiB allows 512 MB along the way.
+Enclave's security level is `STANDARD` for every script, and no option turns off its validation or transformation.
 
 Neither runtime, and no preset, is a process boundary: scripts run in the server's own process. On Node, a dedicated,
 constrained child process or container around the server is what contains native stderr output and a process-wide

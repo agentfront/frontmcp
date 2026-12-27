@@ -303,7 +303,7 @@ describe('frontmcp upgrade', () => {
 
     expect(result.peers.bumps.map((bump) => `${bump.field} ${bump.name} ${bump.from} -> ${bump.to}`)).toEqual([
       'dependencies ioredis ^5.4.0 -> ^6.2.0',
-      'dependencies @enclave-vm/core 2.16.0 -> 2.21.4',
+      'dependencies @enclave-vm/core 2.16.0 -> 2.21.10',
       'devDependencies undici ~7.30.0 -> ~8.14.1',
     ]);
     const after = JSON.parse(readProject(root)['package.json']);
@@ -313,7 +313,7 @@ describe('frontmcp upgrade', () => {
       '@frontmcp/storage-sqlite': '^2.0.0',
       'better-sqlite3': '^12.6.2',
       ioredis: '^6.2.0',
-      '@enclave-vm/core': '2.21.4',
+      '@enclave-vm/core': '2.21.10',
     });
     expect(after.devDependencies).toEqual({ frontmcp: '2.0.0', '@frontmcp/testing': '^2.0.0', undici: '~8.14.1' });
     expect(after.optionalDependencies).toEqual(manifest.optionalDependencies);
@@ -325,7 +325,7 @@ describe('frontmcp upgrade', () => {
     const output = lines.join('\n');
     expect(output).toContain('Peers raised to the range 2.0.0 takes (3)');
     expect(output).toContain('package.json  ioredis ^5.4.0 -> ^6.2.0  (BC2-195)');
-    expect(output).toContain('package.json  @enclave-vm/core 2.16.0 -> 2.21.4  (BC2-173, BC2-196)');
+    expect(output).toContain('package.json  @enclave-vm/core 2.16.0 -> 2.21.10  (BC2-173, BC2-196)');
     expect(output).toContain('left as is: package.json  @enclave-vm/browser 2.x  (BC2-173)');
   });
 

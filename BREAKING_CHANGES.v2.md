@@ -2602,7 +2602,7 @@ npx frontmcp build --target vercel
 
 **Package:** `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/plugin-skilled-openapi` declares its optional peers `@enclave-vm/ast`, `@enclave-vm/browser` and `@enclave-vm/core` as `*` and `undici` as `>=6`. In 2.0 they are `^2.21.4` and `^8.14.1`: the Enclave release the plugin is built and tested with, and the undici range `@frontmcp/sdk` itself depends on in 2.0, undici's current major (the plugin's tests run on undici 8.14; undici 8 needs Node.js 22.19, and FrontMCP 2.0 needs 24). The old ranges also admitted versions no FrontMCP release was tested with: undici 6, undici before 7.10 (which has no `proxyTunnel` option, the one the egress proxy passes; its `ProxyAgent` tunnels anyway) and every later major. npm checks an optional peer that is installed, so `npm install` now refuses (`ERESOLVE`) a project that has one of these packages outside its range: an `@enclave-vm` package below 2.21.4, or `undici` 6.x, 7.x or 8.0 to 8.14.0. Yarn and pnpm report the mismatch as a warning and install. A project without these packages, or with them in range, is not affected: the plugin still loads Enclave only for `run_workflow` and undici only for `outbound.egressProxy`, whose requests to the API stay on HTTP/1.1, as without a proxy, where undici 8 would offer HTTP/2. To prepare: `frontmcp upgrade` raises the copies your package.json files list into these ranges, in the same edit as FrontMCP; by hand, move them (`npm i @enclave-vm/core@^2.21.4 @enclave-vm/ast@^2.21.4 undici@^8.14.1`, `yarn add ...` or `pnpm add ...` with the same specifiers, listing only the packages you have). A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
+In 1.x `@frontmcp/plugin-skilled-openapi` declares its optional peers `@enclave-vm/ast`, `@enclave-vm/browser` and `@enclave-vm/core` as `*` and `undici` as `>=6`. In 2.0 they are `^2.21.10` and `^8.14.1`: the Enclave release the plugin is built and tested with, and the undici range `@frontmcp/sdk` itself depends on in 2.0, undici's current major (the plugin's tests run on undici 8.14; undici 8 needs Node.js 22.19, and FrontMCP 2.0 needs 24). The old ranges also admitted versions no FrontMCP release was tested with: undici 6, undici before 7.10 (which has no `proxyTunnel` option, the one the egress proxy passes; its `ProxyAgent` tunnels anyway) and every later major. npm checks an optional peer that is installed, so `npm install` now refuses (`ERESOLVE`) a project that has one of these packages outside its range: an `@enclave-vm` package below 2.21.10, or `undici` 6.x, 7.x or 8.0 to 8.14.0. Yarn and pnpm report the mismatch as a warning and install. A project without these packages, or with them in range, is not affected: the plugin still loads Enclave only for `run_workflow` and undici only for `outbound.egressProxy`, whose requests to the API stay on HTTP/1.1, as without a proxy, where undici 8 would offer HTTP/2. To prepare: `frontmcp upgrade` raises the copies your package.json files list into these ranges, in the same edit as FrontMCP; by hand, move them (`npm i @enclave-vm/core@^2.21.10 @enclave-vm/ast@^2.21.10 undici@^8.14.1`, `yarn add ...` or `pnpm add ...` with the same specifiers, listing only the packages you have). A project that keeps undici 7 for its own code installs with `npm install --legacy-peer-deps`.
 
 **Before:**
 
@@ -2947,11 +2947,11 @@ npm i ioredis@^6.2.0 @frontmcp/sdk
 
 **Automatic fix:** no
 
-## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.4
+## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.10
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.4`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.3; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.4`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.4`, or `yarn add` / `pnpm add` with the same specifier).
+In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.10`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.9; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.10`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.10`, or `yarn add` / `pnpm add` with the same specifier).
 
 **Before:**
 
@@ -2963,8 +2963,8 @@ npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
 **After:**
 
 ```bash
-# 2.0: npm refuses @enclave-vm/core below 2.21.4 (ERESOLVE); install one in range
-npm i @enclave-vm/core@^2.21.4 @frontmcp/sdk
+# 2.0: npm refuses @enclave-vm/core below 2.21.10 (ERESOLVE); install one in range
+npm i @enclave-vm/core@^2.21.10 @frontmcp/sdk
 ```
 
 **Automatic fix:** no
