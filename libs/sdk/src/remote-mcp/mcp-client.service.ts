@@ -40,6 +40,7 @@ import {
   TransportNotConnectedError,
   UnsupportedTransportTypeError,
 } from '../errors/transport.errors';
+import { answerValidator } from '../schema/answer-validator';
 import type {
   McpCapabilityChangeCallback,
   McpCapabilityChangeEvent,
@@ -245,6 +246,7 @@ export class McpClientService {
           capabilities: {
             // We support receiving notifications
           },
+          jsonSchemaValidator: answerValidator(`The remote app "${appId}"`, this.logger),
         },
       );
 
