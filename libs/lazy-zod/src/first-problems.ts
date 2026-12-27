@@ -1,6 +1,8 @@
 import { z as realZ } from 'zod';
 import type { $ZodCheck, $ZodIssue, $ZodType, $ZodTypeDef, ParsePayload } from 'zod/v4/core';
 
+import { LAZY_TARGET, type LazyZodSchema } from './lazy-schema';
+
 type Zod = $ZodType['_zod'];
 type Run = Zod['run'];
 type Shape = Record<PropertyKey, $ZodType>;
@@ -111,7 +113,7 @@ function newCopyOf(schema: $ZodType): $ZodType {
   if (isOlder(original) || isCompiled(original)) throw NO_COPY;
 
   const def = original.def as Def;
-  const loop: Loop = { ...START };
+  const loop: Loop = newLoop();
   const parts: PropertyDescriptorMap = {};
   const keep = (key: string, value: unknown) =>
     (parts[key] = { value, configurable: true, enumerable: true, writable: true });
@@ -138,6 +140,8 @@ function newCopyOf(schema: $ZodType): $ZodType {
     if (def.type === 'record' && (def['mode'] as unknown) !== 'loose' && !key._zod.values) {
       keep('keyType', keyOf(loop, key));
     }
+    // A key and a value of a recursive schema can be one object, which Zod gives to both only for one schema
+    if (def.type === 'map') keep('keyType', key);
   }
   if (Object.keys(parts).length === 0) return isOfJsonSchema(original) ? endingEarly(schema) : schema;
   if (needsAllProblems(original)) {
@@ -154,17 +158,30 @@ function newCopyOf(schema: $ZodType): $ZodType {
   const { _cachedInner, ...own } = Object.getOwnPropertyDescriptors(def);
   const build = (changed: PropertyDescriptorMap) =>
     new original.constr(Object.defineProperties({}, { ...own, ...changed })) as $ZodType;
+  // A problem names the schema that found it, and the one with the check that did: a host can compare it with its own
+  const named = (schema as { [LAZY_TARGET]?: LazyZodSchema })[LAZY_TARGET]?.materialize() ?? schema;
+  const nameIt = ({ issues }: ParsePayload) => {
+    for (const issue of issues as { inst?: unknown; schema?: unknown }[]) {
+      if (issue.inst === copy) issue.inst = named;
+      if (issue.schema === copy) issue.schema = named;
+    }
+  };
+  const seen = def.checks?.some(isSeen) ? def.checks.map((check) => checkAfter(nameIt, check)) : undefined;
+  if (seen) keep('checks', seen);
   const copy = build(parts);
   if (isReplaced(original, copy._zod, build(emptied(parts))._zod)) throw NO_COPY;
   if (def.type === 'object' || def['items'] || ITEMS.some((key) => def[key])) {
     // An item can start another loop of the same schema
     around(copy._zod, () => {
       const outer = { ...loop };
-      Object.assign(loop, START);
+      Object.assign(loop, newLoop());
       return () => Object.assign(loop, outer);
     });
   }
-  if (def.checks?.some(isSeen)) copy._zod.run = notedRun('seen', copy._zod.run);
+  const { run, parse } = copy._zod;
+  // Zod changes `parse` in the first parse
+  copy._zod.run = (payload, ctx) => readAfter((run === parse ? copy._zod.parse : run)(payload, ctx), nameIt);
+  if (seen) copy._zod.run = notedRun('seen', copy._zod.run);
   if (isRecursive(schema)) copy._zod.run = notedRun('shared', copy._zod.run);
   return copy;
 }
@@ -372,7 +389,8 @@ interface Kept {
 }
 
 /** The state of Zod's loop over the items or fields. That one never waits, so one runs at a time. */
-interface Loop extends Kept {
+interface Loop {
+  kept: Kept;
   isOver: boolean;
   /** For an item whose result comes when the loop is over, see {@link lateItems}. */
   late?: (result: ParsePayload) => void;
@@ -381,7 +399,13 @@ interface Loop extends Kept {
   isSkipped: boolean;
 }
 
-const START: Loop = { isOver: false, told: 0, seen: 0, late: undefined, hasWrongKey: false, isSkipped: false };
+const newLoop = (): Loop => ({
+  kept: { told: 0, seen: 0 },
+  isOver: false,
+  late: undefined,
+  hasWrongKey: false,
+  isSkipped: false,
+});
 
 /** Calls `start` before each run of a schema, and what that gives after it. */
 function around(zod: Zod, start: () => () => void): void {
@@ -394,6 +418,23 @@ function around(zod: Zod, start: () => () => void): void {
       end();
     }
   };
+}
+
+/** A check that calls `read` with the problems so far before it runs. */
+function checkAfter(read: (payload: ParsePayload) => void, check: $ZodCheck): $ZodCheck {
+  const { _zod: zod } = check;
+  const value = (payload: ParsePayload) => {
+    read(payload);
+    return zod.check(payload as never);
+  };
+  return { _zod: Object.create(zod, { check: { value } }) };
+}
+
+/** Calls `read` with a result before Zod reads it. A promise is given on as it is: see {@link notedRun}. */
+function readAfter<R extends ReturnType<Run>>(result: R, read: (result: ParsePayload) => void): R {
+  if (result instanceof Promise) void result.then(read, () => undefined);
+  else read(result);
+  return result;
 }
 
 /** A part whose runs are noted in the {@link Reading}, for the values of `isSo`. */
@@ -431,13 +472,12 @@ function itemOf(loop: Loop, item: $ZodType): $ZodType {
     }
     const result = item._zod.run(payload, ctx);
     if (result instanceof Promise) {
-      loop.late ??= lateItems(readingOf(ctx));
-      void result.then(loop.late, () => undefined);
-      return result;
+      loop.late ??= lateItems(readingOf(ctx), loop.kept);
+      return readAfter(result, loop.late);
     }
     const reading = readingOf(ctx);
-    if (result.issues.length === 0 || isForHost(reading, loop, result.issues)) return result;
-    if (reading.dropping > 0) return isNews(loop, result.issues) ? result : { ...result, issues: [] };
+    if (result.issues.length === 0 || isForHost(reading, loop.kept, result.issues)) return result;
+    if (reading.dropping > 0) return isNews(loop.kept, result.issues) ? result : { ...result, issues: [] };
     loop.isOver = true;
     reading.ended++;
     // No check then runs on the value, as it would see unread items
@@ -450,11 +490,10 @@ function itemOf(loop: Loop, item: $ZodType): $ZodType {
  * Leaves out the problems that tell nothing new, for the items of one loop that wait for a promise, such as those with an
  * async check. It is called before Zod reads a result. All items are checked, as Zod starts them all.
  */
-function lateItems(reading: Reading): (result: ParsePayload) => void {
-  const late: Kept = { told: 0, seen: 0 };
+function lateItems(reading: Reading, kept: Kept): (result: ParsePayload) => void {
   return (result) => {
     const { issues } = result;
-    if (issues.length > 0 && !isForHost(reading, late, issues) && !isNews(late, issues)) result.issues = [];
+    if (issues.length > 0 && !isForHost(reading, kept, issues) && !isNews(kept, issues)) result.issues = [];
   };
 }
 
@@ -483,10 +522,17 @@ function endAt(issues: Issues): void {
   for (const issue of issues) Object.assign(issue, { continue: false });
 }
 
-/** The schema of a field, as {@link itemOf}. Zod can drop the problems of a missing one, so they are not counted. */
+/** The schema of a field, as {@link itemOf}. All missing ones are read, and Zod can drop the problems of an optional one. */
 function fieldOf(loop: Loop, field: $ZodType): $ZodType {
   const item = itemOf(loop, field);
-  return withRun(field, (payload, ctx) => (payload.value === undefined ? field : item)._zod.run(payload, ctx));
+  return withRun(field, (payload, ctx) => {
+    if (payload.value !== undefined) return item._zod.run(payload, ctx);
+    const { kept } = loop;
+    const { optin, optout } = field._zod;
+    return readAfter(field._zod.run(payload, ctx), ({ issues }) => {
+      if (issues.length > 0 && !(optin && optout === 'optional')) isForHost(readingOf(ctx), kept, issues);
+    });
+  });
 }
 
 /** The schema of the keys of a record, as {@link itemOf}: after a wrong key, the others are not read or not named. */

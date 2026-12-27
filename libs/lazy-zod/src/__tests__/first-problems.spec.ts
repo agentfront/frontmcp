@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import * as mini from 'zod/mini';
 
-import { safeParseInput, safeParseInputAsync } from '../index';
+import { z as lazyZ, safeParseInput, safeParseInputAsync } from '../index';
 
 const NOTE = 'the value is large: there can be more problems than the ones named';
 const COUNT = 4_100;
@@ -571,6 +571,93 @@ describe('the first problems of a large value', () => {
       expect(forgive).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+      ['zod', z],
+      ['lazy-zod', lazyZ as unknown as typeof z],
+    ])('can compare the schema of a problem with its own, with the z of %s', async (_name, from) => {
+      const without = (name: 'inst' | 'schema', schemaOf: () => unknown) =>
+        ((ctx: { issues: { inst?: unknown; schema?: unknown }[] }) => {
+          ctx.issues = ctx.issues.filter((issue) => issue[name] !== schemaOf());
+        }) as never;
+      const plainRow = from.strictObject({ id: from.string() });
+      const row = plainRow.refine(({ id }) => id !== 'x').check(() => undefined);
+      const own: z.ZodType = from.strictObject({ items: ids }).check(without('inst', () => own));
+      const second: z.ZodType = from
+        .strictObject({ items: ids, row: z.any() })
+        .refine(() => false)
+        .check(without('schema', () => second));
+      const late: z.ZodType = from
+        .strictObject({ items: ids, row: row.refine(async () => true) })
+        .check(without('inst', () => late));
+      const isTaken = async (schema: z.ZodType, value: object) => {
+        const large = { items: listOf('a'), ...value };
+        return [(await schema.safeParseAsync(large)).success, (await safeParseInputAsync(schema, large)).success];
+      };
+      const beside = (part: z.ZodType) => from.strictObject({ items: ids, row: part });
+
+      expect(await isTaken(beside(row).check(without('inst', () => row)), { row: { id: 'a', more: 1 } })).toEqual([
+        true,
+        true,
+      ]);
+      expect(await isTaken(beside(row).check(without('schema', () => row)), { row: { id: 'x' } })).toEqual([
+        true,
+        true,
+      ]);
+      expect(await isTaken(own, { more: 1 })).toEqual([true, true]);
+      expect(await isTaken(second, { row: {} })).toEqual([true, true]);
+      expect(await isTaken(late, { row: { id: 'a' }, more: 1 })).toEqual([true, true]);
+      // A schema of lazy-zod is not the one that Zod names
+      const [isIt, isItHere] = await isTaken(beside(plainRow).check(without('inst', () => plainRow)), {
+        row: { id: 'a', more: 1 },
+      });
+      expect(isItHere).toBe(isIt);
+
+      const named: z.ZodType = from
+        .strictObject({}, { error: (issue) => (issue.inst === named ? 'a wrong row' : 'another') })
+        .check(() => undefined);
+      expect(messagesOf(safeParseInput(beside(named), { items: listOf('a'), row: { more: 1 } }))).toEqual([
+        'a wrong row',
+        NOTE,
+      ]);
+    });
+
+    it('gets up to 4,000 problems with those of missing fields, but without those of optional ones', () => {
+      const isTaken = (missing: number, field: z.ZodType) => {
+        const fields = Object.fromEntries(Array.from({ length: missing }, (_, i) => [`f${i}`, field]));
+        const schema = z.object({ items: ids, ...fields, id: short }).superRefine(forgive);
+        return safeParseInput(schema, { items: listOf('a'), id: 'a' }).success;
+      };
+
+      const text = z.coerce.string().min(20);
+      expect([isTaken(3_999, text), isTaken(4_000, text)]).toEqual([true, false]);
+      expect(
+        isTaken(
+          4_001,
+          z
+            .string()
+            .optional()
+            .refine(() => false),
+        ),
+      ).toBe(true);
+    });
+
+    it('gets up to 4,000 problems of an object with async and other fields', async () => {
+      const text = z.string().min(3);
+      const isTaken = async (count: number) => {
+        const names = Array.from({ length: count }, (_, i) => `f${i}`);
+        const shape = Object.fromEntries(names.map((name, i) => [name, i % 2 ? text : text.refine(async () => true)]));
+        const value = Object.fromEntries(names.map((name) => [name, 'a']));
+        return (
+          await safeParseInputAsync(z.object({ ...shape, items: ids }).superRefine(forgive), {
+            ...value,
+            items: listOf('a'),
+          })
+        ).success;
+      };
+
+      expect([await isTaken(4_000), await isTaken(4_001)]).toEqual([true, false]);
+    });
+
     it('gets the problems of an option only if Zod takes them from the union', () => {
       const [texts, id] = [Array(5_000).fill('a'), z.object({ id: short })];
       const schema = z.union([id.extend({ texts: z.array(short) }), id]).superRefine(forgive);
@@ -787,6 +874,22 @@ describe('the first problems of a large value', () => {
     expect(seen).toHaveBeenCalledTimes(1);
     expect(safeParseInput(schema, [first, later, ...listOf('ab')]).success).toBe(true);
     expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a map one object for a key and a value that are one, where both have the same recursive schema', () => {
+    const node = z.object({
+      id: z.string(),
+      get next() {
+        return node.optional();
+      },
+    });
+    const isSame = z
+      .preprocess((value) => new Map([[value, value]]), z.map(node, node))
+      .transform((map) => [...map].map(([key, value]) => Object.is(key, value)));
+    const schema = z.object({ items: ids, isSame });
+
+    expect(schema.parse({ items: listOf('a'), isSame: { id: 'a' } }).isSame).toEqual([true]);
+    expect(safeParseInput(schema, { items: listOf('a'), isSame: { id: 'a' } }).data?.isSame).toEqual([true]);
   });
 
   it('merges what a recursive schema made of one value inside of a union and beside it', () => {
