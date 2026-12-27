@@ -49,6 +49,25 @@ describe('safeParseInput', () => {
     expect(messagesOf(parsed)?.at(-1)).toBe(NOTE);
   });
 
+  it('calls no getter of the value more often than the schema itself', () => {
+    const read = jest.fn(() => 'a');
+    const unread = jest.fn(() => {
+      throw new Error('the schema does not read it');
+    });
+    const valueOf = (list: unknown[]) =>
+      Object.defineProperties(
+        { list },
+        { id: { get: read, enumerable: true }, extra: { get: unread, enumerable: true } },
+      );
+    const schema = z.object({ id: z.string(), list: texts });
+
+    for (const list of [['b'], Array(PARTS_WITH_ALL_PROBLEMS + 1).fill('b')]) {
+      expect(safeParseInput(schema, valueOf(list)).data).toEqual({ id: 'a', list });
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(unread).not.toHaveBeenCalled();
+  });
+
   it('counts the parts at every depth', () => {
     const rows = (count: number) => Array.from({ length: count }, () => ({ cells: ['a', 1] }));
     const schema = z.array(z.object({ cells: texts }));

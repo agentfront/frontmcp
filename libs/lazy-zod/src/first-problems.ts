@@ -4,15 +4,40 @@ import type { $ZodCheck, $ZodIssue, $ZodType, $ZodTypeDef, ParsePayload } from '
 type Zod = $ZodType['_zod'];
 type Run = Zod['run'];
 type Shape = Record<PropertyKey, $ZodType>;
-type Def = $ZodTypeDef & Record<string, $ZodType | $ZodType[] | undefined>;
+type Issues = ParsePayload['issues'];
+type Def = $ZodTypeDef & { checks?: $ZodCheck[] } & Record<string, $ZodType | $ZodType[] | undefined>;
 
 /** What one parse with a copy notes. */
 export interface Reading {
   /** The loops over items or fields that ended at a wrong one. After one, "no problem" is no answer. */
   ended: number;
-  /** The unions and `catch`es being run: they take another value for a wrong one, whatever is wrong with it. */
-  replacing: number;
+  /** The parts being run whose problems the schema around them can drop, to take another value. */
+  dropping: number;
+  /** Those whose problems a function of the host can get, see {@link isSeen}. */
+  seen: number;
+  /** Those in a pipe, which goes on after an unknown key only, and can lose it on the way. */
+  piped: number;
+  /** Those of a recursive schema. Zod gives what it made of a value to all its places, so it has to fit each of them. */
+  shared: number;
+  /** Whether there was a function of the host or a pipe, and whether problems for one were left out. */
+  isAsked: boolean;
+  isCut: boolean;
 }
+
+export const newReading = (): Reading => ({
+  ended: 0,
+  dropping: 0,
+  seen: 0,
+  piped: 0,
+  shared: 0,
+  isAsked: false,
+  isCut: false,
+});
+
+type Noted = 'dropping' | 'seen' | 'piped' | 'shared';
+
+/** A function of the host gets up to this many problems of a large value. With more, it is not called. */
+const MOST_SEEN = 4_000;
 
 /** Where the context of such a parse holds its {@link Reading}. */
 export const READING = Symbol('reading');
@@ -21,7 +46,15 @@ const readingOf = (ctx: object) => (ctx as { [READING]: Reading })[READING];
 
 /** Where a schema holds the one of its items, as many as the value has, and where those of its other parts. */
 const ITEMS = ['element', 'valueType', 'rest', 'catchall'];
-const PARTS = ['innerType', 'left', 'right', 'in', 'options'];
+const PARTS = ['innerType', 'left', 'right', 'options'];
+
+/** The kinds of schemas that can drop the problems of a part, and the values they do it for. */
+const IS_DROPPING: Record<string, ((value: unknown) => boolean) | undefined> = {
+  union: () => true,
+  catch: () => true,
+  // It does so for the value that its part takes for a missing one
+  optional: (value) => value === undefined,
+};
 
 /** By the internals of the original, which a stand-in of lazyZ shares with the schema it stands for. Null: no copy. */
 const copies = new WeakMap<object, $ZodType | null>();
@@ -31,9 +64,10 @@ const NO_COPY = new Error('the schema has no copy');
 
 /**
  * A copy of a schema that gives the same data, and names only the first wrong item of a list or a record, and the first
- * wrong field of an object. The schema itself stays as it is: its owner can use it at the same time. A part whose
- * problems a function of the host can see is not copied, see {@link needsAllProblems}. None for a schema that Zod cannot
- * build again, for a compiled one, for one with a part of a Zod before 4.6.1 or with a replaced function.
+ * wrong field of an object, or more where a function of the host can get them, see {@link isForHost}. The schema itself
+ * stays as it is: its owner can use it at the same time. A part of it that needs all problems is not copied, see
+ * {@link needsAllProblems}. None for a schema that Zod cannot build again, for a compiled one, for one with a part of a
+ * Zod before 4.6.1 or with a replaced function.
  */
 export function namingFirstProblems<S extends $ZodType>(schema: S): S | undefined {
   try {
@@ -43,9 +77,13 @@ export function namingFirstProblems<S extends $ZodType>(schema: S): S | undefine
   }
 }
 
-/** Takes note of what a parse with a copy threw: it can have come to a part that has none. */
-export function copyThrew(schema: $ZodType, error: unknown): void {
+/**
+ * Whether a parse with a copy threw because of the copy: it came to a part that has none, or a deep value needs more of
+ * the stack than with the schema itself. All else is thrown by the schema itself too, such as an error of the host.
+ */
+export function isErrorOfCopy(schema: $ZodType, error: unknown): boolean {
   if (error === NO_COPY) copies.set(schema._zod, null);
+  return error === NO_COPY || (error instanceof Error && /call stack|too much recursion/.test(error.message));
 }
 
 function copyOf(schema: $ZodType): $ZodType {
@@ -80,9 +118,11 @@ function newCopyOf(schema: $ZodType): $ZodType {
     // Zod names no place in a set, so the other side of an intersection can take a problem of its items: it gets all
     if (item) keep(key, def.type === 'set' ? copyOf(item) : itemOf(loop, copyOf(item)));
   }
+  const isDropping = IS_DROPPING[def.type];
+  const copyPart = (part: $ZodType) => (isDropping ? noted('dropping', copyOf(part), isDropping) : copyOf(part));
   for (const key of PARTS) {
     const part = def[key];
-    if (part) keep(key, Array.isArray(part) ? part.map(copyOf) : copyOf(part));
+    if (part) keep(key, Array.isArray(part) ? part.map(copyPart) : copyPart(part));
   }
   const copyField = (field: $ZodType) => fieldOf(loop, copyOf(field));
   if (def['items']) keep('items', (def['items'] as $ZodType[]).map(copyField));
@@ -96,11 +136,14 @@ function newCopyOf(schema: $ZodType): $ZodType {
       keep('keyType', keyOf(loop, key));
     }
   }
-  if (Object.keys(parts).length === 0) return schema;
+  if (Object.keys(parts).length === 0) return isOfJsonSchema(original) ? endingEarly(schema) : schema;
   if (needsAllProblems(original)) {
     if (isRecursive(schema)) throw NO_COPY;
     return schema;
   }
+
+  const from = def['in'] as $ZodType | undefined;
+  if (from) keep('in', from._zod.def.type === 'transform' ? copyOf(from) : noted('piped', copyOf(from)));
 
   const { _cachedInner, ...own } = Object.getOwnPropertyDescriptors(def);
   const build = (changed: PropertyDescriptorMap) =>
@@ -115,12 +158,8 @@ function newCopyOf(schema: $ZodType): $ZodType {
       return () => Object.assign(loop, outer);
     });
   }
-  if (def.type === 'union' || def.type === 'catch') {
-    around(copy._zod, (reading) => {
-      reading.replacing++;
-      return () => reading.replacing--;
-    });
-  }
+  if (def.checks?.some(isSeen)) copy._zod.run = notedRun('seen', copy._zod.run);
+  if (isRecursive(schema)) copy._zod.run = notedRun('shared', copy._zod.run);
   return copy;
 }
 
@@ -134,29 +173,63 @@ function isCompiled({ run }: Zod): boolean {
 }
 
 /**
- * Whether a function of the host can see the problems of the schema: it has to get all of them, as it can count them or
- * take them away. A pipe from one schema to another is here as well, as it can lose a problem on the way, and an
- * intersection that is not sure to merge what its sides make of a value in the same way.
+ * Whether a function of the host can see the problems of the schema even after a wrong type: it has to get all of them, as
+ * it can count them or take them away. An intersection that is not sure to merge what its sides make of a value in the
+ * same way is here as well.
  */
 function needsAllProblems({ def, traits }: Zod): boolean {
-  const { type, in: from, out, left, right, catchValue, checks = [] } = def as Def & { checks?: $ZodCheck[] };
+  const { type, left, right, catchValue, checks = [] } = def as Def;
   if (!isOfZod(traits) || !checks.every(isHarmless)) return true;
   if (type === 'catch') return !(catchValue as unknown as Record<string, unknown>)['~constantCatch'];
-  if (type === 'intersection') return ![left, right].every((side) => isSureToMerge(side as $ZodType));
-  if (type !== 'pipe' || (from as $ZodType)._zod.def.type === 'transform') return false;
-  const { transform } = (out as $ZodType)._zod.def as { transform?: (value: unknown) => unknown };
-  // A second parameter holds the problems
-  return transform?.length !== 1 || hasMoreParameters(String(transform));
+  return type === 'intersection' && ![left, right].every((side) => isSureToMerge(side as $ZodType));
 }
 
-const IN_BRACKETS = /\{[^{}]*\}|\[[^[\]]*\]/g;
+/** The functions of `z.fromJSONSchema()` that name every repeated item of a list, and every wrong name of an object. */
+let ofJsonSchema: (string | undefined)[] | undefined;
 
-/** Whether a function has a parameter that its `length` does not count: one with a default value, a rest, `arguments`. */
-function hasMoreParameters(source: string): boolean {
-  const [parameters] = source.split(/=>|\)\s*\{/, 1);
-  // The names that the first one takes a value apart into do not count
-  const ownNames = parameters.replace(IN_BRACKETS, '').replace(IN_BRACKETS, '');
-  return ownNames.includes(',') || /\barguments\b/.test(source);
+function isOfJsonSchema({ def }: Zod): boolean {
+  const { type, checks = [] } = def as Def;
+  if (type !== 'transform' || checks.length !== 1) return false;
+  ofJsonSchema ??= ([{ uniqueItems: true }, { propertyNames: {} }] as const).map((schema, index) => {
+    const made = realZ.fromJSONSchema({ type: index === 0 ? 'array' : 'object', ...schema })._zod.def as Def;
+    return sourceOf((made['in'] as $ZodType)._zod.def.checks?.[0]);
+  });
+  return ofJsonSchema.includes(sourceOf(checks[0]));
+}
+
+const sourceOf = (check?: $ZodCheck) => check && String(check._zod.check);
+
+const ENDED = new Error('the function has named enough problems');
+
+/** The schema with such a function, which ends at its first problem. For a function of the host, at one it cannot get. */
+function endingEarly(schema: $ZodType): $ZodType {
+  const { constr, def } = schema._zod;
+  const [{ _zod: own }] = def.checks as [$ZodCheck];
+  // Of the run that goes on: such a function never waits
+  let reading: Reading;
+  const check = (payload: ParsePayload<never>) => {
+    const { issues } = payload;
+    const isAsked = reading.seen + reading.shared > 0;
+    issues.push = (issue) => {
+      issues[issues.length] = issue;
+      if (isAsked && issues.length <= MOST_SEEN) return issues.length;
+      if (isAsked) cut(reading, [issue]);
+      throw ENDED;
+    };
+    try {
+      own.check(payload);
+    } catch (error) {
+      if (error !== ENDED) throw error;
+    } finally {
+      Reflect.deleteProperty(issues, 'push');
+    }
+  };
+  const copy = new constr({ ...def, checks: [{ _zod: { ...own, check } }] }) as $ZodType;
+  if (isReplaced(schema._zod, copy._zod, copy._zod)) return schema;
+  return withRun(schema, (payload, ctx) => {
+    reading = readingOf(ctx);
+    return copy._zod.run(payload, ctx);
+  });
 }
 
 /** The kinds of schemas that give a value or a plain object or list of its own, the same each time. */
@@ -192,18 +265,22 @@ function hasSureParts(schema: $ZodType): boolean {
 
 const isAnyKey = ({ _zod: { def } }: $ZodType) => def.type === 'string' && !def.checks?.length && !('format' in def);
 
-/** By its names a class of Zod, and not one that the host made with `z.core.$constructor()`. */
+/** By its names a class of Zod or of `zod/mini`, and not one that the host made with `z.core.$constructor()`. */
 const isOfZod = (traits?: Set<string>) =>
-  traits !== undefined && [...traits].every((name) => name in realZ || name in realZ.core);
+  traits !== undefined && [...traits].every((name) => name in realZ || name.replace(/^ZodMini/, '$Zod') in realZ.core);
 
-/** A check of Zod, or a `refine()`, which gets the value only. Not one with a condition of the host. */
-function isHarmless({ _zod: check }: $ZodCheck): boolean {
-  const { constr, traits } = check as unknown as { constr: new (def: object) => $ZodCheck; traits?: Set<string> };
-  const def = check.def as { check: string; fn?: unknown; when?: unknown };
-  if (!isOfZod(traits)) return false;
-  if (def.check === 'custom') return Boolean(def.fn) && !def.when;
+/** A check that Zod does not run after a wrong type. Not one with a condition of the host, or a class of the host. */
+function isHarmless(check: $ZodCheck): boolean {
+  const { constr, traits } = check._zod as unknown as { constr: new (def: object) => $ZodCheck; traits?: Set<string> };
+  const def = check._zod.def as { check: string; when?: unknown };
+  // What `check()` makes of a function has no class
+  if (traits ? !isOfZod(traits) : !isSeen(check)) return false;
+  if (def.check === 'custom') return !def.when;
   return !def.when || String(def.when) === String(new constr({ ...def, when: undefined })._zod.def.when);
 }
+
+/** Whether the function of a check gets the problems, as that of `superRefine()` and `check()`. Not that of `refine()`. */
+const isSeen = ({ _zod: { def } }: $ZodCheck): boolean => def.check === 'custom' && !(def as { fn?: unknown }).fn;
 
 /**
  * Whether the host put a function of its own in the place of Zod's `run` or `parse`, which a copy does not have, except
@@ -219,7 +296,7 @@ function isReplaced(original: Zod, copy: Zod, empty: Zod): boolean {
   if (!known.includes(String(original.parse))) return true;
   // As a schema of Zod without checks
   const hasOneFunction = !original.def.checks?.length && original.run === original.parse;
-  return !hasOneFunction && String(original.run) !== String(copy.run);
+  return hasOneFunction ? copy.run !== copy.parse : String(original.run) !== String(copy.run);
 }
 
 function emptied(parts: PropertyDescriptorMap): PropertyDescriptorMap {
@@ -280,28 +357,59 @@ function fieldsOf(def: { shape: Shape }, copyField: (field: $ZodType) => $ZodTyp
   return Object.defineProperties({}, fields);
 }
 
-/** The state of Zod's loop over the items or fields. That one never waits, so one runs at a time. */
-interface Loop {
-  isOver: boolean;
-  /** What the problems so far tell, see {@link toldBy}. */
+/** What a loop keeps of the problems so far. */
+interface Kept {
+  /** What they tell, see {@link toldBy}. */
   told: number;
+  /** How many of them a function of the host can get. */
+  seen: number;
+}
+
+/** The state of Zod's loop over the items or fields. That one never waits, so one runs at a time. */
+interface Loop extends Kept {
+  isOver: boolean;
+  /** For an item whose result comes when the loop is over, see {@link lateItems}. */
+  late?: (result: ParsePayload) => void;
   hasWrongKey: boolean;
   /** Whether the key of the next value is a wrong one whose problem is left out. */
   isSkipped: boolean;
 }
 
-const START: Loop = { isOver: false, told: 0, hasWrongKey: false, isSkipped: false };
+const START: Loop = { isOver: false, told: 0, seen: 0, late: undefined, hasWrongKey: false, isSkipped: false };
 
 /** Calls `start` before each run of a schema, and what that gives after it. */
-function around(zod: Zod, start: (reading: Reading) => () => void): void {
+function around(zod: Zod, start: () => () => void): void {
   const { run } = zod;
   zod.run = (payload, ctx) => {
-    const end = start(readingOf(ctx));
+    const end = start();
     try {
       return run(payload, ctx);
     } finally {
       end();
     }
+  };
+}
+
+/** A part whose runs are noted in the {@link Reading}, for the values of `isSo`. */
+function noted(as: Noted, part: $ZodType, isSo?: (value: unknown) => boolean): $ZodType {
+  return withRun(
+    part,
+    notedRun(as, (payload, ctx) => part._zod.run(payload, ctx), isSo),
+  );
+}
+
+function notedRun(as: Noted, run: Run, isSo = (_value: unknown) => true): Run {
+  return (payload, ctx) => {
+    if (!isSo(payload.value)) return run(payload, ctx);
+    const reading = readingOf(ctx);
+    const end = () => void reading[as]--;
+    reading[as]++;
+    if (as === 'seen' || as === 'piped') reading.isAsked = true;
+    const result = run(payload, ctx);
+    // The promise is given on as it is: one step more can change the order of the keys of an object
+    if (result instanceof Promise) void result.then(end, end);
+    else end();
+    return result;
   };
 }
 
@@ -316,19 +424,59 @@ function itemOf(loop: Loop, item: $ZodType): $ZodType {
       return payload;
     }
     const result = item._zod.run(payload, ctx);
-    if (result instanceof Promise || result.issues.length === 0) return result;
-    const reading = readingOf(ctx);
-    if (reading.replacing > 0) {
-      const before = loop.told;
-      loop.told |= toldBy(result.issues);
-      return loop.told === before ? { ...result, issues: [] } : result;
+    if (result instanceof Promise) {
+      loop.late ??= lateItems(readingOf(ctx));
+      void result.then(loop.late, () => undefined);
+      return result;
     }
+    const reading = readingOf(ctx);
+    if (result.issues.length === 0 || isForHost(reading, loop, result.issues)) return result;
+    if (reading.dropping > 0) return isNews(loop, result.issues) ? result : { ...result, issues: [] };
     loop.isOver = true;
     reading.ended++;
     // No check then runs on the value, as it would see unread items
-    for (const issue of result.issues) Object.assign(issue, { continue: false });
+    endAt(result.issues);
     return result;
   });
+}
+
+/**
+ * Leaves out the problems that tell nothing new, for the items of one loop that wait for a promise, such as those with an
+ * async check. It is called before Zod reads a result. All items are checked, as Zod starts them all.
+ */
+function lateItems(reading: Reading): (result: ParsePayload) => void {
+  const late: Kept = { told: 0, seen: 0 };
+  return (result) => {
+    const { issues } = result;
+    if (issues.length > 0 && !isForHost(reading, late, issues) && !isNews(late, issues)) result.issues = [];
+  };
+}
+
+/**
+ * Whether a function of the host can get these problems, or a pipe can lose them, so that they stay. Zod calls a function
+ * only where each problem lets it go on, such as that of a short text, and not after a wrong type.
+ */
+function isForHost(reading: Reading, kept: Kept, issues: Issues): boolean {
+  const { seen, piped, shared } = reading;
+  const isAsked =
+    seen + shared > 0
+      ? issues.every((issue) => issue.continue === true)
+      : piped > 0 && issues.every(({ code }) => code === 'unrecognized_keys');
+  if (!isAsked) return false;
+  kept.seen += issues.length;
+  if (kept.seen <= MOST_SEEN) return true;
+  cut(reading, issues);
+  return false;
+}
+
+/** Leaves out the problems for a function of the host that come next: Zod runs no check after one of `issues`. */
+function cut(reading: Reading, issues: Issues): void {
+  reading.isCut = true;
+  endAt(issues);
+}
+
+function endAt(issues: Issues): void {
+  for (const issue of issues) Object.assign(issue, { continue: false });
 }
 
 /** The schema of a field, as {@link itemOf}. Zod can drop the problems of a missing one, so they are not counted. */
@@ -347,7 +495,7 @@ function keyOf(loop: Loop, key: $ZodType): $ZodType {
     const reading = readingOf(ctx);
     // Zod tries it as a number next
     if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) return result;
-    if (reading.replacing === 0) {
+    if (reading.dropping === 0) {
       loop.isOver = true;
       reading.ended++;
       return result;
@@ -365,12 +513,19 @@ function keyOf(loop: Loop, key: $ZodType): $ZodType {
  * All that Zod asks about the problems of a part: whether there are any, whether one stops the checks, and whether one
  * is more than an unknown key. As bits.
  */
-function toldBy(issues: ParsePayload['issues']): number {
+function toldBy(issues: Issues): number {
   let told = 1;
-  for (const { continue: goesOn, code } of issues as (ParsePayload['issues'][number] & Pick<$ZodIssue, 'code'>)[]) {
+  for (const { continue: goesOn, code } of issues as (Issues[number] & Pick<$ZodIssue, 'code'>)[]) {
     told |= (goesOn !== true ? 2 : 0) | (code !== 'unrecognized_keys' ? 4 : 0);
   }
   return told;
+}
+
+/** Whether problems tell more than those before them, which are in `so`. */
+function isNews(so: Kept, issues: Issues): boolean {
+  const before = so.told;
+  so.told |= toldBy(issues);
+  return so.told !== before;
 }
 
 /** What a pipe hands its value to, such as a transform. Zod can do so despite a problem, but not with unread items. */

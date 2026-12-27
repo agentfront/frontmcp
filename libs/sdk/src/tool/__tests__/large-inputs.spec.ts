@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 
-import { z } from '@frontmcp/lazy-zod';
+import { z, ZodError } from '@frontmcp/lazy-zod';
 
 import {
   createTestFetchServer,
@@ -9,6 +9,7 @@ import {
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { checkedElicitAnswer } from '../../elicitation/helpers/checked-elicit-answer';
 import { validateElicitationContent } from '../../elicitation/helpers/validate-elicitation-content';
+import { InvalidInputError } from '../../errors/mcp.error';
 import {
   Agent,
   AgentContext,
@@ -74,15 +75,19 @@ class ListsApp {}
 
 type Problem = { message: string };
 
+type Refusal = typeof InvalidInputError | typeof ZodError;
+
 /** The problems of a refusal: of the call's error, or of the ZodError that the caller of the method turns into one. */
-async function problemsOf(run: () => unknown): Promise<Problem[]> {
-  try {
-    await run();
-  } catch (error) {
-    const { validationErrors, issues } = error as { validationErrors?: Problem[]; issues?: Problem[] };
-    return validationErrors ?? issues ?? [];
-  }
-  throw new Error('the input was taken');
+async function problemsOf(run: () => unknown, refusal: Refusal): Promise<Problem[]> {
+  const error = await Promise.resolve()
+    .then(run)
+    .then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+  expect(error).toBeInstanceOf(refusal);
+  const problems = error instanceof ZodError ? error.issues : (error as InvalidInputError).validationErrors;
+  return problems as Problem[];
 }
 
 /** The start of a refusal, longer than one that names the first problems only. */
@@ -106,36 +111,45 @@ describe('a large input', () => {
     await scope.dispose();
   });
 
-  const inputs: [string, (input: Record<string, unknown>) => unknown][] = [
-    ['a tool', (input) => toolNamed('import-list').parseInput({ name: 'import-list', arguments: input })],
-    ['an agent', (input) => found(scope.agents.findByName('list-agent')).parseInput({ name: '', arguments: input })],
-    ['a job', (input) => found(scope.jobs?.findByName('list-job')).parseInput(input)],
-    ['a workflow', (input) => parseWorkflowInput(found(scope.workflows?.findByName('list-workflow')), input)],
-    ['a subscription', (input) => found(scope.events?.findByName('list.changed')).parseArguments(input)],
-    ['a published event', (input) => found(scope.events?.findByName('list.changed')).parsePayload(input)],
+  const inputs: [string, Refusal, (input: Record<string, unknown>) => unknown][] = [
+    ['a tool', ZodError, (input) => toolNamed('import-list').parseInput({ name: 'import-list', arguments: input })],
+    [
+      'an agent',
+      ZodError,
+      (input) => found(scope.agents.findByName('list-agent')).parseInput({ name: '', arguments: input }),
+    ],
+    ['a job', ZodError, (input) => found(scope.jobs?.findByName('list-job')).parseInput(input)],
+    [
+      'a workflow',
+      InvalidInputError,
+      (input) => parseWorkflowInput(found(scope.workflows?.findByName('list-workflow')), input),
+    ],
+    ['a subscription', ZodError, (input) => found(scope.events?.findByName('list.changed')).parseArguments(input)],
+    ['a published event', ZodError, (input) => found(scope.events?.findByName('list.changed')).parsePayload(input)],
     [
       'an elicitation answer',
+      InvalidInputError,
       (input) => checkedElicitAnswer({ status: 'accept', content: input }, z.object(listSchema)),
     ],
   ];
 
-  it.each(inputs)('names the first problems of a large list for %s', async (_name, parse) => {
-    const problems = await problemsOf(() => parse({ ids: Array(5_000).fill(1) }));
+  it.each(inputs)('names the first problems of a large list for %s', async (_name, refusal, parse) => {
+    const problems = await problemsOf(() => parse({ ids: Array(5_000).fill(1) }), refusal);
 
     expect(problems).toHaveLength(2);
     expect(problems[0]).toMatchObject({ path: ['ids', 0], message: 'Invalid input: expected string, received number' });
     expect(problems[1]).toMatchObject({ path: [], message: NOTE });
   });
 
-  it.each(inputs)('names every problem of a small list for %s', async (_name, parse) => {
-    const problems = await problemsOf(() => parse({ ids: [1, 'b', 3] }));
+  it.each(inputs)('names every problem of a small list for %s', async (_name, refusal, parse) => {
+    const problems = await problemsOf(() => parse({ ids: [1, 'b', 3] }), refusal);
 
     expect(problems.map(({ message }) => message)).toEqual(
       Array(2).fill('Invalid input: expected string, received number'),
     );
   });
 
-  it.each(inputs)('takes a large list that fits for %s', async (_name, parse) => {
+  it.each(inputs)('takes a large list that fits for %s', async (_name, _refusal, parse) => {
     const ids = Array.from({ length: 5_000 }, (_, index) => `${index}`);
 
     expect(await parse({ ids })).toMatchObject({});
