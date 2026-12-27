@@ -63,11 +63,11 @@ export function uncountedKeywordIn(schema: unknown, reader?: SchemaReader): Keyw
 /**
  * The first `$dynamicRef` that the validator can come to; undefined where there is none. One that only stands in an example,
  * in another value or in an unknown keyword is not among them, unless a `$ref` leads there. Where the schema has a `$ref`
- * that is not followed, one in an unknown keyword is.
+ * that is not followed, each of them is: that one could lead there, and so could others that are not looked at then.
  */
 export function dynamicRefIn(schema: unknown, reader: SchemaReader): unknown {
   const references = readReferences(schema, reader);
-  const schemas = 'unread' in references ? partsOf(schemasIn(schema)) : [...references.applied];
+  const schemas = 'unread' in references ? partsOf(schemasIn(schema, NAME_LISTS)) : [...references.applied];
   return schemas.map(({ $dynamicRef }) => $dynamicRef).find((it) => it !== undefined);
 }
 
@@ -83,6 +83,8 @@ const MAX_TRIED = 1_000;
 
 /** The keywords with a value, not a schema, and those with a schema for each name. */
 const DATA = new Set(['const', 'enum', 'default', 'examples', 'example', 'dependentRequired']);
+/** Those of them that no `$ref` finds a schema in. */
+const NAME_LISTS = new Set(['dependentRequired']);
 const NAMED_SCHEMAS = new Set([
   'properties',
   'patternProperties',
@@ -126,8 +128,8 @@ function* patternPlacesIn(schema: unknown): Generator<PatternPlace & { holder: J
   }
 }
 
-/** Every schema in `schema`, itself included, and where it is. An example or another value in it is none. */
-function* schemasIn(schema: unknown): Generator<{ part: Json; path: string }> {
+/** Every schema in `schema`, itself included, and where it is. What stands in a keyword of `data` is none. */
+function* schemasIn(schema: unknown, data: ReadonlySet<string> = DATA): Generator<{ part: Json; path: string }> {
   const seen = new Set<unknown>();
   const open = [{ part: schema, path: '', isSchema: true }];
   for (const { part, path, isSchema } of open) {
@@ -135,7 +137,7 @@ function* schemasIn(schema: unknown): Generator<{ part: Json; path: string }> {
     seen.add(part);
     if (isSchema && isRecord(part)) yield { part, path };
     for (const [key, inner] of Object.entries(part)) {
-      if (isSchema && DATA.has(key)) continue;
+      if (isSchema && data.has(key)) continue;
       const isNamed = isSchema && NAMED_SCHEMAS.has(key);
       open.push({
         part: inner,

@@ -95,13 +95,23 @@ describe('compileJsonSchemaCheck with the validator of a browser or a Worker', (
     },
   );
 
-  it('takes a $dynamicRef in a keyword of your own for one beside a $ref to another document', () => {
+  it.each(['x-form', 'example', 'default'])(
+    'takes a $dynamicRef in %s for one beside a $ref that is not followed',
+    (keyword) => {
+      const refusal = 'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser.';
+      const held = { [keyword]: { $dynamicRef: '#node' } };
+      const $defs = { other: { $anchor: 'other', type: 'string' } };
+      const properties = { a: { $ref: '#other' }, b: { $ref: `#/${keyword}` } };
+
+      expect(() => compileJsonSchemaCheck({ $defs, properties, ...held })).toThrow(refusal);
+      expect(() => compileJsonSchemaCheck({ items: { $ref: 'https://example.com/other' }, ...held })).toThrow(refusal);
+    },
+  );
+
+  it('takes the name of a property for a name beside a $ref that is not followed', () => {
     const items = { $ref: 'https://example.com/other' };
 
-    expect(() => compileJsonSchemaCheck({ items, 'x-form': { $dynamicRef: '#node' } })).toThrow(
-      'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser.',
-    );
-    expect(() => compileJsonSchemaCheck({ items, example: { $dynamicRef: '#node' } })).not.toThrow();
+    expect(() => compileJsonSchemaCheck({ items, properties: { $dynamicRef: true } })).not.toThrow();
     expect(() => compileJsonSchemaCheck({ items, dependentRequired: { $dynamicRef: ['a'] } })).not.toThrow();
   });
 

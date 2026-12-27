@@ -233,6 +233,27 @@ describe('compileSchemaCheck', () => {
     expect(accepts(schema, { id: 1, amount: 2, note: 3 })).toBe(false);
   });
 
+  it('keeps a branch of a oneOf closed, however long it takes to match the names beside it', () => {
+    const names = Array.from(
+      { length: 30 },
+      (_, index) => `internationalizati${String.fromCharCode(97 + (index % 26))}${index}`,
+    );
+    const kind = { required: ['kind'], properties: { kind: { type: 'string' } } };
+    const patternProperties = { '^[a-z]+\\d*$': {}, '^([a-z]+-?)+_$': {} };
+    const schema = {
+      properties: Object.fromEntries(names.map((name) => [name, { type: 'string' }])),
+      oneOf: [
+        { ...kind, patternProperties, additionalProperties: false },
+        { ...kind, required: ['kind', 'A'] },
+      ],
+    };
+
+    expect(uncheckedSchemaKeywords(schema)).toEqual([]);
+    expect(accepts(schema, { kind: 'a' })).toBe(true);
+    expect(accepts(schema, { kind: 'a', A: 1 })).toBe(true);
+    expect(accepts({ ...schema, oneOf: [schema.oneOf[0], kind] }, { kind: 'a' })).toBe(false);
+  });
+
   it('checks a pattern that can take a text in more than one way, beside the others', () => {
     const schema = { properties: { a: { pattern: '^(a+)+$' }, b: { pattern: '^b' } } };
     const { schema: check, unchecked } = compileSchemaCheck(schema);

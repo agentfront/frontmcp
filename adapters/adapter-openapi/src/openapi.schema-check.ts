@@ -479,7 +479,8 @@ class SchemaReader {
     const patterns = patternsOf(checked);
     const others = [...this.namesOf(schema, beside)].filter((name) => !Object.hasOwn(declared, name));
     const matched = namesMatchedBy(patterns, others);
-    const refused = others.filter((name) => !matched.has(name));
+    // Where that is not known, the schema stays closed, as it is written: open, it would take what it refuses
+    const refused = matched ? others.filter((name) => !matched.has(name)) : [];
     if (additional === false && refused.length > 0) {
       this.leaveOut(schema, `${at}/${writtenKeyword(schema, 'additionalProperties', 'unevaluatedProperties')}`);
       checked['properties'] = withProperties(declared, refused, () => true);
@@ -584,7 +585,7 @@ function declareRequiredProperties(checked: Json): void {
   if (undeclared.length === 0) return;
   const matched = namesMatchedBy(patternsOf(checked), undeclared);
   checked['properties'] = withProperties(declared, undeclared, (name) =>
-    matched.has(name) ? true : (checked['additionalProperties'] ?? true),
+    matched?.has(name) ? true : (checked['additionalProperties'] ?? true),
   );
 }
 
@@ -620,13 +621,13 @@ function patternsOf(checked: Json): RegExp[] {
 }
 
 /**
- * The names that one of the patterns matches; none where all of them together would take too long. A value that has to have
- * all these names is refused then, and names that other schemas declare are still checked with the patterns themselves.
+ * The names that one of the patterns matches; undefined where all of them together would take too long. A value that has to
+ * have all these names is refused then.
  */
-function namesMatchedBy(patterns: RegExp[], names: string[]): Set<string> {
+function namesMatchedBy(patterns: RegExp[], names: string[]): Set<string> | undefined {
   const patternProperties = Object.fromEntries(patterns.map(({ source }) => [source, true]));
   const value = Object.fromEntries(names.map((name) => [name, null]));
-  if (matchLimitCheck({ patternProperties }, 'zod')?.(value)) return new Set();
+  if (matchLimitCheck({ patternProperties }, 'zod')?.(value)) return undefined;
   return new Set(names.filter((name) => patterns.some((pattern) => pattern.test(name))));
 }
 
