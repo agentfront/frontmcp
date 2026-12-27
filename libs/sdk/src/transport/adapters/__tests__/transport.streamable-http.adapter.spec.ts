@@ -2,6 +2,7 @@ import 'reflect-metadata';
 
 import { CallToolRequestSchema } from '@frontmcp/protocol';
 
+import { MemoryEventStore } from '../../event-stores/memory.event-store';
 import { createMcpServer } from '../../mcp-server.factory';
 import {
   loadStreamableHttpTransport,
@@ -18,6 +19,27 @@ describe('resolveSessionIdGenerator', () => {
     const generator = resolveSessionIdGenerator('streamable-http', 'session-123');
     expect(typeof generator).toBe('function');
     expect(generator?.()).toBe('session-123');
+  });
+});
+
+describe('TransportStreamableHttpAdapter.createTransport', () => {
+  beforeAll(() => loadStreamableHttpTransport());
+
+  it('stores the events of a session under the plain name of their stream', async () => {
+    const eventStore = new MemoryEventStore();
+    const stored = jest.spyOn(eventStore, 'storeEvent');
+    const adapter = Object.create(TransportStreamableHttpAdapter.prototype) as TransportStreamableHttpAdapter;
+    Object.assign(adapter, {
+      logger: { verbose: jest.fn() },
+      key: { type: 'streamable-http', sessionId: 'session-1' },
+      scope: { metadata: {}, eventStore },
+    });
+
+    const transport = adapter.createTransport('session-1', {} as never);
+    transport.setInitializationState('session-1');
+    await transport.send({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+
+    expect(stored).toHaveBeenCalledWith('session-1 _GET_stream', expect.anything());
   });
 });
 
