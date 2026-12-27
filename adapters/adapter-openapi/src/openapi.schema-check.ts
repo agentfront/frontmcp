@@ -1,5 +1,5 @@
 import { z } from '@frontmcp/lazy-zod';
-import { analyzePattern, createSafeRegExp } from '@frontmcp/utils';
+import { matchLimitCheck, type MatchLimitCheck, type UnmatchedText } from '@frontmcp/utils';
 
 type Json = Record<string, unknown>;
 
@@ -12,33 +12,74 @@ export interface SchemaCheck {
 
 /**
  * Compiles a JSON Schema (2020-12, with the draft-04 and draft-07 forms OpenAPI documents carry) into a Zod schema.
- * A keyword that can't be checked, such as a pattern whose matching time can grow out of proportion to the value, is
- * left out by itself and named in `unchecked`.
+ * A keyword that can't be checked, such as a pattern that JavaScript can't read, is left out by itself and named in
+ * `unchecked`. A value with a text that would take too long to match is refused before it is checked: see
+ * `matchLimitCheck`.
  *
  * @param isWhole - Whether a `$ref` to `#` means this schema, not the document that it is a part of
  * @throws when the schema is not JSON, such as an object that contains itself
  */
 export function compileSchemaCheck(jsonSchema: unknown, isWhole = true): SchemaCheck {
-  const { checkable, unchecked } = readJsonSchema(jsonSchema, isWhole);
+  const { schema, unchecked, unmatchedIn } = compileUncounted(jsonSchema, { isWhole });
+  if (unmatchedIn) refuseUnmatched(schema, unmatchedIn);
+  return { schema, unchecked };
+}
+
+/** What the check of an answer says of it, and the text that was too long to match, if one was. */
+export type CheckedAnswer = CheckedValue & { unmatched?: UnmatchedText };
+
+/**
+ * Compiles a JSON Schema as {@link compileSchemaCheck} does, for the answers to requests that are made already. One with a
+ * text that would take too long to match is not refused for it: it is checked with the rest of the schema, without the
+ * patterns that have such a limit.
+ */
+export function compileAnswerCheck(jsonSchema: unknown): (answer: unknown) => CheckedAnswer {
+  const { schema, unmatchedIn } = compileUncounted(jsonSchema, {});
+  let rest: z.ZodTypeAny | undefined;
+  return (answer) => {
+    const unmatched = unmatchedIn?.(answer);
+    if (!unmatched) return checkValue(schema, answer);
+    rest ??= compileUncounted(jsonSchema, { isMatched: (pattern) => !matchLimitCheck({ pattern }) }).schema;
+    return { ...checkValue(rest, answer), unmatched };
+  };
+}
+
+/** How a schema is read. */
+interface Reading {
+  /** Whether a `$ref` to `#` means this schema; true by default. */
+  isWhole?: boolean;
+  /** Which patterns the check has, all by default; the others are left out as one that JavaScript can't read. */
+  isMatched?(pattern: string): boolean;
+}
+
+function compileUncounted(jsonSchema: unknown, reading: Reading): SchemaCheck & { unmatchedIn?: MatchLimitCheck } {
+  const { checkable, unchecked } = readJsonSchema(jsonSchema, reading);
   const schema = z.fromJSONSchema(
     checkable as Parameters<typeof z.fromJSONSchema>[0],
     { defaultTarget: 'draft-2020-12', registry: patternRegistry } as Parameters<typeof z.fromJSONSchema>[1],
   );
-  return { schema: schema as z.ZodTypeAny, unchecked };
+  return { schema: schema as z.ZodTypeAny, unchecked, unmatchedIn: matchLimitCheck(checkable) };
+}
+
+/** Reads the texts of a value before the schema matches any of them with a pattern. */
+function refuseUnmatched(schema: z.ZodTypeAny, unmatchedIn: MatchLimitCheck): void {
+  const { run } = schema._zod;
+  schema._zod.run = (payload, ctx) => {
+    const unmatched = unmatchedIn(payload.value);
+    if (!unmatched) return run(payload, ctx);
+    const { path, message } = unmatched;
+    payload.issues.push({ code: 'custom', input: payload.value, inst: schema, path, message });
+    return payload;
+  };
 }
 
 /** Stands beside `pattern` and `patternProperties`, so that `z.fromJSONSchema` hands the schema it made of them on. */
 const HAS_PATTERN = 'x-frontmcp-has-pattern';
 
-/** Stands beside the limit of {@link withMatchedNames}, whose refusal gets the message {@link TOO_LONG_TO_MATCH}. */
-const LIMITS_NAME = 'x-frontmcp-limits-name';
-const TOO_LONG_TO_MATCH = 'x-frontmcp-too-long-to-match';
-
 /** `z.fromJSONSchema` compiles every pattern without Unicode: a schema it registers gets those of {@link regExpOf}. */
 const patternRegistry = {
-  add(schema: z.ZodTypeAny, { [HAS_PATTERN]: hasPattern, [LIMITS_NAME]: limitsName, ...meta }: Json): void {
+  add(schema: z.ZodTypeAny, { [HAS_PATTERN]: hasPattern, ...meta }: Json): void {
     if (hasPattern) usePatternsAsRead(schema);
-    if (limitsName) markNameLimit(schema);
     if (Object.keys(meta).length > 0) z.globalRegistry.add(schema, meta);
   },
 };
@@ -51,15 +92,7 @@ interface SchemaParts {
   right?: z.ZodTypeAny;
   keyType?: z.ZodTypeAny;
   options?: z.ZodTypeAny[];
-  checks?: {
-    _zod: { def: { check: string; format?: string; pattern?: RegExp; abort?: boolean; error?: () => string } };
-  }[];
-}
-
-function markNameLimit(schema: z.ZodTypeAny): void {
-  for (const { _zod: check } of (schema._zod.def as SchemaParts).checks ?? []) {
-    if (check.def.check === 'max_length') check.def.error = () => TOO_LONG_TO_MATCH;
-  }
+  checks?: { _zod: { def: { format?: string; pattern?: RegExp } } }[];
 }
 
 function usePatternsAsRead(schema: z.ZodTypeAny, seen = new Set<z.ZodTypeAny>()): void {
@@ -69,8 +102,6 @@ function usePatternsAsRead(schema: z.ZodTypeAny, seen = new Set<z.ZodTypeAny>())
   for (const { _zod: check } of checks) {
     const { format, pattern } = check.def;
     if (format === 'regex' && pattern) check.def.pattern = regExpOf(pattern.source) ?? pattern;
-    // Zod reads the length first: a value it refuses is then not matched with the pattern beside it
-    if (check.def.check === 'max_length') check.def.abort = true;
   }
   for (const part of [innerType, out, left, right, keyType, ...options]) {
     if (part) usePatternsAsRead(part, seen);
@@ -104,23 +135,10 @@ type Issues = z.ZodError['issues'];
 function problemsOf(issues: Issues): SchemaProblem[] {
   return issues.flatMap((issue): SchemaProblem[] => {
     const { path, message } = issue;
-    if (issue.code === 'invalid_key' && isTooLongToMatch(issue)) {
-      // As `maxLength` counts them: an emoji is one character
-      const nameLength = [...String(path.at(-1))].length;
-      const length = `a property name of ${nameLength} characters is longer than the ${MAX_MATCHED_NAME_LENGTH}`;
-      return [{ path: path.slice(0, -1), message: `${length} that the patterns of the schema are matched with` }];
-    }
     const branches = issue.code === 'invalid_union' ? issue.errors.filter((errors) => !isOtherType(errors)) : [];
     if (branches.length !== 1) return [{ path, message }];
     return problemsOf(branches[0]).map((problem) => ({ ...problem, path: [...path, ...problem.path] }));
   });
-}
-
-/** Whether the limit of {@link withMatchedNames} refused a property name, not another keyword. */
-function isTooLongToMatch(issue: Issues[number]): boolean {
-  if (issue.message === TOO_LONG_TO_MATCH) return true;
-  if (issue.code === 'invalid_key') return (issue.issues as Issues).some(isTooLongToMatch);
-  return issue.code === 'invalid_union' && issue.errors.flat().some((of) => isTooLongToMatch(of as Issues[number]));
 }
 
 function isOtherType([first]: Issues): boolean {
@@ -137,13 +155,13 @@ export function uncheckedSchemaKeywords(jsonSchema: unknown): string[] {
  * reads `$ref`, `enum` and `const` without the limits beside them, lets a property one schema refuses pass where
  * another schema of the same object takes it, and throws for a keyword it doesn't support.
  */
-function readJsonSchema(jsonSchema: unknown, isWhole = true): { checkable: Json; unchecked: string[] } {
+function readJsonSchema(jsonSchema: unknown, reading: Reading = {}): { checkable: Json; unchecked: string[] } {
   const root: unknown = JSON.parse(JSON.stringify(jsonSchema));
-  const reader = new SchemaReader(root, isWhole);
+  const reader = new SchemaReader(root, reading);
   const checkable = reader.read();
   if (reader.weakened.size === 0) return { checkable, unchecked: [] };
   // Whether a branch of a `oneOf` lost a keyword is known only once every schema it refers to has been read
-  const secondReader = new SchemaReader(root, isWhole, reader.weakened);
+  const secondReader = new SchemaReader(root, reading, reader.weakened);
   return { checkable: secondReader.read(), unchecked: secondReader.unchecked };
 }
 
@@ -228,14 +246,18 @@ class SchemaReader {
   private readonly definitionNames = new Map<string, string>();
   /** For each schema a `$ref` leads to, those whose `$ref` to it is one of a loop. */
   private readonly loops = new Map<unknown, ReadonlySet<unknown>>();
+  private readonly isWhole: boolean;
+  private readonly isMatched: (pattern: string) => boolean;
   /** What `knownWeakened` holds, and every part of the document that holds one of them or refers to it. */
   private readonly withWeakened: ReadonlySet<unknown>;
 
   constructor(
     private readonly root: unknown,
-    private readonly isWhole: boolean,
+    { isWhole = true, isMatched = () => true }: Reading,
     knownWeakened: ReadonlySet<object> = new Set(),
   ) {
+    this.isWhole = isWhole;
+    this.isMatched = isMatched;
     this.withWeakened = knownWeakened.size === 0 ? knownWeakened : withHolders(root, knownWeakened);
   }
 
@@ -328,7 +350,7 @@ class SchemaReader {
       case 'uniqueItems':
         return valueIf(typeof value === 'boolean');
       case 'pattern':
-        return valueIf(isUsablePattern(value));
+        return valueIf(isUsablePattern(value) && this.isMatched(value));
       case 'properties':
         return isRecord(value) ? this.readSchemaMap(value, at) : valueIf(false);
       case 'patternProperties':
@@ -409,7 +431,7 @@ class SchemaReader {
     const patterns = checked['patternProperties'];
     if (!isRecord(patterns)) return;
     const usable = Object.entries(patterns).filter(([pattern]) => {
-      if (isUsablePattern(pattern)) return true;
+      if (isUsablePattern(pattern) && this.isMatched(pattern)) return true;
       this.leaveOut(schema, `${at}/patternProperties/${pointerSegment(pattern)}`);
       return false;
     });
@@ -563,20 +585,25 @@ function declareRequiredProperties(checked: Json): void {
   );
 }
 
-/** Whether JavaScript reads the pattern, and matches it in a time in proportion to the value. */
+/** Whether JavaScript reads the pattern. */
 function isUsablePattern(pattern: unknown): pattern is string {
   return typeof pattern === 'string' && regExpOf(pattern) !== null;
 }
 
 /**
  * The pattern as JSON Schema reads it, with Unicode, or without where JavaScript reads it only so, such as `[\w-.]`;
- * null for one it can't read, or whose matching time can grow out of proportion to the value. `z.fromJSONSchema` compiles
- * every pattern without Unicode first, so one that is valid only with it is left out too.
+ * null for one it can't read. `z.fromJSONSchema` compiles every pattern without Unicode first, so one that is valid only
+ * with it is left out too.
  */
 function regExpOf(pattern: string): RegExp | null {
-  if (analyzePattern(pattern, 'polynomial', '').vulnerabilityType === 'invalid_syntax') return null;
-  const isUnicode = analyzePattern(pattern, 'polynomial', 'u').vulnerabilityType !== 'invalid_syntax';
-  return createSafeRegExp(pattern, isUnicode ? 'u' : '');
+  const [plain, unicode] = ['', 'u'].map((flags) => {
+    try {
+      return new RegExp(pattern, flags);
+    } catch {
+      return null;
+    }
+  });
+  return plain && (unicode ?? plain);
 }
 
 /** The usable patterns of `patternProperties`. */
@@ -586,8 +613,9 @@ function patternsOf(checked: Json): RegExp[] {
     .filter((pattern) => pattern !== null);
 }
 
+/** Of a name that would take too long to match, any answer will do: every value that has it is refused. */
 function matchesOneOf(patterns: RegExp[], name: string): boolean {
-  return patterns.some((pattern) => pattern.test(name));
+  return patterns.some((pattern) => !matchLimitCheck({ pattern: pattern.source })?.(name) && pattern.test(name));
 }
 
 function withProperties(declared: Json, names: string[], schemaOf: (name: string) => unknown): Json {
@@ -622,7 +650,7 @@ function inEnforcedForm(schema: Json): Json {
   }
   const hasLimit = constraints.some((keyword) => LIMIT_KEYWORDS.has(keyword));
   const compositions = constraints.filter((keyword) => COMPOSITION_KEYWORDS.has(keyword));
-  const enforced = withMatchedNames(schema);
+  const enforced = closedByNames(schema);
   if (schema['type'] === undefined && (hasLimit || compositions.length > 1)) enforced['type'] = EVERY_TYPE;
   const limitsLength = schema['minItems'] !== undefined || schema['maxItems'] !== undefined;
   if (limitsLength && schema['items'] === undefined && schema['prefixItems'] === undefined) enforced['items'] = true;
@@ -630,30 +658,18 @@ function inEnforcedForm(schema: Json): Json {
   return enforced;
 }
 
-/**
- * The longest property name that patterns are matched with. One that the `properties` or `required` beside the patterns
- * have can be longer, as nothing depends on a pattern there.
- */
-const MAX_MATCHED_NAME_LENGTH = 1024;
-
-/**
- * The names an object with `patternProperties` can have, which are read before any pattern is matched with them: those
- * it declares, and others up to {@link MAX_MATCHED_NAME_LENGTH}, which a pattern has to take beside
- * `additionalProperties: false`.
- */
-function withMatchedNames(schema: Json): Json {
+/** `additionalProperties: false` beside patterns as a limit of the names, whose patterns {@link regExpOf} can read. */
+function closedByNames(schema: Json): Json {
   const patterns = Object.keys((schema['patternProperties'] ?? {}) as Json);
-  if (patterns.length === 0) return { ...schema };
-  const { additionalProperties, propertyNames, ...open } = schema;
-  const matched = { type: 'string', maxLength: MAX_MATCHED_NAME_LENGTH, [LIMITS_NAME]: true };
-  const isClosed = additionalProperties === false;
-  const names = {
+  if (schema['additionalProperties'] !== false || patterns.length === 0) return { ...schema };
+  const { additionalProperties: _closed, propertyNames, ...open } = schema;
+  const taken = {
     anyOf: [
       { enum: Object.keys((schema['properties'] ?? {}) as Json) },
-      ...(isClosed ? patterns.map((pattern) => inEnforcedForm({ ...matched, pattern })) : [matched]),
+      ...patterns.map((pattern) => inEnforcedForm({ type: 'string', pattern })),
     ],
   };
-  return { ...open, propertyNames: propertyNames === undefined ? names : { allOf: [propertyNames, names] } };
+  return { ...open, propertyNames: propertyNames === undefined ? taken : { allOf: [propertyNames, taken] } };
 }
 
 /** A keyword that is read alone and the constraints beside it, as two schemas the value must both match. */

@@ -1,5 +1,7 @@
 import { AjvJsonSchemaValidator } from '@frontmcp/protocol';
+import { matchLimitCheck, type MatchLimitCheck } from '@frontmcp/utils';
 
+import { EntrySchemaError } from '../errors/entry-schema.errors';
 import type { JsonSchemaObject } from './entry-schema.types';
 
 /** One problem a schema found in a value: where it is, as keys from the root, and what is wrong. */
@@ -26,22 +28,85 @@ const DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema';
 
 /**
  * A check of values against `schema`, with the MCP SDK's own JSON Schema validator: Ajv on Node, `@cfworker/json-schema`
- * in a browser build (see @frontmcp/protocol). Each schema has a validator of its own, because one keeps the schemas it
- * compiled under their `$id`: a second schema of the same `$id` would get the first one's check.
+ * in a browser or Worker build (see @frontmcp/protocol). Each schema has a validator of its own, because one keeps the
+ * schemas it compiled under their `$id`: a second schema of the same `$id` would get the first one's check.
+ *
+ * A value with a text above a limit of `matchLimitCheck` is refused before the validator matches any of its texts.
  */
 export function compileJsonSchemaCheck(schema: JsonSchemaObject): JsonSchemaCheck {
+  const { limit, check } = compileJsonSchemaSteps(schema);
+  return limit ? (value) => limit(value) ?? check(value) : check;
+}
+
+/** The two steps of {@link compileJsonSchemaCheck}: `check` counts nothing, so it is only for what `limit` lets through. */
+export function compileJsonSchemaSteps(schema: JsonSchemaObject): { limit?: JsonSchemaCheck; check: JsonSchemaCheck } {
   const validatorProvider = new AjvJsonSchemaValidator();
+  const unmatchedIn = matchLimitOf(schema, validatorProvider);
+  const limit: JsonSchemaCheck = (value) => {
+    const unmatched = unmatchedIn?.(value);
+    return unmatched && [{ path: unmatched.path, message: unmatched.message }];
+  };
+  return { ...(unmatchedIn ? { limit } : {}), check: compileUncounted(schema, validatorProvider) };
+}
+
+/** `matchLimitCheck` for the way the validator of this build goes through a value. */
+export function matchLimitOf(schema: unknown, validator: AjvJsonSchemaValidator): MatchLimitCheck | undefined {
+  return matchLimitCheck(schema, { rereadsItems: !('ajv' in validator) });
+}
+
+function compileUncounted(schema: JsonSchemaObject, validatorProvider: AjvJsonSchemaValidator): JsonSchemaCheck {
   const engine = (validatorProvider as unknown as { ajv?: AjvEngine }).ajv;
   const declaredDialect = schema['$schema'];
   if (engine && (declaredDialect === undefined || declaredDialect === DRAFT_2020_12)) {
     const validate = engine.compile(schema);
     return (value) => (validate(value) ? undefined : (validate.errors ?? []).map(ajvIssue));
   }
-  const validate = validatorProvider.getValidator(schema as Parameters<AjvJsonSchemaValidator['getValidator']>[0]);
+  const readable = engine ? schema : asWorkersRead(schema);
+  const validate = validatorProvider.getValidator(readable as Parameters<AjvJsonSchemaValidator['getValidator']>[0]);
   return (value) => {
-    const result = validate(value);
+    const result = validate(engine ? value : withoutUndefined(value));
     return result.valid ? undefined : messageIssues(result.errorMessage);
   };
+}
+
+/** The keywords with a value, not a schema, and those with a schema for each name. */
+const DATA = new Set(['const', 'enum', 'default', 'examples']);
+const NAMED_SCHEMAS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
+
+/**
+ * `schema` in the form that `@cfworker/json-schema` checks as Ajv does. With `maxContains` and no `minContains`, it would
+ * take a list without any item that `contains` asks for.
+ *
+ * @throws EntrySchemaError for `$dynamicRef`, which it does not know: whatever stands there would pass
+ */
+function asWorkersRead(schema: unknown, isSchema = true): unknown {
+  if (typeof schema !== 'object' || schema === null) return schema;
+  if (Array.isArray(schema)) return schema.map((part) => asWorkersRead(part, isSchema));
+  if (isSchema && '$dynamicRef' in schema) {
+    throw new EntrySchemaError(
+      `A JSON Schema with the $dynamicRef ${JSON.stringify(schema.$dynamicRef)} cannot be checked in a Worker or a ` +
+        'browser. Refer to the schema with $ref.',
+    );
+  }
+  const read = Object.fromEntries(
+    Object.entries(schema).map(([key, part]) => {
+      const isData = isSchema && DATA.has(key);
+      return [key, isData ? part : asWorkersRead(part, !(isSchema && NAMED_SCHEMAS.has(key)))];
+    }),
+  );
+  const isLimited = isSchema && read['contains'] !== undefined && read['maxContains'] !== undefined;
+  return isLimited ? { minContains: 1, ...read } : read;
+}
+
+/**
+ * `value` without the properties that are `undefined`, which JSON leaves out: `@cfworker/json-schema` throws at one, and
+ * takes it for a `required` property.
+ */
+function withoutUndefined(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  if (Array.isArray(value)) return value.map(withoutUndefined);
+  const defined = Object.entries(value).filter(([, part]) => part !== undefined);
+  return Object.fromEntries(defined.map(([key, part]) => [key, withoutUndefined(part)]));
 }
 
 function ajvIssue(error: AjvError): SchemaIssue {

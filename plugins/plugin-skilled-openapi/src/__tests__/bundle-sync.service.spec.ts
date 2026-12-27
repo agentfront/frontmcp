@@ -129,12 +129,14 @@ describe('BundleSyncService', () => {
     expect(store.current()).toBe(bundle);
   });
 
-  it('warns once per operation of an applied bundle about the keywords its calls are not checked against', async () => {
+  it('warns once per operation of an applied bundle about what is not checked and about slow patterns', async () => {
     loggerMocks.warn.mockClear();
     const bundle = buildBundle();
     const [invoices] = bundle.skills;
     bundle.skills = [invoices, { ...invoices, id: 'admin', name: 'Admin' }];
-    bundle.operations['createInvoice'].inputSchema = { properties: { id: { not: { const: 'x' } } } };
+    bundle.operations['createInvoice'].inputSchema = {
+      properties: { id: { not: { const: 'x' } }, codes: { pattern: '^(a+)+$' } },
+    };
     bundle.operations['createInvoice'].outputSchema = { $ref: 'invoice.json' };
     const sync = new BundleSyncService(
       new FakeRegistry() as unknown as SkillRegistryInterface,
@@ -147,6 +149,10 @@ describe('BundleSyncService', () => {
     await sync.apply(bundle);
 
     expect(loggerMocks.warn.mock.calls).toEqual([
+      [
+        '[bundle-sync] operation "createInvoice" has the pattern ^(a+)+$ at inputSchema /properties/codes, which can ' +
+          'take too long for a text of 1,000 characters; the call is refused then',
+      ],
       [
         '[bundle-sync] operation "createInvoice" is not checked against inputSchema /properties/id/not, ' +
           'outputSchema /$ref; the rest of its schemas is checked',

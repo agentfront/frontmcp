@@ -75,6 +75,7 @@ class ForecastValibotTool extends ToolContext {
 - The input's JSON Schema must describe an object, as MCP lists a tool's arguments as an object.
 - `execute()` is typed from the schema. A plain JSON Schema gives `Record<string, unknown>` unless wrapped in `jsonSchema<T>()`.
 - TypeBox schemas are JSON Schema: they validate through the JSON Schema validator and list without TypeBox's markers. A TypeBox 0.34 schema types `execute()` itself; a TypeBox 1.x (`typebox`) schema carries no value type, so wrap it: `jsonSchema<Static<typeof Forecast>>(Forecast)`.
+- With a JSON Schema or a TypeBox schema, a call is refused with `INVALID_INPUT` when its texts would take too long to match with a `pattern` (since 2.0): 200,000,000 steps for all of them together, about a second. Write a pattern so that it can take a text in one way only: `^[^,]+(,[^,]+)*,?$`, not `^([^,]+,?)+$`, which takes one item in many ways. The log names the patterns it finds to be too slow for 1,000 characters at startup, which need not be all of them. A `regex()` of a Zod schema has no such limit: write it with the same care.
 - Jobs, agents and a workflow's `inputSchema` take the same schemas.
 
 ## Field types

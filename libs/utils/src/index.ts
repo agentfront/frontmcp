@@ -413,6 +413,12 @@ export {
   // Core safe regex functions
   analyzePattern,
   isPatternSafe,
+  MAX_MATCH_STEPS,
+  matchLimitCheck,
+  slowPatternsIn,
+  type MatchLimitCheck,
+  type PatternPlace,
+  type UnmatchedText,
   createSafeRegExp,
   safeTest,
   safeMatch,

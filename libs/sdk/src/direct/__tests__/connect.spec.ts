@@ -130,7 +130,7 @@ describe('connect utilities', () => {
 
       expect(Client).toHaveBeenCalledWith(
         { name: 'mcp-client', version: '1.0.0' },
-        { capabilities: {} }, // No elicitation without a handler
+        expect.objectContaining({ capabilities: {} }), // No elicitation without a handler
       );
     });
 
@@ -143,7 +143,10 @@ describe('connect utilities', () => {
         clientInfo: { name: 'custom-agent', version: '2.0.0' },
       });
 
-      expect(Client).toHaveBeenCalledWith({ name: 'custom-agent', version: '2.0.0' }, { capabilities: {} });
+      expect(Client).toHaveBeenCalledWith(
+        { name: 'custom-agent', version: '2.0.0' },
+        expect.objectContaining({ capabilities: {} }),
+      );
     });
 
     it('should pass authToken to in-memory server', async () => {
@@ -270,7 +273,10 @@ describe('connect utilities', () => {
 
       await connectOpenAI(config);
 
-      expect(Client).toHaveBeenCalledWith({ name: 'openai', version: '1.0.0' }, { capabilities: {} });
+      expect(Client).toHaveBeenCalledWith(
+        { name: 'openai', version: '1.0.0' },
+        expect.objectContaining({ capabilities: {} }),
+      );
     });
 
     it('should pass options through', async () => {
@@ -303,7 +309,10 @@ describe('connect utilities', () => {
 
       await connectClaude(config);
 
-      expect(Client).toHaveBeenCalledWith({ name: 'claude', version: '1.0.0' }, { capabilities: {} });
+      expect(Client).toHaveBeenCalledWith(
+        { name: 'claude', version: '1.0.0' },
+        expect.objectContaining({ capabilities: {} }),
+      );
     });
   });
 
@@ -315,7 +324,10 @@ describe('connect utilities', () => {
 
       await connectLangChain(config);
 
-      expect(Client).toHaveBeenCalledWith({ name: 'langchain', version: '1.0.0' }, { capabilities: {} });
+      expect(Client).toHaveBeenCalledWith(
+        { name: 'langchain', version: '1.0.0' },
+        expect.objectContaining({ capabilities: {} }),
+      );
     });
   });
 
@@ -327,7 +339,10 @@ describe('connect utilities', () => {
 
       await connectVercelAI(config);
 
-      expect(Client).toHaveBeenCalledWith({ name: 'vercel-ai', version: '1.0.0' }, { capabilities: {} });
+      expect(Client).toHaveBeenCalledWith(
+        { name: 'vercel-ai', version: '1.0.0' },
+        expect.objectContaining({ capabilities: {} }),
+      );
     });
   });
 

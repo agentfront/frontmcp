@@ -3,11 +3,12 @@ import { toStandardJsonSchema } from '@valibot/to-json-schema';
 import { type } from 'arktype';
 import * as v from 'valibot';
 
-import { z } from '@frontmcp/lazy-zod';
+import { lazyZ, z } from '@frontmcp/lazy-zod';
 
 import { EntrySchemaError } from '../../errors';
 import {
   bridgedSchemaSource,
+  checkedJsonSchemaOf,
   declaredShapeOf,
   isStandardSchema,
   isTypeBoxSchema,
@@ -15,7 +16,10 @@ import {
   isZodSchema,
   resolveEntrySchema,
 } from '../entry-schema';
+import type { JsonSchemaObject } from '../entry-schema.types';
 import { compileJsonSchemaCheck } from '../json-schema-check';
+
+const DRAFT_07 = 'http://json-schema.org/draft-07/schema#';
 
 const weatherJsonSchema = {
   type: 'object',
@@ -128,6 +132,18 @@ describe('schema detection', () => {
   });
 });
 
+describe('checkedJsonSchemaOf', () => {
+  it('gives the schema that FrontMCP checks itself, and builds no lazy Zod schema to know', () => {
+    const build = jest.fn(() => z.object({ city: z.string() }));
+
+    expect(checkedJsonSchemaOf(weatherJsonSchema)).toBe(weatherJsonSchema);
+    expect(checkedJsonSchemaOf(lazyZ(build))).toBeUndefined();
+    expect(checkedJsonSchemaOf(z.object({ city: z.string() }))).toBeUndefined();
+    expect(checkedJsonSchemaOf({ city: z.string() })).toBeUndefined();
+    expect(build).not.toHaveBeenCalled();
+  });
+});
+
 describe('compileJsonSchemaCheck', () => {
   it('accepts a valid value and reports each problem with its path', () => {
     const check = compileJsonSchemaCheck(weatherJsonSchema);
@@ -159,6 +175,37 @@ describe('compileJsonSchemaCheck', () => {
 
     expect(upToTen({ amount: 10 })).toBeUndefined();
     expect(any({ amount: 11 })).toBeUndefined();
+  });
+
+  describe('a text that a pattern is matched with', () => {
+    const message = expect.stringMatching(/^a text of 21000 characters is not matched with the pattern \[a-z\]\+@: /);
+    const long = 'a'.repeat(21_000);
+    const mail = { type: 'string', pattern: '[a-z]+@' };
+
+    it('has any length where the time is in proportion to it', () => {
+      const check = compileJsonSchemaCheck({ type: 'string', pattern: '^[a-z@]*$' });
+
+      expect(check('a'.repeat(1_000_000))).toBeUndefined();
+      expect(check(`${'a'.repeat(1_000_000)}!`)).toEqual([{ path: [], message: expect.stringContaining('pattern') }]);
+    });
+
+    it.each<[string, JsonSchemaObject, unknown, (string | number)[]]>([
+      ['a property', { type: 'object', properties: { mail } }, { mail: long }, ['mail']],
+      ['a value of draft-07', { $schema: DRAFT_07, ...mail }, long, []],
+      ['a value that must not match', { type: 'string', not: mail }, long, []],
+      ['a branch before one that takes it', { anyOf: [mail, { type: 'string' }] }, long, []],
+    ])('is refused where a search for nothing would take too long: %s', (_form, schema, value, path) => {
+      expect(compileJsonSchemaCheck(schema)(value)).toEqual([{ path, message }]);
+    });
+
+    it('is refused in a call of the tool with a message that names it', () => {
+      const { zod } = resolveEntrySchema({ type: 'object', properties: { to: { type: 'array', items: mail } } });
+
+      expect(zod.safeParse({ to: ['a@'] }).success).toBe(true);
+      expect(zod.safeParse({ to: ['a@', long] }).error?.issues).toEqual([
+        expect.objectContaining({ path: ['to', 1], message }),
+      ]);
+    });
   });
 
   it('reads array indexes in a path as numbers', () => {

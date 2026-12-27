@@ -178,13 +178,22 @@ function failed(error: string): SkillActionResult {
   return { ok: false, status: 0, error };
 }
 
-/** What an operation answered as the result of its action: JSON that breaks the operation's output schema is a failure. */
-function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult): ActionEnd {
+/**
+ * What an operation answered as the result of its action: JSON that breaks the operation's output schema is a failure. A
+ * text that is only too long to match with a pattern is none, as the request has been made.
+ */
+function actionResultOf(entry: HiddenOpEntry, answer: ExecutionResult, logger: FrontMcpLogger): ActionEnd {
   const { ok, status, data, contentType, error, publicError } = answer;
   const hasData = data !== undefined && data !== null;
   const described = contentType ? { contentType } : {};
   if (ok && hasData && (contentType ?? '').toLowerCase().includes('application/json')) {
-    const checked = checkValue(getCompiledOpSchemas(entry.op).output, data);
+    const checked = getCompiledOpSchemas(entry.op).checkAnswer(data);
+    if (checked.unmatched) {
+      const { pattern, path = '' } = checked.unmatched.pattern ?? {};
+      const place = pattern === undefined ? '' : `, such as the pattern ${pattern} at ${path || '/'}`;
+      const line = `the answer of action "${entry.op.operationId}" can take too long to match, so it was checked without the slow patterns of its output schema${place}`;
+      logger.debug(`[skilled-openapi] ${escapeControlCharacters(line)}`);
+    }
     if (!checked.ok) {
       const problem = `upstream response failed output schema: ${formatProblems(checked.problems)}`;
       return { ok: false, status, ...described, error: problem };
@@ -350,5 +359,5 @@ export async function executeSkillAction(args: {
   }
 
   // 6) Validate a JSON answer against the op's output schema.
-  return end(actionResultOf(entry, answer));
+  return end(actionResultOf(entry, answer, logger));
 }

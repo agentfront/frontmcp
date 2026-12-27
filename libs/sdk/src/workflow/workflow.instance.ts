@@ -4,6 +4,7 @@ import { type WorkflowMetadata } from '../common/metadata/workflow.metadata';
 import { type WorkflowRecord } from '../common/records/workflow.record';
 import type HookRegistry from '../hooks/hook.registry';
 import type ProviderRegistry from '../provider/provider.registry';
+import { warnOfSlowPatterns } from '../schema/slow-patterns';
 
 /**
  * Concrete implementation of a workflow that can be executed.
@@ -25,9 +26,10 @@ export class WorkflowInstance extends WorkflowEntry {
     this.ready = this.initialize();
   }
 
+  /** Workflows don't have class-based hooks in the current design. */
   protected async initialize() {
-    // Workflows don't have class-based hooks in the current design
-    return Promise.resolve();
+    const { inputSchema } = this.record.metadata;
+    warnOfSlowPatterns(`Workflow "${this.name}"`, { inputSchema }, this.scope);
   }
 
   getMetadata(): WorkflowMetadata {

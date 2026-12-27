@@ -13,15 +13,20 @@ import { App, FlowControl, Job, JobContext, LogLevel, Plugin, Workflow, type Flo
 import { FrontMcpContextStorage } from '../../context';
 import { type DirectMcpServer } from '../../direct/direct.types';
 import {
+  CalledToolError,
+  EntryUpdatingError,
   InvalidOutputError,
   JobNotAuthorizedError,
   JobTimeoutError,
+  LazyAppLoadError,
   WorkflowJobTimeoutError,
   WorkloadEntryDisabledError,
 } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import HookRegistry from '../../hooks/hook.registry';
 import { JobHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
+import { SkillBundleNotLoadedError } from '../../skill';
 import { JobExecutionManager } from '../execution/job-execution.manager';
 import ExecuteJobFlow from '../flows/execute-job.flow';
 import { retryDelayMs, runJobAttemptFlow, willRetryJobAttempt } from '../job-attempt';
@@ -491,6 +496,42 @@ describe('jobs:execute-job flow (#700)', () => {
     );
   });
 
+  describe('whose hooks keep changing while an attempt looks its job up', () => {
+    /** Refuses the first attempt, which looks its job up 10 times; from then on the hooks rest. */
+    beforeEach(() => {
+      const { calls } = jest.spyOn(ExecuteJobFlow, 'resolveHookOwnerId').mock;
+      jest.spyOn(HookRegistry.prototype, 'revision', 'get').mockImplementation(() => Math.min(calls.length, 10));
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    const runInBackground = async (name: string) => {
+      const { structuredContent } = await server.callTool('execute_job', { name, input: {}, background: true });
+      return waitForRun((structuredContent as unknown as RunResult).runId);
+    };
+
+    it('tries again where the job has a retry', async () => {
+      revocableRuns = 0;
+
+      expect(await runInBackground('revocable_job')).toEqual(
+        expect.objectContaining({ state: 'completed', attempt: 2 }),
+      );
+      expect(revocableRuns).toBe(1);
+    });
+
+    it('fails a job without a retry, which did not run', async () => {
+      const run = await runInBackground('count_job');
+
+      expect(run).toEqual(
+        expect.objectContaining({
+          state: 'failed',
+          attempt: 1,
+          error: expect.objectContaining({ name: 'EntryUpdatingError' }),
+        }),
+      );
+      expect(trace.some((entry) => entry.startsWith('will:execute:count_job'))).toBe(false);
+    });
+  });
+
   it('runs a background run through the flow, in a context of its own with the caller session', async () => {
     const inline = await runJob('whoami_job');
     const response = await server.callTool('execute_job', { name: 'whoami_job', input: {}, background: true });
@@ -956,6 +997,20 @@ describe('job attempt helpers', () => {
   it('retries an attempt that ran past its timeout, in a job run and in a workflow step', () => {
     expect(willRetryJobAttempt(new JobTimeoutError('x', 20), 1, 3)).toBe(true);
     expect(willRetryJobAttempt(new WorkflowJobTimeoutError('x', 20), 1, 3)).toBe(true);
+  });
+
+  it.each([
+    ['the apps kept changing', new EntryUpdatingError()],
+    ['a lazy app did not load this time', new LazyAppLoadError('billing', true)],
+    ['no skill bundle is loaded yet', new SkillBundleNotLoadedError('the first load is running')],
+  ])('retries what was not run because %s, a job or a tool it called', (_reason, error) => {
+    expect(willRetryJobAttempt(error, 1, 3)).toBe(true);
+    expect(willRetryJobAttempt(error, 3, 3)).toBe(false);
+    expect(willRetryJobAttempt(new CalledToolError('get_ticket', error), 1, 3)).toBe(true);
+  });
+
+  it('does not retry a lazy app that needs a fix to load', () => {
+    expect(willRetryJobAttempt(new LazyAppLoadError('billing', false), 1, 3)).toBe(false);
   });
 
   it('reads the error a hook failed the flow with', () => {

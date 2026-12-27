@@ -21,5 +21,13 @@
  * ```
  */
 
+export {
+  MAX_MATCH_STEPS,
+  matchLimitCheck,
+  slowPatternsIn,
+  type MatchLimitCheck,
+  type PatternPlace,
+  type UnmatchedText,
+} from './match-limit';
 export * from './safe-regex';
 export * from './patterns';

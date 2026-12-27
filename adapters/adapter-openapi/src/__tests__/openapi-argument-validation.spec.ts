@@ -89,10 +89,7 @@ const spec: OAS30.OpenAPIObject = {
     '/sessions': {
       get: {
         operationId: 'getSession',
-        parameters: [
-          { name: 'authorization', in: 'query', schema: { type: 'string', pattern: '^Bearer\\s+(.+)$' } },
-          { name: 'name', in: 'query', schema: { type: 'string', pattern: '^[A-Z]+[a-z]+$' } },
-        ],
+        parameters: [{ name: 'name', in: 'query', schema: { type: 'string', pattern: '^[A-Z]+[a-z]+$' } }],
         responses: { '200': { description: 'ok' } },
       },
     },
@@ -199,22 +196,14 @@ describe('OpenAPI tool arguments', () => {
     expect(requestedUrls).toEqual([]);
   });
 
-  it('leaves a pattern with nested repetition to the API', async () => {
-    const result = await server.callTool('getCode', { code: `${'a'.repeat(20)}!` });
-
-    expect(result.isError).toBeFalsy();
+  it('checks a pattern with nested repetition while its text is short, and refuses a longer one', async () => {
+    expect((await server.callTool('getCode', { code: 'aaa' })).isError).toBeFalsy();
     expect(requestedUrls).toHaveLength(1);
-  });
-
-  it('leaves a pattern with overlapping adjacent quantifiers to the API', async () => {
-    const authorization = `Bearer${'\t'.repeat(40_000)}\n`;
-    const started = performance.now();
-    const result = await server.callTool('getSession', { authorization, name: 'Ada' });
-
-    expect(performance.now() - started).toBeLessThan(250);
-    expect(result.isError).toBeFalsy();
+    expect(await refusalTextOf(server.callTool('getCode', { code: 'b' }))).toMatch(/code:/);
+    expect(await refusalTextOf(server.callTool('getCode', { code: `${'a'.repeat(23)}!` }))).toMatch(
+      /code: a text of 24 characters is not matched with the pattern \^\(a\+\)\+\$: /,
+    );
     expect(requestedUrls).toHaveLength(1);
-    expect((await server.callTool('getSession', { authorization: 'not a bearer' })).isError).toBeFalsy();
   });
 
   it('keeps a pattern whose quantifiers overlap only with the i flag, and checks it without flags', async () => {
@@ -314,11 +303,14 @@ describe('OpenAPI 3.1 tool arguments', () => {
     await server.dispose();
   });
 
-  it('leaves property name patterns with nested repetition to the API', async () => {
-    const result = await server.callTool('saveCodes', { body: { [`${'a'.repeat(20)}!`]: 'x' } });
-
-    expect(result.isError).toBeFalsy();
+  it('checks property names with a pattern with nested repetition, and refuses a name that is too long for it', async () => {
+    expect((await server.callTool('saveCodes', { body: { aaa: 'x' } })).isError).toBeFalsy();
     expect(requestedUrls).toEqual(['https://api.example.com/codes']);
+    expect(await refusalTextOf(server.callTool('saveCodes', { body: { b: 'x' } }))).toMatch(/body/);
+    expect(await refusalTextOf(server.callTool('saveCodes', { body: { [`${'a'.repeat(23)}!`]: 'x' } }))).toMatch(
+      /body: a property name of 24 characters is not matched /,
+    );
+    expect(requestedUrls).toHaveLength(1);
   });
 });
 
@@ -345,7 +337,11 @@ describe('the arguments a tool does not check', () => {
 
   it.each([
     ['a keyword the check does not support', { type: 'string', not: { enum: ['x'] } }, '/properties/code/not'],
-    ['a pattern with nested repetition', { type: 'string', pattern: '^(a+)+$' }, '/properties/code/pattern'],
+    [
+      'a pattern that is one only with Unicode',
+      { type: 'string', pattern: '^[\\u0020-\\uD7FF\\uD800\\uDC00-\\uDBFF\\uDFFF]*$' },
+      '/properties/code/pattern',
+    ],
   ])('are named in one warning: %s', async (_case, schema, pointer) => {
     expect(await warningsFor(schema)).toEqual([
       [`[listCodes] Arguments are not checked against ${pointer} of the input schema, only by the API`],
@@ -370,6 +366,15 @@ describe('the arguments a tool does not check', () => {
       [
         '[listCodes] Arguments are not checked against /properties/code/properties/parent/$ref of the input schema, ' +
           'only by the API',
+      ],
+    ]);
+  });
+
+  it('bring a warning for a pattern that can take too long for 1,000 characters', async () => {
+    expect(await warningsFor({ type: 'string', pattern: '^(a+)+$' })).toEqual([
+      [
+        '[listCodes] The pattern ^(a+)+$ at /properties/code of the input schema can take too long for a text of ' +
+          '1,000 characters. The call is refused then, and not sent to the API',
       ],
     ]);
   });

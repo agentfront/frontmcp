@@ -1,0 +1,105 @@
+import 'reflect-metadata';
+
+import { createMockLogger } from '../../__test-utils__/fixtures/flow.fixtures';
+import { Tool, ToolContext } from '../../common';
+import { create } from '../../direct/create';
+import { McpClientService } from '../../remote-mcp/mcp-client.service';
+import { answerValidatorOf } from '../answer-validator';
+
+const NOTES = {
+  type: 'object',
+  properties: {
+    notes: { type: 'array', items: { type: 'string', pattern: '^[a-z]+ .*[a-z]+!' } },
+    count: { type: 'number' },
+  },
+  required: ['count'],
+};
+/** Takes the pattern some 200 million steps, and does not match in the end. */
+const LONG = `note ${'a'.repeat(20_000)}`;
+
+/** An answer as an API gives it: FrontMCP lists its schema and leaves the check to the client. */
+@Tool({
+  name: 'get_notes',
+  inputSchema: {},
+  ...({ rawOutputSchema: NOTES } as object),
+})
+class GetNotesTool extends ToolContext {
+  static answer: Record<string, unknown> = {};
+  async execute() {
+    return GetNotesTool.answer;
+  }
+}
+
+describe('answerValidatorOf', () => {
+  it('checks an answer with its schema, and gives on one that takes too long to match, with a debug line', () => {
+    const logger = createMockLogger();
+    const check = answerValidatorOf('The remote app "crm"', logger).getValidator(NOTES);
+    const answer = { notes: ['a b!', LONG] };
+
+    expect(check({ notes: ['a b!'], count: 1 })).toMatchObject({ valid: true, data: { notes: ['a b!'], count: 1 } });
+    expect(check({ notes: ['b'], count: 1 })).toMatchObject({ valid: false, errorMessage: expect.any(String) });
+    expect(logger.debug).not.toHaveBeenCalled();
+    expect(check(answer)).toEqual({ valid: true, data: answer, errorMessage: undefined });
+    expect((logger.debug as jest.Mock).mock.calls).toEqual([
+      [
+        'The remote app "crm" gave an answer that is not checked with its outputSchema: ' +
+          'a text of it can take too long to match with the pattern ^[a-z]+ .*[a-z]+! at /properties/notes/items',
+      ],
+    ]);
+  });
+
+  it('refuses a schema that is not one before the call', () => {
+    const validator = answerValidatorOf('A tool of this server', createMockLogger());
+
+    expect(() => validator.getValidator({ properties: { a: { $ref: '#/$defs/missing' } } })).toThrow(/missing/);
+  });
+
+  it('is what connect() checks the answers of tools with', async () => {
+    const server = await create({ info: { name: 'notes', version: '1.0.0' }, tools: [GetNotesTool] });
+    const client = await server.connect();
+    try {
+      await client.listTools();
+      GetNotesTool.answer = { notes: [LONG], count: 1 };
+      await expect(client.callTool('get_notes', {})).resolves.toBeDefined();
+      GetNotesTool.answer = { notes: ['b'], count: 1 };
+      await expect(client.callTool('get_notes', {})).rejects.toThrow(/output schema/);
+    } finally {
+      await client.close();
+      await server.dispose();
+    }
+  });
+
+  it('is what the answers of a remote app are checked with', async () => {
+    const answers = [
+      { notes: [LONG], count: 1 },
+      { notes: ['b'], count: 1 },
+    ];
+    const fetching = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      if (init?.method !== 'POST') return new Response(null, { status: 405 });
+      const { id, method } = JSON.parse(String(init.body)) as { id?: number; method: string };
+      if (id === undefined) return new Response(null, { status: 202 });
+      const results: Record<string, () => unknown> = {
+        initialize: () => ({
+          protocolVersion: '2025-06-18',
+          capabilities: { tools: {} },
+          serverInfo: { name: 'crm', version: '1' },
+        }),
+        'tools/list': () => ({ tools: [{ name: 'get_notes', inputSchema: { type: 'object' }, outputSchema: NOTES }] }),
+        'tools/call': () => ({ content: [], structuredContent: answers.shift() }),
+      };
+      return Response.json({ jsonrpc: '2.0', id, result: results[method]?.() ?? {} });
+    });
+    const service = new McpClientService(createMockLogger(), { enableHealthCheck: false, enableAutoReconnect: false });
+    try {
+      await service.connect({ appId: 'crm', name: 'crm', transportType: 'http', url: 'http://remote.test/mcp' });
+
+      await expect(service.callTool('crm', 'get_notes', {})).resolves.toMatchObject({
+        structuredContent: { notes: [LONG], count: 1 },
+      });
+      await expect(service.callTool('crm', 'get_notes', {})).rejects.toThrow(/output schema/);
+    } finally {
+      await service.dispose();
+      fetching.mockRestore();
+    }
+  });
+});

@@ -9,14 +9,21 @@ const ROOT_DIR = resolve(__dirname, '../../../../..');
 const FRONTMCP_BIN = join(ROOT_DIR, 'libs', 'cli', 'dist', 'src', 'core', 'cli.js');
 const WRANGLER_BIN = join(ROOT_DIR, 'node_modules', '.bin', 'wrangler');
 const MCP_URL = 'http://localhost/mcp';
+const PROTOCOL_20260728 = '2026-07-28';
+
+/** What a call answers: with `inputRequests`, a question that the next call answers with `inputResponses`. */
+export interface ToolCallAnswer {
+  tools?: Array<{ name: string }>;
+  content?: Array<{ type: string; text?: string }>;
+  structuredContent?: unknown;
+  isError?: boolean;
+  resultType?: string;
+  inputRequests?: Record<string, unknown>;
+  requestState?: string;
+}
 
 interface JsonRpcMessage {
-  result?: {
-    tools?: Array<{ name: string }>;
-    content?: Array<{ type: string; text?: string }>;
-    structuredContent?: unknown;
-    isError?: boolean;
-  };
+  result?: ToolCallAnswer;
   error?: { code: number; message: string };
 }
 
@@ -88,10 +95,14 @@ export class CodecallWorker {
     return this.runtimeLog.join('');
   }
 
-  private async rpc(method: string, params: Record<string, unknown>): Promise<JsonRpcMessage> {
+  private async rpc(
+    method: string,
+    params: Record<string, unknown>,
+    headers: Record<string, string> = {},
+  ): Promise<JsonRpcMessage> {
     const response = (await this.miniflare.dispatchFetch(MCP_URL, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++this.requestId, method, params }),
     })) as unknown as Response;
     const message = await readJsonRpc(response);
@@ -110,6 +121,24 @@ export class CodecallWorker {
     if (message.result?.structuredContent) return message.result.structuredContent as T;
     const text = message.result?.content?.find((part) => part.type === 'text')?.text ?? '';
     return JSON.parse(text) as T;
+  }
+
+  /**
+   * A protocol 2026-07-28 `tools/call` from a client that can be asked, answered as it is. `retry` answers the question
+   * of the call before.
+   */
+  async callToolAsking(
+    name: string,
+    args: Record<string, unknown> = {},
+    retry: Record<string, unknown> = {},
+  ): Promise<ToolCallAnswer> {
+    const _meta = {
+      'io.modelcontextprotocol/protocolVersion': PROTOCOL_20260728,
+      'io.modelcontextprotocol/clientCapabilities': { elicitation: { form: {} } },
+    };
+    const headers = { 'mcp-protocol-version': PROTOCOL_20260728, 'mcp-method': 'tools/call', 'mcp-name': name };
+    const message = await this.rpc('tools/call', { name, arguments: args, ...retry, _meta }, headers);
+    return message.result as ToolCallAnswer;
   }
 
   execute(script: string): Promise<ExecuteOutcome> {

@@ -3,7 +3,8 @@
 // Cloudflare's bundlers resolve `workerd`, `worker` and `browser`. workerd provides the Node built-ins through
 // `nodejs_compat` and needs the web-fetch MCP transport, so a `workerd` condition listed before `browser` gives it the
 // Node variants, while the Node-only host transports (stdio, SSE, Express) and the `node:http` classes, which
-// `nodejs_compat` lacks before 2025-08-15, stay stubs (#1623). A browser Web Worker (webpack's `target: 'webworker'`,
+// `nodejs_compat` lacks before 2025-08-15, stay stubs (#1623). The MCP server is the browser variant too: it checks JSON
+// Schemas without Ajv, which makes code from each schema, and workerd refuses to run such code. A browser Web Worker (webpack's `target: 'webworker'`,
 // Parcel, or esbuild and Rollup given `worker`) resolves `worker` and `browser` and has no Node built-ins, so it gets
 // the browser variants, as a page does (#1031). demo-e2e-cloudflare consumes workspace `src` through the `development`
 // condition, so this guard runs the condition-resolution algorithm itself.
@@ -36,7 +37,7 @@ const NODE = new Set(); // plain Node.js / jest
 
 // For each package: which impl Cloudflare MUST resolve to.
 // 'node' = the Node/default impl (workerd-safe via nodejs_compat / web-fetch);
-// 'stub' = the browser stub (host transport never used on a worker).
+// 'stub' = the browser variant (a host transport never used on a worker, or a validator that needs no `new Function`).
 const EXPECT = {
   'libs/utils': {
     '#crypto-provider': 'node',
@@ -48,7 +49,7 @@ const EXPECT = {
   },
   'libs/protocol': {
     '#mcp-streamable-http': 'node',
-    '#mcp-server': 'node',
+    '#mcp-server': 'stub',
     '#server-types': 'stub',
     '#stdio-client': 'stub',
     '#stdio-server': 'stub',
