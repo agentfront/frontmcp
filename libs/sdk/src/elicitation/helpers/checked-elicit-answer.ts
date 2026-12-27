@@ -1,6 +1,7 @@
 import { internalZ as z, type ZodType } from '@frontmcp/lazy-zod';
 
 import { InvalidInputError } from '../../errors/mcp.error';
+import { safeParseGiven } from '../../schema/parse-given';
 import { type ElicitOptions, type ElicitResult } from '../elicitation.types';
 
 /**
@@ -19,7 +20,7 @@ export async function checkedElicitAnswer<S extends ZodType>(
   const schema = requestedSchema instanceof z.ZodType ? requestedSchema : z.object(requestedSchema as z.ZodRawShape);
   // A form with no fields (a message the user accepts) may be accepted with no content
   const content = answer.content === undefined && hasNoFields(schema) ? {} : answer.content;
-  const parsedContent = await schema.safeParseAsync(content);
+  const parsedContent = await safeParseGiven(schema, content);
   if (!parsedContent.success) {
     throw new InvalidInputError(
       'The elicitation answer does not match the requested schema',

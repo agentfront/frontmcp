@@ -28,6 +28,7 @@ import type HookRegistry from '../hooks/hook.registry';
 import { normalizeHooksFromCls } from '../hooks/hooks.utils';
 import type ProviderRegistry from '../provider/provider.registry';
 import { resolveEntrySchema } from '../schema/entry-schema';
+import { safeParseGiven } from '../schema/parse-given';
 import { warnOfSlowPatterns } from '../schema/slow-patterns';
 import { buildResourceContent as buildParsedResourceResult } from '../utils/content.utils';
 import { resourceClassHooksJoin } from './flows/read-resource.flow';
@@ -227,7 +228,7 @@ export class ResourceInstance<
   override async parseParams(params: Record<string, string>): Promise<Params> {
     const paramsSchema = this.isTemplate ? (this.metadata as ResourceTemplateMetadata).paramsSchema : undefined;
     if (paramsSchema === undefined) return params as Params;
-    const parsed = await resolveEntrySchema(paramsSchema).zod.safeParseAsync(params);
+    const parsed = await safeParseGiven(resolveEntrySchema(paramsSchema).zod, params);
     if (!parsed.success) throw new InvalidInputError('Invalid resource template parameters', parsed.error.issues);
     return parsed.data as Params;
   }

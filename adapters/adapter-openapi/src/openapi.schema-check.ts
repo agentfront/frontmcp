@@ -1,4 +1,4 @@
-import { z } from '@frontmcp/lazy-zod';
+import { safeParseInput, z } from '@frontmcp/lazy-zod';
 import { matchLimitCheck, type MatchLimitCheck, type UnmatchedText } from '@frontmcp/utils';
 
 type Json = Record<string, unknown>;
@@ -66,7 +66,7 @@ function compileUncounted(jsonSchema: unknown, reading: Reading): SchemaCheck & 
 
 /** Reads the texts of a value before the schema matches any of them with a pattern. */
 function refuseUnmatched(schema: z.ZodTypeAny, unmatchedIn: MatchLimitCheck): void {
-  const { run } = schema._zod;
+  const { run, constr } = schema._zod;
   schema._zod.run = (payload, ctx) => {
     const unmatched = unmatchedIn(payload.value);
     if (!unmatched) return run(payload, ctx);
@@ -74,6 +74,12 @@ function refuseUnmatched(schema: z.ZodTypeAny, unmatchedIn: MatchLimitCheck): vo
     payload.issues.push({ code: 'custom', input: payload.value, inst: schema, path, message });
     return payload;
   };
+  // Zod makes a copy of a schema with its constructor: the copy refuses them too
+  schema._zod.constr = function copyOf(def: unknown) {
+    const copy = new constr(def) as z.ZodTypeAny;
+    refuseUnmatched(copy, unmatchedIn);
+    return copy;
+  } as unknown as typeof constr;
 }
 
 /** Stands beside `pattern` and `patternProperties`, so that `z.fromJSONSchema` hands the schema it made of them on. */
@@ -122,7 +128,7 @@ export interface SchemaProblem {
 /** Checks a value, without throwing for one the schema can't settle, such as two defaults for the same property. */
 export function checkValue(schema: z.ZodTypeAny, value: unknown): CheckedValue {
   try {
-    const parsed = schema.safeParse(value);
+    const parsed = safeParseInput(schema, value);
     return parsed.success ? { ok: true, value: parsed.data } : { ok: false, problems: problemsOf(parsed.error.issues) };
   } catch {
     return { ok: false, problems: [{ path: [], message: 'the value does not fit every part of its schema' }] };

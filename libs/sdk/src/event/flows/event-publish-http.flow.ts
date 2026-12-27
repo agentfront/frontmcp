@@ -1,5 +1,5 @@
 import { principalIssuerOf, tokenTenantOf } from '@frontmcp/auth';
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { safeParseInput, internalZ as z } from '@frontmcp/lazy-zod';
 import type { AuthInfo } from '@frontmcp/protocol';
 
 import {
@@ -255,7 +255,7 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   /** Read what to publish from the body. */
   @Stage('parseBody')
   async parseBody() {
-    const parsed = publishRequestSchema.safeParse(jsonOf(this.state.required.body));
+    const parsed = safeParseInput(publishRequestSchema, jsonOf(this.state.required.body));
     if (!parsed.success) this.refuse(400, 'Invalid publish request', { issues: summarizeIssues(parsed.error) });
     this.state.set('publication', parsed.data);
   }
