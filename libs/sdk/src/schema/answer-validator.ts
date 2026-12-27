@@ -33,7 +33,9 @@ const NOT_CHECKED_MESSAGE = /^(?:Unresolved \$ref |JSON Schema declares an unsup
 export function answerValidatorOf(source: string, logger: Pick<FrontMcpLogger, 'debug' | 'warn'>): AnswerValidator {
   const warnedReasons = new Set<string>();
   const warnOnce = (message: string): void => {
-    const reason = escapeControlCharacters(message.split('\n', 1)[0]).slice(0, MAX_WARNING_LENGTH);
+    const start = escapeControlCharacters(message.split('\n', 1)[0]).slice(0, MAX_WARNING_LENGTH);
+    // A text of its own, not a part of the message
+    const reason = start.split('').join('');
     if (warnedReasons.size >= MAX_WARNINGS || warnedReasons.has(reason)) return;
     warnedReasons.add(reason);
     logger.warn(`${source} has a tool whose answers are not checked with its output schema: ${reason}`);

@@ -203,13 +203,15 @@ Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV
 
 ### Background tasks
 
-Leave background tasks off on a Worker. They are off as long as the config has no `tasks.enabled: true`, `tasks.storage` or `tasks.redis`, and the Worker serves normally without them. The runner works in the server's process, after the response, and a Worker stops there: a task that a client on protocol 2026-07-28 starts keeps the status `working`, and its tool never finishes. A server with tasks on says so at startup (`task bodies will not execute`), and `tasks.strict: true` refuses to start. Only a task that an older client starts in a session (`deployments[].sessions`) runs, in the session's Durable Object, and it ends when the platform stops that object.
+Leave background tasks off on a Worker. They are off as long as the config has no `tasks.enabled: true`, `tasks.storage` or `tasks.redis`, and the Worker serves normally without them. A top-level `redis` that is not Upstash turns them on too, but `--target cloudflare` refuses that one. The runner works in the server's process, after the response, and a Worker stops there: a task that a client on protocol 2026-07-28 starts keeps the status `working`, and its tool never finishes. A server with tasks on says so at startup (`task bodies will not execute`), and `tasks.strict: true` refuses to start. Only a task that an older client starts in a session (`deployments[].sessions`) runs, in the session's Durable Object, and it ends when the platform stops that object.
 
 Use one of these instead:
 
 - **Work that fits in one request:** do it in the call. With tasks off, a tool with `execution: { taskSupport: 'optional' }` runs in the call for every client.
 - **Longer work:** send it to a [Cloudflare Queue](https://developers.cloudflare.com/queues/), let a consumer Worker do it and store the result, and give the model a second tool that reads the result by its id.
 - **Tools that need tasks:** deploy them with `--target node`.
+
+The example for a queue needs signed-in callers. Without a sign-in, a caller can have another `sub` in each request, and then doesn't find its own export.
 
 ```ts
 // wrangler.toml: a [[queues.producers]] with queue = "exports" and binding = "EXPORTS". The consumer Worker writes
@@ -310,7 +312,7 @@ createEdgeMcp({
 ## Workers Limitations
 
 - **Worker size**: at most 64 MiB uncompressed, on the free and the paid plan. The compressed size has no limit. `npx wrangler deploy --dry-run --outdir bundled/` prints the size that counts as `Total Upload`. A Worker also has 1 second to start, and a larger one takes longer, so remove the packages it doesn't use.
-- **CPU time**: 10 ms CPU time on free plan, 30 seconds on paid. Long-running operations must be optimized or use Durable Objects.
+- **CPU time**: 10 ms on the free plan. On the paid plan 30 seconds by default, and up to 5 minutes with `limits.cpu_ms` in `wrangler.toml` (300,000). Long-running operations must be optimized or use Durable Objects.
 - **JSON Schemas**: a Worker can't run code made from text, as Ajv makes it, so entries with a JSON Schema or a TypeBox schema, and elicitation answers, are checked with `@cfworker/json-schema`, in a browser build too. Its messages differ, and it takes some values that Ajv on Node.js refuses:
   - `multipleOf` allows a difference of about 1e-7: with `multipleOf: 1`, `3.00000001` passes.
   - The formats `byte`, `int32`, `int64`, `iso-time` and `iso-date-time` are not checked. `time` passes without an offset, `email` without a dot in the domain, and `ipv4` with leading zeros.
