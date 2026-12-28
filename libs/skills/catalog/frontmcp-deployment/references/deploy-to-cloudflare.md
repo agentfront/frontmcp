@@ -74,13 +74,13 @@ wrangler and `@cloudflare/vite-plugin` bundle with the `workerd`, `worker` and `
 
 A Worker has no file system and can't run esbuild. The build therefore puts into the Worker what your server reads from files on Node.js:
 
-- the `.tsx` / `.jsx` widget of each tool with `ui.template: { file }`, compiled, with the local files it imports
+- the `.tsx` / `.jsx` widget of each tool with `ui.template: { file }`, compiled, with the files it imports
 - the `.tsx` / `.jsx` page of each `auth.ui` slot, compiled. The browser loads what a page imports, as on Node.js, so none of it is in the Worker
 - the files of each skill: its `SKILL.md` or instructions file, and its references, examples, scripts and assets
 
 Write the paths as for Node.js: `fileURLToPath(new URL('./chart.widget.tsx', import.meta.url))`, or a path from the project folder. This works with every `compatibility_date`. A path made with `process.cwd()` doesn't. For a server that names files, the build writes each module's path below `/frontmcp-project` in place of `import.meta.url`, `__dirname` and `__filename`, in your own modules only.
 
-To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`. That start runs your modules and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. If the server can't start, for example without an environment variable it needs, the build warns, bundles no files and goes on.
+To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`, and with `--no-manifest` too when your own code names files. That start runs your modules, your providers and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. If the server can't start, for example without an environment variable it needs, the build warns, bundles no files and goes on.
 
 The output lists each bundled file with its size. For each file it leaves out, it names the tool, page or skill and the reason:
 
@@ -92,8 +92,12 @@ The output lists each bundled file with its size. For each file it leaves out, i
   src/skills/review/SKILL.md (skill): 0.2 kB
 ```
 
-- **Left out**: files outside the project folder, files behind a link that leaves it, and files or folders named like a secret (`.env`, `*.pem`, `*.key`, `.npmrc`, `credentials.json`, `secrets/`). A widget whose own code imports such a file is left out too.
-- **Not covered**: tools registered while the server runs, and files that the tools, skills and pages of an installed package name. A call of a tool whose widget is missing succeeds without the page, and the log names the widget. A missing `auth.ui` page leaves the built-in page in its place.
+- **Left out**: files outside the project folder, files behind a link that leaves it, and files or folders named like a secret (`.env`, `.envrc`, `*.pem`, `*.key`, `*.tfstate`, `.npmrc`, `credentials.json`, `secrets/`).
+- **What a widget may import**: files of the project, and files of a package, either installed in `node_modules` or a workspace package of the same monorepo that the project's `package.json` names. A widget that takes in any other file is left out, and so is one that takes in a file named like a secret. Where the file is decides, not how the import is written: a path alias of `tsconfig.json` that leads to a workspace package needs that package in `dependencies`.
+- **Missing in the Worker**: a call of a tool whose widget was left out succeeds without the page, and the log names the widget. An `auth.ui` page that was left out leaves the built-in page in its place.
+- **Packages that name files**: the tools, skills and pages of an installed package bring no files of their own. The output names the package and each file. Copy the file into your project and name it in your own code. With `--no-manifest`, the build looks for them only when your own code names files too.
+- **Text from a URL**: the build reads a skill with `instructions: { url }` to find its files. If the URL doesn't answer, the output says that the skill was not checked, and none of its files is bundled.
+- **Not covered**: tools registered while the server runs, and relative paths in a declaration called under another name. Call `skill()`, `skillDir()`, `@Skill`, `@App` and `@FrontMcp` by these names. They may come from `@frontmcp/sdk`, from `import * as frontmcp`, or from a module of yours that exports them again, but `export { skill as makeSkill }` hides one from the build.
 - **Two copies**: a widget without `ui.resourceMode` is bundled with React in the page (for Claude) and with React from the CDN. Set `resourceMode` to bundle one.
 
 ## Step 3: Configure wrangler.toml

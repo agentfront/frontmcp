@@ -9,7 +9,7 @@ import { App, FrontMcp, Skill, Tool, ToolContext } from '../../common';
 import { declaredIn } from '../../common/utils/caller-dir.utils';
 import * as skillFiles from '../../skill/skill-files';
 import { bundledWidgetKey } from '../bundled-files';
-import { listServerFiles } from '../server-files';
+import { listServerFiles, pathInWorker } from '../server-files';
 
 const ROOT = '/frontmcp-project';
 
@@ -157,5 +157,36 @@ describe('listServerFiles', () => {
       'references/linked.md',
       'review.md',
     ]);
+  });
+
+  it('says that a skill was not read when the URL of its text does not answer with it', async () => {
+    const answer = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 503 }));
+    const url = 'https://docs.example.com/skills/style.md?key=of-the-reader';
+    @(declaredIn(dir, Skill)({ name: 'style', description: 'Style', instructions: { url } }))
+    class StyleSkill {}
+    @App({ id: 'desk', name: 'desk', skills: [StyleSkill] })
+    class DeskApp {}
+
+    const { skills } = await listServerFiles(serverOf([DeskApp]), ROOT, () => undefined);
+    answer.mockRestore();
+
+    expect(skills).toEqual([
+      { skill: 'desk:style', notServed: [], unreachableUrl: 'https://docs.example.com/skills/style.md' },
+    ]);
+  });
+
+  it('lists no skill for a caller that does not ask for them', async () => {
+    @(declaredIn(dir, Skill)({ name: 'review', description: 'Review', instructions: { file: './review.md' } }))
+    class ReviewSkill {}
+    @App({ id: 'desk', name: 'desk', skills: [ReviewSkill] })
+    class DeskApp {}
+
+    expect((await listServerFiles(serverOf([DeskApp]), ROOT)).skills).toEqual([]);
+  });
+
+  it('gives a path of Windows as the Worker asks for it', () => {
+    expect(pathInWorker('C:\\frontmcp-project\\src\\a.tsx', true)).toBe(`${ROOT}/src/a.tsx`);
+    expect(pathInWorker('.\\src\\a.tsx', true)).toBe('./src/a.tsx');
+    expect(pathInWorker(`${ROOT}/src/a\\b.tsx`, false)).toBe(`${ROOT}/src/a\\b.tsx`);
   });
 });

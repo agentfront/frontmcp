@@ -4,7 +4,7 @@ import { ensureDir, writeFile } from '@frontmcp/utils';
 
 import { c } from '../../core/colors';
 import { resolveEntry } from '../../shared/fs';
-import { extractProjectSchema } from '../skills/from-entry';
+import { extractProjectSchema, type BootTimeoutError } from '../skills/from-entry';
 import type { ExtractedManifest, ExtractedSchema } from './exec/cli-runtime/schema-extractor';
 
 /** The file every target's output directory gets. */
@@ -20,9 +20,13 @@ export interface EmitServerManifestOptions {
 
 const extractions = new Map<string, Promise<ExtractedSchema>>();
 
+function extractionKey(cwd: string, entry: string): string {
+  return `${cwd}\0${entry}`;
+}
+
 /** One extraction per entry, shared by the targets one `frontmcp build` builds. */
 function extractionOf(entry: string, cwd: string): Promise<ExtractedSchema> {
-  const key = `${cwd}\0${entry}`;
+  const key = extractionKey(cwd, entry);
   let extraction = extractions.get(key);
   if (!extraction) {
     extraction = extractProjectSchema({ entry, cwd });
@@ -37,6 +41,13 @@ const bootedSchemas = new Map<string, ExtractedSchema>();
 /** Give the manifest of `outDir` the schema its build already read, so the server is not booted again. */
 export function useBootedSchema(outDir: string, schema: ExtractedSchema): void {
   bootedSchemas.set(outDir, schema);
+}
+
+/** Keep that the server at `entry` (absolute) never finished booting, so that nothing waits for it a second time. */
+export function rememberHungBoot(cwd: string, entry: string, error: BootTimeoutError): void {
+  const extraction = Promise.reject<ExtractedSchema>(error);
+  extraction.catch(() => undefined);
+  extractions.set(extractionKey(cwd, entry), extraction);
 }
 
 /** The manifest of the server at `entry` (absolute), from the build's one extraction; none when it failed. */
@@ -92,19 +103,19 @@ function report(message: string, strict: boolean | undefined): void {
   }
 }
 
-/** Write `frontmcp.manifest.json` into a target's output directory, and report its lint findings. */
-export async function emitServerManifest(options: EmitServerManifestOptions): Promise<void> {
+/** Write `frontmcp.manifest.json` into a target's output directory, and report its lint findings; what the boot read. */
+export async function emitServerManifest(options: EmitServerManifestOptions): Promise<ExtractedSchema | undefined> {
   let schema: ExtractedSchema;
   try {
     schema =
       bootedSchemas.get(options.outDir) ?? (await extractionOf(await resolveEntry(options.cwd, options.entry), options.cwd));
   } catch (err) {
     report(`[build] ${SERVER_MANIFEST_FILE} not written: ${describeError(err)}`, options.strictLint);
-    return;
+    return undefined;
   }
   if (!schema.manifest) {
     report(`[build] ${SERVER_MANIFEST_FILE} not written: ${schema.manifestError ?? 'no manifest was built'}`, options.strictLint);
-    return;
+    return schema;
   }
 
   const manifestPath = await writeServerManifest(options.outDir, schema.manifest);
@@ -115,4 +126,5 @@ export async function emitServerManifest(options: EmitServerManifestOptions): Pr
   if (options.strictLint && findings.length > 0) {
     console.log(c('red', `[build] ${findings.length} manifest lint finding(s); --strict-lint fails the build.`));
   }
+  return schema;
 }

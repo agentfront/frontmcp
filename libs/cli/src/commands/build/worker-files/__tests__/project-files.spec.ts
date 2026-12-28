@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'fs/promi
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 
-import { ProjectFiles } from '../project-files';
+import { bundledPathOf, ProjectFiles } from '../project-files';
 
 const ROOT = '/frontmcp-project';
 
@@ -22,6 +22,12 @@ describe('ProjectFiles', () => {
       'app/skills/a/signing.key': 'x',
       'app/skills/a/secrets/list.md': 'How we keep secrets',
       'outside/notes.md': 'outside',
+      'app/package.json': '{ "dependencies": { "@desk/shared": "*" }, "devDependencies": { "charts": "*" } }',
+      'app/node_modules/charts/dist/bar.js': 'export {}',
+      'app/node_modules/charts/credentials.json': '{}',
+      'packages/shared/src/button.tsx': 'export {}',
+      'packages/shared/.env': 'A=1',
+      'packages/other/index.ts': 'export {}',
     };
     for (const [name, content] of Object.entries(contents)) {
       await mkdir(dirname(join(parent, name)), { recursive: true });
@@ -32,6 +38,9 @@ describe('ProjectFiles', () => {
     await symlink('.env', join(project, 'skills/a/settings.txt'));
     await symlink('SKILL.md', join(project, 'skills/a/alias.md'));
     await symlink('gone.md', join(project, 'skills/a/broken.md'));
+    await mkdir(join(project, 'node_modules/@desk'));
+    await symlink('../../../packages/shared', join(project, 'node_modules/@desk/shared'));
+    await symlink('../../../packages/other', join(project, 'node_modules/@desk/other'));
   });
 
   beforeEach(async () => {
@@ -94,14 +103,43 @@ describe('ProjectFiles', () => {
     expect(files.leftOut.size).toBe(0);
   });
 
-  it('refuses a path that is not below the project folder, and says how to write one', async () => {
-    const absolute = join(project, 'skills/a/SKILL.md');
-    await expect(files.readFile(absolute)).rejects.toMatchObject({ code: 'ENOENT' });
+  it.each([
+    ['a path made with process.cwd()', 'app/skills/a/SKILL.md', 'skills/a/SKILL.md', 'made with process.cwd()'],
+    ['a path from the folder the build starts the server in', 'app/.frontmcp-extract-x1/b.md', 'b.md', 'under another name'],
+    ['a file of an installed package', 'app/node_modules/charts/dist/bar.js', 'charts/dist/bar.js', 'package "charts"'],
+    ['a file of a workspace package', 'packages/shared/src/button.tsx', '@desk/shared/src/button.tsx', '"@desk/shared"'],
+  ])('refuses %s, and says what to write instead', async (_case, file, path, reason) => {
+    await expect(files.readFile(join(parent, file))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    expect([...files.leftOut.values()]).toEqual([{ path, reason: expect.stringContaining(reason) }]);
+  });
+
+  it('refuses a path outside the project folder', async () => {
     await expect(files.readFile('../outside/notes.md')).rejects.toMatchObject({ code: 'ENOENT' });
 
-    expect([...files.leftOut.values()].map(({ path, reason }) => [path, reason])).toEqual([
-      [absolute, expect.stringContaining('new URL(..., import.meta.url)')],
-      ['../outside/notes.md', expect.stringContaining('is not below the project folder')],
+    expect([...files.leftOut.values()]).toEqual([
+      { path: '../outside/notes.md', reason: 'is outside the project folder' },
     ]);
+  });
+
+  it.each([
+    ['a file of the project', 'app/skills/a/SKILL.md', undefined],
+    ['a file of an installed package', 'app/node_modules/charts/dist/bar.js', undefined],
+    ['a file of a workspace package that package.json names', 'app/node_modules/@desk/shared/src/button.tsx', undefined],
+    ['a file of one that it does not name', 'packages/other/index.ts', '../packages/other/index.ts, which is outside'],
+    ['a file outside the project', 'outside/notes.md', '../outside/notes.md, which is outside the project folder'],
+    ['a link to one', 'app/skills/a/outside.md', '../outside/notes.md, which is outside the project folder'],
+    ['a secret of the project', 'app/skills/a/signing.key', 'skills/a/signing.key, which is named like a secret'],
+    ['a secret of an installed package', 'app/node_modules/charts/credentials.json', 'which is named like a secret'],
+    ['a secret of a workspace package', 'packages/shared/.env', '../packages/shared/.env, which is named like a secret'],
+  ])('judges what a widget is built from by where it is: %s', async (_case, file, refusal) => {
+    expect(await files.refusalOf(join(parent, file))).toEqual(refusal && expect.stringContaining(refusal));
+  });
+
+  it('writes a path that Windows gives below the bundled root as the Worker does', () => {
+    expect(bundledPathOf('C:\\frontmcp-project\\src\\..\\a.tsx', true)).toBe(`${ROOT}/a.tsx`);
+    expect(bundledPathOf('/C:/frontmcp-project/src/SKILL.md', true)).toBe(`${ROOT}/src/SKILL.md`);
+    expect(bundledPathOf('.\\src\\a.tsx', true)).toBe(`${ROOT}/src/a.tsx`);
+    expect(bundledPathOf('src/a\\b.tsx', false)).toBe(`${ROOT}/src/a\\b.tsx`);
   });
 });

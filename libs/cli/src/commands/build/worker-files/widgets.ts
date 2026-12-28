@@ -1,4 +1,4 @@
-import { bundledPathOf, isNamedLikeSecret, LeftOutError, type ProjectFiles } from './project-files';
+import { bundledPathOf, LeftOutError, type ProjectFiles } from './project-files';
 
 interface FileSource {
   file: string;
@@ -19,15 +19,12 @@ export interface NamedWidget {
   builds: Array<WidgetBuild & { key: string }>;
 }
 
-/** The files a widget is built from, each with its imports, by their paths from the working directory. */
-type WidgetSources = Record<string, { imports: Array<{ path: string; original?: string; external?: boolean }> }>;
-
 /** The part of the project's `@frontmcp/uipack` that compiles widgets. */
 export interface WidgetCompiler {
   compileFileSource(
     source: FileSource,
     build: WidgetBuild,
-  ): { component: { code?: string }; serverCode?: string; sources?: WidgetSources };
+  ): { component: { code?: string }; serverCode?: string; sources?: string[] };
 }
 
 export interface CompiledWidget {
@@ -37,18 +34,11 @@ export interface CompiledWidget {
   serverCode?: string;
 }
 
-/** Why a widget is not bundled: its own code imports a file outside the project, or one named like a secret. */
-function refusedImportOf(sources: WidgetSources, files: ProjectFiles): string | undefined {
-  for (const [importer, { imports }] of Object.entries(sources)) {
-    const importerNames = files.namesTo(importer);
-    if (!importerNames || importerNames.includes('node_modules')) continue;
-    for (const { path: imported, original = imported, external } of imports) {
-      if (external) continue;
-      const names = files.namesTo(imported);
-      const refusal = `${importerNames.join('/')} imports ${original}, which is`;
-      if (!names && /^[./]/.test(original)) return `${refusal} outside the project folder`;
-      if (names && !names.includes('node_modules') && isNamedLikeSecret(names)) return `${refusal} named like a secret`;
-    }
+/** The first file of a widget that may not be bundled, and why: whatever import led to it, where it is decides. */
+async function refusedSourceOf(sources: readonly string[], files: ProjectFiles): Promise<string | undefined> {
+  for (const source of sources) {
+    const refusal = await files.refusalOf(source);
+    if (refusal) return `takes in ${refusal}`;
   }
   return undefined;
 }
@@ -68,8 +58,8 @@ export async function compileWidgets(
       for (const { key, ...build } of builds) {
         if (compiled.has(key)) continue;
         const { component, serverCode, sources } = compiler.compileFileSource({ ...source, file: diskPath }, build);
-        const refusal = refusedImportOf(sources ?? {}, files);
-        if (refusal) throw new Error(refusal);
+        const refusal = await refusedSourceOf(sources ?? [], files);
+        if (refusal) throw files.leaveOut(file, refusal);
         compiled.set(key, { file, build, component, serverCode });
       }
     } catch (error) {

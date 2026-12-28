@@ -2,7 +2,7 @@
  * A widget that a build compiled renders without its file, esbuild or React's packages, and as the page that a call
  * builds from the file.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { join, resolve } from 'path';
 
 import { prepareRenderOptions } from '../../adapters/render-options';
@@ -53,8 +53,14 @@ describe('compiled widgets', () => {
     expect(component.code).toContain('Hello');
     expect(component.code?.length).toBeLessThan((forACall.code?.length ?? 0) / 2);
     expect(serverCode).toBeUndefined();
-    const imports = Object.entries(sources ?? {}).find(([path]) => path.endsWith('greeting.widget.tsx'))?.[1].imports;
-    expect(imports).toContainEqual(expect.objectContaining({ original: './label' }));
+    expect(sources).toEqual(expect.arrayContaining([file, join(dir, 'label.ts')]));
+  });
+
+  it('names every file that the server code of a widget is built from', () => {
+    const { sources } = compileFileSource({ file }, { inlineReact: false, hydrate: true, transformOnly: false });
+
+    expect(sources).toEqual(expect.arrayContaining([file, join(dir, 'label.ts')]));
+    expect(sources?.every((source) => existsSync(source))).toBe(true);
   });
 
   it('names no folder of the machine in the page or in the server code', () => {

@@ -1,8 +1,9 @@
 import * as path from 'path';
 
-import { writeFile } from '@frontmcp/utils';
+import { fileExists, writeFile } from '@frontmcp/utils';
 
 import { c } from '../../../core/colors';
+import { BootTimeoutError } from '../../skills/from-entry';
 import type { ExtractedSchema } from '../exec/cli-runtime/schema-extractor';
 import { locatedModules, readEmittedServer, type EmittedServer } from './emitted-server';
 import { writeFilesModule } from './files-module';
@@ -18,6 +19,8 @@ interface NamedSkill {
   skill: string;
   notServed: string[];
   error?: string;
+  /** The URL its text comes from, when it did not answer. */
+  unreachableUrl?: string;
 }
 
 /** The part of the project's `@frontmcp/sdk` that names a server's files. */
@@ -31,8 +34,8 @@ interface FilesSdk {
 }
 
 export interface BundledServerFiles {
-  /** What the one boot of the server read besides its files, for the server manifest. */
-  schema: ExtractedSchema;
+  /** What the one boot of the server read besides its files, for the server manifest; or that it never ended. */
+  booted: ExtractedSchema | BootTimeoutError;
   /** Whether the module with the files was written. */
   isBundled: boolean;
 }
@@ -93,15 +96,23 @@ function reportLeftOut(leftOut: readonly LeftOutFile[], skills: readonly NamedSk
   for (const { path: file, reason, askedBy } of leftOut) {
     warn(`not bundled${askedBy ? ` for ${askedBy}` : ''}: ${projectPath(file)} ${reason}.`);
   }
-  for (const { skill, notServed, error } of skills) {
+  for (const { skill, notServed, error, unreachableUrl } of skills) {
     for (const file of notServed) {
       warn(`skill "${skill}" does not serve its file ${file}, as on Node: a link in it leaves the skill's folder.`);
     }
-    if (error) warn(`skill "${skill}" cannot be read in the Worker: ${error}`);
+    if (unreachableUrl) {
+      warn(
+        `skill "${skill}" was not checked, and no file it names is bundled: its text comes from ${unreachableUrl}, which ` +
+          'did not answer with it. Build again when it does.',
+      );
+    } else if (error) {
+      const isTold = leftOut.some(({ path: file, reason }) => error === `${file} ${reason}`);
+      warn(`skill "${skill}" cannot be read in the Worker${isTold ? '' : `: ${error}`}.`);
+    }
   }
 }
 
-/** Bundles the widget, page and skill files a compiled server names; undefined where its code names none or it did not boot. */
+/** Bundles the files a compiled server names; undefined where its code names none or it did not boot. */
 export async function bundleServerFiles(server: EmittedServer): Promise<BundledServerFiles | undefined> {
   let packages: ReturnType<typeof loadProjectPackages> | undefined;
   try {
@@ -110,9 +121,10 @@ export async function bundleServerFiles(server: EmittedServer): Promise<BundledS
     packages = loadProjectPackages(server.cwd);
     const { sdk, uipack } = packages;
     const files = await ProjectFiles.of(server.cwd);
+    const modulesToBoot = path.sep === '\\' ? await locatedModules(server, 'C:') : modules;
     let named: Awaited<ReturnType<FilesSdk['listServerFiles']>> = { widgets: [], skills: [] };
     sdk.readSkillFilesWith(files);
-    const schema = await readEmittedServer(server, modules, async (configOrClass) => {
+    const schema = await readEmittedServer(server, modulesToBoot ?? modules, async (configOrClass) => {
       named = await sdk.listServerFiles(configOrClass, BUNDLED_PROJECT_ROOT, (skill) => {
         files.askedBy = `skill "${skill}"`;
       });
@@ -126,15 +138,35 @@ export async function bundleServerFiles(server: EmittedServer): Promise<BundledS
       await writeFilesModule(server.outDir, widgets, files);
       reportBundled(widgets, files.skillFiles);
     }
-    return { schema, isBundled };
+    return { booted: schema, isBundled };
   } catch (error) {
     warn(
       `could not read which widget, page and skill files the server names (${error instanceof Error ? error.message : error}), ` +
         'so none is bundled: a widget or skill read from a file fails in this Worker, and a built-in page stands in ' +
         'for each `auth.ui` page. Build with what the server needs to boot.',
     );
-    return undefined;
+    return error instanceof BootTimeoutError ? { booted: error, isBundled: false } : undefined;
   } finally {
     packages?.sdk.readSkillFilesWith();
   }
+}
+
+/** Names the files that only installed packages name: the server's own code names none, so its build read none. */
+export async function reportPackageFiles(cwd: string, schema: ExtractedSchema): Promise<void> {
+  const { fileWidgets, skillAssets } = schema;
+  if (!fileWidgets) return;
+  const files = await ProjectFiles.of(cwd);
+  for (const { namedBy, source } of fileWidgets) {
+    files.askedBy = namedBy;
+    await files.leaveOutOfPackage(source.file);
+  }
+  for (const { skillName, baseDir, instructionFile, resourceDirs } of skillAssets) {
+    files.askedBy = `skill "${skillName}"`;
+    const skillMd = baseDir ? path.join(baseDir, 'SKILL.md') : undefined;
+    const text = instructionFile ?? (skillMd && (await fileExists(skillMd)) ? skillMd : undefined);
+    for (const file of [text, ...Object.values(resourceDirs ?? {})]) {
+      if (file) await files.leaveOutOfPackage(file);
+    }
+  }
+  reportLeftOut([...files.leftOut.values()], []);
 }

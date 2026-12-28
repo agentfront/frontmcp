@@ -1,3 +1,6 @@
+import * as path from 'path';
+import { pathToFileURL } from 'url';
+
 import type { Identifier, Node } from 'typescript';
 
 import {
@@ -18,9 +21,15 @@ const DECLARATIONS = [
   ...['FrontMcp', 'App', 'FrontMcpApp', 'app', 'frontMcpApp'],
 ];
 
+const DECLARES = new RegExp(`\\b(${DECLARATIONS.join('|')})\\b`);
+
 const DECLARED_IN = '__frontmcpDeclaredIn';
 
 const READS_ITS_LOCATION = /\bimport\.meta\b|\b__dirname\b|\b__filename\b/;
+
+function isImportMeta(ts: TypeScript, node: Node): boolean {
+  return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword;
+}
 
 function isFreeName(ts: TypeScript, { checker }: ParsedSource, node: Identifier): boolean {
   const { parent } = node;
@@ -29,19 +38,35 @@ function isFreeName(ts: TypeScript, { checker }: ParsedSource, node: Identifier)
   return !checker.getSymbolAtLocation(node);
 }
 
-function locationEdits(ts: TypeScript, parsed: ParsedSource, modulePath: string): TextEdit[] {
+interface ModuleLocation {
+  url: string;
+  dirname: string;
+  filename: string;
+}
+
+/** What Node gives the module at `modulePath` as its location; with a `drive`, on Windows. */
+function locationOf(modulePath: string, drive: string | undefined): ModuleLocation {
+  const { join, dirname } = drive ? path.win32 : path.posix;
+  const filename = join(drive ?? '/', modulePath);
+  const url = pathToFileURL(filename, { windows: drive !== undefined }).href;
+  return { url, dirname: dirname(filename), filename };
+}
+
+function locationEdits(ts: TypeScript, parsed: ParsedSource, location: ModuleLocation): TextEdit[] {
   const { sourceFile } = parsed;
-  const folder = modulePath.slice(0, modulePath.lastIndexOf('/'));
-  const url = `file://${modulePath.split('/').map(encodeURIComponent).join('/')}`;
-  const metaValues: Record<string, string> = { url, dirname: folder, filename: modulePath };
-  const globals: Record<string, string> = { __dirname: folder, __filename: modulePath };
+  const metaValues: Record<string, string> = { ...location };
+  const globals: Record<string, string> = { __dirname: location.dirname, __filename: location.filename };
   const edits: TextEdit[] = [];
   const replace = (node: Node, text: string) => edits.push({ start: node.getStart(sourceFile), end: node.end, text });
 
   const visit = (node: Node): void => {
-    if (ts.isPropertyAccessExpression(node) && ts.isMetaProperty(node.expression)) {
+    if (ts.isPropertyAccessExpression(node) && isImportMeta(ts, node.expression)) {
       const value = Object.hasOwn(metaValues, node.name.text) ? metaValues[node.name.text] : undefined;
       if (value !== undefined) replace(node, JSON.stringify(value));
+      return;
+    }
+    if (isImportMeta(ts, node)) {
+      replace(node, `({ ...import.meta, ...${JSON.stringify(location)} })`);
       return;
     }
     if (ts.isIdentifier(node) && Object.hasOwn(globals, node.text) && isFreeName(ts, parsed, node)) {
@@ -54,16 +79,47 @@ function locationEdits(ts: TypeScript, parsed: ParsedSource, modulePath: string)
   return edits;
 }
 
-function declarationEdits(ts: TypeScript, parsed: ParsedSource, modulePath: string): TextEdit[] {
+/** `sdk` in `import * as sdk from '@frontmcp/sdk'`. */
+function namespaceBindings(ts: TypeScript, { sourceFile }: ParsedSource): Identifier[] {
+  return sourceFile.statements.flatMap((statement) => {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return [];
+    const bindings = statement.importClause?.namedBindings;
+    const isNamespace = statement.moduleSpecifier.text === SDK && bindings && ts.isNamespaceImport(bindings);
+    return isNamespace ? [bindings.name] : [];
+  });
+}
+
+/** The modules a declaration is imported from: the SDK, or a module of the project that may export it again. */
+function declaringModules(ts: TypeScript, { sourceFile }: ParsedSource, emittedPathOf?: EmittedPathLookup): string[] {
+  const imported = sourceFile.statements.flatMap((statement) =>
+    ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)
+      ? [statement.moduleSpecifier.text]
+      : [],
+  );
+  return imported.filter((name) => name === SDK || name.startsWith('.') || emittedPathOf?.(name));
+}
+
+function declarationEdits(
+  ts: TypeScript,
+  parsed: ParsedSource,
+  { dirname }: ModuleLocation,
+  emittedPathOf?: EmittedPathLookup,
+): TextEdit[] {
   const { sourceFile } = parsed;
-  const folder = JSON.stringify(modulePath.slice(0, modulePath.lastIndexOf('/')));
-  return DECLARATIONS.flatMap((name) => importedBindings(ts, sourceFile, [SDK], name))
+  const modules = declaringModules(ts, parsed, emittedPathOf);
+  const named: Node[] = DECLARATIONS.flatMap((name) => importedBindings(ts, sourceFile, modules, name)).flatMap(
+    (binding) => referencesTo(ts, parsed, binding),
+  );
+  const ofNamespace = namespaceBindings(ts, parsed)
     .flatMap((binding) => referencesTo(ts, parsed, binding))
-    .filter(({ parent, ...node }) => ts.isCallExpression(parent) && parent.expression.end === node.end)
+    .map(({ parent }) => parent)
+    .filter((node) => ts.isPropertyAccessExpression(node) && DECLARATIONS.includes(node.name.text));
+  return [...named, ...ofNamespace]
+    .filter((node) => ts.isCallExpression(node.parent) && node.parent.expression === node)
     .map((callee) => ({
       start: callee.getStart(sourceFile),
       end: callee.end,
-      text: `${DECLARED_IN}(${folder}, ${callee.text})`,
+      text: `${DECLARED_IN}(${JSON.stringify(dirname)}, ${callee.getText(sourceFile)})`,
     }));
 }
 
@@ -92,20 +148,24 @@ function aliasEdits(ts: TypeScript, { sourceFile }: ParsedSource, emittedPathOf:
 /** The relative path of the compiled module an import through a path alias means; undefined for any other import. */
 export type EmittedPathLookup = (specifier: string) => string | undefined;
 
-/** A compiled module's code with `modulePath` written in where it reads its location. Every line keeps its number. */
+/**
+ * A compiled module's code with `modulePath` written in where it reads its location. Every line keeps its number.
+ * With a `drive`, the location is written as Windows has it, for the start of the server in a build there.
+ */
 export function writeModuleLocation(
   ts: TypeScript,
   code: string,
   modulePath: string,
-  emittedPathOf?: EmittedPathLookup,
+  { emittedPathOf, drive }: { emittedPathOf?: EmittedPathLookup; drive?: string } = {},
 ): string {
-  const declares = code.includes(SDK) && DECLARATIONS.some((name) => code.includes(name));
+  const declares = DECLARES.test(code);
   if (!declares && !emittedPathOf && !READS_ITS_LOCATION.test(code)) return code;
 
   const parsed = parseSource(ts, modulePath, code);
-  const declarations = declares ? declarationEdits(ts, parsed, modulePath) : [];
+  const location = locationOf(modulePath, drive);
+  const declarations = declares ? declarationEdits(ts, parsed, location, emittedPathOf) : [];
   const aliases = emittedPathOf ? aliasEdits(ts, parsed, emittedPathOf) : [];
-  const located = applyEdits(code, [...locationEdits(ts, parsed, modulePath), ...declarations, ...aliases]);
+  const located = applyEdits(code, [...locationEdits(ts, parsed, location), ...declarations, ...aliases]);
   return declarations.length > 0 ? withLastLine(located, importOfDeclaredIn()) : located;
 }
 

@@ -1,7 +1,8 @@
 import { type AuthUiMap } from '@frontmcp/auth';
 import type { FileSource, FileSourceBuild } from '@frontmcp/uipack';
+import { sep } from '@frontmcp/utils';
 
-import { type FrontMcpConfigInput } from '../common';
+import { isUrlInstructions, type FrontMcpConfigInput } from '../common';
 import { joinInstance } from '../direct/connect';
 import { ResourceNotFoundError } from '../errors';
 import { type ConfigOrServerClass } from '../front-mcp/front-mcp';
@@ -26,11 +27,22 @@ export interface ServerSkill {
   skill: string;
   notServed: string[];
   error?: string;
+  /** The URL its text comes from, when it did not answer with it: nothing of the skill was read. */
+  unreachableUrl?: string;
 }
 
 export interface ServerFiles {
   widgets: ServerWidget[];
   skills: ServerSkill[];
+}
+
+/** `C:\root\a.tsx`, as Node's functions on Windows give a path below `/root`, as the Worker asks for it: `/root/a.tsx`. */
+export function pathInWorker(file: string, isWindows = sep === '\\'): string {
+  return isWindows ? file.replace(/^[A-Za-z]:(?=[\\/])/, '').replace(/\\/g, '/') : file;
+}
+
+function buildOf(root: string, source: FileSource, build: FileSourceBuild): FileSourceBuild & { key: string } {
+  return { ...build, key: bundledWidgetKey(root, { ...source, file: pathInWorker(source.file) }, build) };
 }
 
 function widgetsOf(scope: Scope, root: string): ServerWidget[] {
@@ -50,10 +62,9 @@ function widgetsOf(scope: Scope, root: string): ServerWidget[] {
     if (servingMode === 'custom-url') continue;
     const hydrate = ui?.hydrate ?? ui?.runtimeOptions?.hydrate ?? false;
     const unsetModes = BUILT_ONCE_SERVING_MODES.includes(servingMode) ? ['cdn'] : ['cdn', 'inline'];
-    const builds = (ui?.resourceMode ? [ui.resourceMode] : unsetModes).map((resourceMode) => {
-      const build = { inlineReact: resourceMode === 'inline', hydrate, transformOnly: false };
-      return { ...build, key: bundledWidgetKey(root, source, build) };
-    });
+    const builds = (ui?.resourceMode ? [ui.resourceMode] : unsetModes).map((resourceMode) =>
+      buildOf(root, source, { inlineReact: resourceMode === 'inline', hydrate, transformOnly: false }),
+    );
     widgets.push({ namedBy: `tool "${tool.fullName}"`, source, builds });
   }
   return widgets;
@@ -65,17 +76,23 @@ async function authPagesOf(scope: Scope, root: string): Promise<ServerWidget[]> 
   const { AuthUiRegistry } = await import('../auth/auth-ui/index.js');
   const registry = new AuthUiRegistry();
   registry.registerAuthUiMap((auth as { ui?: AuthUiMap } | undefined)?.ui, sourceDir);
-  const build = { inlineReact: false, hydrate: false, transformOnly: true };
   return registry.slotSources().map(({ slot, source }) => ({
     namedBy: `auth.ui page "${slot}"`,
     source,
-    builds: [{ ...build, key: bundledWidgetKey(root, source, build) }],
+    builds: [buildOf(root, source, { inlineReact: false, hydrate: false, transformOnly: true })],
   }));
 }
 
 /** Reads every file `resources/read` serves of a skill, with the code that serves it. */
 async function readSkill(scope: Scope, skill: SkillInstance): Promise<ServerSkill> {
   const notServed: string[] = [];
+  const { instructions } = skill.metadata;
+  try {
+    if (isUrlInstructions(instructions) && !skill.loadsOwnContent()) await skill.loadInstructions();
+  } catch {
+    const { origin, pathname } = new URL((instructions as { url: string }).url);
+    return { skill: skill.fullName, notServed, unreachableUrl: `${origin}${pathname}` };
+  }
   try {
     const content = await skill.load();
     await renderServedSkillMd(scope, skill, content, undefined);
@@ -93,20 +110,20 @@ async function readSkill(scope: Scope, skill: SkillInstance): Promise<ServerSkil
   }
 }
 
-/** @internal The files a server names. Each skill is read whole after `onSkill`, for a reader that records its files. */
+/** @internal The files a server names. With `onSkill`, each skill is read whole after it, for a reader that records its files. */
 export async function listServerFiles(
   config: ConfigOrServerClass,
   root: string,
-  onSkill: (skill: string) => void = () => undefined,
+  onSkill?: (skill: string) => void,
 ): Promise<ServerFiles> {
   const { instancePromise, release } = joinInstance(config as FrontMcpConfigInput, 'manifest');
   try {
     const scopes = (await instancePromise).getScopes() as Scope[];
     const skills: ServerSkill[] = [];
-    for (const scope of scopes) {
+    for (const scope of onSkill ? scopes : []) {
       for (const { entry: skill } of entriesOf([scope], (owner) => owner.skills)) {
         if (!(skill instanceof SkillInstance)) continue;
-        onSkill(skill.fullName);
+        onSkill?.(skill.fullName);
         skills.push(await readSkill(scope, skill));
       }
     }

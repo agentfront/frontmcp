@@ -28,7 +28,7 @@ export type { CompiledWidget, CompiledWidgetLookup, FileSourceBuild } from './co
 
 // Transpiler
 export { transpileReactSource, bundleFileSource, extractDefaultExportName } from './transpiler';
-export type { BundleFileSourceOptions, WidgetSources } from './transpiler';
+export type { BundleFileSourceOptions } from './transpiler';
 
 // Renderer
 export { renderComponent } from './renderer';

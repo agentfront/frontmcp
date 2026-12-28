@@ -18,7 +18,6 @@ import {
   bundleFileSourceForServer,
   extractDefaultExportName,
   transpileReactSource,
-  type WidgetSources,
 } from './transpiler';
 import {
   FRONTMCP_META_KEY,
@@ -341,7 +340,8 @@ export interface CompiledFileSource {
   component: ResolvedComponent;
   /** `ui.hydrate`: a CommonJS module whose `render(props)` gives the widget's server markup. */
   serverCode?: string;
-  sources?: WidgetSources;
+  /** The absolute paths of the files that both are built from. */
+  sources?: string[];
 }
 
 /** Build a FileSource at an absolute path as `resolveUISource` builds it for a call; a bundled widget is minified. */
@@ -357,10 +357,11 @@ export function compileFileSource(source: FileSource, build: FileSourceBuild): C
     hydrate,
     shipped: true,
   });
+  const server = hydrate ? bundleFileSourceForServer(source.file, source.exportName, true) : undefined;
   return {
     component: bundledComponent(source, componentName, bundle),
-    serverCode: hydrate ? bundleFileSourceForServer(source.file, source.exportName, true).code : undefined,
-    sources: bundle.sources,
+    serverCode: server?.code,
+    sources: [...new Set([...(bundle.sources ?? []), ...(server?.sources ?? [])])],
   };
 }
 

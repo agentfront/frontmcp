@@ -72,6 +72,12 @@ export interface ExtractedSkillAsset {
   bundleVersion?: string;
 }
 
+/** A tool or `auth.ui` page, and the file it names. */
+export interface ExtractedFileWidget {
+  namedBy: string;
+  source: { file: string };
+}
+
 export interface ExtractedSchema {
   tools: ExtractedTool[];
   resources: ExtractedResource[];
@@ -93,6 +99,8 @@ export interface ExtractedSchema {
    * actually listen on, not a hard-coded SDK default.
    */
   httpPort?: number;
+  /** The tools' `{ file }` widgets and the `auth.ui` pages; unset where `whileBooted` read them, or the SDK names none. */
+  fileWidgets?: ExtractedFileWidget[];
   /** `@FrontMcp({ http: { entryPath } })`: where the daemon of a `--target cli` build serves MCP. */
   httpEntryPath?: string;
 }
@@ -137,6 +145,14 @@ async function extractManifest(
   } catch (err) {
     return { manifestError: err instanceof Error ? err.message : String(err) };
   }
+}
+
+async function extractFileWidgets(configOrClass: unknown): Promise<ExtractedFileWidget[] | undefined> {
+  const { listServerFiles } = require('@frontmcp/sdk') as {
+    listServerFiles?: (config: unknown, root: string) => Promise<{ widgets: ExtractedFileWidget[] }>;
+  };
+  const files = await listServerFiles?.(configOrClass, '/').catch(() => undefined);
+  return files?.widgets;
 }
 
 /**
@@ -377,7 +393,9 @@ async function extractSchemasFromBundle(
       // best-effort — manifest writer will fall back to its own default
     }
 
-    return { tools, resources, resourceTemplates, prompts, jobs, capabilities, skillAssets, httpPort, httpEntryPath, ...manifest };
+    const fileWidgets = whileBooted ? undefined : await extractFileWidgets(configOrClass);
+
+    return { tools, resources, resourceTemplates, prompts, jobs, capabilities, skillAssets, fileWidgets, httpPort, httpEntryPath, ...manifest };
   } finally {
     await client.close().catch(() => {});
   }

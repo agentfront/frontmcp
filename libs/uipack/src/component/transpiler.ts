@@ -8,7 +8,7 @@
  * @packageDocumentation
  */
 
-import type { BuildOptions, TransformOptions } from 'esbuild';
+import type { BuildOptions, BuildResult, TransformOptions } from 'esbuild';
 
 import { isFrontmcpUiResolvable } from './ui-availability';
 
@@ -109,8 +109,21 @@ function hydrateFirstRender(componentName: string): string {
 `;
 }
 
-/** The files a widget is built from, each with its imports, by their paths from the working directory. */
-export type WidgetSources = Record<string, { imports: Array<{ path: string; original?: string; external?: boolean }> }>;
+/** esbuild options for a build that ships its bundle inside another one, and says which files it took in. */
+function shippedBuildOptions(resolveDir: string) {
+  return { minify: true, metafile: true, absWorkingDir: resolveDir };
+}
+
+const SERVER_ENTRY = 'widget-server-entry.jsx';
+
+/** The absolute paths of the files such a build took in. */
+function sourcesOf(result: BuildResult, resolveDir: string): string[] | undefined {
+  if (!result.metafile) return undefined;
+  const path = require('path') as typeof import('path');
+  return Object.keys(result.metafile.inputs)
+    .filter((input) => input !== SERVER_ENTRY && !input.startsWith('(disabled):'))
+    .map((input) => path.resolve(resolveDir, input));
+}
 
 /**
  * Options for `bundleFileSource`.
@@ -141,7 +154,7 @@ export function bundleFileSource(
   resolveDir: string,
   componentName: string,
   options: BundleFileSourceOptions = {},
-): { code: string; sources?: WidgetSources } {
+): { code: string; sources?: string[] } {
   // Preflight: @frontmcp/ui must be installed in the consuming project, because the
   // auto-generated mount below imports `McpBridgeProvider` from `@frontmcp/ui/react`
   // and esbuild leaves that import unresolved otherwise. Surface a specific error
@@ -251,13 +264,12 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
       define: { 'process.env.NODE_ENV': '"production"' },
       platform: 'browser',
       treeShaking: true,
-      minify: options.shipped === true,
-      metafile: options.shipped === true,
+      ...(options.shipped ? shippedBuildOptions(resolveDir) : {}),
       logLevel: 'warning',
       loader,
     });
 
-    return { code: result.outputFiles[0].text, sources: result.metafile?.inputs };
+    return { code: result.outputFiles[0].text, sources: sourcesOf(result, resolveDir) };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -276,13 +288,13 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
  *
  * @param filePath - The widget's absolute path
  * @param exportName - The component's export, `default` when unset
- * @param minify - For a build that ships the module inside another bundle
+ * @param shipped - For a build that ships the module inside another bundle: minify it, and say in `sources` its files
  */
 export function bundleFileSourceForServer(
   filePath: string,
   exportName: string | undefined,
-  minify = false,
-): { code: string } {
+  shipped = false,
+): { code: string; sources?: string[] } {
   const path = require('path') as typeof import('path');
   const resolveDir = path.dirname(filePath);
   if (!isFrontmcpUiResolvable(resolveDir, process.cwd())) {
@@ -304,7 +316,7 @@ export function render(props) {
 
   try {
     const result = esbuild.buildSync({
-      stdin: { contents: entry, loader: 'jsx', resolveDir, sourcefile: 'widget-server-entry.jsx' },
+      stdin: { contents: entry, loader: 'jsx', resolveDir, sourcefile: SERVER_ENTRY },
       bundle: true,
       write: false,
       format: 'cjs',
@@ -312,12 +324,12 @@ export function render(props) {
       target: 'node20',
       jsx: 'automatic',
       external: ['react', 'react-dom', 'react/*', 'react-dom/*'],
-      minify,
+      ...(shipped ? shippedBuildOptions(resolveDir) : {}),
       define: { 'process.env.NODE_ENV': '"production"' },
       logLevel: 'silent',
       loader: { '.tsx': 'tsx', '.jsx': 'jsx' },
     });
-    return { code: result.outputFiles[0].text };
+    return { code: result.outputFiles[0].text, sources: sourcesOf(result, resolveDir) };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`Failed to bundle FileSource "${filePath}" for the server: ${message}`, { cause: err });

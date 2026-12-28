@@ -1,9 +1,12 @@
 import * as path from 'path';
 
-import { lstat, readdir, readFileBuffer, realpath, stat } from '@frontmcp/utils';
+import { fileExists, lstat, readdir, readFileBuffer, readJSON, realpath, stat } from '@frontmcp/utils';
 
 /** The folder that stands for the project's in the bundle, so no path of the build machine is in it. */
 export const BUNDLED_PROJECT_ROOT = '/frontmcp-project';
+
+/** How the name of the folder starts that the build starts the server from. */
+export const BOOT_FOLDER_PREFIX = '.frontmcp-extract-';
 
 /** A bundled skill file, as `registerBundledFiles()` of `@frontmcp/sdk` takes it. */
 export type BundledSkillFile = ({ text: string } | { base64: string }) & { modifiedAt: number };
@@ -16,19 +19,50 @@ export interface LeftOutFile {
   askedBy?: string;
 }
 
+type Dependencies = Record<string, string>;
+
+interface PackageManifest {
+  dependencies?: Dependencies;
+  devDependencies?: Dependencies;
+  peerDependencies?: Dependencies;
+  optionalDependencies?: Dependencies;
+}
+
 const SECRET_NAMES = [
   /^\.(git|ssh|aws|azure|gnupg|kube|docker)$/i,
-  /^\.env(\.(?!(example|sample|template)$).*)?$/i,
+  /^\.env(rc)?$|^\.env\.(?!(example|sample|template)$)/i,
   /^\.dev\.vars(\..*)?$/i,
   /^\.(npmrc|yarnrc|netrc|pypirc|pgpass|htpasswd|git-credentials)$/i,
   /^id_(rsa|dsa|ecdsa|ed25519)$/i,
   /^(credentials|secrets?|service[-_]?account)(\.(json|ya?ml|toml|ini))?$/i,
-  /.\.(env|pem|key|p12|pfx|p8|jks|keystore|kdbx|ppk)$/i,
+  /.\.(env|pem|key|p12|pfx|p8|jks|keystore|kdbx|ppk|tfstate|tfstate\.backup)$/i,
 ];
 
 /** Whether a path names a credential file, or leads through a folder named like one. */
 export function isNamedLikeSecret(names: readonly string[]): boolean {
   return names.some((name) => SECRET_NAMES.some((pattern) => pattern.test(name)));
+}
+
+/** The folders and name that lead from `folder` to `file`; undefined for a file outside it. */
+function namesBelow(folder: string, file: string): string[] | undefined {
+  const relative = path.relative(folder, file);
+  const names = relative.split(path.sep);
+  return names[0] === '..' || path.isAbsolute(relative) ? undefined : names;
+}
+
+interface PackageFile {
+  packageName: string;
+  /** The folders and name that lead to the file from the package's folder. */
+  names: string[];
+}
+
+/** The package a file in a `node_modules` folder is in. */
+function installedPackageFile(file: string): PackageFile | undefined {
+  const names = path.normalize(file).split(path.sep);
+  const start = names.lastIndexOf('node_modules') + 1;
+  if (start === 0) return undefined;
+  const end = start + (names[start]?.startsWith('@') ? 2 : 1);
+  return { packageName: names.slice(start, end).join('/'), names: names.slice(end) };
 }
 
 /** For whoever reads a left-out file, it is not there. */
@@ -44,6 +78,8 @@ export class ProjectFiles {
   readonly leftOut = new Map<string, LeftOutFile>();
   /** The tool or skill the files are read for. */
   askedBy?: string;
+
+  private namedPackages?: Promise<Map<string, string>>;
 
   private constructor(private readonly realProjectDir: string) {}
 
@@ -61,24 +97,79 @@ export class ProjectFiles {
     return path.join(this.realProjectDir, bundledPath.slice(BUNDLED_PROJECT_ROOT.length));
   }
 
-  /** The folders and name that lead from the project folder to a file on this machine; undefined for one outside it. */
-  namesTo(diskPath: string): string[] | undefined {
-    const relative = path.relative(this.realProjectDir, path.resolve(diskPath));
-    return relative.startsWith('..') || path.isAbsolute(relative) ? undefined : relative.split(path.sep);
+  /** The folders of the packages the project's `package.json` names, and of `@frontmcp/ui`, which mounts every widget. */
+  private async findNamedPackages(): Promise<Map<string, string>> {
+    const manifest = await readJSON<PackageManifest>(path.join(this.realProjectDir, 'package.json'));
+    const { dependencies, devDependencies, peerDependencies, optionalDependencies } = manifest ?? {};
+    const named = { ...dependencies, ...devDependencies, ...peerDependencies, ...optionalDependencies };
+    const folders = new Map<string, string>();
+    for (const name of new Set(['@frontmcp/ui', ...Object.keys(named)])) {
+      const folder = await this.folderOfPackage(name);
+      if (folder && !namesBelow(folder, this.realProjectDir)) folders.set(name, folder);
+    }
+    return folders;
+  }
+
+  private async folderOfPackage(name: string): Promise<string | undefined> {
+    for (let folder = this.realProjectDir; ; folder = path.dirname(folder)) {
+      const installed = path.join(folder, 'node_modules', name);
+      if (await fileExists(installed)) return realpath(installed);
+      if (folder === path.dirname(folder)) return undefined;
+    }
+  }
+
+  /** The package a file on this machine is in: an installed one, or one linked from the project's workspace. */
+  private async packageFileOf(file: string): Promise<PackageFile | undefined> {
+    const installed = installedPackageFile(file);
+    if (installed) return installed;
+    this.namedPackages ??= this.findNamedPackages();
+    for (const [packageName, folder] of await this.namedPackages) {
+      const names = namesBelow(folder, file);
+      if (names) return { packageName, names };
+    }
+    return undefined;
+  }
+
+  /** Leaves out `file` when it is in a package. */
+  async leaveOutOfPackage(file: string): Promise<LeftOutError | undefined> {
+    const packageFile = path.isAbsolute(file) ? await this.packageFileOf(file) : undefined;
+    if (!packageFile) return undefined;
+    const { packageName, names } = packageFile;
+    return this.leaveOut(
+      [packageName, ...names].join('/'),
+      `is a file of the package "${packageName}", and the build bundles the files of the project itself: copy it there ` +
+        "and name it in the project's own code",
+    );
+  }
+
+  /** Why a file on this machine that a widget is built from may not be bundled; undefined for one that may. */
+  async refusalOf(diskPath: string): Promise<string | undefined> {
+    const real = await realpath(diskPath);
+    const names = (await this.packageFileOf(real))?.names ?? namesBelow(this.realProjectDir, real);
+    const shown = path.relative(this.realProjectDir, real).split(path.sep).join('/');
+    if (!names) return `${shown}, which is outside the project folder and in no package that its package.json names`;
+    return isNamedLikeSecret(names) ? `${shown}, which is named like a secret` : undefined;
+  }
+
+  /** Leaves out a path that does not start with the bundled root, as every path does that the build can follow. */
+  private async outside(file: string): Promise<LeftOutError> {
+    const ofPackage = await this.leaveOutOfPackage(file);
+    if (ofPackage) return ofPackage;
+    const names = path.isAbsolute(file) ? namesBelow(this.realProjectDir, file) : undefined;
+    if (!names) return this.leaveOut(file, 'is outside the project folder');
+    if (names[0].startsWith(BOOT_FOLDER_PREFIX)) names.shift();
+    return this.leaveOut(
+      names.join('/'),
+      'does not start from the module that names it, as it must in a Worker: it is made with process.cwd(), or declared ' +
+        'with skill(), @Skill(), skillDir(), @App() or @FrontMcp() under another name. Write it with ' +
+        'new URL(..., import.meta.url), or call the declaration by the name @frontmcp/sdk exports it under',
+    );
   }
 
   /** Where `file` leads with the links in it followed, below the bundled root; throws for a file that is left out. */
   private async resolve(file: string, lastLink: 'followed' | 'kept' = 'followed'): Promise<string> {
     const asked = bundledPathOf(file);
-    if (asked !== BUNDLED_PROJECT_ROOT && !asked.startsWith(`${BUNDLED_PROJECT_ROOT}/`)) {
-      throw this.leaveOut(
-        file,
-        'is not below the project folder: it is outside it, in a package, or made with process.cwd(). Write a path from ' +
-          'the project folder, or from the module with new URL(..., import.meta.url); the files of a skill, and ' +
-          'the pages of auth.ui, are found when a module of the project itself calls skill(), @Skill(), skillDir(), ' +
-          '@App() or @FrontMcp() of @frontmcp/sdk',
-      );
-    }
+    if (asked !== BUNDLED_PROJECT_ROOT && !asked.startsWith(`${BUNDLED_PROJECT_ROOT}/`)) throw await this.outside(file);
     const names = asked.slice(BUNDLED_PROJECT_ROOT.length).split('/').filter(Boolean);
     if (isNamedLikeSecret(names)) throw this.leaveOut(asked, 'is named like a secret');
     let real = BUNDLED_PROJECT_ROOT;
@@ -89,7 +180,7 @@ export class ProjectFiles {
         real = child;
         continue;
       }
-      const target = this.namesTo(await realpath(this.onDisk(child)));
+      const target = namesBelow(this.realProjectDir, await realpath(this.onDisk(child)));
       if (!target) throw this.leaveOut(asked, 'is behind a link that leaves the project folder');
       if (isNamedLikeSecret(target)) {
         throw this.leaveOut(asked, 'is behind a link to a file or folder named like a secret');
@@ -155,11 +246,11 @@ export class ProjectFiles {
 }
 
 /** The path of a file the server names, from the bundled root when it is relative. */
-export function bundledPathOf(file: string): string {
-  return path.posix.resolve(BUNDLED_PROJECT_ROOT, toPosix(file));
+export function bundledPathOf(file: string, isWindows = path.sep === '\\'): string {
+  return path.posix.resolve(BUNDLED_PROJECT_ROOT, isWindows ? withoutDrive(file) : file);
 }
 
-/** On Windows, the SDK's path functions give `C:\frontmcp-project\...` for a path below the bundled root. */
-function toPosix(file: string): string {
-  return path.sep === '\\' ? file.replace(/^[A-Za-z]:(?=[\\/])/, '').replace(/\\/g, '/') : file;
+/** `C:\frontmcp-project\src`, or `/C:/frontmcp-project/src` as the SDK joins it, as `/frontmcp-project/src`. */
+function withoutDrive(file: string): string {
+  return file.replace(/^\/?[A-Za-z]:(?=[\\/])/, '').replace(/\\/g, '/');
 }

@@ -11,7 +11,7 @@ import { EXTRACT_BOOT_TIMEOUT_MS, withinBootTimeout } from '../../skills/from-en
 import { loadTypeScript } from '../../upgrade/auto-fixes/typescript';
 import { extractSchemas, type ExtractedSchema } from '../exec/cli-runtime/schema-extractor';
 import { writeModuleLocation, type EmittedPathLookup } from './module-locations';
-import { BUNDLED_PROJECT_ROOT } from './project-files';
+import { BOOT_FOLDER_PREFIX, BUNDLED_PROJECT_ROOT } from './project-files';
 
 /** What a module that names such a file holds: `file:`, a resource folder, a skill folder's loader, or a `.tsx` path. */
 const NAMES_FILES =
@@ -55,8 +55,11 @@ function emittedPathsFrom(folder: string, aliases: Record<string, string>): Emit
   };
 }
 
-/** The project's compiled modules that read their location, with it written in; undefined when none names a file. */
-export async function locatedModules(server: EmittedServer): Promise<Map<string, string> | undefined> {
+/**
+ * The project's compiled modules that read their location, with it written in; undefined when none names a file.
+ * With a `drive`, as Windows has the location, whose URL functions refuse one without.
+ */
+export async function locatedModules(server: EmittedServer, drive?: string): Promise<Map<string, string> | undefined> {
   const { cwd, entryDir, emittedEntryDir, outDir } = server;
   const modules = new Map<string, string>();
   for (const file of await modulesBelow(outDir)) modules.set(file, await readFile(file));
@@ -71,7 +74,8 @@ export async function locatedModules(server: EmittedServer): Promise<Map<string,
     const source = path.relative(cwd, path.join(entryDir, path.relative(emittedEntryDir, file)));
     if (source.startsWith('..') || path.isAbsolute(source)) continue;
     const modulePath = `${BUNDLED_PROJECT_ROOT}/${source.split(path.sep).join('/')}`;
-    const locatedCode = writeModuleLocation(ts, code, modulePath, emittedPathsFrom(path.dirname(file), aliases));
+    const emittedPathOf = emittedPathsFrom(path.dirname(file), aliases);
+    const locatedCode = writeModuleLocation(ts, code, modulePath, { emittedPathOf, drive });
     if (locatedCode !== code) located.set(file, locatedCode);
   }
   return located;
@@ -112,7 +116,7 @@ export async function readEmittedServer(
   modules: ReadonlyMap<string, string>,
   whileBooted: (configOrClass: unknown) => Promise<void>,
 ): Promise<ExtractedSchema> {
-  const tempDir = await mkdtemp(path.join(server.cwd, '.frontmcp-extract-'));
+  const tempDir = await mkdtemp(path.join(server.cwd, BOOT_FOLDER_PREFIX));
   const bundlePath = path.join(tempDir, 'entry.mjs');
   try {
     const esbuild = require('esbuild') as typeof import('esbuild');
