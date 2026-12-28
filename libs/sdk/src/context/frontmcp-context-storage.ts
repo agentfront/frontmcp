@@ -58,6 +58,22 @@ export function workerEnvOf(context: FrontMcpContext | undefined): Readonly<Reco
   return env !== null && typeof env === 'object' ? (env as Readonly<Record<string, unknown>>) : undefined;
 }
 
+/** The platform's `waitUntil` of each HTTP request, by its own context alone: no other request or shared work has it. */
+const waitUntilOf = new WeakMap<FrontMcpContext, (work: Promise<unknown>) => void>();
+
+/**
+ * Lets `work` of the running request go on when the request is answered, or its client gone, before it is done: a
+ * Worker stops it there otherwise, and with this about 30 seconds later. It does nothing in work that is no longer the
+ * request's own (queued, shared, kept for later), nor where the platform needs no telling, as on Node. It reports no
+ * failure of `work`: whoever starts it awaits or logs it as well.
+ * @internal
+ */
+export function keepRequestAlive(work: Promise<unknown>): void {
+  const context = frontmcpContextStorage.getStore();
+  const waitUntil = context && waitUntilOf.get(context);
+  waitUntil?.(work.catch(() => undefined));
+}
+
 /** The client IP of the request the calling code runs in; undefined outside a request, or when no address is known. */
 export function requestClientIp(): string | undefined {
   return frontmcpContextStorage.getStore()?.metadata.clientIp;
@@ -216,7 +232,12 @@ export class FrontMcpContextStorage {
         body: request.body,
         unverifiedRequest: fromStdio ? undefined : request,
       },
-      fn,
+      () => {
+        const webCtx = (request as Record<PropertyKey, unknown>)[ServerRequestTokens.webCtx] as
+          { waitUntil?(work: Promise<unknown>): void } | undefined;
+        if (webCtx?.waitUntil) waitUntilOf.set(this.getStoreOrThrow(), webCtx.waitUntil.bind(webCtx));
+        return fn();
+      },
     );
   }
 
