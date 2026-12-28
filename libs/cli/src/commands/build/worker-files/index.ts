@@ -132,11 +132,13 @@ export async function bundleServerFiles(server: EmittedServer): Promise<BundledS
 
     const widgets = await compileWidgets(named.widgets, files, uipack);
     reportLeftOut([...files.leftOut.values()], named.skills);
-    const isBundled = widgets.size > 0 || Object.keys(files.skillFiles).length > 0;
+    const hasFiles = widgets.size > 0 || Object.keys(files.skillFiles).length > 0;
+    // With every file left out, the module lets the Worker say so of a file it is asked for
+    const isBundled = hasFiles || named.widgets.length > 0 || files.leftOut.size > 0;
     if (isBundled) {
       for (const [file, code] of modules) await writeFile(file, code);
       await writeFilesModule(server.outDir, widgets, files);
-      reportBundled(widgets, files.skillFiles);
+      if (hasFiles) reportBundled(widgets, files.skillFiles);
     }
     return { booted: schema, isBundled };
   } catch (error) {

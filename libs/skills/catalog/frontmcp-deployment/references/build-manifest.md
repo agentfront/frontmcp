@@ -57,6 +57,8 @@ The boot reads the server; it does not run it:
 - No `JWT_SECRET` is needed. In a shell without one, the build starts a server with `auth.mode: 'local'` or `'remote'`
   with a random stand-in, new for each start and gone once the server is up. `onBootstrap()` runs while it is set, so
   it must not write anything signed or encrypted with `JWT_SECRET`. The server you run still needs its own.
+- `frontmcp skills install` and `skills export` with `--from-entry` or `--from-package`, and `frontmcp plugin install`
+  in a project, start the server in the same way to read its skills, so the same holds for them.
 - No plugin store is opened either: a provider made with `storeProvider()` is not built, and what injects it gets a
   stand-in that throws `StoreNotOpenedInBuildError` (`STORE_NOT_OPENED_IN_BUILD`) when it is called. The stores of
   `CachePlugin`, `RememberPlugin`, `ApprovalPlugin` and `ResultHandlesPlugin`, and `sqliteStorageProvider()`, are

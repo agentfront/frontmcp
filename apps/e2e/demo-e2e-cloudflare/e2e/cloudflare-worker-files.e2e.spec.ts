@@ -42,6 +42,7 @@ interface SignInPage {
 
 interface Reply {
   result?: {
+    content?: Array<{ text?: string }>;
     _meta?: { 'ui/html'?: string };
     structuredContent?: unknown;
     contents?: Array<{ mimeType: string; text?: string; blob?: string }>;
@@ -86,9 +87,11 @@ function build(projectDir: string, target: string): Build {
   }
 }
 
-/** A small project below the fixture's output that signs its users in, for the targets that compile to CommonJS. */
-function writeSignInProject(): string {
-  const projectDir = path.join(FIXTURE_DIR, 'dist', 'sign-in-project');
+/** A small project below the fixture's output that signs its users in; `main.ts` compiles to CommonJS too. */
+function writeSignInProject(name: string, files: { widget?: string; instructions?: string } = {}): string {
+  const projectDir = path.join(FIXTURE_DIR, 'dist', name);
+  const ui = files.widget ? `ui: { template: { file: '${files.widget}' } }, ` : '';
+  const instructions = files.instructions ? `{ file: '${files.instructions}' }` : `'Count twice.'`;
   fs.rmSync(projectDir, { recursive: true, force: true });
   fs.mkdirSync(projectDir, { recursive: true });
   const compilerOptions = {
@@ -100,32 +103,36 @@ function writeSignInProject(): string {
     emitDecoratorMetadata: true,
     skipLibCheck: true,
   };
-  const files = {
-    'package.json': JSON.stringify({ name: 'sign-in-project', version: '1.0.0', main: 'main.ts' }),
+  const contents = {
+    'package.json': JSON.stringify({ name, version: '1.0.0', main: 'main.ts' }),
     'tsconfig.json': JSON.stringify({ compilerOptions, files: ['main.ts'] }),
-    'frontmcp.config.js': `module.exports = { name: 'sign-in-project', entry: './main.ts', deployments: [{ target: 'node' }] };`,
+    'frontmcp.config.js': `module.exports = { name: '${name}', entry: './main.ts', deployments: [{ target: 'node' }] };`,
     'main.ts': `import 'reflect-metadata';
-import { App, FrontMcp, Tool, ToolContext } from '@frontmcp/sdk';
+import { App, FrontMcp, skill, Tool, ToolContext } from '@frontmcp/sdk';
 
-@Tool({ name: 'stock', description: 'Counts the stock', inputSchema: {} })
+@Tool({ name: 'stock', description: 'Counts the stock', inputSchema: {}, ${ui}})
 class StockTool extends ToolContext {
   async execute() {
     return 'plenty';
   }
 }
 
-@App({ id: 'store', name: 'Store', tools: [StockTool] })
+const counting = skill({ name: 'counting', description: 'Count the stock', instructions: ${instructions} });
+
+@App({ id: 'store', name: 'Store', tools: [StockTool], skills: [counting] })
 class StoreApp {}
 
 @FrontMcp({
-  info: { name: 'sign-in-project', version: '1.0.0' },
+  info: { name: '${name}', version: '1.0.0' },
   apps: [StoreApp],
-  auth: { mode: 'local', requireEmail: false, login: { unverified: true } },
+  auth: { mode: 'local', requireRegisteredClients: false, requireEmail: false, login: { unverified: true } },
+  http: { entryPath: '/mcp' },
+  skillsConfig: { enabled: true },
 })
 export default class Server {}
 `,
   };
-  for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(projectDir, name), content);
+  for (const [file, content] of Object.entries(contents)) fs.writeFileSync(path.join(projectDir, file), content);
   return projectDir;
 }
 
@@ -348,7 +355,7 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
   it('holds nothing of the secret the build started the server with', () => expectNoSecretOf(workerBuild));
 
   it.each(['node', 'vercel'])('builds for %s in the same shell, and leaves nothing of its secret', (target) => {
-    const other = build(writeSignInProject(), target);
+    const other = build(writeSignInProject('sign-in-project'), target);
 
     expectNoSecretOf(other);
     const manifest = fs.readFileSync(path.join(other.outDir, 'frontmcp.manifest.json'), 'utf8');
@@ -537,5 +544,41 @@ describe('a server that names files the build cannot bundle', () => {
     const { status, location } = await worker.answerSignIn(cookie, { pending_auth_id: pendingAuthId });
     expect(status).toBe(302);
     expect(location).toMatch(/^http:\/\/127\.0\.0\.1:9\/callback\?.*code=/);
+  });
+});
+
+describe('a server that names only files the build cannot bundle', () => {
+  let buildOutput: string;
+  let bundleDir: string;
+  let worker: LocalWorker;
+
+  beforeAll(async () => {
+    const files = { widget: './missing.widget.tsx', instructions: './secrets/counting.md' };
+    const projectDir = writeSignInProject('no-files-project', files);
+    fs.mkdirSync(path.join(projectDir, 'secrets'));
+    fs.writeFileSync(path.join(projectDir, 'secrets', 'counting.md'), 'Count twice.');
+    buildOutput = build(projectDir, 'cloudflare').output;
+    bundleDir = bundleWorker(projectDir);
+    worker = await LocalWorker.start(bundleDir, '2024-11-11', []);
+  }, 170000);
+
+  afterAll(async () => {
+    await worker?.stop();
+    fs.rmSync(bundleDir, { recursive: true, force: true });
+  });
+
+  it('says so in the output of the build and in the log of the Worker', async () => {
+    expect(buildOutput).toContain('not bundled for tool "store.stock": missing.widget.tsx does not exist.');
+    expect(buildOutput).toContain(
+      'not bundled for skill "store:counting": secrets/counting.md is named like a secret.',
+    );
+    expect(buildOutput).not.toContain('bundled the files the server names');
+
+    const { result } = await worker.rpc('tools/call', { name: 'stock', arguments: {} });
+    expect(result?.content?.[0].text).toContain('plenty');
+    await worker.read('skill://counting/SKILL.md');
+    const log = worker.log.join('\n');
+    expect(log).toContain('The FileSource "./missing.widget.tsx" is not in this bundle.');
+    expect(log).toContain('no such file in this bundle');
   });
 });
