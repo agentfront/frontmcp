@@ -997,7 +997,8 @@ export type AuthExtrasMap = Record<string, AuthExtraHandler>;
  * DPoP-bound access tokens (RFC 9449), as the MCP DPoP extension (SEP-1932, a draft) profiles them. With this option the
  * server verifies the `DPoP` proof of every request that presents a token bound to a key (`cnf.jkt`), and advertises
  * `dpop_signing_alg_values_supported`; in local and remote mode its token endpoint binds the tokens it issues to the
- * key of a request that sends a proof.
+ * key of a request that sends a proof. Each proof is accepted once by the instances that share the `tokenStorage` of
+ * local and remote mode, else the server's store (`redis`, `sqlite`, `jobs.store`, `events.store`, `idempotency.store`).
  */
 export interface DpopOptions {
   /** Refuse every token that is not DPoP-bound (`dpop_bound_access_tokens_required`). @default false */

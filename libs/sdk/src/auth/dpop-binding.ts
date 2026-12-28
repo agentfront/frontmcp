@@ -5,17 +5,9 @@ import {
   type DpopOptions,
   type TokenBindingRefusal,
 } from '@frontmcp/auth';
-import { createStorage, parseAuthorizationCredentials, randomUUID, type RootStorage } from '@frontmcp/utils';
+import { parseAuthorizationCredentials } from '@frontmcp/utils';
 
-import {
-  getRequestBaseUrl,
-  isRedisConnectionOptions,
-  redisStorageConfigOf,
-  ServerRequestTokens,
-  type RedisConnectionOptions,
-  type ScopeEntry,
-  type ServerRequest,
-} from '../common';
+import { getRequestBaseUrl, ServerRequestTokens, type ScopeEntry, type ServerRequest } from '../common';
 
 /** `auth.dpop` of a mode that verifies tokens, or undefined. */
 export function dpopOptionsOf(authOptions: unknown): DpopOptions | undefined {
@@ -27,11 +19,18 @@ export function dpopAlgorithmsOf(options: DpopOptions): readonly string[] {
   return options.algorithms ?? DPOP_SIGNING_ALGORITHMS;
 }
 
-/** The URL a request was sent to, as a DPoP proof's `htu` names it: this server's origin and the full request target. */
+/** The URL a request was sent to, as a DPoP proof's `htu` names it: this server's origin, and the path and query. */
 export function dpopRequestUrl(request: ServerRequest): string {
   const { originalUrl, url, path } = request as { originalUrl?: string; url?: string; path?: string };
   const target = originalUrl ?? url ?? path ?? '/';
-  return new URL(target, `${getRequestBaseUrl(request)}/`).toString();
+  const { origin } = new URL(getRequestBaseUrl(request));
+  if (target.startsWith('/')) return `${origin}${target}`;
+  // A request line may hold a whole URL, whose host does not say where this server is
+  const { pathname, search } = new URL(target, origin);
+  const address = new URL(origin);
+  address.pathname = pathname;
+  address.search = search;
+  return address.href;
 }
 
 /** The access token of a request, and what the request sends to use it. */
@@ -68,46 +67,10 @@ export function tokenBindingRefusal(
     dpop: dpopOptionsOf(scope.auth?.options),
     method: request.method,
     url: () => dpopRequestUrl(request),
-    claimOnce: async (key, ttlMs) =>
-      (await dpopClaimOnce(scope)(key, ttlMs)) || request[ServerRequestTokens.admitted] === true,
-  });
-}
-
-const replayStores = new WeakMap<ScopeEntry, Promise<RootStorage>>();
-
-/**
- * The single-use guard of DPoP proof `jti`s: the authorization server's replay guard in local and remote mode (the
- * `tokenStorage`); otherwise the server's `redis` when it names a Redis server, else memory, which holds within one
- * instance.
- */
-export function dpopClaimOnce(scope: ScopeEntry): (key: string, ttlMs: number) => Promise<boolean> {
-  const auth = scope.auth as { claimOnce?: (key: string, ttlMs: number) => Promise<boolean> } | undefined;
-  if (typeof auth?.claimOnce === 'function') return (key, ttlMs) => auth.claimOnce!(key, ttlMs);
-  return async (key, ttlMs) => {
-    try {
-      const storage = await replayStoreOf(scope);
-      const claim = randomUUID();
-      await storage.set(key, claim, { ifNotExists: true, ttlSeconds: Math.max(1, Math.ceil(ttlMs / 1000)) });
-      return (await storage.get(key)) === claim;
-    } catch {
-      return false;
-    }
-  };
-}
-
-/** The scope's replay store, created on first use and disconnected with the scope; a failed connect is retried. */
-function replayStoreOf(scope: ScopeEntry): Promise<RootStorage> {
-  const existing = replayStores.get(scope);
-  if (existing) return existing;
-  const redis = scope.metadata.redis as RedisConnectionOptions | undefined;
-  const backend = redis && isRedisConnectionOptions(redis) ? redisStorageConfigOf(redis) : { type: 'memory' as const };
-  const created = createStorage({ ...backend, prefix: 'mcp:dpop:', fallback: 'error' });
-  replayStores.set(scope, created);
-  created.then(
-    (storage) => scope.onDispose(() => storage.disconnect()),
-    () => {
-      if (replayStores.get(scope) === created) replayStores.delete(scope);
+    claimOnce: async (key, ttlMs) => {
+      const { dpopProofClaimsOf } = await import('./dpop-claims.js');
+      const isNew = await dpopProofClaimsOf(scope).take({ key, ttlMs, issuer: claims?.['iss'] });
+      return isNew || request[ServerRequestTokens.admitted] === true;
     },
-  );
-  return created;
+  });
 }

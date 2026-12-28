@@ -104,7 +104,7 @@ refuses a root `x-mcp-file` at startup and warns about the others.
   (a PDF must start with `%PDF-`), and verifies the SHA-256 `digest` when the client sent one.
 
 A refused file answers with an `isError` result (`_meta.code`: `FILE_TOO_LARGE`, `FILE_TYPE_REFUSED`,
-`FILE_NOT_UPLOADED`, `FILE_CHECK_FAILED`, `FILE_REFUSED`) and the tool does not run. A `Will` hook on the
+`FILE_NOT_UPLOADED`, `FILE_CHECK_FAILED`, `UPLOAD_NOT_CHECKED`, `FILE_REFUSED`) and the tool does not run. A `Will` hook on the
 `resolveFiles` stage of `tools:call-tool` can refuse a file (permission, quota) before any target is issued.
 
 ### 4. Return a file
@@ -134,8 +134,11 @@ The client declares the extension on each request, in `_meta["io.modelcontextpro
 - The `requestState` is sealed (HMAC) and bound to the tool, the arguments (compared as JSON values), the caller and
   each file's staging key. Another caller, changed arguments, an expired or edited state answer `-32602`.
 - A tool unsafe to repeat (no `idempotentHint` or `readOnlyHint` annotation) accepts each upload `requestState` once,
-  marked in storage every instance shares (the top-level `redis` or `sqlite`, else memory): a second retry is
-  `-32602`, so concurrent retries run the tool once.
+  marked in the store the server keeps its accepted signed requests in (see
+  [`create-workflow`](../../frontmcp-development/references/create-workflow.md)), on Workers the D1 database or Durable
+  Object of `jobs.store`, `events.store` or `idempotency.store`: a second retry is `-32602`, so concurrent retries run
+  the tool once. Without a store each instance keeps its own marks, and a serverless or edge server logs a warning at
+  startup. While the store fails, or does not answer within 5 seconds, the retry gets `UPLOAD_NOT_CHECKED`.
 - The first call counts against the tool's `rateLimit` before its targets are issued; the first retry that brings the
   bytes is that same call and does not count again.
 - Set `VAULT_SECRET` (or `JWT_SECRET`) to one value on every instance, so a retry can land on any of them.
