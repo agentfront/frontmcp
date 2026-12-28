@@ -631,8 +631,10 @@ The sign-in routes are `POST /_frontmcp/people/code` (with `Authorization: Beare
 `GET`/`POST /_frontmcp/people/login`, and `POST /_frontmcp/people/logout`, which signs the person out (under the
 `cookiePath` when one is set, such as `/app/_frontmcp/people/logout`, so the browser sends it the cookie). An invalid
 `http.auth.people` fails startup with `InvalidPeopleAuthOptionsError`.
-The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never); tools
-make codes with `this.get(LoopbackTokenAuth).createCode()` either way.
+The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never), and
+never on an edge runtime, whose stderr is a log. Tools make codes with `this.get(LoopbackTokenAuth).createCode()` either
+way, or with `await this.get(LoopbackTokenAuth).issueCode()` where persistent questions are in Cloudflare D1 or a Durable
+Object: codes and sessions are kept there too, and `createCode()` fails.
 Sessions are kept in the server's `redis` (under its `keyPrefix`), else its `sqlite`, else a Redis or SQLite
 `auth.tokenStorage`, so a restart signs no one out; without any of them (or with `store: false`) they live in memory,
 and startup warns unless `store: false` is set.

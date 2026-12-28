@@ -6411,3 +6411,30 @@ App.remote('https://crm.example.com/mcp', {
 ```
 
 **Automatic fix:** no
+
+## BC2-362: An edge runtime prints no sign-in token and no inbox link
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+On an edge runtime, such as a Cloudflare Worker or its Durable Objects, stderr is a log that others read. A server there never prints the startup token of people sign-in (`http.auth.people`) nor the link to the question inbox, also with `startupToken: 'stderr'` and `inboxLinks: 'stderr'`:
+
+- The start logs that the token is not printed, and names the method that makes sign-in codes: a warning with `startupToken: 'stderr'`, else at level `info`.
+- `printQuestionInboxLink()` fails with `ElicitationNotSupportedError`, which names the same method.
+
+Make a code in a tool or a route of your own, and send it to the person yourself, such as by email or chat. The person enters it at `/_frontmcp/people/login`. With persistent questions in Cloudflare D1 or a Durable Object store, use `await this.get(LoopbackTokenAuth).issueCode({ subject })`; with another store, such as the SQLite of a Durable Object, `this.get(LoopbackTokenAuth).createCode({ subject })`. On Node.js both options work as documented.
+
+**Before:**
+
+```typescript
+printQuestionInboxLink(this); // inboxLinks: 'stderr'
+```
+
+**After:**
+
+```typescript
+const subject = questionSubjectOf(this.context.authInfo);
+const { code } = this.get(LoopbackTokenAuth).createCode({ subject });
+await sendToPerson(subject, code); // your own mail or chat
+```
+
+**Automatic fix:** no

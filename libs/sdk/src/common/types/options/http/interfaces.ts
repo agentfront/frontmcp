@@ -421,8 +421,8 @@ export interface HttpAuthOptions {
    * HttpOnly, SameSite=Strict session cookie. With it set, routes need a signed-in person unless they say
    * `auth: 'public'`. Sessions are kept in the server's `redis`, else its `sqlite`, else a Redis or SQLite
    * `auth.tokenStorage`, so a restart signs no one out; `store: false` keeps them in memory. With
-   * `elicitation.persistent.storage` in Cloudflare D1 or a Durable Object, codes and sessions are kept there, no token is
-   * printed, and `await this.get(LoopbackTokenAuth).issueCode({ subject })` makes the codes.
+   * `elicitation.persistent.storage` in Cloudflare D1 or a Durable Object, codes and sessions are kept there, and
+   * `await this.get(LoopbackTokenAuth).issueCode({ subject })` makes the codes. No token is printed on an edge runtime.
    */
   people?: PeopleAuthOption;
 }

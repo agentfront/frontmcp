@@ -39,6 +39,8 @@ export interface WorkerSettings {
   store?: 'cloudflare-d1' | 'cloudflare-durable-object';
   /** `false` deploys the Worker without its D1 binding. */
   hasDatabase?: boolean;
+  /** `false` deploys the Worker without `MCP_SESSION_SECRET`. */
+  hasSecret?: boolean;
 }
 
 export interface RpcMessage {
@@ -79,11 +81,7 @@ export function messagesOf(response: Response): () => Promise<RpcMessage | undef
   };
 }
 
-/**
- * The elicitation fixture, built with `frontmcp build --target cloudflare`, bundled by `wrangler deploy --dry-run` as it
- * would be deployed, and run in workerd as two replicas: two isolates with memory of their own that share the D1
- * database and the Durable Objects, as the isolates of a deployed Worker do.
- */
+/** The elicitation fixture as it would be deployed, in workerd as two isolates that share D1 and the Durable Objects. */
 export class ElicitationWorker {
   private miniflare?: Miniflare;
   private readonly runtimeLog: string[] = [];
@@ -130,7 +128,7 @@ export class ElicitationWorker {
   }
 
   /** Starts fresh isolates on the stored data, as a new deployment does. */
-  async boot({ store = 'cloudflare-d1', hasDatabase = true }: WorkerSettings = {}): Promise<void> {
+  async boot({ store = 'cloudflare-d1', hasDatabase = true, hasSecret = true }: WorkerSettings = {}): Promise<void> {
     await this.miniflare?.dispose();
     const durableObject = (className: string, name: Replica) => ({
       className,
@@ -150,7 +148,7 @@ export class ElicitationWorker {
       },
       bindings: {
         NODE_ENV: 'production',
-        MCP_SESSION_SECRET: 'elicitation-e2e-session-secret-0123456789',
+        ...(hasSecret && { MCP_SESSION_SECRET: 'elicitation-e2e-session-secret-0123456789' }),
         FIXTURE_JWKS: this.jwks,
         FIXTURE_STORE: store,
       },

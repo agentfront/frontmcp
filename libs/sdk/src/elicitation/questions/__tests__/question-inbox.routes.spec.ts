@@ -315,13 +315,28 @@ describe('printQuestionInboxLink', () => {
     expect(printed.join('')).toContain('question inbox sign-in link: /_frontmcp/people/login?code=');
   });
 
-  it('prints nothing on a Cloudflare store, whose stderr is a log, and names the code to send instead', () => {
-    const options = { inboxLinks: 'stderr', cloudflareStorage: { type: 'cloudflare-d1' } };
+  it.each(['stderr', 'off'])(
+    'prints nothing on a Cloudflare store with inboxLinks %s, and names issueCode',
+    (inboxLinks) => {
+      const options = { inboxLinks, cloudflareStorage: { type: 'cloudflare-d1' } };
 
-    expect(() => printQuestionInboxLink(context({ user: { sub: 'alice' } }, options))).toThrow(
-      /LoopbackTokenAuth\.issueCode\(\{ subject/,
-    );
-    expect(printed).toEqual([]);
+      expect(() => printQuestionInboxLink(context({ user: { sub: 'alice' } }, options))).toThrow(
+        /await LoopbackTokenAuth\.issueCode\(\{ subject/,
+      );
+      expect(printed).toEqual([]);
+    },
+  );
+
+  it("prints nothing on an edge runtime with another store, with inboxLinks 'stderr' too, and names createCode", () => {
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'test';
+    try {
+      expect(() => printQuestionInboxLink(context({ user: { sub: 'alice' } }, { inboxLinks: 'stderr' }))).toThrow(
+        /code of LoopbackTokenAuth\.createCode\(\{ subject/,
+      );
+      expect(printed).toEqual([]);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
   });
 
   it("prints nothing with inboxLinks 'off'", () => {

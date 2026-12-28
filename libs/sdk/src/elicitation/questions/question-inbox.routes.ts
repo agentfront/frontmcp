@@ -1,6 +1,6 @@
 import { LoopbackTokenAuth } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { base64urlEncode, randomBytes } from '@frontmcp/utils';
+import { base64urlEncode, isEdgeRuntime, randomBytes } from '@frontmcp/utils';
 
 import {
   httpRespond,
@@ -58,23 +58,24 @@ function stderrIsTerminal(): boolean {
  * stderr, where the person at the machine reads it, as they read the startup token. The person who opens it, in a
  * browser or with `frontmcp inbox`, sees and answers that caller's questions, and no one else's. The caller gets only
  * the link's expiry. By default (`elicitation.persistent.inboxLinks: 'terminal'`) the link is printed only while stderr
- * is a terminal: stderr that goes to a log, an MCP client or an agent would let its reader answer the questions. On a
- * Cloudflare store it is refused, since a Worker's stderr is its log: send the person an `issueCode({ subject })` code.
+ * is a terminal: stderr that goes to a log, an MCP client or an agent would let its reader answer the questions. An edge
+ * runtime, whose stderr is a log, never prints it.
  */
 export function printQuestionInboxLink(context: ExecutionContextBase): { expiresAt: number } {
   const people = context.tryGet(LoopbackTokenAuth);
   if (!people) throw new ElicitationNotSupportedError('The question inbox needs people auth: set http.auth.people');
   const questions = context.scope.persistentQuestions;
   if (!questions) throw new ElicitationNotSupportedError('The question inbox needs elicitation.persistent');
+  if (questions.cloudflareStorage || isEdgeRuntime()) {
+    const makeCode = questions.cloudflareStorage ? 'await LoopbackTokenAuth.issueCode' : 'LoopbackTokenAuth.createCode';
+    throw new ElicitationNotSupportedError(
+      "An edge runtime has no terminal to print an inbox link on, and its stderr is a log: send the caller's person a " +
+        `code of ${makeCode}({ subject: questionSubjectOf(authInfo) }) yourself`,
+    );
+  }
   if (questions.inboxLinks === 'off') {
     throw new ElicitationNotSupportedError(
       "Inbox links are off (elicitation.persistent.inboxLinks: 'off'): send createCode({ subject }) codes yourself",
-    );
-  }
-  if (questions.cloudflareStorage) {
-    throw new ElicitationNotSupportedError(
-      "A Worker has no terminal to print an inbox link on, and its log is no place for one: send the caller's person " +
-        'a code of await LoopbackTokenAuth.issueCode({ subject: questionSubjectOf(authInfo) }) yourself',
     );
   }
   if (questions.inboxLinks === 'terminal' && !stderrIsTerminal()) {
@@ -97,11 +98,7 @@ export function printQuestionInboxLink(context: ExecutionContextBase): { expires
   return { expiresAt };
 }
 
-/**
- * The inbox routes of a scope's persistent questions: subject routes, which show a person their subject's questions.
- * With `tellsOfChanges: false`, for a store that tells no other request of a change (Cloudflare D1, a Durable Object),
- * an event stream holds the current questions and ends, and an `EventSource` comes back for them every few seconds.
- */
+/** The inbox routes of a scope's questions; with `tellsOfChanges: false` a page asks for them again every few seconds. */
 export function questionInboxRoutes(store: QuestionStore, options: { tellsOfChanges?: boolean } = {}): HttpRouteType[] {
   @HttpRoute({ method: 'GET', path: QUESTIONS_PATH, auth: 'subject' })
   class QuestionListRoute extends HttpRouteContext {

@@ -6,7 +6,7 @@ import {
   type PeopleStartupToken,
 } from '@frontmcp/auth';
 import { ProviderScope } from '@frontmcp/di';
-import type { SqliteAdapterOptions } from '@frontmcp/utils';
+import { isEdgeRuntime, type SqliteAdapterOptions } from '@frontmcp/utils';
 
 import {
   allowsPublicAccess,
@@ -123,6 +123,14 @@ function printSignInToken(token: string, startupToken: PeopleStartupToken | unde
   else console.warn(message);
 }
 
+/** Says that the sign-in token is not printed where stderr is a log, and which method makes codes there. */
+function sayTokenIsNotPrinted(startupToken: PeopleStartupToken | undefined, makeCode: string, logger: Scope['logger']) {
+  if (startupToken === 'off') return;
+  const message = `The people sign-in token is not printed, since stderr is a log here: make sign-in codes with ${makeCode}`;
+  if (startupToken === 'stderr') logger.warn(message);
+  else logger.info(message);
+}
+
 async function createPeopleAuth(
   scope: Scope,
   option: unknown,
@@ -141,7 +149,7 @@ async function createPeopleAuth(
     }
     const signIns = await openPeopleSignInStore(cloudflareStorage, scope.metadata.info.name);
     scope.onDispose(() => signIns.close());
-    // Its startup token is not printed: a Worker has no terminal, and whoever reads its log could sign in with it
+    sayTokenIsNotPrinted(parsed.data.startupToken, 'await issueCode({ subject })', logger);
     return new StoredLoopbackTokenAuth(parsed.data, signIns.store);
   }
   const kept = await openPeopleSessionStore(
@@ -163,7 +171,8 @@ async function createPeopleAuth(
     });
   }
   const token = auth.takeToken();
-  if (token) printSignInToken(token, parsed.data.startupToken, logger);
+  if (isEdgeRuntime()) sayTokenIsNotPrinted(parsed.data.startupToken, 'createCode({ subject })', logger);
+  else if (token) printSignInToken(token, parsed.data.startupToken, logger);
   return auth;
 }
 

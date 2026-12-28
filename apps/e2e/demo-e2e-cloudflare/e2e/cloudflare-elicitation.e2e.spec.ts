@@ -1,11 +1,4 @@
-/**
- * E2E: `elicitation` on a deployed-shape Cloudflare Worker with two isolates, sessions in a Durable Object and persistent
- * questions in D1, or in a Durable Object.
- *
- * A client on 2026-07-28 gets a question in the result of its call, a client on 2025-06-18 on the stream of its call,
- * and one without elicitation answers with `sendElicitationResult`. A persistent question outlives the isolates: it is
- * answered in the inbox at one isolate, and the answer goes to the call at another, once.
- */
+/** E2E: elicitation, persistent questions and their inbox on a Worker with two isolates, in local workerd. */
 import {
   ElicitationWorker,
   messagesOf,
@@ -232,7 +225,19 @@ describe('elicitation on a Cloudflare Worker (E2E)', () => {
     expect(inbox.status).toBe(200);
     await expect(worker.signIn('replica-1', code)).rejects.toThrow('sign-in answered 401');
     expect(worker.log).not.toContain(String(code));
-    expect(worker.log).not.toContain('people sign-in token');
+    expect(worker.log).not.toContain('people sign-in token: ');
+    expect(worker.log).toContain('The people sign-in token is not printed');
+  });
+
+  it('does not start in production without a secret for its store, and names both', async () => {
+    await worker.boot({ hasSecret: false });
+    const refused = await worker.fetch('replica-1', '/mcp', { method: 'POST', headers: ACCEPT, body: '{}' });
+    const { log } = worker;
+    await worker.boot();
+
+    expect(refused.status).toBeGreaterThanOrEqual(500);
+    expect(log).toMatch(/the cloudflare-d1 store needs a secret in production.*MCP_SESSION_SECRET/);
+    expect((await callTool('replica-1', 'confirm')).result?.resultType).toBe('input_required');
   });
 
   it('does not start without the binding of its store, names it, and starts once it is there', async () => {
