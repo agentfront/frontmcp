@@ -205,7 +205,8 @@ export interface WagRegistryPage {
 export interface WagRegistryApi {
   add(entry: WagRegistryEntryInput): Promise<WagRegistryAddResult>;
   update(id: string, patch: WagRegistryEntryPatch): Promise<WagStoredEntry>;
-  approve(id: string): Promise<WagStoredEntry>;
+  /** With `version`, the one the caller read, an entry that changed since is refused with `RegistryConflictError`. */
+  approve(id: string, options?: { version?: number }): Promise<WagStoredEntry>;
   disable(id: string): Promise<WagStoredEntry>;
   remove(id: string): Promise<void>;
   get(id: string): Promise<WagStoredEntry | undefined>;

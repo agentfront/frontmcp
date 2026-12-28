@@ -685,6 +685,49 @@ describe('WagRegistry confirmations', () => {
     expect(new Set(writeKeys).size).toBe(4);
   });
 
+  it('approves only the version the caller names, and names the version it approves in the prompt', async () => {
+    const { registry } = await harness();
+    const prompts: string[] = [];
+    const recording = admin({
+      confirm: async (prompt) => {
+        prompts.push(prompt);
+        return true;
+      },
+    });
+    await registry.add(tenantAdmin('A'), tenantEntry());
+    const read = await registry.get(recording, 'acme');
+    await registry.update(tenantAdmin('A'), 'acme', { maxAgents: 50 });
+
+    await expect(registry.approve(recording, 'acme', { version: read?.version })).rejects.toEqual(
+      new RegistryConflictError("registry entry 'acme' is at version 2, not 1; read it again"),
+    );
+    expect(await registry.get(recording, 'acme')).toMatchObject({ status: 'pending', version: 2 });
+    expect(prompts).toEqual([]);
+    expect(await registry.approve(recording, 'acme', { version: 2 })).toMatchObject({ status: 'active', version: 3 });
+    await registry.disable(admin(), 'acme');
+    await registry.approve(recording, 'acme', { version: undefined });
+    expect(prompts).toEqual([
+      "Approve version 2 of registry entry 'acme', so it issues tokens?",
+      "Approve version 4 of registry entry 'acme', so it issues tokens?",
+    ]);
+  });
+
+  it('refuses the named version when the entry changed while the approval was confirmed', async () => {
+    const { registry } = await harness();
+    await registry.add(tenantAdmin('A'), tenantEntry());
+    const changedMeanwhile = admin({
+      confirm: async () => {
+        await registry.update(tenantAdmin('A'), 'acme', { maxAgents: 50 });
+        return true;
+      },
+    });
+
+    await expect(registry.approve(changedMeanwhile, 'acme', { version: 1 })).rejects.toBeInstanceOf(
+      RegistryConflictError,
+    );
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'pending', version: 2 });
+  });
+
   it('refuses a confirmed change or approval when the entry changed before it was written', async () => {
     const { registry } = await harness();
     await registry.add(admin(), adminEntry());

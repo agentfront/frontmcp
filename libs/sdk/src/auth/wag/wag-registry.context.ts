@@ -68,8 +68,10 @@ export class ContextWagRegistry implements WagRegistryApi {
     return this.deps.registry.update(await this.actor(), id, patch);
   }
 
-  async approve(id: string): Promise<WagStoredEntry> {
-    return this.deps.registry.approve(await this.actor(), id);
+  async approve(id: string, options?: { version?: number }): Promise<WagStoredEntry> {
+    const confirm = (prompt: string, writeKey: string) =>
+      this.confirm(this.approvalPrompt(id, prompt, writeKey), writeKey);
+    return this.deps.registry.approve({ ...(await this.actor()), confirm }, id, options);
   }
 
   async disable(id: string): Promise<WagStoredEntry> {
@@ -116,6 +118,16 @@ export class ContextWagRegistry implements WagRegistryApi {
     } catch {
       return false;
     }
+  }
+
+  /** The prompt of an approval; it says so when an earlier round of the request asked for another version. */
+  private approvalPrompt(id: string, prompt: string, writeKey: string): string {
+    const exchange = this.ctx.getMrtrExchange();
+    const name = `wag-registry-approve:${id}`;
+    const askedKey = exchange?.carried?.(name);
+    exchange?.carry?.(name, writeKey);
+    const isChanged = askedKey !== undefined && askedKey !== writeKey;
+    return isChanged ? `The entry changed since you were asked. ${prompt}` : prompt;
   }
 
   /** Ask the person by form elicitation, one answer per write; a client that cannot show one is refused. */

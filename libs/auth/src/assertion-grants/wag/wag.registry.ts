@@ -341,16 +341,23 @@ export class WagRegistry {
     );
   }
 
-  /** Make a pending or disabled entry active; registry admins only. */
-  async approve(actor: WagRegistryActor, id: string): Promise<WagStoredEntry> {
+  /** Make a pending or disabled entry active, only at `version` when it is given; registry admins only. */
+  async approve(actor: WagRegistryActor, id: string, { version }: { version?: number } = {}): Promise<WagStoredEntry> {
     this.assertWriter(actor);
     if (!actor.registryAdmin) throw new RegistryForbiddenError('Only a registry administrator approves an entry');
     const issuer = await this.issuerOf(id);
+    let askedVersion: number | undefined;
     return this.mutate(
       issuer,
       (record) => {
         const current = this.entryForWrite(actor, record, id);
         if (current.status === 'active') throw new RegistryConflictError(`registry entry '${id}' is already active`);
+        if (version !== undefined && version !== current.version) {
+          throw new RegistryConflictError(
+            `registry entry '${id}' is at version ${current.version}, not ${version}; read it again`,
+          );
+        }
+        askedVersion = current.version;
         const after: WagStoredEntry = {
           ...current,
           status: 'active',
@@ -366,7 +373,12 @@ export class WagRegistry {
           writeKey: writeKeyOf('approve', id, current.version),
         };
       },
-      (writeKey) => this.confirm(actor, `Approve registry entry '${id}', so it issues tokens?`, writeKey),
+      (writeKey) =>
+        this.confirm(
+          actor,
+          `Approve version ${askedVersion} of registry entry '${id}', so it issues tokens?`,
+          writeKey,
+        ),
     );
   }
 
