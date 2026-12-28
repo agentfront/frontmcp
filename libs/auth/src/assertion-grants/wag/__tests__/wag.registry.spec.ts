@@ -119,6 +119,10 @@ async function harness(overrides: Partial<WagRegistryDeps> = {}, store?: Storage
   return { registry, store: storage, audits, errors, warnings };
 }
 
+const forAdministratorsOnly = (field: string) =>
+  `only a registry administrator makes this change of ${field} in an active entry. ` +
+  'Disable the entry, change it and have it approved again';
+
 async function problemsOf(promise: Promise<unknown>): Promise<readonly string[] | string> {
   try {
     await promise;
@@ -427,8 +431,7 @@ describe('WagRegistry write rules', () => {
     await registry.approve(admin(), 'acme');
 
     expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', both))).toEqual([
-      'only a registry administrator adds scopes to an active entry: tickets:write. ' +
-        'Disable the entry, change its scopes and have it approved again',
+      forAdministratorsOnly('scopes'),
     ]);
     expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { scopes: [] }))).toBe('accepted');
     await registry.disable(tenantAdmin('A'), 'acme');
@@ -442,10 +445,6 @@ describe('WagRegistry write rules', () => {
     const support = { claim: 'team', in: ['support', 'sales'], scopes: ['tickets:read'] };
     const operators = { claim: 'tier', in: ['operator'], scopes };
     const rules = [support, operators];
-    const onlyAnAdministrator = [
-      'only a registry administrator changes the rules of an active entry, except to take scopes out of them. ' +
-        'Disable the entry, change its rules and have it approved again',
-    ];
 
     async function activeEntry(fields: Record<string, unknown> = { rules }): Promise<WagRegistry> {
       const { registry } = await harness();
@@ -467,9 +466,9 @@ describe('WagRegistry write rules', () => {
     ])('takes %s from a registry admin only', async (_change, changed) => {
       const registry = await activeEntry();
 
-      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules: changed }))).toEqual(
-        onlyAnAdministrator,
-      );
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules: changed }))).toEqual([
+        forAdministratorsOnly('rules'),
+      ]);
       expect(await registry.get(admin(), 'acme')).toMatchObject({ rules, status: 'active', version: 2 });
       expect(await problemsOf(registry.update(admin(), 'acme', { rules: changed }))).toBe('accepted');
     });
@@ -477,7 +476,9 @@ describe('WagRegistry write rules', () => {
     it('takes the first rules of an entry without any from a registry admin only', async () => {
       const registry = await activeEntry({});
 
-      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules }))).toEqual(onlyAnAdministrator);
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules }))).toEqual([
+        forAdministratorsOnly('rules'),
+      ]);
       expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { maxAgents: 5 }))).toBe('accepted');
       expect(await problemsOf(registry.update(admin(), 'acme', { rules }))).toBe('accepted');
     });
@@ -502,6 +503,99 @@ describe('WagRegistry write rules', () => {
       await registry.disable(tenantAdmin('A'), 'acme');
       expect(await registry.update(tenantAdmin('A'), 'acme', { rules })).toMatchObject({ rules, status: 'disabled' });
       expect(await registry.approve(admin(), 'acme')).toMatchObject({ rules, status: 'active' });
+    });
+  });
+
+  describe('for the keys, resources and limits of an active entry', () => {
+    const DOCS = `${AS}/docs`;
+    const TICKETS = `${AS}/tickets`;
+    const limited = {
+      resources: [DOCS, TICKETS],
+      maxAgents: 5,
+      rateLimit: { maxRequests: 10, windowMs: 60_000 },
+    };
+
+    async function activeEntry(fields: Record<string, unknown>): Promise<WagRegistry> {
+      const { registry } = await harness();
+      await registry.add(admin(), tenantEntry({ tenant: 'A', ...fields }));
+      return registry;
+    }
+
+    it.each([
+      ['another resource', { resources: [DOCS, `${AS}/admin`] }],
+      ['no resources', { resources: undefined }],
+      ['more agents', { maxAgents: 6 }],
+      ['no maxAgents', { maxAgents: undefined }],
+      ['more requests', { rateLimit: { maxRequests: 11, windowMs: 60_000 } }],
+      ['a shorter window', { rateLimit: { maxRequests: 10, windowMs: 1_000 } }],
+      ['a longer window', { rateLimit: { maxRequests: 10, windowMs: 120_000 } }],
+      ['no window', { rateLimit: { maxRequests: 10 } }],
+      ['no rateLimit', { rateLimit: undefined }],
+    ])('takes %s from a registry admin only', async (_change, patch) => {
+      const registry = await activeEntry(limited);
+
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', patch))).toEqual(
+        Object.keys(patch).map(forAdministratorsOnly),
+      );
+      expect(await registry.get(admin(), 'acme')).toMatchObject({ ...limited, status: 'active', version: 1 });
+      expect(await problemsOf(registry.update(admin(), 'acme', patch))).toBe('accepted');
+    });
+
+    it.each([
+      ['fewer resources', limited, { resources: [DOCS] }],
+      ['an empty list of resources', limited, { resources: [] }],
+      ['fewer agents', limited, { maxAgents: 4 }],
+      ['fewer requests in the same window', limited, { rateLimit: { maxRequests: 9, windowMs: 60_000 } }],
+      ['the first resources and limits', {}, limited],
+      ['the same values', limited, { ...limited, discovery: true }],
+      [
+        'the algorithms and lifetimes',
+        limited,
+        { algorithms: ['ES384'], accessTokenTtlSeconds: 3600, maxAssertionLifetimeSeconds: 300 },
+      ],
+    ])('takes %s from a tenant admin', async (_change, fields, patch) => {
+      const registry = await activeEntry(fields);
+
+      expect(await registry.update(tenantAdmin('A'), 'acme', patch)).toMatchObject({ ...patch, status: 'active' });
+    });
+
+    it.each([
+      ['jwks', { jwks: { keys: [{ kty: 'EC', crv: 'P-256', x: 'x', y: 'y' }] } }],
+      ['jwksUri', { jwksUri: `${WIP}/keys` }],
+    ])('takes other keys for a pinned %s from a registry admin only', async (field, pinned) => {
+      const registry = await activeEntry({ discovery: undefined, ...pinned });
+      const byDiscovery = { [field]: undefined, discovery: true };
+
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', byDiscovery))).toEqual([
+        forAdministratorsOnly(field),
+        forAdministratorsOnly('discovery'),
+      ]);
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { maxAgents: 5 }))).toEqual([
+        "a tenant administrator's entry takes its keys by discovery: true only",
+      ]);
+      expect(await registry.get(admin(), 'acme')).toMatchObject({ ...pinned, status: 'active', version: 1 });
+      expect(await problemsOf(registry.update(admin(), 'acme', byDiscovery))).toBe('accepted');
+    });
+
+    it('takes wider limits and discovery from a tenant admin while the entry is disabled, for a new approval', async () => {
+      const registry = await activeEntry({ ...limited, discovery: undefined, jwksUri: `${WIP}/keys` });
+      const wider = { discovery: true, maxAgents: 50, rateLimit: { maxRequests: 100 }, resources: [`${AS}/admin`] };
+      await registry.disable(tenantAdmin('A'), 'acme');
+
+      const updated = await registry.update(tenantAdmin('A'), 'acme', { ...wider, jwksUri: undefined });
+
+      expect(updated).toMatchObject({ ...wider, status: 'disabled' });
+      expect(await registry.approve(admin(), 'acme')).toMatchObject({ ...wider, status: 'active' });
+    });
+
+    it('takes wider limits from a tenant admin while the entry is pending', async () => {
+      const { registry } = await harness();
+      await registry.add(tenantAdmin('A'), tenantEntry(limited));
+
+      expect(await registry.update(tenantAdmin('A'), 'acme', { maxAgents: 50, rateLimit: undefined })).toMatchObject({
+        maxAgents: 50,
+        status: 'pending',
+      });
     });
   });
 

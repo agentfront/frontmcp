@@ -151,29 +151,41 @@ export async function wagRegistryPatchedInput(
   const tenantProblems = tenantRuleProblems(entry, actor);
   if (tenantProblems.length > 0) return { problems: tenantProblems };
   const problems = wagRegistryEntryProblems(entry, actor, keepingStoredTenants(await limitsOf(entry), storedFields));
-  problems.push(...addedScopeProblems(stored, entry, actor), ...changedRulesProblems(stored, entry, actor));
+  problems.push(...beyondApprovalProblems(stored, entry, actor));
   return problems.length > 0 ? { problems } : { entry };
 }
 
-/** An approval covers the scopes the entry had, so only a registry administrator adds one to an active entry. */
-function addedScopeProblems(stored: WagStoredEntry, entry: WagRegistryEntryInput, actor: WagRegistryActor): string[] {
-  if (actor.registryAdmin || stored.status !== 'active') return [];
-  const added = (entry.scopes ?? []).filter((scope) => !stored.scopes?.includes(scope));
-  if (added.length === 0) return [];
-  return [
-    `only a registry administrator adds scopes to an active entry: ${added.join(', ')}. ` +
-      'Disable the entry, change its scopes and have it approved again',
-  ];
-}
+type StaysWithinApproval = (approved: WagRegistryEntryInput, changed: WagRegistryEntryInput) => boolean;
 
-/** An approval covers the rules the entry had, so only a registry administrator gives an active entry other ones. */
-function changedRulesProblems(stored: WagStoredEntry, entry: WagRegistryEntryInput, actor: WagRegistryActor): string[] {
+/** The fields an approval covers, each with whether an update of the active entry stays within what was approved. */
+const APPROVED_FIELDS = {
+  scopes: ({ scopes: approved = [] }, { scopes: changed = [] }) => holdsAll(approved, changed),
+  rules: (approved, changed) => sameRulesWithinScopes(approved.rules, changed.rules),
+  jwks: (approved, changed) => canonicalJson(approved.jwks ?? null) === canonicalJson(changed.jwks ?? null),
+  jwksUri: (approved, changed) => approved.jwksUri === changed.jwksUri,
+  discovery: (approved, changed) => approved.discovery === changed.discovery,
+  resources: ({ resources: approved }, { resources: changed }) =>
+    approved === undefined || (changed !== undefined && holdsAll(approved, changed)),
+  maxAgents: ({ maxAgents: approved = Infinity }, { maxAgents: changed = Infinity }) => changed <= approved,
+  rateLimit: ({ rateLimit: approved }, { rateLimit: changed }) =>
+    approved === undefined ||
+    (changed !== undefined && changed.windowMs === approved.windowMs && changed.maxRequests <= approved.maxRequests),
+} satisfies Partial<Record<keyof WagRegistryEntryInput, StaysWithinApproval>>;
+
+/** Only a registry administrator takes an active entry beyond its approval. */
+function beyondApprovalProblems(
+  stored: WagStoredEntry,
+  entry: WagRegistryEntryInput,
+  actor: WagRegistryActor,
+): string[] {
   if (actor.registryAdmin || stored.status !== 'active') return [];
-  if (sameRulesWithinScopes(stored.rules, entry.rules)) return [];
-  return [
-    'only a registry administrator changes the rules of an active entry, except to take scopes out of them. ' +
-      'Disable the entry, change its rules and have it approved again',
-  ];
+  return Object.entries(APPROVED_FIELDS)
+    .filter(([, staysWithinApproval]) => !staysWithinApproval(stored, entry))
+    .map(
+      ([field]) =>
+        `only a registry administrator makes this change of ${field} in an active entry. ` +
+        'Disable the entry, change it and have it approved again',
+    );
 }
 
 /** Whether every grant selects the same rule as before, and that rule gives no scope it did not give. */
@@ -186,7 +198,7 @@ function sameRulesWithinScopes(
   return before.every((rule, index) => {
     const changed = after[index];
     const sameCondition = changed.claim === rule.claim && canonicalJson(changed.in) === canonicalJson(rule.in);
-    return sameCondition && changed.scopes.every((scope) => rule.scopes.includes(scope));
+    return sameCondition && holdsAll(rule.scopes, changed.scopes);
   });
 }
 
@@ -397,6 +409,10 @@ function limitProblems(entry: WagRegistryEntryInput): string[] {
     problems.push(`maxAgents must be an integer from 1 to ${WAG_REGISTRY_MAX_AGENTS}`);
   }
   return problems;
+}
+
+function holdsAll(list: readonly string[], values: readonly string[]): boolean {
+  return values.every((value) => list.includes(value));
 }
 
 function withoutUndefined(record: Record<string, unknown>): Record<string, unknown> {
