@@ -100,13 +100,15 @@ let unfinished: object[] = [];
 /** Thrown for a schema that has no copy, but never in a parse: see {@link lateCopyOf}. */
 const NO_COPY = new Error('the schema has no copy');
 const NO_ROOM = new Error('no room on the call stack');
+/** Thrown where a getter of the host throws: it can give the field in a later parse. */
+const NOT_READY = new Error('a field of the schema is not ready');
 
 /**
  * A copy of a schema that gives the same data, and names only the first wrong item of a list or a record, and the first
  * wrong field of an object, or more where a function of the host can get them, see {@link isForHost}. The schema itself
  * stays as it is: its owner can use it at the same time. A part of it that needs all problems is not copied, see
  * {@link needsAllProblems}. None for a schema that Zod cannot build again, for a compiled one, for one with a part of a
- * Zod before 4.6.1 or with a replaced function.
+ * Zod before 4.5 or with a replaced function.
  */
 export function namingFirstProblems<S extends $ZodType>(schema: S, reading: Reading): S | undefined {
   const copy = madeCopyOf(schema);
@@ -144,7 +146,7 @@ function lateCopyOf(schema: $ZodType): $ZodType {
   const copy = madeCopyOf(schema);
   if (copy === NO_COPY) return schema;
   if (!(copy instanceof Error)) return copy;
-  // The next parse can have more room
+  // The next parse can have more room, or a field that was not ready
   return withRun(schema, (payload, ctx) => {
     const reading = readingOf(ctx);
     const later = namingFirstProblems(schema, reading) ?? schema;
@@ -152,7 +154,10 @@ function lateCopyOf(schema: $ZodType): $ZodType {
   });
 }
 
-/** The copy of a schema, or why there is none. Without room, nothing is remembered of the copies that were not finished. */
+/**
+ * The copy of a schema, or why there is none. Without room, or if a field is not ready, nothing is remembered of the copies
+ * that were not finished.
+ */
 function madeCopyOf(schema: $ZodType): $ZodType | Error {
   const outer = unfinished;
   unfinished = [];
@@ -161,10 +166,11 @@ function madeCopyOf(schema: $ZodType): $ZodType | Error {
   } catch (error) {
     const hasNoRoom = error === NO_ROOM || isStackError(error);
     for (const zod of unfinished) {
-      if (hasNoRoom) copies.delete(zod);
+      if (hasNoRoom || error === NOT_READY) copies.delete(zod);
       else copies.set(zod, null);
     }
-    return hasNoRoom ? NO_ROOM : NO_COPY;
+    if (hasNoRoom) return NO_ROOM;
+    return error === NOT_READY ? NOT_READY : NO_COPY;
   } finally {
     unfinished = outer;
   }
@@ -215,7 +221,8 @@ function newCopyOf(schema: $ZodType): $ZodType {
     if (part) keep(key, Array.isArray(part) ? part.map(copyPart) : copyPart(part));
   }
   const copyField = (field: $ZodType) => fieldOf(loop, copyOf(field));
-  const lateField = (field: $ZodType) => fieldOf(loop, lateCopyOf(field));
+  // Zod names a field that is no schema, but only where a value comes to it
+  const lateField = (field?: $ZodType) => (field?._zod ? fieldOf(loop, lateCopyOf(field)) : field);
   if (def['items']) keep('items', (def['items'] as $ZodType[]).map(copyField));
   if (def.type === 'object') keep('shape', fieldsOf(def as unknown as { shape: Shape }, copyField, lateField));
   if (def['out']) keep('out', nextOf(copyOf(def['out'] as $ZodType)));
@@ -323,8 +330,8 @@ function newCopyOf(schema: $ZodType): $ZodType {
   return copy;
 }
 
-function isOlder({ version: { major, minor, patch } }: Zod): boolean {
-  return major < 4 || (major === 4 && (minor < 6 || (minor === 6 && patch < 1)));
+function isOlder({ version: { major, minor } }: Zod): boolean {
+  return major < 4 || (major === 4 && minor < 5);
 }
 
 /** By `zod/compile`, which sets a post-processor for all schemas, or by `z.compile()`. */
@@ -351,7 +358,7 @@ function isOfJsonSchema({ def }: Zod): boolean {
   if (type !== 'transform' || checks.length !== 1) return false;
   ofJsonSchema ??= ([{ uniqueItems: true }, { propertyNames: {} }] as const).map((schema, index) => {
     const made = realZ.fromJSONSchema({ type: index === 0 ? 'array' : 'object', ...schema })._zod.def as Def;
-    return sourceOf((made['in'] as $ZodType)._zod.def.checks?.[0]);
+    return sourceOf((made['in'] as $ZodType | undefined)?._zod.def.checks?.[0]);
   });
   return ofJsonSchema.includes(sourceOf(checks[0]));
 }
@@ -419,7 +426,7 @@ function hasSureParts(schema: $ZodType, seen: Set<object>): boolean {
   if (!SURE_TO_MERGE.has(def.type)) return false;
   // A side can take a key that the other one refuses
   if (def.type === 'record' && !isAnyKey(def['keyType'] as $ZodType)) return false;
-  const fields = def.type === 'object' ? Object.values(def['shape'] as unknown as Shape) : [];
+  const fields = def.type === 'object' ? Object.values(readShapeOf(def as unknown as { shape: Shape })) : [];
   const parts = [...ITEMS, ...PARTS, 'items'].flatMap((key) => def[key] ?? []);
   return [...parts, ...fields].every((part) => isSureToMerge(part, seen));
 }
@@ -497,10 +504,16 @@ function leadsBack(zod: Zod, hops: number): boolean {
     const inner = def['_cachedInner'] ?? (hops > 0 ? (zod as unknown as { innerType: $ZodType }).innerType : undefined);
     return !inner || isRecursive(inner as $ZodType, 0);
   }
-  const shape = def.type === 'object' ? declaredShapeOf(def as unknown as { shape: Shape }) : {};
+  const shape = def.type === 'object' ? shapeToFollow(zod) : {};
   const values = [def, shape].map((parts) => Object.values(Object.getOwnPropertyDescriptors(parts ?? {})));
   if (!shape || values[1].some(({ get }) => get)) return true;
   return values.flat().some(({ value }) => [value].flat().some((part) => part?._zod?.def && isRecursive(part, hops)));
+}
+
+/** The fields that lead on. Zod 4.5 does not tell what the host wrote: it reads all of them itself before the first parse. */
+function shapeToFollow({ def, version }: Zod): Shape | undefined {
+  const own = def as unknown as { shape: Shape };
+  return declaredShapeOf(own) ?? (version.minor < 6 ? readShapeOf(own) : undefined);
 }
 
 /** The fields as the host wrote them. None if Zod makes them of another object when they are first read. */
@@ -509,10 +522,25 @@ function declaredShapeOf(def: { shape: Shape }): Shape | undefined {
   return own?.get ? (own.get as { raw?: Shape }).raw : def.shape;
 }
 
+function readShapeOf(def: { shape: Shape }): Shape {
+  try {
+    return def.shape;
+  } catch (error) {
+    throw isStackError(error) ? error : NOT_READY;
+  }
+}
+
 /** The fields of an object. A getter that was not read yet stays one, as it can give a new object each time. */
-function fieldsOf(def: { shape: Shape }, copyField: CopyPart, lateField: CopyPart): object {
+function fieldsOf(
+  def: { shape: Shape },
+  copyField: CopyPart,
+  lateField: (part?: $ZodType) => $ZodType | undefined,
+): object {
   const declared = declaredShapeOf(def);
-  const fields = Object.getOwnPropertyDescriptors(declared ?? def.shape) as Record<PropertyKey, PropertyDescriptor>;
+  const fields = Object.getOwnPropertyDescriptors(declared ?? readShapeOf(def)) as Record<
+    PropertyKey,
+    PropertyDescriptor
+  >;
   for (const name of Reflect.ownKeys(fields)) {
     const { value, enumerable } = fields[name];
     fields[name] =
