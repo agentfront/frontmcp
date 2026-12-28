@@ -235,6 +235,12 @@ The first that does not allow the owner decides:
   After that the subscription gets nothing until the client refreshes it, so decide by the owner's claims, or ask the
   upstream with the server's own credentials.
 
+`authorities` and `authorize()` run again before each retry of a delivery too, on every runtime and however new the last
+check is. A right that was withdrawn after the publish therefore ends the subscription at the next retry, and the
+delivery is dropped. A first attempt is checked only when it comes later than `subscriptions.reauthorizeEveryMs` after
+the last check. Where the check of a retry cannot be made, the last one holds until it is older than that; then the
+delivery is kept and waits 30 seconds for the next check.
+
 The loop that reads an event with `check()` for its webhook subscriptions checks each owner the same way, before it
 calls `check()` for that subscription (see [Events with `check()` over webhook](#events-with-check-over-webhook)).
 
@@ -407,8 +413,8 @@ An event's `ttl.maxMs` lowers the maximum for that event, never raises it. No ex
 A subscription whose lifetime is over is no longer returned, and its event's `onUnsubscribe(args, subscription,
 'expired')` is called once. A long-lived process looks for expired subscriptions every 60 seconds. On serverless and
 edge runtimes the look happens on an `events/subscribe` or `events/unsubscribe` request or a `publish()`, at most once a
-minute. A stored subscription is removed one hour after its end: when no such request came by then, `onUnsubscribe` is
-not called for it.
+minute. A stored subscription is removed one hour after its end: when no such request came by then, neither
+`onUnsubscribe` nor the `events:ended` flow runs for it.
 
 ### Unsubscribing
 
@@ -1282,8 +1288,11 @@ A pending delivery is a record in the same store as the subscriptions, removed w
   deliveries when it starts and every 30 seconds. A stop waits for the attempts in flight, but ends those to
   [failing](#retries) subscriptions: a receiver may get such a delivery again, with the same `webhook-id`. A delivery of
   a suspended subscription is held by none: it waits for the refresh in the store.
-- **Serverless and edge runtimes** start no timers: the first attempt is made before `publish()` returns, and a
-  retry runs during a later `publish()`, at most one look every 30 seconds.
+- **Serverless and edge runtimes** start no timers: the first attempt is made before `publish()` returns, and retries
+  run during a later `publish()`, after its own deliveries. It looks for them at most every 30 seconds, and makes up to
+  `concurrency` of them: a quarter at a time, the owners in turns, and it starts no more after a second. When some are
+  left, the next `publish()` goes on with them at once. A look that fails is logged, and fails no `publish()`. On a
+  serverless Node runtime the `publish()` ends after the look; on an edge runtime it does not wait for it.
 
 `scope.events.outbox` is the server's `EventOutbox` (`depth()`, `sweep()`).
 
@@ -1291,20 +1300,34 @@ A pending delivery is a record in the same store as the subscriptions, removed w
 
 A Cloudflare Worker runs only while it answers a request, so nothing retries a delivery between two requests:
 
-- The first attempt is made at once, in the request that publishes.
+- The first attempt is made in the request that publishes, before any retry.
 - A failed one is made again by a later `publish()` of any event, on any isolate, once its wait is over
   (see [Retries](#retries)). Each isolate looks at most every 30 seconds, and the first `publish()` of a new isolate
-  always looks. That `publish()` waits for the attempts it makes.
+  always looks. The `publish()` does not wait for these retries: they go on after the answer, for as long as the
+  platform's `waitUntil` allows. How many one look makes is in [Pending deliveries](#pending-deliveries).
 - Without a later `publish()`, the delivery stays in the store and is not sent. The `publish()` that finds it after
   `retryWindowMs` makes one last attempt, however old it is, so a receiver reads `timestamp`.
 - An attempt the platform ended is made again by a `publish()` at least `timeoutMs` and 30 seconds after it began.
 - Each request has delivery slots of its own: `concurrency` and `concurrencyPerSubscriber` hold for one request, not
-  for the isolate.
+  for the isolate. The retries it makes have others.
 - An event with `check()` is not offered by webhook, and `events/poll` and `events/stream` read what their own isolate
   published.
 
 A receiver that must not miss an event therefore reads the current state with a tool from time to time. A server that
 publishes rarely can publish a small event on a schedule: call the tool that publishes it from outside.
+
+How many subscribers one `publish()` can reach is bounded by what the store may do in one request. A publish takes about 2
+queries and 9 for each subscription it goes to; the look for retries adds up to about 200. D1 allows a number of queries
+per request that Cloudflare names on its [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) page: in
+December 2026 1,000 on the Free plan, and 10,000 on the Paid plan unless you raise it. That is room for about 80
+subscriptions of one event on the Free plan and 1,000 on the Paid plan, less what the tool itself and other publishes of
+the same request use. Above the limit D1 refuses each further query of that request:
+
+- A delivery that could not be stored fails the `publish()`, after the others were stored.
+- One that was stored but not attempted, or sent without its record being removed, stays pending. A later `publish()`
+  makes it again, so a receiver may get it twice, with the same `webhook-id`.
+
+The Durable Object store makes as many calls to its object.
 
 ### Hooks, metrics and health
 
