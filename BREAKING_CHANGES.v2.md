@@ -6530,3 +6530,43 @@ const invoicePaid = event({
 ```
 
 **Automatic fix:** no
+
+## BC2-365: Idempotent results and waiting elicitations are kept per server name
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Servers that share a Redis, SQLite, D1 or Durable Object store keep the results of `idempotent` tools and the elicitations that wait for `sendElicitationResult` apart: by default their keys name the server (`info.name`), as those of its sessions do (BC2-285).
+
+| State                                                        | Default prefix before | Default prefix in 2.0     |
+| ------------------------------------------------------------ | --------------------- | ------------------------- |
+| Results of `idempotent` tools                                | `mcp:idempotency:`    | `mcp:idempotency:<hash>:` |
+| Elicitations, on `elicitation.redis` or the server's `redis` | `mcp:`                | `mcp:elicit:<hash>:`      |
+| Elicitations, elsewhere                                      | `mcp:elicit:`         | `mcp:elicit:<hash>:`      |
+
+`<hash>` is the first 16 hex digits of the SHA-256 of `server:<info.name>`. A prefix that you set stays as it is: `idempotency.store.keyPrefix` for the results, and the `keyPrefix` of `elicitation.redis`, else of the server's `redis`, for the elicitations. There `mcp:` counts as the default, also where it is written out.
+
+After the update a server does not find what it kept under the old prefix:
+
+- A call that a client repeats with the idempotency key of a call before the update **runs again**. A result is kept for 24 hours, or the `ttl` you set. To keep the results, set `idempotency.store.keyPrefix` to `mcp:idempotency:` on one server of the store, and leave it: new results go there too, so without it the last ones would be lost again. `idempotency.store` needs nothing else for it: the results stay in the server's `redis` or `sqlite`.
+- An answer to an elicitation that waited during the update finds nothing pending, and the client calls the tool again. An elicitation waits five minutes by default, so let the open ones end first.
+
+Replace all instances of a deployment at once, and give them the same `info.name`, with no pod name or colour in it. Servers of one name still share these keys, also those that kept the name of a template or have an empty one: give each its own name, or a prefix each. The endpoints of one server (`splitByApp`, a `standalone` app) share its keys as before. Name the new keys in Redis ACL rules and scripts.
+
+**Before:**
+
+```typescript
+// two servers on one Redis, both with default settings
+redis: { host: 'cache.internal' },
+// keys: mcp:idempotency:<call>, mcp:fallback:<elicitation>
+```
+
+**After:**
+
+```typescript
+redis: { host: 'cache.internal' },
+// keys: mcp:idempotency:<hash>:<call>, mcp:elicit:<hash>:fallback:<elicitation>
+// or, on one server, the prefix from before the update, which also finds the results kept then:
+idempotency: { store: { keyPrefix: 'mcp:idempotency:' } },
+```
+
+**Automatic fix:** no

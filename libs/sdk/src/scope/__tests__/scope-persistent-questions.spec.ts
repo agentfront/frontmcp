@@ -8,6 +8,7 @@ import 'reflect-metadata';
 
 import { createTestD1Database } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { App } from '../../common/decorators/app.decorator';
+import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { type PersistentQuestions } from '../../elicitation/questions/question-scope.helper';
 import { InvalidQuestionStoreError } from '../../elicitation/questions/question.errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
@@ -25,7 +26,8 @@ const mockElicitationStorages: Array<{ disconnect: jest.Mock }> = [];
 /** No Redis runs here: a Redis the scope names is stood in for by memory, once the request is recorded. */
 const mockMemoryForRedis = (options: Record<string, unknown>) => {
   const storage = options['storage'] as { type?: string } | undefined;
-  return storage?.type === 'redis' ? { ...options, storage: { type: 'memory' }, isEdgeRuntime: false } : options;
+  const isRedis = storage?.type === 'redis' || (options['redis'] !== undefined && !storage);
+  return isRedis ? { ...options, redis: undefined, storage: { type: 'memory' }, isEdgeRuntime: false } : options;
 };
 
 jest.mock('../../elicitation/store/elicitation-store.factory', () => {
@@ -129,6 +131,47 @@ describe('the stores of persistent questions', () => {
     expect(mockElicitationStorages[0].disconnect).toHaveBeenCalledTimes(1);
   });
 
+  describe('the prefix of the elicitation state', () => {
+    @App({ id: 'second', name: 'second' })
+    class SecondApp {}
+
+    const redis = { host: 'redis.internal', port: 6379 };
+    const prefixesOf = async (name: string, options: Record<string, unknown>) => {
+      mockStoreRequests.elicitation.length = 0;
+      const { elicitation, ...server } = options;
+      const instance = await FrontMcpInstance.createForGraph({
+        info: { name, version: '0.0.0' },
+        apps: [EdgeQuestionsApp, SecondApp],
+        elicitation: { enabled: true, ...(elicitation as object) },
+        ...server,
+      });
+      startedScopes.push(...(instance.getScopes() as unknown as StartedScope[]));
+      return mockStoreRequests.elicitation.map(({ keyPrefix }) => keyPrefix);
+    };
+
+    it.each([
+      ['elicitation.redis', { elicitation: { redis } }],
+      ['elicitation.redis with the default written out', { elicitation: { redis: { ...redis, keyPrefix: 'mcp:' } } }],
+      ['the sqlite of the server', { sqlite: { path: ':memory:' } }],
+      ['the Redis of persistent questions', { elicitation: { persistent: { storage: QUESTIONS_REDIS } } }],
+    ])('names the server in %s', async (_store, options) => {
+      expect(await prefixesOf('desk', options)).toEqual([`mcp:elicit:${serverKeyPart('desk')}:`]);
+      expect(await prefixesOf('front-desk', options)).toEqual([`mcp:elicit:${serverKeyPart('front-desk')}:`]);
+    });
+
+    it('is the keyPrefix the host sets, as it stands', async () => {
+      const elicitation = { redis: { ...redis, keyPrefix: '{desk}:elicit:' } };
+      expect(await prefixesOf('desk', { elicitation })).toEqual(['{desk}:elicit:']);
+    });
+
+    it('is one for all endpoints of a server split by app', async () => {
+      const prefixes = await prefixesOf('desk', { elicitation: { redis }, splitByApp: true });
+
+      expect(prefixes).toHaveLength(2);
+      expect(new Set(prefixes)).toEqual(new Set([`mcp:elicit:${serverKeyPart('desk')}:`]));
+    });
+  });
+
   describe('in a Cloudflare store', () => {
     const storage = { type: 'cloudflare-d1' as const, cloudflareD1: { database: createTestD1Database() } };
     const start = async (elicitation: Record<string, unknown> = {}) => {
@@ -153,8 +196,7 @@ describe('the stores of persistent questions', () => {
     it('leaves the elicitation state in the memory of the process on Node.js, where its answers arrive', async () => {
       await start();
 
-      const keyPrefix = 'mcp:elicit:';
-      expect(mockStoreRequests.elicitation).toEqual([expect.objectContaining({ storage: undefined, keyPrefix })]);
+      expect(mockStoreRequests.elicitation).toEqual([expect.objectContaining({ storage: undefined })]);
     });
   });
 

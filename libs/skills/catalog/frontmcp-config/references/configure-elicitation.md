@@ -58,6 +58,10 @@ class Server {}
 class Server {}
 ```
 
+The keys start with `mcp:elicit:<hash of info.name>:`, so servers of different names on one Redis, SQLite or Cloudflare
+store keep their elicitations apart, and all instances of a deployment need the same `info.name`. A `keyPrefix` you set in
+`redis` is used as it is, except the default `mcp:` (BC2-365).
+
 ### On Cloudflare Workers
 
 `elicitation: { enabled: true }` needs no store on a Worker, unless a question must outlive its request:
@@ -281,8 +285,7 @@ class InboxLinkTool extends ToolContext {
   edge runtime keeps no question in `redis` (it needs a TCP connection), in `sqlite` without a driver of its own (a
   local file) or in `memory` (it ends with the isolate), so those fail startup there with `InvalidQuestionStoreError`
   (`it is not available on an edge runtime ...`). A `persistent.storage` that names Redis, or on an edge runtime D1 or a
-  Durable Object, with neither `elicitation.redis` nor the server's `redis` set, keeps the elicitation state too (under
-  `mcp:elicit:`, in D1 and a Durable Object per server) unless `elicitation.store` is `false`; with the server's `sqlite` set, the elicitation state stays there.
+  Durable Object, with neither `elicitation.redis` nor the server's `redis` set, keeps the elicitation state too unless `elicitation.store` is `false`; with the server's `sqlite` set, the elicitation state stays there.
   `elicitation.store: false` keeps only the elicitation state in memory (it takes no `elicitation.redis` beside it);
   the questions keep following `persistent.storage`. In the browser build, persistent questions need
   `storage: { type: 'memory' }`: any other store fails startup with `BrowserStoreUnavailableError`. With `MCP_ELICITATION_SECRET` (or `MCP_SESSION_SECRET` /

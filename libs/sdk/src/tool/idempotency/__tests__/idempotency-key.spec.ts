@@ -172,13 +172,21 @@ describe('idempotencyStorageConfig', () => {
     },
   );
 
-  it('keeps one default prefix for every server on Redis and SQLite', () => {
-    const redis = { provider: 'redis' as const, host: 'localhost' };
-    const sqlite = { path: '/tmp/s.sqlite' };
+  it.each([
+    ["the server's redis", { redis: { provider: 'redis' as const, host: 'localhost', keyPrefix: 'app:' } }],
+    ["the server's sqlite", { sqlite: { path: '/tmp/s.sqlite' } }],
+    ['idempotency.store.redis', { idempotency: { store: { redis: { host: 'localhost' } } } }],
+    ['idempotency.store.sqlite', { idempotency: { store: { sqlite: { path: '/tmp/i.sqlite' } } } }],
+  ])('gives each server a default prefix of its own in %s, and uses a keyPrefix as it is', (_store, sources) => {
+    const prefixOf = (serverName: string, keyPrefix?: string) => {
+      const store = { ...(sources as { idempotency?: { store: object } }).idempotency?.store, keyPrefix };
+      return idempotencyStorageConfig({ serverName, ...sources, idempotency: { store } }).prefix;
+    };
 
-    for (const sources of [{ redis }, { sqlite }, { idempotency: { store: { redis } } }]) {
-      expect(idempotencyStorageConfig({ serverName: 'desk', ...sources }).prefix).toBe('mcp:idempotency:');
-    }
+    expect(prefixOf('desk')).toBe(`mcp:idempotency:${serverKeyPart('desk')}:`);
+    expect(prefixOf('front-desk')).not.toBe(prefixOf('desk'));
+    expect(prefixOf('desk', 'mcp:idempotency:')).toBe('mcp:idempotency:');
+    expect(prefixOf('desk', '{pay}:')).toBe('{pay}:');
   });
 
   it("falls back to the server's redis, then its sqlite, then memory", () => {

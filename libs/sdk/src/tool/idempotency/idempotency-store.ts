@@ -39,7 +39,7 @@ function sqliteStorageOf(sqlite: SqliteOptionsInput | undefined): StorageConfig 
 
 /**
  * Where idempotent results are kept: `idempotency.store`, else the server's `redis`, else its `sqlite`, else memory.
- * `idempotency.store: false` keeps them in memory. In D1 and a Durable Object the default prefix names the server.
+ * `idempotency.store: false` keeps them in memory. The default prefix names the server.
  */
 export function idempotencyStorageConfig(sources: IdempotencyStoreSources): StorageConfig {
   const { serverName, idempotency, redis, sqlite } = sources;
@@ -50,8 +50,8 @@ export function idempotencyStorageConfig(sources: IdempotencyStoreSources): Stor
       : store && (store.type || store.redis || store.sqlite)
         ? (sharedStorageOf(store) ?? redisStorageOf(store.redis))
         : (redisStorageOf(redis) ?? sqliteStorageOf(sqlite));
-  const namesServer = serverName !== undefined && isCloudflareStorage(backend?.type);
-  const defaultPrefix = namesServer ? `${DEFAULT_KEY_PREFIX}${serverKeyPart(serverName)}:` : DEFAULT_KEY_PREFIX;
+  const defaultPrefix =
+    serverName === undefined ? DEFAULT_KEY_PREFIX : `${DEFAULT_KEY_PREFIX}${serverKeyPart(serverName)}:`;
   const prefix = (store && store.keyPrefix) || defaultPrefix;
   return { ...(backend ?? { type: 'memory' }), prefix, fallback: 'error' };
 }

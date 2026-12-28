@@ -129,6 +129,11 @@ only: run more than one instance with Redis (or SQLite on one machine) so a repe
 replayed too. Redis and SQLite open on the first call that needs them. A key that `store` does not know stops the
 server's start with an error that names it (BC2-357).
 
+The keys start with `mcp:idempotency:<hash of info.name>:`, so servers of different names on one store keep their results
+apart, and all instances of a deployment need the same `info.name`. A `store.keyPrefix` you set is used as it is: servers
+with the same one replay each other's results. `mcp:idempotency:` is the default from before 2.0: a server with it finds the
+results kept then (BC2-365).
+
 On Cloudflare Workers, keep the results in D1 or a Durable Object, which every isolate reads:
 
 ```typescript
@@ -139,9 +144,7 @@ idempotency: {
 
 `cloudflareD1: { binding, table }` and `cloudflareDurableObject: { binding, name }` name another binding than
 `FRONTMCP_DB` and `FRONTMCP_STORE`; `deployments[].storage` in `frontmcp.config` writes them to `wrangler.toml`.
-Without the binding the server does not start, and the error names the binding. The keys start with
-`mcp:idempotency:<hash of info.name>:`, so servers of different names on one database keep their results apart; a
-`keyPrefix` you set is used as it is. The results are stored as written, as in Redis, and not encrypted: whoever can
+Without the binding the server does not start, and the error names the binding. The results are stored as written, as in Redis, and not encrypted: whoever can
 read the database can read them. Of the caller, the key and the arguments only a hash is stored. Cloudflare KV is
 refused: it has no compare-and-set, so two isolates could run one call twice. When the platform ends the request of a
 running call, a repeat gets `IDEMPOTENCY_KEY_IN_PROGRESS` until the lease ends, then `IDEMPOTENCY_OUTCOME_UNKNOWN`.
