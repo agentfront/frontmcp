@@ -40,7 +40,7 @@ async function sharedStorage(): Promise<NamespacedStorage> {
 
 interface Harness {
   outbox: EventOutbox;
-  attempt: jest.Mock<Promise<EventDeliveryOutcome>, [EventDeliveryRecord, AbortSignal?]>;
+  attempt: jest.Mock<Promise<EventDeliveryOutcome>, [EventDeliveryRecord, AbortSignal?, (() => void)?]>;
   count: jest.Mock;
   warn: jest.Mock;
   storage: NamespacedStorage;
@@ -51,7 +51,7 @@ async function outboxOver(
   overrides: Partial<EventOutboxOptions> = {},
   outcomes: EventDeliveryOutcome[] = [],
 ): Promise<Harness> {
-  const attempt = jest.fn<Promise<EventDeliveryOutcome>, [EventDeliveryRecord, AbortSignal?]>();
+  const attempt = jest.fn<Promise<EventDeliveryOutcome>, [EventDeliveryRecord, AbortSignal?, (() => void)?]>();
   for (const outcome of outcomes) attempt.mockResolvedValueOnce(outcome);
   attempt.mockResolvedValue(delivered);
   const count = jest.fn();
@@ -1338,28 +1338,117 @@ describe('EventOutbox', () => {
         await queue('ada', 'h1');
         expect(started()).toEqual(['n1', 'h1']);
       });
+    });
+  });
 
-      it('finishes an attempt that ends its subscription where no process is long-lived', async () => {
-        jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
-        const narrow = { ...settings, concurrencyPerSubscriber: 2, reservedForHighPriority: 1 };
-        const { outbox, attempt } = await newOutbox({ settings: narrow });
-        const ofAda = { principalKey: 'principal:ada' };
-        // As `events:deliver` does: the attempt queues the envelope and waits for it, while it holds its slot
-        attempt.mockImplementation(async ({ kind }) => {
-          if (kind === 'terminated') return delivered;
-          await outbox.enqueue(delivery({ ...ofAda, kind: 'terminated', webhookId: 'msg_end' }));
-          return { result: 'dropped', reason: 'gone' };
-        });
+  describe('an attempt that ends its subscription, where no process is long-lived', () => {
+    const ofAda = { principalKey: 'principal:ada' };
 
-        const settledIds: string[] = [];
-        for (const webhookId of ['msg_1', 'msg_2']) {
-          void outbox.enqueue(delivery({ ...ofAda, webhookId })).then(() => settledIds.push(webhookId));
-          await advance(0);
-        }
+    beforeEach(() => {
+      jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
+    });
 
-        expect(settledIds).toEqual(['msg_1', 'msg_2']);
-        await expect(outbox.depth()).resolves.toBe(0);
+    it.each([
+      ['one slot for each owner', { concurrencyPerSubscriber: 1 }],
+      ['one slot in all', { concurrency: 1 }],
+      ['a slot reserved for high-priority deliveries', { concurrencyPerSubscriber: 2, reservedForHighPriority: 1 }],
+    ])('waits for the envelope it queues, with %s', async (_label, slots) => {
+      const { outbox, attempt } = await newOutbox({ settings: { ...settings, ...slots } });
+      attempt.mockImplementation(async ({ kind }, _signal, freeSlot) => {
+        if (kind === 'terminated') return delivered;
+        freeSlot?.();
+        await outbox.enqueue(delivery({ ...ofAda, kind: 'terminated', webhookId: 'msg_end' }));
+        return { result: 'dropped', reason: 'gone' };
       });
+
+      const settledIds: string[] = [];
+      for (const webhookId of ['msg_1', 'msg_2']) {
+        void outbox.enqueue(delivery({ ...ofAda, webhookId })).then(() => settledIds.push(webhookId));
+        await advance(0);
+      }
+
+      expect(settledIds).toEqual(['msg_1', 'msg_2']);
+      await expect(outbox.depth()).resolves.toBe(0);
+    });
+
+    it.each<[string, (freeSlot: () => void) => Promise<EventDeliveryOutcome>]>([
+      [
+        'gives it back twice',
+        async (freeSlot) => {
+          freeSlot();
+          freeSlot();
+          return { result: 'dropped', reason: 'gone' };
+        },
+      ],
+      [
+        'throws after it gave it back',
+        async (freeSlot) => {
+          freeSlot();
+          throw new Error('the hook failed');
+        },
+      ],
+      [
+        'throws before that',
+        async () => {
+          throw new Error('store down');
+        },
+      ],
+      [
+        'gives it back after its lease ran out',
+        async (freeSlot) => {
+          await new Promise((resolve) => setTimeout(resolve, settings.timeoutMs + 60_000));
+          freeSlot();
+          return { result: 'dropped', reason: 'gone' };
+        },
+      ],
+    ])('has its slot counted once when it %s', async (_label, end) => {
+      const slots = { concurrency: 3, concurrencyPerSubscriber: 3 };
+      const request = {};
+      const runningRequest = () => request;
+      const { outbox, attempt } = await newOutbox({ settings: { ...settings, ...slots }, runningRequest });
+      const queue = async (...owners: string[]) => {
+        for (const principalKey of owners) void outbox.enqueue(delivery({ principalKey }));
+        await advance(0);
+      };
+      attempt.mockImplementation((_record, _signal, freeSlot) => end(freeSlot as () => void));
+      await queue('ada', 'ada');
+      await advance(settings.timeoutMs + 45_000);
+
+      attempt.mockReset();
+      attempt.mockImplementation(() => new Promise(() => undefined));
+      await queue('ada');
+      await advance(15_000);
+      await queue('ben', 'cara', 'dan', 'eve', 'finn');
+
+      expect(attempt).toHaveBeenCalledTimes(slots.concurrency);
+    });
+
+    it('leaves no more ends under way in one look than it makes retries at a time', async () => {
+      const storage = await sharedStorage();
+      const first = await outboxOver(storage);
+      first.attempt.mockResolvedValue(failed);
+      for (let index = 0; index < 40; index++) {
+        const ids = { subscriptionId: `sub_${index}`, principalKey: `principal:${index}` };
+        await first.outbox.enqueue(delivery(ids));
+      }
+      jest.setSystemTime(NOW + 60_000);
+      const { outbox, attempt } = await outboxOver(storage);
+      const ending: Array<() => void> = [];
+      attempt.mockImplementation(async (_record, _signal, freeSlot) => {
+        freeSlot?.();
+        await new Promise<void>((resolve) => ending.push(resolve));
+        return { result: 'dropped', reason: 'gone' };
+      });
+
+      const look = outbox.sweep();
+      const underWay: number[] = [];
+      for (await advance(0); ending.length > 0; await advance(0)) {
+        underWay.push(ending.length);
+        ending.splice(0).forEach((end) => end());
+      }
+      await look;
+
+      expect(underWay).toEqual([4, 4, 4, 4]);
     });
   });
 
@@ -2002,6 +2091,32 @@ describe('EventOutbox', () => {
 
         const toFindTheDueOnes = read.mock.calls.filter(([keys]) => keys.length > AT_ONCE);
         expect(toFindTheDueOnes.map(([keys]) => keys.length)).toEqual([25, 25, 10]);
+      });
+
+      it('reads a part of a long backlog, and other parts with the next requests until it finds the due one', async () => {
+        const random = jest.fn(Math.random);
+        const harness = await backlogOf(['ben'], { random });
+        harness.attempt.mockResolvedValue(failed);
+        for (let index = 0; index < 500; index++) {
+          await harness.outbox.enqueue(delivery({ principalKey: 'busy', webhookId: 'msg_later' }));
+        }
+        harness.attempt.mockClear();
+        const read = jest.spyOn(harness.storage, 'mget');
+        const recordsRead: number[] = [];
+        // The due one is stored first, and comes last in the first look
+        random.mockReturnValueOnce(1);
+
+        // Enough that only a fixed part leaves the due one out in all of them
+        for (let request = 0; request < 80 && attempted(harness).length === 0; request++) {
+          read.mockClear();
+          await harness.outbox.sweepIfDue();
+          const toFindTheDueOnes = read.mock.calls.filter(([keys]) => keys.length > 1);
+          recordsRead.push(toFindTheDueOnes.flatMap(([keys]) => keys).length);
+        }
+
+        expect(attempted(harness)).toEqual(['msg_0']);
+        expect(recordsRead.length).toBeGreaterThan(1);
+        expect(Math.max(...recordsRead)).toBe(200);
       });
 
       it('asks about as many suspended subscriptions as there are slots, and next time about the others', async () => {
