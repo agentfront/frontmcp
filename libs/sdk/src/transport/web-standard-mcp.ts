@@ -19,14 +19,14 @@
 import { WebStandardStreamableHTTPServerTransport, type AuthInfo, type McpServer } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
-import { HttpMethodNotAllowedError } from '../errors';
+import { HttpMethodNotAllowedError, SessionNotFoundError } from '../errors';
 import { sessionCallerOf } from '../notification/notification.service';
 import { askingOnItsStream, endingQuestionsOnOpenStream } from '../notification/request-connection';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
 import { buildScopedServerOptions, type ScopedServerOptions } from './build-scoped-server-options';
-import { mcpRefusal } from './mcp-refusal';
+import { mcpRefusal, requestIdOf } from './mcp-refusal';
 import { createMcpServer } from './mcp-server.factory';
 import { type PersistentSessionOwnerStore } from './persistent-session-owner';
 import { streamHeartbeatMs } from './stream-keep-alive';
@@ -132,8 +132,13 @@ export async function runWebStandardMcp(
   // build, no teardown: the DO owns the server's lifecycle.
   if (options.persistent) {
     const { sessionId, transport } = options.persistent;
-    // As for a Node session: what the server sends on its own is checked against the caller of the latest request
     if (sessionId !== undefined) {
+      // An instance built again knows the session's owner, not the session: 404 has the client open a new one
+      if (!isInitialized(transport)) {
+        const body = await bodyOf(request);
+        if (!isInitialize(body)) return sessionNotFound(scope, body);
+      }
+      // As for a Node session: what the server sends on its own is checked against the caller of the latest request
       scope.notifications.setCaller(sessionId, sessionCallerOf(options.authInfo ?? {}, scope.auth?.options));
     }
     return transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
@@ -166,6 +171,28 @@ export async function runWebStandardMcp(
     .then(() => mcpServer.close().catch(() => undefined));
   options.ctx?.waitUntil?.(teardown);
   return new Response(readable, response);
+}
+
+/** Whether the MCP SDK's transport took the session's `initialize`. */
+function isInitialized(transport: WebStandardMcpPair['transport']): boolean {
+  return (transport as { _initialized?: boolean })._initialized === true;
+}
+
+function bodyOf(request: Request): Promise<unknown> {
+  return request
+    .clone()
+    .json()
+    .catch(() => undefined);
+}
+
+function isInitialize(body: unknown): boolean {
+  return (body as { method?: unknown } | null | undefined)?.method === 'initialize';
+}
+
+/** The answer of the owner check to a stranger, so nobody learns from it whether the session is another caller's. */
+function sessionNotFound(scope: Scope, body: unknown): Response {
+  const refusal = mcpRefusal(new SessionNotFoundError(), { id: requestIdOf(body), logger: scope.logger });
+  return Response.json(refusal.body, { status: refusal.status, headers: { 'content-type': refusal.contentType } });
 }
 
 function methodNotAllowed(): Response {
