@@ -5,6 +5,7 @@ import { ScriptJobNotSupportedError } from '../../errors';
   name: 'register_job',
   description: 'Refuses a job given as a script, and says what to use instead.',
   inputSchema: {},
+  input: { undeclaredKeys: 'strip' },
   visibility: 'hidden',
 })
 export default class RegisterJobTool extends ToolContext {

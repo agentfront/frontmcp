@@ -29,7 +29,7 @@ export interface RedisJobDefinitionStoreOptions {
 
 /**
  * Redis implementation of JobDefinitionStore.
- * Persists the definitions of workflows registered at runtime across restarts.
+ * Keeps the workflow definitions saved in it across restarts; the server reads them when it starts.
  */
 export class RedisJobDefinitionStore implements JobDefinitionStore {
   private readonly client: RedisDefinitionStoreLike;

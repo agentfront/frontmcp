@@ -109,6 +109,12 @@ describe('the job error classes', () => {
       jsonRpc: { code: -32603, data: { code: 'JOB_ALREADY_EXISTS' } },
     });
   });
+
+  it('ScriptJobNotSupportedError is a public 501', () => {
+    const error = new ScriptJobNotSupportedError('greet');
+
+    expect(error).toMatchObject({ code: 'SCRIPT_JOB_NOT_SUPPORTED', statusCode: 501, isPublic: true });
+  });
 });
 
 @Job({ name: 'report', inputSchema: {}, outputSchema: { ok: z.boolean() } })
@@ -172,6 +178,21 @@ describe('job and workflow tools on a server with jobs', () => {
     expect(listed).toMatchObject({ structuredContent: { jobs: [{ name: 'report' }], count: 1 } });
   });
 
+  it('register_job says the same on a server that refuses undeclared arguments', async () => {
+    const strict = await FrontMcpInstance.createDirect({
+      info: { name: 'strict', version: '1.0.0' },
+      apps: [ReportsApp],
+      logging: { level: LogLevel.Off },
+      jobs: { enabled: true, allowDynamicRegistration: true },
+      input: { undeclaredKeys: 'fail' },
+    });
+
+    const answer = await strict.callTool('register_job', { name: 'greet', script: 'return 1;' });
+    await strict.dispose();
+
+    expect(answer).toMatchObject({ isError: true, _meta: { code: 'SCRIPT_JOB_NOT_SUPPORTED' } });
+  });
+
   it('lists none of register_job, update_job and remove_job, and has no update_job or remove_job to call', async () => {
     const names = (await server.listTools()).tools.map((tool) => tool.name);
     expect(names).toContain('execute_job');
@@ -226,6 +247,7 @@ describe('a job given as a script in code', () => {
     const record = { metadata: { name: 'greet' }, script };
 
     expect(() => registry.registerDynamic(record)).toThrow(ScriptJobNotSupportedError);
+    expect(() => registry.registerDynamic({})).toThrow(ScriptJobNotSupportedError);
     expect(() => normalizeJob(record)).toThrow(
       `Job "greet" can't be a script: FrontMCP runs only jobs declared in code`,
     );

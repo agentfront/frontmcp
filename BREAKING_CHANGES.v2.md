@@ -2947,24 +2947,24 @@ npm i ioredis@^6.2.0 @frontmcp/sdk
 
 **Automatic fix:** no
 
-## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.10
+## BC2-196: @frontmcp/sdk no longer names @enclave-vm/core as an optional peer
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core` as `^2.16.0`. In 2.0 it is `^2.21.10`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.9; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK itself does not load it (BC2-369). To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.10`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.10`, or `yarn add` / `pnpm add` with the same specifier).
+In 1.x `@frontmcp/sdk` declares the optional peer `@enclave-vm/core` as `^2.16.0`, for jobs given as a script (BC2-369), and a release candidate of 2.0 as `^2.21.10`. In 2.0 it declares none, since the SDK does not load the package, so npm no longer checks the version of an `@enclave-vm/core` next to the SDK. Unchanged: `@frontmcp/plugin-codecall` depends on `@enclave-vm/core` itself, and `@frontmcp/plugin-skilled-openapi` takes it as an optional peer, in 2.0 as `^2.21.10` (BC2-173). To change: remove `@enclave-vm/core` from your package.json when neither your code nor one of these plugins uses it.
 
 **Before:**
 
-```bash
-# 1.x: the SDK takes any @enclave-vm/core 2.16 or later
-npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
+```json
+// 1.x: package.json, with the sandbox for jobs given as a script
+{ "dependencies": { "@frontmcp/sdk": "^1.15.0", "@enclave-vm/core": "^2.16.0" } }
 ```
 
 **After:**
 
-```bash
-# 2.0: npm refuses @enclave-vm/core below 2.21.10 (ERESOLVE); install one in range
-npm i @enclave-vm/core@^2.21.10 @frontmcp/sdk
+```json
+// 2.0: the SDK does not use it
+{ "dependencies": { "@frontmcp/sdk": "^2.0.0" } }
 ```
 
 **Automatic fix:** no
@@ -4205,7 +4205,7 @@ class HelpRunbookSkill extends SkillContext {}
 
 **Automatic fix:** no
 
-## BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+## BC2-253: A workflow registered at runtime is listed for, and run by, the caller who registered it
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
@@ -4839,7 +4839,7 @@ setAuthInfo(bob); // this.context.sessionId is 's-1:<hash>'
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need one each too when they register job definitions there at runtime (their runs are apart, BC2-322), and a `tasks.keyPrefix` each when they run tasks. Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
+In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need a `tasks.keyPrefix` each when they run tasks; their job runs are apart (BC2-322). Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
 
 **Before:**
 
@@ -5618,7 +5618,7 @@ return { orderId, receipt: 'pending' };
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. The definitions of workflows registered at runtime are still shared by every server on the store. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write.
+In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. As in 1.x, a workflow registered at runtime is known only to the process it was registered in, until that process ends. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write.
 
 **Before:**
 
@@ -6440,9 +6440,9 @@ To change: add `'cloudflare'` to the `provider` list of each entry a Worker shou
 
 **Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
 
-In 1.x, with `jobs.allowDynamicRegistration: true`, `register_job` took a script and answered `success: true`, but the job never ran: each `execute_job` of it failed with `DYNAMIC_JOB_DIRECT_EXECUTION`. In 2.0 a job is declared in code, and a script is refused where it is given. `register_job` answers `SCRIPT_JOB_NOT_SUPPORTED` with what to use instead, and `scope.jobs.registerDynamic()` throws `ScriptJobNotSupportedError`. A script in the `jobs` of an app or a server stops the start. A definition with a script that 1.x stored is not read.
+In 1.x, with `jobs.allowDynamicRegistration: true`, `register_job` took a script and answered `success: true`, but the job never ran: each `execute_job` of it failed with `TOOL_EXECUTION_ERROR` (`DYNAMIC_JOB_DIRECT_EXECUTION` in a release candidate of 2.0). In 2.0 a job is declared in code, and a script is refused where it is given. `register_job` answers `SCRIPT_JOB_NOT_SUPPORTED` with what to use instead, and `scope.jobs.registerDynamic()` throws `ScriptJobNotSupportedError`. A script in the `jobs` of an app or a server stops the start.
 
-These are removed: the tools `update_job` and `remove_job` with their classes `UpdateJobTool` and `RemoveJobTool`, `scope.jobs.removeDynamic()`, the errors `DynamicJobDirectExecutionError` and `EnclaveExecutionError`, and the types `JobKind.DYNAMIC` and `JobDynamicRecord`. Unchanged: `register_workflow`, `update_workflow` and `remove_workflow`, which work with the jobs of the server, and `jobs.allowDynamicRegistration`, which turns the first two on.
+These are removed: the tools `update_job` and `remove_job` with their classes `UpdateJobTool` and `RemoveJobTool`, `scope.jobs.removeDynamic()`, the errors `DynamicJobDirectExecutionError` and `EnclaveExecutionError`, the types `JobKind.DYNAMIC` and `JobDynamicRecord`, and `saveDefinition`, `getDefinition`, `listDefinitions` and `removeDefinition` of the type `JobDefinitionStore`. `@frontmcp/sdk` no longer names `@enclave-vm/core` as an optional peer (BC2-196). Unchanged: `register_workflow`, `update_workflow` and `remove_workflow`, which work with the jobs of the server, and `jobs.allowDynamicRegistration`, which turns the first two on.
 
 To change: declare the job as a class with `@Job`. To let an agent write and run scripts, use the CodeCall plugin (`@frontmcp/plugin-codecall`), which runs them in a sandbox. To let an agent put existing jobs together, keep `register_workflow`.
 

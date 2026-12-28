@@ -185,7 +185,6 @@ install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds n
 
 - `@enclave-vm/ast@^2.21.10`, `@enclave-vm/browser@^2.21.10`, `@enclave-vm/core@^2.21.10` and `undici@^8.14.1` (BC2-173)
 - `ioredis@^6.2.0` (BC2-195)
-- `@enclave-vm/core@^2.21.10` (BC2-196)
 - `openai@^6.0.0` and `@anthropic-ai/sdk@^0.104.0` (BC2-200)
 - `@opentelemetry/core@^3.1.2`, `@opentelemetry/resources@^3.1.2`, `@opentelemetry/sdk-node@^0.302.0` and
   `@opentelemetry/exporter-trace-otlp-http@^0.302.0` (BC2-201)
@@ -223,7 +222,7 @@ manager installs only when your project lists them. Phase 3 says which ones your
 and `@frontmcp/host-express` (BC2-002), `croner`, `ioredis` and `vectoriadb` (BC2-051), `@upstash/redis`
 (BC2-052), `@modelcontextprotocol/client` (BC2-163), `@frontmcp/plugin-skilled-openapi` in a managed
 Worker (BC2-165), the `@enclave-vm/*` and `undici` ranges Skilled OpenAPI takes (BC2-173), ioredis 6 for Redis
-(BC2-195), the `@enclave-vm/core` range of the SDK (BC2-196), and `@opentelemetry/sdk-trace` 3 in place of
+(BC2-195), and `@opentelemetry/sdk-trace` 3 in place of
 `@opentelemetry/sdk-trace-base` for tracing (BC2-201). FrontMCP 2.0 runs on the MCP SDK v2 (`@modelcontextprotocol/core` and `server` 2.6.0), not
 `@modelcontextprotocol/sdk` 1.x (BC2-017): keep an `@modelcontextprotocol/sdk` you list only if your own code
 imports it. `@frontmcp/adapters` no longer installs `openapi-types` (BC2-207): list it if your own code
@@ -2004,25 +2003,21 @@ const redis = { client: new Redis(process.env.REDIS_URL!, { protocol: 2 }) };
 `redis-cli CLIENT LIST` shows FrontMCP's connections with `lib-name=ioredis`, `lib-ver=6.x` and `resp=3` (`resp=2`
 where you kept RESP2).
 
-#### BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.10
+#### BC2-196: @frontmcp/sdk no longer names @enclave-vm/core as an optional peer
 
-**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-196-frontmcpsdks-optional-enclave-vmcore-peer-is-22110)
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-196-frontmcpsdk-no-longer-names-enclave-vmcore-as-an-optional-peer)
 
-**Applies when:** the project has `@enclave-vm/core` below 2.21.10:
-
-```bash
-npm ls @enclave-vm/core
-```
-
-**Change:** `frontmcp upgrade` (Phase 2) already raised an `@enclave-vm/core` a package.json lists into the SDK's range;
-by hand, move it there. npm refuses (`ERESOLVE`) one below it (yarn and pnpm warn).
+**Applies when:** a package.json of the project lists `@enclave-vm/core`:
 
 ```bash
-npm i @enclave-vm/core@^2.21.10
+rg -n -g 'package.json' '"@enclave-vm/core"\s*:'
+rg -n "@enclave-vm/core|plugin-skilled-openapi|plugin-codecall" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
 ```
 
-**Verify:** `npm install` reports no `ERESOLVE` or peer warning for `@frontmcp/sdk`, and `npm ls @enclave-vm/core` shows
-2.21.10 or later.
+**Change:** remove it when the second command finds nothing. The SDK does not load it, the CodeCall plugin depends on it
+itself, and the Skilled OpenAPI plugin takes it as before (BC2-173).
+
+**Verify:** `npm install` reports no `ERESOLVE`, and the server starts.
 
 #### BC2-200: The LLM adapters take openai 6 or 7 and @anthropic-ai/sdk 0.104 or 1.x
 
@@ -3262,9 +3257,9 @@ App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } })
 
 **Verify:** the server starts, and a read of each skill's `SKILL.md` answers with its own text.
 
-#### BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+#### BC2-253: A workflow registered at runtime is listed for, and run by, the caller who registered it
 
-**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-253-a-job-or-workflow-registered-at-runtime-is-listed-for-and-run-by-the-caller-who-registered-it)
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-253-a-workflow-registered-at-runtime-is-listed-for-and-run-by-the-caller-who-registered-it)
 
 **Applies when:** the server sets `jobs.allowDynamicRegistration`, and callers run what another caller registered:
 
@@ -3737,8 +3732,8 @@ rg -n "mcp:(session|ha|bus):|keyPrefix: 'mcp:'" -g '!node_modules'
 ```
 
 **Change:** expect clients to open a new session once after the update. Give every instance of a deployment the same `info.name`,
-and two deployments of the same server on one Redis a `keyPrefix` each. Servers with different names need a `keyPrefix` each when
-they register job definitions there at runtime, and a `tasks.keyPrefix` each when they run tasks. Name the new keys in ACL rules and scripts.
+and two deployments of the same server on one Redis a `keyPrefix` each. Servers with different names need a
+`tasks.keyPrefix` each when they run tasks. Name the new keys in ACL rules and scripts.
 
 **Verify:** `redis-cli --scan --pattern '*:session:*'` lists keys that start with `mcp:` and a hash of the server's name, or with
 your own `keyPrefix`.

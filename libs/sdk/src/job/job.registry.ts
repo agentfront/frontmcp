@@ -36,7 +36,7 @@ export interface JobRegistryInterface {
   search(query?: string, opts?: { tags?: string[]; labels?: Record<string, string> }): JobEntry[];
   hasAny(): boolean;
   /** Refuses a job given as a script: jobs are declared in code. @throws ScriptJobNotSupportedError */
-  registerDynamic(job: { metadata: { name: string } }): never;
+  registerDynamic(job: { metadata?: { name?: string } }): never;
   registerAppJobs(jobs: readonly JobType[], providers: ProviderRegistry): Promise<Token[]>;
   unregisterJobs(tokens: readonly Token[]): void;
   subscribe(opts: { immediate?: boolean }, cb: (evt: JobChangeEvent) => void): () => void;
@@ -183,8 +183,8 @@ export default class JobRegistry
     return jobs;
   }
 
-  registerDynamic(job: { metadata: { name: string } }): never {
-    throw new ScriptJobNotSupportedError(job.metadata.name);
+  registerDynamic(job: { metadata?: { name?: string } }): never {
+    throw new ScriptJobNotSupportedError(job.metadata?.name);
   }
 
   /**
