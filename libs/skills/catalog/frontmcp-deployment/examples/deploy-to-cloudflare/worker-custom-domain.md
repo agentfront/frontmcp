@@ -75,11 +75,13 @@ NODE_ENV = "production"
 ```
 
 ```bash
+# Build
+frontmcp build --target cloudflare
+
 # Clients on a protocol version before 2026-07-28 need the secret
 npx wrangler secret put MCP_SESSION_SECRET
 
-# Build and deploy to a custom domain
-frontmcp build --target cloudflare
+# Deploy to a custom domain
 npx wrangler deploy --domain mcp.example.com
 
 # Verify health endpoint (FrontMCP serves /healthz by default)

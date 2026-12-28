@@ -55,6 +55,8 @@ class Server {}
 // Flags: { sse: false, streamable: false, json: false, stateless: true, legacy: false, strictSession: false }
 ```
 
+On a Cloudflare Worker, clients on a protocol version before 2026-07-28 also need the secret `MCP_SESSION_SECRET`: `npx wrangler secret put MCP_SESSION_SECRET`.
+
 ## What This Demonstrates
 
 - The `'stateless-api'` preset disables SSE, streaming, and sessions entirely

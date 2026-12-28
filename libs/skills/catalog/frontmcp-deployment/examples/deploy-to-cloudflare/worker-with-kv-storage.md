@@ -120,12 +120,13 @@ npm install @frontmcp/edge
 npx wrangler kv namespace create FRONTMCP_KV
 npx wrangler d1 create rates
 
+# Build: this writes wrangler.toml, which the next commands read
+npx frontmcp build --target cloudflare
+
 # Store secrets securely (not in [vars]); MCP_SESSION_SECRET is for clients on a protocol version before 2026-07-28
 npx wrangler secret put REMEMBER_SECRET
 npx wrangler secret put MCP_SESSION_SECRET
 
-# Build and deploy
-npx frontmcp build --target cloudflare
 npx wrangler deploy
 ```
 
