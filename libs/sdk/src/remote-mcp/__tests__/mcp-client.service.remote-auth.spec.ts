@@ -149,6 +149,16 @@ describe('McpClientService — remoteAuth and retries', () => {
     }
   });
 
+  it.each(['', '  '])('does not connect with the static credential "%s"', async (value) => {
+    const { fetchMock } = fakeMcpServer();
+    const connecting = service.connect(
+      connectRequest({ auth: { mode: 'static', credentials: { type: 'apiKey', value } } }),
+    );
+
+    await expect(connecting).rejects.toThrow('the value of its remoteAuth credentials is empty or blank');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("forwards the caller's token on its own session only", async () => {
     const { requests } = fakeMcpServer();
     await service.connect(connectRequest({ auth: { mode: 'forward' } }));
@@ -449,6 +459,15 @@ describe('McpClientService — remoteAuth and retries', () => {
     await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow(
       'the remoteAuth mapper gave no credentials for the caller',
     );
+  });
+
+  it('fails a mapped call whose mapper gives a blank credential, and does not send it', async () => {
+    const { requests } = fakeMcpServer();
+    const mapper = () => ({ type: 'bearer' as const, value: '  ' });
+    await service.connect(connectRequest({ auth: { mode: 'mapped', mapper } }));
+
+    await expect(service.callTool('upstream', 'echo', {})).rejects.toThrow(RemoteAuthError);
+    expect(requests.filter((request) => request.method === 'tools/call')).toEqual([]);
   });
 
   it('closes every caller session when the remote disconnects', async () => {

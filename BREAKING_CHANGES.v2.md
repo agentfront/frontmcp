@@ -6356,3 +6356,31 @@ OpenapiAdapter.init({
 ```
 
 **Automatic fix:** no
+
+## BC2-355: A remote app needs its static credential when the server starts
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A server does not start while a remote app has `remoteAuth` mode `'static'` and the `value` of its `credentials` is empty or blank, for every `type`. The error names the app and the field, and never the value: `Remote app "crm": remoteAuth.credentials.value must be a string that is not empty or blank.` The same holds for `Tool.remote()`, `Resource.remote()` and `Prompt.remote()`, whose error names the entry. With mode `'mapped'`, a call whose mapper returns a blank `value` fails with `RemoteAuthError`, as with an empty one.
+
+To change: set the environment variable that the credential comes from wherever the server starts, and where `frontmcp build` runs, which starts the server to write `frontmcp.manifest.json`. For a remote that also answers without a credential, leave `remoteAuth` out while there is none.
+
+**Before:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  remoteAuth: { mode: 'static', credentials: { type: 'bearer', value: process.env['CRM_TOKEN'] ?? '' } },
+});
+```
+
+**After:**
+
+```typescript
+// for a remote that also answers without a token; for any other, set CRM_TOKEN where the server starts
+const token = process.env['CRM_TOKEN'];
+App.remote('https://crm.example.com/mcp', {
+  remoteAuth: token ? { mode: 'static', credentials: { type: 'bearer', value: token } } : undefined,
+});
+```
+
+**Automatic fix:** no

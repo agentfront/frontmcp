@@ -249,7 +249,7 @@ Find the entries of an area:
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347, BC2-349                                                                                                                                                                                                                                                                                                                            |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                                                                                                                           |
+| Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355                                                                                                                                                                                                                                                                                                                                                                                  |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354                                                                                  |
@@ -4665,6 +4665,27 @@ document with `loadOptions.overlays` where the API does not need it. A header th
 sets needs the form its scheme names, such as `Bearer …`. A `headersMapper` can run several times for one call.
 
 **Verify:** one operation of each kind of `security` in the document answers.
+
+#### BC2-355: A remote app needs its static credential when the server starts
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-355-a-remote-app-needs-its-static-credential-when-the-server-starts)
+
+**Applies when:** a remote app or a `.remote()` entry has `remoteAuth` mode `'static'`, and its credential comes from an
+environment variable that can be unset:
+
+```bash
+rg -n "mode:\s*['\"]static|\.remote\(" -g '!node_modules'
+```
+
+**Change:** set the variable wherever the server starts, and where `frontmcp build` runs. For a remote that also answers
+without a credential, leave `remoteAuth` out while there is none:
+
+```ts
+App.remote(url, { remoteAuth: token ? { mode: 'static', credentials: { type: 'bearer', value: token } } : undefined }),
+```
+
+**Verify:** the server starts, and the tools of the remote app are in `tools/list`. Without the credential, the start fails
+with an error that names the app and `remoteAuth.credentials.value`.
 
 ### Removals
 

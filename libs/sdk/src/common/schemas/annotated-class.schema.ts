@@ -86,10 +86,19 @@ export const annotatedFrontMcpAppSchema = z.custom<AnnotatedClass | RemoteAppMet
     return false;
   },
   {
-    message:
+    error: (issue) =>
+      staticCredentialRefusal(issue.input) ??
       'apps items must be annotated with @App() | @FrontMcpApp(), or be a valid remote app or lazy app ({ name, lazy }) configuration.',
   },
 );
+
+/** The message for a remote app without a static credential: it names the app and the field, never the value. */
+function staticCredentialRefusal(app: unknown): string | undefined {
+  const field = 'remoteAuth.credentials.value';
+  const { error } = frontMcpRemoteAppMetadataSchema.safeParse(app);
+  if (!error?.issues.some(({ path }) => path.join('.') === field)) return undefined;
+  return `Remote app "${(app as RemoteAppMetadata).name}": ${field} must be a string that is not empty or blank.`;
+}
 
 export const annotatedFrontMcpProvidersSchema = z.custom<ProviderType>(
   (v): v is ProviderType => {

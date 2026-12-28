@@ -794,7 +794,7 @@ export class McpClientService {
 
     switch (authConfig.mode) {
       case 'static':
-        return this.buildAuthHeaders(authConfig.credentials);
+        return this.buildAuthHeaders(appId, authConfig.credentials);
 
       case 'forward': {
         const token = authConfig.tokenClaim
@@ -819,7 +819,7 @@ export class McpClientService {
         if (!credentials?.value) {
           throw new RemoteAuthError(appId, 'the remoteAuth mapper gave no credentials for the caller');
         }
-        return this.buildAuthHeaders(credentials);
+        return this.buildAuthHeaders(appId, credentials);
       }
 
       case 'oauth': {
@@ -1151,7 +1151,7 @@ export class McpClientService {
     requestScopes: RemoteRequestScopes,
   ): typeof fetch {
     const { appId, auth } = request;
-    const fromRemoteAuth = auth?.mode === 'static' ? this.buildAuthHeaders(auth.credentials) : {};
+    const fromRemoteAuth = auth?.mode === 'static' ? this.buildAuthHeaders(appId, auth.credentials) : {};
     const credentials = Object.entries(headers ?? {})
       .filter(([name]) => name in fromRemoteAuth || isCredentialName(name))
       .map(([, value]) => value);
@@ -1501,7 +1501,10 @@ export class McpClientService {
     }
   }
 
-  private buildAuthHeaders(credentials: McpStaticCredentials): Record<string, string> {
+  private buildAuthHeaders(appId: string, credentials: McpStaticCredentials): Record<string, string> {
+    if (!/\S/.test(credentials.value ?? '')) {
+      throw new RemoteAuthError(appId, 'the value of its remoteAuth credentials is empty or blank');
+    }
     switch (credentials.type) {
       case 'bearer':
         return { Authorization: `Bearer ${credentials.value}` };
