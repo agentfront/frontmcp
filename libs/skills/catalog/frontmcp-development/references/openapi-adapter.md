@@ -381,6 +381,10 @@ the union was a `oneOf`.
 A schema over `generateOptions.maxSchemaNodes` (default 25,000) is cut shallower. Up to 1.12.2 the default was 100,000
 and a schema over it dropped its tool; set `maxSchemaNodes: 100000` for the deeper schemas back.
 
+From 1.15.12 on, all generated tools together may hold 10,000,000 nodes, more for a document of over 1.7 million
+characters. Above it the server stops at startup: choose the operations with `includeTags` or `includePaths`, or raise
+`generateOptions.maxTotalSchemaNodes`.
+
 ## Format Resolution
 
 Enrich generated tool schemas with concrete constraints from OpenAPI `format` values (uuid, date-time, email, int32, etc.):
@@ -609,6 +613,11 @@ OpenapiAdapter.init({
 ```
 
 Every `mcp-from-openapi` load option reaches the loader; up to 1.9.1 `overlays` and `secureDefaults` were dropped.
+
+`validate: false` makes tools from a document that fails the check (`Invalid OpenAPI document: …`); the narrower way is an
+overlay that corrects the one place, as the rest of the document is still checked, such as
+`overlays: { overlay: '1.0.0', actions: [{ target: "$.paths['/keys/{id}'].get.parameters[0]", update: { required: true } }] }`
+for a path parameter without `required: true`.
 
 ## Common Patterns
 

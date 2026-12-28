@@ -99,6 +99,11 @@ const adapter = new OpenapiAdapter({
 });
 ```
 
+`validate: false` makes tools from a document that fails the check (`Invalid OpenAPI document: …`); the narrower way is an
+overlay that corrects the one place, as the rest of the document is still checked, such as
+`overlays: { overlay: '1.0.0', actions: [{ target: "$.paths['/keys/{id}'].get.parameters[0]", update: { required: true } }] }`
+for a path parameter without `required: true`.
+
 ### Generate Options
 
 Control which tools are generated:
@@ -130,6 +135,9 @@ const adapter = new OpenapiAdapter({
 
     // A schema over this many nodes is cut shallower (default: 25,000; 100,000 up to 1.12.2, when its tool was dropped)
     maxSchemaNodes: 25000,
+
+    // All tools together over this many nodes stop the server at startup (default: 10,000,000, more for a large document)
+    maxTotalSchemaNodes: 20000000,
 
     // Security (see Authentication section)
     includeSecurityInInput: false, // Add auth to input schema: true for every scheme, or a list of scheme names (default: false)
@@ -198,7 +206,8 @@ const adapter = new OpenapiAdapter({
 
 ### Dynamic Headers from Auth Context
 
-Map user session data to headers:
+Map user session data to headers. The type of `ctx.authInfo.user` names the standard claims only, so cast it for claims of
+your own:
 
 ```typescript
 const adapter = new OpenapiAdapter({
@@ -206,11 +215,11 @@ const adapter = new OpenapiAdapter({
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
-  headersMapper: (authInfo, headers) => {
+  headersMapper: (ctx, headers) => {
     // Add tenant ID from session to header
-    const tenantId = authInfo.user?.tenantId;
-    if (tenantId) {
-      headers.set('X-Tenant-ID', tenantId);
+    const user = ctx.authInfo.user as { tenantId?: string } | undefined;
+    if (user?.tenantId) {
+      headers.set('X-Tenant-ID', user.tenantId);
     }
     return headers;
   },
@@ -227,12 +236,12 @@ const adapter = new OpenapiAdapter({
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
-  bodyMapper: (authInfo, body) => {
+  bodyMapper: (ctx, body) => {
     // Add user ID to all request bodies
     return {
       ...body,
-      userId: authInfo.user?.id,
-      createdBy: authInfo.user?.email,
+      userId: ctx.authInfo.user?.sub,
+      createdBy: ctx.authInfo.user?.email,
     };
   },
 });
@@ -247,6 +256,8 @@ When you have multiple OAuth providers or different tools need different authent
 Map OpenAPI security scheme names to auth provider extractors:
 
 ```typescript
+type Claims = { githubToken?: string; googleToken?: string; apiKey?: string; slackToken?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'multi-api',
   url: 'https://api.example.com/openapi.json',
@@ -255,16 +266,16 @@ const adapter = new OpenapiAdapter({
   // Map security schemes to auth extractors
   authProviderMapper: {
     // GitHub OAuth security scheme
-    GitHubAuth: (authInfo) => authInfo.user?.githubToken,
+    GitHubAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.githubToken,
 
     // Google OAuth security scheme
-    GoogleAuth: (authInfo) => authInfo.user?.googleToken,
+    GoogleAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.googleToken,
 
     // API Key security scheme
-    ApiKeyAuth: (authInfo) => authInfo.user?.apiKey,
+    ApiKeyAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.apiKey,
 
     // Slack OAuth security scheme
-    SlackAuth: (authInfo) => authInfo.user?.slackToken,
+    SlackAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.slackToken,
   },
 });
 ```
@@ -273,7 +284,7 @@ const adapter = new OpenapiAdapter({
 
 - Each tool uses security schemes defined in your OpenAPI spec
 - The adapter looks up the scheme name in `authProviderMapper`
-- It calls the corresponding extractor to get the token from `authInfo.user`
+- It calls the corresponding extractor to get the token from `ctx.authInfo.user`
 - Different tools automatically use different tokens based on their security requirements
 - **Note:** Empty string tokens throw a descriptive error. Return `undefined` if no token is available.
 
@@ -282,32 +293,36 @@ const adapter = new OpenapiAdapter({
 For complex logic, provide a custom resolver per tool:
 
 ```typescript
+type Claims = { githubToken?: string; googleToken?: string; stripeApiKey?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'multi-api',
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
-  securityResolver: (tool, authInfo) => {
+  securityResolver: (tool, ctx) => {
+    const user = ctx.authInfo.user as Claims | undefined;
+
     // Route by tool name prefix
     if (tool.name.startsWith('github_')) {
       return {
-        jwt: authInfo.user?.githubToken,
+        jwt: user?.githubToken,
       };
     }
 
     if (tool.name.startsWith('google_')) {
       return {
-        jwt: authInfo.user?.googleToken,
+        jwt: user?.googleToken,
       };
     }
 
     if (tool.name.startsWith('stripe_')) {
       return {
-        apiKey: authInfo.user?.stripeApiKey,
+        apiKey: user?.stripeApiKey,
       };
     }
 
-    // No credential for other tools. Don't return `authInfo.token`: it was issued for this
+    // No credential for other tools. Don't return `ctx.authInfo.token`: it was issued for this
     // MCP server, not for the API (token passthrough).
     return {};
   },
@@ -366,6 +381,8 @@ When you need some security schemes to be provided by the user in tool inputs wh
 }
 
 // Adapter configuration
+type Claims = { apiKey?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'hybrid-api',
   url: 'https://api.example.com/openapi.json',
@@ -376,7 +393,7 @@ const adapter = new OpenapiAdapter({
 
   // Other schemes (ApiKeyAuth) resolved from context
   authProviderMapper: {
-    ApiKeyAuth: (authInfo) => authInfo.user?.apiKey,
+    ApiKeyAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.apiKey,
   },
 });
 ```
@@ -428,10 +445,10 @@ const adapter = new OpenapiAdapter({
   baseUrl: 'https://api.saas.com',
 
   // Inject tenant context
-  headersMapper: (authInfo, headers) => {
-    const tenantId = authInfo.user?.organizationId;
-    if (tenantId) {
-      headers.set('X-Organization-ID', tenantId);
+  headersMapper: (ctx, headers) => {
+    const user = ctx.authInfo.user as { organizationId?: string } | undefined;
+    if (user?.organizationId) {
+      headers.set('X-Organization-ID', user.organizationId);
     }
     return headers;
   },
@@ -458,10 +475,10 @@ const adapter = new OpenapiAdapter({
     'X-GitHub-Api-Version': '2022-11-28',
   },
 
-  headersMapper: (authInfo, headers) => {
-    const githubToken = authInfo.user?.githubToken;
-    if (githubToken) {
-      headers.set('Authorization', `Bearer ${githubToken}`);
+  headersMapper: (ctx, headers) => {
+    const user = ctx.authInfo.user as { githubToken?: string } | undefined;
+    if (user?.githubToken) {
+      headers.set('Authorization', `Bearer ${user.githubToken}`);
     }
     return headers;
   },
@@ -515,6 +532,10 @@ When building a platform that integrates multiple third-party APIs:
 }
 
 // Adapter configuration
+type Claims = {
+  integrations?: { github?: { token?: string }; slack?: { token?: string }; stripe?: { apiKey?: string } };
+};
+
 const adapter = new OpenapiAdapter({
   name: 'integration-platform',
   url: 'https://platform.example.com/openapi.json',
@@ -523,22 +544,22 @@ const adapter = new OpenapiAdapter({
   // Map each security scheme to the right auth provider
   authProviderMapper: {
     // GitHub tools use GitHub OAuth token
-    'GitHubOAuth': (authInfo) => authInfo.user?.integrations?.github?.token,
+    'GitHubOAuth': (ctx) => (ctx.authInfo.user as Claims | undefined)?.integrations?.github?.token,
 
     // Slack tools use Slack OAuth token
-    'SlackOAuth': (authInfo) => authInfo.user?.integrations?.slack?.token,
+    'SlackOAuth': (ctx) => (ctx.authInfo.user as Claims | undefined)?.integrations?.slack?.token,
 
     // Stripe tools use Stripe API key
-    'StripeAuth': (authInfo) => authInfo.user?.integrations?.stripe?.apiKey,
+    'StripeAuth': (ctx) => (ctx.authInfo.user as Claims | undefined)?.integrations?.stripe?.apiKey,
   },
 });
 ```
 
 **Result:**
 
-- `github_getRepos` tool → Uses GitHub token from `authInfo.user.integrations.github.token`
-- `slack_postMessage` tool → Uses Slack token from `authInfo.user.integrations.slack.token`
-- `stripe_getCustomers` tool → Uses Stripe key from `authInfo.user.integrations.stripe.apiKey`
+- `github_getRepos` tool → Uses GitHub token from `ctx.authInfo.user.integrations.github.token`
+- `slack_postMessage` tool → Uses Slack token from `ctx.authInfo.user.integrations.slack.token`
+- `stripe_getCustomers` tool → Uses Stripe key from `ctx.authInfo.user.integrations.stripe.apiKey`
 - Each tool automatically gets the correct authentication!
 
 ## Input Schema Transforms
@@ -1505,14 +1526,16 @@ Add one of the following to your adapter configuration:
 
 ```typescript
 // ✅ This will SUCCEED with security risk score: LOW
+type Claims = { githubToken?: string; slackToken?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'my-api',
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
   authProviderMapper: {
-    GitHubAuth: (authInfo) => authInfo.user?.githubToken,
-    SlackAuth: (authInfo) => authInfo.user?.slackToken,
+    GitHubAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.githubToken,
+    SlackAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.slackToken,
   },
 });
 ```
@@ -1604,12 +1627,12 @@ generateOptions: {
 ### 3. Handle Multi-Tenant
 
 ```typescript
-headersMapper: (authInfo, headers) => {
-  const tenantId = authInfo.user?.organizationId;
-  if (!tenantId) {
+headersMapper: (ctx, headers) => {
+  const user = ctx.authInfo.user as { organizationId?: string } | undefined;
+  if (!user?.organizationId) {
     throw new Error('Tenant ID required');
   }
-  headers.set('X-Tenant-ID', tenantId);
+  headers.set('X-Tenant-ID', user.organizationId);
   return headers;
 },
 ```
@@ -1618,7 +1641,7 @@ headersMapper: (authInfo, headers) => {
 
 ### Tools not generated
 
-- Check that your OpenAPI spec is valid (`validate: true`)
+- Check that your OpenAPI spec is valid (`validate: true`). To use one that isn't, see [Load Options](#load-options)
 - Verify `filterFn` isn't excluding all operations
 - Check console for validation errors
 

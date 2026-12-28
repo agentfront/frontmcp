@@ -727,7 +727,14 @@ export async function resolveToolSecurity(
     if (!chosen) throw authenticationRequiredError(tool);
     return chosen;
   }
-  const resolved = await securityResolver.resolve(tool.mapper, securityContext);
+  // The resolver refuses some characters in these cookies, which the request has percent-encoded
+  const fieldOf = (_: SecurityContext, name: keyof SecurityContext) => {
+    const field = name === 'cookies' ? undefined : securityContext[name];
+    return typeof field === 'function' ? field.bind(securityContext) : field;
+  };
+  const withoutCookies = new Proxy<SecurityContext>({}, { get: fieldOf });
+  const placed = await securityResolver.resolve(tool.mapper, withoutCookies);
+  const resolved = { ...placed, cookies: { ...placed.cookies, ...securityContext.cookies } };
   return [...fromInput.values()].reduceRight((merged, input) => mergeSecurity(merged, input), resolved);
 }
 

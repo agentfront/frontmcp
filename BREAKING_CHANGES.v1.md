@@ -2235,8 +2235,8 @@ inputTransforms: {
 - **A merge key in a YAML document** (`<<: *audit`) adds the fields of the map it names, where up to 1.15.9 the tool had an input `<<`. A `<<` that is neither a map nor a list of maps stops the server at startup (`Merge sources must be maps or map aliases`), also inside an example: where it is the name of a field, put it in quotes (`'<<'`).
 - **A `$ref` that leads to a list, a number or a text** (`enum: { $ref: '#/x-sizes' }`) is that value. A call the `enum` doesn't allow fails with `Invalid arguments for tool '…'` before anything is sent.
 - **A `$ref` that points through another one** (`#/components/schemas/Alias/properties/id`, where `Alias` is a `$ref` itself) leads to the schema behind it, so the tool lists its type and checks it.
-- **A document that takes far more work to read than its size tells** stops the server at startup, with the reason: a YAML document nested more than 500 levels deep, operations that share parts with more than 500,000 values, counted again for each operation and without schemas (a path item, a body, a response, the servers), `$ref`s to lists, maps and texts that repeat more than 500,000 entries (ten characters of a text count as one), `$ref`s that point through more than 1,000,000 others, or a `$ref` to another document whose references copy more than 1,000,000 values or take as much work.
-- **A schema that refers to itself, in a document with a `$ref` to another one:** where it does so both with a plain `$ref` and with one that has `properties` beside it, the server can stop at startup (`Maximum dereference depth (500) exceeded at #/…`), when a `$ref` with another key beside it leads there. Where it starts and a line at startup names a `$ref` that is not resolved, what that `$ref` describes is not checked, only by the API. Put the whole API in one document. With `loadOptions: { dereference: false }` the server starts too, but a body described by a `$ref` is one `body` input that is not checked, and a value injected for a field of that body is not sent.
+- **A document that takes far more work to read than its size tells** stops the server at startup, with the reason: a YAML document nested more than 500 levels deep, operations that share parts with more than 500,000 values, counted again for each operation and without schemas (a path item, a body, a response, the servers), `$ref`s to lists, maps and texts that repeat more than 500,000 entries (ten characters of a text count as one), `$ref`s that point through more than 1,000,000 others, or a `$ref` to another document whose references copy more than 1,000,000 values or take as much work. The limits from 1.15.12 on are in BC-100.
+- **A schema that refers to itself, in a document with a `$ref` to another one:** where it does so both with a plain `$ref` and with one that has `properties` beside it, the server can stop at startup (`Maximum dereference depth (500) exceeded at #/…`), when a `$ref` with another key beside it leads there. Where it starts and a line at startup names a `$ref` that is not resolved, what that `$ref` describes is not checked, only by the API. Update to 1.15.12, or put the whole API in one document. With `loadOptions: { dereference: false }` the server starts too, but a body described by a `$ref` is one `body` input that is not checked, and a value injected for a field of that body is not sent.
 - **An operation that isn't valid**, read with `loadOptions: { validate: false }`, makes a tool now also when its `operationId` is a number, a response is `null` or `parameters` is `{}`. It can take the name the tool of another operation had, also one that is its `operationId`. Of operations that share a name, the first by path and method has it, wherever it stands in the document. What a per-tool option (such as `inputTransforms.perTool`) sets for the name applies to that one only, and a line at startup names the others: give such operations an `operationId` of their own, and use the name the tool gets from it as the key.
 
 Two changes are FrontMCP's own:
@@ -2281,6 +2281,53 @@ await callTool('addItems', { items });
 ```typescript
 // `items` is a large list: the refusal names the first problems, and "the value is large: there can be more problems than the ones named"
 await callTool('addItems', { items });
+```
+
+**Automatic fix:** no
+
+## BC-100: 1.15.12: all tools of an OpenAPI document share a size limit, and some API keys make no tool
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+1.15.12 reads OpenAPI documents with mcp-from-openapi 2.13.0, which refuses more:
+
+- **Tools that are very large together:** all generated tools of a document may hold 10,000,000 schema nodes (more for a document of over 1.7 million characters). Above it the server stops at startup. `compileSkilledBundleFromOpenApi()` throws above the same limit, counted for the operations that its skills name.
+- **An API key in a header that the HTTP client or a proxy sets** (`Host`, `X-Forwarded-User`): an operation that needs it makes no tool, and the console names the operation at startup. Where the `security` of the operation has another alternative, that one is used. In a Skilled OpenAPI bundle, an operation whose auth binding has such a header fails each call (`security resolve failed: …`).
+- **An option of `loadOptions` of another type than its own** (`allowedHosts: 'example.com'` is no list) stops the server at startup.
+- **An object as a credential**, such as a `Buffer`: each call that needs it fails.
+
+In a document with a `$ref` to another one, a schema that refers to itself no longer stops the server, and only the `$ref`s with other keys beside them count toward the limit of 1,000,000 copied values.
+
+To change: above the size limit, choose the operations with `includeTags` or `includePaths` of `generateOptions`, or raise `maxTotalSchemaNodes` there; `compileSkilledBundleFromOpenApi()` has no option for it, so split the bundle. Take an API key in such a header out of the document with an overlay: only its scheme, as below, since the operation can need another credential too, and also from the requirement of the whole document (`$.security[0].proxyUser`) where that names it. Then set the header: a value that is the same for every caller goes into `additionalHeaders`, and one that differs by caller is set with `headersMapper`. An operation of a bundle needs the key in another header. Give a credential as a text (`buffer.toString()`).
+
+**Before:**
+
+```typescript
+// GET /orders has `security: [{ token: [], proxyUser: [] }]`: a token, and an API key in the header `X-Forwarded-User`
+OpenapiAdapter.init({
+  name: 'shop',
+  url,
+  baseUrl,
+  staticAuth: { jwt: token, apiKey: 'reporting' },
+});
+```
+
+**After:**
+
+```typescript
+OpenapiAdapter.init({
+  name: 'shop',
+  url,
+  baseUrl,
+  loadOptions: {
+    overlays: {
+      overlay: '1.0.0',
+      actions: [{ target: "$.paths['/orders'].get.security[0].proxyUser", remove: true }],
+    },
+  },
+  staticAuth: { jwt: token },
+  additionalHeaders: { 'X-Forwarded-User': 'reporting' }, // the same for every caller
+});
 ```
 
 **Automatic fix:** no
