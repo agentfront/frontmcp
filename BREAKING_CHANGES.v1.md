@@ -2331,3 +2331,48 @@ OpenapiAdapter.init({
 ```
 
 **Automatic fix:** no
+
+## BC-101: 1.15.13: an OpenAPI operation is not called where the credential of the caller is missing
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+A tool of the OpenAPI adapter refuses a call where the caller's credential for its operation is missing, also when `additionalHeaders` or `staticAuth` fill another scheme of it. The call fails with `Authentication required for tool '…'`, which names the missing scheme, and nothing is sent.
+
+- **The caller's credential** is what `securityResolver` or a function of `authProviderMapper` returns, the client's token with `passthroughCallerToken` (for an HTTP bearer scheme), or the credential in the tool input (`securitySchemesInInput`, `includeSecurityInInput`). One that a `headersMapper` sets counts as the caller's too.
+- **An operation with alternatives** (more than one entry in `security`): the credential of `securityResolver`, or the client's token, is sent where it completes an alternative together with `additionalHeaders`, and no alternative is complete without it. A `headersMapper` gets the request with it.
+- **A call is not refused** where its credentials are all that one alternative needs, where the operation can be called without a credential (`{}`, or a client certificate alone, as an alternative), or where the caller has a credential and another scheme is missing.
+
+To change: return the credential of the caller. Where the API does not need it for an operation, take its scheme out of the document with an overlay (`loadOptions.overlays`), as below. An operation without `security` of its own has the requirement of the whole document: give it its own with `{ target: "$.paths['/reports'].get", update: { security: [{ appKey: [] }] } }`.
+
+**Before:**
+
+```typescript
+// GET /reports has `security: [{ appKey: [], userToken: [] }]`, and the API takes the app key alone
+OpenapiAdapter.init({
+  name: 'desk',
+  url,
+  baseUrl,
+  additionalHeaders: { 'X-App-Key': appKey },
+  authProviderMapper: { userToken: tokenOf },
+});
+```
+
+**After:**
+
+```typescript
+OpenapiAdapter.init({
+  name: 'desk',
+  url,
+  baseUrl,
+  loadOptions: {
+    overlays: {
+      overlay: '1.0.0',
+      actions: [{ target: "$.paths['/reports'].get.security[0].userToken", remove: true }],
+    },
+  },
+  additionalHeaders: { 'X-App-Key': appKey },
+  authProviderMapper: { userToken: tokenOf },
+});
+```
+
+**Automatic fix:** no
