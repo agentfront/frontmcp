@@ -552,6 +552,17 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
   };
 }
 
+/** Keeps `csrfToken` on a pending sign-in, for the callback to ask for; a token the record already has stays. */
+export async function keepAuthUiCsrf(
+  store: Pick<AuthorizationStore, 'storePendingAuthorization'>,
+  pending: PendingAuthorizationRecord,
+  csrfToken: string,
+): Promise<void> {
+  if (pending.authUiCsrf) return;
+  pending.authUiCsrf = csrfToken;
+  await store.storePendingAuthorization(pending);
+}
+
 /**
  * Build a refresh token record with defaults.
  */

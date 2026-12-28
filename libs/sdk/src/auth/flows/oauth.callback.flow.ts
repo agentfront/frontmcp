@@ -22,6 +22,7 @@ import {
   isAssertionGrantToken,
   isOwnResource,
   isQualifiedUser,
+  keepAuthUiCsrf,
   openPendingLogin,
   qualifiedUser,
   rememberedConsentUser,
@@ -1634,10 +1635,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
     });
     if (!page) return undefined;
 
-    if (!pendingAuth.authUiCsrf) {
-      pendingAuth.authUiCsrf = csrfToken;
-      await (this.scope.auth as LocalPrimaryAuth).authorizationStore.storePendingAuthorization(pendingAuth);
-    }
+    await keepAuthUiCsrf((this.scope.auth as LocalPrimaryAuth).authorizationStore, pendingAuth, csrfToken);
     return httpRespond.html(page.html, 200, page.headers);
   }
 

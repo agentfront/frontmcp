@@ -54,6 +54,10 @@ function bytesOf(file: BundledSkillFile): Buffer {
   return 'text' in file ? Buffer.from(file.text, 'utf-8') : Buffer.from(file.base64, 'base64');
 }
 
+function sizeOf(file: BundledSkillFile): number {
+  return 'text' in file ? Buffer.byteLength(file.text, 'utf-8') : Buffer.byteLength(file.base64, 'base64');
+}
+
 type EntryKind = 'file' | 'folder' | 'link';
 
 function statsOf(kind: EntryKind, size: number, modifiedAt: number): SkillFileStats {
@@ -71,12 +75,14 @@ function statsOf(kind: EntryKind, size: number, modifiedAt: number): SkillFileSt
 class BundledSkillFileReader implements SkillFileReader {
   readonly projectDir: string;
   private readonly files: ReadonlyMap<string, BundledSkillFile>;
+  private readonly sizes = new Map<string, number>();
   private readonly links: ReadonlyMap<string, string>;
   private readonly folders = new Map<string, Set<string>>();
 
   constructor(bundle: BundledFiles) {
     this.projectDir = bundle.root;
     this.files = new Map(Object.entries(bundle.skillFiles));
+    for (const [path, file] of this.files) this.sizes.set(path, sizeOf(file));
     this.links = new Map(Object.entries(bundle.skillLinks));
     for (const path of [...this.files.keys(), ...this.links.keys()]) this.addToFolders(path);
   }
@@ -114,7 +120,7 @@ class BundledSkillFileReader implements SkillFileReader {
   async stat(path: string): Promise<SkillFileStats> {
     const real = await this.realpath(path);
     const file = this.files.get(real);
-    return file ? statsOf('file', bytesOf(file).byteLength, file.modifiedAt) : statsOf('folder', 0, 0);
+    return file ? statsOf('file', this.sizes.get(real) ?? 0, file.modifiedAt) : statsOf('folder', 0, 0);
   }
 
   async lstat(path: string): Promise<SkillFileStats> {

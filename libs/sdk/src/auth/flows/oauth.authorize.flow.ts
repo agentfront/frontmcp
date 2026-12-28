@@ -27,6 +27,7 @@ import {
   incrementalAuthRequiresSignIn,
   incrementalAuthTicketOwner,
   isLoopbackRedirectUri,
+  keepAuthUiCsrf,
   openIncrementalAuthTicketProfile,
   renderLocalLoginPage,
   sealPendingLogin,
@@ -1235,10 +1236,7 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
 
     // Persist the CSRF token on the pending record so the callback can verify it
     // even if the in-memory registry map is on a different node.
-    if (record && !record.authUiCsrf) {
-      record.authUiCsrf = csrfToken;
-      await authorizationStore.storePendingAuthorization(record);
-    }
+    if (record) await keepAuthUiCsrf(authorizationStore, record, csrfToken);
     this.respond(httpRespond.html(page.html, 200, page.headers));
     return true;
   }

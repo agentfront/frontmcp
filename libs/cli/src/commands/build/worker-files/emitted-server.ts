@@ -38,20 +38,24 @@ async function modulesBelow(dir: string): Promise<string[]> {
   return modules;
 }
 
+/** The one alias TypeScript takes for an import: the exact one, else the one with the longest prefix. */
+function aliasOf(specifier: string, aliases: Record<string, string>): string | undefined {
+  const exact = `${specifier}$`;
+  if (Object.hasOwn(aliases, exact)) return exact;
+  const prefixes = Object.keys(aliases).filter((alias) => specifier.startsWith(`${alias}/`));
+  return prefixes.sort((one, other) => other.length - one.length)[0];
+}
+
 /** What an import through one of the project's tsconfig path aliases means, for the modules of one folder. */
 function emittedPathsFrom(folder: string, aliases: Record<string, string>): EmittedPathLookup | undefined {
-  const entries = Object.entries(aliases);
-  if (entries.length === 0) return undefined;
+  if (Object.keys(aliases).length === 0) return undefined;
   return (specifier) => {
-    for (const [alias, target] of entries) {
-      const isExact = alias.endsWith('$');
-      const matches = isExact ? specifier === alias.slice(0, -1) : specifier.startsWith(`${alias}/`);
-      const file = isExact ? target : path.join(target, specifier.slice(alias.length));
-      if (!matches || ![file, `${file}.js`, path.join(file, 'index.js')].some((option) => existsSync(option))) continue;
-      const relative = path.relative(folder, file).split(path.sep).join('/');
-      return relative.startsWith('.') ? relative : `./${relative}`;
-    }
-    return undefined;
+    const alias = aliasOf(specifier, aliases);
+    if (alias === undefined) return undefined;
+    const file = path.join(aliases[alias], specifier.slice(alias.length));
+    if (![file, `${file}.js`, path.join(file, 'index.js')].some((option) => existsSync(option))) return undefined;
+    const relative = path.relative(folder, file).split(path.sep).join('/');
+    return relative.startsWith('.') ? relative : `./${relative}`;
   };
 }
 
