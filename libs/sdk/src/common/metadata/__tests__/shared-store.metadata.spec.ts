@@ -72,7 +72,13 @@ describe.each([
     );
   });
 
-  it.each(['memory', 'upstash', 'cloudflare-d2', 7])('refuses type: %j with the types it takes', (type) => {
+  it("refuses type: 'memory', and names store: false", () => {
+    expect(messageOf({ type: 'memory' })).toBe(
+      `${option}.type takes no 'memory'. To keep ${kept} in memory, write store: false`,
+    );
+  });
+
+  it.each(['upstash', 'cloudflare-d2', 7])('refuses type: %j with the types it takes', (type) => {
     expect(messageOf({ type })).toBe(
       `${option}.type: must be one of 'redis', 'sqlite', 'cloudflare-d1', 'cloudflare-durable-object'`,
     );
@@ -105,6 +111,9 @@ describe('sharedStoreSchema', () => {
 
     expect(schema.safeParse({ type: 'cloudflare-d1' }).success).toBe(true);
     expect(schema.safeParse(false).success).toBe(false);
+    expect(schema.safeParse({ type: 'memory' }).error?.issues[0]?.message).toBe(
+      "must be one of 'redis', 'sqlite', 'cloudflare-d1', 'cloudflare-durable-object'",
+    );
     expect(schema.safeParse({ redis, sqlite }).error?.issues[0]?.message).toBe(
       'events.store takes redis or sqlite, not both',
     );

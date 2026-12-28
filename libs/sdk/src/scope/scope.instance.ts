@@ -1106,6 +1106,10 @@ export class Scope extends ScopeEntry {
     this.jobsDecided = true;
     this.topLevelSqlite = resolvedTopLevelSqlite;
 
+    // A store named by a Worker binding is opened now, so a missing binding stops the start
+    const idempotencyStore = this.metadata.idempotency?.store;
+    if (idempotencyStore && idempotencyStore.type?.startsWith('cloudflare-')) await this.idempotencyLedger();
+
     // Initialize notification service after all registries are ready
     this.notificationService = new NotificationService(this);
     await this.notificationService.initialize();
@@ -2012,13 +2016,14 @@ export class Scope extends ScopeEntry {
   }
 
   /**
-   * The store of `idempotent` tools' results, opened on the first call that needs it and closed with the scope. A
-   * failed open is tried again on the next call.
+   * The store of `idempotent` tools' results, closed with the scope: D1 and a Durable Object are opened at the start,
+   * any other on the first call that needs it. A failed open is tried again on the next call.
    */
   idempotencyLedger(): Promise<IdempotencyLedger> {
     this.idempotencyLedgerPromise ??= (async () => {
       const { openIdempotencyLedger } = await import('../tool/idempotency/idempotency-store.js');
       const { ledger, close } = await openIdempotencyLedger({
+        serverName: this.metadata.info.name,
         idempotency: this.metadata.idempotency,
         redis: this.metadata.redis,
         sqlite: this.idempotencySqlite,

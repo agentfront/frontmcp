@@ -1,10 +1,12 @@
-import { withoutStores, withStoresOf } from '../front-mcp-stores';
+import { withoutCheckedStores, withoutStores, withStoresOf } from '../front-mcp-stores';
 
 const stores = {
   redis: { url: 'redis://cache:6379' },
   pubsub: { host: 'pubsub' },
   sqlite: { path: '/data/sessions.sqlite' },
   jobs: { enabled: true, store: { redis: { url: 'redis://jobs:6379' } } },
+  idempotency: { ttl: 60, store: { type: 'cloudflare-d1' } },
+  events: { enabled: true, store: { sqlite: { path: '/data/events.sqlite' } } },
   tasks: { enabled: true, redis: { url: 'redis://tasks:6379' }, sqlite: { path: '/data/tasks.sqlite' } },
   transport: {
     protocol: 'legacy',
@@ -21,15 +23,38 @@ const stores = {
 };
 
 describe('the store settings of a server config', () => {
-  it('are left out, and every other setting is kept', () => {
+  it('are left out, but for those a build checks, and every other setting is kept', () => {
+    const { idempotency, events } = stores;
     expect(withoutStores({ info: { name: 'stores' }, ...stores })).toEqual({
       info: { name: 'stores' },
       jobs: { enabled: true, store: undefined },
+      idempotency,
+      events,
       tasks: { enabled: true, redis: undefined, sqlite: undefined },
       transport: { protocol: 'legacy', persistence: undefined, eventStore: undefined },
       elicitation: { enabled: true, redis: undefined },
       throttle: { enabled: true, storage: undefined },
       auth: { mode: 'local', tokenStorage: undefined, secureStore: undefined },
+    });
+  });
+
+  it.each([
+    ['cloudflare-d1', { type: 'cloudflare-d1' }],
+    ['redis', undefined],
+    ['sqlite', undefined],
+  ])('keep a jobs.store of type %s for the check only when it needs no connection', (type, kept) => {
+    const config = { redis: stores.redis, jobs: { enabled: true, store: { type } } };
+
+    expect(withoutStores(config)).toEqual({ jobs: { enabled: true, store: kept } });
+  });
+
+  it('that a build checks are left out of the checked config', () => {
+    const { jobs, idempotency, events, tasks } = stores;
+    expect(withoutCheckedStores({ jobs, idempotency, events, tasks })).toEqual({
+      jobs: { enabled: true, store: undefined },
+      idempotency: { ttl: 60, store: undefined },
+      events: { enabled: true, store: undefined },
+      tasks,
     });
   });
 

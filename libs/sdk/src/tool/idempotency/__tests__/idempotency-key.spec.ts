@@ -1,5 +1,6 @@
 import { sha256Hex } from '@frontmcp/utils';
 
+import { serverKeyPart } from '../../../common/utils/server-keys.utils';
 import { InvalidRequestParamsError } from '../../../errors';
 import { idempotencyOwner, requestIdempotencyKey, resolveIdempotencyKey, taskIdempotencyKey } from '../idempotency-key';
 import { idempotencyStorageConfig } from '../idempotency-store';
@@ -142,6 +143,42 @@ describe('idempotencyStorageConfig', () => {
         redis: { provider: 'redis', host: 'localhost' },
       }),
     ).toMatchObject({ type: 'sqlite', sqlite: { path: '/tmp/idem.sqlite' }, prefix: 'pay:' });
+  });
+
+  it('keeps results in D1 or a Durable Object when idempotency.store names it', () => {
+    const redis = { provider: 'redis', host: 'localhost' };
+    const cloudflareD1 = { binding: 'RESULTS_DB' };
+
+    expect(
+      idempotencyStorageConfig({ idempotency: { store: { type: 'cloudflare-d1', cloudflareD1 } }, redis }),
+    ).toEqual({ type: 'cloudflare-d1', cloudflareD1, prefix: 'mcp:idempotency:', fallback: 'error' });
+    expect(
+      idempotencyStorageConfig({
+        idempotency: { store: { type: 'cloudflare-durable-object', keyPrefix: 'pay:' } },
+        redis,
+      }),
+    ).toEqual({ type: 'cloudflare-durable-object', prefix: 'pay:', fallback: 'error' });
+  });
+
+  it.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)(
+    'gives each server a default prefix of its own on %s, and uses a keyPrefix as it is',
+    (type) => {
+      const prefixOf = (serverName: string, keyPrefix?: string) =>
+        idempotencyStorageConfig({ serverName, idempotency: { store: { type, keyPrefix } } }).prefix;
+
+      expect(prefixOf('desk')).toBe(`mcp:idempotency:${serverKeyPart('desk')}:`);
+      expect(prefixOf('front-desk')).not.toBe(prefixOf('desk'));
+      expect(prefixOf('desk', 'pay:')).toBe('pay:');
+    },
+  );
+
+  it('keeps one default prefix for every server on Redis and SQLite', () => {
+    const redis = { provider: 'redis' as const, host: 'localhost' };
+    const sqlite = { path: '/tmp/s.sqlite' };
+
+    for (const sources of [{ redis }, { sqlite }, { idempotency: { store: { redis } } }]) {
+      expect(idempotencyStorageConfig({ serverName: 'desk', ...sources }).prefix).toBe('mcp:idempotency:');
+    }
   });
 
   it("falls back to the server's redis, then its sqlite, then memory", () => {

@@ -429,6 +429,33 @@ describe('createJobAdmission', () => {
     expect(createJobAdmission({ concurrency: 2, scope: 'machine' }, store)).toBeInstanceOf(MachineJobAdmission);
   });
 
+  it.each([
+    ['sqlite', 250],
+    ['cloudflare-d1', 1_000],
+    ['cloudflare-durable-object', 1_000],
+  ] as const)('looks for a free slot on %s every %i ms', async (storeType, recheckMs) => {
+    jest.useFakeTimers();
+    try {
+      const store = new MemoryJobStateStore();
+      const options = { concurrency: 1, scope: 'machine' as const };
+      const running = createJobAdmission(options, store)?.slot();
+      await running?.acquire('report');
+      const waiting = createJobAdmission(options, store, undefined, storeType)?.slot();
+      const readLeases = jest.spyOn(store, 'readLeases');
+
+      const acquiring = waiting?.acquire('report');
+      await jest.advanceTimersByTimeAsync(recheckMs * 4 - 1);
+
+      expect(readLeases).toHaveBeenCalledTimes(4);
+      running?.release();
+      await jest.advanceTimersByTimeAsync(recheckMs);
+      await acquiring;
+      waiting?.release();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('refuses machine scope on a job store that keeps no leases', () => {
     const store = new MemoryJobStateStore();
     const withoutLeases: JobStateStore = {

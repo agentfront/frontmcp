@@ -22,7 +22,7 @@ import {
   type FrontMcpInterface,
   type ScopeEntry,
 } from '../common';
-import { withoutStores } from '../common/metadata/front-mcp-stores';
+import { withoutCheckedStores, withoutStores } from '../common/metadata/front-mcp-stores';
 import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { type SqliteOptionsInput } from '../common/types/options/sqlite/schema';
 import { authInfoFromAuthorization } from '../common/utils/auth-info.utils';
@@ -878,7 +878,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /** @internal What a build boots to read a server: CLI mode, in process only, no log file and no store to connect. */
   public static async createForManifest(options: FrontMcpConfigInput): Promise<FrontMcpInstance> {
-    const parsedConfig = await parseCliConfig(withoutStores(options), { fileLog: false });
+    const parsedConfig = withoutCheckedStores(await parseCliConfig(withoutStores(options), { fileLog: false }));
     markDirectOnly(parsedConfig);
     markManifestMode(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);

@@ -6412,6 +6412,32 @@ App.remote('https://crm.example.com/mcp', {
 
 **Automatic fix:** no
 
+## BC2-357: An unknown key in jobs.store or idempotency.store stops the start
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A server does not start while `jobs.store` or `idempotency.store` has a key the option does not know. The error names the key and the ones that exist: `jobs.store has no key "host". Its keys are type, redis, sqlite, cloudflareD1, cloudflareDurableObject, keyPrefix`. In 1.x the key is dropped without a word, and the runs or the results go to the top-level `redis` or `sqlite`, or stay in memory. In 2.0 `type` is a key of both options, and takes `'redis'`, `'sqlite'`, `'cloudflare-d1'` or `'cloudflare-durable-object'`: any other value stops the start too, and so does a `type` that does not fit the block beside it. `type: 'redis'` beside `redis`, and `type: 'sqlite'` beside `sqlite`, is accepted.
+
+To change: put connection fields into `redis`, and call a key prefix `keyPrefix`. `{ type: 'memory' }`, and `type: 'redis'` or `type: 'sqlite'` without its block, used a top-level `redis` or `sqlite` in 1.x. To keep using the top-level `redis` or `sqlite`, remove `type`, or the whole `store`. `store: false` keeps runs and results in memory. The runs and results from before stay where they were.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  jobs: { enabled: true, store: { host: 'cache.internal', prefix: 'desk:jobs:' } }, // 1.x: starts, and drops both keys
+})
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  jobs: { enabled: true, store: { redis: { host: 'cache.internal' }, keyPrefix: 'desk:jobs:' } },
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-358: A Cloudflare Worker reports the provider cloudflare
 
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk` | **Category:** change | **Severity:** low

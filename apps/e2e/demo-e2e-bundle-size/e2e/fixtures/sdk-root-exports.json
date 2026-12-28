@@ -388,6 +388,7 @@
   "JobPermissionGuard": "class",
   "JobRegistrationLimitError": "class",
   "JobRegistry": "class",
+  "JobResultNotKeptError": "class",
   "JobRunFinishedError": "class",
   "JobRunNotFoundError": "class",
   "JobRunResource": "class",
