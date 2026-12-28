@@ -81,7 +81,7 @@ export async function* resolveCallerCredentials(
   };
   const isFilledIn = (context: SecurityContext) => async (entry: CredentialEntry) =>
     caller.isInHeaders(entry) !== false && hasTextIn(context)(entry);
-  const isEnough = async (needed: CredentialEntry[]) => needed.length > 0 && every(needed, hasTextIn(own));
+  const isEnough = async (needed: CredentialEntry[]) => needed.length > 0 && hasAll(needed, hasTextIn(own));
 
   const usable = new Set<string>();
   for (const entry of entries) {
@@ -127,15 +127,15 @@ export async function* resolveCallerCredentials(
   const tried: CredentialEntry[][] = [];
 
   const preferences: [CredentialEntry[][], (needed: CredentialEntry[]) => Promise<boolean>][] = [
-    [withReturned, (needed) => every(needed, isFilledIn(own))],
+    [withReturned, (needed) => hasAll(needed, isFilledIn(own))],
     [alternatives, isEnough],
-    [withReturned, (needed) => every(needed, isThere(needed))],
-    [alternatives, (needed) => every(needed, isThere(needed, new Map()))],
-    [alternatives, (needed) => every(needed, isThere(needed))],
+    [withReturned, (needed) => hasAll(needed, isThere(needed))],
+    [alternatives, (needed) => hasAll(needed, isThere(needed, new Map()))],
+    [alternatives, (needed) => hasAll(needed, isThere(needed))],
   ];
-  for (const [candidates, hasAll] of preferences) {
+  for (const [candidates, isComplete] of preferences) {
     for (const needed of candidates) {
-      if ((hasReturned && tried.length > 0) || tried.includes(needed) || !(await hasAll(needed))) continue;
+      if ((hasReturned && tried.length > 0) || tried.includes(needed) || !(await isComplete(needed))) continue;
       tried.push(needed);
       yield { credentials: await place(needed), needed: [needed], isComplete: true };
     }
@@ -180,9 +180,19 @@ async function some<T>(items: T[], fits: (item: T) => Promise<boolean>): Promise
   return false;
 }
 
-async function every<T>(items: T[], fits: (item: T) => Promise<boolean>): Promise<boolean> {
-  for (const item of items) if (!(await fits(item))) return false;
+/** Whether an alternative has everything: each entry fits, or another one whose credential counts for it. */
+async function hasAll(needed: CredentialEntry[], fits: (entry: CredentialEntry) => Promise<boolean>): Promise<boolean> {
+  for (const entry of needed) {
+    const others = needed.filter((other) => countsFor(entry, other));
+    if (!(await fits(entry)) && !(await some(others, fits))) return false;
+  }
   return true;
+}
+
+/** Whether the credential of another entry goes in the header of this one, in its form. An API key can have any. */
+function countsFor({ type, key, security }: CredentialEntry, other: CredentialEntry): boolean {
+  if (type !== 'header' || other.type !== 'header' || key.toLowerCase() !== other.key.toLowerCase()) return false;
+  return security.type === 'apiKey' || sentValueOf(security, '') === sentValueOf(other.security, '');
 }
 
 /** Whether a text is more than blanks and the name of a scheme, as in `Bearer `. */

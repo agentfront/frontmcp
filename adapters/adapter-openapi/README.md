@@ -451,8 +451,10 @@ With `authProviderMapper`, an operation with alternatives gets the credential of
 app key with every request, set it in `additionalHeaders`. They are added after the credentials: one with the name of a
 credential's header replaces the credential. A `headersMapper` runs after both. Where a request lacks a credential,
 also one that the mapper took out, it runs again for the request of the next alternative. Where a function of
-`authProviderMapper` returned a credential, only the first complete alternative is tried, or one that the mapper fills
-itself while `additionalHeaders` have no credential of the operation.
+`authProviderMapper` returned a credential, only the first complete alternative is tried, or a request whose credentials
+all come from the mapper. Where no alternative is complete, each one that has a credential is tried, and the mapper can
+complete it, also one with a credential of `staticAuth`. That ends where the mapper takes out a value of
+`authProviderMapper`, or replaces it with one of another form.
 A header that these two set counts as a credential only in the form its scheme names, such as `Bearer …` for a bearer
 scheme. For an API that takes `token …` there, make the scheme an API key with an overlay (`loadOptions.overlays`):
 `{ target: '$.components.securitySchemes.BearerAuth', update: { type: 'apiKey', in: 'header', name: 'Authorization' } }`.
