@@ -51,6 +51,9 @@ The boot reads the server; it does not run it:
   them when it starts, with the same message as before. Up to 1.10, a `@FrontMcp` class validated them when the
   build loaded the entry, so an unset variable stopped the boot, and the boot wrote the SQLite files of
   `auth.tokenStorage` and `auth.secureStore`.
+- The same holds for an app with an `auth` of its own: its `tokenStorage` and `secureStore` are not opened, and neither
+  is the Redis cache of `auth.cimd`. With `auth.mode: 'remote'`, the build asks the provider for nothing: it reads no
+  metadata and registers no client.
 - No plugin store is opened either: a provider made with `storeProvider()` is not built, and what injects it gets a
   stand-in that throws `StoreNotOpenedInBuildError` (`STORE_NOT_OPENED_IN_BUILD`) when it is called. The stores of
   `CachePlugin`, `RememberPlugin`, `ApprovalPlugin` and `ResultHandlesPlugin`, and `sqliteStorageProvider()`, are

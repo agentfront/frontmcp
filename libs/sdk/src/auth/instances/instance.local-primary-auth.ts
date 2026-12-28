@@ -156,6 +156,7 @@ import { installContextExtensions } from '../../context/context-extension';
 import { requestClientIp } from '../../context/frontmcp-context-storage';
 import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
+import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
 import type ProviderRegistry from '../../provider/provider.registry';
 import { normalizeHost } from '../../server/security/host-validation';
 import { allowedHostsFromEnv } from '../../server/security/resolve-allowed-hosts';
@@ -1172,13 +1173,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return `${issuerOrigin}${pathAfterAuthority(resource)}`;
   }
 
+  /** Whether a build starts the server only to read it: it opens no store then, and asks the provider for nothing. */
+  private isStartedToBeRead(): boolean {
+    return isManifestMode(this.scope.metadata ?? {});
+  }
+
   /**
    * Read the `tokenStorage` selection off the auth options. Only
    * local/remote/orchestrated modes declare it; public mode does not, in which
    * case we treat it as the in-memory default.
    */
   private readTokenStorage(options: LocalPrimaryAuthOptions): TokenStorageConfig | undefined {
-    if ('tokenStorage' in options) {
+    if ('tokenStorage' in options && !this.isStartedToBeRead()) {
       return (options as { tokenStorage?: TokenStorageConfig }).tokenStorage;
     }
     return undefined;
@@ -1476,7 +1482,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
    * local/remote/orchestrated modes declare it; public mode does not.
    */
   private readSecureStoreConfig(): SecureStoreConfig | undefined {
-    if ('secureStore' in this.options) {
+    if ('secureStore' in this.options && !this.isStartedToBeRead()) {
       return (this.options as { secureStore?: SecureStoreConfig }).secureStore;
     }
     return undefined;
@@ -3009,7 +3015,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // Register CIMD service if initialized; its cache (Redis with `cimd.cache.type: 'redis'`) is created now
     if (this.cimdService) {
       const cimdService = this.cimdService;
-      if (cimdService.enabled) await cimdService.initialize();
+      if (cimdService.enabled && !this.isStartedToBeRead()) await cimdService.initialize();
       this.scope.onDispose(() => cimdService.dispose());
       this.providers.injectProvider({
         value: cimdService,
@@ -3224,6 +3230,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     const callbackUrl = `${this.issuer}/oauth/provider/${id}/callback`;
     const scopes = options.scopes ?? ['openid'];
     this.assertProviderAddress(id, 'issuer (auth.provider)', options.provider);
+    if (this.isStartedToBeRead()) return;
     const client = await this.resolveRemoteClient(options, id, callbackUrl, scopes);
     if (!client) {
       return;
