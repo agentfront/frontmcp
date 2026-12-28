@@ -128,12 +128,8 @@ describe('events:deliver', () => {
     return scopeOutbox;
   }
 
-  function deliver(
-    delivery: EventDeliveryRecord,
-    signal?: AbortSignal,
-    freeSlot?: () => void,
-  ): Promise<EventDeliveryOutcome> {
-    return scope.runFlowForOutput('events:deliver', { delivery, signal, freeSlot });
+  function deliver(delivery: EventDeliveryRecord, signal?: AbortSignal): Promise<EventDeliveryOutcome> {
+    return scope.runFlowForOutput('events:deliver', { delivery, signal });
   }
 
   async function scopeWith(delivery: { timeoutMs?: number }, storePath?: string): Promise<Scope> {
@@ -1152,25 +1148,6 @@ describe('events:deliver', () => {
         ]);
       },
     );
-
-    it('gives its slot back once the refusal has removed the subscription, and at no other time', async () => {
-      const subscription = await reviewSubscription(1_000);
-      const { store } = subscriptions();
-      const storedThen: Array<Promise<unknown>> = [];
-      const freeSlot = () => void storedThen.push(store.get(subscription.id));
-
-      await deliver(deliveryTo(subscription.id, retry), undefined, freeSlot);
-      expect(storedThen).toHaveLength(0);
-
-      reviewAccess.mockRejectedValue(new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403));
-      const failing = jest.spyOn(store, 'delete').mockRejectedValueOnce(new Error('store down'));
-      await expect(deliver(deliveryTo(subscription.id, retry), undefined, freeSlot)).rejects.toThrow();
-      failing.mockRestore();
-      expect(storedThen).toHaveLength(0);
-
-      await deliver(deliveryTo(subscription.id, retry), undefined, freeSlot);
-      await expect(Promise.all(storedThen)).resolves.toEqual([undefined]);
-    });
 
     it('is sent once authorize() grants, asked on each retry; a check that was due is noted', async () => {
       const subscription = await reviewSubscription(LONG_AGO_MS);

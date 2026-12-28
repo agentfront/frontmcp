@@ -1295,7 +1295,9 @@ A pending delivery is a record in the same store as the subscriptions, removed w
   `concurrency` of them: a quarter at a time, the owners in turns, and it starts no more after a second. When some are
   left, the next `publish()` goes on with them at once, first those of the owner whose last turn was longest ago. One
   look reads at most 200 pending deliveries, in a random order. A look that fails is logged, and fails no `publish()`.
-  On a serverless Node runtime the `publish()` ends after the look; on an edge runtime it does not wait for it.
+  On a serverless Node runtime the `publish()` ends after the look; on an edge runtime it does not wait for it. A
+  `publish()` inside an attempt (in `authorize()`, `onUnsubscribe()`, or a hook of `events:deliver` or `events:ended`)
+  returns once its deliveries are stored, and they are made when that attempt is over.
 
 `scope.events.outbox` is the server's `EventOutbox` (`depth()`, `sweep()`).
 

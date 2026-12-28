@@ -22,8 +22,6 @@ export interface TerminateEventSubscriptionArgs {
   logger: FrontMcpLogger;
   subscription: EventSubscriptionRecord;
   error: EventTerminationError;
-  /** Called once the subscription is gone, before its callback, its event and the hooks are told. */
-  onRemoved?: () => void;
 }
 
 /** The error of a subscription whose owner was refused when checked again, in the codes of its dialect. */
@@ -51,7 +49,6 @@ export async function terminateEventSubscription(args: TerminateEventSubscriptio
   // Only the refused snapshot: a refresh or a new subscription stored under its id since is left alone
   const removed = await subscriptions?.store.delete(subscription.id, subscription);
   if (!removed || !subscriptions || !outbox) return;
-  args.onRemoved?.();
   metrics?.count('terminated', removed.eventName);
   logger.warn(
     `Subscription ${removed.id} to event "${removed.eventName}" is terminated: ${error.message} ` +
