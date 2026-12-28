@@ -7,7 +7,7 @@ description: Deploy a FrontMCP server to Cloudflare Workers with KV, D1, and Dur
 
 This skill guides you through deploying a FrontMCP server to Cloudflare Workers.
 
-`--target cloudflare` is a stable build target since 2.0. The Worker runs FrontMCP's Web-standard fetch handler (no Express), keeps sessions and sign-in state in Durable Objects, and keeps rate limits, tasks, credentials, Remember and the cache in the Worker's own KV, D1 and Durable Object storage. Every release is checked against a real deploy. The build prints a link to this guide, and warns only about a config that fails or degrades on Workers, such as `local` or `remote` auth without a shared store for its sign-ins. The platform's own limits still apply: see [Workers Limitations](#workers-limitations).
+`--target cloudflare` is a stable build target since 2.0. The Worker runs FrontMCP's Web-standard fetch handler (no Express), keeps sessions and sign-in state in Durable Objects, and keeps rate limits, credentials, Remember and the cache in the Worker's own KV, D1 and Durable Object storage. Every release is checked against a real deploy. The build prints a link to this guide, and warns only about a config that fails or degrades on Workers, such as `local` or `remote` auth without a shared store for its sign-ins. The platform's own limits still apply: see [Workers Limitations](#workers-limitations).
 
 ## When to Use This Skill
 
@@ -203,7 +203,43 @@ Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV
 
 ### Background tasks
 
-Background tasks need a store that outlives a single request and is shared between isolates, which an edge runtime cannot provide in-process. FrontMCP disables them automatically when no distributed store is configured, and the worker serves normally without them — no `tasks: { enabled: false }` opt-out is needed. Keep them in D1 or the Durable Object store with `tasks.storage: { type: 'cloudflare-d1' }` (or `'cloudflare-durable-object'`): a status change is a compare-and-set there, so a `tasks/cancel` and a finishing task never overwrite each other. Neither has pub/sub, so a running task reads its record once a second and aborts when a `tasks/cancel` handled by another isolate marked it cancelled. `tasks.storage: { type: 'cloudflare-kv' }` is refused (KV has no compare-and-set). `tasks: { enabled: true }` without `tasks.storage` or `tasks.redis` fails the build rather than the deployed worker.
+Leave background tasks off on a Worker. They are off as long as the config has no `tasks.enabled: true`, `tasks.storage` or `tasks.redis`, and the Worker serves normally without them. A top-level `redis` that is not Upstash turns them on too, but `--target cloudflare` refuses that one. The runner works in the server's process, after the response, and a Worker stops there: a task that a client on protocol 2026-07-28 starts keeps the status `working`, and its tool never finishes. A server with tasks on says so at startup (`task bodies will not execute`), and `tasks.strict: true` refuses to start. Only a task that an older client starts in a session (`deployments[].sessions`) runs, in the session's Durable Object, and it ends when the platform stops that object.
+
+Use one of these instead:
+
+- **Work that fits in one request:** do it in the call. With tasks off, a tool with `execution: { taskSupport: 'optional' }` runs in the call for every client.
+- **Longer work:** send it to a [Cloudflare Queue](https://developers.cloudflare.com/queues/), let a consumer Worker do it and store the result, and give the model a second tool that reads the result by its id.
+- **Tools that need tasks:** deploy them with `--target node`.
+
+The example for a queue needs signed-in callers. Without a sign-in, a caller can have another `sub` in each request, and then doesn't find its own export.
+
+```ts
+// wrangler.toml: a [[queues.producers]] with queue = "exports" and binding = "EXPORTS". The consumer Worker writes
+// the result into the D1 table exports (id, owner, result).
+@Tool({ name: 'start_export', description: 'Start an export. Read it with get_export.', inputSchema: {} })
+class StartExport extends ToolContext {
+  async execute() {
+    const queue = this.workerEnv?.EXPORTS as Queue;
+    const id = randomUUID(); // from @frontmcp/utils
+    await queue.send({ id, owner: this.auth.user.sub });
+    return { id, status: 'queued' };
+  }
+}
+
+@Tool({ name: 'get_export', description: 'Read an export by its id', inputSchema: { id: z.string() } })
+class GetExport extends ToolContext {
+  async execute({ id }: { id: string }) {
+    const database = this.workerEnv?.FRONTMCP_DB as D1Database;
+    const row = await database
+      .prepare('SELECT result FROM exports WHERE id = ? AND owner = ?')
+      .bind(id, this.auth.user.sub)
+      .first<{ result: string }>();
+    return row ? { status: 'done', result: row.result } : { status: 'working' };
+  }
+}
+```
+
+`tasks.storage` keeps a task's record, not its run: D1 and the Durable Object store can hold it, `cloudflare-kv` is refused (KV has no compare-and-set), and `tasks: { enabled: true }` without `tasks.storage` or `tasks.redis` fails the build.
 
 ### Startup checks
 
@@ -275,8 +311,8 @@ createEdgeMcp({
 
 ## Workers Limitations
 
-- **Bundle size**: Workers have a 1 MB compressed / 10 MB uncompressed limit (paid plan: 10 MB / 30 MB). Review dependencies and remove unused packages to reduce bundle size.
-- **CPU time**: 10 ms CPU time on free plan, 30 seconds on paid. Long-running operations must be optimized or use Durable Objects.
+- **Worker size**: at most 64 MiB uncompressed, on the free and the paid plan. The compressed size has no limit. `npx wrangler deploy --dry-run --outdir bundled/` prints the size that counts as `Total Upload`. A Worker also has 1 second to start, and a larger one takes longer, so remove the packages it doesn't use.
+- **CPU time**: 10 ms on the free plan. On the paid plan 30 seconds by default, and up to 5 minutes with `limits.cpu_ms` in `wrangler.toml` (300,000). Long-running operations must be optimized or use Durable Objects.
 - **JSON Schemas**: a Worker can't run code made from text, as Ajv makes it, so entries with a JSON Schema or a TypeBox schema, and elicitation answers, are checked with `@cfworker/json-schema`, in a browser build too. Its messages differ, and it takes some values that Ajv on Node.js refuses:
   - `multipleOf` allows a difference of about 1e-7: with `multipleOf: 1`, `3.00000001` passes.
   - The formats `byte`, `int32`, `int64`, `iso-time` and `iso-date-time` are not checked. `time` passes without an offset, `email` without a dot in the domain, and `ipv4` with leading zeros.
@@ -284,7 +320,7 @@ createEdgeMcp({
   - With `$schema` set to draft-07, keywords beside a `$ref` are ignored, as that draft says. Put the `$ref` in an `allOf`.
 
   A call of an entry whose schema has a `$dynamicRef` fails there, as nothing would check what it stands for: write a `$ref`.
-  So does a call of a remote app's tool whose `outputSchema` has one, before it is sent.
+  The answers of a remote app's tool whose `outputSchema` has one are given on without a check, and a warning says so.
 
   A check there makes 300,000 reads of a value where a schema has a `$ref`, on Node.js 3,000,000, so it refuses some values that Node.js takes, with `the value is not checked`: those with several levels of a schema whose `anyOf` has branches that all take the value. Give each branch a required property with a `const` of its own, such as `kind`, and the check takes them there too.
 
@@ -332,16 +368,16 @@ FrontMCP's stores take a `@frontmcp/utils` store config, and three run on the Wo
 | D1             | `cloudflare-d1`             | `FRONTMCP_DB`    | Strong (every statement on the primary)                           | Atomic                    | Any                |
 | KV             | `cloudflare-kv`             | `FRONTMCP_KV`    | Eventual (a write can take 60 s or more to reach other locations) | None (they throw)         | 60 seconds or more |
 
-| What is kept                    | Option                                                         | Use                                   |
-| ------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
-| Sessions                        | `deployments[].sessions`                                       | The session Durable Object            |
-| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV        |
-| Accepted signed requests        | An Upstash `redis`, else the store of sign-ins                 | Upstash, Durable Object or D1, not KV |
-| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV |
-| Background tasks                | `tasks.storage`                                                | D1 or Durable Object, never KV        |
-| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                  |
-| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine   |
-| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object       |
+| What is kept                    | Option                                                         | Use                                       |
+| ------------------------------- | -------------------------------------------------------------- | ----------------------------------------- |
+| Sessions                        | `deployments[].sessions`                                       | The session Durable Object                |
+| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV            |
+| Accepted signed requests        | An Upstash `redis`, else the store of sign-ins                 | Upstash, Durable Object or D1, not KV     |
+| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV     |
+| Background tasks                | None: leave them off                                           | See [Background tasks](#background-tasks) |
+| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                      |
+| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine       |
+| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object           |
 
 ```ts
 import { CloudflareDurableObjectStorageAdapter } from '@frontmcp/edge';
@@ -353,7 +389,6 @@ import RememberPlugin from '@frontmcp/plugin-remember';
   apps: [MyApp],
   auth: { mode: 'local', tokenStorage: { adapter: new CloudflareDurableObjectStorageAdapter() } },
   throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
-  tasks: { enabled: true, storage: { type: 'cloudflare-d1' } },
   plugins: [
     RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } }),
     CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),
@@ -411,7 +446,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 **Build**
 
 - [ ] `frontmcp build --target cloudflare` completes without errors
-- [ ] Bundle size is within Cloudflare plan limits (free: 1 MB compressed)
+- [ ] `Total Upload` of `npx wrangler deploy --dry-run --outdir bundled/` is below 64 MiB
 
 **Configuration**
 

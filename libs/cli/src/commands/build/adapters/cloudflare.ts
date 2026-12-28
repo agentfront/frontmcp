@@ -72,6 +72,10 @@ const DEFAULT_D1_BINDING = 'FRONTMCP_DB';
 
 const DEFAULT_D1_DATABASE_NAME = 'frontmcp';
 
+const INSTEAD_OF_TASKS =
+  'Leave `tasks` out of the config and do the work in the call, send it to a Cloudflare Queue, or deploy the tools ' +
+  'that need tasks with --target node.';
+
 /** The sessions Durable Object of a deployment that turns `sessions` on. */
 function sessionsDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
   const sessions = (deployment as CloudflareDeployment | undefined)?.sessions;
@@ -448,15 +452,12 @@ ${bridgeCall}    if (!handlerPromise) {
       if (taskStorage?.type === 'cloudflare-kv') {
         errors.push(
           "`tasks.storage: { type: 'cloudflare-kv' }` can't keep tasks: KV is eventually consistent and has no " +
-            "compare-and-set. Use { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }.",
+            `compare-and-set. ${INSTEAD_OF_TASKS}`,
         );
       } else if (!taskRedis && (!taskStorage || taskStorage.type === 'memory')) {
         errors.push(
-          '`tasks: { enabled: true }` requires a distributed task store on --target cloudflare — the ' +
-            'in-process runner cannot outlive the response on a Worker, and an in-memory store is not ' +
-            "shared between isolates. Configure `tasks.storage: { type: 'cloudflare-d1' }` or " +
-            "`{ type: 'cloudflare-durable-object' }`, or `tasks.redis` (Upstash Redis over HTTP), " +
-            'or drop `tasks.enabled` to let the build disable tasks for this target.',
+          '`tasks: { enabled: true }` has no store that the isolates of a Worker share, and most tasks would not finish ' +
+            `with one either: a Worker stops after the response. ${INSTEAD_OF_TASKS}`,
         );
       }
     }
