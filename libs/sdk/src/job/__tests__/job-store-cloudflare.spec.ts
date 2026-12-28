@@ -136,6 +136,28 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('jobs.store and id
   });
 });
 
+it.each([
+  ['idempotency.store', { idempotency: { store: { type: 'cloudflare-d1', prefix: 'desk:' } } }, 'has no key'],
+  ['events.store', { events: { store: { sqlite: { path: '' } } } }, 'path'],
+])('stops a build on a wrong %s, as it stops the start', async (_option, options, problem) => {
+  const config = { info: { name: 'desk', version: '1.0.0' }, apps: [DeskApp], ...options } as FrontMcpConfigInput;
+
+  await expect(FrontMcpInstance.createForManifest(config)).rejects.toThrow(problem);
+});
+
+it('reads a server for a build whose events need their store', async () => {
+  const config = {
+    info: { name: 'desk', version: '1.0.0' },
+    apps: [DeskApp],
+    events: { store: { redis: { host: 'events.internal' } }, subscriptions: { allowNoExpiry: true } },
+  } as FrontMcpConfigInput;
+
+  const server = await FrontMcpInstance.createForManifest(config);
+
+  expect(server.getScopes()).toHaveLength(1);
+  await server.shutdown();
+});
+
 it('does not read the stored runs when a server starts on D1', async () => {
   const database = createTestD1Database();
   const store = { type: 'cloudflare-d1', cloudflareD1: { database } };

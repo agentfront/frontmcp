@@ -4,8 +4,6 @@ const STORE_SETTINGS: ReadonlyArray<readonly [string, string?]> = [
   ['pubsub'],
   ['sqlite'],
   ['jobs', 'store'],
-  ['idempotency', 'store'],
-  ['events', 'store'],
   ['tasks', 'redis'],
   ['tasks', 'sqlite'],
   ['transport', 'persistence'],
@@ -16,6 +14,12 @@ const STORE_SETTINGS: ReadonlyArray<readonly [string, string?]> = [
   ['auth', 'secureStore'],
 ];
 
+/** Those a build checks as a start does, and leaves out only then. */
+const CHECKED_STORE_SETTINGS: ReadonlyArray<readonly [string, string?]> = [
+  ['idempotency', 'store'],
+  ['events', 'store'],
+];
+
 type ConfigRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is ConfigRecord {
@@ -24,8 +28,17 @@ function isRecord(value: unknown): value is ConfigRecord {
 
 /** A config without its store settings: a build reads a server without them, since it opens no store. */
 export function withoutStores<Config extends object>(config: Config): Config {
+  return withoutSettings(config, STORE_SETTINGS);
+}
+
+/** A checked config without the stores {@link withoutStores} left in it for the check. */
+export function withoutCheckedStores<Config extends object>(config: Config): Config {
+  return withoutSettings(config, CHECKED_STORE_SETTINGS);
+}
+
+function withoutSettings<Config extends object>(config: Config, settings: typeof STORE_SETTINGS): Config {
   const stripped = { ...config } as ConfigRecord;
-  for (const [key, nested] of STORE_SETTINGS) {
+  for (const [key, nested] of settings) {
     if (nested === undefined) delete stripped[key];
     else if (isRecord(stripped[key])) stripped[key] = { ...stripped[key], [nested]: undefined };
   }

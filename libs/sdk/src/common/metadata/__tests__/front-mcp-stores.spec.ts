@@ -1,4 +1,4 @@
-import { withoutStores, withStoresOf } from '../front-mcp-stores';
+import { withoutCheckedStores, withoutStores, withStoresOf } from '../front-mcp-stores';
 
 const stores = {
   redis: { url: 'redis://cache:6379' },
@@ -23,17 +23,27 @@ const stores = {
 };
 
 describe('the store settings of a server config', () => {
-  it('are left out, and every other setting is kept', () => {
+  it('are left out, but for those a build checks, and every other setting is kept', () => {
+    const { idempotency, events } = stores;
     expect(withoutStores({ info: { name: 'stores' }, ...stores })).toEqual({
       info: { name: 'stores' },
       jobs: { enabled: true, store: undefined },
-      idempotency: { ttl: 60, store: undefined },
-      events: { enabled: true, store: undefined },
+      idempotency,
+      events,
       tasks: { enabled: true, redis: undefined, sqlite: undefined },
       transport: { protocol: 'legacy', persistence: undefined, eventStore: undefined },
       elicitation: { enabled: true, redis: undefined },
       throttle: { enabled: true, storage: undefined },
       auth: { mode: 'local', tokenStorage: undefined, secureStore: undefined },
+    });
+  });
+
+  it('that a build checks are left out of the checked config', () => {
+    const { idempotency, events, tasks } = stores;
+    expect(withoutCheckedStores({ idempotency, events, tasks })).toEqual({
+      idempotency: { ttl: 60, store: undefined },
+      events: { enabled: true, store: undefined },
+      tasks,
     });
   });
 
