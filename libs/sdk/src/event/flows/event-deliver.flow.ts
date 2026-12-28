@@ -1,6 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EventDeliveryErrorCategorySchema, MCP_SUBSCRIPTION_ID_HEADER } from '@frontmcp/protocol';
 import {
+  getAsyncContextMode,
   outboundFailureCategory,
   sendOutboundRequest,
   signingKeyOf,
@@ -11,6 +12,7 @@ import {
 import { Flow, FlowBase, FlowHooksOf, type EventEntry, type FlowPlan, type FlowRunOptions } from '../../common';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { isLongLivedProcess } from '../../duty/lease-store';
+import { outlasts } from '../../provider/provider.lifecycle';
 import {
   type EventDeliveryOutcome,
   type EventDeliveryRecord,
@@ -239,17 +241,23 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     });
   }
 
-  /** POST the stored body, unchanged, through the hardened request. */
+  /** POST the stored body, unchanged, through the hardened request; not after the lease, when it may be made again. */
   @Stage('send')
   async send() {
     if (this.state.outcome) return;
     const { webhook } = this.events.config;
+    const { body, leaseUntil } = this.input.delivery;
+    const leftMs = leaseUntil - Date.now();
+    if (leftMs <= 0) {
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
+      return;
+    }
     const answer = await sendOutboundRequest({
       url: this.state.required.target.url,
       method: 'POST',
       headers: this.state.required.headers,
-      body: this.input.delivery.body,
-      timeoutMs: webhook.delivery.timeoutMs,
+      body,
+      timeoutMs: Math.min(webhook.delivery.timeoutMs, leftMs),
       signal: this.input.signal,
       ...eventOutboundTargetOptions(webhook.unsafeAllowLocalCallbacks),
     });
@@ -348,13 +356,31 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
   ): Promise<EventReauthorization> {
     const now = Date.now();
     const isDue = this.isCheckDue(subscription);
-    const check = await reauthorizeOwner({ scope: this.scope, record: subscription, event });
+    const check = await this.askInTime(subscription, event);
     if (event && !isDue && check.outcome === 'failed') {
       return reauthorizeOwner({ scope: this.scope, record: subscription, event: undefined });
     }
     if (event && isDue && check.outcome === 'granted') {
       await this.subscriptions.store.update(subscription.id, { lastAuthorizedAt: now }, subscription);
     }
+    return check;
+  }
+
+  /**
+   * Ask the owner's entry and the event's checks, which have as long to answer as a callback: no answer in time counts as
+   * a check that cannot be made. Without an async context they have no limit, as in `EventOutbox`.
+   */
+  private async askInTime(
+    subscription: EventSubscriptionRecord,
+    event: EventEntry | undefined,
+  ): Promise<EventReauthorization> {
+    const { timeoutMs } = this.events.config.webhook.delivery;
+    let check: EventReauthorization = { outcome: 'failed', error: `no answer within ${timeoutMs} ms` };
+    const ask = async () => {
+      check = await reauthorizeOwner({ scope: this.scope, record: subscription, event });
+    };
+    if (getAsyncContextMode() === 'native') await outlasts(ask, timeoutMs);
+    else await ask();
     return check;
   }
 
