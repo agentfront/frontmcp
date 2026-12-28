@@ -292,6 +292,20 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       expect(received).toMatchObject([{ authorization: undefined, reportsKey: 'input-key' }]);
     });
 
+    it('suggests a key under its header, and sends two keys that are given that way', async () => {
+      const spec = specWith([{ ReportsKey: [], ExportKey: [] }]);
+      const apiKeys = { ...reportsKeyHeader, export_key: 'export-key' };
+      const unnamed = await startAdapter({ staticAuth: { apiKey: 'reports-key' } }, spec);
+      const named = await startAdapter({ staticAuth: { apiKeys } }, spec);
+
+      await expect(unnamed.tool('hybridReport')({}, callerContext)).rejects.toThrow(
+        "Add staticAuth: { apiKeys: { 'X-Reports-Key': process.env.API_CREDENTIAL } }",
+      );
+      expect(received).toHaveLength(0);
+      await named.tool('hybridReport')({}, callerContext);
+      expect(received).toMatchObject([{ path: '/reports/hybrid?export_key=export-key', reportsKey: 'reports-key' }]);
+    });
+
     it('names the missing key where a headersMapper fails without the token', async () => {
       const authProviderMapper = { DeskToken: () => 'desk-token', ReportsKey: () => undefined };
       const headersMapper = (_ctx: unknown, headers: Headers) => {
@@ -502,6 +516,9 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       );
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toMatch(/Missing auth provider mappings for security schemes: ReportsKey/);
+      expect((error as Error).message).toContain(
+        "staticAuth: { apiKeys: { 'X-Reports-Key': process.env.API_CREDENTIAL }",
+      );
       expect((error as Error).message).not.toContain('passthroughCallerToken');
     });
   });

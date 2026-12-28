@@ -335,6 +335,12 @@ function credentialFieldOf(security: Pick<SecurityParameterInfo, 'type' | 'httpS
   return 'jwt';
 }
 
+/** The entry of a `SecurityContext` for a scheme, for examples in messages: an API key by its header or parameter. */
+function credentialExampleOf(security: SecurityParameterInfo | undefined, value: string): string {
+  if (security?.type === 'apiKey' && security.apiKeyName) return `apiKeys: { '${security.apiKeyName}': ${value} }`;
+  return `${credentialFieldOf(security)}: ${value}`;
+}
+
 /**
  * The startup error for security schemes that no credential option covers, with a suggestion for
  * each: an `authProviderMapper` function (it receives the request context), `securityResolver`,
@@ -347,7 +353,7 @@ export function formatMissingSecurityMappingsError(
 ): string {
   const schemes = describeSecuritySchemes(tools);
   const fieldOf = (scheme: string) => credentialFieldOf(schemes.get(scheme));
-  const firstField = fieldOf(missingMappings[0] ?? '');
+  const first = schemes.get(missingMappings[0] ?? '');
   const bearerSchemes = missingMappings.filter((scheme) => isBearerScheme(schemes.get(scheme)));
   const lines = [
     `[OpenAPI Adapter: ${adapterName}] Invalid security configuration.`,
@@ -363,10 +369,10 @@ export function formatMissingSecurityMappingsError(
     '   }',
     '',
     '2. securityResolver:',
-    `   securityResolver: async (tool, ctx) => ({ ${firstField}: await getApiCredential(ctx) })`,
+    `   securityResolver: async (tool, ctx) => ({ ${credentialExampleOf(first, 'await getApiCredential(ctx)')} })`,
     '',
     '3. staticAuth (one credential for every caller):',
-    `   staticAuth: { ${firstField}: process.env.API_CREDENTIAL }`,
+    `   staticAuth: { ${credentialExampleOf(first, 'process.env.API_CREDENTIAL')} }`,
   ];
   if (bearerSchemes.length > 0) {
     lines.push(
@@ -389,13 +395,12 @@ function authenticationRequiredError(
   const schemes = [...new Map(required.map((security) => [security.scheme, security])).values()];
   const schemesStr = schemes.map((security) => `${security.scheme} (${security.type})`).join(', ') || 'unknown';
   const first = schemes.find((security) => security.type !== 'mutualTLS');
-  const field = credentialFieldOf(first);
   const bearerSchemes = schemes.filter(isBearerScheme).map((security) => security.scheme);
   const solutions = first
     ? [
-        `  1. Add authProviderMapper: { '${first.scheme}': (ctx) => getApiCredential(ctx) }, returning the ${field} issued for the API`,
-        `  2. Add securityResolver: async (tool, ctx) => ({ ${field}: await getApiCredential(ctx) })`,
-        `  3. Add staticAuth: { ${field}: process.env.API_CREDENTIAL }`,
+        `  1. Add authProviderMapper: { '${first.scheme}': (ctx) => getApiCredential(ctx) }, returning the ${credentialFieldOf(first)} issued for the API`,
+        `  2. Add securityResolver: async (tool, ctx) => ({ ${credentialExampleOf(first, 'await getApiCredential(ctx)')} })`,
+        `  3. Add staticAuth: { ${credentialExampleOf(first, 'process.env.API_CREDENTIAL')} }`,
       ]
     : [
         '  1. Set clientCertificate in staticAuth or securityResolver, for a certificate that your HTTP client presents (either one turns passthroughCallerToken off)',
@@ -745,6 +750,10 @@ type CredentialOptions = Pick<
 
 /**
  * Resolve security for an OpenAPI tool with validation
+ *
+ * A credential in `additionalHeaders` counts, but is not returned, and headers can still replace a returned one. So a
+ * request builder of your own has to check its finished request for the credentials the operation needs, after
+ * `additionalHeaders` and its own headers.
  *
  * @param tool - OpenAPI tool with mapper
  * @param ctx - FrontMCP request context with authInfo, sessionId, traceId, etc.
