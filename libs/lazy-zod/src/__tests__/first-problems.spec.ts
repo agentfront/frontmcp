@@ -951,7 +951,7 @@ describe('the first problems of a large value', () => {
   });
 
   describe('uses the schema itself, which names every problem, if a part of it is of an older Zod', () => {
-    const older = <T extends z.ZodType>(schema: T, version: unknown = { major: 4, minor: 6, patch: 0 }): T => {
+    const older = <T extends z.ZodType>(schema: T, version: unknown = { major: 4, minor: 4, patch: 3 }): T => {
       Object.assign(schema._zod, { version });
       return schema;
     };
@@ -969,6 +969,15 @@ describe('the first problems of a large value', () => {
         expect(messagesOf(await safeParseInputAsync(other, listOf(1)))).toHaveLength(COUNT);
       }
       expect(safeParseInput(schema, listOf('a')).success).toBe(true);
+    });
+
+    it.each([
+      [4, 5, 0],
+      [4, 6, 0],
+    ])('but not for a part of Zod %i.%i.%i', (major, minor, patch) => {
+      const schema = z.array(older(z.string(), { major, minor, patch }));
+
+      expect(messagesOf(safeParseInput(schema, listOf(1)))).toEqual([wrongText, NOTE]);
     });
 
     it('but names the first problems if the parse comes to that part later', async () => {
@@ -989,6 +998,74 @@ describe('the first problems of a large value', () => {
         }
         expect(safeParseInput(schema, listOf(right)).success).toBe(true);
       }
+    });
+  });
+
+  describe('of an object of Zod 4.5, which does not tell its fields before it has read them', () => {
+    const as45 = <T extends z.ZodObject>(schema: T): T => {
+      const { def } = schema._zod;
+      const { get } = Object.getOwnPropertyDescriptor(def, 'shape') as { get: () => z.ZodRawShape };
+      Object.defineProperty(def, 'shape', { get: () => get.call(def), configurable: true });
+      Object.assign(schema._zod, { version: { major: 4, minor: 5, patch: 0 } });
+      return schema;
+    };
+    /** With a field that throws until `isReady`. */
+    const waiting = () => {
+      const state = { isReady: false };
+      const part = z.looseObject({
+        items: ids,
+        get id() {
+          if (!state.isReady) throw new Error('not ready');
+          return z.string();
+        },
+      });
+      return { state, part };
+    };
+
+    it('takes a long list of rows that fit one of several shapes', () => {
+      const rowOf = (letter: string) => as45(z.object({ id: z.string().startsWith(letter), at: as45(z.object({})) }));
+      const calls = jest.fn();
+      const schema = as45(z.object({ rows: z.array(z.union([rowOf('a'), rowOf('b')])).superRefine(calls) }));
+      const rows = Array<object>(210_000).fill({ id: 'b', at: {} });
+
+      expect(safeParseInput(schema, { rows }).success).toBe(true);
+      expect(calls).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, (part: z.ZodObject) => z.ZodType]>([
+      ['a field', (part) => as45(z.object({ part: as45(part) }))],
+      ['a z.lazy()', (part) => z.object({ part: z.lazy(() => as45(part)) })],
+      [
+        'behind a getter of a later Zod',
+        (part) =>
+          z.object({
+            get part() {
+              return as45(part);
+            },
+          }),
+      ],
+      ['a side of an intersection', (part) => z.object({ part: as45(part).and(z.looseObject({})) })],
+      ['a side of an intersection, of a later Zod', (part) => z.object({ part: part.and(z.looseObject({})) })],
+    ])('gives the error of a field that is not ready on, and names the first problems once it is: %s', (_name, of) => {
+      const { state, part } = waiting();
+      const schema = of(part);
+      const valueOf = (item: unknown) => ({ part: { items: listOf(item), id: 'a' } });
+
+      expect(() => safeParseInput(schema, valueOf('a'))).toThrow('not ready');
+      state.isReady = true;
+      expect(safeParseInput(schema, valueOf('a')).data).toEqual(valueOf('a'));
+      expect(messagesOf(safeParseInput(schema, valueOf(1)))).toEqual([wrongText, NOTE]);
+    });
+
+    it('takes a value that does not come to a field without a schema, as Zod does', () => {
+      const without = as45(z.object({ id: undefined as unknown as z.ZodType }));
+      const schema = as45(z.object({ items: ids, without: without.optional() }));
+
+      expect(schema.safeParse({ items: ['a'] }).success).toBe(true);
+      expect(safeParseInput(schema, { items: listOf('a') }).success).toBe(true);
+      const parse = (items: unknown[]) => () => safeParseInput(schema, { items, without: {} });
+      expect(parse(listOf('a'))).toThrow('expected a Zod schema');
+      expect(parse(['a'])).toThrow('expected a Zod schema');
     });
   });
 

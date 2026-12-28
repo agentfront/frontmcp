@@ -7,7 +7,8 @@ import {
   type SecurityParameterInfo,
 } from 'mcp-from-openapi';
 
-type CredentialEntry = ParameterMapper & { security: SecurityParameterInfo };
+export type CredentialEntry = ParameterMapper & { security: SecurityParameterInfo };
+type CustomResolver = NonNullable<SecurityContext['customResolver']>;
 
 /** For an entry on its own, as if the operation took no other alternative. */
 const NO_CHOICE = {
@@ -157,7 +158,7 @@ export function mergeSecurity(first: ResolvedSecurity, others: ResolvedSecurity)
 }
 
 /** The entries of each alternative the operation takes, as if it took no other; all of them where it has no choice. */
-function alternativesOf(entries: CredentialEntry[], hasCertificate: boolean): CredentialEntry[][] {
+export function alternativesOf(entries: CredentialEntry[], hasCertificate: boolean): CredentialEntry[][] {
   const indexes = new Set(entries.flatMap(({ security }) => security.alternatives ?? []));
   if (indexes.size === 0) return [entries];
   const certificates = entries.flatMap(({ security }) => security.clientCertificates ?? []);
@@ -185,6 +186,16 @@ function sentValueOf({ type, httpScheme = 'bearer' }: SecurityParameterInfo, cre
   return httpScheme.toLowerCase() === 'basic' ? `Basic ${credential}` : undefined;
 }
 
+/** The `customResolver` of a context, asked once for each scheme and its scopes. */
+export function askingOnce(context: Partial<SecurityContext>): CustomResolver {
+  const answers = new Map<string, ReturnType<CustomResolver> | undefined>();
+  return async (security) => {
+    const question = JSON.stringify([security.scheme, security.scopes]);
+    if (!answers.has(question)) answers.set(question, context.customResolver?.(security));
+    return answers.get(question);
+  };
+}
+
 /** The context that fills each scheme from its returned credential, and only a scheme without one from `staticAuth`. */
 function contextOf(
   entries: CredentialEntry[],
@@ -192,12 +203,7 @@ function contextOf(
   staticAuth: Partial<SecurityContext>,
 ): SecurityContext {
   const keySchemes = new Set(entries.flatMap(({ security }) => (security.type === 'apiKey' ? [security.scheme] : [])));
-  const answers = new Map<string, ReturnType<NonNullable<SecurityContext['customResolver']>> | undefined>();
-  const askServer = (security: SecurityParameterInfo) => {
-    const question = JSON.stringify([security.scheme, security.scopes]);
-    if (!answers.has(question)) answers.set(question, staticAuth.customResolver?.(security));
-    return answers.get(question);
-  };
+  const askServer = askingOnce(staticAuth);
   return createSecurityContext({
     ...staticAuth,
     cookies: undefined,
@@ -232,6 +238,6 @@ function canGoAlone(
   return security.type !== 'openIdConnect' || hasBearer;
 }
 
-function ownValue(values: Record<string, string> | undefined, name: string | undefined): string | undefined {
+export function ownValue(values: Record<string, string> | undefined, name: string | undefined): string | undefined {
   return values && name !== undefined && Object.hasOwn(values, name) ? values[name] : undefined;
 }

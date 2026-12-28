@@ -426,6 +426,15 @@ The adapter resolves authentication in this order:
 With `authProviderMapper`, an operation with alternatives gets the credential of one alternative. For an API that needs an
 app key with every request, set it in `additionalHeaders`. They are added after the credentials: one with the name of a
 credential's header replaces the credential. A `headersMapper` runs after both.
+
+A call is refused where the caller's credential for its operation is missing, also when `additionalHeaders` or
+`staticAuth` fill another scheme of it: `Authentication required for tool '…'` names the missing scheme. The caller's
+credential is what `securityResolver`, `authProviderMapper`, `passthroughCallerToken` or the tool input gives. Where only
+a `headersMapper` gives it, map its scheme in `authProviderMapper` too (`userToken: () => undefined`): the call is then
+refused unless the `headersMapper` sets the credential. Where the API does not need it for an operation, take the scheme
+out with an overlay (`loadOptions.overlays`):
+`{ target: "$.paths['/reports'].get.security[0].userToken", remove: true }`.
+
 Cookies in `staticAuth.cookies` that no security scheme of the document names go out with every request, also beside the
 credential of a caller, except one whose name a returned `Cookie` header already has. Keep the session cookie of an
 account out of them unless a cookie scheme names it.

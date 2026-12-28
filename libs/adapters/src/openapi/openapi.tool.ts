@@ -242,10 +242,12 @@ export function createOpenApiTool(
     // 2. Resolve security from context, and from the input for the schemes it carries. Whether the
     // operation is authenticated is decided on the request as built (step 5b), after
     // `additionalHeaders` and `headersMapper`, which may supply the credential.
+    const given = new Set<string>();
     const security = await resolveToolSecurity(openapiTool, ctx, options, {
       input: injectedInput,
       deferCredentialCheck: true,
       documentCookies,
+      given,
     });
 
     // 3. Build request from mapper (now uses injectedInput)
@@ -255,6 +257,8 @@ export function createOpenApiTool(
 
     // 4. Apply additional headers
     applyAdditionalHeaders(headers, options.additionalHeaders);
+
+    const headersBefore = new Headers(headers);
 
     // 5. Apply custom headers mapper with error handling
     if (options.headersMapper) {
@@ -274,7 +278,7 @@ export function createOpenApiTool(
     // 5b. An operation that requires authentication is sent only with a credential for one of its
     // own security schemes, from any source (a bearer token does not make an API-key operation
     // authenticated, a key `additionalHeaders` or `headersMapper` sets does).
-    assertRequestHasCredential(openapiTool, url, headers);
+    assertRequestHasCredential(openapiTool, url, headers, { options, given, headersBefore });
 
     // 6. Apply custom body mapper with error handling
     let finalBody = requestBody;
