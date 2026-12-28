@@ -7,9 +7,10 @@ import { join } from 'node:path';
 
 import { App, FrontMcp, Skill, Tool, ToolContext } from '../../common';
 import { declaredIn } from '../../common/utils/caller-dir.utils';
-import * as skillFiles from '../../skill/skill-files';
+import { readSkillFilesWith, skillFiles } from '../../skill/skill-files';
+import { listServerFiles } from '../build-manifest';
 import { bundledWidgetKey } from '../bundled-files';
-import { listServerFiles, pathInWorker } from '../server-files';
+import { pathInWorker } from '../server-files';
 
 const ROOT = '/frontmcp-project';
 
@@ -43,7 +44,7 @@ describe('listServerFiles', () => {
     await symlink('../private.md', join(dir, 'references', 'linked.md'));
   });
 
-  afterEach(() => skillFiles.readSkillFilesWith());
+  afterEach(() => readSkillFilesWith());
 
   afterAll(async () => {
     await rm(dir, { recursive: true, force: true });
@@ -120,7 +121,7 @@ describe('listServerFiles', () => {
   it('reads each skill whole, and says what it does not serve and why one does not load', async () => {
     const disk = { ...skillFiles };
     const read: string[] = [];
-    skillFiles.readSkillFilesWith({
+    readSkillFilesWith({
       ...disk,
       readFile: (path, encoding) => (read.push(path.slice(dir.length + 1)), disk.readFile(path, encoding)),
       readFileBuffer: (path) => (read.push(path.slice(dir.length + 1)), disk.readFileBuffer(path)),

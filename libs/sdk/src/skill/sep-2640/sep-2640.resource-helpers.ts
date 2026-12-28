@@ -21,7 +21,7 @@ import { filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
 import { createSkillEntryResolver } from '../skill-entry.resolver';
 import { externalSkillEntry } from '../skill-external-entry';
-import { readFileBuffer, realpath } from '../skill-files';
+import { skillFiles } from '../skill-files';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
@@ -481,7 +481,7 @@ async function tryResolvedSubFile(
     try {
       const buf = entryFile.root
         ? await readFileInside(entryFile.filePath, entryFile.root)
-        : await readFileBuffer(entryFile.filePath);
+        : await skillFiles.readFileBuffer(entryFile.filePath);
       if (buf === undefined) continue;
       const text = (Buffer.isBuffer(buf) ? buf : Buffer.from(buf)).toString('utf-8');
       return parseSkillMdFrontmatter(text).body;
@@ -544,8 +544,8 @@ function resolveEntryPath(
  * undefined when a link leads outside it.
  */
 async function readFileInside(filePath: string, root: string): Promise<Buffer | undefined> {
-  const [realFile, realRoot] = await Promise.all([realpath(filePath), realpath(root)]);
-  return isInside(realFile, realRoot) ? readFileBuffer(realFile) : undefined;
+  const [realFile, realRoot] = await Promise.all([skillFiles.realpath(filePath), skillFiles.realpath(root)]);
+  return isInside(realFile, realRoot) ? skillFiles.readFileBuffer(realFile) : undefined;
 }
 
 /**

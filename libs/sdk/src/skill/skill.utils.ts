@@ -22,7 +22,7 @@ import { type SkillContent, type SkillExampleInfo, type SkillReferenceInfo } fro
 import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils/external-entry.utils';
 import { InvalidInstructionSourceError, InvalidSkillError, SkillInstructionFetchError } from '../errors';
 import { refuseClassHooks } from '../hooks/entry-class-hooks';
-import { fileExists, readdir, readFile, stat } from './skill-files';
+import { skillFiles } from './skill-files';
 
 /**
  * Collect skill metadata from a decorated class.
@@ -177,7 +177,7 @@ export async function loadInstructions(source: SkillInstructionSource, basePath?
     // PR #419 CI regression — `demo-e2e-skills` SKILL.md failed with
     // `libs/sdk/dist//home/runner/.../SKILL.md`).
     const filePath = isAbsolute(source.file) ? source.file : basePath ? pathJoin(basePath, source.file) : source.file;
-    const content = await readFile(filePath, 'utf-8');
+    const content = await skillFiles.readFile(filePath, 'utf-8');
     // Strip YAML frontmatter if present (e.g., SKILL.md files)
     const { stripFrontmatter } = await import('./skill-md-parser.js');
     return stripFrontmatter(content);
@@ -283,11 +283,11 @@ function buildExamplesTable(examples: SkillExampleInfo[]): string {
  * @returns Array of resolved example info, or undefined if no examples
  */
 export async function resolveExamples(examplesDir: string): Promise<SkillExampleInfo[] | undefined> {
-  if (!(await fileExists(examplesDir))) return undefined;
+  if (!(await skillFiles.fileExists(examplesDir))) return undefined;
 
   let refDirs: string[];
   try {
-    refDirs = (await readdir(examplesDir)).sort();
+    refDirs = (await skillFiles.readdir(examplesDir)).sort();
   } catch {
     return undefined;
   }
@@ -297,7 +297,7 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
   for (const refDir of refDirs) {
     const refPath = `${examplesDir}/${refDir}`;
     try {
-      const s = await stat(refPath);
+      const s = await skillFiles.stat(refPath);
       if (!s.isDirectory()) continue;
     } catch {
       continue;
@@ -305,13 +305,13 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
 
     let files: string[];
     try {
-      files = (await readdir(refPath)).filter((f: string) => f.endsWith('.md')).sort();
+      files = (await skillFiles.readdir(refPath)).filter((f: string) => f.endsWith('.md')).sort();
     } catch {
       continue;
     }
 
     for (const file of files) {
-      const content = await readFile(`${refPath}/${file}`, 'utf-8');
+      const content = await skillFiles.readFile(`${refPath}/${file}`, 'utf-8');
       const filenameWithoutExt = file.replace(/\.md$/, '');
 
       let name = filenameWithoutExt;
@@ -359,11 +359,11 @@ export async function resolveExamples(examplesDir: string): Promise<SkillExample
  * @returns Array of resolved reference info, or undefined if no references
  */
 export async function resolveReferences(refsDir: string): Promise<SkillReferenceInfo[] | undefined> {
-  if (!(await fileExists(refsDir))) return undefined;
+  if (!(await skillFiles.fileExists(refsDir))) return undefined;
 
   let files: string[];
   try {
-    files = (await readdir(refsDir)).filter((f: string) => f.endsWith('.md')).sort();
+    files = (await skillFiles.readdir(refsDir)).filter((f: string) => f.endsWith('.md')).sort();
   } catch {
     return undefined;
   }
@@ -372,7 +372,7 @@ export async function resolveReferences(refsDir: string): Promise<SkillReference
 
   const refs: SkillReferenceInfo[] = [];
   for (const file of files) {
-    const content = await readFile(`${refsDir}/${file}`, 'utf-8');
+    const content = await skillFiles.readFile(`${refsDir}/${file}`, 'utf-8');
     const filenameWithoutExt = file.replace(/\.md$/, '');
 
     let name = filenameWithoutExt;

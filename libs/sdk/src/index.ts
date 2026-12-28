@@ -984,7 +984,8 @@ export type {
 // What `frontmcp build --target cloudflare` finds and hands over a server's widget and skill files with
 export { declaredIn } from './common/utils/caller-dir.utils';
 export { readSkillFilesWith, type SkillFileReader, type SkillFileStats } from './skill/skill-files';
-export { listServerFiles, registerBundledFiles } from './manifest';
+export { listServerFiles } from './manifest';
+export { registerBundledFiles } from './subsystems';
 export type { BundledFiles, BundledSkillFile, ServerFiles, ServerSkill, ServerWidget } from './manifest';
 
 // A custom HTTP host (`http.hostFactory`) extends HostServerAdapter; the web-fetch helpers take a Scope

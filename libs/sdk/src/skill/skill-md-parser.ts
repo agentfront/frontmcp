@@ -19,7 +19,7 @@ import type {
   SkillToolRef,
 } from '../common/metadata/skill.metadata';
 import { InvalidSkillError } from '../errors/sdk.errors';
-import { readFile } from './skill-files';
+import { skillFiles } from './skill-files';
 
 /**
  * Result of parsing SKILL.md frontmatter.
@@ -320,7 +320,7 @@ export function frontmatterSizeProblem(frontmatter: Record<string, unknown>): st
  * @returns Partial SkillMetadata populated from the file
  */
 export async function loadSkillMdFile(filePath: string, resources?: SkillResources): Promise<Partial<SkillMetadata>> {
-  const content = await readFile(filePath, 'utf-8');
+  const content = await skillFiles.readFile(filePath, 'utf-8');
   const { frontmatter, body } = parseSkillMdFrontmatter(content);
   const metadata = skillMdFrontmatterToMetadata(frontmatter, body);
 

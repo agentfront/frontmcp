@@ -2,14 +2,12 @@ import { type AuthUiMap } from '@frontmcp/auth';
 import type { FileSource, FileSourceBuild } from '@frontmcp/uipack';
 import { sep } from '@frontmcp/utils';
 
-import { isUrlInstructions, type FrontMcpConfigInput } from '../common';
-import { joinInstance } from '../direct/connect';
+import { isUrlInstructions, type SkillEntry } from '../common';
 import { ResourceNotFoundError } from '../errors';
-import { type ConfigOrServerClass } from '../front-mcp/front-mcp';
 import { type Scope } from '../scope/scope.instance';
 import { readSkillFileByPath, renderServedSkillMd } from '../skill/sep-2640/sep-2640.resource-helpers';
 import { listSkillFilePaths } from '../skill/sep-2640/sep-2640.skill-entry';
-import { SkillInstance } from '../skill/skill.instance';
+import { type SkillInstance } from '../skill/skill.instance';
 import { BUILT_ONCE_SERVING_MODES, toolServingMode } from '../tool/ui/serving-mode-default';
 import { entriesOf } from './build-server-manifest';
 import { bundledWidgetKey } from './bundled-files';
@@ -110,27 +108,25 @@ async function readSkill(scope: Scope, skill: SkillInstance): Promise<ServerSkil
   }
 }
 
-/** @internal The files a server names. With `onSkill`, each skill is read whole after it, for a reader that records its files. */
-export async function listServerFiles(
-  config: ConfigOrServerClass,
+function isDeclaredSkill(skill: SkillEntry): skill is SkillInstance {
+  return 'loadsOwnContent' in skill;
+}
+
+/** The files the scopes of a server name. With `onSkill`, each skill is read whole after it. */
+export async function filesOfScopes(
+  scopes: readonly Scope[],
   root: string,
   onSkill?: (skill: string) => void,
 ): Promise<ServerFiles> {
-  const { instancePromise, release } = joinInstance(config as FrontMcpConfigInput, 'manifest');
-  try {
-    const scopes = (await instancePromise).getScopes() as Scope[];
-    const skills: ServerSkill[] = [];
-    for (const scope of onSkill ? scopes : []) {
-      for (const { entry: skill } of entriesOf([scope], (owner) => owner.skills)) {
-        if (!(skill instanceof SkillInstance)) continue;
-        onSkill?.(skill.fullName);
-        skills.push(await readSkill(scope, skill));
-      }
+  const skills: ServerSkill[] = [];
+  for (const scope of onSkill ? scopes : []) {
+    for (const { entry: skill } of entriesOf([scope], (owner) => owner.skills)) {
+      if (!isDeclaredSkill(skill)) continue;
+      onSkill?.(skill.fullName);
+      skills.push(await readSkill(scope, skill));
     }
-    const widgets: ServerWidget[] = [];
-    for (const scope of scopes) widgets.push(...widgetsOf(scope, root), ...(await authPagesOf(scope, root)));
-    return { widgets, skills };
-  } finally {
-    await release().catch(() => undefined);
   }
+  const widgets: ServerWidget[] = [];
+  for (const scope of scopes) widgets.push(...widgetsOf(scope, root), ...(await authPagesOf(scope, root)));
+  return { widgets, skills };
 }

@@ -14,7 +14,7 @@ import { App, skill, type SkillRecord } from '../../common';
 import { declaredIn } from '../../common/utils/caller-dir.utils';
 import { type Scope } from '../../scope/scope.instance';
 import { skillDir } from '../../skill/skill-directory-loader';
-import * as skillFiles from '../../skill/skill-files';
+import { readSkillFilesWith, skillFiles, type SkillFileStats } from '../../skill/skill-files';
 import { createInMemoryServer } from '../../transport/in-memory-server';
 import {
   bundledPath,
@@ -69,7 +69,7 @@ async function bundleOf(dir: string): Promise<BundledFiles> {
 }
 
 function forgetBundle(): void {
-  skillFiles.readSkillFilesWith();
+  readSkillFilesWith();
   Reflect.deleteProperty(globalThis, COMPILED_WIDGETS);
 }
 
@@ -148,7 +148,7 @@ describe('the widgets of a bundle', () => {
 });
 
 describe('the skill files of a bundle', () => {
-  const describeStats = (stats: skillFiles.SkillFileStats) => ({
+  const describeStats = (stats: SkillFileStats) => ({
     file: stats.isFile(),
     folder: stats.isDirectory(),
     link: stats.isSymbolicLink(),
