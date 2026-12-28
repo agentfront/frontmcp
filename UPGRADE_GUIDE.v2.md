@@ -4801,21 +4801,22 @@ and the callback gets no further event.
 
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-364-used-dpop-proofs-are-kept-in-the-servers-shared-store-and-refused-while-it-does-not-answer)
 
-**Applies when:** a release candidate of 2.0 runs the server with `auth.dpop`, and it has a `redis`, `sqlite`,
-`jobs.store`, `events.store` or `idempotency.store`, or runs on Cloudflare Workers:
+**Applies when:** a release candidate of 2.0 runs the server with `auth.dpop` or `files`, and it has a `redis`,
+`sqlite`, `jobs.store`, `events.store` or `idempotency.store`, or runs on Cloudflare Workers:
 
 ```bash
-rg -n "\bdpop:" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
+rg -n "\b(dpop|files):" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
 ```
 
 **Change:** nothing, when the first store of the list in the full entry is as available as the server has to be: each
 request with a DPoP-bound token writes one key there, and is refused with `503` and `DPOP_PROOF_NOT_CHECKED` while the
-store fails or does not answer within 5 seconds. Otherwise name another store in an option that comes earlier. On a
-Worker without a store, set `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool. Stop
-the instances of the release candidate before the new ones start: neither version reads the proofs the other accepted.
+store fails or does not answer within 5 seconds; the retry of a file upload is then refused with `UPLOAD_NOT_CHECKED`.
+Otherwise name another store in an option that comes earlier. On a Worker without a store, set
+`idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool. Stop the instances of the release
+candidate before the new ones start: neither version reads the proofs and uploads the other accepted.
 
-**Verify:** the start logs no warning about `DPoP proofs`. Send one request with a DPoP proof twice, to two instances: the
-second answers `401` with `invalid_dpop_proof`.
+**Verify:** the start logs no warning about `DPoP proofs` or `File uploads`. Send one request with a DPoP proof twice, to
+two instances: the second answers `401` with `invalid_dpop_proof`.
 
 ### Removals
 

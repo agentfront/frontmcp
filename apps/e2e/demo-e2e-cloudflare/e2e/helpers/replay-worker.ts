@@ -14,6 +14,8 @@ const STORE_CLASS = 'FrontMcpStore';
 const PROTOCOL_20260728 = '2026-07-28';
 const MCP_URL = 'http://localhost/mcp';
 const PUBLISH_SECRET = 'publish-secret-of-the-replay-fixture';
+const VAULT_SECRET = 'vault-secret-of-the-replay-fixture';
+const INVOICE = { id: 'f1', name: 'invoice.txt', mimeType: 'text/plain', size: 11 };
 const encoder = new TextEncoder();
 
 export type ReplayStoreType = 'cloudflare-d1' | 'cloudflare-durable-object';
@@ -61,7 +63,7 @@ export class ReplayWorker {
       compatibilityFlags: ['nodejs_compat'],
       d1Databases: { FRONTMCP_DB: 'replay-e2e' },
       durableObjects: { FRONTMCP_STORE: { className: STORE_CLASS, scriptName, useSQLite: true } },
-      bindings: { STORE_TYPE: storeType, ISSUER_JWKS: { keys: [{ ...publicJwk }] }, PUBLISH_SECRET },
+      bindings: { STORE_TYPE: storeType, ISSUER_JWKS: { keys: [{ ...publicJwk }] }, PUBLISH_SECRET, VAULT_SECRET },
     });
     const open = async () => {
       const miniflare = new Miniflare({
@@ -81,7 +83,7 @@ export class ReplayWorker {
   }
 
   /** A `tools/call` with a token bound to a key, and a new proof by that key. */
-  async toolCall(): Promise<PreparedRequest> {
+  async toolCall(params: { name: string; [param: string]: unknown } = { name: 'whoami' }): Promise<PreparedRequest> {
     const token = await new SignJWT({ cnf: { jkt: this.dpopKey.thumbprint } })
       .setProtectedHeader({ alg: 'ES256', kid: 'idp' })
       .setIssuer('https://idp.example.com')
@@ -91,7 +93,9 @@ export class ReplayWorker {
       .sign(this.issuerKey);
     const _meta = {
       'io.modelcontextprotocol/protocolVersion': PROTOCOL_20260728,
-      'io.modelcontextprotocol/clientCapabilities': {},
+      'io.modelcontextprotocol/clientCapabilities': {
+        extensions: { 'io.modelcontextprotocol/files': { upload: {} } },
+      },
     };
     return {
       url: MCP_URL,
@@ -102,15 +106,24 @@ export class ReplayWorker {
         dpop: await this.dpopKey.proof('POST', MCP_URL, { accessToken: token }),
         'mcp-protocol-version': PROTOCOL_20260728,
         'mcp-method': 'tools/call',
-        'mcp-name': 'whoami',
+        'mcp-name': params.name,
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name: 'whoami', arguments: {}, _meta },
+        params: { arguments: {}, ...params, _meta },
       }),
     };
+  }
+
+  /** The retries of one upload, each with a proof of its own. */
+  async uploadRetries(count: number): Promise<PreparedRequest[]> {
+    const call = { name: 'pay_invoice', arguments: { file: INVOICE } };
+    const { body } = await this.send(await this.toolCall(call), 'isolate-1');
+    const { result } = JSON.parse(body) as { result: { requestState: string } };
+    const { requestState } = result;
+    return Promise.all(Array.from({ length: count }, () => this.toolCall({ ...call, requestState })));
   }
 
   /** A signed request to the events publish endpoint. */

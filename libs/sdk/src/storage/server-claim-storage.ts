@@ -3,18 +3,19 @@ import { createNamespacedStorage, createStorage, MemoryStorageAdapter, type Stor
 
 import { type ScopeEntry } from '../common';
 import { sharedStorageOf } from '../common/metadata/shared-store.metadata';
+import { isLongLivedProcess } from '../duty/lease-store';
 import { ScopeConfigurationError } from '../errors';
 import type { Scope } from '../scope/scope.instance';
 import { idempotencyStorageConfig } from '../tool/idempotency/idempotency-store';
 import { isCloudflareStorage } from './cloudflare-storage';
-import { type OpenClaimStorage } from './shared-claims';
+import { SharedClaims, type OpenClaimStorage } from './shared-claims';
 import { missingWorkerBinding } from './worker-binding';
 
 const DEFAULT_JOBS_KEY_PREFIX = 'mcp:jobs:';
 const DEFAULT_EVENTS_KEY_PREFIX = 'mcp:events:';
 
 /** What a claim is for, which ends the prefix of its key. */
-export type ClaimPurpose = 'webhook' | 'dpop';
+export type ClaimPurpose = 'webhook' | 'dpop' | 'upload';
 
 /** The key prefix of the jobs, under which claims are kept in a store that has no prefix of its own for them. */
 function jobsKeyPrefixOf({ metadata: { redis, jobs } }: ScopeEntry): string {
@@ -33,7 +34,7 @@ function openWith(scope: ScopeEntry, config: StorageConfig, prefix: string): Ope
 }
 
 /** Opens a store in this process's memory, which no other instance sees. */
-export function memoryClaimStorageOf(scope: ScopeEntry, purpose: ClaimPurpose): OpenClaimStorage {
+function memoryClaimStorageOf(scope: ScopeEntry, purpose: ClaimPurpose): OpenClaimStorage {
   return openWith(scope, { type: 'memory' }, `mcp:${purpose}:`);
 }
 
@@ -110,4 +111,28 @@ export function claimsNotShared(what: string, reason: string): string {
     "sqlite for the processes of one machine, or on Cloudflare Workers idempotency: { store: { type: 'cloudflare-d1' } " +
     '}, which needs no idempotent tool.'
   );
+}
+
+/**
+ * The claims of a scope in `firstStore`, else in the server's own store, and in this process's memory when neither can
+ * claim. The log then says so, and at the start of a server without a store whose instances come and go.
+ */
+export function serverClaimsOf(
+  scope: ScopeEntry,
+  purpose: ClaimPurpose,
+  what: string,
+  firstStore?: OpenClaimStorage,
+): SharedClaims {
+  const inMemory = memoryClaimStorageOf(scope, purpose);
+  const store = firstStore ?? claimStorageOf(scope, purpose);
+  if (!store && !isLongLivedProcess()) {
+    scope.logger.warn(claimsNotShared(what, 'the server has no store its instances share'));
+  }
+  let isFirstStore = firstStore !== undefined;
+  return new SharedClaims(store ?? inMemory, (error) => {
+    const serverStore = isFirstStore ? claimStorageOf(scope, purpose) : undefined;
+    isFirstStore = false;
+    if (!serverStore) scope.logger.warn(claimsNotShared(what, `the store can't claim one (${error.message})`));
+    return serverStore ?? inMemory;
+  });
 }

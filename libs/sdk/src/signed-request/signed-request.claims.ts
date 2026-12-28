@@ -4,7 +4,7 @@ import { type FrontMcpLogger, type ScopeEntry } from '../common';
 import { describeThrown } from '../duty/describe-thrown';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { claimsNotShared, claimStorageOf } from '../storage/server-claim-storage';
-import { SharedClaims, type OpenClaimStorage } from '../storage/shared-claims';
+import { CLAIM_CLOCK_SKEW_SECONDS, SharedClaims, type OpenClaimStorage } from '../storage/shared-claims';
 import {
   checkWorkflowWebhookSignature,
   WORKFLOW_WEBHOOK_TOLERANCE_SECONDS,
@@ -13,9 +13,6 @@ import {
   type WorkflowWebhookRefusal,
   type WorkflowWebhookRequest,
 } from '../workflow/trigger/workflow-webhook.signature';
-
-/** How far apart the clocks of two instances may be for a claim to hold on both, in seconds. */
-const CLAIM_CLOCK_SKEW_SECONDS = 60;
 
 /**
  * Why a signed request gets no claim: an earlier one has it, this process remembers as many as it can, or the shared

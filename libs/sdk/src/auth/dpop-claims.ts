@@ -1,16 +1,10 @@
-import { sha256Hex, StorageNotSupportedError } from '@frontmcp/utils';
+import { sha256Hex } from '@frontmcp/utils';
 
 import { type FrontMcpLogger, type ScopeEntry } from '../common';
 import { describeThrown } from '../duty/describe-thrown';
-import { isLongLivedProcess } from '../duty/lease-store';
 import { PublicMcpError } from '../errors';
-import {
-  claimsNotShared,
-  claimStorageOf,
-  memoryClaimStorageOf,
-  tokenClaimStorageOf,
-} from '../storage/server-claim-storage';
-import { SharedClaims, type OpenClaimStorage } from '../storage/shared-claims';
+import { serverClaimsOf, tokenClaimStorageOf } from '../storage/server-claim-storage';
+import { type SharedClaims } from '../storage/shared-claims';
 
 /** The store did not say whether a DPoP proof is new, so the request is refused (503): it may be sent with a new proof. */
 export class DpopProofNotCheckedError extends PublicMcpError {
@@ -35,41 +29,22 @@ export interface CheckedDpopProof {
 
 /** The DPoP proofs a server took, so each one is accepted once by all of its instances that share a store. */
 export class DpopProofClaims {
-  private claims: SharedClaims;
-
-  /** Proofs are kept in `store`; when it can't claim, in the one `otherStore` answers, else in `memory`. */
   constructor(
     private readonly serverName: string,
-    private readonly logger: Pick<FrontMcpLogger, 'warn' | 'error'>,
-    private readonly memory: OpenClaimStorage,
-    store: OpenClaimStorage = memory,
-    private otherStore?: () => OpenClaimStorage | undefined,
-  ) {
-    this.claims = new SharedClaims(store);
-  }
+    private readonly logger: Pick<FrontMcpLogger, 'error'>,
+    private readonly claims: SharedClaims,
+  ) {}
 
   /** Whether the proof is new. @throws DpopProofNotCheckedError when the store does not say */
   async take(proof: CheckedDpopProof): Promise<boolean> {
     const key = sha256Hex(JSON.stringify([this.serverName, proof.issuer ?? null, proof.key]));
     const ttlSeconds = Math.max(1, Math.ceil(proof.ttlMs / 1000));
-    const { claims } = this;
     try {
-      return await claims.take(key, ttlSeconds);
+      return await this.claims.take(key, ttlSeconds);
     } catch (error) {
-      if (error instanceof StorageNotSupportedError) {
-        if (this.claims === claims) this.useNextStore(error);
-        return this.take(proof);
-      }
       this.logger.error(`The store did not say whether a DPoP proof was used: ${describeThrown(error)}`);
       throw new DpopProofNotCheckedError();
     }
-  }
-
-  private useNextStore(error: StorageNotSupportedError): void {
-    const other = this.otherStore?.();
-    this.otherStore = undefined;
-    if (!other) this.logger.warn(claimsNotShared('DPoP proofs', `the store can't claim one (${error.message})`));
-    this.claims = new SharedClaims(other ?? this.memory);
   }
 }
 
@@ -82,19 +57,8 @@ const claimsByScope = new WeakMap<ScopeEntry, DpopProofClaims>();
 export function dpopProofClaimsOf(scope: ScopeEntry): DpopProofClaims {
   const existing = claimsByScope.get(scope);
   if (existing) return existing;
-  const inTokenStorage = tokenClaimStorageOf(scope, 'dpop');
-  const inServerStore = () => claimStorageOf(scope, 'dpop');
-  const store = inTokenStorage ?? inServerStore();
-  if (!store && !isLongLivedProcess()) {
-    scope.logger.warn(claimsNotShared('DPoP proofs', 'the server has no store its instances share'));
-  }
-  const claims = new DpopProofClaims(
-    scope.metadata.info.name,
-    scope.logger,
-    memoryClaimStorageOf(scope, 'dpop'),
-    store,
-    inTokenStorage && inServerStore,
-  );
+  const shared = serverClaimsOf(scope, 'dpop', 'DPoP proofs', tokenClaimStorageOf(scope, 'dpop'));
+  const claims = new DpopProofClaims(scope.metadata.info.name, scope.logger, shared);
   claimsByScope.set(scope, claims);
   return claims;
 }

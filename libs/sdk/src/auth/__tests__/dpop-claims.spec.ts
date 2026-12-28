@@ -13,7 +13,7 @@ import {
 
 import { createTestD1Database } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { type ScopeEntry } from '../../common';
-import { CLAIM_TIMEOUT_MS, type ClaimStorage } from '../../storage/shared-claims';
+import { CLAIM_TIMEOUT_MS, SharedClaims, type ClaimStorage } from '../../storage/shared-claims';
 import { DpopProofClaims, dpopProofClaimsOf } from '../dpop-claims';
 
 const proof = { key: 'dpop:proof-1', issuer: 'https://idp.example.com', ttlMs: 361_000 };
@@ -28,12 +28,7 @@ async function memoryStore(): Promise<MemoryStorageAdapter> {
 
 /** The claims of one instance of the server `serverName` in `store`. */
 const instanceOn = (store: ClaimStorage, serverName = 'desk', logger = loggerOf()) =>
-  new DpopProofClaims(
-    serverName,
-    logger,
-    async () => memoryStore(),
-    async () => store,
-  );
+  new DpopProofClaims(serverName, logger, new SharedClaims(async () => store));
 
 function scopeOf(metadata: Record<string, unknown> = {}, tokenStorageAdapter?: StorageAdapter) {
   const logger = loggerOf();

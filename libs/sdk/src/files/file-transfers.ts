@@ -10,14 +10,7 @@ import {
   type FilesExtensionSettings,
   type UploadTarget,
 } from '@frontmcp/protocol';
-import {
-  base64Decode,
-  base64urlEncode,
-  randomBytes,
-  sha256Base64url,
-  sha256Hex,
-  type RootStorage,
-} from '@frontmcp/utils';
+import { base64Decode, base64urlEncode, randomBytes, sha256Base64url } from '@frontmcp/utils';
 
 import { FILES_DEFAULTS, type FilesOptions } from '../common/metadata/files.metadata';
 import { InvalidRequestParamsError, MissingClientCapabilityError } from '../errors';
@@ -29,6 +22,7 @@ import { areBytesAccepted, isDeclaredTypeAccepted } from './file-type';
 import type { DeclaredFiles } from './files-declaration';
 import { MemoryFileStorage } from './memory-file-storage';
 import type { FileHandle, FileOffer, OfferedFile, ToolFiles } from './tool-files.types';
+import type { UploadClaims } from './upload-claims';
 
 /** The `requestState` value that records the upload request a call was issued. */
 const UPLOAD_RECORD = 'io.modelcontextprotocol/files';
@@ -79,28 +73,6 @@ export interface FileCall {
 interface UploadRecord {
   exp: number;
   files: Array<{ id: string; key: string; size: number; mimeType: string }>;
-}
-
-function secondsLeft(record: UploadRecord): number {
-  return Math.ceil((record.exp - Date.now()) / 1000);
-}
-
-/** Atomic "first one wins" marks in storage every instance shares. */
-export interface ClaimStore {
-  claim(key: string, ttlSeconds: number): Promise<boolean>;
-  close(): Promise<void>;
-}
-
-/** A claim store on a `@frontmcp/utils` storage: `set` with `ifNotExists`, read back to see who won. */
-export function claimStoreOf(storage: Pick<RootStorage, 'get' | 'set' | 'disconnect'>): ClaimStore {
-  return {
-    async claim(key, ttlSeconds) {
-      const mark = base64urlEncode(randomBytes(16));
-      await storage.set(key, mark, { ifNotExists: true, ttlSeconds: Math.max(1, ttlSeconds) });
-      return (await storage.get(key)) === mark;
-    },
-    close: () => storage.disconnect(),
-  };
 }
 
 export function resolveFilesSettings(options: boolean | FilesOptions, runtime: 'browser' | 'server'): FilesSettings {
@@ -266,10 +238,10 @@ export class FileTransfers {
   constructor(
     readonly settings: FilesSettings,
     readonly storage: FileStorage,
-    private readonly claims: ClaimStore,
+    private readonly claims?: UploadClaims,
   ) {}
 
-  static create(options: boolean | FilesOptions, runtime: 'browser' | 'server', claims: ClaimStore): FileTransfers {
+  static create(options: boolean | FilesOptions, runtime: 'browser' | 'server', claims?: UploadClaims): FileTransfers {
     const storage = (typeof options === 'object' && options.storage) || new MemoryFileStorage();
     return new FileTransfers(resolveFilesSettings(options, runtime), storage, claims);
   }
@@ -344,9 +316,8 @@ export class FileTransfers {
     );
   }
 
-  dispose(): Promise<void> {
+  dispose(): void {
     this.storage.dispose?.();
-    return this.claims.close();
   }
 
   private checkedInputs(argumentsOfCall: FileArgument[]): Array<{ input: FileInput; argument: FileArgument }> {
@@ -524,14 +495,14 @@ export class FileTransfers {
       handles.push(new CheckedFile(input.id, input, bytes.byteLength, async () => bytes));
     }
     if (call.unsafeToRepeat) await this.consume(exchange, record);
-    if (!(await this.claims.claim(`counted:${record.files[0].key}`, secondsLeft(record)))) await call.countCall();
+    if (!(await this.claims?.take('counted', record.files[0].key, record.exp))) await call.countCall();
     exchange.expireStateAt(record.exp);
     return handles;
   }
 
   private async consume(exchange: FilesExchange, record: UploadRecord): Promise<void> {
     const state = exchange.receivedRequestState ?? '';
-    if (!(await this.claims.claim(`consumed:${sha256Hex(state)}`, secondsLeft(record)))) {
+    if (!(await this.claims?.take('consumed', state, record.exp))) {
       throw new InvalidRequestParamsError('requestState was already used: start a new call');
     }
   }

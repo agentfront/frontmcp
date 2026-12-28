@@ -1,10 +1,10 @@
-// DPoP proofs and signed requests accepted once, remembered in the store the STORE_TYPE variable names.
+// DPoP proofs, signed requests and uploads accepted once, remembered in the store the STORE_TYPE variable names.
 import 'reflect-metadata';
 
 import { env } from 'cloudflare:workers';
 
 import { createEdgeMcp } from '@frontmcp/edge';
-import { App, event, Tool, ToolContext, z } from '@frontmcp/sdk';
+import { App, event, fileInput, Tool, ToolContext, z, type FileStorage } from '@frontmcp/sdk';
 
 const {
   STORE_TYPE: type,
@@ -25,7 +25,28 @@ class WhoAmITool extends ToolContext {
   }
 }
 
-@App({ id: 'cf-replay-app', name: 'cf-replay-app', tools: [WhoAmITool], events: [orderCreated] })
+@Tool({ name: 'pay_invoice', description: 'Pays an uploaded invoice', inputSchema: { file: fileInput() } })
+class PayInvoiceTool extends ToolContext {
+  async execute() {
+    return { paid: true };
+  }
+}
+
+/** Stands for an object store that every isolate reaches and that the client sent the bytes to. */
+const invoice = new TextEncoder().encode('one invoice');
+const objectStore: FileStorage = {
+  targets: 'url',
+  createUploadTarget: async ({ key }) => ({ url: `https://files.example.com/${key}` }),
+  readUpload: async () => ({ size: invoice.byteLength, bytes: async () => invoice }),
+  createDownloadTarget: async () => undefined,
+};
+
+@App({
+  id: 'cf-replay-app',
+  name: 'cf-replay-app',
+  tools: [WhoAmITool, PayInvoiceTool],
+  events: [orderCreated],
+})
 class CfReplayApp {}
 
 const mcp = createEdgeMcp({
@@ -41,6 +62,7 @@ const mcp = createEdgeMcp({
   },
   tasks: { enabled: false },
   events: { enabled: true, publishEndpoint: { enabled: true, secret } },
+  files: { storage: objectStore },
   idempotency: { store: { type } },
 });
 

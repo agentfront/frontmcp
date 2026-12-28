@@ -1,7 +1,7 @@
 /**
- * E2E: DPoP proofs and signed requests at a Worker that names a store in `idempotency.store`.
+ * E2E: DPoP proofs, signed requests and uploads at a Worker that names a store in `idempotency.store`.
  *
- * Two isolates of one bundle run in workerd on one D1 database or Durable Object. Each proof and each signed request is
+ * Two isolates of one bundle run in workerd on one D1 database or Durable Object. Each proof, request and upload is
  * accepted once, whichever isolates get it, at the same moment or after both were stopped and started again.
  */
 import { rm } from '@frontmcp/utils';
@@ -53,12 +53,28 @@ describe.each<ReplayStoreType>(['cloudflare-d1', 'cloudflare-durable-object'])('
     }
   });
 
-  it('refuse a used proof and a used signed request after both are stopped and started again', async () => {
+  it('run a tool once in every round of upload retries sent to both at the same moment', async () => {
+    for (let round = 1; round <= ROUNDS; round++) {
+      const retries = await worker.uploadRetries(4);
+
+      const answers = await Promise.all(
+        retries.map((retry, index) => worker.send(retry, ISOLATES[index % ISOLATES.length])),
+      );
+
+      const bodies = answers.map(({ body }) => body);
+      expect({ round, paid: bodies.filter((body) => body.includes('"paid":true')).length }).toEqual({ round, paid: 1 });
+      expect(bodies.filter((body) => body.includes('requestState was already used'))).toHaveLength(3);
+    }
+  });
+
+  it('refuse a used proof, signed request and upload retry after both are stopped and started again', async () => {
     const call = await worker.toolCall();
     const publish = worker.signedPublish('order-restart');
+    const [retry, ...laterRetries] = await worker.uploadRetries(3);
     const served = await worker.send(call, 'isolate-1');
     expect(served.body).toContain('"sub":"ada"');
     expect((await worker.send(publish, 'isolate-1')).status).toBe(202);
+    expect((await worker.send(retry, 'isolate-1')).body).toContain('"paid":true');
 
     await worker.restart();
 
@@ -66,6 +82,9 @@ describe.each<ReplayStoreType>(['cloudflare-d1', 'cloudflare-durable-object'])('
       expect((await worker.send(call, isolate)).status).toBe(401);
       expect((await worker.send(publish, isolate)).status).toBe(401);
       expect((await worker.send(await worker.toolCall(), isolate)).status).toBe(200);
+    }
+    for (const [index, laterRetry] of laterRetries.entries()) {
+      expect((await worker.send(laterRetry, ISOLATES[index])).body).toContain('requestState was already used');
     }
   }, 60_000);
 });

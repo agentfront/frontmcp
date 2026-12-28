@@ -5,6 +5,9 @@ import { outlasts } from '../provider/provider.lifecycle';
 /** How long a request waits for the store to answer its claim. */
 export const CLAIM_TIMEOUT_MS = 5_000;
 
+/** How far apart the clocks of two instances may be for a claim to hold on both, in seconds. */
+export const CLAIM_CLOCK_SKEW_SECONDS = 60;
+
 export type ClaimStorage = Pick<NamespacedStorage, 'get' | 'set' | 'setIfAbsent'>;
 
 /**
@@ -23,13 +26,31 @@ interface OpenedClaimStorage {
 export class SharedClaims {
   private opened?: OpenedClaimStorage;
 
-  constructor(private readonly open: OpenClaimStorage) {}
+  /** A store that has no write for one caller only is replaced by the one `otherStore` answers, if given. */
+  constructor(
+    private open: OpenClaimStorage,
+    private readonly otherStore?: (error: StorageNotSupportedError) => OpenClaimStorage,
+  ) {}
 
   /**
    * Whether this call took `key`, which no other can for `ttlSeconds`: one write that succeeds for one caller only.
    * Throws when the store fails, or does not answer within {@link CLAIM_TIMEOUT_MS}.
    */
   async take(key: string, ttlSeconds: number): Promise<boolean> {
+    const { open } = this;
+    try {
+      return await this.takeInStore(key, ttlSeconds);
+    } catch (error) {
+      if (!this.otherStore || !(error instanceof StorageNotSupportedError)) throw error;
+      if (this.open === open) {
+        this.open = this.otherStore(error);
+        this.opened = undefined;
+      }
+      return this.take(key, ttlSeconds);
+    }
+  }
+
+  private async takeInStore(key: string, ttlSeconds: number): Promise<boolean> {
     const opening = this.openedStorage();
     let open = false;
     let taken = false;

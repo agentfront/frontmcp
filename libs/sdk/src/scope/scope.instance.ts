@@ -2061,12 +2061,10 @@ export class Scope extends ScopeEntry {
     if (!options) return;
     const { checkFileArguments, setUpFileTransfers } = await import('../files/files-scope.helper.js');
     checkFileArguments(this.scopeTools.getTools(true), this.logger);
-    this._files = await setUpFileTransfers({
+    this._files = setUpFileTransfers({
+      scope: this,
       options,
       runtime: getRuntimeContext().runtime === 'browser' ? 'browser' : 'server',
-      redis: this.metadata.redis,
-      sqlite: this.topLevelSqlite,
-      logger: this.logger,
       entryPath: this.entryPath,
       routeBase: this.routeBase,
       registerRoutes:
