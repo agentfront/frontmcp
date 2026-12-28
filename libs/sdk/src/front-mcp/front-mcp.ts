@@ -1,7 +1,14 @@
 import type { RequestListener } from 'node:http';
 
 import { StdioServerTransport } from '@frontmcp/protocol';
-import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, startSharedWork } from '@frontmcp/utils';
+import {
+  getEnv,
+  getEnvFlag,
+  getRuntimeContext,
+  isEdgeRuntime,
+  setWorkerBindings,
+  startSharedWork,
+} from '@frontmcp/utils';
 
 import { channelCapabilitiesOf } from '../channel/channel.utils';
 import {
@@ -806,6 +813,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // bindings (KV, D1, R2, Durable Objects). The memoizing wrapper used to drop
     // both, which made them unreachable through the decorator-build path.
     return async (request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> => {
+      // A store named by a Worker binding may look for it while the server is built.
+      setWorkerBindings(env);
       let inner: WebFetchHandler;
       try {
         inner = await server.get();
