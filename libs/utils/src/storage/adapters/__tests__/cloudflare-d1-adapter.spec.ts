@@ -11,26 +11,38 @@ import { createGlobMatcher } from '../../utils/pattern';
 import { setWorkerBindings } from '../cloudflare-bindings';
 import { CloudflareD1StorageAdapter } from '../cloudflare-d1';
 
-function sqliteD1(): CloudflareD1Database & { statements: string[]; planOf(sql: string): string } {
+interface SqliteD1 extends CloudflareD1Database {
+  statements: string[];
+  /** The values bound to each of the `statements`. */
+  bound: unknown[][];
+  planOf(sql: string): string;
+}
+
+function sqliteD1(): SqliteD1 {
   const db = new DatabaseSync(':memory:');
   const statements: string[] = [];
+  const bound: unknown[][] = [];
   const prepared = (sql: string, values: unknown[] = []): CloudflareD1PreparedStatement => ({
     bind: (...next: unknown[]) => prepared(sql, next),
     first: async <Row>() => {
       statements.push(sql);
+      bound.push(values);
       return ((db.prepare(sql).all(...(values as never[]))[0] as Row | undefined) ?? null) as Row | null;
     },
     all: async <Row>() => {
       statements.push(sql);
+      bound.push(values);
       return { results: db.prepare(sql).all(...(values as never[])) as Row[] };
     },
     run: async () => {
       statements.push(sql);
+      bound.push(values);
       return { meta: { changes: Number(db.prepare(sql).run(...(values as never[])).changes) } };
     },
   });
   return {
     statements,
+    bound,
     planOf: (sql) =>
       db
         .prepare(`EXPLAIN QUERY PLAN ${sql}`)
@@ -295,6 +307,22 @@ describe('CloudflareD1StorageAdapter', () => {
     const listing = database.statements.filter((sql) => sql.startsWith('SELECT key FROM'));
 
     expect(listing.map(database.planOf)).toEqual(['SEARCH frontmcp_kv USING PRIMARY KEY (key>? AND key<?)']);
+  });
+
+  it.each([
+    ['ab', ['ab', 'ac']],
+    ['\ud7ff', ['\ud7ff', '\ue000']],
+    ['\uffff', ['\uffff', '\u{10000}']],
+    ['a\u{10ffff}', ['a\u{10ffff}', 'b']],
+    ['\u{10ffff}', ['\u{10ffff}']],
+    ['', ['']],
+  ])('reads up to the first key after those that start with %j', async (prefix, bounds) => {
+    const { adapter, database } = await connected();
+    await adapter.keys(`${prefix}*`);
+
+    const listing = database.statements.findIndex((sql) => sql.startsWith('SELECT key FROM'));
+
+    expect(database.bound[listing]).toEqual([...bounds, expect.any(Number)]);
   });
 
   it('keeps a committed write when the expired-row cleanup fails', async () => {
