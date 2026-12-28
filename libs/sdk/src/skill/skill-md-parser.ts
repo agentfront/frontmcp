@@ -100,6 +100,8 @@ export function skillMdFrontmatterToMetadata(
   // Direct string mappings
   if (typeof frontmatter['id'] === 'string') result.id = frontmatter['id'];
   if (typeof frontmatter['name'] === 'string') result.name = frontmatter['name'];
+  const sizeProblem = frontmatterSizeProblem(frontmatter);
+  if (sizeProblem) throw new InvalidSkillError(result.name ?? 'SKILL.md', sizeProblem);
   if (typeof frontmatter['description'] === 'string') result.description = frontmatter['description'];
   if (typeof frontmatter['license'] === 'string') result.license = frontmatter['license'];
   if (typeof frontmatter['compatibility'] === 'string') result.compatibility = frontmatter['compatibility'];
@@ -148,7 +150,7 @@ export function skillMdFrontmatterToMetadata(
     const specMeta: Record<string, string> = {};
     for (const [key, val] of Object.entries(meta)) {
       if (typeof val === 'string') specMeta[key] = val;
-      else specMeta[key] = metadataJson(result.name, key, val);
+      else specMeta[key] = JSON.stringify(val);
     }
     result.specMetadata = specMeta;
   }
@@ -268,7 +270,7 @@ export function skillMdFrontmatterToMetadata(
   for (const [key, val] of Object.entries(frontmatter)) {
     if (!knownKeys.has(key) && val !== undefined) {
       if (!result.specMetadata) result.specMetadata = {};
-      result.specMetadata[key] = typeof val === 'string' ? val : metadataJson(result.name, key, val);
+      result.specMetadata[key] = typeof val === 'string' ? val : JSON.stringify(val);
     }
   }
 
@@ -280,22 +282,30 @@ export function skillMdFrontmatterToMetadata(
   return result;
 }
 
-/** The most characters a frontmatter value may take as JSON; a YAML alias counts each time it repeats a value. */
-const MAX_METADATA_JSON_LENGTH = 1_000_000;
+/** The most characters a frontmatter may take as JSON; a YAML alias counts each time it repeats a value. */
+const MAX_FRONTMATTER_JSON_LENGTH = 1_000_000;
 
-/** `value` as JSON, refused before it is built when YAML aliases repeat it past {@link MAX_METADATA_JSON_LENGTH}. */
-function metadataJson(skillName: string | undefined, key: string, value: unknown): string {
+/** What is wrong with a frontmatter over {@link MAX_FRONTMATTER_JSON_LENGTH}, counted without building its JSON. */
+export function frontmatterSizeProblem(frontmatter: Record<string, unknown>): string | undefined {
   let length = 0;
-  return JSON.stringify(value, (name: string, item: unknown) => {
-    length += name.length + (typeof item === 'string' ? item.length : 8);
-    if (length > MAX_METADATA_JSON_LENGTH) {
-      throw new InvalidSkillError(
-        skillName ?? 'SKILL.md',
-        `frontmatter field "${key}" is over ${MAX_METADATA_JSON_LENGTH} characters as JSON (YAML aliases count each repeat); make it smaller`,
-      );
+  for (const [field, fieldValue] of Object.entries(frontmatter)) {
+    length += field.length;
+    const uncounted = [fieldValue];
+    while (uncounted.length > 0) {
+      const value = uncounted.pop();
+      length += typeof value === 'string' ? value.length : 8;
+      if (typeof value === 'object' && value !== null) {
+        for (const [key, item] of Object.entries(value)) {
+          length += key.length;
+          uncounted.push(item);
+        }
+      }
+      if (length > MAX_FRONTMATTER_JSON_LENGTH) {
+        return `the frontmatter is over ${MAX_FRONTMATTER_JSON_LENGTH} characters as JSON at its field "${field}" (YAML aliases count each repeat); make it smaller`;
+      }
     }
-    return item;
-  });
+  }
+  return undefined;
 }
 
 /**

@@ -7,7 +7,7 @@
  */
 import type { JSONWebKeySet } from 'jose';
 
-import { isRedirectResponse, trimTrailing } from '@frontmcp/utils';
+import { isRedirectResponse, ReceivedBytes, trimTrailing } from '@frontmcp/utils';
 
 import { JWT_BEARER_GRANT_TYPE } from '../assertion-grants/assertion-grants.constants';
 import { verifyClientAssertion, type ClientAssertionCheck } from './cimd-client-assertion';
@@ -556,7 +556,7 @@ export class CimdService {
       return new TextDecoder().decode(buffer);
     }
 
-    const chunks: Uint8Array[] = [];
+    const received = new ReceivedBytes(maxBytes);
     let totalBytes = 0;
 
     try {
@@ -570,21 +570,13 @@ export class CimdService {
           throw new CimdResponseTooLargeError(clientId, maxBytes, totalBytes);
         }
 
-        chunks.push(value);
+        received.add(value);
       }
     } finally {
       reader.releaseLock();
     }
 
-    // Combine chunks and decode
-    const combined = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      combined.set(chunk, offset);
-      offset += chunk.length;
-    }
-
-    return new TextDecoder().decode(combined);
+    return new TextDecoder().decode(received.take());
   }
 
   /**

@@ -32,6 +32,7 @@ export {
   SERVER_DRAIN_MS,
   withRequestTimeouts,
 } from './host-adapter.shared';
+export { joinSmallPieces } from './node-http/joined-pieces';
 export { keepBodyBytes, utf8JsonParserWith } from './utf8-json.body';
 
 /** The built-in node:http host: every request served without Express. */

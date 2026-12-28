@@ -5,7 +5,7 @@
  * @module @frontmcp/plugin-approval
  */
 
-import { isRedirectResponse } from '@frontmcp/utils';
+import { isRedirectResponse, ReceivedBytes } from '@frontmcp/utils';
 
 /** How long the plugin waits for an approval system to answer one request. */
 export const OUTBOUND_TIMEOUT_MS = 10_000;
@@ -42,7 +42,7 @@ async function readBounded(response: Response): Promise<string> {
   if (!response.body) return '';
 
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const bytes = new ReceivedBytes(OUTBOUND_MAX_RESPONSE_BYTES);
   let received = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -52,15 +52,9 @@ async function readBounded(response: Response): Promise<string> {
       await reader.cancel();
       throw new OutboundRequestError(`answered with more than ${OUTBOUND_MAX_RESPONSE_BYTES} bytes`);
     }
-    chunks.push(value);
+    bytes.add(value);
   }
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
+  return new TextDecoder().decode(bytes.take());
 }
 
 function failureCode(error: unknown): string {
