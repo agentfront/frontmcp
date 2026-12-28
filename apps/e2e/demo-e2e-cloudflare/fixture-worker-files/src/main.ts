@@ -34,6 +34,7 @@ class SupportApp {}
     mode: 'local',
     requireRegisteredClients: false,
     requireEmail: false,
+    login: { unverified: true },
     ui: { login: './auth/sign-in.tsx' },
   },
   http: { entryPath: '/mcp' },

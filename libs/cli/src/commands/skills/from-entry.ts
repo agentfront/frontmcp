@@ -37,13 +37,20 @@ export class BootTimeoutError extends Error {
   }
 }
 
-/** The extraction, or a rejection once `timeoutMs` passes: a boot that waits forever must not hang the build. */
-export function withinBootTimeout<T>(extraction: Promise<T>, timeoutMs: number): Promise<T> {
+/**
+ * What `extract` reads, or a rejection once `timeoutMs` passes: a boot that waits forever must not hang the build. The
+ * signal tells `extract` that nobody waits for it anymore.
+ */
+export function withinBootTimeout<T>(extract: (stopped: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+  const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new BootTimeoutError(timeoutMs)), timeoutMs);
+    timer = setTimeout(() => {
+      stop.abort();
+      reject(new BootTimeoutError(timeoutMs));
+    }, timeoutMs);
   });
-  return Promise.race([extraction, timedOut]).finally(() => clearTimeout(timer));
+  return Promise.race([extract(stop.signal), timedOut]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -92,7 +99,10 @@ export async function extractProjectSchema(opts: FromEntryOptions): Promise<Extr
     const sourceMapsEnabled = process.sourceMapsEnabled;
     process.setSourceMapsEnabled(true);
     try {
-      return await withinBootTimeout(extractSchemas(bundlePath), opts.bootTimeoutMs ?? EXTRACT_BOOT_TIMEOUT_MS);
+      return await withinBootTimeout(
+        (stopped) => extractSchemas(bundlePath, undefined, stopped),
+        opts.bootTimeoutMs ?? EXTRACT_BOOT_TIMEOUT_MS,
+      );
     } finally {
       process.setSourceMapsEnabled(sourceMapsEnabled);
     }

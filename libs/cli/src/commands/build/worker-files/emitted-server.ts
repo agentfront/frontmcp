@@ -136,7 +136,10 @@ export async function readEmittedServer(
       },
       plugins: [emittedServerPlugin(modules)],
     });
-    return await withinBootTimeout(extractSchemas(bundlePath, whileBooted), EXTRACT_BOOT_TIMEOUT_MS);
+    return await withinBootTimeout(
+      (stopped) => extractSchemas(bundlePath, whileBooted, stopped),
+      EXTRACT_BOOT_TIMEOUT_MS,
+    );
   } finally {
     await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }

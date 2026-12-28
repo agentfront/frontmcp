@@ -54,6 +54,9 @@ The boot reads the server; it does not run it:
 - The same holds for an app with an `auth` of its own: its `tokenStorage` and `secureStore` are not opened, and neither
   is the Redis cache of `auth.cimd`. With `auth.mode: 'remote'`, the build asks the provider for nothing: it reads no
   metadata and registers no client.
+- No `JWT_SECRET` is needed. In a shell without one, the build starts a server with `auth.mode: 'local'` or `'remote'`
+  with a random stand-in, new for each start and gone once the server is up. `onBootstrap()` runs while it is set, so
+  it must not write anything signed or encrypted with `JWT_SECRET`. The server you run still needs its own.
 - No plugin store is opened either: a provider made with `storeProvider()` is not built, and what injects it gets a
   stand-in that throws `StoreNotOpenedInBuildError` (`STORE_NOT_OPENED_IN_BUILD`) when it is called. The stores of
   `CachePlugin`, `RememberPlugin`, `ApprovalPlugin` and `ResultHandlesPlugin`, and `sqliteStorageProvider()`, are

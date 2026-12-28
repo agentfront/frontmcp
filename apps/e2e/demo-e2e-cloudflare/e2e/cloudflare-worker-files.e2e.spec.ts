@@ -3,7 +3,7 @@
  * its `auth.ui` pages and the files of its skills, is in its Worker: on the default compatibility date and a current one,
  * with workerd's file system and without it.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -16,6 +16,7 @@ const FIXTURE_DIR = path.resolve(__dirname, '..', 'fixture-worker-files');
 const FRONTMCP_BIN = path.join(ROOT_DIR, 'libs', 'cli', 'dist', 'src', 'core', 'cli.js');
 const WRANGLER_BIN = path.join(ROOT_DIR, 'node_modules', '.bin', 'wrangler');
 const SKILLS_DIR = path.join(FIXTURE_DIR, 'src', 'skills');
+const SECRET_RECORDER = path.join(__dirname, 'helpers', 'record-jwt-secret.cjs');
 
 const RUNTIMES = [
   { runtime: 'the default compatibility date', date: '2024-11-11', flags: [] },
@@ -49,12 +50,110 @@ interface Reply {
   error?: { code: number; message: string };
 }
 
-function buildWorker(projectDir: string): string {
-  return execFileSync('node', [FRONTMCP_BIN, 'build', '--target', 'cloudflare'], {
-    cwd: projectDir,
-    env: { ...process.env, FRONTMCP_LOG_LEVEL: 'error', NO_COLOR: '1' },
-    encoding: 'utf8',
-  });
+interface Build {
+  output: string;
+  projectDir: string;
+  outDir: string;
+  /** Each `JWT_SECRET` the build gave itself, and `''` for each one it took away. */
+  secrets: string[];
+}
+
+/** Builds as a user's shell does: without the `NODE_ENV` of Jest, and without the secrets that only the server has. */
+function build(projectDir: string, target: string): Build {
+  const { NODE_ENV: _nodeEnv, JWT_SECRET: _jwtSecret, ...env } = process.env;
+  const outDir = path.join(projectDir, 'dist', target);
+  fs.rmSync(outDir, { recursive: true, force: true });
+  const recordDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frontmcp-recorded-secrets-'));
+  const recordFile = path.join(recordDir, 'secrets');
+  try {
+    const { status, stdout, stderr } = spawnSync('node', [FRONTMCP_BIN, 'build', '--target', target], {
+      cwd: projectDir,
+      env: {
+        ...env,
+        FRONTMCP_LOG_LEVEL: 'error',
+        NO_COLOR: '1',
+        NODE_OPTIONS: `--require ${SECRET_RECORDER}`,
+        RECORDED_SECRETS_FILE: recordFile,
+      },
+      encoding: 'utf8',
+    });
+    const output = `${stdout}${stderr}`;
+    if (status !== 0) throw new Error(output);
+    const secrets = fs.existsSync(recordFile) ? fs.readFileSync(recordFile, 'utf8').split('\n').slice(0, -1) : [];
+    return { output, projectDir, outDir, secrets };
+  } finally {
+    fs.rmSync(recordDir, { recursive: true, force: true });
+  }
+}
+
+/** A small project below the fixture's output that signs its users in, for the targets that compile to CommonJS. */
+function writeSignInProject(): string {
+  const projectDir = path.join(FIXTURE_DIR, 'dist', 'sign-in-project');
+  fs.rmSync(projectDir, { recursive: true, force: true });
+  fs.mkdirSync(projectDir, { recursive: true });
+  const compilerOptions = {
+    target: 'es2022',
+    module: 'commonjs',
+    moduleResolution: 'node10',
+    ignoreDeprecations: '6.0',
+    experimentalDecorators: true,
+    emitDecoratorMetadata: true,
+    skipLibCheck: true,
+  };
+  const files = {
+    'package.json': JSON.stringify({ name: 'sign-in-project', version: '1.0.0', main: 'main.ts' }),
+    'tsconfig.json': JSON.stringify({ compilerOptions, files: ['main.ts'] }),
+    'frontmcp.config.js': `module.exports = { name: 'sign-in-project', entry: './main.ts', deployments: [{ target: 'node' }] };`,
+    'main.ts': `import 'reflect-metadata';
+import { App, FrontMcp, Tool, ToolContext } from '@frontmcp/sdk';
+
+@Tool({ name: 'stock', description: 'Counts the stock', inputSchema: {} })
+class StockTool extends ToolContext {
+  async execute() {
+    return 'plenty';
+  }
+}
+
+@App({ id: 'store', name: 'Store', tools: [StockTool] })
+class StoreApp {}
+
+@FrontMcp({
+  info: { name: 'sign-in-project', version: '1.0.0' },
+  apps: [StoreApp],
+  auth: { mode: 'local', requireEmail: false, login: { unverified: true } },
+})
+export default class Server {}
+`,
+  };
+  for (const [name, content] of Object.entries(files)) fs.writeFileSync(path.join(projectDir, name), content);
+  return projectDir;
+}
+
+/** What all files of a folder hold. */
+function contentsOf(dir: string): string {
+  return fs
+    .readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
+    .join('\n');
+}
+
+/** Each start of the server in a build has a secret of its own, taken away again, and written and printed nowhere. */
+function expectNoSecretOf({ output, projectDir, secrets }: Build): void {
+  const standIns = secrets.filter((secret) => secret !== '');
+  expect(standIns.length).toBeGreaterThan(0);
+  expect(new Set(standIns).size).toBe(standIns.length);
+  expect(secrets).toEqual(standIns.flatMap(() => [expect.stringMatching(/^[0-9a-f]{64}$/), '']));
+
+  const written = contentsOf(projectDir);
+  for (const standIn of standIns) {
+    const encoded = [
+      standIn,
+      Buffer.from(standIn, 'hex').toString('base64'),
+      Buffer.from(standIn).toString('base64url'),
+    ];
+    expect(encoded.filter((trace) => written.includes(trace) || output.includes(trace))).toEqual([]);
+  }
 }
 
 function bundleWorker(projectDir: string): string {
@@ -202,12 +301,13 @@ class LocalWorker {
 }
 
 describe('the widget and skill files of a server on Cloudflare Workers (workerd)', () => {
+  let workerBuild: Build;
   let buildOutput: string;
   let bundleDir: string;
 
   beforeAll(() => {
-    fs.rmSync(path.join(FIXTURE_DIR, 'dist'), { recursive: true, force: true });
-    buildOutput = buildWorker(FIXTURE_DIR);
+    workerBuild = build(FIXTURE_DIR, 'cloudflare');
+    buildOutput = workerBuild.output;
     bundleDir = bundleWorker(FIXTURE_DIR);
   }, 170000);
 
@@ -238,15 +338,23 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
   });
 
   it('holds no folder of the machine that built it', () => {
-    const output = fs
-      .readdirSync(path.join(FIXTURE_DIR, 'dist/cloudflare'), { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile())
-      .map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
-      .join('\n');
+    const output = contentsOf(workerBuild.outDir);
 
     expect(output).toContain('/frontmcp-project/src/skills/handbook/SKILL.md');
     expect(output).not.toContain(ROOT_DIR);
     expect(output).not.toContain(os.homedir());
+  });
+
+  it('holds nothing of the secret the build started the server with', () => expectNoSecretOf(workerBuild));
+
+  it.each(['node', 'vercel'])('builds for %s in the same shell, and leaves nothing of its secret', (target) => {
+    const other = build(writeSignInProject(), target);
+
+    expectNoSecretOf(other);
+    const manifest = fs.readFileSync(path.join(other.outDir, 'frontmcp.manifest.json'), 'utf8');
+    expect((JSON.parse(manifest) as { tools: Array<{ name: string }> }).tools.map(({ name }) => name)).toEqual([
+      'stock',
+    ]);
   });
 
   describe.each(RUNTIMES)('on $runtime', ({ date, flags }) => {
@@ -374,7 +482,7 @@ describe('a server that names files the build cannot bundle', () => {
     fs.writeFileSync(path.join(handbook, '.env.local'), 'NAME=value\n');
     fs.symlinkSync(path.join(FIXTURE_DIR, 'package.json'), path.join(handbook, 'package.json'));
     fs.symlinkSync('../review-notes/notes.md', path.join(handbook, 'neighbour.md'));
-    buildOutput = buildWorker(projectDir);
+    buildOutput = build(projectDir, 'cloudflare').output;
     bundleDir = bundleWorker(projectDir);
     worker = await LocalWorker.start(bundleDir, '2024-11-11', []);
   }, 170000);

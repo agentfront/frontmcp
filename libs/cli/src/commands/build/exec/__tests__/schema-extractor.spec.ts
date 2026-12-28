@@ -80,6 +80,52 @@ describe('extractSchemas file logging (#642)', () => {
   });
 });
 
+describe('extractSchemas and JWT_SECRET', () => {
+  const configured = process.env['JWT_SECRET'];
+
+  beforeEach(() => {
+    delete process.env['JWT_SECRET'];
+  });
+
+  afterAll(() => {
+    if (configured === undefined) delete process.env['JWT_SECRET'];
+    else process.env['JWT_SECRET'] = configured;
+  });
+
+  it('starts a server with a stand-in, and reads it without one', async () => {
+    const seen: Record<string, string | undefined> = {};
+    mockConnect.mockImplementationOnce(async () => {
+      seen['start'] = process.env['JWT_SECRET'];
+      return mockClient;
+    });
+    mockListTools.mockImplementationOnce(async () => {
+      seen['list'] = process.env['JWT_SECRET'];
+      return { tools: [] };
+    });
+
+    await extractSchemas('/fake/bundle.js', async () => {
+      seen['whileBooted'] = process.env['JWT_SECRET'];
+    });
+
+    expect(seen).toEqual({ start: expect.stringMatching(/^[0-9a-f]{64}$/), whileBooted: undefined, list: undefined });
+    expect(process.env['JWT_SECRET']).toBeUndefined();
+  });
+
+  it('takes the stand-in away when the caller stops waiting for the server', async () => {
+    const stop = new AbortController();
+    mockConnect.mockImplementationOnce(() => {
+      stop.abort();
+      return new Promise(() => undefined);
+    });
+
+    void extractSchemas('/fake/bundle.js', undefined, stop.signal);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(mockConnect).toHaveBeenCalledTimes(1);
+    expect(process.env['JWT_SECRET']).toBeUndefined();
+  });
+});
+
 describe('extractSchemas flags (#1041)', () => {
   it('loads the bundle as a build reads it, then puts the flags back', async () => {
     await extractSchemas('/fake/flags-bundle.js');

@@ -80,7 +80,7 @@ A Worker has no file system and can't run esbuild. The build therefore puts into
 
 Write the paths as for Node.js: `fileURLToPath(new URL('./chart.widget.tsx', import.meta.url))`, or a path from the project folder. This works with every `compatibility_date`. A path made with `process.cwd()` doesn't. For a server that names files, the build writes each module's path below `/frontmcp-project` in place of `import.meta.url`, `__dirname` and `__filename`, in your own modules only.
 
-To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`, and with `--no-manifest` too when your own code names files. That start runs your modules, your providers and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. If the server can't start, for example without an environment variable it needs, the build warns, bundles no files and goes on.
+To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`, and with `--no-manifest` too when your own code names files. That start runs your modules, your providers and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. It needs no `JWT_SECRET`: without one, the build starts the server with a random stand-in, so `onBootstrap()` must not write anything signed (see `build-manifest`). If the server can't start, for example without another environment variable it needs, the build warns, bundles no files and goes on.
 
 The output lists each bundled file with its size. For each file it leaves out, it names the tool, page or skill and the reason:
 

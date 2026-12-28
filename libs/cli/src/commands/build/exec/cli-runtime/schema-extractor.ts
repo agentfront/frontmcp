@@ -7,6 +7,7 @@
 import { pathToFileURL } from 'url';
 
 import { setBuildExtractFlags } from '../../build-extract-flags';
+import { withStandInSecret } from '../../stand-in-secret';
 
 export interface ExtractedTool {
   name: string;
@@ -192,18 +193,20 @@ export const SYSTEM_TOOL_NAMES = new Set([
 /**
  * Extract schemas from a compiled server bundle.
  * Requires the bundle to export a FrontMcp-decorated class as default export
- * or a config object usable by connect(). `whileBooted` reads more of the server before it is closed.
+ * or a config object usable by connect(). `whileBooted` reads more of the server before it is closed; `stopped` says
+ * that nobody waits for the server anymore.
  */
 export async function extractSchemas(
   bundlePath: string,
   whileBooted?: (configOrClass: unknown) => Promise<void>,
+  stopped?: AbortSignal,
 ): Promise<ExtractedSchema> {
   // Booting the server to read its metadata must not leave a log file in the
   // user's real ~/.frontmcp/logs on every build; LOGS_MAX=0 disables file logging.
   const prevLogsMax = process.env['FRONTMCP_LOGS_MAX'];
   process.env['FRONTMCP_LOGS_MAX'] = '0';
   try {
-    return await extractSchemasFromBundle(bundlePath, whileBooted);
+    return await extractSchemasFromBundle(bundlePath, whileBooted, stopped);
   } finally {
     if (prevLogsMax === undefined) {
       delete process.env['FRONTMCP_LOGS_MAX'];
@@ -216,6 +219,7 @@ export async function extractSchemas(
 async function extractSchemasFromBundle(
   bundlePath: string,
   whileBooted?: (configOrClass: unknown) => Promise<void>,
+  stopped?: AbortSignal,
 ): Promise<ExtractedSchema> {
   // Suppress @FrontMcp() decorator bootstrap — we only need metadata, not a running server
   const restoreFlags = setBuildExtractFlags();
@@ -246,7 +250,7 @@ async function extractSchemasFromBundle(
     );
   }
 
-  const client = await connect(configOrClass, { mode }) as {
+  const client = await withStandInSecret(() => connect(configOrClass, { mode }), stopped) as {
     listTools(): Promise<unknown>;
     listResources(): Promise<{ resources: Array<{ uri: string; name?: string; description?: string; mimeType?: string }> }>;
     listResourceTemplates?(): Promise<{ resourceTemplates: Array<{ uriTemplate: string; name?: string; description?: string }> }>;
