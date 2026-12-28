@@ -7,6 +7,7 @@ import {
   isPatternSafe,
   isRedirectResponse,
   matchLimitCheck,
+  partsWithLimit,
   type MatchLimitCheck,
 } from '@frontmcp/utils';
 
@@ -603,7 +604,7 @@ export function schemaPicker(
 ): (value: unknown) => z.ZodTypeAny {
   let limit: { unmatchedIn?: MatchLimitCheck } | undefined;
   let rest: { schema: z.ZodTypeAny; unmatchedIn?: MatchLimitCheck } | undefined;
-  let open: z.ZodTypeAny | undefined = undecided;
+  let open: typeof rest;
   const compileRest = (restSchema: unknown) => ({
     schema: compile(restSchema),
     unmatchedIn: matchLimitCheck(restSchema, 'zod'),
@@ -614,11 +615,9 @@ export function schemaPicker(
     rest ??= compileRest(withoutLimitedPatterns(jsonSchema));
     if (rest.unmatchedIn?.uncounted) return z.unknown();
     if (!rest.unmatchedIn?.(value)) return rest.schema;
-    if (!open) {
-      const opened = compileRest(withoutLimitedPatterns(jsonSchema, true));
-      open = opened.unmatchedIn ? z.unknown() : opened.schema;
-    }
-    return open;
+    if (undecided) return undecided;
+    open ??= compileRest(withoutLimitedPatterns(jsonSchema, true));
+    return open.unmatchedIn?.(value) ? z.unknown() : open.schema;
   };
 }
 
@@ -627,11 +626,12 @@ const DECIDING_KEYWORDS = ['oneOf', 'contains', 'not', 'if'];
 
 /**
  * A copy of a schema without the patterns that have a limit. Those in `patternProperties` stay, and so do those below a
- * keyword of {@link DECIDING_KEYWORDS} and in the definitions it refers to. With `isOpen`, none stays, and the schema takes
- * more: a value may match several branches of a `oneOf`, and any number of its items a `contains`.
+ * keyword of {@link DECIDING_KEYWORDS} and in the definitions it refers to. With `isOpen`, none stays, and a schema that
+ * had one takes more: a value may match several branches of its `oneOf`, and any number of items its `contains`.
  */
 function withoutLimitedPatterns(root: unknown, isOpen = false): unknown {
   const kept = isOpen ? new Set() : definitionsThatDecide(root);
+  const limited = partsWithLimit(root, 'zod');
   const read = (schema: unknown): unknown => {
     if (Array.isArray(schema)) return schema.map(read);
     if (!isJsonObject(schema) || kept.has(schema)) return schema;
@@ -640,9 +640,9 @@ function withoutLimitedPatterns(root: unknown, isOpen = false): unknown {
     if (!isOpen) {
       for (const keyword of DECIDING_KEYWORDS) if (keyword in schema) rest[keyword] = schema[keyword];
     } else {
-      delete rest['maxContains'];
-      leaveOutPatternNames(rest, hasLimit);
-      if (Array.isArray(schema['oneOf'])) {
+      if (limited.has(schema['contains'])) delete rest['maxContains'];
+      leaveOutLimitedNames(rest);
+      if (Array.isArray(schema['oneOf']) && limited.has(schema['oneOf'])) {
         rest['oneOf'] = schema['oneOf'].map(read);
         openOneOf(rest);
       }
@@ -655,11 +655,12 @@ function withoutLimitedPatterns(root: unknown, isOpen = false): unknown {
 
 const hasLimit = (pattern: string): boolean => matchLimitCheck({ pattern }) !== undefined;
 
-/** Takes any name of a property where `isLeftOut` says so of a pattern for the names. */
-function leaveOutPatternNames(schema: Record<string, unknown>, isLeftOut: (pattern: string) => boolean): void {
-  const { patternProperties } = schema;
-  if (!isJsonObject(patternProperties) || !Object.keys(patternProperties).some(isLeftOut)) return;
-  delete schema['patternProperties'];
+/** Leaves out the patterns for names that have a limit. A name that one of them takes is no additional one then. */
+function leaveOutLimitedNames(schema: Record<string, unknown>): void {
+  const names = isJsonObject(schema['patternProperties']) ? Object.entries(schema['patternProperties']) : [];
+  const others = names.filter(([pattern]) => !hasLimit(pattern));
+  if (others.length === names.length) return;
+  schema['patternProperties'] = Object.fromEntries(others);
   delete schema['additionalProperties'];
 }
 
@@ -693,7 +694,13 @@ function relaxSchema(schema: unknown): unknown {
   const relaxed = withSubschemas(schema as Record<string, unknown>, relaxSchema);
   delete relaxed['format'];
   if (typeof relaxed['pattern'] === 'string' && !isPatternSafe(relaxed['pattern'])) delete relaxed['pattern'];
-  leaveOutPatternNames(relaxed, (pattern) => !isPatternSafe(pattern));
+  const propertyPatterns = relaxed['patternProperties'];
+  if (typeof propertyPatterns === 'object' && propertyPatterns !== null) {
+    if (Object.keys(propertyPatterns).some((propertyPattern) => !isPatternSafe(propertyPattern))) {
+      delete relaxed['patternProperties'];
+      delete relaxed['additionalProperties'];
+    }
+  }
   if (Array.isArray(relaxed['oneOf'])) {
     relaxed['oneOf'] = relaxed['oneOf'].map(relaxSchema);
     openOneOf(relaxed);

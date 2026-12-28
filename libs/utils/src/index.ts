@@ -389,6 +389,7 @@ export {
   isPatternSafe,
   loadMatchLimit,
   matchLimitCheck,
+  partsWithLimit,
   type MatchLimitCheck,
   type UnmatchedText,
   createSafeRegExp,

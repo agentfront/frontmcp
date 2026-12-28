@@ -32,7 +32,7 @@ export async function answerValidator(
     try {
       const rest = schemaWithoutPatterns(schema, 'ajv');
       const check = rest ? new AjvJsonSchemaValidator().getValidator<Value>(rest) : undefined;
-      warnOnce(message, check ? 'are checked without the patterns of' : undefined);
+      warnOnce(message, check ? 'are checked without the limited patterns of' : undefined);
       return check ?? unchecked<Value>;
     } catch {
       warnOnce(message);

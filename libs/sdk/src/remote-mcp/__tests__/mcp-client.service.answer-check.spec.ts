@@ -114,25 +114,33 @@ describe('the check of what a remote tool answers', () => {
     await expect(service.callTool('shop', 'quote', {})).rejects.toThrow("must have required property 'total'");
     const warnings = jest.mocked(logger.warn).mock.calls.map(([line]) => line);
     expect(warnings.filter((line) => line.includes('its output schema'))).toEqual([
-      expect.stringMatching(/are checked without the patterns of its output schema: .* \$dynamicRef at \/items$/),
+      expect.stringMatching(
+        /are checked without the limited patterns of its output schema: .* \$dynamicRef at \/items$/,
+      ),
     ]);
   });
 
   it('checks the types of an answer beside a text that reaches the step limit of its pattern', async () => {
-    const properties = { text: { type: 'string', pattern: '[a-z]+@' }, size: { type: 'integer' } };
-    const outputSchema = { type: 'object', properties: { total: { type: 'object', properties } } };
+    const address = { type: 'object', properties: { code: { type: 'string', pattern: '^[0-9]+$' } } };
+    const properties = {
+      text: { type: 'string', pattern: '[a-z]+@' },
+      size: { type: 'integer' },
+      address: { oneOf: [{ $ref: '#/$defs/address' }, { type: 'null' }] },
+    };
+    const outputSchema = { type: 'object', properties: { total: { type: 'object', properties } }, $defs: { address } };
     secondPage = [{ name: 'quote', inputSchema: { type: 'object' }, outputSchema }];
     await service.discoverCapabilities('shop');
     const text = 'a'.repeat(40_000);
     const quote = (total: unknown) => service.callTool('shop', 'quote', { total });
 
-    const { structuredContent } = await quote({ text, size: 3 });
-    expect(structuredContent).toEqual({ total: { text, size: 3 } });
+    const { structuredContent } = await quote({ text, size: 3, address: null });
+    expect(structuredContent).toEqual({ total: { text, size: 3, address: null } });
     await expect(quote({ text, size: 'three' })).rejects.toThrow('data/total/size must be integer');
+    await expect(quote({ text, address: { code: 'a' } })).rejects.toThrow('must match pattern "^[0-9]+$"');
     await expect(quote({ text: 'a', size: 3 })).rejects.toThrow('must match pattern');
     const warnings = jest.mocked(logger.warn).mock.calls.map(([line]) => line);
     expect(warnings.filter((line) => line.includes('its output schema'))).toEqual([
-      'The remote app "shop" has a tool whose answers are checked without the patterns of its output schema: ' +
+      'The remote app "shop" has a tool whose answers are checked without the limited patterns of its output schema: ' +
         'those with a text that reaches the step limit of a pattern',
     ]);
   });

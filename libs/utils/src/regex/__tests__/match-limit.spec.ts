@@ -472,53 +472,55 @@ describe('matchLimitCheck, for a value in a schema', () => {
 });
 
 describe('schemaWithoutPatterns', () => {
-  const patterned = { type: 'string', pattern: '^a' };
-  const values = { const: { pattern: '^a' }, enum: [null, { not: { pattern: '^a' } }], default: { pattern: '^a' } };
+  const limited = { type: 'string', pattern: SLOW };
+  const without = { type: 'string' };
+  const other = { type: 'string', pattern: '^a' };
+  const values = { const: { pattern: SLOW }, enum: [null, { not: { pattern: SLOW } }], default: { pattern: SLOW } };
+  const nullable = { oneOf: [{ $ref: '#/$defs/a' }, { type: 'null' }] };
 
   it.each<[string, Json, Json]>([
-    ['beside other keywords', { ...patterned, maxLength: 3 }, { type: 'string', maxLength: 3 }],
+    ['beside other keywords', { ...limited, maxLength: 3 }, { ...without, maxLength: 3 }],
+    ['beside a pattern without a limit', { items: limited, contains: other }, { items: without, contains: other }],
+    ['in a definition', { $defs: { a: limited }, $ref: '#/$defs/a' }, { $defs: { a: without }, $ref: '#/$defs/a' }],
     [
-      'in a definition',
-      { $defs: { a: patterned }, $ref: '#/$defs/a' },
-      { $defs: { a: { type: 'string' } }, $ref: '#/$defs/a' },
+      'beside a oneOf that refers to a definition without one',
+      { $defs: { a: other }, properties: { a: nullable, b: limited } },
+      { $defs: { a: other }, properties: { a: nullable, b: without } },
     ],
     [
-      'beside a oneOf without one',
-      { oneOf: [{}, false], items: patterned },
-      { oneOf: [{}, false], items: { type: 'string' } },
+      'beside a oneOf that refers to a definition of itself',
+      { $defs: { a: { items: nullable } }, properties: { a: nullable, b: limited } },
+      { $defs: { a: { items: nullable } }, properties: { a: nullable, b: without } },
     ],
-    ['in dependentSchemas', { dependentSchemas: { a: patterned } }, { dependentSchemas: { a: { type: 'string' } } }],
+    [
+      'beside names without one',
+      { patternProperties: { '^a': limited }, unevaluatedProperties: false },
+      { patternProperties: { '^a': without }, unevaluatedProperties: false },
+    ],
+    ['in dependentSchemas', { dependentSchemas: { a: limited } }, { dependentSchemas: { a: without } }],
     [
       'in properties with the names of keywords',
-      { properties: { not: patterned, const: patterned, pattern: patterned }, required: ['pattern'] },
-      {
-        properties: { not: { type: 'string' }, const: { type: 'string' }, pattern: { type: 'string' } },
-        required: ['pattern'],
-      },
+      { properties: { not: limited, const: limited, pattern: limited }, required: ['pattern'] },
+      { properties: { not: without, const: without, pattern: without }, required: ['pattern'] },
     ],
-    ['but not in a value', { ...values, items: patterned }, { ...values, items: { type: 'string' } }],
-  ])('leaves out a pattern %s', (_place, schema, rest) => {
+    ['but not in a value', { ...values, items: limited }, { ...values, items: without }],
+  ])('leaves out a pattern with a limit %s', (_place, schema, rest) => {
     expect(schemaWithoutPatterns(schema, 'ajv')).toEqual(rest);
   });
 
-  it('keeps a schema without patterns as it is', () => {
-    const schema = { $defs: { a: { type: 'string' } }, not: { $ref: '#/$defs/a' }, unevaluatedProperties: false };
-
-    expect(schemaWithoutPatterns(schema, 'ajv')).toEqual(schema);
-  });
-
   it.each<Json>([
-    { oneOf: [patterned, {}] },
-    { items: { not: { properties: { a: patterned } } } },
-    { contains: patterned },
-    { if: patterned, then: false },
-    { $defs: { a: patterned }, oneOf: [{ $ref: '#/$defs/a' }, {}] },
-    { not: { $dynamicRef: '#a' }, items: patterned },
-    { properties: { a: patterned }, unevaluatedProperties: false },
-    { patternProperties: { '^a': false } },
-    { default: patterned, items: { $ref: '#/default' } },
-    { default: { pattern: SLOW }, items: { $recursiveRef: '#' } },
-  ])('has none for %j, where a pattern decides more than its text or stays', (schema) => {
+    { oneOf: [limited, {}] },
+    { items: { not: { properties: { a: limited } } } },
+    { contains: limited },
+    { if: limited, then: false },
+    { $defs: { a: limited }, ...nullable },
+    { $defs: { a: { items: { $ref: '#/$defs/b' } }, b: limited }, ...nullable },
+    { $defs: { a: { $dynamicRef: '#a' } }, ...nullable, items: limited },
+    { oneOf: [{ $ref: 'http://a.test/b' }], items: limited },
+    { patternProperties: { [SLOW]: false } },
+    { default: limited, items: { $ref: '#/default' } },
+    { default: limited, items: { $recursiveRef: '#' } },
+  ])('has none for %j, where a pattern can decide more than its text or stay', (schema) => {
     expect(schemaWithoutPatterns(schema, 'ajv')).toBeUndefined();
   });
 });

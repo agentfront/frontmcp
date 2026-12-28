@@ -60,31 +60,40 @@ export function uncountedKeywordIn(schema: unknown, reader?: SchemaReader): Keyw
   return matchLimitCheck(schema, reader)?.uncounted;
 }
 
-/** The keywords below which a pattern decides more than its own text, and those for what no other keyword matched. */
+/** The parts of a schema that have a pattern with a limit, in themselves or in what they hold or refer to. */
+export function partsWithLimit(schema: unknown, reader?: SchemaReader): ReadonlySet<unknown> {
+  return new SchemaLimits(schema, reader).limited;
+}
+
+/** The keywords below which a pattern decides more than its own text, and the references that are not followed. */
 const DECIDING = ['oneOf', 'contains', 'not', 'if'];
-const UNEVALUATED = ['unevaluatedItems', 'unevaluatedProperties'];
-const REFERRING = ['$ref', '$dynamicRef', '$recursiveRef'];
+const UNFOLLOWED = ['$dynamicRef', '$recursiveRef'];
 
 /**
- * A copy of a schema without its patterns, for its other checks. Undefined where a pattern can decide those too, and where
- * one can stay: in `patternProperties`, or in a value such as a `default` that a reference leads to.
+ * A copy of a schema without its patterns that have a limit, for its other checks. Undefined where such a pattern, or a
+ * reference that is not followed, can decide those too, and where a pattern can stay: in `patternProperties`, or in a value
+ * such as a `default` that a reference leads to.
  */
 export function schemaWithoutPatterns(schema: unknown, reader?: SchemaReader): unknown {
   const copy: unknown = JSON.parse(JSON.stringify(schema));
-  const parts = partsOf(schemasIn(copy));
-  const deciding = partsOf(schemasIn(parts.map((part) => DECIDING.map((keyword) => part[keyword]))));
-  const hasOne = (schemas: Json[], keywords: string[]) =>
-    schemas.some((part) => keywords.some((keyword) => part[keyword] !== undefined));
-
-  const withPattern = parts.filter((part) => typeof part['pattern'] === 'string');
-  const isDecidedByOne = hasOne(deciding, ['pattern', ...REFERRING]) || hasOne(parts, UNEVALUATED);
-  if (hasOne(parts, ['patternProperties']) || (withPattern.length > 0 && isDecidedByOne)) return undefined;
-
-  for (const part of withPattern) delete part['pattern'];
+  const { counted } = new SchemaLimits(copy, reader);
+  if (counted.size === 0) return copy;
   const references = readReferences(copy, reader);
-  if ('unread' in references) return matchLimitCheck(copy, reader) ? undefined : copy;
-  const known = new Set<unknown>([true, false, ...parts]);
-  return [...references.targets.values()].every((target) => known.has(target)) ? copy : undefined;
+  const targets = 'unread' in references ? undefined : references.targets;
+  const unfollowed = targets ? UNFOLLOWED : [...UNFOLLOWED, '$ref'];
+
+  const schemas = new Set(partsOf(schemasIn(copy)));
+  const isLimited = (part: Json) => patternsIn(part).some((it) => counted.has(it));
+  const isUnsure = (part: Json) => isLimited(part) || unfollowed.some((keyword) => part[keyword] !== undefined);
+  const unsure = partsLeadingTo((part) => schemas.has(part) && isUnsure(part), copy, targets);
+  for (const part of schemas) {
+    if (DECIDING.some((keyword) => unsure.has(part[keyword]))) return undefined;
+    if (isLimited(part)) delete part['pattern'];
+    // Its `patternProperties` have one
+    if (isLimited(part)) return undefined;
+  }
+  if (!targets) return matchLimitCheck(copy, reader) ? undefined : copy;
+  return [...targets.values()].every((it) => typeof it === 'boolean' || schemas.has(it as Json)) ? copy : undefined;
 }
 
 /** The keywords with a value, not a schema, and those with a schema for each name. */
@@ -124,6 +133,26 @@ function* schemasIn(schema: unknown): Generator<{ part: Json; path: string }> {
   }
 }
 
+/** The parts of a schema that `isWanted` takes, and all that hold one of them or refer to it. */
+function partsLeadingTo(
+  isWanted: (part: Json) => boolean,
+  root: unknown,
+  targets?: ReadonlyMap<unknown, unknown>,
+): Set<unknown> {
+  const holders = new Map<unknown, unknown[]>([[root, []]]);
+  const leading = new Set<unknown>();
+  for (const part of holders.keys()) {
+    if (isRecord(part) && isWanted(part)) leading.add(part);
+    for (const inner of [...valuesOf(part), targets?.get(part)]) {
+      const known = holders.get(inner);
+      if (known) known.push(part);
+      else if (isObject(inner)) holders.set(inner, [part]);
+    }
+  }
+  for (const part of leading) holders.get(part)?.forEach((holder) => leading.add(holder));
+  return leading;
+}
+
 const partsOf = (places: Iterable<{ part: Json }>): Json[] => [...places].map(({ part }) => part);
 
 type Json = Record<string, unknown>;
@@ -159,7 +188,7 @@ class SchemaLimits {
   readonly counted = new Set<string>();
   private readonly linear = new LinearPatterns();
   /** The parts of the schema that have a pattern with a limit, in themselves or in what they hold or refer to. */
-  private readonly limited = new Set<unknown>();
+  readonly limited: ReadonlySet<unknown> = new Set();
   private readonly besides = new Map<Json, Json[]>();
   /** Where each `$ref` leads. */
   private readonly targets: ReadonlyMap<Json, unknown> = new Map();
@@ -189,18 +218,7 @@ class SchemaLimits {
       return;
     }
     this.targets = targets;
-
-    const holders = new Map<unknown, unknown[]>();
-    for (const part of parts) {
-      const referred = isRecord(part) ? this.referredBy(part) : [];
-      for (const inner of [...valuesOf(part), ...referred]) {
-        const known = holders.get(inner);
-        if (known) known.push(part);
-        else if (isObject(inner)) holders.set(inner, [part]);
-      }
-      if (isRecord(part) && patternsIn(part).some((it) => this.counted.has(it))) this.limited.add(part);
-    }
-    for (const part of this.limited) holders.get(part)?.forEach((holder) => this.limited.add(holder));
+    this.limited = partsLeadingTo((part) => patternsIn(part).some((it) => this.counted.has(it)), root, targets);
   }
 
   get hasAny(): boolean {
