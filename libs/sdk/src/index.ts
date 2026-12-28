@@ -377,16 +377,8 @@ export { JOB_WORKER_MARKER } from './front-mcp/detached-job.flag';
 
 // Job-management tool classes (issue #408 — opt-in manual registration via
 // @App({ tools: [...] }) when finer-grained control than auto-registration
-// is needed, e.g. to omit register_job / remove_job in production).
-export {
-  ExecuteJobTool,
-  GetJobStatusTool,
-  CancelJobTool,
-  ListJobsTool,
-  RegisterJobTool,
-  RemoveJobTool,
-  UpdateJobTool,
-} from './subsystems';
+// is needed, e.g. to omit cancel_job in production).
+export { ExecuteJobTool, GetJobStatusTool, CancelJobTool, ListJobsTool, RegisterJobTool } from './subsystems';
 
 // Workflow exports - managed multi-step job pipelines
 export {

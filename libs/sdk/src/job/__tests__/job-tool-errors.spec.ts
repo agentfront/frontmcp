@@ -1,8 +1,9 @@
 /**
  * The job and workflow tools answer each refusal with a FrontMCP error class, so a client reads its code and message
  * in production too (#1704): a server without jobs is `JOBS_DISABLED`, an unknown run is `JOB_RUN_NOT_FOUND` from
- * `get_job_status`, `get_workflow_status` and `cancel_job` alike, a taken name is `JOB_ALREADY_EXISTS`, and removing a
- * job declared in code is `INVALID_INPUT`. Up to 1.x they were plain `Error`s, masked as `SERVER_ERROR`.
+ * `get_job_status`, `get_workflow_status` and `cancel_job` alike, a taken name is `JOB_ALREADY_EXISTS`, removing a
+ * workflow declared in code is `INVALID_INPUT`, and a job given as a script is `SCRIPT_JOB_NOT_SUPPORTED`. Up to 1.x they
+ * were plain `Error`s, masked as `SERVER_ERROR`.
  */
 import 'reflect-metadata';
 
@@ -11,19 +12,24 @@ import { z } from '@frontmcp/lazy-zod';
 import { App, Job, JobContext, LogLevel, Workflow } from '../../common';
 import { type DirectClient } from '../../direct/client.types';
 import { type DirectMcpServer } from '../../direct/direct.types';
-import { JobAlreadyExistsError, JobRunNotFoundError, JobsDisabledError, toMcpAnswer } from '../../errors';
+import {
+  JobAlreadyExistsError,
+  JobRunNotFoundError,
+  JobsDisabledError,
+  ScriptJobNotSupportedError,
+  toMcpAnswer,
+} from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 import ExecuteWorkflowTool from '../../workflow/tools/execute-workflow.tool';
 import GetWorkflowStatusTool from '../../workflow/tools/get-workflow-status.tool';
 import RegisterWorkflowTool from '../../workflow/tools/register-workflow.tool';
 import RemoveWorkflowTool from '../../workflow/tools/remove-workflow.tool';
 import UpdateWorkflowTool from '../../workflow/tools/update-workflow.tool';
+import JobRegistry from '../job.registry';
+import { normalizeJob } from '../job.utils';
 import CancelJobTool from '../tools/cancel-job.tool';
 import ExecuteJobTool from '../tools/execute-job.tool';
 import GetJobStatusTool from '../tools/get-job-status.tool';
-import RegisterJobTool from '../tools/register-job.tool';
-import RemoveJobTool from '../tools/remove-job.tool';
-import UpdateJobTool from '../tools/update-job.tool';
 
 type ToolClass = { prototype: { execute(input: unknown): Promise<unknown> } };
 
@@ -44,12 +50,9 @@ async function failureWithoutJobs(tool: ToolClass, input: Record<string, unknown
 
 describe('job and workflow tools on a server without jobs', () => {
   it.each<[string, ToolClass, Record<string, unknown>, string]>([
-    ['register_job', RegisterJobTool, { name: 'a', script: '' }, 'Jobs system is not enabled'],
     ['execute_job', ExecuteJobTool, { name: 'a' }, 'Jobs system is not enabled'],
     ['get_job_status', GetJobStatusTool, { runId: 'r' }, 'Jobs system is not enabled'],
     ['cancel_job', CancelJobTool, { runId: 'r' }, 'Jobs system is not enabled'],
-    ['remove_job', RemoveJobTool, { name: 'a' }, 'Jobs system is not enabled'],
-    ['update_job', UpdateJobTool, { name: 'a' }, 'Jobs system is not enabled'],
     ['register_workflow', RegisterWorkflowTool, { name: 'w', steps: [] }, 'Workflows system is not enabled'],
     ['execute_workflow', ExecuteWorkflowTool, { name: 'w' }, 'Workflows system is not enabled'],
     ['get_workflow_status', GetWorkflowStatusTool, { runId: 'r' }, 'Workflows system is not enabled'],
@@ -157,12 +160,25 @@ describe('job and workflow tools on a server with jobs', () => {
     },
   );
 
-  it('register_job answers a taken name with JOB_ALREADY_EXISTS', async () => {
-    expect(await metaOf('register_job', { name: 'report', script: 'return 1;' })).toEqual({
+  it('register_job refuses a script, names what to use instead and registers nothing', async () => {
+    expect(await metaOf('register_job', { name: 'greet', script: 'return 1;' })).toEqual({
       isError: true,
-      code: 'JOB_ALREADY_EXISTS',
-      text: expect.stringMatching(/^Job "report" already exists/),
+      code: 'SCRIPT_JOB_NOT_SUPPORTED',
+      text:
+        "A job can't be a script: FrontMCP runs only jobs declared in code\n" +
+        'To fix: Declare the job as a class with @Job, or run scripts with the CodeCall plugin',
     });
+    const listed = await client.callTool('list_jobs', {});
+    expect(listed).toMatchObject({ structuredContent: { jobs: [{ name: 'report' }], count: 1 } });
+  });
+
+  it('lists none of register_job, update_job and remove_job, and has no update_job or remove_job to call', async () => {
+    const names = (await server.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain('execute_job');
+    for (const name of ['register_job', 'update_job', 'remove_job']) expect(names).not.toContain(name);
+    for (const name of ['update_job', 'remove_job']) {
+      await expect(client.callTool(name, { name: 'report' })).rejects.toThrow(name);
+    }
   });
 
   it('register_workflow answers a taken name with JOB_ALREADY_EXISTS', async () => {
@@ -173,16 +189,45 @@ describe('job and workflow tools on a server with jobs', () => {
     });
   });
 
-  it('remove_job and remove_workflow answer an entry declared in code with INVALID_INPUT', async () => {
-    expect(await metaOf('remove_job', { name: 'report' })).toEqual({
-      isError: true,
-      code: 'INVALID_INPUT',
-      text: 'Job "report" is not a dynamic job and cannot be removed',
-    });
+  it('remove_workflow answers a workflow declared in code with INVALID_INPUT', async () => {
     expect(await metaOf('remove_workflow', { name: 'nightly' })).toEqual({
       isError: true,
       code: 'INVALID_INPUT',
       text: 'Workflow "nightly" is not dynamic and cannot be removed',
     });
+  });
+});
+
+describe('a job given as a script in code', () => {
+  const script = 'return { ok: true };';
+
+  it.each([
+    ['as register_job took it', { name: 'greet', script }],
+    ['as 1.x stored it', { kind: 'DYNAMIC', provide: 'greet', metadata: { name: 'greet' }, script }],
+  ])('stops the start in the jobs of an app, %s', async (_label, job) => {
+    class ScriptApp {}
+    const start = async () => {
+      App({ id: 'scripts', name: 'Scripts', jobs: [job as never] })(ScriptApp);
+      const server = await FrontMcpInstance.createDirect({
+        info: { name: 'scripts', version: '1.0.0' },
+        apps: [ScriptApp],
+        logging: { level: LogLevel.Off },
+      });
+      await server.dispose();
+    };
+
+    await expect(start()).rejects.toThrow(
+      /can't be a script: declare it as a class with @Job, or run scripts with the CodeCall plugin/,
+    );
+  });
+
+  it('is refused by the job registry and by normalizeJob, with the name of the job', () => {
+    const registry = JobRegistry.prototype;
+    const record = { metadata: { name: 'greet' }, script };
+
+    expect(() => registry.registerDynamic(record)).toThrow(ScriptJobNotSupportedError);
+    expect(() => normalizeJob(record)).toThrow(
+      `Job "greet" can't be a script: FrontMCP runs only jobs declared in code`,
+    );
   });
 });

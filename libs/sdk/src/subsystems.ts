@@ -13,15 +13,7 @@ export {
   jobRunUri,
   mayAccessRun,
 } from './job';
-export {
-  ExecuteJobTool,
-  GetJobStatusTool,
-  CancelJobTool,
-  ListJobsTool,
-  RegisterJobTool,
-  RemoveJobTool,
-  UpdateJobTool,
-} from './job/tools';
+export { ExecuteJobTool, GetJobStatusTool, CancelJobTool, ListJobsTool, RegisterJobTool } from './job/tools';
 export { WorkflowRegistry, WorkflowInstance, WorkflowEngine, WorkflowStepExecutor, WorkflowEmitter } from './workflow';
 export {
   ExecuteWorkflowTool,

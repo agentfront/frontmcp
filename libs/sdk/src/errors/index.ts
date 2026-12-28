@@ -427,9 +427,7 @@ export {
   UpstashAsyncInitRequiredError,
   RequiredConfigUndefinedError,
   RegistryNotInitializedError,
-  EnclaveExecutionError,
   FlowInputMissingError,
-  DynamicJobDirectExecutionError,
   CallRecorderConfigurationError,
   MissingPackageError,
 } from './sdk.errors';

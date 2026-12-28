@@ -19,13 +19,20 @@ export class JobNotAuthorizedError extends PublicMcpError {
   }
 }
 
-/**
- * Dynamic job/workflow registration was attempted while it is disabled.
- *
- * `register_job` takes a raw script string and registers it as an executable
- * job, so it stays off unless an operator explicitly opts in with
- * `jobs: { allowDynamicRegistration: true }`.
- */
+/** A job given as a script, which FrontMCP does not run: nothing was registered. */
+export class ScriptJobNotSupportedError extends PublicMcpError {
+  constructor(jobName?: string) {
+    super(
+      `${jobName === undefined ? 'A job' : `Job "${jobName}"`} can't be a script: FrontMCP runs only jobs declared in code`,
+      'SCRIPT_JOB_NOT_SUPPORTED',
+      501,
+      undefined,
+      { say: 'Declare the job as a class with @Job, or run scripts with the CodeCall plugin' },
+    );
+  }
+}
+
+/** A workflow was to be registered at runtime while that is off, as it is without `jobs.allowDynamicRegistration`. */
 export class DynamicJobRegistrationDisabledError extends PublicMcpError {
   constructor(kind: 'job' | 'workflow' = 'job') {
     super(
@@ -155,7 +162,7 @@ export class JobsDisabledError extends PublicMcpError {
   }
 }
 
-/** `register_job` or `register_workflow` named a job or workflow that already exists; nothing was registered. */
+/** `register_workflow` named a workflow that already exists; nothing was registered. */
 export class JobAlreadyExistsError extends PublicMcpError {
   constructor(name: string, kind: 'job' | 'workflow' = 'job') {
     super(`${kind === 'job' ? 'Job' : 'Workflow'} "${name}" already exists`, 'JOB_ALREADY_EXISTS', 409, undefined, {
@@ -165,8 +172,8 @@ export class JobAlreadyExistsError extends PublicMcpError {
 }
 
 /**
- * `register_job` or `register_workflow` by a caller who keeps as many registered as one caller may, or by an anonymous
- * one when all of them together do (`isShared`); nothing was registered.
+ * `register_workflow` by a caller who keeps as many registered as one caller may, or by an anonymous one when all of
+ * them together do (`isShared`); nothing was registered.
  */
 export class JobRegistrationLimitError extends PublicMcpError {
   constructor(kind: 'job' | 'workflow', limit: number, isShared = false) {

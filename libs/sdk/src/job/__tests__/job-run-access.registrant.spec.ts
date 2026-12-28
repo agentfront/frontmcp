@@ -1,5 +1,5 @@
 /**
- * A job or workflow registered at runtime is its registrant's own: `mayUseEntry` decides who is listed it and runs it,
+ * A workflow registered at runtime is its registrant's own: `mayUseEntry` decides who is listed it and runs it,
  * and one caller keeps at most `MAX_RUNTIME_ENTRIES_PER_CALLER` of each kind registered.
  */
 import 'reflect-metadata';

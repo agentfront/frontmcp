@@ -255,7 +255,7 @@ Find the entries of an area:
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354                                                                                  |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-369                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317                                                                                                                                                                                                                                                                                                                                                                                           |
 | Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -930,11 +930,11 @@ return mcpRefusal(new SessionNotFoundError(), { id });
 **Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-035-job-and-workflow-errors-have-their-own-classes)
 
 **Applies when:** the server has jobs or workflows on, and a client or test reads the refusals of `get_job_status`,
-`get_workflow_status`, `cancel_job`, `register_job`, `register_workflow`, `remove_job` or `remove_workflow`:
-`rg -n 'get_job_status|get_workflow_status|cancel_job|register_job|register_workflow|remove_job|remove_workflow'`.
+`get_workflow_status`, `cancel_job`, `register_workflow` or `remove_workflow`:
+`rg -n 'get_job_status|get_workflow_status|cancel_job|register_workflow|remove_workflow'`.
 
 **Change:** read `_meta.code`: `JOB_RUN_NOT_FOUND` for an unknown run (with `_meta.runId`), `JOB_ALREADY_EXISTS` for a
-taken name, `JOBS_DISABLED` while jobs are off, `INVALID_INPUT` for removing an entry declared in code.
+taken name, `JOBS_DISABLED` while jobs are off, `INVALID_INPUT` for removing a workflow declared in code.
 
 **Verify:** `get_job_status({ runId: 'no-such-run' })` answers `_meta.code: JOB_RUN_NOT_FOUND`, and the tests pass.
 
@@ -3269,11 +3269,11 @@ App.esm('@acme/skills@^1.0.0', { filter: { exclude: { skills: ['runbook'] } } })
 **Applies when:** the server sets `jobs.allowDynamicRegistration`, and callers run what another caller registered:
 
 ```bash
-rg -n "allowDynamicRegistration|register_job|register_workflow" -g '!node_modules'
+rg -n "allowDynamicRegistration|register_workflow" -g '!node_modules'
 ```
 
-**Change:** declare the jobs and workflows several callers share with `@Job` and `@Workflow`. Let other callers run an entry
-your own code registers with an `execute` rule:
+**Change:** declare the workflows several callers share with `@Workflow`. Let other callers run a workflow your own code
+registers with an `execute` rule:
 
 ```ts
 scope.workflows.registerDynamic({
@@ -3284,7 +3284,7 @@ scope.workflows.registerDynamic({
 });
 ```
 
-**Verify:** each caller is listed the entries it registered and the declared ones, and runs them.
+**Verify:** each caller is listed the workflows it registered and the declared ones, and runs them.
 
 #### BC2-254: The apps a token names in `authorized_apps` cover every kind of entry, not only tools and routes
 
@@ -5049,6 +5049,34 @@ for (const file of results[0].files)
 
 **Verify:** the type-check passes, and a browser editor resolves the fetched types.
 
+#### BC2-369: A job given as a script is refused
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-369-a-job-given-as-a-script-is-refused)
+
+**Applies when:** a client calls `register_job`, `update_job` or `remove_job`, or your code uses a class or type that went
+with them:
+
+```bash
+rg -n "register_job|update_job|remove_job|UpdateJobTool|RemoveJobTool|JobDynamicRecord|JobKind.DYNAMIC|DynamicJobDirectExecutionError|EnclaveExecutionError" -g '!node_modules'
+```
+
+**Change:** declare the job as a class with `@Job`, or let agents run scripts with the CodeCall plugin. Set
+`jobs.allowDynamicRegistration` only for `register_workflow` and `update_workflow`:
+
+```ts
+// 1.x: answers success, but the job never runs
+register_job({ name: 'greet', script: "return { text: 'Hello' };" });
+// 2.0
+@Job({ name: 'greet', inputSchema: {}, outputSchema: { text: z.string() } })
+class GreetJob extends JobContext {
+  async execute() {
+    return { text: 'Hello' };
+  }
+}
+```
+
+**Verify:** the server starts, `list_jobs` lists the job, and `execute_job` runs it.
+
 ### Steps without an entry
 
 These are not breaking changes, but an upgraded project meets them.
@@ -5193,8 +5221,8 @@ when set, the error's own public fields, and `stack` outside production only.
 | `GET` / `DELETE` under 2026-07-28                                                                                                                   | HTTP 405, `text/plain`                                                                                           | HTTP 405 + `Allow: POST`, `-32600`, `METHOD_NOT_ALLOWED`                                                                                                                                       | BC2-034 |
 | An unknown run from `get_job_status` / `get_workflow_status` / `cancel_job`                                                                         | `INVALID_INPUT` / masked `SERVER_ERROR` / `JOB_RUN_NOT_FOUND`                                                    | `JOB_RUN_NOT_FOUND`, with `runId`                                                                                                                                                              | BC2-035 |
 | A job or workflow tool imported by hand, on a server whose jobs system is off                                                                       | masked `SERVER_ERROR`                                                                                            | `JOBS_DISABLED`, its message public                                                                                                                                                            | BC2-035 |
-| `register_job` / `register_workflow` with a taken name                                                                                              | masked `SERVER_ERROR`                                                                                            | `JOB_ALREADY_EXISTS`                                                                                                                                                                           | BC2-035 |
-| `remove_job` / `remove_workflow` of an entry declared in code                                                                                       | masked `SERVER_ERROR`                                                                                            | `INVALID_INPUT`                                                                                                                                                                                | BC2-035 |
+| `register_workflow` with a taken name                                                                                                               | masked `SERVER_ERROR`                                                                                            | `JOB_ALREADY_EXISTS`                                                                                                                                                                           | BC2-035 |
+| `remove_workflow` of a workflow declared in code                                                                                                    | masked `SERVER_ERROR`                                                                                            | `INVALID_INPUT`                                                                                                                                                                                | BC2-035 |
 | An OpenAPI tool's upstream non-2xx answer                                                                                                           | `_meta.errorCode: OPENAPI_ERROR`, `_meta.status`                                                                 | `_meta.code: OPENAPI_UPSTREAM_ERROR`, `_meta.status`; no `errorCode`                                                                                                                           | BC2-036 |
 | An OpenAPI tool's refused redirect                                                                                                                  | `_meta.errorCode: OPENAPI_REDIRECT_NOT_FOLLOWED`                                                                 | `_meta.code: OPENAPI_REDIRECT_NOT_FOLLOWED`, `_meta.status`                                                                                                                                    | BC2-036 |
 | An OpenAPI argument of the wrong shape                                                                                                              | masked `TOOL_EXECUTION_ERROR`                                                                                    | `INVALID_INPUT`, its message public, never the value                                                                                                                                           | BC2-036 |

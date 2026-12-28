@@ -89,15 +89,7 @@
   );
   defineLazyExports(
     () => require('./job/tools'),
-    [
-      'ExecuteJobTool',
-      'GetJobStatusTool',
-      'CancelJobTool',
-      'ListJobsTool',
-      'RegisterJobTool',
-      'RemoveJobTool',
-      'UpdateJobTool',
-    ],
+    ['ExecuteJobTool', 'GetJobStatusTool', 'CancelJobTool', 'ListJobsTool', 'RegisterJobTool'],
   );
   defineLazyExports(
     () => require('./workflow'),

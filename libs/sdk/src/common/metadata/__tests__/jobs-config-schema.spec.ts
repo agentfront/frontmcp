@@ -1,9 +1,9 @@
 /**
  * `jobs.allowDynamicRegistration` has to survive schema parsing.
  *
- * `register_job` / `register_workflow` register a job from a raw script string,
- * so they are off by default (GHSA-58v2-gpcc-jmqv) and this flag is the only
- * documented way back on. A Zod object strips keys it does not declare, so
+ * `register_workflow` lets callers add workflows at runtime, so it is off by
+ * default (GHSA-58v2-gpcc-jmqv) and this flag is the only documented way to
+ * turn it on. A Zod object strips keys it does not declare, so
  * leaving it out of the schema would silently discard the operator's opt-in and
  * make the escape hatch impossible to use.
  */

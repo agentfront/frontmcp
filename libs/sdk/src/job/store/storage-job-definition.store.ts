@@ -1,32 +1,15 @@
 import { type NamespacedStorage } from '@frontmcp/utils';
 
-import { type JobDynamicRecord } from '../../common/records/job.record';
 import { type WorkflowDynamicRecord } from '../../common/records/workflow.record';
 import { type JobDefinitionStore } from './job-definition.interface';
 
 /**
  * A JobDefinitionStore on a `@frontmcp/utils` storage, such as the SQLite storage several processes on
- * one machine share: each definition is one JSON value under `job:<id>` or `wf:<id>`. The store owns
+ * one machine share: each definition is one JSON value under `wf:<id>`. The store owns
  * the storage and disconnects it on dispose.
  */
 export class StorageJobDefinitionStore implements JobDefinitionStore {
   constructor(private readonly storage: NamespacedStorage) {}
-
-  async saveDefinition(record: JobDynamicRecord): Promise<void> {
-    await this.storage.set(`job:${record.provide}`, JSON.stringify(record));
-  }
-
-  async getDefinition(jobId: string): Promise<JobDynamicRecord | null> {
-    return this.read<JobDynamicRecord>(`job:${jobId}`);
-  }
-
-  async listDefinitions(): Promise<JobDynamicRecord[]> {
-    return this.list<JobDynamicRecord>('job:*');
-  }
-
-  async removeDefinition(jobId: string): Promise<boolean> {
-    return this.storage.delete(`job:${jobId}`);
-  }
 
   async saveWorkflowDefinition(record: WorkflowDynamicRecord): Promise<void> {
     await this.storage.set(`wf:${record.provide}`, JSON.stringify(record));

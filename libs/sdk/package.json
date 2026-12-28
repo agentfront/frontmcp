@@ -50,12 +50,6 @@
       "browser": "./src/shared/browser-shared-server.ts",
       "default": "./src/shared/index.ts"
     },
-    "#enclave-core": {
-      "types": "./src/job/enclave/enclave-core.ts",
-      "worker": "./src/job/enclave/browser-enclave-core.ts",
-      "browser": "./src/job/enclave/browser-enclave-core.ts",
-      "default": "./src/job/enclave/enclave-core.ts"
-    },
     "#import-computed": {
       "types": "./src/esm-loader/import-computed.ts",
       "import": "./src/esm-loader/import-computed.ts",

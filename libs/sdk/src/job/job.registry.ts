@@ -4,8 +4,12 @@ import { type EntryLineage, type EntryOwnerRef } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type JobType } from '../common/interfaces/job.interface';
 import { FrontMcpLogger } from '../common/interfaces/logger.interface';
-import { type JobDynamicRecord, type JobRecord } from '../common/records/job.record';
-import { RegistryDefinitionNotFoundError, RegistryGraphEntryNotFoundError } from '../errors';
+import { type JobRecord } from '../common/records/job.record';
+import {
+  RegistryDefinitionNotFoundError,
+  RegistryGraphEntryNotFoundError,
+  ScriptJobNotSupportedError,
+} from '../errors';
 import type ProviderRegistry from '../provider/provider.registry';
 import { RegistryAbstract, type RegistryBuildMapResult } from '../regsitry';
 import { ownerKeyOf, qualifiedNameOf } from '../utils/lineage.utils';
@@ -31,8 +35,8 @@ export interface JobRegistryInterface {
   findById(id: string): JobEntry | undefined;
   search(query?: string, opts?: { tags?: string[]; labels?: Record<string, string> }): JobEntry[];
   hasAny(): boolean;
-  registerDynamic(record: JobDynamicRecord): void;
-  removeDynamic(jobId: string): boolean;
+  /** Refuses a job given as a script: jobs are declared in code. @throws ScriptJobNotSupportedError */
+  registerDynamic(job: { metadata: { name: string } }): never;
   registerAppJobs(jobs: readonly JobType[], providers: ProviderRegistry): Promise<Token[]>;
   unregisterJobs(tokens: readonly Token[]): void;
   subscribe(opts: { immediate?: boolean }, cb: (evt: JobChangeEvent) => void): () => void;
@@ -45,7 +49,6 @@ export default class JobRegistry
   readonly owner: EntryOwnerRef;
 
   private localRows: IndexedJob[] = [];
-  private dynamicRows: IndexedJob[] = [];
   private byName = new Map<string, IndexedJob>();
   /** Entries whose `id` replaced their `name`, by that declared `name`. */
   private byDeclaredName = new Map<string, IndexedJob>();
@@ -135,7 +138,7 @@ export default class JobRegistry
   // ---- Public API ----
 
   getJobs(includeHidden = false): JobEntry[] {
-    const all = [...this.localRows, ...this.dynamicRows].map((r) => r.instance);
+    const all = this.localRows.map((r) => r.instance);
     return all.filter((j) => j.metadata.hideFromDiscovery !== true || includeHidden);
   }
 
@@ -180,22 +183,8 @@ export default class JobRegistry
     return jobs;
   }
 
-  registerDynamic(record: JobDynamicRecord): void {
-    const token = Symbol.for(`job:dynamic:${record.provide}`) as Token;
-
-    const existing = this.dynamicRows.findIndex((r) => r.token === token);
-    if (existing !== -1) {
-      this.dynamicRows.splice(existing, 1);
-    }
-
-    const ji = new JobInstance(record, this.providers, this.owner);
-    this.instances.set(token as Token<JobInstance>, ji);
-
-    const lineage: EntryLineage = this.owner ? [this.owner] : [];
-    const row = this.makeRow(token, ji, lineage);
-    this.dynamicRows.push(row);
-    this.reindex();
-    this.bump('added');
+  registerDynamic(job: { metadata: { name: string } }): never {
+    throw new ScriptJobNotSupportedError(job.metadata.name);
   }
 
   /**
@@ -230,18 +219,6 @@ export default class JobRegistry
     this.bump('removed');
   }
 
-  removeDynamic(jobId: string): boolean {
-    const idx = this.dynamicRows.findIndex((r) => r.instance.metadata.id === jobId || r.instance.name === jobId);
-    if (idx === -1) return false;
-
-    const row = this.dynamicRows[idx];
-    this.dynamicRows.splice(idx, 1);
-    this.instances.delete(row.token as Token<JobInstance>);
-    this.reindex();
-    this.bump('removed');
-    return true;
-  }
-
   subscribe(opts: { immediate?: boolean }, cb: (evt: JobChangeEvent) => void): () => void {
     if (opts.immediate) {
       cb({
@@ -255,7 +232,7 @@ export default class JobRegistry
   }
 
   hasAny(): boolean {
-    return this.localRows.length > 0 || this.dynamicRows.length > 0;
+    return this.localRows.length > 0;
   }
 
   // ---- Private ----
@@ -264,8 +241,7 @@ export default class JobRegistry
     this.byName.clear();
     this.byDeclaredName.clear();
     this.byId.clear();
-    const effective = [...this.localRows, ...this.dynamicRows];
-    for (const r of effective) {
+    for (const r of this.localRows) {
       if (this.byName.has(r.baseName)) {
         this.logger?.warn(`JobRegistry: duplicate job name "${r.baseName}" detected during reindex; later entry wins`);
       }
