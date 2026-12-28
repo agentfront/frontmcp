@@ -1737,6 +1737,56 @@ describe('EventOutbox', () => {
       expect(attempt.mock.calls.slice(1).every(([record]) => record.webhookId === 'msg_next')).toBe(true);
     });
 
+    describe('when every request reaches a new isolate', () => {
+      const six = { settings: { ...settings, concurrency: 6 } };
+      /** Enough that only a fixed order leaves an owner out in all of them. */
+      const ISOLATES = 60;
+
+      it('makes the retry of an owner beside a backlog of another whose callbacks hang', async () => {
+        const storage = await sharedStorage();
+        const { outbox, attempt } = await edgeOutbox(storage, [], six);
+        attempt.mockResolvedValue(failed);
+        for (let index = 0; index < 2 * ISOLATES; index++) {
+          await outbox.forRequest().enqueue(delivery({ principalKey: 'hangs', subscriptionId: 'sub_hangs' }));
+        }
+        jest.setSystemTime(NOW + 1);
+        await outbox.forRequest().enqueue(delivery({ principalKey: 'ben', webhookId: 'msg_ben' }));
+        jest.setSystemTime(NOW + 1 + OUTBOX_SWEEP_INTERVAL_MS);
+        const attempted: string[] = [];
+
+        for (let isolate = 0; isolate < ISOLATES && !attempted.includes('msg_ben'); isolate++) {
+          const next = await edgeOutbox(storage, [], { ...six, random: Math.random });
+          next.attempt.mockImplementation(({ webhookId }) => {
+            attempted.push(webhookId);
+            return neverEnds();
+          });
+          void next.outbox.forRequest().sweepIfDue();
+          await advance(0);
+        }
+
+        expect(attempted).toContain('msg_ben');
+      });
+
+      it('goes on with the deliveries of a refreshed subscription beside more suspended ones than it asks about', async () => {
+        const storage = await sharedStorage();
+        const { outbox, attempt } = await edgeOutbox(storage, [], six);
+        attempt.mockResolvedValue({ result: 'waiting', suspendedSince: NOW });
+        for (const owner of [...Array.from({ length: 12 }, (_, index) => `owner_${index}`), 'ben']) {
+          await outbox.forRequest().enqueue(delivery({ principalKey: owner, subscriptionId: `sub_${owner}` }));
+        }
+        const isSuspended = async ({ subscriptionId }: { subscriptionId: string }) => subscriptionId !== 'sub_ben';
+        let resumed = 0;
+
+        for (let isolate = 0; isolate < ISOLATES && resumed === 0; isolate++) {
+          const next = await edgeOutbox(storage, [], { ...six, random: Math.random, isSuspended });
+          await next.outbox.forRequest().sweepIfDue();
+          resumed = next.attempt.mock.calls.length;
+        }
+
+        expect(resumed).toBe(1);
+      });
+    });
+
     it('is one outbox for the publishes of a request, and elsewhere one for the process', async () => {
       const { outbox } = await edgeOutbox(await sharedStorage());
       const ofFirst = outbox.forRequest();
