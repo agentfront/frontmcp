@@ -60,6 +60,7 @@ export {
   isSecureRequest,
   readBodyWithLimit,
   readTextWithLimit,
+  ReceivedBytes,
   ResponseTooLargeError,
   parseBearerToken,
   parseAuthorizationCredentials,

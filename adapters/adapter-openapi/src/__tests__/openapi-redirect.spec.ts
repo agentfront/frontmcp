@@ -31,10 +31,12 @@ jest.mock('../openapi.utils', () => ({
 }));
 
 jest.mock('../openapi.security', () => ({
-  resolveToolSecurity: jest
+  ...jest.requireActual('../openapi.security'),
+  placeCredentials: jest
     .fn()
-    .mockResolvedValue({ headers: { 'x-api-key': 'STATIC_BACKEND_API_KEY' }, query: {}, cookies: {} }),
-  assertRequestHasCredential: jest.fn(),
+    .mockResolvedValue([
+      { credentials: { headers: { 'x-api-key': 'STATIC_BACKEND_API_KEY' }, query: {}, cookies: {} }, needed: [[]] },
+    ]),
 }));
 
 const mockFetch = jest.fn();

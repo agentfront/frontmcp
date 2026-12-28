@@ -112,9 +112,13 @@ export async function compileSkilledBundleFromOpenApi(
     );
   }
 
+  // Build operations ONLY for ids referenced by ≥1 skill ("exposed only if in a skill").
+  const referenced = new Set<string>();
+  for (const skill of skills) for (const opId of skill.operationIds) referenced.add(opId);
+
   // Parse the OpenAPI → tools (operations) with live input/output JSON schemas.
   const generator = await OpenAPIToolGenerator.fromJSON(openapi);
-  const tools = await generator.generateTools();
+  const tools = await generator.generateTools({ includeOperations: [...referenced] });
 
   // Index by operationId — the link between a skill's markdown refs and the spec.
   const byOperationId = new Map<string, McpOpenAPITool>();
@@ -122,10 +126,6 @@ export async function compileSkilledBundleFromOpenApi(
     const opId = tool.metadata.operationId;
     if (opId) byOperationId.set(opId, tool);
   }
-
-  // Build operations ONLY for ids referenced by ≥1 skill ("exposed only if in a skill").
-  const referenced = new Set<string>();
-  for (const skill of skills) for (const opId of skill.operationIds) referenced.add(opId);
 
   const operations: CompiledSkilledBundle['operations'] = {};
   for (const opId of referenced) {

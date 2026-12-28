@@ -169,7 +169,7 @@ OpenapiAdapter.init({
 });
 ```
 
-With no `authProviderMapper`, `securityResolver` or `staticAuth`, the adapter sends **no** credentials: operations that require auth fail with `Authentication required for tool '…'` and a `SECURITY WARNING` is logged at startup. The caller's MCP token (`ctx.authInfo.token`) is never forwarded implicitly — not by default, and not when an `authProviderMapper` function returns `undefined` — because passing it to another API is token passthrough, which the MCP specification forbids. `passthroughCallerToken: true` is the explicit opt-in, used only after every other credential source came up empty.
+With no `authProviderMapper`, `securityResolver` or `staticAuth`, the adapter sends **no** credentials: operations that require auth fail with `Authentication required for tool '…'` and a `SECURITY WARNING` is logged at startup. The caller's MCP token (`ctx.authInfo.token`) is never forwarded implicitly — not by default, and not when an `authProviderMapper` function returns `undefined` — because passing it to another API is token passthrough, which the MCP specification forbids. `passthroughCallerToken: true` is the explicit opt-in, used only without `staticAuth`, and when no `authProviderMapper` function returned a credential.
 
 | Risk Level | Strategy                                                                            | Description                                          |
 | ---------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
@@ -180,7 +180,7 @@ With no `authProviderMapper`, `securityResolver` or `staticAuth`, the adapter se
 
 `passthroughCallerToken: true` scores HIGH alongside an `authProviderMapper` too (the token is sent when no mapper function returns a credential); only a `securityResolver` or a non-empty `staticAuth` leaves it unused.
 
-Resolution order: `securityResolver` → `authProviderMapper` → `staticAuth` (fills what the operation still needs; a mapped value wins) → `passthroughCallerToken`. A security scheme with no `authProviderMapper` entry is refused at startup unless `staticAuth` covers it, `additionalHeaders` carries its credential, `headersMapper` may set it (a header or cookie scheme, checked on each request), or `passthroughCallerToken` does for an HTTP bearer scheme (it sends the caller's token for it and logs a `SECURITY WARNING`; the caller's token never fills an API key, basic, OAuth2 or OpenID Connect scheme). An operation that requires auth is sent only with a credential for one of its own schemes, from a credential option, the tool input (`securitySchemesInInput`, or `includeSecurityInInput`: `true` for every scheme, a list for the schemes it names, like `securitySchemesInInput`; the schemes a list leaves out still need a credential source), `additionalHeaders` or `headersMapper`; otherwise it fails with `Authentication required for tool '…'`. A tool-input credential is used for a scheme only when no other source supplies one (a server credential always wins).
+Resolution order: `securityResolver` → `authProviderMapper` → `staticAuth` (fills what the operation still needs; a mapped value wins) → `passthroughCallerToken`. A security scheme with no `authProviderMapper` entry is refused at startup unless `staticAuth` covers it, `additionalHeaders` carries its credential, `headersMapper` may set it (a header or cookie scheme, checked on each request), or `passthroughCallerToken` does for an HTTP bearer scheme (it sends the caller's token for it and logs a `SECURITY WARNING`; the caller's token never fills an API key, basic, OAuth2 or OpenID Connect scheme). An operation that requires auth is called only with every credential that it, or one of its alternatives, needs, from a credential option, the tool input (`securitySchemesInInput`, or `includeSecurityInInput`: `true` for every scheme, a list for the schemes it names, like `securitySchemesInInput`; the schemes a list leaves out still need a credential source), `additionalHeaders` or `headersMapper` (a header in the form its scheme names, such as `Bearer …`); otherwise it fails with `Authentication required for tool '…'`. A tool-input credential is used for a scheme only when no other source supplies one (a server credential always wins).
 
 The operations of `@frontmcp/plugin-skilled-openapi` name their credential by their bundle auth binding's `vaultRef`,
 not by security scheme. For a binding that sends each caller's own credential, its `authProviders` option maps the
@@ -422,6 +422,10 @@ the union was a `oneOf`.
 
 A schema over `generateOptions.maxSchemaNodes` (default 25,000) is cut shallower. Up to 1.12.2 the default was 100,000
 and a schema over it dropped its tool; set `maxSchemaNodes: 100000` for the deeper schemas back.
+
+All generated tools together may hold 10,000,000 nodes, more for a document of over 1.7 million characters. Above it the
+server stops at startup: choose the operations with `includeTags` or `includePaths`, or raise
+`generateOptions.maxTotalSchemaNodes`.
 
 ## Format Resolution
 
@@ -740,6 +744,11 @@ OpenapiAdapter.init({
 ```
 
 Every `mcp-from-openapi` load option reaches the loader; up to 1.9.1 `overlays` and `secureDefaults` were dropped.
+
+`validate: false` makes tools from a document that fails the check (`Invalid OpenAPI document: …`); the narrower way is an
+overlay that corrects the one place, as the rest of the document is still checked, such as
+`overlays: { overlay: '1.0.0', actions: [{ target: "$.paths['/keys/{id}'].get.parameters[0]", update: { required: true } }] }`
+for a path parameter without `required: true`.
 
 ## Common Patterns
 

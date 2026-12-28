@@ -85,7 +85,7 @@ describe('path parameters in buildRequest', () => {
     tool.mapper = [{ ...tool.mapper[0], style: 'matrix' }];
 
     expect(() => buildRequest(tool, { id: '7' }, noSecurity, BASE_URL)).toThrow(
-      "The path parameters of operation 'replyToTicket' do not resolve to its path",
+      "Path parameter 'id' of operation 'replyToTicket' cannot be sent as the document describes it",
     );
   });
 

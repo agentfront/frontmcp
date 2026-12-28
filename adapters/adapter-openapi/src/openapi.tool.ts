@@ -1,4 +1,4 @@
-import { type McpOpenAPITool } from 'mcp-from-openapi';
+import { type McpOpenAPITool, type ResolvedSecurity } from 'mcp-from-openapi';
 
 import { z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { answerDataOf, InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
@@ -21,7 +21,7 @@ import { buildRequestHead } from './openapi.request';
 import { encodeBody, withBody } from './openapi.request-body';
 import { requestErrorOf, urlForLogs } from './openapi.request-url';
 import { checkValue, compileSchemaCheck } from './openapi.schema-check';
-import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
+import { firstCompleteRequest, placeCredentials } from './openapi.security';
 import type {
   ExtendedToolMetadata,
   InputTransform,
@@ -182,43 +182,40 @@ export function createOpenApiTool(
     };
     const injectedInput = await injectTransformedValues(input, inputTransforms, taken, transformContext);
 
-    // 2. Resolve security from context, and from the input for the schemes it carries. Whether the
-    // operation is authenticated is decided on the request as built (step 5b), after
-    // `additionalHeaders` and `headersMapper`, which may supply the credential.
-    const security = await resolveToolSecurity(openapiTool, ctx, options, {
-      input: injectedInput,
-      deferCredentialCheck: true,
-      documentCookies,
-    });
+    // 2. Place the credentials from the context, and from the input for the schemes it carries
+    const placed = await placeCredentials(openapiTool, ctx, options, { input: injectedInput, documentCookies });
 
-    // 3. Build request from mapper (now uses injectedInput)
-    const { rawBody, ...request } = buildRequestHead(openapiTool, injectedInput, security, options.baseUrl, {
-      allowPathSlashes: options.allowPathSlashes,
-    });
-    const { url, method, headers } = request;
+    const requestWith = (credentials: ResolvedSecurity) => {
+      // 3. Build request from mapper (now uses injectedInput)
+      const request = buildRequestHead(openapiTool, injectedInput, credentials, options.baseUrl, {
+        allowPathSlashes: options.allowPathSlashes,
+      });
+      const { headers } = request;
 
-    // 4. Apply additional headers
-    applyAdditionalHeaders(headers, options.additionalHeaders);
+      // 4. Apply additional headers
+      applyAdditionalHeaders(headers, options.additionalHeaders);
 
-    // 5. Apply custom headers mapper with error handling
-    if (options.headersMapper) {
-      try {
-        const mappedHeaders = options.headersMapper(ctx, headers);
-        if (mappedHeaders && typeof mappedHeaders.forEach === 'function') {
-          mappedHeaders.forEach((value, key) => {
-            headers.set(key, value);
-          });
+      // 5. Apply custom headers mapper with error handling
+      if (options.headersMapper) {
+        try {
+          const mappedHeaders = options.headersMapper(ctx, headers);
+          if (mappedHeaders && typeof mappedHeaders.forEach === 'function') {
+            mappedHeaders.forEach((value, key) => {
+              headers.set(key, value);
+            });
+          }
+        } catch (err) {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          throw new Error(`headersMapper failed for tool '${openapiTool.name}': ${errorMessage}`, { cause: err });
         }
-      } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : String(err);
-        throw new Error(`headersMapper failed for tool '${openapiTool.name}': ${errorMessage}`, { cause: err });
       }
-    }
+      return request;
+    };
 
-    // 5b. An operation that requires authentication is sent only with a credential for one of its
-    // own security schemes, from any source (a bearer token does not make an API-key operation
-    // authenticated, a key `additionalHeaders` or `headersMapper` sets does).
-    assertRequestHasCredential(openapiTool, url, headers);
+    // 5b. An operation that requires authentication is sent only with every credential of one of its
+    // alternatives, from any source (a key `additionalHeaders` or `headersMapper` sets counts).
+    const { rawBody, ...request } = await firstCompleteRequest(openapiTool, placed, requestWith, options);
+    const { url, method, headers } = request;
 
     // 6. Apply custom body mapper with error handling
     let finalBody = rawBody;
@@ -473,7 +470,7 @@ const SUBSCHEMA_MAP_KEYWORDS = ['properties', 'patternProperties', 'dependentSch
  * The schema a call's arguments are checked against. It is the input schema, relaxed where a
  * strict check would refuse calls the API takes: `format` is an annotation in draft 2020-12, an
  * open `oneOf` matches more than one branch for most objects, a credential argument
- * (`securitySchemesInInput`) may be left to the server, which `assertRequestHasCredential` checks
+ * (`securitySchemesInInput`) may be left to the server, which `firstCompleteRequest` checks
  * on the built request.
  */
 function toArgumentJsonSchema(openapiTool: McpOpenAPITool): JsonSchema {

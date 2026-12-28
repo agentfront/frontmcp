@@ -1,4 +1,4 @@
-import { base64urlEncode, randomBytes, sha256Base64url, sha256Hex } from '@frontmcp/utils';
+import { base64urlEncode, randomBytes, ReceivedBytes, sha256Base64url, sha256Hex } from '@frontmcp/utils';
 
 import { FileRefusedError } from '../errors/files.errors';
 import type {
@@ -65,7 +65,7 @@ function safeFileName(name: string | undefined): string {
 }
 
 async function readCapped(body: ReadableStream<Uint8Array>, limit: number): Promise<Uint8Array | 'too-large'> {
-  const chunks: Uint8Array[] = [];
+  const bytes = new ReceivedBytes(limit);
   let received = 0;
   const reader = body.getReader();
   for (;;) {
@@ -76,15 +76,9 @@ async function readCapped(body: ReadableStream<Uint8Array>, limit: number): Prom
       await reader.cancel();
       return 'too-large';
     }
-    chunks.push(value);
+    bytes.add(value);
   }
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+  return bytes.take();
 }
 
 /**

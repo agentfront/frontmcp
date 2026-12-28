@@ -192,21 +192,45 @@ export function skillEntryProblems(value: unknown): string[] {
   return problems;
 }
 
+/** The most differences a `SkillVerificationError` names, and the most characters it quotes of a path or a value. */
+const MAX_DIFFERENCES = 20;
+const MAX_QUOTED_LENGTH = 200;
+
+function shortened(text: string): string {
+  return text.length > MAX_QUOTED_LENGTH ? `${text.slice(0, MAX_QUOTED_LENGTH)}…` : text;
+}
+
+const quoted = (value: unknown): string => shortened(String(JSON.stringify(value)));
+
 /** Field-level differences between two frontmatters: every key both ways, arrays in order, no coercion. */
-function frontmatterDifferences(entry: unknown, parsed: unknown, path = ''): string[] {
+function* differencesBetween(entry: unknown, parsed: unknown, path = ''): Generator<string> {
   const label = path || '(frontmatter)';
   if (Array.isArray(entry) && Array.isArray(parsed)) {
-    if (entry.length !== parsed.length)
-      return [`${label}: the entry has ${entry.length} items, SKILL.md has ${parsed.length}`];
-    return entry.flatMap((item, index) => frontmatterDifferences(item, parsed[index], `${path}[${index}]`));
-  }
-  if (isRecord(entry) && isRecord(parsed)) {
+    if (entry.length !== parsed.length) {
+      yield `${label}: the entry has ${entry.length} items, SKILL.md has ${parsed.length}`;
+      return;
+    }
+    for (const [index, item] of entry.entries()) {
+      yield* differencesBetween(item, parsed[index], shortened(`${path}[${index}]`));
+    }
+  } else if (isRecord(entry) && isRecord(parsed)) {
     const keys = [...new Set([...Object.keys(entry), ...Object.keys(parsed)])].sort();
-    return keys.flatMap((key) => frontmatterDifferences(entry[key], parsed[key], path ? `${path}.${key}` : key));
+    for (const key of keys) {
+      yield* differencesBetween(entry[key], parsed[key], shortened(path ? `${path}.${key}` : key));
+    }
+  } else if (entry !== parsed) {
+    yield `${label}: the entry has ${quoted(entry)}, SKILL.md has ${quoted(parsed)}`;
   }
-  return entry === parsed
-    ? []
-    : [`${label}: the entry has ${JSON.stringify(entry)}, SKILL.md has ${JSON.stringify(parsed)}`];
+}
+
+/** The first {@link MAX_DIFFERENCES} differences between two frontmatters, and a note when there are more. */
+function frontmatterDifferences(entry: unknown, parsed: unknown): string[] {
+  const differences: string[] = [];
+  for (const difference of differencesBetween(entry, parsed)) {
+    if (differences.length === MAX_DIFFERENCES) return [...differences, 'further differences are not listed'];
+    differences.push(difference);
+  }
+  return differences;
 }
 
 /** Lists, gets and reads a server's skills over `transport`, checking each entry and file. */
@@ -318,9 +342,10 @@ export class SkillsExtensionClient {
     if (resolved.href !== canonicalUri(skill.uri)) return file;
     const markdown = content.text ?? new TextDecoder().decode(bytes);
     // The parser comes with the first SKILL.md read, so a client that reads none never loads it
-    const { parseSkillMdFrontmatter } = await import('../skill/skill-md-parser.js');
+    const { frontmatterSizeProblem, parseSkillMdFrontmatter } = await import('../skill/skill-md-parser.js');
     const { frontmatter, body } = parseSkillMdFrontmatter(markdown);
-    const differences = frontmatterDifferences(skill.frontmatter, frontmatter);
+    const sizeProblem = frontmatterSizeProblem(skill.frontmatter) ?? frontmatterSizeProblem(frontmatter);
+    const differences = sizeProblem ? [shortened(sizeProblem)] : frontmatterDifferences(skill.frontmatter, frontmatter);
     if (differences.length > 0) {
       throw new SkillVerificationError(
         'frontmatter',
