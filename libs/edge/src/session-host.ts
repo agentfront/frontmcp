@@ -11,7 +11,8 @@
  * It runs the SAME `http:request` flow as the stateless path (auth, quota,
  * router, audit, metrics + hooks) — only the transport persists. The worker
  * routes a request to its session DO; the DO runs the flow with its persistent
- * transport threaded in.
+ * transport threaded in. Cloudflare evicts an idle DO; the session goes on in the
+ * next instance, from what {@link SessionStorage} kept.
  */
 import {
   buildPersistentWebStandardMcp,
@@ -25,6 +26,7 @@ import {
 } from '@frontmcp/sdk';
 import { randomUUID } from '@frontmcp/utils';
 
+import { SessionStorage, type DurableObjectStorageLike } from './session-storage';
 import { logStartFailure } from './start-failure';
 
 /** The FrontMCP scope type, derived to avoid widening the SDK's public surface. */
@@ -36,25 +38,11 @@ interface DurableObjectNamespaceLike {
   get(id: unknown): { fetch(request: Request): Promise<Response> };
 }
 
-/** Minimal structural view of a Durable Object's `state.storage`. */
-interface DurableObjectStorageLike {
-  get(key: string): Promise<unknown>;
-  put(key: string, value: unknown): Promise<void>;
-}
-
 /** Header the worker stamps so the DO binds its transport to the routed session id. */
 const SESSION_ID_HEADER = 'x-frontmcp-session-id';
 
 /** Header the worker stamps on the request that opens a session: its own flow admitted it. */
 const SESSION_OPENED_HEADER = 'x-frontmcp-session-opened';
-
-/** Storage key of the caller that owns the session (see the `http:request` flow's owner check). */
-const SESSION_OWNER_KEY = 'frontmcp:session-owner';
-
-/** A stored owner: a caller key, `null` for a caller with no identity, `undefined` for none yet. */
-function storedOwner(value: unknown): string | null | undefined {
-  return typeof value === 'string' || value === null ? value : undefined;
-}
 
 /**
  * Build the {@link WebFetchSessionRouter} that forwards an MCP request to its
@@ -97,12 +85,13 @@ function logSessionStartFailure(error: unknown): void {
  * builds the FrontMCP scope inside the DO's isolate; `bridgeEnv(env)` mirrors the
  * Worker `env` into `process.env` (so `session:verify` sees `MCP_SESSION_SECRET`,
  * etc.). Each instance lazily builds its scope + a persistent transport once,
- * then handles every request for its session on them.
+ * then handles every request for its session on them. Its alarm ends a session
+ * that is no longer used.
  */
 export function createEdgeSessionDurableObject(
   buildScope: (env: unknown) => Promise<Scope>,
   bridgeEnv: (env: unknown) => void,
-): new (state: unknown, env: unknown) => { fetch(request: Request): Promise<Response> } {
+): new (state: unknown, env: unknown) => { fetch(request: Request): Promise<Response>; alarm(): Promise<void> } {
   // The declared return type keeps the `#private` fields out of the emitted declaration (TS4094).
   return class FrontMcpSessionDurableObject {
     // Built once per instance and shared by concurrent first requests. A failed build is kept and
@@ -112,40 +101,43 @@ export function createEdgeSessionDurableObject(
       onFailure: logSessionStartFailure,
     });
     readonly #pair = createDeferredServerBuild(
-      ({ scope, sessionId }: { scope: Scope; sessionId: string }) => this.#buildPair(scope, sessionId),
+      (opening: { scope: Scope; sessionId: string; opensSession: boolean }) => this.#buildPair(opening),
       { onFailure: logSessionStartFailure },
     );
     readonly #doEnv: unknown;
-    readonly #storage: DurableObjectStorageLike | undefined;
+    readonly #storage: SessionStorage | undefined;
+    #servedPair: WebStandardMcpPair | undefined;
 
     constructor(state: unknown, env: unknown) {
       this.#doEnv = env;
       const storage = (state as { storage?: Partial<DurableObjectStorageLike> } | undefined)?.storage;
       this.#storage =
         storage && typeof storage.get === 'function' && typeof storage.put === 'function'
-          ? (storage as DurableObjectStorageLike)
+          ? new SessionStorage(storage as DurableObjectStorageLike)
           : undefined;
     }
 
     /**
      * The session's persistent server + transport, built once (concurrent first requests share it).
-     * Its owner is loaded from storage first, so an instance rebuilt after eviction keeps the caller
-     * that opened the session; the `http:request` flow decides, the storage only remembers.
+     * Its owner and state are loaded from storage first. The `http:request` flow decides who the owner
+     * is, and the SDK restores the state for the owner alone; the storage only remembers.
      */
-    async #buildPair(scope: Scope, sessionId: string): Promise<WebStandardMcpPair> {
-      const storage = this.#storage;
-      const owner = storage
-        ? {
-            initial: storedOwner(await storage.get(SESSION_OWNER_KEY)),
-            save: (callerKey: string | null) => storage.put(SESSION_OWNER_KEY, callerKey),
-          }
-        : undefined;
-      return buildPersistentWebStandardMcp(scope, { sessionId, owner });
+    async #buildPair(opening: { scope: Scope; sessionId: string; opensSession: boolean }): Promise<WebStandardMcpPair> {
+      const { scope, sessionId, opensSession } = opening;
+      const kept = await this.#storage?.load(opensSession);
+      this.#servedPair = await buildPersistentWebStandardMcp(scope, { sessionId, ...kept });
+      return this.#servedPair;
+    }
+
+    /** The Durable Object alarm: ends the session when it is no longer used. */
+    async alarm(): Promise<void> {
+      await this.#storage?.endIfIdle(this.#servedPair?.session?.hasOpenStreams() === true);
     }
 
     async fetch(request: Request): Promise<Response> {
       bridgeEnv(this.#doEnv);
       const sessionId = request.headers.get(SESSION_ID_HEADER) ?? request.headers.get('mcp-session-id') ?? randomUUID();
+      const opensSession = request.headers.get(SESSION_OPENED_HEADER) === 'true';
 
       // Build the scope, then the session's persistent server + transport, once; reuse them for
       // every subsequent request so the GET notification stream survives. A failed build is
@@ -155,7 +147,7 @@ export function createEdgeSessionDurableObject(
       let pair: WebStandardMcpPair;
       try {
         scope = await this.#scope.get(this.#doEnv);
-        pair = await this.#pair.get({ scope, sessionId });
+        pair = await this.#pair.get({ scope, sessionId, opensSession });
       } catch (error) {
         return startupFailureResponse(error, Math.max(this.#scope.retryAfterSeconds(), this.#pair.retryAfterSeconds()));
       }
@@ -165,7 +157,7 @@ export function createEdgeSessionDurableObject(
       const response = await runHttpRequestFlowWeb(scope, request, {
         env: this.#doEnv,
         persistent: pair,
-        isAdmitted: request.headers.get(SESSION_OPENED_HEADER) === 'true',
+        isAdmitted: opensSession,
       });
       return (
         response ??
