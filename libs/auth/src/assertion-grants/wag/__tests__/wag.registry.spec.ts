@@ -699,7 +699,7 @@ describe('WagRegistry confirmations', () => {
     await registry.update(tenantAdmin('A'), 'acme', { maxAgents: 50 });
 
     await expect(registry.approve(recording, 'acme', { version: read?.version })).rejects.toEqual(
-      new RegistryConflictError("registry entry 'acme' is at version 2, not 1; read it again"),
+      new RegistryConflictError("registry entry 'acme' is at version 2, not 1; read the entry and try again"),
     );
     expect(await registry.get(recording, 'acme')).toMatchObject({ status: 'pending', version: 2 });
     expect(prompts).toEqual([]);
@@ -712,7 +712,7 @@ describe('WagRegistry confirmations', () => {
     ]);
   });
 
-  it('refuses the named version when the entry changed while the approval was confirmed', async () => {
+  it('refuses an approval when the entry changed while it was confirmed, with or without a named version', async () => {
     const { registry } = await harness();
     await registry.add(tenantAdmin('A'), tenantEntry());
     const changedMeanwhile = admin({
@@ -722,10 +722,31 @@ describe('WagRegistry confirmations', () => {
       },
     });
 
-    await expect(registry.approve(changedMeanwhile, 'acme', { version: 1 })).rejects.toBeInstanceOf(
-      RegistryConflictError,
-    );
-    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'pending', version: 2 });
+    for (const [options, asked] of [
+      [{ version: 1 }, 1],
+      [{}, 2],
+    ] as const) {
+      await expect(registry.approve(changedMeanwhile, 'acme', options)).rejects.toEqual(
+        new RegistryConflictError(
+          `registry entry 'acme' is at version ${asked + 1}, not ${asked}; read the entry and try again`,
+        ),
+      );
+    }
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'pending', version: 3 });
+  });
+
+  it.each([
+    ['version must be an integer', { version: '1' }],
+    ['version must be an integer', { version: 1.5 }],
+    ['version must be an integer', { version: null }],
+    ['the options must be an object', 1],
+    ['the options must be an object', null],
+  ])('answers %s, and approves nothing, for the options %j', async (problem, options) => {
+    const { registry } = await harness();
+    await registry.add(tenantAdmin('A'), tenantEntry());
+
+    expect(await problemsOf(registry.approve(admin(), 'acme', options as never))).toEqual([problem]);
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'pending', version: 1 });
   });
 
   it('refuses a confirmed change or approval when the entry changed before it was written', async () => {
@@ -742,7 +763,7 @@ describe('WagRegistry confirmations', () => {
       'changed while the write was confirmed',
     );
     await registry.disable(admin(), 'acme');
-    await expect(registry.approve(racingScopes, 'acme')).rejects.toThrow('changed while the write was confirmed');
+    await expect(registry.approve(racingScopes, 'acme')).rejects.toThrow('read the entry and try again');
     expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'disabled', scopes: ['tickets:read'] });
     expect(await registry.get(admin(), 'acme')).not.toHaveProperty('maxAgents');
   });

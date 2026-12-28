@@ -125,9 +125,9 @@ export class ContextWagRegistry implements WagRegistryApi {
     const exchange = this.ctx.getMrtrExchange();
     const name = `wag-registry-approve:${id}`;
     const askedKey = exchange?.carried?.(name);
-    exchange?.carry?.(name, writeKey);
+    exchange?.carry?.(name, askedKey ?? writeKey);
     const isChanged = askedKey !== undefined && askedKey !== writeKey;
-    return isChanged ? `The entry changed since you were asked. ${prompt}` : prompt;
+    return isChanged ? `The entry changed since you were asked: read it again first. ${prompt}` : prompt;
   }
 
   /** Ask the person by form elicitation, one answer per write; a client that cannot show one is refused. */

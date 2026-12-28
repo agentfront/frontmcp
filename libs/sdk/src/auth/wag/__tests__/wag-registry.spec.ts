@@ -2,6 +2,7 @@ import {
   AuthoritiesContextBuilder,
   RegistryConflictError,
   RegistryForbiddenError,
+  RegistryValidationError,
   WagRegistry,
   wagRegistryMacKey,
   type WagRegistryActor,
@@ -167,10 +168,17 @@ describe('ContextWagRegistry', () => {
     expect(first.messages).toEqual(["Approve version 1 of registry entry 'acme', so it issues tokens?"]);
     await deps.registry.update(tenant, 'acme', { maxAgents: 50 });
     const second = await round(first.state, first.keys);
-    expect(second.messages).toEqual([
-      "The entry changed since you were asked. Approve version 2 of registry entry 'acme', so it issues tokens?",
-    ]);
-    expect((await round(second.state, second.keys)).entry).toMatchObject({ status: 'active', maxAgents: 50 });
+    const afterChange = (version: number) => [
+      'The entry changed since you were asked: read it again first. ' +
+        `Approve version ${version} of registry entry 'acme', so it issues tokens?`,
+    ];
+    expect(second.messages).toEqual(afterChange(2));
+    const unanswered = await round(second.state);
+    expect(unanswered.messages).toEqual(afterChange(2));
+    await deps.registry.update(tenant, 'acme', { maxAgents: 60 });
+    const third = await round(unanswered.state, unanswered.keys);
+    expect(third.messages).toEqual(afterChange(3));
+    expect((await round(third.state, third.keys)).entry).toMatchObject({ status: 'active', maxAgents: 60 });
   });
 
   it('approves only the version the caller names', async () => {
@@ -181,6 +189,7 @@ describe('ContextWagRegistry', () => {
     const { version } = await registry.disable('acme');
 
     await expect(registry.approve('acme', { version: version - 1 })).rejects.toBeInstanceOf(RegistryConflictError);
+    await expect(registry.approve('acme', null as never)).rejects.toBeInstanceOf(RegistryValidationError);
     expect(await registry.approve('acme', { version })).toMatchObject({ status: 'active' });
   });
 
