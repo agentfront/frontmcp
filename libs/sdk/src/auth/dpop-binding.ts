@@ -31,7 +31,9 @@ export function dpopAlgorithmsOf(options: DpopOptions): readonly string[] {
 export function dpopRequestUrl(request: ServerRequest): string {
   const { originalUrl, url, path } = request as { originalUrl?: string; url?: string; path?: string };
   const target = originalUrl ?? url ?? path ?? '/';
-  return new URL(target, `${getRequestBaseUrl(request)}/`).toString();
+  const baseUrl = getRequestBaseUrl(request);
+  // Resolved against the base, a path that starts with two slashes would name another host
+  return target.startsWith('/') ? `${new URL(baseUrl).origin}${target}` : new URL(target, `${baseUrl}/`).toString();
 }
 
 /** The access token of a request, and what the request sends to use it. */
