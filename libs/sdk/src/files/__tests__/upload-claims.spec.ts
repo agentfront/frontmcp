@@ -21,6 +21,7 @@ import {
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type ScopeEntry } from '../../common/entries/scope.entry';
+import { SharedClaims } from '../../storage/shared-claims';
 import { fileInput } from '../file-input';
 import type { FileStorage } from '../file-storage.types';
 import { UploadClaims, uploadClaimsOf } from '../upload-claims';
@@ -122,6 +123,24 @@ describe.each(STORES)('two instances that name %s in idempotency.store', (type) 
     expect(JSON.stringify(refused)).not.toContain('db-7.internal');
     expect(bookings).toBe(0);
     isDown = false;
+    expect((await book(instance, requestState)).error).toBeUndefined();
+    expect(bookings).toBe(1);
+  });
+});
+
+describe('a store that fails between the two marks of an upload', () => {
+  it('leaves the state to the next retry, which runs the tool', async () => {
+    const instance = await startInstance(inStore('cloudflare-d1'));
+    const requestState = await uploadedTo(instance);
+    const originalTake = SharedClaims.prototype.take;
+    const take = jest.spyOn(SharedClaims.prototype, 'take');
+    take.mockImplementationOnce(originalTake).mockRejectedValueOnce(new Error('db-7.internal does not answer'));
+
+    const refused = await book(instance, requestState);
+    take.mockRestore();
+
+    expect(refused.result).toMatchObject({ isError: true, _meta: { code: 'UPLOAD_NOT_CHECKED' } });
+    expect(bookings).toBe(0);
     expect((await book(instance, requestState)).error).toBeUndefined();
     expect(bookings).toBe(1);
   });

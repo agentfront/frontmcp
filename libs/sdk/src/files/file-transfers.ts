@@ -494,8 +494,9 @@ export class FileTransfers {
       this.checkBytes(input, argument, bytes, upload.sha256);
       handles.push(new CheckedFile(input.id, input, bytes.byteLength, async () => bytes));
     }
-    if (call.unsafeToRepeat) await this.consume(exchange, record);
+    // Counted first, so a store that fails in between leaves the state to a retry
     if (!(await this.claims?.take('counted', record.files[0].key, record.exp))) await call.countCall();
+    if (call.unsafeToRepeat) await this.consume(exchange, record);
     exchange.expireStateAt(record.exp);
     return handles;
   }

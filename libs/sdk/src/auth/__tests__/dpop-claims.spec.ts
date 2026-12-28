@@ -163,8 +163,9 @@ describe('the store of a server', () => {
     const tokens = new CloudflareKvStorageAdapter({ namespace } as never);
     await tokens.connect();
     setWorkerBindings({ FRONTMCP_DB: createTestD1Database() });
-    const instances = [0, 1].map(() => scopeOf({ idempotency: { store: d1 } }, tokens));
-    const answers = await Promise.all(instances.map(({ scope }) => dpopProofClaimsOf(scope).take(proof)));
+    const instances = [0, 1, 2].map(() => scopeOf({ idempotency: { store: d1 } }, tokens));
+    const copies = Array.from({ length: 30 }, (_, index) => instances[index % 3]);
+    const answers = await Promise.all(copies.map(({ scope }) => dpopProofClaimsOf(scope).take(proof)));
 
     expect(answers.filter((isNew) => isNew)).toHaveLength(1);
     expect(instances.flatMap(({ logger }) => logger.warn.mock.calls)).toEqual([]);

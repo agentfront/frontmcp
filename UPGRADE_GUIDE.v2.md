@@ -4802,7 +4802,7 @@ and the callback gets no further event.
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-364-used-dpop-proofs-are-kept-in-the-servers-shared-store-and-refused-while-it-does-not-answer)
 
 **Applies when:** a release candidate of 2.0 runs the server with `auth.dpop` or `files`, and it has a `redis`,
-`sqlite`, `jobs.store`, `events.store` or `idempotency.store`, or runs on Cloudflare Workers:
+`sqlite`, `auth.tokenStorage`, `jobs.store`, `events.store` or `idempotency.store`, or runs on Cloudflare Workers:
 
 ```bash
 rg -n "\b(dpop|files):" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
@@ -4815,8 +4815,8 @@ Otherwise name another store in an option that comes earlier. On a Worker withou
 `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool. Stop the instances of the release
 candidate before the new ones start: neither version reads the proofs and uploads the other accepted.
 
-**Verify:** the start logs no warning about `DPoP proofs` or `File uploads`. Send one request with a DPoP proof twice, to
-two instances: the second answers `401` with `invalid_dpop_proof`.
+**Verify:** the start logs no warning about `DPoP proofs` or `File uploads`, nor does the first request with a proof. Send
+one request with a DPoP proof twice, to two instances: the second answers `401` with `invalid_dpop_proof`.
 
 ### Removals
 
