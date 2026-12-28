@@ -44,7 +44,8 @@ import { inputSchema, outputSchema, type SalesChartInput, type SalesChartOutput 
 // Anchor the widget path to THIS file — bare relative paths resolve against
 // process.cwd() (issue #444), which fails in any non-trivial layout. Once
 // compiled, this resolves next to the compiled file, so the widget must ship
-// with the build (`frontmcp build` copies *.widget.tsx files — #649).
+// with the build (`frontmcp build` copies *.widget.tsx files — #649 — and
+// compiles them into a Cloudflare Worker).
 const widgetPath = fileURLToPath(new URL('./sales-chart.widget.tsx', import.meta.url));
 
 @Tool({
@@ -107,7 +108,7 @@ export default function SalesChartWidget({ output }: Props) {
 ## Why these defaults matter
 
 - **`import.meta.url` anchoring** — relative paths in `FileSource` resolve against `process.cwd()`, not the tool file (#444). Running the server from a different directory breaks the widget at tool-call time. Anchoring fixes it once.
-- **Ship the widget** — the anchored path points next to the **compiled** file after a build, and tsc doesn't emit `*.widget.tsx`. `frontmcp build` copies widget files into the output (directly next to the bundle for the bundled `node` / `cli` / `lambda` / `vercel` targets, so keep widget file names unique); a plain `tsc` build needs its own copy step (#649).
+- **Ship the widget** — the anchored path points next to the **compiled** file after a build, and tsc doesn't emit `*.widget.tsx`. `frontmcp build` copies widget files into the output (directly next to the bundle for the bundled `node` / `cli` / `lambda` / `vercel` targets, so keep widget file names unique), and `--target cloudflare` compiles them into the Worker; a plain `tsc` build needs its own copy step (#649).
 - **`resourceMode` unset** — leave it. The framework picks `'inline'` for Claude (React bundled into the widget — actually renders) and `'cdn'` for everyone else (smaller payload via esm.sh). Setting it explicitly only locks in one behavior across all clients.
 - **`hydrate` unset** — the `.tsx` widget is bundled and mounted on the client by the generated entry, and `#root` is empty until its script runs. Set `hydrate: true` to also render it on the server with the call's data and hydrate it in the page: the widget shows before the script runs. Its first render must then match the server's (no `window`, time or random values in it).
 - **`*.widget.tsx` naming** — the scaffolded `tsconfig.json` excludes `**/*.widget.tsx` from the server typecheck (#445). The widget compiles via uipack/esbuild at render time with its own React-aware config.

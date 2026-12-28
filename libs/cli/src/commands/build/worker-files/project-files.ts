@@ -1,0 +1,107 @@
+import * as path from 'path';
+
+import { lstat, realpath } from '@frontmcp/utils';
+
+/** The folder that stands for the project's in the bundle, so no path of the build machine is in it. */
+export const BUNDLED_PROJECT_ROOT = '/frontmcp-project';
+
+export interface LeftOutFile {
+  /** The path as the server names it, below {@link BUNDLED_PROJECT_ROOT} where it is in the project. */
+  path: string;
+  reason: string;
+  /** The tool it was asked for. */
+  askedBy: string;
+}
+
+const SECRET_NAMES = [
+  /^\.(git|ssh|aws|azure|gnupg|kube|docker)$/i,
+  /^\.env(\.(?!(example|sample|template)$).*)?$/i,
+  /^\.dev\.vars(\..*)?$/i,
+  /^\.(npmrc|yarnrc|netrc|pypirc|pgpass|htpasswd|git-credentials)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)$/i,
+  /^(credentials|secrets?|service[-_]?account)(\.(json|ya?ml|toml|ini))?$/i,
+  /.\.(env|pem|key|p12|pfx|p8|jks|keystore|kdbx|ppk)$/i,
+];
+
+/** Whether a path names a credential file, or leads through a folder named like one. */
+export function isNamedLikeSecret(names: readonly string[]): boolean {
+  return names.some((name) => SECRET_NAMES.some((pattern) => pattern.test(name)));
+}
+
+/** For whoever reads a left-out file, it is not there. */
+export class LeftOutError extends Error {
+  readonly code = 'ENOENT';
+}
+
+/** Finds the files of the project that a server names, and refuses the ones that may not be bundled. */
+export class ProjectFiles {
+  readonly leftOut = new Map<string, LeftOutFile>();
+  /** The tool the files are found for. */
+  askedBy = '';
+
+  private constructor(private readonly realProjectDir: string) {}
+
+  static async of(projectDir: string): Promise<ProjectFiles> {
+    return new ProjectFiles(await realpath(projectDir));
+  }
+
+  leaveOut(file: string, reason: string): LeftOutError {
+    if (!this.leftOut.has(file)) this.leftOut.set(file, { path: file, reason, askedBy: this.askedBy });
+    return new LeftOutError(`${file} ${reason}`);
+  }
+
+  private onDisk(bundledPath: string): string {
+    return path.join(this.realProjectDir, bundledPath.slice(BUNDLED_PROJECT_ROOT.length));
+  }
+
+  /** The folders and name that lead from the project folder to a file on this machine; undefined for one outside it. */
+  namesTo(diskPath: string): string[] | undefined {
+    const relative = path.relative(this.realProjectDir, path.resolve(diskPath));
+    return relative.startsWith('..') || path.isAbsolute(relative) ? undefined : relative.split(path.sep);
+  }
+
+  /** Where `file` leads with the links in it followed, below the bundled root; throws for a file that is left out. */
+  private async resolve(file: string): Promise<string> {
+    const asked = bundledPathOf(file);
+    if (asked !== BUNDLED_PROJECT_ROOT && !asked.startsWith(`${BUNDLED_PROJECT_ROOT}/`)) {
+      throw this.leaveOut(
+        file,
+        'is not below the project folder: it is outside it, in a package, or made with process.cwd(). Write a path from ' +
+          'the project folder, or from the module with new URL(..., import.meta.url)',
+      );
+    }
+    const names = asked.slice(BUNDLED_PROJECT_ROOT.length).split('/').filter(Boolean);
+    if (isNamedLikeSecret(names)) throw this.leaveOut(asked, 'is named like a secret');
+    let real = BUNDLED_PROJECT_ROOT;
+    for (const name of names) {
+      const child = `${real}/${name}`;
+      const isLink = (await lstat(this.onDisk(child))).isSymbolicLink();
+      if (!isLink) {
+        real = child;
+        continue;
+      }
+      const target = this.namesTo(await realpath(this.onDisk(child)));
+      if (!target) throw this.leaveOut(asked, 'is behind a link that leaves the project folder');
+      if (isNamedLikeSecret(target)) {
+        throw this.leaveOut(asked, 'is behind a link to a file or folder named like a secret');
+      }
+      real = path.posix.join(BUNDLED_PROJECT_ROOT, ...target);
+    }
+    return real;
+  }
+
+  /** The path on this machine of a file that may be bundled. */
+  async diskPathOf(file: string): Promise<string> {
+    return this.onDisk(await this.resolve(file));
+  }
+}
+
+/** The path of a file the server names, from the bundled root when it is relative. */
+export function bundledPathOf(file: string): string {
+  return path.posix.resolve(BUNDLED_PROJECT_ROOT, toPosix(file));
+}
+
+/** On Windows, the SDK's path functions give `C:\frontmcp-project\...` for a path below the bundled root. */
+function toPosix(file: string): string {
+  return path.sep === '\\' ? file.replace(/^[A-Za-z]:(?=[\\/])/, '').replace(/\\/g, '/') : file;
+}

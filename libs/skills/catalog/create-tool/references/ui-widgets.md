@@ -323,8 +323,9 @@ See [`rules/widget-paths-anchor-with-import-meta-url.md`](../rules/widget-paths-
 
 The widget is read when the tool is called, from the path the **compiled** tool computes — an anchored path points into the build output once the tool is compiled, so the file has to ship there (#649):
 
-- `frontmcp build` copies every `*.widget.tsx` / `*.widget.jsx` under the entry's directory into the output. tsc-output targets (`distributed`, `cloudflare`) get them at the same relative path, next to each compiled tool. Bundled targets (`node`, `cli`, `lambda`, `vercel`) get them directly next to the bundle, because every bundled module's `__dirname` is the bundle's directory — keep each widget beside its tool and give it a unique file name (the build skips, and warns about, names used twice).
+- `frontmcp build` copies every `*.widget.tsx` / `*.widget.jsx` under the entry's directory into the output. The tsc-output target `distributed` gets them at the same relative path, next to each compiled tool. Bundled targets (`node`, `cli`, `lambda`, `vercel`) get them directly next to the bundle, because every bundled module's `__dirname` is the bundle's directory — keep each widget beside its tool and give it a unique file name (the build skips, and warns about, names used twice).
 - Only widget files are copied, not other local files a widget imports.
+- `frontmcp build --target cloudflare` copies none. A Worker has no file system and can't run esbuild, so the build compiles each `.tsx` / `.jsx` widget that a tool names, with the local files it imports, and puts the result into the Worker. See "Widget files" in `deploy-to-cloudflare`.
 - A plain `tsc` build copies nothing — add a copy step. A missing widget fails the call with an `ENOENT` error naming the path it looked for, and the `src/` file when one matches.
 
 ## `@frontmcp/ui` prerequisite (#443)
@@ -346,7 +347,7 @@ Match the version to `@frontmcp/sdk`. Without it, server-side bundling fails wit
 npm install esbuild   # in "dependencies", not "devDependencies"
 ```
 
-Projects created with `frontmcp create` already have it through the `frontmcp` package. `@frontmcp/uipack` declares it as an optional peer dependency (`>=0.27.0 <1`). Without it, the call fails with an error naming the widget. Bundling works the same in CommonJS and ES-module (`"type": "module"`) projects.
+A Cloudflare Worker doesn't need it: there the build compiles the widgets. Projects created with `frontmcp create` already have it through the `frontmcp` package. `@frontmcp/uipack` declares it as an optional peer dependency (`>=0.27.0 <1`). Without it, the call fails with an error naming the widget. Bundling works the same in CommonJS and ES-module (`"type": "module"`) projects.
 
 ## Widget bridge — `window.FrontMcpBridge`
 

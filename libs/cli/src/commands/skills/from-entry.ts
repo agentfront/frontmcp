@@ -28,7 +28,7 @@ export interface FromEntryOptions {
 export const EXTRACT_BOOT_TIMEOUT_MS = 60_000;
 
 /** The extraction, or a rejection once `timeoutMs` passes: a boot that waits forever must not hang the build. */
-function withinBootTimeout<T>(extraction: Promise<T>, timeoutMs: number): Promise<T> {
+export function withinBootTimeout<T>(extraction: Promise<T>, timeoutMs: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_, reject) => {
     timer = setTimeout(

@@ -5,7 +5,7 @@ import { ensureDir, fileExists, readFile, writeJSON } from '@frontmcp/utils';
 import { fsp, resolveEntry } from '../../shared/fs';
 import { runTsc, runTscOnFiles } from '../../shared/tsc';
 import { cleanOutDir } from '../../shared/clean-out-dir';
-import { emitServerManifest } from './server-manifest';
+import { emitServerManifest, useBootedSchema } from './server-manifest';
 import { REQUIRED_DECORATOR_FIELDS } from '../../core/tsconfig';
 import { ADAPTERS, composeAdapterSetup } from './adapters';
 import { CLOUDFLARE_DOCS_URL } from './adapters/cloudflare';
@@ -18,6 +18,7 @@ import { detectOptionalPeers } from './optional-peers';
 import { resolveEmittedEntry } from '../../shared/emitted-entry';
 import { buildEmittedAliases, readTsPathAliases } from '../../shared/tsconfig-aliases';
 import { shipWidgetSources } from './copy-widgets';
+import { BUNDLED_FILES_MODULE, bundleServerFiles } from './worker-files';
 import type { CliTargetConfig, ServerDefaults } from '../../config/frontmcp-config.types';
 import {
   type DeploymentTarget,
@@ -141,6 +142,20 @@ async function generateAdapterFiles(
       console.log(c('yellow', `  ${template.configFileName} already exists (skipping)`));
     }
   }
+}
+
+/** Bundles the files the server names for a platform without a file system; the module that holds them, if any. */
+async function bundleFilesOf(cwd: string, entry: string, outDir: string): Promise<string | undefined> {
+  const { compiledEntry, emittedEntryDir } = resolveEmittedEntry(outDir, entry);
+  const bundled = await bundleServerFiles({
+    cwd,
+    entryDir: path.dirname(entry),
+    emittedEntryDir,
+    compiledEntry,
+    outDir,
+  });
+  if (bundled) useBootedSchema(outDir, bundled.schema);
+  return bundled?.isBundled ? BUNDLED_FILES_MODULE : undefined;
 }
 
 /** Map target names to internal adapter names. */
@@ -490,18 +505,22 @@ async function runAdapterBuild(
 
   await (hasTsconfig ? runTsc(args, { cwd }) : runTscOnFiles([entry], args, { cwd }));
 
-  // #649 — `.widget.tsx` / `.widget.jsx` FileSource widgets are read from disk when
-  // the tool is called, and tsc never emits them. Ship them where each tool's
-  // `__dirname` points: bundled adapters run from one file in outDir, the others
-  // keep tsc's tree (rooted at the entry's directory, like the generated entry).
   const { compiledEntry, emittedEntryDir } = resolveEmittedEntry(outDir, entry);
-  await shipWidgetSources({
-    srcRoot: path.dirname(entry),
-    outDir: template.shouldBundle ? outDir : emittedEntryDir,
-    layout: template.shouldBundle ? 'flat' : 'preserve',
-    cwd,
-    label: '[build]',
-  });
+  if (template.bundlesServerFiles) {
+    context.bundledFilesModule = await bundleFilesOf(cwd, entry, outDir);
+  } else {
+    // #649 — `.widget.tsx` / `.widget.jsx` FileSource widgets are read from disk when
+    // the tool is called, and tsc never emits them. Ship them where each tool's
+    // `__dirname` points: bundled adapters run from one file in outDir, the others
+    // keep tsc's tree (rooted at the entry's directory, like the generated entry).
+    await shipWidgetSources({
+      srcRoot: path.dirname(entry),
+      outDir: template.shouldBundle ? outDir : emittedEntryDir,
+      layout: template.shouldBundle ? 'flat' : 'preserve',
+      cwd,
+      label: '[build]',
+    });
+  }
 
   if (adapter !== 'node') {
     console.log(c('cyan', `[build] Generating ${adapter} deployment files...`));

@@ -109,6 +109,9 @@ function hydrateFirstRender(componentName: string): string {
 `;
 }
 
+/** The files a widget is built from, each with its imports, by their paths from the working directory. */
+export type WidgetSources = Record<string, { imports: Array<{ path: string; original?: string; external?: boolean }> }>;
+
 /**
  * Options for `bundleFileSource`.
  */
@@ -128,6 +131,8 @@ export interface BundleFileSourceOptions {
    * it with `hydrateRoot` and the data the page carries, instead of rendering into an empty root.
    */
   hydrate?: boolean;
+  /** For a build that ships the bundle inside another one: minify it, and say in `sources` which files it is from. */
+  shipped?: boolean;
 }
 
 export function bundleFileSource(
@@ -136,7 +141,7 @@ export function bundleFileSource(
   resolveDir: string,
   componentName: string,
   options: BundleFileSourceOptions = {},
-): { code: string } {
+): { code: string; sources?: WidgetSources } {
   // Preflight: @frontmcp/ui must be installed in the consuming project, because the
   // auto-generated mount below imports `McpBridgeProvider` from `@frontmcp/ui/react`
   // and esbuild leaves that import unresolved otherwise. Surface a specific error
@@ -246,11 +251,13 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
       define: { 'process.env.NODE_ENV': '"production"' },
       platform: 'browser',
       treeShaking: true,
+      minify: options.shipped === true,
+      metafile: options.shipped === true,
       logLevel: 'warning',
       loader,
     });
 
-    return { code: result.outputFiles[0].text };
+    return { code: result.outputFiles[0].text, sources: result.metafile?.inputs };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -269,8 +276,13 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
  *
  * @param filePath - The widget's absolute path
  * @param exportName - The component's export, `default` when unset
+ * @param minify - For a build that ships the module inside another bundle
  */
-export function bundleFileSourceForServer(filePath: string, exportName: string | undefined): { code: string } {
+export function bundleFileSourceForServer(
+  filePath: string,
+  exportName: string | undefined,
+  minify = false,
+): { code: string } {
   const path = require('path') as typeof import('path');
   const resolveDir = path.dirname(filePath);
   if (!isFrontmcpUiResolvable(resolveDir, process.cwd())) {
@@ -300,6 +312,7 @@ export function render(props) {
       target: 'node20',
       jsx: 'automatic',
       external: ['react', 'react-dom', 'react/*', 'react-dom/*'],
+      minify,
       define: { 'process.env.NODE_ENV': '"production"' },
       logLevel: 'silent',
       loader: { '.tsx': 'tsx', '.jsx': 'jsx' },

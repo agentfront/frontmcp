@@ -57,6 +57,7 @@ This produces:
 dist/cloudflare/
   index.js       # Cloudflare Workers entry (ES Module / Module Worker) — wraps your @FrontMcp server
   main.js        # Your compiled server module (ES Module)
+  frontmcp-files.js  # The widgets your server names, if any
 wrangler.toml    # Wrangler configuration (managed keys reconciled on every build)
 ```
 
@@ -68,6 +69,27 @@ Node builtins and the deploy fails — do not force CommonJS for this target.
 wrangler and `@cloudflare/vite-plugin` bundle with the `workerd`, `worker` and `browser` conditions, and `workerd` gives the Worker the Node builds of `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/protocol`, which `nodejs_compat` serves. A Worker you bundle yourself (esbuild, Rollup, webpack) must pass `workerd` too: with only `worker` and `browser` it gets the browser builds, which read no environment variables and have no Web-standard MCP transport. Up to 1.10 the `worker` condition selected the Node builds, which also broke browser Web Workers (see `build-for-browser`).
 
 > **Important:** The Cloudflare adapter sets `alwaysWriteConfig: true`, but it rewrites only the keys it manages. `main` is always overwritten (it has to track the build output); `name` and `compatibility_date` are written only when the file does not already declare them; `compatibility_flags` is merged. Hand-edited `[vars]`, `[[kv_namespaces]]`, `[[d1_databases]]`, `[triggers]` and comments survive every build. If `wrangler.toml` and `frontmcp.config` disagree on the worker name, the build keeps the file's value and warns instead of renaming your worker.
+
+### Widget files
+
+A Worker has no file system and can't run esbuild. The build therefore compiles the `.tsx` / `.jsx` widget of each tool with `ui.template: { file }`, with the local files it imports, into the Worker.
+
+Write the paths as for Node.js: `fileURLToPath(new URL('./chart.widget.tsx', import.meta.url))`, or a path from the project folder. This works with every `compatibility_date`. A path made with `process.cwd()` doesn't. For a server that names files, the build writes each module's path below `/frontmcp-project` in place of `import.meta.url`, `__dirname` and `__filename`, in your own modules only.
+
+To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`. That start runs your modules and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. If the server can't start, for example without an environment variable it needs, the build warns, bundles no files and goes on.
+
+The output lists each bundled file with its size. For each file it leaves out, it names the tool and the reason:
+
+```text
+[build] not bundled for tool "main.table": src/table.widget.tsx does not exist.
+[build] bundled the files the server names, 241.3 kB:
+  src/chart.widget.tsx (widget, React from the CDN): 9.0 kB
+  src/chart.widget.tsx (widget, React in the page): 232.3 kB
+```
+
+- **Left out**: files outside the project folder, files behind a link that leaves it, and files or folders named like a secret (`.env`, `*.pem`, `*.key`, `.npmrc`, `credentials.json`, `secrets/`). A widget whose own code imports such a file is left out too.
+- **Not covered**: tools registered while the server runs, tools of an installed package that name files, and `auth.ui` pages. A call of a tool whose widget is missing succeeds without the page, and the log names the widget.
+- **Two copies**: a widget without `ui.resourceMode` is bundled with React in the page (for Claude) and with React from the CDN. Set `resourceMode` to bundle one.
 
 ## Step 3: Configure wrangler.toml
 
@@ -427,6 +449,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 | KV binding errors                         | Namespace not created or binding name mismatch    | Run `npx wrangler kv:namespace create` and copy the `id` into `wrangler.toml`                                                                  |
 | `the Worker has no binding "FRONTMCP_DB"` | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
 | `not available in browser`                | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
+| `is not in this bundle` in the log        | The build left out a widget                       | Read the `not bundled` lines of the build output, which name the file and the reason                                                           |
 | Timeout errors                            | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
 | CORS failures on MCP endpoint             | Missing CORS headers in Worker response           | `@frontmcp/edge`: pass `cors: { origin: true }` to `createEdgeMcp({...})` (transport-level CORS)                                               |
 
@@ -446,6 +469,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 **Build**
 
 - [ ] `frontmcp build --target cloudflare` completes without errors
+- [ ] The build output lists every widget the server needs, and has no `not bundled` line
 - [ ] `Total Upload` of `npx wrangler deploy --dry-run --outdir bundled/` is below 64 MiB
 
 **Configuration**

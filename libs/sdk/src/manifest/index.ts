@@ -1,6 +1,10 @@
 export { buildManifest } from './build-manifest';
+export { registerBundledFiles } from './bundled-files';
+export type { BundledFiles } from './bundled-files';
 export { findBudgetOverruns, lintServerManifest } from './manifest-lint';
 export type { BudgetedSurface, ManifestEntryKind, ManifestFinding, ManifestFindingRule } from './manifest-lint';
+export { listServerFiles } from './server-files';
+export type { ServerFiles, ServerWidget } from './server-files';
 export { SERVER_MANIFEST_FILE, SERVER_MANIFEST_VERSION, serverManifestSchema } from './server-manifest.schema';
 export type {
   ManifestApp,

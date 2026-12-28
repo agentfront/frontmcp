@@ -21,6 +21,7 @@ Target-specific checklist for deploying FrontMCP to Cloudflare Workers.
 - [ ] No Node.js-only APIs used (Workers use V8 isolates, not Node)
 - [ ] No `node:crypto` or `node:fs` — use `@frontmcp/utils` or Web APIs
 - [ ] Worker size is within Workers limits (< 64 MiB uncompressed)
+- [ ] The build lists every `{ file }` widget the server needs, and has no `not bundled` line
 - [ ] No `eval()` or dynamic `Function()` (prohibited in Workers)
 - [ ] Async I/O only — no synchronous blocking operations
 
@@ -28,7 +29,7 @@ Target-specific checklist for deploying FrontMCP to Cloudflare Workers.
 
 - [ ] Session storage uses Workers KV, Durable Objects, or D1
 - [ ] Cache uses Workers KV or Cache API
-- [ ] No file system access (Workers have no filesystem)
+- [ ] No file system access (Workers have no filesystem; `frontmcp build` bundles `{ file }` widgets)
 - [ ] R2 is used for blob/file storage if needed
 
 ## Performance

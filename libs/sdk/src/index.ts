@@ -981,6 +981,10 @@ export type {
   ServerManifest,
 } from './manifest';
 
+// What `frontmcp build --target cloudflare` finds and hands over a server's widgets with
+export { listServerFiles, registerBundledFiles } from './manifest';
+export type { BundledFiles, ServerFiles, ServerWidget } from './manifest';
+
 // A custom HTTP host (`http.hostFactory`) extends HostServerAdapter; the web-fetch helpers take a Scope
 export { HostServerAdapter, hostKit, type HostKit } from './server/adapters/base.host.adapter';
 export type {

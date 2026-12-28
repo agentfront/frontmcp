@@ -31,6 +31,14 @@ function extractionOf(entry: string, cwd: string): Promise<ExtractedSchema> {
   return extraction;
 }
 
+/** The schema of a server that its target's build booted itself, by the target's output directory. */
+const bootedSchemas = new Map<string, ExtractedSchema>();
+
+/** Give the manifest of `outDir` the schema its build already read, so the server is not booted again. */
+export function useBootedSchema(outDir: string, schema: ExtractedSchema): void {
+  bootedSchemas.set(outDir, schema);
+}
+
 /** The manifest of the server at `entry` (absolute), from the build's one extraction; none when it failed. */
 export async function serverManifestOf(cwd: string, entry: string): Promise<ExtractedManifest | undefined> {
   const schema = await extractionOf(entry, cwd).catch(() => undefined);
@@ -88,7 +96,8 @@ function report(message: string, strict: boolean | undefined): void {
 export async function emitServerManifest(options: EmitServerManifestOptions): Promise<void> {
   let schema: ExtractedSchema;
   try {
-    schema = await extractionOf(await resolveEntry(options.cwd, options.entry), options.cwd);
+    schema =
+      bootedSchemas.get(options.outDir) ?? (await extractionOf(await resolveEntry(options.cwd, options.entry), options.cwd));
   } catch (err) {
     report(`[build] ${SERVER_MANIFEST_FILE} not written: ${describeError(err)}`, options.strictLint);
     return;
