@@ -4678,8 +4678,11 @@ environment variable that can be unset:
 rg -n "mode:\s*['\"]static|\.remote\(" -g '!node_modules'
 ```
 
-**Change:** set the variable wherever the server starts, and where `frontmcp build` runs. For a remote that also answers
-without a credential, leave `remoteAuth` out while there is none:
+**Change:** set the variable wherever the server starts, and where `frontmcp build` runs: without it, `cli` and `mcpb`
+builds stop, and the others write no `frontmcp.manifest.json`. A class with `@FrontMcp()` checks the credential when its
+module is loaded, so also in a unit test that imports it: load a secret that you fetch before the import, or build the
+configuration after it as a plain object, for `FrontMcpInstance.bootstrap(config)`. For a remote that also answers without
+a credential, leave `remoteAuth` out while there is none:
 
 ```ts
 App.remote(url, { remoteAuth: token ? { mode: 'static', credentials: { type: 'bearer', value: token } } : undefined }),

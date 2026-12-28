@@ -110,6 +110,24 @@ describe('App.remote()', () => {
         expect(() => decorate(class Server {})).toThrow(refusal);
       });
 
+      const failing = (field: string) => ({
+        enumerable: true,
+        get: () => {
+          throw new ReferenceError(`Cannot access '${field}' before initialization`);
+        },
+      });
+      it.each<[string, object]>([
+        ['a module of a circular import', Object.defineProperty({}, 'Billing', failing('Billing'))],
+        ['an object whose remoteAuth cannot be read', Object.defineProperty({}, 'remoteAuth', failing('remoteAuth'))],
+        ['an app without a name', { urlType: 'url', url: 'https://a.example', remoteAuth: staticAuth('bearer', '') }],
+      ])('is not named for %s: the error says what an item of apps is', (_, item) => {
+        const info = { name: 'remote-gateway', version: '1.0.0' };
+
+        expect(() => FrontMcp({ info, apps: [item as never], serve: false })(class Server {})).toThrow(
+          'apps items must be annotated with @App()',
+        );
+      });
+
       it('with spaces around it is kept as it is', async () => {
         await createGateway({ remoteAuth: staticAuth('apiKey', ' key ') });
 

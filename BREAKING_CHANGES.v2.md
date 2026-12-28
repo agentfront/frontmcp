@@ -6363,7 +6363,9 @@ OpenapiAdapter.init({
 
 A server does not start while a remote app has `remoteAuth` mode `'static'` and the `value` of its `credentials` is empty or blank, for every `type`. The error names the app and the field, and never the value: `Remote app "crm": remoteAuth.credentials.value must be a string that is not empty or blank.` The same holds for `Tool.remote()`, `Resource.remote()` and `Prompt.remote()`, whose error names the entry. With mode `'mapped'`, a call whose mapper returns a blank `value` fails with `RemoteAuthError`, as with an empty one.
 
-To change: set the environment variable that the credential comes from wherever the server starts, and where `frontmcp build` runs, which starts the server to write `frontmcp.manifest.json`. For a remote that also answers without a credential, leave `remoteAuth` out while there is none.
+To change: set the environment variable that the credential comes from wherever the server starts, and where `frontmcp build` runs, which starts the server to write `frontmcp.manifest.json`. Without it, `cli` and `mcpb` builds stop, and the others write no `frontmcp.manifest.json`. For a remote that also answers without a credential, leave `remoteAuth` out while there is none.
+
+For a class with `@FrontMcp()`, the credential is checked when its module is loaded, so also in a unit test that imports it, and before a secret that is fetched between the import and the start. Load the secret before the import, or build the configuration after it as a plain object, for `FrontMcpInstance.bootstrap(config)`.
 
 **Before:**
 
