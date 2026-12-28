@@ -32,6 +32,8 @@ export interface JobCleanupPending {
   runner: JobRunnerInfo;
   /** When `runner` took the cleanup on. */
   since: number;
+  /** How often it was taken over from an isolate of a Worker that stopped. */
+  takeovers?: number;
 }
 
 export interface JobRunRecord {
