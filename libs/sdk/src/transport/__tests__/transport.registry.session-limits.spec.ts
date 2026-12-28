@@ -5,7 +5,8 @@
 import { createRequestStore } from '@frontmcp/utils';
 
 import { SessionLimitReachedError } from '../../errors/transport.errors';
-import { DEFAULT_MAX_SESSIONS, DEFAULT_SESSION_IDLE_TIMEOUT_MS, TransportService } from '../transport.registry';
+import { DEFAULT_SESSION_IDLE_TIMEOUT_MS } from '../session-idle-timeout';
+import { DEFAULT_MAX_SESSIONS, TransportService } from '../transport.registry';
 
 const openStreams = new Map<string, boolean>();
 /** Sessions whose creation waits until its promise resolves. */

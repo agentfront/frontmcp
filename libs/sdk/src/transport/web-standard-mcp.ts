@@ -29,11 +29,7 @@ import { buildScopedServerOptions, type ScopedServerOptions } from './build-scop
 import { mcpRefusal } from './mcp-refusal';
 import { createMcpServer } from './mcp-server.factory';
 import { type PersistentSessionOwnerStore } from './persistent-session-owner';
-import {
-  keepPersistentSession,
-  type PersistentSession,
-  type PersistentSessionStateStore,
-} from './persistent-session-state';
+import { type PersistentSession, type PersistentSessionStateStore } from './persistent-session-state';
 import { streamHeartbeatMs } from './stream-keep-alive';
 
 const STATELESS_METHODS = ['POST', 'DELETE'];
@@ -129,6 +125,7 @@ export async function buildPersistentWebStandardMcp(
     previousOnClose?.();
   };
   const { transport } = pair;
+  const { keepPersistentSession } = await import('./persistent-session-state.js');
   const session = await keepPersistentSession(scope, { sessionId, mcpServer, transport, store: options.state });
   return { ...pair, sessionId, session, ...(options.owner && { owner: options.owner }) };
 }

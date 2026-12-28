@@ -20,7 +20,7 @@ import {
 } from '../notification/notification.service';
 import { type Scope } from '../scope/scope.instance';
 import { mcpRefusal } from './mcp-refusal';
-import { DEFAULT_SESSION_IDLE_TIMEOUT_MS } from './transport.registry';
+import { DEFAULT_SESSION_IDLE_TIMEOUT_MS } from './session-idle-timeout';
 
 type LoggingLevel = keyof typeof MCP_LOGGING_LEVEL_PRIORITY;
 
