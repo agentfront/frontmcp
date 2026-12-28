@@ -1309,20 +1309,27 @@ A Cloudflare Worker runs only while it answers a request, so nothing retries a d
   `retryWindowMs` makes one last attempt, however old it is, so a receiver reads `timestamp`.
 - An attempt the platform ended is made again by a `publish()` at least `timeoutMs` and 30 seconds after it began.
 - Each request has delivery slots of its own: `concurrency` and `concurrencyPerSubscriber` hold for one request, not
-  for the isolate. The retries it makes have others.
+  for the isolate. The retries it makes have others. However many slots there are, the platform lets six connections of
+  one request wait for their answer at a time ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)).
 - An event with `check()` is not offered by webhook, and `events/poll` and `events/stream` read what their own isolate
   published.
 
 A receiver that must not miss an event therefore reads the current state with a tool from time to time. A server that
 publishes rarely can publish a small event on a schedule: call the tool that publishes it from outside.
 
-How many subscribers one `publish()` can reach is bounded by what the store may do in one request. A publish takes about 2
-queries and 9 for each subscription it goes to; the look for retries adds up to about 200. D1 allows a number of queries
-per request that Cloudflare names on its [D1 limits](https://developers.cloudflare.com/d1/platform/limits/) page: in
-December 2026 1,000 on the Free plan, and 10,000 on the Paid plan unless you raise it. That is room for about 80
-subscriptions of one event on the Free plan and 1,000 on the Paid plan, less what the tool itself and other publishes of
-the same request use. Above the limit D1 refuses each further query of that request:
+How many subscriptions one `publish()` can reach is bounded by what one request may do. A publish makes about 2 queries,
+and for each subscription 9 queries and one `fetch()` to its callback; the look for retries adds up to about 200 queries
+and `concurrency` fetches. Cloudflare names its limits on the pages
+[Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and
+[D1 limits](https://developers.cloudflare.com/d1/platform/limits/). In December 2026 they leave room for:
 
+- **Free plan** (50 fetches and 1,000 D1 queries per request): about 30 subscriptions of one event.
+- **Paid plan** (10,000 subrequests and 10,000 D1 queries, unless you raise them): about 900.
+
+What the tool itself and other publishes of the same request use comes off that. Above a limit the platform refuses each
+further call of that request:
+
+- A callback that is not fetched counts as a failed attempt, and a later `publish()` makes it again.
 - A delivery that could not be stored fails the `publish()`, after the others were stored.
 - One that was stored but not attempted, or sent without its record being removed, stays pending. A later `publish()`
   makes it again, so a receiver may get it twice, with the same `webhook-id`.
