@@ -97,7 +97,7 @@ export async function resolveCallerCredentials(
     return placed;
   };
 
-  const alternatives = alternativesOf(entries, staticAuth.clientCertificate !== undefined);
+  const alternatives = alternativesOf(entries, Boolean(staticAuth.clientCertificate));
   const withReturned = alternatives.filter((needed) =>
     needed.some((entry) => returned.has(entry.security.scheme) && !isUnusable(entry)),
   );

@@ -127,6 +127,16 @@ describe('OpenAPI Security Integration (Real SecurityResolver)', () => {
       expect(headers.get('Authorization')).toBe('Bearer my-test-token');
     });
 
+    it('sends a cookie beside it percent-encoded, whatever characters it has', async () => {
+      const tool = createBearerAuthTool();
+      const staticAuth = { jwt: 'my-test-token', cookies: { region: 'a;b', city: '\u05d0' } };
+      const security = await resolveToolSecurity(tool, createMockContext({}), { staticAuth });
+
+      const { headers } = buildRequest(tool, {}, security, 'https://api.example.com');
+
+      expect(headers.get('Cookie')).toBe('region=a%3Bb; city=%D7%90');
+    });
+
     it('should handle tokens with special characters', async () => {
       const tool = createBearerAuthTool();
       const ctx = createMockContext({});
@@ -346,6 +356,30 @@ describe('OpenAPI Security Integration (Real SecurityResolver)', () => {
 
       expect(customResolver).toHaveBeenCalledWith(tool, ctx);
       expect(security.headers['Authorization']).toBe('Bearer custom-resolver-token');
+    });
+
+    it.each([
+      [undefined, null],
+      [{ region: 'a;b' }, 'region=a%3Bb'],
+    ])('takes the credential of a class with a private field, with the cookies %j', async (cookies, sent) => {
+      class SignedInUser {
+        #token = 'user-token';
+        cookies = cookies;
+        get jwt() {
+          return this.#token;
+        }
+        customResolver() {
+          return `Bearer ${this.#token}`;
+        }
+      }
+      const tool = createBearerAuthTool();
+      const securityResolver = () => new SignedInUser();
+      const security = await resolveToolSecurity(tool, createMockContext({}), { securityResolver });
+
+      const { headers } = buildRequest(tool, {}, security, 'https://api.example.com');
+
+      expect(headers.get('Authorization')).toBe('Bearer user-token');
+      expect(headers.get('Cookie')).toBe(sent);
     });
 
     it('should prioritize securityResolver over staticAuth', async () => {

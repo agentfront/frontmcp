@@ -177,6 +177,19 @@ describe('compileSkilledBundleFromOpenApi', () => {
     expect(operations['getAccountPlan']).not.toHaveProperty('tags');
   });
 
+  it('reads only the operations its skills name', async () => {
+    const printed = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const get = { operationId: 'getCart', security: [{ missing: [] }], responses: { 200: { description: 'ok' } } };
+    const document = { ...billingSpec, paths: { ...billingSpec.paths, '/cart': { get } } };
+    const options = { bundleId: 'e2e:billing', version: '1.0.0' };
+
+    const { operations } = await compileSkilledBundleFromOpenApi(document, [skillFor(['listInvoices'])], options);
+    expect(Object.keys(operations)).toEqual(['listInvoices']);
+    // Nothing is said of `getCart`, which makes no tool
+    expect(printed).not.toHaveBeenCalled();
+    printed.mockRestore();
+  });
+
   it('builds a bundle the strict bundle schema accepts', async () => {
     const bundle = await compileSkilledBundleFromOpenApi(
       billingSpec,
