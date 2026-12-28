@@ -4710,17 +4710,22 @@ and listed other forms, such as `4.x`, for you to change; by hand, `npm install 
 **Applies when:** the server runs on Cloudflare Workers with `sessions`, and keeps or counts something per session:
 
 ```bash
-rg -n "partitionBy:\s*['\"]session|scope:\s*['\"]session|ProviderScope\.CONTEXT|replyRequiresSubscription" -g '!node_modules'
+rg -n "partitionBy:\s*['\"]session|scope:\s*['\"](session|tool)|ProviderScope\.CONTEXT|replyRequiresSubscription" -g '!node_modules'
+# the scope of Remember is the session where none is given
+rg -n "remember\.\w+\(|(grantSession|revoke)Approval|ApprovalPlugin|ResultHandlesPlugin|CodeCallPlugin|activateSession" -g '!node_modules'
 ```
 
-**Change:** a limit that is meant per person takes `partitionBy: 'caller'` or `'userId'`: `'session'` counts each session
-alone. Keep nothing in a `CONTEXT` provider that belongs to a single request, as a session has one instance of it. Give what
-you keep per session a TTL, or set Remember's `retention`: a session that expires runs no `onSessionEnd()`.
+**Change:** a limit that is meant per person takes `partitionBy: 'caller'` or `'userId'`, and a shared
+`throttle.storage`: `'session'` counts each session alone, signed in or not, and each session has an instance of its
+own. Keep nothing in a `CONTEXT` provider that belongs to a single request, as a session has one instance of it. Give
+what you keep per session a TTL, or set Remember's `retention`: a session that expires runs no `onSessionEnd()`. A
+client that loads a skill with `activateSession: true` has only the tools of that skill in its session.
 
-Tell users that they connect again the providers whose credentials have the scope `session`, and that a tool can ask again
-for an approval they gave for a session. A session does not find the session and tool memory and the result handles from
-before the upgrade either. All of it stays under the user's key until its TTL ends; the full entry says how to delete it
-earlier.
+Tell users that they connect again the providers whose credentials have the scope `session`, and that a tool can ask
+again for an approval they gave for a session. To end an approval in every session, give and revoke it for the user:
+`revokeApproval()` ends none that was given for another session. A session does not find the session and tool memory,
+the result handles and CodeCall's paused runs and kept values from before the upgrade either. All of it stays under the
+user's key until its TTL ends; the full entry says how to delete it earlier.
 
 **Verify:** on the Worker, `this.context.verifiedSessionId` is set in a tool call of a session client, and a value stored in
 one session is not in another one of the same user.

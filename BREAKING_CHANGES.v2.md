@@ -6423,14 +6423,16 @@ A session does not find these values from before the upgrade:
 - the `session` and `tool` memory of `@frontmcp/plugin-remember`;
 - secrets of `this.secureStore` with the scope `session`, and credentials of auth providers with the scope `session`: the user connects again;
 - approvals of a tool for the session, and denials recorded for it: the tool asks for an approval again. Those recorded for the user still hold;
-- answers kept by `@frontmcp/plugin-result-handles`;
+- answers kept by `@frontmcp/plugin-result-handles`, runs that CodeCall paused, and values its scripts kept with `keep()`: a paused run starts again;
 - a question that waits for its answer through `sendElicitationResult`: the tool asks again.
 
 They stay under the user's key, where the user's requests without a session (MCP 2026-07-28) find them, until their TTL ends. To delete them earlier, or where they have no TTL: `eraseOwner({ userId, issuer, tenant })` of `RememberEraserToken` erases all memory of a user, and in a request without a session `this.secureStore.delete(key)`, `this.authProviders.revoke(name)` and `this.approval.revokeApproval(toolId)` delete the others.
 
 Also as on Node:
 
-- **Limits.** `partitionBy: 'session'` counts each session alone. A limit per person needs `'userId'` or `'caller'`. `throttle.global` is counted before the session is known, so there `'session'` still counts per user on a Worker.
+- **Limits.** `partitionBy: 'session'` counts each session alone, signed in or not, and so do CodeCall budgets for callers who aren't signed in. A limit per person needs `'userId'` or `'caller'`. `throttle.global` is counted before the session is known, so there `'session'` still counts per user on a Worker.
+- **Skills.** `skills/load` with `activateSession: true` limits the session to the tools of the skill. In 1.x it answered `activated: false` on a Worker.
+- **Approvals.** `this.approval.revokeApproval(toolId)` ends the approvals for the user and for the session it is called in, not one given for another session.
 - **`CONTEXT` providers.** A session has one instance, which lasts from one request to the next, unless the provider injects `FRONTMCP_CONTEXT`. Keep nothing in it that belongs to a single request.
 - **`channel-reply`.** A session replies to a message it received, named by its `reply_token`, from a channel it is subscribed to. `channels.replyRequiresSubscription: false` holds for requests without a session.
 - **The end of a session.** A `DELETE` runs the providers' `onSessionEnd()`, so Remember erases the session's memory. A session that expires runs none: give what you keep per session a TTL, or set Remember's `retention`.
@@ -6438,7 +6440,7 @@ Also as on Node:
 **Before:**
 
 ```typescript
-// 1.x: on a Worker, 10 calls a minute for a user, over all their sessions
+// 1.x: on a Worker with a shared `throttle.storage`, 10 calls a minute for a user, over all their sessions
 @Tool({
   name: 'export',
   rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'session' },
@@ -6448,7 +6450,8 @@ Also as on Node:
 **After:**
 
 ```typescript
-// 2.0: 'session' counts each session alone, 'caller' each person
+// 2.0: 'session' counts each session alone, 'caller' each person. Each session has an instance of its own, so a limit
+// over several sessions also needs a shared `throttle.storage`, such as `{ type: 'cloudflare-durable-object' }`
 @Tool({
   name: 'export',
   rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'caller' },
