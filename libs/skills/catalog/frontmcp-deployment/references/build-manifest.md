@@ -67,9 +67,11 @@ The boot reads the server; it does not run it:
   message, and a plugin store on Redis or SQLite connected, or wrote its file, during the build.
 - Providers are built and their `onBootstrap()` runs; `onReady()` never does, so nothing that starts once the server
   serves starts. `onShutdown()` runs when the manifest has been read.
-- Your own code still runs: module-level code, provider factories, plugins and adapters that connect while starting
-  (an OpenAPI spec fetched from a URL, a remote app's server). A boot that has not finished after 60 s stops the wait:
-  `The server did not finish booting within 60 s: ...`.
+- Your own code still runs: module-level code, provider factories, plugins and adapters that connect while starting.
+- The build needs the network for what the server lists from elsewhere. It asks the server of a remote app, the URL of
+  an OpenAPI spec, the package registry of an `App.esm()` app, and the URL of a skill's instructions. A remote app, a
+  spec or a package that does not answer stops the boot.
+- A boot that has not finished after 60 s stops the wait: `The server did not finish booting within 60 s: ...`.
 
 ```bash
 frontmcp build --target node              # dist/node/frontmcp.manifest.json, lint printed as warnings
