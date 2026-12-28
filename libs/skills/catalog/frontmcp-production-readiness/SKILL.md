@@ -164,7 +164,7 @@ Each reference has matching examples under [`examples/<reference>/`](./examples/
 | ------------------------------------------------------------------------------------------------ | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`durable-objects-state`](./examples/production-cloudflare/durable-objects-state.md)             | Advanced     | Shows how to use Cloudflare Durable Objects for stateful coordination alongside the stateless Workers runtime, with KV for cache and R2 for blob storage. |
 | [`workers-runtime-constraints`](./examples/production-cloudflare/workers-runtime-constraints.md) | Intermediate | Shows how to write tools that are compatible with the Cloudflare Workers runtime: no Node.js APIs, no eval, only async I/O, and using Web APIs.           |
-| [`wrangler-config`](./examples/production-cloudflare/wrangler-config.md)                         | Basic        | Shows how to configure `wrangler.toml` with correct routes, KV bindings for session storage, and secret management for a FrontMCP Cloudflare Worker.      |
+| [`wrangler-config`](./examples/production-cloudflare/wrangler-config.md)                         | Basic        | Checklist for verifying the `wrangler.toml` produced by `frontmcp build --target cloudflare` is production-ready.                                         |
 
 ### `production-lambda`
 

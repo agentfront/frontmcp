@@ -1297,7 +1297,7 @@
                 "The `'stateless-api'` preset disables SSE, streaming, and sessions entirely",
                 "Each request is standalone with no server-side state",
                 "No `sessionMode` needed: sessions follow the protocol preset",
-                "Required for Vercel, Lambda, Cloudflare Workers where persistent connections are not allowed"
+                "For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`"
               ]
             }
           ]
@@ -1341,7 +1341,7 @@
                 "Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)",
                 "Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response",
                 "Each request is standalone with no server-side state between invocations",
-                "Required for serverless targets (Vercel, Lambda, Cloudflare Workers)"
+                "For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`"
               ]
             }
           ]
@@ -1366,7 +1366,7 @@
     {
       "name": "frontmcp-deployment",
       "category": "deployment",
-      "description": "Use when deploying, building for production, packaging, or shipping a FrontMCP server. Covers build targets (node, cli SEA binary, browser, embeddable SDK, mcpb archive for Claude Desktop, serverless) and deploying to Vercel (with Upstash), AWS Lambda (API Gateway, SAM, CDK), Cloudflare Workers (KV, D1, Durable Objects, v1.3 skills-only), and Node (multi-stage Docker, docker-compose, PM2, nginx), and mounting a server on a Next.js, Hono, Nuxt or SvelteKit route with the fetch handler. Also the frontmcp.deploy.yaml manifest plus GitHub Action push-resync, MCP client integration / .mcp.json for Claude Desktop, Claude Code, Cursor, and VS Code over stdio or HTTP, one shared local server for several stdio sessions (runShared), MCP protocol revisions (serving 2026-07-28 alongside 2024-11-05 through 2025-11-25), and listing a server in the MCP Registry (domain proof, SEP-2127 server card, AI Catalog). Triggers: deploy, build for production, dockerize, containerize, serverless, edge runtime, go live, ship it.",
+      "description": "Use when deploying, building for production, packaging, or shipping a FrontMCP server. Covers build targets (node, cli SEA binary, browser, embeddable SDK, mcpb archive for Claude Desktop, serverless) and deploying to Vercel (with Upstash), AWS Lambda (API Gateway, SAM, CDK), Cloudflare Workers (KV, D1, Durable Objects, v1.3 skills-only), and Node (multi-stage Docker, docker-compose, PM2, nginx), and mounting a server on a Next.js, Hono, Nuxt or SvelteKit route with the fetch handler. Also the frontmcp.deploy.yaml manifest, MCP client integration / .mcp.json for Claude Desktop, Claude Code, Cursor, and VS Code over stdio or HTTP, one shared local server for several stdio sessions (runShared), MCP protocol revisions (serving 2026-07-28 alongside 2024-11-05 through 2025-11-25), and listing a server in the MCP Registry (domain proof, SEP-2127 server card, AI Catalog). Triggers: deploy, build for production, dockerize, containerize, serverless, edge runtime, go live, ship it.",
       "path": "frontmcp-deployment",
       "targets": ["all"],
       "hasResources": true,
@@ -1518,7 +1518,7 @@
         },
         {
           "name": "deploy-manifest-yaml",
-          "description": "The frontmcp.deploy.yaml v1 schema — declarative manifest the GitHub Action consumes on every push to build, sign, and hot-reload the Cloudflare Worker",
+          "description": "The frontmcp.deploy.yaml v1 schema — declarative manifest of a Cloudflare Worker, with its validators; the GitHub Action that builds, signs and hot-reloads the Worker from it is on the roadmap",
           "examples": []
         },
         {
@@ -3280,10 +3280,10 @@
               "level": "advanced",
               "tags": ["production", "cloudflare", "cache", "throttle", "durable", "objects"],
               "features": [
-                "Using Durable Objects for stateful coordination (rate limiting) in an ephemeral Workers runtime",
-                "Using R2 for blob/file storage since Workers have no filesystem",
-                "Combining KV (cache), R2 (files), and Durable Objects (state) in one deployment",
-                "Wrangler configuration with all three binding types"
+                "Counting rate limits in a Durable Object (`throttle.storage`), which every isolate of the Worker reaches",
+                "Caching tool results in KV with `CachePlugin`",
+                "Using R2 for blob/file storage through `this.workerEnv`, since Workers have no filesystem",
+                "Letting the build write the KV and Durable Object bindings, and adding the R2 binding by hand"
               ]
             },
             {
@@ -3292,7 +3292,7 @@
               "level": "intermediate",
               "tags": ["production", "cloudflare", "node", "workers", "runtime", "constraints"],
               "features": [
-                "Using `@frontmcp/utils` for crypto instead of `node:crypto` (Workers use V8 isolates, not Node)",
+                "Using `@frontmcp/utils` for crypto, which runs the same in a Worker as on Node",
                 "All I/O is async (no synchronous blocking operations allowed in Workers)",
                 "No `eval()` or dynamic `Function()` (prohibited in Workers)",
                 "No filesystem access (Workers have no filesystem)",
@@ -3306,7 +3306,7 @@
               "tags": ["production", "cloudflare", "cache", "session", "wrangler", "checklist"],
               "features": [
                 "Verify `main = \"dist/cloudflare/index.js\"` (the build adapter writes this — never override)",
-                "Verify KV bindings for sessions and cache exist",
+                "Verify the bindings of the session Durable Object and of the stores exist",
                 "Verify staging / production environment configs are separated",
                 "Verify secrets are NOT in `wrangler.toml` — use `wrangler secret put`"
               ]

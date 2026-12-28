@@ -256,6 +256,8 @@ or `{ "error": message }` (see BC2-020, BC2-032 and BC2-034).
 | Lambda                   | `'stateless-api'`  | `false`     | Disabled    |
 | Cloudflare               | `'stateless-api'`  | `false`     | Disabled    |
 
+On Cloudflare, `deployments[].sessions` keeps sessions in a Durable Object. A Worker that uses it takes a preset with sessions, such as the default `'legacy'` (see `deploy-to-cloudflare`).
+
 ## Verification
 
 ```bash

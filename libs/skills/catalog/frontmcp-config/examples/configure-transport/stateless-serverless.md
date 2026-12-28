@@ -8,7 +8,7 @@ features:
   - 'Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)'
   - "Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response"
   - 'Each request is standalone with no server-side state between invocations'
-  - 'Required for serverless targets (Vercel, Lambda, Cloudflare Workers)'
+  - 'For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`'
 ---
 
 # Stateless Transport for Serverless
@@ -18,7 +18,7 @@ Configure stateless transport for Vercel, Lambda, or Cloudflare deployments.
 ## Code
 
 ```typescript
-// src/server.ts
+// src/main.ts
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
 
 @Tool({
@@ -47,6 +47,7 @@ class CurrencyApp {}
 @FrontMcp({
   info: { name: 'serverless-server', version: '1.0.0' },
   apps: [CurrencyApp],
+  auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'stateless-api',
   },
@@ -54,12 +55,14 @@ class CurrencyApp {}
 class Server {}
 ```
 
+On a Cloudflare Worker, clients on a protocol version before 2026-07-28 also need the secret `MCP_SESSION_SECRET`: `npx wrangler secret put MCP_SESSION_SECRET`.
+
 ## What This Demonstrates
 
 - Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)
 - Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response
 - Each request is standalone with no server-side state between invocations
-- Required for serverless targets (Vercel, Lambda, Cloudflare Workers)
+- For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`
 
 ## Related
 

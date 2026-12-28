@@ -8,7 +8,7 @@ features:
   - "The `'stateless-api'` preset disables SSE, streaming, and sessions entirely"
   - 'Each request is standalone with no server-side state'
   - 'No `sessionMode` needed: sessions follow the protocol preset'
-  - 'Required for Vercel, Lambda, Cloudflare Workers where persistent connections are not allowed'
+  - 'For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`'
 ---
 
 # Stateless API Preset for Serverless
@@ -18,7 +18,7 @@ Use the stateless-api preset for Vercel, Lambda, or Cloudflare Workers.
 ## Code
 
 ```typescript
-// src/server.ts
+// src/main.ts
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
 
 @Tool({
@@ -45,6 +45,7 @@ class TranslateApp {}
 @FrontMcp({
   info: { name: 'serverless-translate', version: '1.0.0' },
   apps: [TranslateApp],
+  auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'stateless-api',
   },
@@ -54,12 +55,14 @@ class Server {}
 // Flags: { sse: false, streamable: false, json: false, stateless: true, legacy: false, strictSession: false }
 ```
 
+On a Cloudflare Worker, clients on a protocol version before 2026-07-28 also need the secret `MCP_SESSION_SECRET`: `npx wrangler secret put MCP_SESSION_SECRET`.
+
 ## What This Demonstrates
 
 - The `'stateless-api'` preset disables SSE, streaming, and sessions entirely
 - Each request is standalone with no server-side state
 - No `sessionMode` needed: sessions follow the protocol preset
-- Required for Vercel, Lambda, Cloudflare Workers where persistent connections are not allowed
+- For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`
 
 ## Related
 

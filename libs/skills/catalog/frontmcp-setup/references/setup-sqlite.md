@@ -483,6 +483,7 @@ export class HelpDeskServer extends DurableObject {
     this.handler = FrontMcpInstance.createFetchHandler({
       info: { name: 'help-desk', version: '1.0.0' },
       apps: [HelpDeskApp],
+      auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
       events: { store: { sqlite: { path: 'help-desk.sqlite' } } },
     });
   }
@@ -499,7 +500,7 @@ export class HelpDeskServer extends DurableObject {
 - **Every `path` is the same database**, the Durable Object's one. The option only names it, and no file or folder is created.
 - **Writes run in `ctx.storage.transactionSync()`**, and `walMode` and `busyTimeoutMs` do nothing: a Durable Object has one connection and refuses both pragmas.
 - **Which stores.** Every store that takes a `sqlite` option: sessions, `auth.tokenStorage`, `events.store`, tasks, elicitation, and your own `createStorage({ type: 'sqlite' })`. On an edge runtime the task and elicitation stores open `sqlite` only when a driver is set, and refuse it otherwise. Persistent questions (`elicitation.persistent`) need their own `persistent.storage` of type `sqlite` there: one that would inherit the server's top-level `sqlite` is still refused.
-- **`frontmcp build --target cloudflare`** generates a stateless Worker without a Durable Object, so it sets none of this up: write the Worker entry and the Durable Object class yourself.
+- **`frontmcp build --target cloudflare`** writes Durable Objects for sessions, the auth store and the `cloudflare-durable-object` store, but none that runs these SQLite stores: write the Worker entry and the Durable Object class yourself.
 
 `useSqliteDriver()` takes any function from a path to a database with the part of `better-sqlite3`'s `Database` the stores call (the `SqliteDriver` and `SqliteDatabase` types), and `useSqliteDriver(undefined)` goes back to the default: `node:sqlite`, or `better-sqlite3` when it is installed.
 

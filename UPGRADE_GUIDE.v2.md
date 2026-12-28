@@ -248,7 +248,7 @@ Find the entries of an area:
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339, BC2-343, BC2-344, BC2-345, BC2-361 |
 | Credentials (authProviders and the vault)                      | BC2-009, BC2-010, BC2-025, BC2-071, BC2-072, BC2-073, BC2-074, BC2-075, BC2-152, BC2-224, BC2-228, BC2-243, BC2-260, BC2-301, BC2-332, BC2-361                                                                                                                                                                                                                                                                                                                                                                                  |
 | Rate limits                                                    | BC2-016, BC2-027, BC2-032, BC2-208, BC2-223, BC2-243, BC2-247, BC2-288, BC2-292, BC2-293, BC2-294, BC2-296, BC2-361                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347, BC2-349                                                                                                                                                                                                                                                                                                                                     |
+| Tools, hooks, flows and schemas                                | BC2-011, BC2-012, BC2-014, BC2-015, BC2-042, BC2-057, BC2-140, BC2-141, BC2-142, BC2-150, BC2-181, BC2-182, BC2-250, BC2-251, BC2-255, BC2-271, BC2-276, BC2-335, BC2-338, BC2-347, BC2-349, BC2-358                                                                                                                                                                                                                                                                                                                            |
 | In-process clients and LLM adapters                            | BC2-038, BC2-039, BC2-040, BC2-049, BC2-163, BC2-200, BC2-273, BC2-274, BC2-284, BC2-325, BC2-327, BC2-332                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299, BC2-355                                                                                                                                                                                                                                                                                                                                                                                           |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -4702,6 +4702,29 @@ and listed other forms, such as `4.x`, for you to change; by hand, `npm install 
 
 **Verify:** `npm install` reports no `ERESOLVE` for `zod`, and `npm ls zod` shows one version, 4.6.1 or later
 (beside a pin to `4.6.1`, `@frontmcp/uipack` has a newer one of its own).
+
+#### BC2-358: A Cloudflare Worker reports the provider cloudflare
+
+**Package:** `@frontmcp/utils, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-358-a-cloudflare-worker-reports-the-provider-cloudflare)
+
+**Applies when:** a server on Cloudflare Workers has an `availableWhen` with `provider`, or code that reads
+`runtimeContext.provider`: `rg -n "provider:\s*\[|\.provider\b" -g '!node_modules'`
+
+**Change:** a Worker reports `cloudflare`, where 1.x reports `bare`. Add `'cloudflare'` to the `provider` list of each
+entry a Worker should keep:
+
+```ts
+@Tool({ name: 'export_report', inputSchema: {}, availableWhen: { provider: ['bare', 'cloudflare'] } })
+```
+
+Two tools, prompts, channels or events that share a name, and are now both available in a Worker, fail startup; tools
+and prompts only when one app, or the server, declares both (BC2-015). Rename one of them, or keep them apart with
+`availableWhen`.
+
+To keep the 1.x value for the whole Worker, set `FRONTMCP_PROVIDER = "bare"` in the `[vars]` of `wrangler.toml`.
+
+**Verify:** the Worker starts under `npx wrangler dev`, and `tools/list`, `resources/list`, `prompts/list`, `skills/list`
+and `events/list` show the entries it should offer, those limited to `['cloudflare']` among them.
 
 #### BC2-361: A session on a Worker is known to what is kept per session
 
