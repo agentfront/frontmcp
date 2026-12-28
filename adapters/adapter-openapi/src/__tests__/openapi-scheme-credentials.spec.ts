@@ -333,6 +333,20 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       expect(received).toMatchObject([{ authorization: 'Bearer other-token' }]);
     });
 
+    it.each<[string, Partial<OpenApiAdapterOptions>]>([
+      ['staticAuth', { staticAuth: { jwt: 'desk-token', apiKeys: { Authorization: 'desk-key' } } }],
+      ['authProviderMapper', { authProviderMapper: { DeskToken: () => 'desk-token', DeskKey: () => 'desk-key' } }],
+    ])('sends one of a token and a key of %s that share Authorization', async (_from, options) => {
+      const spec = specWith([{ DeskToken: [], DeskKey: [] }]);
+      const DeskKey: OAS30.SecuritySchemeObject = { type: 'apiKey', in: 'header', name: 'Authorization' };
+      spec.components = { securitySchemes: { ...spec.components?.securitySchemes, DeskKey } };
+      const { tool } = await startAdapter(options, spec);
+
+      await tool('hybridReport')({}, callerContext);
+      expect(received).toHaveLength(1);
+      expect(['Bearer desk-token', 'desk-key']).toContain(received[0].authorization);
+    });
+
     it('names the missing key where a headersMapper fails without the token', async () => {
       const authProviderMapper = { DeskToken: () => 'desk-token', ReportsKey: () => undefined };
       const headersMapper = (_ctx: unknown, headers: Headers) => {

@@ -4697,8 +4697,8 @@ with an error that names the app and `remoteAuth.credentials.value`.
 
 **Applies when:** the project has a Zod below 4.6.1, or two copies of Zod: `npm ls zod`.
 
-**Change:** `frontmcp upgrade` (Phase 2) already raised a `zod` that a package.json lists to `^4.6.1`, or a pin to `4.6.1`; by
-hand, `npm install zod@^4.6.1`.
+**Change:** `frontmcp upgrade` (Phase 2) already raised a `zod` that a package.json lists to `^4.6.1`, or a pin to `4.6.1`,
+and listed other forms, such as `4.x`, for you to change; by hand, `npm install zod@^4.6.1`.
 
 **Verify:** `npm install` reports no `ERESOLVE` for `zod`, and `npm ls zod` shows one version, 4.6.1 or later
 (beside a pin to `4.6.1`, `@frontmcp/uipack` has a newer one of its own).
