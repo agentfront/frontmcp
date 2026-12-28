@@ -218,6 +218,11 @@ function highPriorityFirst<Request extends SlotRequest>(due: Request[]): Request
   });
 }
 
+function shuffled<Item>(items: Item[], random: () => number): Item[] {
+  const placed = items.map((item) => ({ item, place: random() }));
+  return placed.sort((one, other) => one.place - other.place).map(({ item }) => item);
+}
+
 /** Up to `limit` of the requests: the first of each owner, then the second of each, and so on. */
 function inTurnsOfOwners<Request extends SlotRequest>(requests: Request[], limit: number): Request[] {
   const turns: Request[][] = [];
@@ -384,14 +389,16 @@ export class EventOutbox {
 
   /**
    * A sweep where no timer runs: a request carries it, so it makes no more retries than there are slots, a quarter of
-   * them at a time, and leaves the others to what the request publishes meanwhile. The owners take turns, the one whose
-   * last was longest ago first, each with the delivery due the longest. What is left goes with the next sweep.
+   * them at a time, and leaves the others to what the request publishes meanwhile. The owners take turns, each with the
+   * delivery due the longest: first those this isolate knows no turn of, in a random order, as every request may reach a
+   * new one, then the one whose last turn was longest ago. What is left goes with the next sweep.
    */
   private async sweepSome(keys: string[], now: number): Promise<void> {
     const { settings } = this.options;
     const { lastTurnOf } = this.sweeps;
     const due = [...(await this.readDue(keys, now)), ...(await this.askAboutParked())];
-    const turnOf = ({ owner }: SlotRequest) => lastTurnOf.get(owner) ?? 0;
+    const turns = new Map(due.map(({ owner }) => [owner, lastTurnOf.get(owner) ?? this.random()]));
+    const turnOf = ({ owner }: SlotRequest) => turns.get(owner) ?? 0;
     due.sort((one, other) => turnOf(one) - turnOf(other) || one.dueSince - other.dueSince);
     const chosen = inTurnsOfOwners(highPriorityFirst(due), settings.concurrency);
     const together = deliverySlotsOfFailing(settings);
@@ -429,7 +436,11 @@ export class EventOutbox {
     const { parked } = this.sweeps;
     const stored = new Set(keys.map((key) => key.slice(RECORD_PREFIX.length)));
     for (const id of parked.keys()) if (!stored.has(id)) parked.delete(id);
-    const unread = [...stored].filter((id) => !parked.has(id) && !this.inFlight.has(id));
+    // In a random order, so that a new isolate does not ask about the same parked ones as the one before it
+    const unread = shuffled(
+      [...stored].filter((id) => !parked.has(id) && !this.inFlight.has(id)),
+      this.random,
+    );
     const due: DueDelivery[] = [];
     for (let start = 0; start < unread.length; start += READ_TOGETHER) {
       for (const { record } of await this.readAll(unread.slice(start, start + READ_TOGETHER))) {

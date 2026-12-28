@@ -373,7 +373,8 @@ const eventsWebhookDeliverySchema = z
   .refine((delivery) => (delivery.reservedForHighPriority ?? 0) < deliverySlotsPerSubscriber(delivery), {
     message:
       'events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ' +
-      '(concurrencyPerSubscriber, by default a quarter of concurrency), so normal deliveries keep one',
+      '(concurrencyPerSubscriber, by default a quarter of concurrency, which is 16, and 6 on a Cloudflare Worker), ' +
+      'so normal deliveries keep one',
   });
 
 const eventsWebhookSchema = z

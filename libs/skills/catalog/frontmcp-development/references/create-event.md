@@ -1184,7 +1184,9 @@ are in flight, a high-priority one waits as well. None is reserved in the share 
 high-priority delivery waits for the turn of its subscription. In a serverless, edge or browser runtime, the
 `terminated` envelope of a subscription may take it too. At least one slot must be left for normal deliveries, or the
 server does not start:
-`events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ...`.
+`events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ...`. An owner has 4 slots
+by default, and 2 on a Cloudflare Worker, where `concurrency` is 6: to reserve 2 or more there, set
+`concurrencyPerSubscriber` or `concurrency` too.
 
 ### Suspension
 
