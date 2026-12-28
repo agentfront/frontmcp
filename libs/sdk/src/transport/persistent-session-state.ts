@@ -174,13 +174,16 @@ export async function keepPersistentSession(
   };
 
   /** What a client is told when the session could not be stored: only the answer to a change of the session differs. */
-  const answerWhenNotStored = (answer: JSONRPCMessage & { id: string | number }): JSONRPCMessage => {
+  const answerWhenNotStored = (answer: JSONRPCMessage & { id: string | number }, failure: unknown): JSONRPCMessage => {
     const change = unansweredChanges.get(answer.id);
     if (change === undefined) return answer;
-    const error =
-      change === 'initialize'
-        ? new SessionStorageUnavailableError()
-        : new SessionStorageUnavailableError('The request was carried out, but the session could not be stored.');
+    let error: PublicMcpError = new SessionStorageUnavailableError(
+      'The request was carried out, but the session could not be stored.',
+    );
+    if (change === 'initialize') {
+      // Reading the capabilities adds defaults, so they can be too large only now
+      error = failure instanceof SessionDataTooLargeError ? failure : new SessionStorageUnavailableError();
+    }
     return mcpRefusal(error, { id: answer.id }).body as JSONRPCMessage;
   };
 
@@ -282,7 +285,7 @@ export async function keepPersistentSession(
       saving = saving.catch(() => undefined).then(() => saveTo(store));
       const answer = await saving.then(
         () => message,
-        () => answerWhenNotStored(message),
+        (failure: unknown) => answerWhenNotStored(message, failure),
       );
       unansweredChanges.delete(message.id);
       return send.call(transport, answer, options);

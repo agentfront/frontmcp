@@ -240,11 +240,14 @@ const initialize = {
 };
 
 /** An `initialize` whose client name, version and capabilities take up this many characters of JSON. */
-function initializeWith(length: number) {
+function initializeWith(length: number, declaredToo: Record<string, unknown> = {}) {
   const { clientInfo } = initialize.params;
   const declared = { name: clientInfo.name, version: clientInfo.version };
-  const note = 'x'.repeat(length - JSON.stringify([declared, { experimental: { notes: { note: '' } } }, []]).length);
-  return { ...initialize, params: { ...initialize.params, capabilities: { experimental: { notes: { note } } } } };
+  const capabilitiesWith = (note: string) => ({ ...declaredToo, experimental: { notes: { note } } });
+  const capabilities = capabilitiesWith(
+    'x'.repeat(length - JSON.stringify([declared, capabilitiesWith(''), []]).length),
+  );
+  return { ...initialize, params: { ...initialize.params, capabilities } };
 }
 
 async function initializeAs(instance: Instance, sub: string): Promise<number> {
@@ -562,6 +565,16 @@ describe('the state kept of a persistent session', () => {
 
     expect(opened.status).toBe(200);
     expect((await restarted.call('nour', 'tools/list')).status).toBe(200);
+  });
+
+  it('is also refused as too large when only the defaults of the capabilities take it past that length', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+
+    const opened = await instance.send('POST', 'nour', initializeWith(MAX_CLIENT_DATA_LENGTH, { elicitation: {} }));
+
+    expect(await opened.text()).toContain('SESSION_DATA_TOO_LARGE');
+    expect(kept.state).toBeUndefined();
   });
 
   it('refuses a subscription past that length, and keeps the ones before it', async () => {
