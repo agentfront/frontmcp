@@ -184,10 +184,10 @@ To keep bindings out of `process.env` entirely, add `nodejs_compat_do_not_popula
 
 `NODE_ENV = "production"` in `[vars]` makes this a production deployment, where FrontMCP refuses its development fallbacks:
 
-| Secret               | Required when                                                                                                                                                                 | Failure without it                                                                                                                                                                                     |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MCP_SESSION_SECRET` | in production, for session clients (Durable Object sessions, protocol before 2026-07-28) — `session:verify` encrypts their session IDs with it; 2026-07-28 requests need none | their `initialize` answers `500 {"error":"server_misconfigured","code":"SESSION_SECRET_REQUIRED"}`; with `transport.defaultProtocolVersion: 'legacy'` every request does (the server refuses to start) |
-| `JWT_SECRET`         | `auth.mode` is `local` or `remote` (these mint tokens)                                                                                                                        | the server refuses to start; requests answer `500 {"error":"server_misconfigured","code":"JWT_SECRET_REQUIRED"}`                                                                                       |
+| Secret               | Required when                                                                                                                                                                       | Failure without it                                                                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `MCP_SESSION_SECRET` | in production, for clients on a protocol version before 2026-07-28, with or without `sessions` — `session:verify` encrypts their session IDs with it; 2026-07-28 requests need none | their `initialize` answers `500 {"error":"server_misconfigured","code":"SESSION_SECRET_REQUIRED"}`; with `transport.defaultProtocolVersion: 'legacy'` every request does (the server refuses to start) |
+| `JWT_SECRET`         | `auth.mode` is `local` or `remote` (these mint tokens)                                                                                                                              | the server refuses to start; requests answer `500 {"error":"server_misconfigured","code":"JWT_SECRET_REQUIRED"}`                                                                                       |
 
 ```bash
 npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32
@@ -349,9 +349,9 @@ class_name = "FrontMcpSession"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["FrontMcpSession"]
-# MCP_SESSION_SECRET is required on production isolates that serve session clients
-# (Durable Object sessions, protocol before 2026-07-28). Set it as a SECRET, not
-# a var — `[vars]` is committed plaintext:
+# A production Worker needs MCP_SESSION_SECRET for clients on a protocol version
+# before 2026-07-28, with or without `sessions`. Set it as a SECRET, not a var —
+# `[vars]` is committed plaintext:
 #   npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32
 ```
 

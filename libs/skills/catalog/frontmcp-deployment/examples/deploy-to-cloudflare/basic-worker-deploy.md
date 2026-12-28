@@ -17,7 +17,7 @@ Deploy a FrontMCP server to Cloudflare Workers with a minimal configuration.
 ## Code
 
 ```typescript
-// src/server.ts
+// src/main.ts
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
 
 @Tool({
@@ -65,7 +65,8 @@ frontmcp build --target cloudflare
 # Preview locally
 wrangler dev
 
-# Deploy to production
+# Deploy to production; clients on a protocol version before 2026-07-28 need the secret
+wrangler secret put MCP_SESSION_SECRET
 wrangler deploy
 
 # Verify (FrontMCP serves /healthz by default)

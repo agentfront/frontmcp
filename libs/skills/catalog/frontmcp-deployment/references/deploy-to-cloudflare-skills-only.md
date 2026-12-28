@@ -138,6 +138,7 @@ import { createEdgeMcp, kvBundleCacheFromEnv } from '@frontmcp/edge';
 export default createEdgeMcp({
   info: { name: 'my-worker', version: '1.0.0' },
   apps: [],
+  http: { entryPath: '/mcp' },
   // Who may call the server: a deployed Worker without `auth` answers 500 AUTH_MODE_REQUIRED
   auth: { mode: 'transparent', provider: 'https://auth.example.com', expectedAudience: 'https://mcp.example.com/mcp' },
   tasks: { enabled: false },

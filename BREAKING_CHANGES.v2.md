@@ -6418,7 +6418,7 @@ App.remote('https://crm.example.com/mcp', {
 
 In a Cloudflare Worker, local (`wrangler dev`) and deployed, `this.runtimeContext.provider` is `'cloudflare'`; in 1.x it is `'bare'`. `availableWhen.provider` matches that value, so a Worker offers the tools, resources, prompts, skills, agents, channels and events limited to `['cloudflare']`, and no longer those limited to `['bare']`.
 
-To change: add `'cloudflare'` to the `provider` list of each entry a Worker should keep. Two tools or prompts of one app that share a name, and are now both available in a Worker, fail startup (BC2-015). `FRONTMCP_PROVIDER` still wins over the detection: `FRONTMCP_PROVIDER = "bare"` in the `[vars]` of `wrangler.toml`, which reach `process.env` by default, keeps the 1.x value.
+To change: add `'cloudflare'` to the `provider` list of each entry a Worker should keep. Two tools, prompts, channels or events that share a name, and are now both available in a Worker, fail startup; tools and prompts only when one app, or the server, declares both (BC2-015). `FRONTMCP_PROVIDER` still wins over the detection: `FRONTMCP_PROVIDER = "bare"` in the `[vars]` of `wrangler.toml`, which reach `process.env` by default, keeps the 1.x value.
 
 **Before:**
 

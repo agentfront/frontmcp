@@ -105,15 +105,15 @@ Beyond `frontmcp build`, the CLI provides commands for the full deployment lifec
 
 ## Target Comparison
 
-| Target     | Transport                   | Storage                          | Cold Start  | Stateful                      | Best For                         |
-| ---------- | --------------------------- | -------------------------------- | ----------- | ----------------------------- | -------------------------------- |
-| Node       | stdio, SSE, Streamable HTTP | Redis, SQLite, memory            | None        | Yes                           | Full-featured production servers |
-| Vercel     | Streamable HTTP (stateless) | Upstash                          | ~250ms      | No                            | Rapid deployment, hobby/startup  |
-| Lambda     | Streamable HTTP (stateless) | DynamoDB, ElastiCache            | ~500ms      | No                            | AWS ecosystem, event-driven      |
-| Cloudflare | Streamable HTTP             | KV, D1, Durable Objects, Upstash | 1 s at most | With `deployments[].sessions` | Edge-first, global latency       |
-| CLI        | stdio                       | SQLite, memory                   | None        | Yes                           | Desktop tools, local agents      |
-| Browser    | In-process direct client    | memory                           | None        | Yes                           | Client-side AI, demos            |
-| SDK        | Programmatic                | Configurable                     | None        | Yes                           | Embedding in existing apps       |
+| Target     | Transport                   | Storage                          | Cold Start                                                        | Stateful                      | Best For                         |
+| ---------- | --------------------------- | -------------------------------- | ----------------------------------------------------------------- | ----------------------------- | -------------------------------- |
+| Node       | stdio, SSE, Streamable HTTP | Redis, SQLite, memory            | None                                                              | Yes                           | Full-featured production servers |
+| Vercel     | Streamable HTTP (stateless) | Upstash                          | ~250ms                                                            | No                            | Rapid deployment, hobby/startup  |
+| Lambda     | Streamable HTTP (stateless) | DynamoDB, ElastiCache            | ~500ms                                                            | No                            | AWS ecosystem, event-driven      |
+| Cloudflare | Streamable HTTP             | KV, D1, Durable Objects, Upstash | 1 s at most to load, plus the server's start on the first request | With `deployments[].sessions` | Edge-first, global latency       |
+| CLI        | stdio                       | SQLite, memory                   | None                                                              | Yes                           | Desktop tools, local agents      |
+| Browser    | In-process direct client    | memory                           | None                                                              | Yes                           | Client-side AI, demos            |
+| SDK        | Programmatic                | Configurable                     | None                                                              | Yes                           | Embedding in existing apps       |
 
 > **Note on storage:** `redis`, `upstash` and `sqlite` are SDK-native. So are Cloudflare KV, D1 and Durable Objects on Workers: FrontMCP's stores take `type: 'cloudflare-kv'`, `'cloudflare-d1'` or `'cloudflare-durable-object'` (see `deploy-to-cloudflare`). DynamoDB is platform-side — wire it in your tools using the platform SDK. The Cloudflare build adapter rejects `sqlite: { ... }` and every `redis: { ... }` but Upstash at build time because Workers has no Node TCP / fs.
 >

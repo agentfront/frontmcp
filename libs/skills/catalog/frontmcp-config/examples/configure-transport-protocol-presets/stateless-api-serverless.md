@@ -18,7 +18,7 @@ Use the stateless-api preset for Vercel, Lambda, or Cloudflare Workers.
 ## Code
 
 ```typescript
-// src/server.ts
+// src/main.ts
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
 
 @Tool({
@@ -45,6 +45,7 @@ class TranslateApp {}
 @FrontMcp({
   info: { name: 'serverless-translate', version: '1.0.0' },
   apps: [TranslateApp],
+  auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'stateless-api',
   },

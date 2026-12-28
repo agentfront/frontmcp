@@ -4717,6 +4717,10 @@ entry a Worker should keep:
 @Tool({ name: 'export_report', inputSchema: {}, availableWhen: { provider: ['bare', 'cloudflare'] } })
 ```
 
+Two tools, prompts, channels or events that share a name, and are now both available in a Worker, fail startup; tools
+and prompts only when one app, or the server, declares both (BC2-015). Rename one of them, or keep them apart with
+`availableWhen`.
+
 To keep the 1.x value for the whole Worker, set `FRONTMCP_PROVIDER = "bare"` in the `[vars]` of `wrangler.toml`.
 
 **Verify:** the Worker starts under `npx wrangler dev`, and `tools/list`, `resources/list`, `prompts/list`, `skills/list`

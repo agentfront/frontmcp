@@ -23,7 +23,7 @@ cd my-app
 ```
 
 ```typescript
-// src/server.ts
+// src/main.ts
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
 
 @Tool({
@@ -45,6 +45,7 @@ class TranslateApp {}
 @FrontMcp({
   info: { name: 'translate-worker', version: '1.0.0' },
   apps: [TranslateApp],
+  http: { entryPath: '/mcp' },
   auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'modern',
@@ -74,6 +75,9 @@ NODE_ENV = "production"
 ```
 
 ```bash
+# Clients on a protocol version before 2026-07-28 need the secret
+npx wrangler secret put MCP_SESSION_SECRET
+
 # Build and deploy to a custom domain
 frontmcp build --target cloudflare
 npx wrangler deploy --domain mcp.example.com
