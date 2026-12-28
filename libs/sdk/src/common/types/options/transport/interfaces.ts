@@ -264,6 +264,7 @@ export interface TransportSessionsOptions {
   /**
    * The most sessions one server holds. A new session past it releases the session unused the longest of the caller
    * who holds the most, and is answered 503 when none of them can end. `0` or `false` sets no limit.
+   * It has no effect on a Cloudflare Worker, whose sessions each have a Durable Object.
    * @default 10000
    */
   maxSessions?: number | false;
