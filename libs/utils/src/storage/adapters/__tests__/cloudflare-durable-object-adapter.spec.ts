@@ -17,7 +17,12 @@ function fakeStorage(): DurableObjectKeyValueStorage {
     get: async (key) => structuredClone(rows.get(key)),
     put: async (key, value) => void rows.set(key, structuredClone(value)),
     delete: async (key) => rows.delete(key),
-    list: async () => new Map([...rows].map(([key, value]) => [key, structuredClone(value)])),
+    list: jest.fn(
+      async ({ prefix = '' } = {}) =>
+        new Map(
+          [...rows].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => [key, structuredClone(value)]),
+        ),
+    ),
   };
 }
 
@@ -70,6 +75,23 @@ describe('CloudflareDurableObjectStorageAdapter', () => {
     await tasks.set('k', 'task');
     expect(await limits.get('k')).toBeNull();
     expect(await tasks.get('k')).toBe('task');
+  });
+
+  it('reads the entries under the prefix of a pattern only', async () => {
+    const storage = fakeStorage();
+    const adapter = new DurableObjectStorageAdapter(storage);
+    await adapter.mset(['q:alice:1', 'q:alice:2', 'q:bob:1', '*:1'].map((key) => ({ key, value: '1' })));
+
+    expect((await adapter.keys('q:alice:*')).sort()).toEqual(['q:alice:1', 'q:alice:2']);
+    expect(await adapter.keys('\\*:?')).toEqual(['*:1']);
+    expect(await adapter.keys('*:1')).toHaveLength(3);
+    expect(await adapter.count()).toBe(4);
+    expect(jest.mocked(storage.list).mock.calls).toEqual([
+      [{ prefix: 'q:alice:' }],
+      [{ prefix: '*:' }],
+      [undefined],
+      [undefined],
+    ]);
   });
 
   it('lets one of many concurrent compare-and-sets win', async () => {

@@ -7,10 +7,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { StorageConfigError, StorageNotSupportedError, StorageOperationError } from '../../errors';
 import { createStorage } from '../../factory';
 import type { CloudflareD1Database, CloudflareD1PreparedStatement } from '../../types';
+import { createGlobMatcher } from '../../utils/pattern';
 import { setWorkerBindings } from '../cloudflare-bindings';
 import { CloudflareD1StorageAdapter } from '../cloudflare-d1';
 
-function sqliteD1(): CloudflareD1Database & { statements: string[] } {
+function sqliteD1(): CloudflareD1Database & { statements: string[]; planOf(sql: string): string } {
   const db = new DatabaseSync(':memory:');
   const statements: string[] = [];
   const prepared = (sql: string, values: unknown[] = []): CloudflareD1PreparedStatement => ({
@@ -30,6 +31,12 @@ function sqliteD1(): CloudflareD1Database & { statements: string[] } {
   });
   return {
     statements,
+    planOf: (sql) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all()
+        .map(({ detail }) => detail)
+        .join('; '),
     prepare: (sql) => prepared(sql),
     batch: async (list) => Promise.all(list.map((statement) => statement.all())),
   };
@@ -246,6 +253,48 @@ describe('CloudflareD1StorageAdapter', () => {
     await adapter.set('task:1', 'b');
 
     expect(await adapter.keys('user:*')).toEqual(['user:1']);
+  });
+
+  it('lists the keys a pattern matches, whatever characters its prefix ends in', async () => {
+    const alphabet = [
+      'a',
+      'b',
+      ':',
+      '%',
+      '_',
+      '\\*',
+      '\\?',
+      '\u07ff',
+      '\ud7ff',
+      '\ue000',
+      '\uffff',
+      '\u{10000}',
+      '\u{10ffff}',
+    ];
+    let seed = 7;
+    const below = (limit: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+      return (seed >>> 8) % limit;
+    };
+    const literal = (length: number) => Array.from({ length }, () => alphabet[below(alphabet.length)]).join('');
+    const { adapter } = await connected();
+    const keys = new Set(Array.from({ length: 800 }, () => literal(1 + below(4)).replaceAll('\\', '')));
+    for (const key of keys) await adapter.set(key, '1');
+
+    for (let round = 0; round < 400; round++) {
+      const pattern = literal(below(4)) + ['', '*', '?', '*b', '?*'][below(5)];
+      const expected = pattern === '' ? [...keys] : [...keys].filter(createGlobMatcher(pattern));
+      expect((await adapter.keys(pattern)).sort()).toEqual(expected.sort());
+    }
+  });
+
+  it('reads the rows under the prefix of a pattern only, by the primary key', async () => {
+    const { adapter, database } = await connected();
+    await adapter.keys('q:alice:*');
+
+    const listing = database.statements.filter((sql) => sql.startsWith('SELECT key FROM'));
+
+    expect(listing.map(database.planOf)).toEqual(['SEARCH frontmcp_kv USING PRIMARY KEY (key>? AND key<?)']);
   });
 
   it('keeps a committed write when the expired-row cleanup fails', async () => {
