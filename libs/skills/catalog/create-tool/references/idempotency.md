@@ -146,6 +146,10 @@ read the database can read them. Of the caller, the key and the arguments only a
 refused: it has no compare-and-set, so two isolates could run one call twice. When the platform ends the request of a
 running call, a repeat gets `IDEMPOTENCY_KEY_IN_PROGRESS` until the lease ends, then `IDEMPOTENCY_OUTCOME_UNKNOWN`.
 
+D1 takes a value of up to 2 MB, and a Durable Object one of up to 8 MB. The first caller gets a larger result too, but a
+repeat does not: it gets an error, and the tool does not run again until the TTL ends. Keep a large result elsewhere,
+such as in R2, and return where it is.
+
 ## With the approval plugin
 
 A call the approval plugin refuses never runs, so it claims no key. When the user approves, the client sends the
