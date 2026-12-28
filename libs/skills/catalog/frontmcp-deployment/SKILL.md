@@ -1,6 +1,6 @@
 ---
 name: frontmcp-deployment
-description: 'Use when deploying, building for production, packaging, or shipping a FrontMCP server. Covers build targets (node, cli SEA binary, browser, embeddable SDK, mcpb archive for Claude Desktop, serverless) and deploying to Vercel (with Upstash), AWS Lambda (API Gateway, SAM, CDK), Cloudflare Workers (KV, D1, Durable Objects, v1.3 skills-only), and Node (multi-stage Docker, docker-compose, PM2, nginx), and mounting a server on a Next.js, Hono, Nuxt or SvelteKit route with the fetch handler. Also the frontmcp.deploy.yaml manifest plus GitHub Action push-resync, MCP client integration / .mcp.json for Claude Desktop, Claude Code, Cursor, and VS Code over stdio or HTTP, one shared local server for several stdio sessions (runShared), MCP protocol revisions (serving 2026-07-28 alongside 2024-11-05 through 2025-11-25), and listing a server in the MCP Registry (domain proof, SEP-2127 server card, AI Catalog). Triggers: deploy, build for production, dockerize, containerize, serverless, edge runtime, go live, ship it.'
+description: 'Use when deploying, building for production, packaging, or shipping a FrontMCP server. Covers build targets (node, cli SEA binary, browser, embeddable SDK, mcpb archive for Claude Desktop, serverless) and deploying to Vercel (with Upstash), AWS Lambda (API Gateway, SAM, CDK), Cloudflare Workers (KV, D1, Durable Objects, v1.3 skills-only), and Node (multi-stage Docker, docker-compose, PM2, nginx), and mounting a server on a Next.js, Hono, Nuxt or SvelteKit route with the fetch handler. Also the frontmcp.deploy.yaml manifest, MCP client integration / .mcp.json for Claude Desktop, Claude Code, Cursor, and VS Code over stdio or HTTP, one shared local server for several stdio sessions (runShared), MCP protocol revisions (serving 2026-07-28 alongside 2024-11-05 through 2025-11-25), and listing a server in the MCP Registry (domain proof, SEP-2127 server card, AI Catalog). Triggers: deploy, build for production, dockerize, containerize, serverless, edge runtime, go live, ship it.'
 tags:
   [router, deployment, node, vercel, lambda, cloudflare, cli, browser, sdk, guide, protocol, mcp-20260728, mcp-registry]
 category: deployment
@@ -59,8 +59,8 @@ Entry point for deploying and building FrontMCP servers. This skill helps you ch
 | Long-running server on VPS, Docker, or bare metal       | `deploy-to-node`                   | Node.js with stdio or HTTP transport, PM2/Docker for process management                                                                          |
 | Serverless with zero config and Upstash                 | `deploy-to-vercel`                 | Vercel Functions with Streamable HTTP, Upstash for storage                                                                                       |
 | AWS serverless with API Gateway                         | `deploy-to-lambda`                 | Lambda + API Gateway with Streamable HTTP, DynamoDB or ElastiCache                                                                               |
-| Edge computing with global distribution                 | `deploy-to-cloudflare`             | Cloudflare Workers with KV or Durable Objects for storage                                                                                        |
-| Hosted FrontMCP (v1.3 skills-only model)                | `deploy-to-cloudflare-skills-only` | Cloudflare Worker as the MCP control plane; OpenAPI is capability inventory; agent uses 4 meta-tools + AgentScript; hot-reload via GitHub Action |
+| Edge computing with global distribution                 | `deploy-to-cloudflare`             | Cloudflare Workers with sessions in a Durable Object, and KV, D1 or Durable Objects for storage                                                  |
+| Hosted FrontMCP (v1.3 skills-only model)                | `deploy-to-cloudflare-skills-only` | Cloudflare Worker as the MCP control plane; OpenAPI is capability inventory; agent uses 4 meta-tools + AgentScript; refreshed by cron or by push |
 | Author `frontmcp.deploy.yaml`                           | `deploy-manifest-yaml`             | v1 schema reference: runtime, server, specs, skills, tags, classification, bindings, signing, auth, secrets, environments                        |
 | Standalone executable binary for distribution           | `build-for-cli`                    | Single-binary CLI with stdio transport, embedded storage                                                                                         |
 | Run MCP in a web browser                                | `build-for-browser`                | Browser-compatible bundle with in-memory transport                                                                                               |
@@ -105,29 +105,29 @@ Beyond `frontmcp build`, the CLI provides commands for the full deployment lifec
 
 ## Target Comparison
 
-| Target     | Transport                   | Storage               | Cold Start | Stateful | Best For                         |
-| ---------- | --------------------------- | --------------------- | ---------- | -------- | -------------------------------- |
-| Node       | stdio, SSE, Streamable HTTP | Redis, SQLite, memory | None       | Yes      | Full-featured production servers |
-| Vercel     | Streamable HTTP (stateless) | Upstash               | ~250ms     | No       | Rapid deployment, hobby/startup  |
-| Lambda     | Streamable HTTP (stateless) | DynamoDB, ElastiCache | ~500ms     | No       | AWS ecosystem, event-driven      |
-| Cloudflare | Streamable HTTP (stateless) | KV, Durable Objects   | ~5ms       | Limited  | Edge-first, global latency       |
-| CLI        | stdio                       | SQLite, memory        | None       | Yes      | Desktop tools, local agents      |
-| Browser    | In-process direct client    | memory                | None       | Yes      | Client-side AI, demos            |
-| SDK        | Programmatic                | Configurable          | None       | Yes      | Embedding in existing apps       |
+| Target     | Transport                   | Storage                          | Cold Start  | Stateful                      | Best For                         |
+| ---------- | --------------------------- | -------------------------------- | ----------- | ----------------------------- | -------------------------------- |
+| Node       | stdio, SSE, Streamable HTTP | Redis, SQLite, memory            | None        | Yes                           | Full-featured production servers |
+| Vercel     | Streamable HTTP (stateless) | Upstash                          | ~250ms      | No                            | Rapid deployment, hobby/startup  |
+| Lambda     | Streamable HTTP (stateless) | DynamoDB, ElastiCache            | ~500ms      | No                            | AWS ecosystem, event-driven      |
+| Cloudflare | Streamable HTTP             | KV, D1, Durable Objects, Upstash | 1 s at most | With `deployments[].sessions` | Edge-first, global latency       |
+| CLI        | stdio                       | SQLite, memory                   | None        | Yes                           | Desktop tools, local agents      |
+| Browser    | In-process direct client    | memory                           | None        | Yes                           | Client-side AI, demos            |
+| SDK        | Programmatic                | Configurable                     | None        | Yes                           | Embedding in existing apps       |
 
-> **Note on storage:** Only `redis` and `upstash` are SDK-native providers. DynamoDB, Cloudflare KV, D1, and Durable Objects are platform-side — wire them in your tools using the platform SDK / Workers bindings. The Cloudflare build adapter actively rejects `redis: { ... }` and `sqlite: { ... }` configs at build time because Workers has no Node TCP / fs.
+> **Note on storage:** `redis`, `upstash` and `sqlite` are SDK-native. So are Cloudflare KV, D1 and Durable Objects on Workers: FrontMCP's stores take `type: 'cloudflare-kv'`, `'cloudflare-d1'` or `'cloudflare-durable-object'` (see `deploy-to-cloudflare`). DynamoDB is platform-side — wire it in your tools using the platform SDK. The Cloudflare build adapter rejects `sqlite: { ... }` and every `redis: { ... }` but Upstash at build time because Workers has no Node TCP / fs.
 >
 > **Note on browser:** "In-process direct client" means an in-memory `DirectClient` created via `connect()`/`create()` from `@frontmcp/sdk`. There is no separate "in-memory transport" — the client and server share the same JS heap.
 
 ## Cross-Cutting Patterns
 
-| Pattern               | Rule                                                                                                                                                                                                                                            |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Transport selection   | Stateful servers (Node, CLI) can use stdio or SSE; serverless must use Streamable HTTP (stateless)                                                                                                                                              |
-| Storage mapping       | SDK-native: `redis` (Node, Lambda+ElastiCache, CLI), `upstash` (Vercel, can also work on Cloudflare vian Upstash HTTP). Platform-side (you wire it in tools): DynamoDB, Cloudflare KV/D1/DO. Cloudflare build rejects `redis`/`sqlite` configs. |
-| Environment variables | Never hardcode secrets; use `.env` locally, platform secrets in production                                                                                                                                                                      |
-| Build command         | All targets: `frontmcp build --target <target>` produces optimized output                                                                                                                                                                       |
-| Entry point           | All targets require `export default` of the `@FrontMcp` class from `main.ts`                                                                                                                                                                    |
+| Pattern               | Rule                                                                                                                                                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Transport selection   | Stateful servers (Node, CLI) can use stdio or SSE; serverless must use Streamable HTTP, stateless but for Cloudflare with `deployments[].sessions`                                                                                  |
+| Storage mapping       | SDK-native: `redis` (Node, Lambda+ElastiCache, CLI), `upstash` (Vercel, Cloudflare), KV/D1/Durable Objects (Cloudflare). Platform-side (you wire it in tools): DynamoDB. Cloudflare build rejects TCP `redis` and `sqlite` configs. |
+| Environment variables | Never hardcode secrets; use `.env` locally, platform secrets in production                                                                                                                                                          |
+| Build command         | All targets: `frontmcp build --target <target>` produces optimized output                                                                                                                                                           |
+| Entry point           | All targets require `export default` of the `@FrontMcp` class from `main.ts`                                                                                                                                                        |
 
 ## Common Patterns
 

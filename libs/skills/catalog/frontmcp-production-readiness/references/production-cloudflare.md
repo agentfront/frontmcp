@@ -18,22 +18,24 @@ Target-specific checklist for deploying FrontMCP to Cloudflare Workers.
 
 ## Workers Runtime
 
-- [ ] No Node.js-only APIs used (Workers use V8 isolates, not Node)
-- [ ] No `node:crypto` or `node:fs` — use `@frontmcp/utils` or Web APIs
+- [ ] Node.js APIs are limited to those `nodejs_compat` serves at the Worker's `compatibility_date`; no native modules
+- [ ] Crypto goes through `@frontmcp/utils` or Web APIs
 - [ ] Worker size is within Workers limits (< 64 MiB uncompressed)
 - [ ] No `eval()` or dynamic `Function()` (prohibited in Workers)
 - [ ] Async I/O only — no synchronous blocking operations
 
 ## Storage
 
-- [ ] Session storage uses Workers KV, Durable Objects, or D1
-- [ ] Cache uses Workers KV or Cache API
+- [ ] Sessions, if clients need them, are on with `deployments[].sessions`: they live in the session Durable Object only
+- [ ] With `local` or `remote` auth, `deployments[].authStore` or `auth.tokenStorage` keeps the sign-ins in a Durable Object or D1
+- [ ] Rate limits count in a Durable Object, D1 or Upstash (`throttle.storage`), not KV
+- [ ] `CachePlugin` keeps its results in KV, D1, a Durable Object or Upstash
 - [ ] No file system access (Workers have no filesystem)
 - [ ] R2 is used for blob/file storage if needed
 
 ## Performance
 
-- [ ] Cold start time is within Workers limits (< 50ms)
+- [ ] The Worker starts within 1 second, the platform's limit
 - [ ] No heavy initialization at module scope
 - [ ] Lazy-load dependencies
 - [ ] Request handling completes within CPU time limits
@@ -46,7 +48,7 @@ Target-specific checklist for deploying FrontMCP to Cloudflare Workers.
 
 ## CI/CD
 
-- [ ] `wrangler.toml` environment configs for staging/production
+- [ ] `wrangler.toml` environment configs for staging/production, each with its own `vars` and bindings: wrangler hands neither down from the top level, where the build writes its bindings
 - [ ] Secrets set via `wrangler secret put`
 - [ ] Deploy with `wrangler deploy` (not manual upload)
 - [ ] Tail logs: `wrangler tail` for production debugging

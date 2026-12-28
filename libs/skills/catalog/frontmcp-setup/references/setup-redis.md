@@ -11,7 +11,7 @@ description: Provision and configure Redis or Upstash for session storage and di
 
 - The server uses Streamable HTTP transport and sessions must survive reconnects
 - Multiple server instances run behind a load balancer and need shared state (sessions, rate limits)
-- Deploying to serverless (Vercel, Lambda, Cloudflare) where no local filesystem or in-process storage exists
+- Deploying to serverless (Vercel, Lambda) where no local filesystem or in-process storage exists. Cloudflare Workers take Upstash only, or their own KV, D1 and Durable Objects (see `deploy-to-cloudflare`)
 
 ### Recommended
 

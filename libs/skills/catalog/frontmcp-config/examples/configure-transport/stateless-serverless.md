@@ -8,7 +8,7 @@ features:
   - 'Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)'
   - "Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response"
   - 'Each request is standalone with no server-side state between invocations'
-  - 'Required for serverless targets (Vercel, Lambda, Cloudflare Workers)'
+  - 'For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`'
 ---
 
 # Stateless Transport for Serverless
@@ -59,7 +59,7 @@ class Server {}
 - Serving without sessions: whether the server keeps sessions follows `transport.protocol` (`sessionMode` is removed in 2.0)
 - Using the `'stateless-api'` preset: no SSE, no streaming, pure request/response
 - Each request is standalone with no server-side state between invocations
-- Required for serverless targets (Vercel, Lambda, Cloudflare Workers)
+- For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`
 
 ## Related
 

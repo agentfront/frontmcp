@@ -271,7 +271,7 @@ CodeCallPlugin.init({
     maxRecordBytes: 256 * 1024, // journal entries past it are left out and counted in omittedEntries
     resume: false, // true keeps each call's result in its journal entry
     maxRecordsPerOwner: 100, // new runs one owner keeps records of within ttlSeconds
-    storage: { type: 'auto' }, // createStorage(): memory, redis, upstash, cloudflare-kv or sqlite
+    storage: { type: 'auto' }, // createStorage(): memory, redis, upstash, sqlite, cloudflare-kv, cloudflare-d1 or cloudflare-durable-object
     namespace: 'codecall-runs',
   },
 });

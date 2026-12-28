@@ -57,6 +57,7 @@ This produces:
 dist/cloudflare/
   index.js       # Cloudflare Workers entry (ES Module / Module Worker) — wraps your @FrontMcp server
   main.js        # Your compiled server module (ES Module)
+  serverless-setup.js  # Settings the entry applies before your module loads
 wrangler.toml    # Wrangler configuration (managed keys reconciled on every build)
 ```
 
@@ -85,6 +86,7 @@ compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 ```ts
 // frontmcp.config.ts
 export default {
+  name: 'my-worker',
   deployments: [
     {
       target: 'cloudflare',
@@ -118,16 +120,16 @@ NODE_ENV = "production"
 Create the KV namespace via the dashboard or CLI:
 
 ```bash
-npx wrangler kv:namespace create FRONTMCP_KV
+npx wrangler kv namespace create FRONTMCP_KV
 ```
 
 Copy the returned `id` into your `wrangler.toml`.
 
 Cloudflare storage: `redis: { provider: 'upstash' }` (the HTTP-based Upstash client) is accepted by `--target cloudflare`; only TCP `redis` and `sqlite` configs are rejected at build time, since Workers cannot open raw sockets or load native modules.
 
-To use it for sessions, install `@upstash/redis` in the project (the build bundles it into the worker), set `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` as `[vars]` or secrets, and keep `compatibility_date` at `2024-11-11` or later (the build's default): the Upstash client sends `cache: 'no-store'` on every request, which Workers reject before that date (`The 'cache' field on 'RequestInitializerDict' is not implemented`). The build warns when the date the Worker runs with (the one `wrangler.toml` pins, else `deployments[].wrangler.compatibilityDate`) is earlier. The build accepts the provider when it can read it, either from the evaluated config or written literally as `redis: { provider: 'upstash' }` in `@FrontMcp({...})`; a `redis` whose provider it can read neither way is refused, and the error says so.
+It keeps no MCP sessions: those live in the session Durable Object only. To use it, install `@upstash/redis` in the project (the build bundles it into the worker), set `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` as `[vars]` or secrets, and keep `compatibility_date` at `2024-11-11` or later (the build's default): the Upstash client sends `cache: 'no-store'` on every request, which Workers reject before that date (`The 'cache' field on 'RequestInitializerDict' is not implemented`). The build warns when the date the Worker runs with (the one `wrangler.toml` pins, else `deployments[].wrangler.compatibilityDate`) is earlier. The build accepts the provider when it can read it, either from the evaluated config or written literally as `redis: { provider: 'upstash' }` in `@FrontMcp({...})`; a `redis` whose provider it can read neither way is refused, and the error says so.
 
-The other Upstash stores load on a Worker too: the skills HTTP cache (`skillsConfig.cache.redis: { provider: 'upstash' }`, which also takes `url` and `token` instead of the `UPSTASH_REDIS_REST_*` variables), the `CachePlugin` and `RememberPlugin` Upstash stores, and `type: 'upstash'` / auto-detected Upstash storage. Each loads `@upstash/redis` with a dynamic `import()` the build can bundle. Up to 1.9.1 they loaded the package with `require()`, which wrangler cannot bundle, so they failed on Workers while sessions worked.
+The other Upstash stores load on a Worker too: the skills HTTP cache (`skillsConfig.cache.redis: { provider: 'upstash' }`, which also takes `url` and `token` instead of the `UPSTASH_REDIS_REST_*` variables), the `CachePlugin` and `RememberPlugin` Upstash stores, and `type: 'upstash'` / auto-detected Upstash storage. Each loads `@upstash/redis` with a dynamic `import()` the build can bundle.
 
 A custom store can use the same loader: `createUpstashClient()` from `@frontmcp/utils` returns an `@upstash/redis` client that reads values back as stored (no JSON parsing). Its `url` and `token` fall back to `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`; with neither, it throws `StorageConfigError`.
 
@@ -154,6 +156,7 @@ class MyApp {}
 @FrontMcp({
   info: { name: 'my-worker', version: '1.0.0' },
   apps: [MyApp],
+  auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'legacy', // preset: 'legacy' | 'modern' | 'stateless-api' | 'full' — see configure-transport
   },
@@ -162,6 +165,8 @@ class MyServer {}
 
 export default MyServer;
 ```
+
+> **Note:** A deployed Worker is in production, where a server without `auth` refuses to start: every request answers `500` with the code `AUTH_MODE_REQUIRED`.
 
 > **Note:** The transport schema uses `protocol`, not `type`. The preset string accepts `'legacy'` (default), `'modern'`, `'stateless-api'`, or `'full'`. For granular control, pass an object instead, e.g. `protocol: { sse: true, streamable: true }`. `transport: { type: 'sse' }` will fail Zod validation at startup.
 
@@ -194,7 +199,7 @@ npx wrangler secret put JWT_SECRET           # openssl rand -hex 32
 
 **When the server fails to start.** The Worker builds the server on its first request. A failed build is answered, never thrown to the platform, and the error's message is not echoed:
 
-- A configuration fault (missing or weak secret, a startup check, a config the schema refuses): `500 {"error":"server_misconfigured","code":"…"}` — codes `SESSION_SECRET_REQUIRED`, `JWT_SECRET_REQUIRED`, `JWT_SECRET_INVALID`, `SIGNING_KEY_INVALID`, `UNENFORCED_METADATA`, `AUTH_CONFIGURATION_ERROR`, `TOOL_ALIAS_CONFLICT`, `DUPLICATE_PLUGIN`, `DUPLICATE_PLUGIN_ENTRY`, `PLUGIN_CONFIGURED_TWICE`, `CONFIG_INVALID`.
+- A configuration fault (missing or weak secret, a startup check, a config the schema refuses): `500 {"error":"server_misconfigured","code":"…"}` — codes `AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET_REQUIRED`, `JWT_SECRET_INVALID`, `VAULT_SECRET_REQUIRED`, `SIGNING_KEY_INVALID`, `TRANSPARENT_AUDIENCE_REQUIRED`, `AUTH_CONFIGURATION_ERROR`, `UNENFORCED_METADATA`, `IN_MEMORY_STATE`, `ENTRY_SCHEMA_INVALID`, `TOOL_ALIAS_CONFLICT`, `TOOL_NAME_COLLISION`, `TOOL_UI_CONFIGURATION`, `DUPLICATE_PLUGIN`, `DUPLICATE_PLUGIN_ENTRY`, `PLUGIN_CONFIGURED_TWICE`, `CONFIG_INVALID`.
 - Anything else (a remote that refused the connection, a package that failed to load): `503 {"error":"server_unavailable","code":"SERVER_START_FAILED"}` with `Retry-After`.
 
 The failure is kept until a retry delay passes (1 s, doubling up to 60 s); the first request after it builds again. The cause is logged once per attempt (`wrangler tail`). Same for `createEdgeMcp()`, `createFetchHandler()` on an edge isolate, and each session Durable Object.
@@ -307,7 +312,7 @@ createEdgeMcp({
 
 - **CORS** ← `http.cors` (`false` disables; a function `origin` is unsupported on the worker — use `true` / string / `string[]`).
 - **SSE** ← derived from the transport protocol (streaming under `legacy`/`modern`, buffered JSON under `stateless-api`). The server→client `GET` stream is served only with stateful sessions (below); a stateless worker answers `GET` with `405`.
-- A trailing slash is normalized (`/mcp/` matches `/mcp`); `/healthz` + `/readyz` always answer a liveness 200 regardless of `entryPath`.
+- A trailing slash is normalized (`/mcp/` matches `/mcp`). `/healthz` answers a liveness 200 whatever `entryPath` is. `/readyz` is off on a Worker and answers `404`, unless `health: { readyz: { enabled: true } }` turns it on.
 
 ## Workers Limitations
 
@@ -343,7 +348,7 @@ name = "FRONTMCP_SESSIONS"
 class_name = "FrontMcpSession"
 [[migrations]]
 tag = "v1"
-new_classes = ["FrontMcpSession"]
+new_sqlite_classes = ["FrontMcpSession"]
 # MCP_SESSION_SECRET is required on production isolates that serve session clients
 # (Durable Object sessions, protocol before 2026-07-28). Set it as a SECRET, not
 # a var — `[vars]` is committed plaintext:
@@ -401,6 +406,7 @@ class MyServer {}
 // frontmcp.config.ts — the build writes [[kv_namespaces]], [[d1_databases]], the Durable Object binding and its
 // migration into wrangler.toml, and exports the Durable Object class (FrontMcpStore) from the entry. Needs @frontmcp/edge.
 export default {
+  name: 'my-worker',
   deployments: [
     {
       target: 'cloudflare',
@@ -424,22 +430,22 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 | ----------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Worker exceeds size limit                 | Too many bundled dependencies                     | Review dependencies and remove unused packages to reduce bundle size                                                                           |
 | Module format errors                      | Worker bundled as a Service Worker                | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
-| KV binding errors                         | Namespace not created or binding name mismatch    | Run `npx wrangler kv:namespace create` and copy the `id` into `wrangler.toml`                                                                  |
+| KV binding errors                         | Namespace not created or binding name mismatch    | Run `npx wrangler kv namespace create` and copy the `id` into `wrangler.toml`                                                                  |
 | `the Worker has no binding "FRONTMCP_DB"` | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
 | `not available in browser`                | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
 | Timeout errors                            | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
-| CORS failures on MCP endpoint             | Missing CORS headers in Worker response           | `@frontmcp/edge`: pass `cors: { origin: true }` to `createEdgeMcp({...})` (transport-level CORS)                                               |
+| CORS failures on MCP endpoint             | Missing CORS headers in Worker response           | Set `http: { cors: { origin: true } }` in `@FrontMcp({...})` or `createEdgeMcp({...})`                                                         |
 
 ## Common Patterns
 
-| Pattern            | Correct                                                                            | Incorrect                         | Why                                                                                                                                                     |
-| ------------------ | ---------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Module format      | ES Module Worker (`main = "dist/cloudflare/index.js"`, `export default { fetch }`) | Service Worker / forced CommonJS  | FrontMCP Cloudflare builds emit an ES Module Worker at this exact path; the build overwrites `wrangler.toml`. `nodejs_compat` requires the Module shape |
-| Transport key      | `transport: { protocol: 'modern' }` (or `{ sse: true, streamable: true }`)         | `transport: { type: 'sse' }`      | The schema field is `protocol`; valid presets are `'legacy' \| 'modern' \| 'stateless-api' \| 'full'`, or pass a `ProtocolConfig` object                |
-| Storage binding    | `[[kv_namespaces]]` with matching `binding`                                        | Hardcoded KV namespace ID in code | Bindings are injected at runtime by Workers                                                                                                             |
-| Compatibility date | Set via `frontmcp.config.deployments[].wrangler.compatibilityDate`                 | Hand-editing `wrangler.toml`      | The build overwrites `wrangler.toml`; config-driven values survive                                                                                      |
-| Build command      | `frontmcp build --target cloudflare`                                               | `frontmcp build` (no target)      | Default target is Node.js, not Workers                                                                                                                  |
-| Secrets            | `wrangler secret put MY_SECRET`                                                    | Storing secrets in `[vars]`       | `[vars]` are visible in plaintext in the dashboard                                                                                                      |
+| Pattern            | Correct                                                                            | Incorrect                                                | Why                                                                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Module format      | ES Module Worker (`main = "dist/cloudflare/index.js"`, `export default { fetch }`) | Service Worker / forced CommonJS                         | FrontMCP Cloudflare builds emit an ES Module Worker at this exact path, and each build writes it to `main`. `nodejs_compat` requires the Module shape |
+| Transport key      | `transport: { protocol: 'modern' }` (or `{ sse: true, streamable: true }`)         | `transport: { type: 'sse' }`                             | The schema field is `protocol`; valid presets are `'legacy' \| 'modern' \| 'stateless-api' \| 'full'`, or pass a `ProtocolConfig` object              |
+| Storage binding    | `[[kv_namespaces]]` with matching `binding`                                        | Hardcoded KV namespace ID in code                        | Bindings are injected at runtime by Workers                                                                                                           |
+| Compatibility date | Changed in `wrangler.toml` once the file exists                                    | Changing only `deployments[].wrangler.compatibilityDate` | The build writes the date only when `wrangler.toml` declares none, and keeps the one it finds                                                         |
+| Build command      | `frontmcp build --target cloudflare`                                               | `frontmcp build` (no target)                             | Without `--target` the build makes the targets in `deployments` of `frontmcp.config`, or Node.js when it lists none                                   |
+| Secrets            | `wrangler secret put MY_SECRET`                                                    | Storing secrets in `[vars]`                              | `[vars]` are visible in plaintext in the dashboard                                                                                                    |
 
 ## Verification Checklist
 
@@ -450,7 +456,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 
 **Configuration**
 
-- [ ] `wrangler.toml` has correct `name`, `main`, `compatibility_date`, and `compatibility_flags = ["nodejs_compat"]`
+- [ ] `wrangler.toml` has correct `name`, `main`, `compatibility_date`, and `nodejs_compat` in `compatibility_flags`
 - [ ] KV namespace IDs match between dashboard and `wrangler.toml`
 - [ ] Secrets are stored via `wrangler secret put`, not in `[vars]`
 

@@ -8,7 +8,7 @@ features:
   - "The `'stateless-api'` preset disables SSE, streaming, and sessions entirely"
   - 'Each request is standalone with no server-side state'
   - 'No `sessionMode` needed: sessions follow the protocol preset'
-  - 'Required for Vercel, Lambda, Cloudflare Workers where persistent connections are not allowed'
+  - 'For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`'
 ---
 
 # Stateless API Preset for Serverless
@@ -59,7 +59,7 @@ class Server {}
 - The `'stateless-api'` preset disables SSE, streaming, and sessions entirely
 - Each request is standalone with no server-side state
 - No `sessionMode` needed: sessions follow the protocol preset
-- Required for Vercel, Lambda, Cloudflare Workers where persistent connections are not allowed
+- For Vercel, Lambda, and Cloudflare Workers without `deployments[].sessions`
 
 ## Related
 

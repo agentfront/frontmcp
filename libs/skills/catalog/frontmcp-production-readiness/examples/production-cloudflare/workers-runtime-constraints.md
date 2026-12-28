@@ -5,7 +5,7 @@ level: intermediate
 description: 'Shows how to write tools that are compatible with the Cloudflare Workers runtime: no Node.js APIs, no eval, only async I/O, and using Web APIs.'
 tags: [production, cloudflare, node, workers, runtime, constraints]
 features:
-  - 'Using `@frontmcp/utils` for crypto instead of `node:crypto` (Workers use V8 isolates, not Node)'
+  - 'Using `@frontmcp/utils` for crypto, which runs the same in a Worker as on Node'
   - 'All I/O is async (no synchronous blocking operations allowed in Workers)'
   - 'No `eval()` or dynamic `Function()` (prohibited in Workers)'
   - 'No filesystem access (Workers have no filesystem)'
@@ -21,7 +21,7 @@ Shows how to write tools that are compatible with the Cloudflare Workers runtime
 ```typescript
 // src/tools/worker-safe.tool.ts
 import { Tool, ToolContext, z } from '@frontmcp/sdk';
-// Use @frontmcp/utils — wraps Web Crypto API, works in Workers
+// Use @frontmcp/utils — works in Workers, on Node and in a browser
 import { base64urlEncode, randomUUID, sha256Hex } from '@frontmcp/utils';
 
 @Tool({
@@ -41,7 +41,7 @@ export class TransformDataTool extends ToolContext {
   async execute(input: { payload: string }) {
     // All operations are async — no synchronous blocking
 
-    // Cross-platform crypto (Web Crypto under the hood)
+    // Cross-platform crypto
     const id = randomUUID();
     const hash = sha256Hex(input.payload);
     const encoded = base64urlEncode(new TextEncoder().encode(input.payload));
@@ -90,7 +90,7 @@ export class KvStoreProvider {
 
 ## What This Demonstrates
 
-- Using `@frontmcp/utils` for crypto instead of `node:crypto` (Workers use V8 isolates, not Node)
+- Using `@frontmcp/utils` for crypto, which runs the same in a Worker as on Node
 - All I/O is async (no synchronous blocking operations allowed in Workers)
 - No `eval()` or dynamic `Function()` (prohibited in Workers)
 - No filesystem access (Workers have no filesystem)

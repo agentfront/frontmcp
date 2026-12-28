@@ -114,17 +114,17 @@ frontmcp build --target vercel
 
 ### Available Targets
 
-| Target        | Transport        | Storage               | Use Case                |
-| ------------- | ---------------- | --------------------- | ----------------------- |
-| `node`        | HTTP, SSE, stdio | Redis, SQLite, memory | VPS, Docker, bare metal |
-| `distributed` | HTTP             | Redis (required)      | Multi-pod with HA       |
-| `vercel`      | HTTP             | Upstash               | Serverless with Vercel  |
-| `lambda`      | HTTP             | DynamoDB, ElastiCache | AWS serverless          |
-| `cloudflare`  | HTTP             | KV, Durable Objects   | Edge computing          |
-| `browser`     | In-memory        | Memory                | Web browser             |
-| `cli`         | stdio            | SQLite, memory        | Standalone binary       |
-| `sdk`         | Direct           | Configurable          | Library embedding       |
-| `mcpb`        | stdio            | SQLite, memory        | `.mcpb` MCP bundles     |
+| Target        | Transport        | Storage                          | Use Case                |
+| ------------- | ---------------- | -------------------------------- | ----------------------- |
+| `node`        | HTTP, SSE, stdio | Redis, SQLite, memory            | VPS, Docker, bare metal |
+| `distributed` | HTTP             | Redis (required)                 | Multi-pod with HA       |
+| `vercel`      | HTTP             | Upstash                          | Serverless with Vercel  |
+| `lambda`      | HTTP             | DynamoDB, ElastiCache            | AWS serverless          |
+| `cloudflare`  | HTTP             | KV, D1, Durable Objects, Upstash | Edge computing          |
+| `browser`     | In-memory        | Memory                           | Web browser             |
+| `cli`         | stdio            | SQLite, memory                   | Standalone binary       |
+| `sdk`         | Direct           | Configurable                     | Library embedding       |
+| `mcpb`        | stdio            | SQLite, memory                   | `.mcpb` MCP bundles     |
 
 ### How the settings reach the server
 

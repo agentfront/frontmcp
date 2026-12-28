@@ -50,6 +50,12 @@ class RatesApp {}
 @FrontMcp({
   info: { name: 'rates-worker', version: '1.0.0' },
   apps: [RatesApp],
+  // Remember's 'user' scope needs a signed-in caller
+  auth: {
+    mode: 'transparent',
+    provider: 'https://auth.example.com',
+    expectedAudience: 'https://rates.example.com/mcp',
+  },
   throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
   plugins: [
     CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),
@@ -64,6 +70,7 @@ export default RatesServer;
 ```ts
 // frontmcp.config.ts
 export default {
+  name: 'rates-worker',
   deployments: [
     {
       target: 'cloudflare',

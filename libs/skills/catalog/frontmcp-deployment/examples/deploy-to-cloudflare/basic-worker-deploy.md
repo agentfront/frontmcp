@@ -37,6 +37,7 @@ class MyApp {}
 @FrontMcp({
   info: { name: 'my-worker', version: '1.0.0' },
   apps: [MyApp],
+  auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'legacy',
   },
@@ -47,15 +48,14 @@ export default MyServer;
 ```
 
 ```toml
-# wrangler.toml — the Cloudflare adapter overwrites these top-level keys on
-# every build (configure name/compatibility_date/compatibility_flags via
-# frontmcp.config.deployments[].wrangler). nodejs_compat is always emitted —
-# the worker entry require()s @frontmcp/sdk + Express, so without it the
-# Worker fails to boot.
+# wrangler.toml — the first build writes it, with name and compatibility_date
+# from frontmcp.config.deployments[].wrangler. Later builds rewrite main, add
+# missing compatibility_flags, and keep the rest. nodejs_compat is always
+# there: the SDK uses Node builtins, so without it the Worker fails to boot.
 name = "frontmcp-worker"
 main = "dist/cloudflare/index.js"
 compatibility_date = "2024-11-11"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 ```
 
 ```bash

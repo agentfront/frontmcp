@@ -45,6 +45,7 @@ class TranslateApp {}
 @FrontMcp({
   info: { name: 'translate-worker', version: '1.0.0' },
   apps: [TranslateApp],
+  auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'modern',
   },
@@ -55,15 +56,14 @@ export default TranslateServer;
 ```
 
 ```toml
-# wrangler.toml — name/compatibility_date/compatibility_flags are managed by
-# frontmcp.config; bindings appended below are re-applied after each build (the
-# adapter overwrites the top-level keys on every `frontmcp build --target
-# cloudflare`). nodejs_compat is always emitted — the worker entry needs Node
-# builtins or it won't boot.
+# wrangler.toml — a build rewrites main and adds missing compatibility_flags;
+# name, compatibility_date, [vars] and the bindings you add stay as they are.
+# nodejs_compat is always there — the worker entry needs Node builtins or it
+# won't boot.
 name = "translate-worker"
 main = "dist/cloudflare/index.js"
 compatibility_date = "2024-11-11"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 
 [[kv_namespaces]]
 binding = "FRONTMCP_KV"
