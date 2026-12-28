@@ -314,8 +314,12 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
 
       it.each<[string, Partial<OpenApiAdapterOptions>, Record<string, string>]>([
         ['the tool input', bothInInput, { ReportsKey: 'input-key', DeskToken: 'desk-token' }],
-        ['authProviderMapper', { authProviderMapper: { ReportsKey: () => 'key', DeskToken: () => 'desk-token' } }, {}],
         ['staticAuth', { staticAuth: { apiKeys: reportsKeyHeader, jwt: 'desk-token' } }, {}],
+        [
+          'the tool input, after securityResolver',
+          { securityResolver: () => ({ apiKeys: reportsKeyHeader }), securitySchemesInInput: ['DeskToken'] },
+          { DeskToken: 'desk-token' },
+        ],
       ])('sends that of the next alternative from %s', async (_source, options, input) => {
         const headersMapper = withoutKey();
         const { tool } = await startAdapter({ ...options, headersMapper }, specWith(eitherOne));
@@ -323,6 +327,14 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
         await tool('hybridReport')(input, callerContext);
         expect(received).toMatchObject([{ authorization: 'Bearer desk-token', reportsKey: undefined }]);
         expect(headersMapper).toHaveBeenCalledTimes(2);
+      });
+
+      it('tries one complete alternative where authProviderMapper returned a credential', async () => {
+        const authProviderMapper = { ReportsKey: () => 'reports-key', DeskToken: () => 'desk-token' };
+        const { tool } = await startAdapter({ authProviderMapper, headersMapper: withoutKey() }, specWith(eitherOne));
+
+        await expect(tool('hybridReport')({}, callerContext)).rejects.toThrow(namesReportsKey);
+        expect(received).toHaveLength(0);
       });
     });
 

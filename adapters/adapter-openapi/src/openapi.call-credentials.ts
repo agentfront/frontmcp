@@ -38,13 +38,14 @@ export interface PlacedCredentials {
   needed: CredentialEntry[][];
   /** Whether there is a credential for every entry, with what `additionalHeaders` have. */
   isComplete: boolean;
-  /** The entries of an incomplete alternative that a returned credential is sent for. */
+  /** Of an incomplete alternative, the entries with a returned credential. */
   returned?: CredentialEntry[];
 }
 
 /**
  * The credentials of a call, in the order they are tried: those of each alternative of the operation that is complete, so
- * that another one is there where a `headersMapper` takes a credential of the first one out.
+ * that another one is there where a `headersMapper` takes a credential of the first one out. Only the first of them is
+ * tried where a function returned a credential.
  *
  * 1. One that the returned credentials fill alone.
  * 2. One with a returned credential, where the fallback, `additionalHeaders` and the tool input have the others.
@@ -53,8 +54,8 @@ export interface PlacedCredentials {
  * Where none is complete, a `headersMapper` can still add what is missing: each alternative that something is there for is
  * tried. One without its client certificate is only there for the error to name it. The last item has no credentials, for
  * a request that gets them all from headers, or needs none. So what is placed for one alternative counts for no other.
- *
- * After a complete alternative with a returned credential, only others that send one are tried.
+ * After a returned credential it is left out where `additionalHeaders` fill an alternative, or a part of what is
+ * needed.
  *
  * A returned credential is sent for its own scheme only. Where one can't be sent, as for digest, the fallback fills only
  * an alternative with another returned one. The tool input is used for a scheme that nothing else has a value for.
@@ -122,10 +123,8 @@ export async function* resolveCallerCredentials(
   const documented = alternativesOf(entries, Boolean(fallback.clientCertificate));
   const alternatives = documented.filter((needed) => !needed.some(isMissingCertificate));
   const withReturned = alternatives.filter((needed) => needed.some(isUsable));
+  const hasReturned = entries.some(({ security }) => returned.has(security.scheme));
   const tried: CredentialEntry[][] = [];
-  const hasTried = (isKind: (entry: CredentialEntry) => boolean) => tried.flat().some(isKind);
-  const isSent = (entry: CredentialEntry) => isUsable(entry) && !caller.isReplaced(entry);
-  const isNext = (needed: CredentialEntry[]) => !tried.includes(needed) && (needed.some(isSent) || !hasTried(isUsable));
 
   const preferences: [CredentialEntry[][], (needed: CredentialEntry[]) => Promise<boolean>][] = [
     [withReturned, (needed) => every(needed, isFilledIn(own))],
@@ -136,7 +135,7 @@ export async function* resolveCallerCredentials(
   ];
   for (const [candidates, hasAll] of preferences) {
     for (const needed of candidates) {
-      if (hasTried(isUnusable) || !isNext(needed) || !(await hasAll(needed))) continue;
+      if ((hasReturned && tried.length > 0) || tried.includes(needed) || !(await hasAll(needed))) continue;
       tried.push(needed);
       yield { credentials: await place(needed), needed: [needed], isComplete: true };
     }
@@ -149,18 +148,21 @@ export async function* resolveCallerCredentials(
         credentials: await place(chosen),
         needed: [needed],
         isComplete: false,
-        returned: chosen.filter(isSent),
+        returned: chosen.filter(isUsable),
       };
     }
   }
 
   const isNeeded = ({ required, security }: CredentialEntry) => !!(required || security.alternatives);
   const isOptional = entries.some(({ security }) => security.optional) || !entries.some(isNeeded);
-  const isInHeadersAlone = (needed: CredentialEntry[]) =>
-    needed.every((entry) => !isMissingCertificate(entry) && caller.isInHeaders(entry));
-  const others = hasTried(isSent) ? documented.filter((needed) => !isInHeadersAlone(needed)) : documented;
-  const isWithout = isOptional && others.length === documented.length;
-  yield { credentials: await place([]), needed: isWithout ? [[]] : others, isComplete: isWithout };
+  const isSent = (entry: CredentialEntry) => isUsable(entry) && !caller.isReplaced(entry);
+  const isBroken = (entry: CredentialEntry) => caller.isReplaced(entry) && !caller.isInHeaders(entry);
+  // One that `additionalHeaders` broke, and that sent no returned credential, was not complete
+  const wasComplete = !tried.some((needed) => needed.some(isBroken) && !needed.some(isSent));
+  const isFilled = alternatives.some((needed) => needed.every(caller.isInHeaders));
+  const isPartlyFilled = !isOptional && entries.some(caller.isInHeaders);
+  if (usable.size > 0 && (isFilled ? wasComplete : isPartlyFilled)) return;
+  yield { credentials: await place([]), needed: isOptional ? [[]] : documented, isComplete: isOptional };
 }
 
 /** Whether an entry stands for a client certificate that is not set: no request carries it. */

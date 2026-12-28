@@ -450,8 +450,9 @@ The adapter resolves authentication in this order:
 With `authProviderMapper`, an operation with alternatives gets the credential of one alternative. For an API that needs an
 app key with every request, set it in `additionalHeaders`. They are added after the credentials: one with the name of a
 credential's header replaces the credential. A `headersMapper` runs after both. Where a request lacks a credential,
-also one that the mapper took out, it runs again for the request of the next alternative. Where it took out a value
-of `authProviderMapper`, only others with such a value are tried.
+also one that the mapper took out, it runs again for the request of the next alternative. Where a function of
+`authProviderMapper` returned a credential, only the first complete alternative is tried, or one that the mapper fills
+itself while `additionalHeaders` have no credential of the operation.
 A header that these two set counts as a credential only in the form its scheme names, such as `Bearer …` for a bearer
 scheme. For an API that takes `token …` there, make the scheme an API key with an overlay (`loadOptions.overlays`):
 `{ target: '$.components.securitySchemes.BearerAuth', update: { type: 'apiKey', in: 'header', name: 'Authorization' } }`.

@@ -310,20 +310,11 @@ function isInAdditionalHeaders(
   entry: ParameterMapper,
   options: Pick<OpenApiAdapterOptions, 'additionalHeaders'>,
 ): boolean | undefined {
-  const value = additionalValueOf(entry, options);
+  const headers = new Headers(options.additionalHeaders ?? {});
+  const value = entry.type === 'query' ? null : headers.get(entry.type === 'cookie' ? 'cookie' : entry.key);
   if (value === null) return undefined;
-  const headers = new Headers(options.additionalHeaders);
   if (carriesSchemeParameter(entry, new URL('http://startup.invalid/'), headers)) return true;
   return entry.type === 'cookie' || !holdsCredential(value) ? false : undefined;
-}
-
-/** What `additionalHeaders` have for the header an entry goes in. */
-function additionalValueOf(
-  entry: ParameterMapper,
-  { additionalHeaders }: Pick<OpenApiAdapterOptions, 'additionalHeaders'>,
-): string | null {
-  if (entry.type === 'query') return null;
-  return new Headers(additionalHeaders).get(entry.type === 'cookie' ? 'cookie' : entry.key);
 }
 
 /**
@@ -472,8 +463,8 @@ export async function firstCompleteRequest<T extends { url: string; headers: Hea
   let missing: ParameterMapper[] | undefined;
   let isReturnedGone = false;
   for await (const { credentials, needed, isComplete, returned } of placed) {
-    // After a returned credential that a `headersMapper` took out, only alternatives that send another are tried
-    if (isReturnedGone && returned?.length === 0) continue;
+    // After a returned credential that a `headersMapper` took out, only the request without credentials is tried
+    if (isReturnedGone && returned) continue;
     let request: T;
     try {
       request = requestWith(credentials);
@@ -791,7 +782,8 @@ export async function placeCredentials(
     fallback: hasReturned ? (options.staticAuth ?? {}) : securityContext,
     fromInput: await resolveInputSecurity(tool, request.input ?? {}, options, new SecurityResolver()),
     isInHeaders: (entry) => isInAdditionalHeaders(entry, options),
-    isReplaced: (entry) => additionalValueOf(entry, options) !== null,
+    isReplaced: ({ type, key }) =>
+      type !== 'query' && new Headers(options.additionalHeaders).has(type === 'cookie' ? 'cookie' : key),
     documentCookies: (hasReturned && request.documentCookies) || new Set(),
   });
 }

@@ -692,7 +692,7 @@ interface BaseOptions {
    * a specific header, this key will be hidden to mcp clients
    * and filled by the adapter before sending the request to the API.
    * Where a request lacks a credential, also one that this took out, it runs again for the next alternative of the
-   * operation.
+   * operation, but not where a function of `authProviderMapper` returned a credential for a complete one.
    * @param ctx - FrontMCP request context with authInfo, sessionId, traceId, etc.
    * @param headers
    */
