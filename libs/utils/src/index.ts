@@ -51,6 +51,7 @@ export {
   isSecureRequest,
   readBodyWithLimit,
   readTextWithLimit,
+  ReceivedBytes,
   ResponseTooLargeError,
 } from './http';
 export type { CookieOptions, SecureDetectionRequest, LimitedBodySource } from './http';
@@ -386,6 +387,10 @@ export {
   // Core safe regex functions
   analyzePattern,
   isPatternSafe,
+  loadMatchLimitCheck,
+  matchLimitCheck,
+  type MatchLimitCheck,
+  type UnmatchedText,
   createSafeRegExp,
   safeTest,
   safeMatch,

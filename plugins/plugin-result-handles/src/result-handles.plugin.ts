@@ -12,6 +12,7 @@ import {
   type PluginStoreInBrowser,
   type ProviderType,
 } from '@frontmcp/sdk';
+import { matchLimitCheck } from '@frontmcp/utils';
 
 import { jsonBytes, previewOf, shapeOf, type FoldedAnswer } from './folded-answer';
 import { createResultHandleStore } from './result-handle-store.factory';
@@ -85,6 +86,7 @@ function foldedAnswerOf(tool: FoldedTool, folded: FoldedAnswer): CallToolResult 
 
 function jsonSchemaAdmits(jsonSchema: object, folded: FoldedAnswer): boolean {
   try {
+    if (matchLimitCheck(jsonSchema, 'zod')?.(folded)) return false;
     return z.fromJSONSchema(jsonSchema as Parameters<typeof z.fromJSONSchema>[0]).safeParse(folded).success;
   } catch {
     return false;

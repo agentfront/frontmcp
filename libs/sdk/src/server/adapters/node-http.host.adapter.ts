@@ -43,6 +43,7 @@ import {
   status,
   type ExpressFlavor,
 } from './node-http/express-compat';
+import { joinSmallPieces } from './node-http/joined-pieces';
 import { bodyStream, clientError, readBody, type BodyError } from './node-http/read-body';
 import { parseRequestUrl } from './node-http/request-url';
 import {
@@ -117,6 +118,7 @@ function readBodyOf(limit: number | string, matches: (req: http.IncomingMessage)
       next(error);
       return;
     }
+    joinSmallPieces(stream);
     const decoded = stream !== req;
     const length = decoded ? undefined : req.headers['content-length'];
     // body-parser's contentstream() sets the length on the request, and read() clears it again

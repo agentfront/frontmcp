@@ -19,6 +19,17 @@ describe('schema-cache', () => {
     expect(getCompiledOpSchemas(before).input.safeParse({ id: 'INV-1' }).success).toBe(true);
   });
 
+  it('checks a text with the pattern of its schema, in an input and in an answer', () => {
+    const schema = { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z]+ [a-z]+$' } } };
+    const { inputFor, outputFor } = getCompiledOpSchemas({ inputSchema: schema, outputSchema: schema });
+
+    for (const schemaFor of [inputFor, outputFor]) {
+      const [matching, other] = [{ name: 'first note' }, { name: 'note 1' }];
+      expect(schemaFor(matching).safeParse(matching).success).toBe(true);
+      expect(schemaFor(other).safeParse(other).success).toBe(false);
+    }
+  });
+
   it('rejects missing required fields on the input schema', () => {
     const { input } = getCompiledOpSchemas({
       inputSchema: {

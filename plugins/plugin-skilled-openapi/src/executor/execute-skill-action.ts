@@ -68,7 +68,7 @@ function formatZodIssues(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey
  * is returned as given: validation refuses it before anything is sent.
  */
 export function effectiveInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): Record<string, unknown> {
-  const parsed = safeParseInput(getCompiledOpSchemas(entry.op).input, input);
+  const parsed = safeParseInput(getCompiledOpSchemas(entry.op).inputFor(input), input);
   if (!parsed.success) return input;
   const effective = { ...(parsed.data as Record<string, unknown>) };
   const properties = (entry.op.inputSchema['properties'] ?? {}) as Record<string, { default?: unknown } | null>;
@@ -197,7 +197,7 @@ export async function executeSkillAction(args: {
 
   // 2) Compile (cached) input/output schemas, then validate input strictly.
   const schemas = getCompiledOpSchemas(entry.op);
-  const inputParse = safeParseInput(schemas.input, effectiveInput);
+  const inputParse = safeParseInput(schemas.inputFor(effectiveInput), effectiveInput);
   if (!inputParse.success) {
     const error = `input validation failed: ${formatZodIssues(inputParse.error.issues)}`;
     detach(audit?.writer.writeHttpCallFailure(auditCtx, { status: 0, error }), 'http-call-failure');
@@ -264,7 +264,7 @@ export async function executeSkillAction(args: {
   // 6) Validate JSON response against the op's output schema; the audit records the outcome the caller gets.
   const isJsonResponse = (result.contentType ?? '').toLowerCase().includes('application/json');
   if (result.ok && isJsonResponse && result.data !== undefined && result.data !== null) {
-    const outputParse = schemas.output.safeParse(result.data);
+    const outputParse = schemas.outputFor(result.data).safeParse(result.data);
     if (!outputParse.success) {
       const error = `upstream response failed output schema: ${formatZodIssues(outputParse.error.issues)}`;
       detach(

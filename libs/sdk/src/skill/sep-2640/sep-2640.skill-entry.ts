@@ -10,10 +10,10 @@ import { base64Decode, isAbsolute, joinPath, lstat, pathResolve, readdir, sha256
 
 import type { FrontMcpLogger, ScopeEntry, SkillEntry } from '../../common';
 import type { SkillContent } from '../../common/interfaces';
-import { ResourceNotFoundError } from '../../errors';
+import { InvalidSkillError, ResourceNotFoundError } from '../../errors';
 import { filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { isSkillServable } from '../skill-filter.helper';
-import { parseSkillMdFrontmatter } from '../skill-md-parser';
+import { frontmatterSizeProblem, parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
 import { SKILL_MD_MIME_TYPE } from './sep-2640.constants';
 import {
@@ -284,9 +284,12 @@ async function servedSkill(
 }
 
 function entryOf({ skillMd, files }: ServedSkill): SkillsExtensionEntry {
+  const { frontmatter } = parseSkillMdFrontmatter(skillMd);
+  const sizeProblem = frontmatterSizeProblem(frontmatter);
+  if (sizeProblem) throw new InvalidSkillError(files[0].uri, sizeProblem);
   return {
     uri: files[0].uri,
-    frontmatter: parseSkillMdFrontmatter(skillMd).frontmatter,
+    frontmatter,
     resources: files.map(({ uri, digest, size }) => ({ uri, digest, size })),
   };
 }

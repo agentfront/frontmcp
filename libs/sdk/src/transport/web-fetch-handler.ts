@@ -12,7 +12,7 @@
  * routing, Host validation — which are not flow stages, and it supplies the
  * platform's peer address, which the flows' `checkIpFilter` stage decides on.
  */
-import { getAsyncContextMode, runRequestExclusive, startSharedWork } from '@frontmcp/utils';
+import { getAsyncContextMode, ReceivedBytes, runRequestExclusive, startSharedWork } from '@frontmcp/utils';
 
 import { type HttpMethod, type ServerRequest } from '../common/interfaces/server.interface';
 import { type HttpOutput } from '../common/schemas/http-output.schema';
@@ -591,7 +591,7 @@ async function enforceBodyLimit(
   ctx: FetchHandlerCtx | undefined,
 ): Promise<Request | Response> {
   const method = request.method.toUpperCase();
-  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS' || !request.body) return request;
+  if (method === 'GET' || method === 'HEAD' || !request.body) return request;
 
   const declared = request.headers.get('content-length');
   if (declared !== null) {
@@ -601,7 +601,7 @@ async function enforceBodyLimit(
 
   const peerAddress = resolvePeerAddress(request, ctx);
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const received = new ReceivedBytes(limit);
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -611,15 +611,10 @@ async function enforceBodyLimit(
       await reader.cancel().catch(() => undefined);
       return payloadTooLarge(limit, total);
     }
-    chunks.push(value);
+    received.add(value);
   }
-  const buffered = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    buffered.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  const rebuilt = new Request(request.url, { method: request.method, headers: request.headers, body: buffered });
+  const body = received.take();
+  const rebuilt = new Request(request.url, { method: request.method, headers: request.headers, body });
   carriedPeerAddresses.set(rebuilt, peerAddress);
   return rebuilt;
 }

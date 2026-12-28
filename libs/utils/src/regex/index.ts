@@ -21,5 +21,7 @@
  * ```
  */
 
+export { loadMatchLimitCheck } from './load-match-limit';
+export { matchLimitCheck, type MatchLimitCheck, type UnmatchedText } from './match-limit';
 export * from './safe-regex';
 export * from './patterns';

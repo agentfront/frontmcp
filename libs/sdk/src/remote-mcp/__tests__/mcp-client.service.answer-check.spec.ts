@@ -92,6 +92,16 @@ describe('the check of what a remote tool answers', () => {
     }
   });
 
+  it('checks a text with the pattern of its schema', async () => {
+    const outputSchema = { type: 'object', properties: { total: { type: 'string', pattern: '^[a-z]+ [a-z]+$' } } };
+    secondPage = [{ name: 'quote', inputSchema: { type: 'object' }, outputSchema }];
+    await service.discoverCapabilities('shop');
+
+    const { structuredContent } = await service.callTool('shop', 'quote', { total: 'three euros' });
+    expect(structuredContent).toEqual({ total: 'three euros' });
+    await expect(service.callTool('shop', 'quote', { total: '3 euros' })).rejects.toThrow('must match pattern');
+  });
+
   it('leaves out a tool whose output schema refers to one of another page, and that tool only', async () => {
     const inputSchema = { type: 'object' };
     secondPage = [
