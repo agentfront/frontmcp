@@ -10,6 +10,7 @@ import {
   bundleEventsWorker,
   EventsWorker,
   OutsideWorld,
+  toolsOfManifest,
   type EventsStore,
   type Isolate,
 } from './helpers/events-worker';
@@ -24,6 +25,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(bundleDir, { recursive: true, force: true });
+});
+
+it('builds with a manifest and --strict-lint, where subscriptions without expiry need the store', async () => {
+  expect(await toolsOfManifest()).toEqual(['place_order']);
 });
 
 describe.each<EventsStore>(['d1', 'durable-object'])('events.store of a Worker on %s (workerd)', (store) => {

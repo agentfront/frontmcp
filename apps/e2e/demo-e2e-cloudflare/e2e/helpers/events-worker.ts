@@ -44,13 +44,22 @@ export interface Delivery {
   orderId: string;
 }
 
+/** The names of the tools in the manifest that the build wrote beside the Worker. */
+export async function toolsOfManifest(): Promise<string[]> {
+  const manifest = JSON.parse(await readFile(join(FIXTURE_DIR, 'dist', 'cloudflare', 'frontmcp.manifest.json')));
+  return manifest.tools.map((tool: { name: string }) => tool.name);
+}
+
 /** Build the fixture with the CLI and bundle it as `wrangler deploy` does; returns the bundle's folder. */
 export async function bundleEventsWorker(): Promise<string> {
   const env = { ...process.env, FRONTMCP_LOG_LEVEL: 'error', WRANGLER_SEND_METRICS: 'false', CI: '1' };
   const committedWranglerToml = await readFile(WRANGLER_TOML);
   const bundleDir = await mkdtemp(join(tmpdir(), 'frontmcp-events-worker-'));
   try {
-    await runCmd('node', [FRONTMCP_BIN, 'build', '--target', 'cloudflare'], { cwd: FIXTURE_DIR, env });
+    await runCmd('node', [FRONTMCP_BIN, 'build', '--target', 'cloudflare', '--strict-lint'], {
+      cwd: FIXTURE_DIR,
+      env,
+    });
     await runCmd(WRANGLER_BIN, ['deploy', '--dry-run', '--outdir', bundleDir], { cwd: FIXTURE_DIR, env });
   } finally {
     await writeFile(WRANGLER_TOML, committedWranglerToml);

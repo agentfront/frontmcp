@@ -26,7 +26,7 @@ class CfEventsApp {}
   tasks: { enabled: false },
   events: {
     store: { type: process.env['EVENTS_STORE'] === 'd1' ? 'cloudflare-d1' : 'cloudflare-durable-object' },
-    subscriptions: { maxPerPrincipal: 2 },
+    subscriptions: { maxPerPrincipal: 2, allowNoExpiry: true },
     webhook: { delivery: { backoffMs: 100 } },
   },
   auth: {

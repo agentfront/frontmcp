@@ -49,8 +49,12 @@ describe('subscriptions without expiry', () => {
     await instance.shutdown();
   });
 
-  it('are read by a build, which leaves the store out', async () => {
-    const instance = await FrontMcpInstance.createForManifest(config());
+  it.each([
+    ['no store', undefined],
+    ['a D1 database', { type: 'cloudflare-d1' }],
+    ['a Durable Object', { type: 'cloudflare-durable-object' }],
+  ])('are read by a build with %s, which opens no store and needs no binding', async (_label, store) => {
+    const instance = await FrontMcpInstance.createForManifest(config(store));
 
     expect(instance.getScopes()).toHaveLength(1);
     await instance.shutdown();
