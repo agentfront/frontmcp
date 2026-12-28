@@ -192,9 +192,9 @@ npx wrangler deploy
 
 ## Configuration
 
-- Workers config: `wrangler.toml` defines the worker name, routes, and KV bindings
-- Secrets: `npx wrangler secret put REDIS_URL`
-- KV namespace: Create via `npx wrangler kv:namespace create SESSION_STORE`
+- Workers config: `wrangler.toml` defines the worker name, routes, and bindings
+- Secrets: `npx wrangler secret put MCP_SESSION_SECRET`
+- Sessions: kept in a Durable Object (`deployments[].sessions` in `frontmcp.config.ts`), whose binding the build writes
 ```
 
 ## Step 4: Update Existing README

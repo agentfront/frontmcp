@@ -23,7 +23,7 @@ let cached: DeployProvider | undefined;
  *   1. `FRONTMCP_PROVIDER` env var (override; trust whatever the operator set).
  *   2. `VERCEL` env var → `'vercel'`.
  *   3. `AWS_LAMBDA_FUNCTION_NAME` → `'lambda'`.
- *   4. `CF_PAGES` → `'cloudflare'`.
+ *   4. `CF_PAGES`, or the `navigator.userAgent` of Cloudflare Workers → `'cloudflare'`.
  *   5. `NETLIFY` → `'netlify'`.
  *   6. `AZURE_FUNCTIONS_ENVIRONMENT` → `'azure'`.
  *   7. `K_SERVICE` (Cloud Run / Knative) → `'gcp'`.
@@ -45,7 +45,7 @@ function detectProviderUncached(): DeployProvider {
 
   if (process.env['VERCEL']) return 'vercel';
   if (process.env['AWS_LAMBDA_FUNCTION_NAME']) return 'lambda';
-  if (process.env['CF_PAGES']) return 'cloudflare';
+  if (process.env['CF_PAGES'] || isCloudflareWorkersRuntime()) return 'cloudflare';
   if (process.env['NETLIFY']) return 'netlify';
   if (process.env['AZURE_FUNCTIONS_ENVIRONMENT']) return 'azure';
   if (process.env['K_SERVICE']) return 'gcp';
@@ -65,6 +65,11 @@ function detectProviderUncached(): DeployProvider {
     // ignore — non-Node runtime (no node:fs), or the Linux-only file is absent
   }
   return 'bare';
+}
+
+/** Workers set no variable of their own; workerd, local or deployed, names itself. */
+function isCloudflareWorkersRuntime(): boolean {
+  return typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers';
 }
 
 function isKnownProvider(value: string): value is DeployProvider {
