@@ -1,4 +1,5 @@
 // The node:http host reads a body itself when raw-body is missing, as 2.0 runs without it (#1539).
+import { EventEmitter } from 'node:events';
 import * as http from 'node:http';
 import { gzipSync } from 'node:zlib';
 
@@ -52,6 +53,17 @@ async function read(
 describe('readBody without raw-body', () => {
   it('reads the whole body', async () => {
     expect(await read(100, '{"a":1}')).toEqual({ error: null, body: '{"a":1}' });
+  });
+
+  it('reads a body that comes in several pieces', async () => {
+    const stream = Object.assign(new EventEmitter(), { complete: true, readableEncoding: null });
+    const outcome = new Promise((resolve) =>
+      readBody(stream as never, 100, '7', (error, bytes) => resolve({ error, body: bytes.toString() })),
+    );
+    for (const piece of ['{"a"', ':', '1}']) stream.emit('data', Buffer.from(piece));
+    stream.emit('end');
+
+    expect(await outcome).toEqual({ error: null, body: '{"a":1}' });
   });
 
   it('refuses a declared length over the limit before reading', async () => {

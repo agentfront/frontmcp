@@ -6,6 +6,7 @@ import type { IncomingMessage } from 'node:http';
 import { isEdgeRuntime } from '#env';
 
 import { isNode } from '../crypto/runtime';
+import { ReceivedBytes } from '../http/received-bytes';
 import {
   isAllowedOutboundAddress,
   isIpLiteralHostname,
@@ -243,20 +244,14 @@ async function readBody(upstream: Upstream, maxBytes: number): Promise<Pick<Outb
     await upstream.discard();
     return { body: '', bodyTruncated: false };
   }
-  const chunks: Uint8Array[] = [];
+  const bytes = new ReceivedBytes(maxBytes);
   let received = 0;
   for await (const chunk of upstream.chunks) {
-    chunks.push(chunk);
+    bytes.add(chunk.subarray(0, maxBytes - received));
     received += chunk.byteLength;
     if (received > maxBytes) break;
   }
-  const bytes = new Uint8Array(Math.min(received, maxBytes));
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk.subarray(0, bytes.byteLength - offset), offset);
-    offset += chunk.byteLength;
-  }
-  return { body: decoder.decode(bytes), bodyTruncated: received > maxBytes };
+  return { body: decoder.decode(bytes.take()), bodyTruncated: received > maxBytes };
 }
 
 /** The result of an answered request: status, requested headers and the bounded body. */

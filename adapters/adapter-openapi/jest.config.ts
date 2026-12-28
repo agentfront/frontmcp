@@ -30,7 +30,7 @@ module.exports = {
       },
     ],
   },
-  transformIgnorePatterns: ['node_modules/(?!(jose|entities|mcp-from-openapi|@apidevtools/json-schema-ref-parser)/)'],
+  transformIgnorePatterns: ['node_modules/(?!(jose|entities|mcp-from-openapi)/)'],
   moduleNameMapper: {
     ...require('../../jest.imports-mapper'),
     // The example imports the adapter by its published name

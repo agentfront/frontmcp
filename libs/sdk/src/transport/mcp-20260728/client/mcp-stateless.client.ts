@@ -19,6 +19,7 @@
  * @module transport/mcp-20260728/client
  */
 import { MCP_20260728_META, PROTOCOL_2026_07_28, type Implementation } from '@frontmcp/protocol';
+import { ReceivedBytes } from '@frontmcp/utils';
 
 import { listAllPages } from '../../../common/utils/list-all-pages.utils';
 import { fetchWithinOrigin, isRedirect } from '../../../utils/same-origin-fetch.utils';
@@ -539,8 +540,7 @@ export class McpStatelessClient {
   private async readText(response: Response): Promise<string> {
     if (!response.body) return '';
     const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    const parts: string[] = [];
+    const received = new ReceivedBytes(this.maxResponseBytes);
     let bytes = 0;
     for (;;) {
       const { done, value } = await reader.read();
@@ -550,14 +550,13 @@ export class McpStatelessClient {
         await reader.cancel().catch(() => undefined);
         throw this.responseTooLarge();
       }
-      parts.push(decoder.decode(value, { stream: true }));
+      received.add(value);
     }
-    parts.push(decoder.decode());
-    return parts.join('');
+    return new TextDecoder().decode(received.take());
   }
 
   /**
-   * Drain an SSE body, handing each decoded JSON message to `onMessage`. An unfinished frame is kept as its chunks,
+   * Drain an SSE body, handing each decoded JSON message to `onMessage`. An unfinished frame is kept as its bytes,
    * and only a new chunk (with the three characters before it) is searched for the blank line that ends a frame.
    */
   private async pumpSse(
@@ -566,7 +565,9 @@ export class McpStatelessClient {
   ): Promise<void> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
-    let pending: string[] = [];
+    const encoder = new TextEncoder();
+    const pendingDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
+    const pending = new ReceivedBytes(this.maxResponseBytes);
     let pendingBytes = 0;
     let tail = '';
     const tooLarge = async () => {
@@ -579,13 +580,14 @@ export class McpStatelessClient {
       if (done) break;
       const text = decoder.decode(value, { stream: true });
       if (!/\r?\n\r?\n/.test(tail + text)) {
-        pendingBytes += utf8Length(text);
+        const encoded = encoder.encode(text);
+        pendingBytes += encoded.byteLength;
         if (pendingBytes > this.maxResponseBytes) throw await tooLarge();
-        pending.push(text);
+        pending.add(encoded);
         tail = (tail + text).slice(-3);
         continue;
       }
-      let buffer = pending.join('') + text;
+      let buffer = pendingDecoder.decode(pending.take()) + text;
 
       let separator: number;
       while ((separator = buffer.search(/\r?\n\r?\n/)) !== -1) {
@@ -607,9 +609,10 @@ export class McpStatelessClient {
           // comments and keep-alives legitimately carry no JSON.
         }
       }
-      pendingBytes = utf8Length(buffer);
+      const encoded = encoder.encode(buffer);
+      pendingBytes = encoded.byteLength;
       if (pendingBytes > this.maxResponseBytes) throw await tooLarge();
-      pending = [buffer];
+      pending.add(encoded);
       tail = buffer.slice(-3);
     }
   }

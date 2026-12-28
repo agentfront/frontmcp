@@ -4,7 +4,7 @@
  */
 import type { CryptoKey, JWK, JWTPayload } from 'jose';
 
-import { randomUUID, sha256Base64url, sha256Hex } from '@frontmcp/utils';
+import { randomUUID, ReceivedBytes, sha256Base64url, sha256Hex } from '@frontmcp/utils';
 
 import { loadJose } from '../jwks/jose.loader';
 import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS, type DpopSigningAlgorithm } from './dpop.constants';
@@ -245,24 +245,19 @@ async function withReplay(
   const signal = request.signal;
   signal.throwIfAborted();
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const received = new ReceivedBytes();
   let size = 0;
   for (;;) {
     const { done, value } = await readUnlessAborted(reader, signal);
     if (done) {
-      const body = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        body.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
+      const body = received.take();
       return { request: new Request(request, { body }), replay: new Request(request, { body }) };
     }
-    chunks.push(value);
+    received.add(value);
     size += value.byteLength;
     if (size > MAX_REPLAY_BODY_BYTES) {
       const rest = new ReadableStream<Uint8Array>({
-        start: (controller) => chunks.splice(0).forEach((chunk) => controller.enqueue(chunk)),
+        start: (controller) => controller.enqueue(received.take()),
         pull: async (controller) => {
           const next = await reader.read();
           if (next.done) controller.close();

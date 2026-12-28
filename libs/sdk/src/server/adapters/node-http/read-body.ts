@@ -3,6 +3,8 @@ import type * as http from 'node:http';
 import type { Readable } from 'node:stream';
 import type * as Zlib from 'node:zlib';
 
+import { ReceivedBytes } from '@frontmcp/utils';
+
 export type BodyError = Error & { status?: number; statusCode?: number; expose?: boolean; type?: string };
 export type BodyCallback = (error: BodyError | null, body: Buffer) => void;
 
@@ -65,14 +67,14 @@ export function readBody(stream: BodyStream, limit: number | null, length: strin
     );
     return;
   }
-  const chunks: Buffer[] = [];
+  const bytes = new ReceivedBytes(limit ?? Infinity);
   let received = 0;
   let finished = false;
   const finish = (error: BodyError | null) => {
     if (finished) return;
     finished = true;
     stream.off('data', onData).off('end', onEnd).off('aborted', onAborted).off('close', onClose).off('error', onError);
-    done(error, error ? Buffer.alloc(0) : Buffer.concat(chunks));
+    done(error, error ? Buffer.alloc(0) : Buffer.from(bytes.take().buffer));
   };
   const onData = (chunk: Buffer) => {
     received += chunk.length;
@@ -80,7 +82,7 @@ export function readBody(stream: BodyStream, limit: number | null, length: strin
       finish(clientError(413, 'request entity too large', { limit, received, type: 'entity.too.large' }));
       return;
     }
-    chunks.push(chunk);
+    bytes.add(chunk);
   };
   const onEnd = () =>
     finish(

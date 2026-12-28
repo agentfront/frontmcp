@@ -1,6 +1,6 @@
 /**
- * Regression tests: an operation that requires authentication is sent only with a credential for
- * one of its own security schemes.
+ * Regression tests: an operation that requires authentication is sent only with the credentials of
+ * its own security schemes.
  *
  * In 1.8.3 the adapter checked only that the security context held some credential. With
  * `passthroughCallerToken: true` the caller's token is always there, as a bearer token (`jwt`), so
@@ -177,7 +177,201 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
   const infosOf = (logger: ReturnType<typeof createMockLogger>) =>
     (logger.info as jest.Mock).mock.calls.map((c) => String(c[0])).join('\n');
 
+  describe('several credentials', () => {
+    const { paths, ...document } = hybridSpec('https://desk.example.com');
+    const specWith = (security: Record<string, string[]>[]) =>
+      ({
+        ...document,
+        openapi: '3.1.0',
+        components: {
+          securitySchemes: { ...document.components?.securitySchemes, DeskCertificate: { type: 'mutualTLS' } },
+        },
+        servers: [{ url: baseUrl }],
+        paths: { '/reports/hybrid': { get: { ...paths['/reports/hybrid']?.get, security } } },
+      }) as OAS30.OpenAPIObject;
+    const both = { DeskToken: [], ReportsKey: [] };
+    const reportsKeyHeader = { 'X-Reports-Key': 'reports-key' };
+    const namesReportsKey =
+      /Authentication required for tool 'hybridReport'[\s\S]*Required security schemes: ReportsKey \(apiKey\)\n/;
+
+    it.each([
+      ['is needed too', [both]],
+      ['one of the alternatives needs too', [both, { DeskOAuth: [] }]],
+    ])('refuses a call without the key that %s, and names it', async (_which, security) => {
+      const authProviderMapper = {
+        DeskToken: () => 'desk-token',
+        ReportsKey: () => undefined,
+        DeskOAuth: () => undefined,
+      };
+      const { tool } = await startAdapter({ authProviderMapper }, specWith(security));
+
+      await expect(tool('hybridReport')({}, callerContext)).rejects.toThrow(namesReportsKey);
+      expect(received).toHaveLength(0);
+    });
+
+    it.each<[string, Partial<OpenApiAdapterOptions>, string]>([
+      ['authProviderMapper', { authProviderMapper: { DeskToken: () => 'desk-token' } }, 'desk-token'],
+      ['staticAuth', { staticAuth: { jwt: 'desk-token' } }, 'desk-token'],
+      ['securityResolver', { securityResolver: () => ({ jwt: 'desk-token' }) }, 'desk-token'],
+      ['passthroughCallerToken', { passthroughCallerToken: true }, CLIENT_TOKEN],
+    ])('sends the token of %s with the key of additionalHeaders or headersMapper', async (_source, options, token) => {
+      const spec = specWith([both, { DeskOAuth: [] }]);
+      const headersMapper = jest.fn((_ctx: unknown, headers: Headers) => {
+        headers.set('X-Reports-Key', 'reports-key');
+        return headers;
+      });
+      const mapped = options.authProviderMapper && { ...options.authProviderMapper, DeskOAuth: () => undefined };
+      const withToken = { ...options, ...(mapped && { authProviderMapper: mapped }) };
+      const fixed = await startAdapter({ ...withToken, additionalHeaders: reportsKeyHeader }, spec);
+      const changed = await startAdapter({ ...withToken, headersMapper }, spec);
+
+      await fixed.tool('hybridReport')({}, callerContext);
+      await changed.tool('hybridReport')({}, callerContext);
+      const sent = { authorization: `Bearer ${token}`, reportsKey: 'reports-key' };
+      expect(received).toMatchObject([sent, sent]);
+      expect(headersMapper).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends only the token that headersMapper sets where that is one alternative', async () => {
+      const headersMapper = (_ctx: unknown, headers: Headers) => {
+        headers.set('Authorization', 'Bearer oauth-token');
+        return headers;
+      };
+      const { tool } = await startAdapter(
+        { staticAuth: { apiKeys: reportsKeyHeader }, headersMapper },
+        specWith([{ ReportsKey: [], ExportKey: [] }, { DeskOAuth: [] }]),
+      );
+
+      await tool('hybridReport')({}, callerContext);
+      expect(received).toMatchObject([{ authorization: 'Bearer oauth-token', reportsKey: undefined }]);
+    });
+
+    it('refuses a call without a credential for any of the alternatives, unless one of them is empty', async () => {
+      const none = { authProviderMapper: { DeskToken: () => undefined, ReportsKey: () => undefined } };
+      const alternatives: Record<string, string[]>[] = [{ DeskToken: [] }, { ReportsKey: [] }];
+      const needed = await startAdapter(none, specWith(alternatives));
+      const optional = await startAdapter(none, specWith([...alternatives, {}]));
+
+      await expect(needed.tool('hybridReport')({}, callerContext)).rejects.toThrow(/DeskToken \(http\), ReportsKey/);
+      expect(received).toHaveLength(0);
+      await optional.tool('hybridReport')({}, callerContext);
+      expect(received).toMatchObject([{ authorization: undefined, reportsKey: undefined }]);
+    });
+
+    it.each<[string, Partial<OpenApiAdapterOptions>]>([
+      ['staticAuth', { staticAuth: { apiKeys: reportsKeyHeader } }],
+      ['authProviderMapper', { authProviderMapper: { ReportsKey: () => 'reports-key' } }],
+    ])(
+      'sends the key of %s without the token that the tool input has for another alternative',
+      async (_from, options) => {
+        const { tool } = await startAdapter(
+          { ...options, securitySchemesInInput: ['DeskToken'] },
+          specWith([{ ReportsKey: [] }, { DeskToken: [] }]),
+        );
+
+        await tool('hybridReport')({ DeskToken: 'input-token' }, callerContext);
+        expect(received).toMatchObject([{ authorization: undefined, reportsKey: 'reports-key' }]);
+      },
+    );
+
+    it('names a client certificate that is missing, and sends the key of the tool input where there is one', async () => {
+      const options = { securitySchemesInInput: ['DeskToken', 'ReportsKey'] };
+      const spec = specWith([
+        { DeskCertificate: [], ReportsKey: [] },
+        { DeskCertificate: [], DeskToken: [] },
+      ]);
+      const without = await startAdapter(options, spec);
+      const staticAuth = { clientCertificate: { cert: 'cert', key: 'key' } };
+      const certified = await startAdapter({ ...options, staticAuth }, spec);
+
+      await expect(without.tool('hybridReport')({ ReportsKey: 'input-key' }, callerContext)).rejects.toThrow(
+        /schemes: DeskCertificate \(mutualTLS\)\nSolutions:\n {2}1\. Set clientCertificate in staticAuth or securityResolver/,
+      );
+      expect(received).toHaveLength(0);
+      await certified.tool('hybridReport')({ ReportsKey: 'input-key' }, callerContext);
+      expect(received).toMatchObject([{ authorization: undefined, reportsKey: 'input-key' }]);
+    });
+
+    it('names the missing key where a headersMapper fails without the token', async () => {
+      const authProviderMapper = { DeskToken: () => 'desk-token', ReportsKey: () => undefined };
+      const headersMapper = (_ctx: unknown, headers: Headers) => {
+        headers.set('Authorization', (headers.get('Authorization') as string).trim());
+        return headers;
+      };
+      const { tool } = await startAdapter({ authProviderMapper, headersMapper }, specWith([both]));
+
+      await expect(tool('hybridReport')({}, callerContext)).rejects.toThrow(namesReportsKey);
+    });
+
+    describe('where a headersMapper takes a credential out', () => {
+      const withoutKey = () =>
+        jest.fn((_ctx: unknown, headers: Headers) => {
+          headers.delete('X-Reports-Key');
+          return headers;
+        });
+      const eitherOne: Record<string, string[]>[] = [{ ReportsKey: [] }, { DeskToken: [] }];
+      const bothInInput: Partial<OpenApiAdapterOptions> = { securitySchemesInInput: ['ReportsKey', 'DeskToken'] };
+
+      it.each<[string, Partial<OpenApiAdapterOptions>, Record<string, string>]>([
+        ['the tool input', bothInInput, { ReportsKey: 'input-key', DeskToken: 'desk-token' }],
+        ['staticAuth', { staticAuth: { apiKeys: reportsKeyHeader, jwt: 'desk-token' } }, {}],
+        [
+          'the tool input, after securityResolver',
+          { securityResolver: () => ({ apiKeys: reportsKeyHeader }), securitySchemesInInput: ['DeskToken'] },
+          { DeskToken: 'desk-token' },
+        ],
+      ])('sends that of the next alternative from %s', async (_source, options, input) => {
+        const headersMapper = withoutKey();
+        const { tool } = await startAdapter({ ...options, headersMapper }, specWith(eitherOne));
+
+        await tool('hybridReport')(input, callerContext);
+        expect(received).toMatchObject([{ authorization: 'Bearer desk-token', reportsKey: undefined }]);
+        expect(headersMapper).toHaveBeenCalledTimes(2);
+      });
+
+      it('tries one complete alternative where authProviderMapper returned a credential', async () => {
+        const authProviderMapper = { ReportsKey: () => 'reports-key', DeskToken: () => 'desk-token' };
+        const { tool } = await startAdapter({ authProviderMapper, headersMapper: withoutKey() }, specWith(eitherOne));
+
+        await expect(tool('hybridReport')({}, callerContext)).rejects.toThrow(namesReportsKey);
+        expect(received).toHaveLength(0);
+      });
+    });
+
+    it('counts a header that is no bearer token once an overlay makes its scheme an API key', async () => {
+      const options = {
+        staticAuth: { apiKeys: reportsKeyHeader },
+        additionalHeaders: { Authorization: 'token desk-token' },
+      };
+      const target = '$.components.securitySchemes.DeskToken';
+      const update = { type: 'apiKey', in: 'header', name: 'Authorization' };
+      const overlays = { overlay: '1.0.0', info: { title: 'Desk', version: '1' }, actions: [{ target, update }] };
+      const asDocumented = await startAdapter(options, specWith([both]));
+      const changed = await startAdapter({ ...options, loadOptions: { overlays } }, specWith([both]));
+
+      await expect(asDocumented.tool('hybridReport')({}, callerContext)).rejects.toThrow(/schemes: DeskToken \(http\)/);
+      await changed.tool('hybridReport')({}, callerContext);
+      expect(received).toMatchObject([{ authorization: 'token desk-token', reportsKey: 'reports-key' }]);
+    });
+  });
+
   describe('passthroughCallerToken: true', () => {
+    it('says that the token is sent only when no function returned a credential', async () => {
+      const { tool, logger } = await startAdapter(
+        { authProviderMapper: { ReportsKey: () => 'reports-key' }, passthroughCallerToken: true },
+        hybridSpec(baseUrl),
+      );
+
+      expect(warningsOf(logger)).toMatch(
+        /\(DeskToken\) get the MCP client's own token.*only without staticAuth, and when no/,
+      );
+      const message = await tool('hybridReport')({}, callerContext).catch((error: Error) => error.message);
+      expect(message).toContain(
+        'passthroughCallerToken is set: it fills DeskToken only, only without staticAuth, and when no',
+      );
+      expect(message).not.toContain('Set passthroughCallerToken');
+    });
+
     it('refuses an API-key operation instead of sending it with no key', async () => {
       const { tool } = await startAdapter({ passthroughCallerToken: true });
 
