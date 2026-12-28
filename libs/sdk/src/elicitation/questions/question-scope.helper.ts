@@ -2,6 +2,7 @@ import { internalZ as z } from '@frontmcp/lazy-zod';
 import { type SqliteAdapterOptions } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
+import { sharedStoreSchema } from '../../common/metadata/shared-store.metadata';
 import { type RawZodShape } from '../../common/types/common.types';
 import {
   type InboxLinks,
@@ -10,12 +11,31 @@ import {
 } from '../../common/types/options/elicitation';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
+import { CLOUDFLARE_STORAGE, isCloudflareStorage } from '../cloudflare-storage';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
 import { type QuestionStore } from './question.store';
 
 /** @default 24 hours */
 export const DEFAULT_QUESTION_TTL_MS = 86_400_000;
+
+const cloudflareStorageSchema = sharedStoreSchema('storage');
+
+/** What `createStorage()` takes for a question's store; a Cloudflare store has the options every shared store has. */
+const questionsStorageSchema = z
+  .object({
+    type: z.enum(['memory', 'redis', 'sqlite', ...CLOUDFLARE_STORAGE], {
+      message: "storage.type must be 'memory', 'redis', 'sqlite', 'cloudflare-d1' or 'cloudflare-durable-object'",
+    }),
+  })
+  .passthrough()
+  .superRefine((storage, context) => {
+    if (!isCloudflareStorage(storage.type)) return;
+    for (const { path, message } of cloudflareStorageSchema.safeParse(storage).error?.issues ?? []) {
+      const field = path.length > 0 ? `storage.${path.join('.')}: ` : '';
+      context.addIssue({ code: 'custom', path, message: field + message });
+    }
+  });
 
 const persistentQuestionsOptionsSchema = z
   .object(
@@ -25,14 +45,7 @@ const persistentQuestionsOptionsSchema = z
         .int('ttlMs must be a whole number of milliseconds')
         .positive('ttlMs must be greater than 0')
         .optional(),
-      storage: z
-        .object({
-          type: z.enum(['memory', 'redis', 'sqlite'], {
-            message: "storage.type must be 'memory', 'redis' or 'sqlite'",
-          }),
-        })
-        .passthrough()
-        .optional(),
+      storage: questionsStorageSchema.optional(),
       inboxLinks: z
         .enum(['terminal', 'stderr', 'off'], { message: "inboxLinks must be 'terminal', 'stderr' or 'off'" })
         .optional(),
@@ -53,25 +66,27 @@ export function parsePersistentQuestionsOptions(persistent: unknown): Persistent
 }
 
 /**
- * Why an edge runtime cannot keep questions. `upstash` would reach it over HTTP, but it has no atomic
- * compare-and-set (`setIfEquals`), which answering and handing over a question needs.
+ * Why an edge runtime does not keep questions in the store they have. `upstash` and `cloudflare-kv` are no way out: they
+ * have no atomic compare-and-set (`setIfEquals`), which answering and handing over a question needs.
  */
 const NOT_ON_EDGE_RUNTIME =
-  'it is not available on an edge runtime: a question must outlive the isolate that asked it, and none of its stores ' +
-  "runs there ('redis' needs a TCP connection, 'sqlite' a local file, and 'memory' ends with the isolate). Run the " +
-  "server on Node.js to keep questions, turn elicitation.persistent off, or name a 'sqlite' store in " +
-  `elicitation.persistent.storage and give it a SQLite driver: ${SQLITE_ON_EDGE_REMEDY}`;
+  'it is not available on an edge runtime without a store that outlives the isolate that asked: ' +
+  "'redis' needs a TCP connection, 'sqlite' a local file, and 'memory' ends with the isolate. On Cloudflare Workers, set " +
+  "elicitation.persistent.storage to { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }. A 'sqlite' " +
+  `store works with a SQLite driver: ${SQLITE_ON_EDGE_REMEDY} Otherwise run the server on Node.js, or turn ` +
+  'elicitation.persistent off';
 
 /**
  * `elicitation.persistent`, checked for where the server runs: a mistake fails the boot, and so does an edge runtime,
- * unless the questions name a SQLite store and a driver set with `useSqliteDriver()` can open it.
+ * unless the questions name a Cloudflare store, or a SQLite store that a driver set with `useSqliteDriver()` can open.
  */
 export function persistentQuestionsSettings(
   persistent: unknown,
   onEdgeRuntime: boolean,
 ): PersistentQuestionsOptionsInterface {
   const settings = parsePersistentQuestionsOptions(persistent);
-  const opensOnEdge = settings.storage?.type === 'sqlite' && hasSqliteDriver();
+  const type = settings.storage?.type;
+  const opensOnEdge = isCloudflareStorage(type) || (type === 'sqlite' && hasSqliteDriver());
   if (onEdgeRuntime && !opensOnEdge) throw new InvalidQuestionStoreError(NOT_ON_EDGE_RUNTIME);
   return settings;
 }
@@ -108,7 +123,7 @@ export async function openPersistentQuestions(options: {
   serverName?: string;
   redis?: unknown;
   sqlite?: SqliteAdapterOptions;
-  /** Whether the server runs on an edge runtime, where no store of a question runs. */
+  /** Whether the server runs on an edge runtime, where only some stores of a question run. */
   onEdgeRuntime?: boolean;
   logger: FrontMcpLogger;
 }): Promise<PersistentQuestions | undefined> {

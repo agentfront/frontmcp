@@ -6,6 +6,7 @@ import 'reflect-metadata';
 
 import { LoopbackTokenAuth } from '@frontmcp/auth';
 
+import { createTestD1Database } from '../../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { createTestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, HttpRoute, HttpRouteContext, LogLevel, type FrontMcpConfigInput } from '../../../common';
 import { ElicitationNotSupportedError } from '../../../errors';
@@ -210,6 +211,44 @@ describe('the question inbox', () => {
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(nonce).toBeDefined();
     expect(await response.text()).toContain(`<script nonce="${nonce}">`);
+  });
+});
+
+describe('the question inbox on a Cloudflare store, which tells no other request of a change', () => {
+  it('answers the event stream with the current questions and ends it, so the page comes back for them', async () => {
+    const storage = { type: 'cloudflare-d1' as const, cloudflareD1: { database: createTestD1Database() } };
+    const { instance, handler } = await createTestFetchServer({
+      ...CONFIG,
+      elicitation: { enabled: true, persistent: { storage } },
+    });
+    const scope = instance.getScopes()[0] as Scope;
+    const { code } = scope.providers.get(LoopbackTokenAuth).createCode({ subject: 'principal:alice' });
+    const login = await handler(
+      new Request(`${ORIGIN}/_frontmcp/people/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: ORIGIN },
+        body: `code=${code}`,
+      }),
+    );
+    const headers = { Accept: 'text/event-stream', Cookie: (login.headers.get('set-cookie') ?? '').split(';')[0] };
+    const events = () => handler(new Request(`${ORIGIN}/_frontmcp/questions/events`, { headers }));
+
+    const before = await events();
+    await scope.persistentQuestions?.store.ask({
+      subject: 'principal:alice',
+      key: 'deploy',
+      message: 'Deploy?',
+      requestedSchema: SCHEMA,
+      ttlMs: 60_000,
+      waiter: 'call-1',
+    });
+    const after = await (await events()).text();
+
+    expect(before.headers.get('content-type')).toContain('text/event-stream');
+    expect(await before.text()).toBe('retry: 3000\ndata: {"questions":[]}\n\n');
+    expect(after).toMatch(/^retry: 3000\ndata: .*"message":"Deploy\?".*\n\n$/);
+    expect((await handler(new Request(`${ORIGIN}/_frontmcp/questions/events`))).status).toBe(401);
+    await instance.shutdown();
   });
 });
 

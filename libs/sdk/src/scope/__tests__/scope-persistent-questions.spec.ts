@@ -1,12 +1,12 @@
 /**
  * The stores a scope opens for persistent questions. On Node.js, a Redis named only for persistent questions
- * (`elicitation.persistent.storage`) keeps the elicitation state too, and both close with the scope. An edge runtime
- * has no store a question can be kept in, so persistent questions fail startup there with a reason, before either
- * store is opened.
+ * (`elicitation.persistent.storage`) keeps the elicitation state too, and both close with the scope. So does a D1 or
+ * Durable Object store on an edge runtime, where any other store fails startup with a reason, before either is opened.
  */
 
 import 'reflect-metadata';
 
+import { createTestD1Database } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { App } from '../../common/decorators/app.decorator';
 import { type PersistentQuestions } from '../../elicitation/questions/question-scope.helper';
 import { InvalidQuestionStoreError } from '../../elicitation/questions/question.errors';
@@ -129,6 +129,31 @@ describe('the stores of persistent questions', () => {
     expect(mockElicitationStorages[0].disconnect).toHaveBeenCalledTimes(1);
   });
 
+  describe('in a Cloudflare store', () => {
+    const storage = { type: 'cloudflare-d1' as const, cloudflareD1: { database: createTestD1Database() } };
+    const start = async (elicitation: Record<string, unknown> = {}) => {
+      const instance = await FrontMcpInstance.createForGraph({
+        info: { name: 'edge-questions', version: '0.0.0' },
+        apps: [EdgeQuestionsApp],
+        elicitation: { enabled: true, persistent: { storage }, ...elicitation },
+      });
+      startedScopes.push(...(instance.getScopes() as unknown as StartedScope[]));
+    };
+
+    it('keeps the elicitation state with the questions on an edge runtime', async () => {
+      await withEdgeRuntime(() => start());
+
+      expect(mockStoreRequests.elicitation).toEqual([expect.objectContaining({ storage, isEdgeRuntime: true })]);
+      expect(startedScopes[0].persistentQuestions?.type).toBe('cloudflare-d1');
+    });
+
+    it('leaves the elicitation state in the memory of the process on Node.js, where its answers arrive', async () => {
+      await start();
+
+      expect(mockStoreRequests.elicitation).toEqual([expect.objectContaining({ storage: undefined })]);
+    });
+  });
+
   it.each([
     ['redis', QUESTIONS_REDIS],
     ['memory', { type: 'memory' }],
@@ -144,7 +169,7 @@ describe('the stores of persistent questions', () => {
       );
 
       await expect(starting).rejects.toThrow(InvalidQuestionStoreError);
-      await expect(starting).rejects.toThrow(/not available on an edge runtime.*TCP connection/);
+      await expect(starting).rejects.toThrow(/not available on an edge runtime.*'redis' needs a TCP connection/);
       expect(mockStoreRequests.elicitation).toEqual([]);
       expect(mockStoreRequests.questions).toEqual([]);
     },

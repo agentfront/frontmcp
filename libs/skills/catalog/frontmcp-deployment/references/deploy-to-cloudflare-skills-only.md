@@ -65,17 +65,18 @@ failed: Path parameter 'id' of operation 'getProject' cannot contain '/' or
 schema (an invalid value answers `500 CONFIG_INVALID`, and the log names the
 field): `confirm: { methods: ['DELETE'], tags: ['destructive'], operations:
 ['refundInvoice'], whenUnsupported: 'refuse' }` names the actions that ask the
-user before their request. The question is an MCP elicitation, and on a
-Cloudflare Worker `elicitation: { enabled: true }` refuses to start
-(`Elicitation requires distributed storage when running on Edge runtime`). So a
-Worker can't ask: an action `confirm` names is refused, `the user's
-confirmation is needed for voidInvoice, and this server can't ask for it:
-elicitation is disabled; nothing was sent` (`isError: true`, for a client that
-declares elicitation too), and `run_workflow` fails with the same error before
-its script starts. With `whenUnsupported: 'allow'` it runs without asking.
-`load_skill` marks such an action with `asksForConfirmation: true`, and the
-audit log's `confirmation` field records `unanswered` or `skipped` for it. Up
-to 1.11.0 managed mode had no `confirm`, so every action ran without asking.
+user before their request. The question is an MCP elicitation, so set
+`elicitation: { enabled: true }` beside `managed`. A client on MCP 2026-07-28
+that declares elicitation gets the question in the result of its call, and the
+request goes out once the user confirms. Without that setting an action
+`confirm` names is refused, `the user's confirmation is needed for voidInvoice,
+and this server can't ask for it: elicitation is disabled; nothing was sent`
+(`isError: true`), and `run_workflow` fails with the same error before its
+script starts. A client that can't be asked is refused too. With
+`whenUnsupported: 'allow'` the action then runs without asking. `load_skill`
+marks such an action with `asksForConfirmation: true`, and the audit log's
+`confirmation` field records what the confirmation came to. Up to 1.11.0
+managed mode had no `confirm`, so every action ran without asking.
 
 The meta-tools only show what the caller may use: a skill whose
 `requiredAuthorities` the caller doesn't satisfy is left out of `search_skill`

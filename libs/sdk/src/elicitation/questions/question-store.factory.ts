@@ -7,6 +7,7 @@ import {
   mkdir,
   realpath,
   writeFile,
+  type ChangeFeed,
   type RootStorage,
   type SqliteAdapterOptions,
 } from '@frontmcp/utils';
@@ -14,6 +15,7 @@ import {
 import { isRedisConnectionOptions, redisOptionsSchema, redisStorageConfigOf, type FrontMcpLogger } from '../../common';
 import { type PersistentQuestionsStorage } from '../../common/types/options/elicitation';
 import { findReplaceableDirectory } from '../../server/security/replaceable-directory';
+import { isCloudflareStorage } from '../cloudflare-storage';
 import { getElicitationSecret } from '../store/elicitation-encryption';
 import { InvalidQuestionStoreError } from './question.errors';
 import { QuestionStore } from './question.store';
@@ -21,6 +23,17 @@ import { QuestionStore } from './question.store';
 const OWNER_ONLY_DIRECTORY = 0o700;
 const OWNER_ONLY_FILE = 0o600;
 const GROUP_OR_OTHER_ACCESS = 0o077;
+
+/**
+ * The feed of a Cloudflare store. A request on a Worker cannot wake another one, whose timers and I/O are its own: a
+ * waiting call re-reads its question on its timer, and the inbox page comes back for the current questions.
+ */
+const NO_CHANGE_FEED: ChangeFeed = {
+  kind: 'local',
+  publish: async () => undefined,
+  subscribe: () => () => undefined,
+  close: async () => undefined,
+};
 
 export interface QuestionStoreFactoryOptions {
   storage: PersistentQuestionsStorage;
@@ -56,16 +69,20 @@ export async function createQuestionStore(options: QuestionStoreFactoryOptions):
   let storage: RootStorage;
   try {
     storage = await createStorage({ ...config, prefix: keyPrefix, fallback: 'error' });
+    // A Cloudflare store looks for its binding on first use: a missing one stops the server instead of its first question
+    if (isCloudflareStorage(config.type)) await storage.get('start');
   } catch (error) {
     throw new InvalidQuestionStoreError(
       `the ${config.type} store cannot be opened: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  const feed = createChangeFeed(storage, {
-    pollIntervalMs,
-    coalesceMs,
-    onError: (error) => logger?.warn('Persistent questions: a change notification failed', error),
-  });
+  const feed = isCloudflareStorage(config.type)
+    ? NO_CHANGE_FEED
+    : createChangeFeed(storage, {
+        pollIntervalMs,
+        coalesceMs,
+        onError: (error) => logger?.warn('Persistent questions: a change notification failed', error),
+      });
   return { store: new QuestionStore({ storage, feed, secret }), type: config.type, encrypted: !!secret, storage };
 }
 

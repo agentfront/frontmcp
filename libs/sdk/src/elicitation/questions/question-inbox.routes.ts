@@ -12,6 +12,7 @@ import {
   type HttpRouteType,
 } from '../../common';
 import { ElicitationNotSupportedError, InvalidInputError } from '../../errors';
+import { formatSseEvent } from '../../http-route/sse-route.stream';
 import { questionSubjectOf } from './question-subject';
 import { QuestionNotFoundError } from './question.errors';
 import { QUESTIONS_TOPIC, type PersistentQuestion, type QuestionStore } from './question.store';
@@ -19,6 +20,8 @@ import { QUESTIONS_TOPIC, type PersistentQuestion, type QuestionStore } from './
 export const QUESTION_INBOX_PATH = '/_frontmcp/inbox';
 export const QUESTIONS_PATH = '/_frontmcp/questions';
 const PEOPLE_LOGIN_PATH = '/_frontmcp/people/login';
+/** How long an inbox page waits before it asks for the questions again, where no store tells it of a change. */
+const ASK_AGAIN_MS = 3_000;
 
 const answerBodySchema = z
   .object({
@@ -87,8 +90,12 @@ export function printQuestionInboxLink(context: ExecutionContextBase): { expires
   return { expiresAt };
 }
 
-/** The inbox routes of a scope's persistent questions: subject routes, which show a person their subject's questions. */
-export function questionInboxRoutes(store: QuestionStore): HttpRouteType[] {
+/**
+ * The inbox routes of a scope's persistent questions: subject routes, which show a person their subject's questions.
+ * With `tellsOfChanges: false`, for a store that tells no other request of a change (Cloudflare D1, a Durable Object),
+ * an event stream holds the current questions and ends, and an `EventSource` comes back for them every few seconds.
+ */
+export function questionInboxRoutes(store: QuestionStore, options: { tellsOfChanges?: boolean } = {}): HttpRouteType[] {
   @HttpRoute({ method: 'GET', path: QUESTIONS_PATH, auth: 'subject' })
   class QuestionListRoute extends HttpRouteContext {
     async handle(): Promise<HttpOutput> {
@@ -105,6 +112,14 @@ export function questionInboxRoutes(store: QuestionStore): HttpRouteType[] {
   class QuestionEventsRoute extends HttpRouteContext {
     handle() {
       return inboxOf(this, store);
+    }
+  }
+
+  @HttpRoute({ method: 'GET', path: `${QUESTIONS_PATH}/events`, auth: 'subject' })
+  class CurrentQuestionsRoute extends HttpRouteContext {
+    async handle(): Promise<HttpOutput> {
+      const body = `retry: ${ASK_AGAIN_MS}\n${formatSseEvent(await inboxOf(this, store))}`;
+      return { kind: 'text', status: 200, body, contentType: 'text/event-stream', headers: { ...NO_STORE_HEADERS } };
     }
   }
 
@@ -140,7 +155,8 @@ export function questionInboxRoutes(store: QuestionStore): HttpRouteType[] {
     }
   }
 
-  return [QuestionListRoute, QuestionEventsRoute, QuestionAnswerRoute, QuestionInboxPageRoute];
+  const EventsRoute = options.tellsOfChanges === false ? CurrentQuestionsRoute : QuestionEventsRoute;
+  return [QuestionListRoute, EventsRoute, QuestionAnswerRoute, QuestionInboxPageRoute];
 }
 
 function inboxPage(nonce: string): string {
@@ -183,6 +199,11 @@ function render(view) {
   }));
   empty.hidden = waiting.length > 0;
 }
-new EventSource('${QUESTIONS_PATH}/events').onmessage = (event) => render(JSON.parse(event.data));
+let shown;
+new EventSource('${QUESTIONS_PATH}/events').onmessage = (event) => {
+  if (event.data === shown) return;
+  shown = event.data;
+  render(JSON.parse(shown));
+};
 </script></body></html>`;
 }

@@ -21,6 +21,7 @@ import {
   type HttpRouteSseOptions,
   type ProviderRegistryInterface,
 } from '../common';
+import { isCloudflareStorage } from '../elicitation/cloudflare-storage';
 import { questionInboxRoutes } from '../elicitation/questions/question-inbox.routes';
 import { InvalidHttpRouteError, InvalidPeopleAuthOptionsError } from '../errors';
 import { matchRoutePath } from '../flows/flow.http-path';
@@ -230,7 +231,9 @@ export async function attachHttpRoutes(
   const builtInRoutes = [
     ...PEOPLE_SIGN_IN_ROUTES,
     ...(people ? [peopleLogoutRoute(people.options.cookiePath ?? '/')] : []),
-    ...(questions ? questionInboxRoutes(questions.store) : []),
+    ...(questions
+      ? questionInboxRoutes(questions.store, { tellsOfChanges: !isCloudflareStorage(questions.type) })
+      : []),
   ];
   const builtIn = people ? builtInRoutes.map((target) => ({ target, providers: scope.providers })) : [];
   const reserved = computeReservedPaths(scope.entryPath, scope.routeBase, servedHealthPaths(scope.metadata.health));

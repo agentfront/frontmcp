@@ -6,6 +6,10 @@ import * as path from 'node:path';
 import * as utils from '@frontmcp/utils';
 import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from '@frontmcp/utils';
 
+import {
+  createTestD1Database,
+  createTestDurableObjectNamespace,
+} from '../../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { elicitationOptionsSchema } from '../../../common/types/options/elicitation';
 import {
   DEFAULT_QUESTION_TTL_MS,
@@ -158,7 +162,7 @@ describe('openPersistentQuestions', () => {
     await Promise.all([custom?.store.close(), fallback?.store.close()]);
   });
 
-  it('refuses an edge runtime, which has no store a question outlives the isolate in, with the reason', async () => {
+  it('refuses a store that ends with the isolate on an edge runtime, and names the ones that do not', async () => {
     const opening = openPersistentQuestions({
       persistent: { storage: { type: 'memory' } },
       onEdgeRuntime: true,
@@ -166,7 +170,42 @@ describe('openPersistentQuestions', () => {
     });
 
     await expect(opening).rejects.toThrow(InvalidQuestionStoreError);
-    await expect(opening).rejects.toThrow(/not available on an edge runtime.*Run the server on Node\.js/);
+    await expect(opening).rejects.toThrow(
+      /not available on an edge runtime.*\{ type: 'cloudflare-d1' \} or \{ type: 'cloudflare-durable-object' \}/,
+    );
+  });
+
+  it.each([
+    ['cloudflare-d1', () => ({ cloudflareD1: { database: createTestD1Database() } })],
+    [
+      'cloudflare-durable-object',
+      () => ({ cloudflareDurableObject: { namespace: createTestDurableObjectNamespace() } }),
+    ],
+  ])('shares the questions of two isolates in %s, where an answer is taken once', async (type, binding) => {
+    const persistent = { storage: { type, ...binding() } };
+    const open = () => openPersistentQuestions({ persistent, serverName: 'desk', onEdgeRuntime: true, logger });
+    const [asking, answering] = [await open(), await open()];
+    const question = { subject: 'principal:alice', key: 'deploy', message: 'Deploy?', ttlMs: 60_000 };
+    const ask = (waiter: string) => asking?.store.ask({ ...question, requestedSchema: { type: 'object' }, waiter });
+
+    const asked = await ask('first');
+    const [listed] = (await answering?.store.list('principal:alice')) ?? [];
+    await answering?.store.answer('principal:alice', listed.id, { status: 'accept', content: {} });
+    const taken = await Promise.all([ask('second'), ask('third')]);
+
+    expect([asking?.type, asked?.kind, listed.key]).toEqual([type, 'waiting', 'deploy']);
+    expect(taken.map((outcome) => outcome?.kind).sort()).toEqual(['answered', 'waiting']);
+    await Promise.all([asking?.store.close(), answering?.store.close()]);
+  });
+
+  it.each([
+    ['cloudflare-d1', 'FRONTMCP_DB'],
+    ['cloudflare-durable-object', 'FRONTMCP_STORE'],
+  ])('fails the boot on %s without its binding, and names it', async (type, binding) => {
+    const opening = openPersistentQuestions({ persistent: { storage: { type } }, onEdgeRuntime: true, logger });
+
+    await expect(opening).rejects.toThrow(InvalidQuestionStoreError);
+    await expect(opening).rejects.toThrow(new RegExp(`the ${type} store cannot be opened: .*"${binding}"`));
   });
 
   it('keeps the questions of two servers on one store apart', async () => {
@@ -219,7 +258,19 @@ describe('elicitation.persistent options', () => {
   it.each([
     [{ ttlMs: 0 }, 'elicitation.persistent: ttlMs must be greater than 0'],
     [{ ttlMs: 1.5 }, 'elicitation.persistent: ttlMs must be a whole number of milliseconds'],
-    [{ storage: { type: 'upstash' } }, "elicitation.persistent: storage.type must be 'memory', 'redis' or 'sqlite'"],
+    [
+      { storage: { type: 'upstash' } },
+      "elicitation.persistent: storage.type must be 'memory', 'redis', 'sqlite', 'cloudflare-d1' or 'cloudflare-durable-object'",
+    ],
+    [{ storage: { type: 'cloudflare-kv' } }, "'cloudflare-d1' or 'cloudflare-durable-object'"],
+    [
+      { storage: { type: 'cloudflare-d1', cloudflareD1: { bindings: 'QUESTIONS_DB' } } },
+      'elicitation.persistent: storage.cloudflareD1: cloudflareD1 has no key "bindings"',
+    ],
+    [
+      { storage: { type: 'cloudflare-d1', cloudflareDurableObject: {} } },
+      "elicitation.persistent: storage.type is 'cloudflare-d1', so storage takes no cloudflareDurableObject",
+    ],
     [{ ttl: 5 }, 'elicitation.persistent: Unrecognized key: "ttl"'],
     [{ inboxLinks: 'console' }, "elicitation.persistent: inboxLinks must be 'terminal', 'stderr' or 'off'"],
     ['yes', 'elicitation.persistent: it must be true, false or an object of settings'],

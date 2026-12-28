@@ -61,7 +61,9 @@ import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
 import type { ElicitationStore } from '../elicitation';
+import { isCloudflareStorage } from '../elicitation/cloudflare-storage';
 import type { PersistentQuestions } from '../elicitation/questions/question-scope.helper';
+import type { ElicitationStoreResult } from '../elicitation/store/elicitation-store.factory';
 import { FlowExitedWithoutOutputError, InternalMcpError, InvalidToolUiConfigError } from '../errors';
 import { PluginConfiguredTwiceError, UnenforcedMetadataError } from '../errors/plugin.errors';
 import type EventRegistry from '../event/event.registry';
@@ -247,7 +249,7 @@ export class Scope extends ScopeEntry {
   private idempotencySqlite?: SqliteOptionsInput & { path: string };
   private idempotencyLedgerPromise?: Promise<IdempotencyLedger>;
   /** Backend type for the elicitation store (used by the orphan-sqlite WARN guard). */
-  private elicitationBackendType?: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
+  private elicitationBackendType?: ElicitationStoreResult['type'];
   private _persistentQuestions?: PersistentQuestions;
 
   /** The MCP files extension, when `files` is set. */
@@ -553,13 +555,13 @@ export class Scope extends ScopeEntry {
             : undefined;
           const onEdgeRuntime = isEdgeRuntime();
           // Checked before either store opens: on an edge runtime, persistent questions fail startup with the reason.
-          // A Redis named only for persistent questions keeps the elicitation state too; other question stores (memory,
-          // sqlite) stay theirs alone.
+          // A Redis named only for persistent questions keeps the elicitation state too, and on an edge runtime so does
+          // a Cloudflare store; other question stores (memory, sqlite) stay theirs alone.
           const questionsStorage = questionsHelper?.persistentQuestionsSettings(persistent, onEdgeRuntime).storage;
-          const questionsRedis =
-            !elicitationInMemory && !elicitationRedis && questionsStorage?.type === 'redis'
-              ? questionsStorage
-              : undefined;
+          const isSharedStorage =
+            questionsStorage?.type === 'redis' || (onEdgeRuntime && isCloudflareStorage(questionsStorage?.type));
+          const sharedStorage =
+            !elicitationInMemory && !elicitationRedis && isSharedStorage ? questionsStorage : undefined;
           const { createElicitationStore } = await import('../elicitation/store/elicitation-store.factory.js');
           const {
             store: elicitStore,
@@ -567,7 +569,7 @@ export class Scope extends ScopeEntry {
             storage: elicitStorage,
           } = await createElicitationStore({
             redis: elicitationRedis,
-            storage: elicitationInMemory ? { type: 'memory' } : questionsRedis,
+            storage: elicitationInMemory ? { type: 'memory' } : sharedStorage,
             sqlite: elicitationSqlite,
             keyPrefix: elicitationRedis?.keyPrefix ?? 'mcp:elicit:',
             logger: this.logger,
@@ -1997,7 +1999,7 @@ export class Scope extends ScopeEntry {
    * Lazily initializes the store using the elicitation store factory:
    * - Redis: Uses RedisElicitationStore for distributed deployments
    * - In-memory: Uses InMemoryElicitationStore for single-node/dev
-   * - Edge runtime without Redis: Throws error (Edge functions are stateless)
+   * - Edge runtime without Redis: In-memory, for the session whose Durable Object runs the scope
    *
    * @see createElicitationStore for factory implementation details
    */
