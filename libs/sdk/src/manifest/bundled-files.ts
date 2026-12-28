@@ -147,7 +147,7 @@ class BundledSkillFileReader implements SkillFileReader {
 
 const COMPILED_WIDGETS = Symbol.for('frontmcp.compiledWidgets');
 
-/** @internal Called by the module that `frontmcp build --target cloudflare` writes, before the server is imported. */
+/** Called by the module that `frontmcp build --target cloudflare` writes, before the server is imported. */
 export function registerBundledFiles(bundle: BundledFiles): void {
   readSkillFilesWith(new BundledSkillFileReader(bundle));
   Object.assign(globalThis, { [COMPILED_WIDGETS]: widgetLookup(bundle) });

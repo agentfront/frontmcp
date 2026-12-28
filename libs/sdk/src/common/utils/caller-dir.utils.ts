@@ -28,7 +28,7 @@ const ALWAYS_SKIP: readonly string[] = ['node:', 'node_modules', '@frontmcp/', '
 
 let declaringDir: string | undefined;
 
-/** @internal `skill()`, `@App()` and the like as called from `dir`, for a bundle, whose stack names no module. */
+/** `skill()`, `@App()` and the like as called from `dir`, for a bundle, whose stack names no module. */
 export function declaredIn<Args extends unknown[], Result>(
   dir: string,
   declare: (...args: Args) => Result,

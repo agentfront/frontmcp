@@ -35,7 +35,7 @@ export async function buildManifest(config: ConfigOrServerClass): Promise<Server
   }
 }
 
-/** @internal The files a server names. With `onSkill`, each skill is read whole after it, for a reader that records its files. */
+/** The files a server names, for `frontmcp build`. With `onSkill`, each skill is read whole after it, for a reader that records its files. */
 export async function listServerFiles(
   config: ConfigOrServerClass,
   root: string,
