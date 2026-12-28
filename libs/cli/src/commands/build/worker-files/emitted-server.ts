@@ -13,8 +13,8 @@ import { extractSchemas, type ExtractedSchema } from '../exec/cli-runtime/schema
 import { writeModuleLocation, type EmittedPathLookup } from './module-locations';
 import { BUNDLED_PROJECT_ROOT } from './project-files';
 
-/** What a module that names a widget file holds. */
-const NAMES_FILES = /\bfile['"]?\s*[:,}]/;
+/** What a module that names a widget or skill file holds: `file:`, a resource folder, or a skill folder's loader. */
+const NAMES_FILES = /\b(file|references|examples|scripts|assets)['"]?\s*[:,}]|\b(skillDir|loadSkillDirectory)\b/;
 
 export interface EmittedServer {
   cwd: string;
@@ -91,7 +91,7 @@ function emittedServerPlugin(modules: ReadonlyMap<string, string>): Plugin {
       build.onResolve({ filter: /^[^./]/ }, async ({ path: name, kind, importer, namespace, resolveDir, pluginData }) => {
         if (pluginData === RESOLVED || kind === 'entry-point') return undefined;
         if (namespace === PACKAGE) return { path: name, external: true };
-        // One copy of the SDK, whatever the project's tsconfig maps it to: the widgets are listed through it
+        // One copy of the SDK, whatever the project's tsconfig maps it to: the files are read through it
         if (name.startsWith('@frontmcp/')) return { path: name, namespace: PACKAGE };
         const resolved = await build.resolve(name, { kind, importer, resolveDir, pluginData: RESOLVED });
         const isPackage = resolved.external && !name.startsWith('node:') && !builtinModules.includes(name);

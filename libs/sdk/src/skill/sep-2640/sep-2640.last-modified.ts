@@ -10,9 +10,8 @@
  * content-hashing or skip caching.
  */
 
-import { stat } from '@frontmcp/utils';
-
 import { SkillKind, type SkillEntry } from '../../common';
+import { stat } from '../skill-files';
 
 /**
  * Best-effort `lastModified` resolver. Returns an ISO 8601 timestamp

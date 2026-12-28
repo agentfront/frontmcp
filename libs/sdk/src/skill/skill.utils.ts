@@ -1,7 +1,7 @@
 // file: libs/sdk/src/skill/skill.utils.ts
 
 import { depsOfClass, getMetadata, isClass, type Token, type Type } from '@frontmcp/di';
-import { fileExists, isAbsolute, pathJoin, readdir, readFile, stat } from '@frontmcp/utils';
+import { isAbsolute, pathJoin } from '@frontmcp/utils';
 
 import {
   extendedSkillMetadata,
@@ -22,6 +22,7 @@ import { type SkillContent, type SkillExampleInfo, type SkillReferenceInfo } fro
 import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils/external-entry.utils';
 import { InvalidInstructionSourceError, InvalidSkillError, SkillInstructionFetchError } from '../errors';
 import { refuseClassHooks } from '../hooks/entry-class-hooks';
+import { fileExists, readdir, readFile, stat } from './skill-files';
 
 /**
  * Collect skill metadata from a decorated class.

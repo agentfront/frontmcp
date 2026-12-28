@@ -9,23 +9,14 @@
  * @module skill/skill-directory-loader
  */
 
-import {
-  basename,
-  fileExists,
-  isAbsolute,
-  pathJoin,
-  pathResolve,
-  readdir,
-  readFile,
-  realpath,
-  stat,
-} from '@frontmcp/utils';
+import { basename, isAbsolute, pathJoin, pathResolve } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../common';
 import { skillMetadataSchema, type SkillMetadata, type SkillResources } from '../common/metadata/skill.metadata';
 import { SkillKind, type SkillFileRecord } from '../common/records/skill.record';
 import { captureCallerDir } from '../common/utils/caller-dir.utils';
 import { InvalidSkillError } from '../errors/sdk.errors';
+import { fileExists, projectDir, readdir, readFile, realpath, stat } from './skill-files';
 import { parseSkillMdFrontmatter, skillMdFrontmatterToMetadata } from './skill-md-parser';
 
 /**
@@ -153,7 +144,7 @@ async function resolveSkillDirectory(dirPath: string, callerDir: string | undefi
   if (isAbsolute(dirPath)) return dirPath;
   const fromCaller = callerDir ? pathResolve(callerDir, dirPath) : undefined;
   if (fromCaller && (await fileExists(pathJoin(fromCaller, 'SKILL.md')))) return fromCaller;
-  const fromCwd = pathResolve(dirPath);
+  const fromCwd = projectDir ? pathResolve(projectDir, dirPath) : pathResolve(dirPath);
   if (await fileExists(pathJoin(fromCwd, 'SKILL.md'))) return fromCwd;
   return fromCaller ?? fromCwd;
 }

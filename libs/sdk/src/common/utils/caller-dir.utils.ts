@@ -26,6 +26,24 @@ import { basename, dirname } from '@frontmcp/utils';
  */
 const ALWAYS_SKIP: readonly string[] = ['node:', 'node_modules', '@frontmcp/', '/dist/', '\\dist\\'];
 
+let declaringDir: string | undefined;
+
+/** @internal `skill()`, `@Skill()` or `skillDir()` as called from `dir`, for a bundle, whose stack names no module. */
+export function declaredIn<Args extends unknown[], Result>(
+  dir: string,
+  declare: (...args: Args) => Result,
+): (...args: Args) => Result {
+  return (...args) => {
+    const outerDir = declaringDir;
+    declaringDir = dir;
+    try {
+      return declare(...args);
+    } finally {
+      declaringDir = outerDir;
+    }
+  };
+}
+
 /**
  * Capture the directory of the first user-code frame on the current call stack.
  *
@@ -40,7 +58,7 @@ const ALWAYS_SKIP: readonly string[] = ['node:', 'node_modules', '@frontmcp/', '
  *   when `foo.decorator.ts` is.
  */
 export function captureCallerDir(skipBasenames: readonly string[] = []): string | undefined {
-  return parseCallerDir(new Error().stack, skipBasenames);
+  return declaringDir ?? parseCallerDir(new Error().stack, skipBasenames);
 }
 
 /** The file the runtime loaded for the first user-code frame on the stack (no source maps applied), or undefined. */

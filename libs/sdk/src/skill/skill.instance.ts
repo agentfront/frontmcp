@@ -24,6 +24,7 @@ import {
 import { type SkillContent } from '../common/interfaces';
 import { type SkillVisibility } from '../common/metadata/skill.metadata';
 import type ProviderRegistry from '../provider/provider.registry';
+import { projectDir } from './skill-files';
 import { buildSkillContent, loadInstructions, resolveExamples, resolveReferences } from './skill.utils';
 
 /**
@@ -441,6 +442,7 @@ async function loadResourceWithManifestFallback<T>(
  * @returns Absolute path to the instructions file, or undefined if not found.
  */
 async function resolveFromSkillManifest(skillName: string): Promise<string | undefined> {
+  if (projectDir) return undefined; // A bundle holds the files at their own paths
   if (skillManifestCache === null) return undefined; // Already tried, not found
 
   if (skillManifestCache === undefined) {

@@ -6,7 +6,7 @@ import { c } from '../../../core/colors';
 import type { ExtractedSchema } from '../exec/cli-runtime/schema-extractor';
 import { locatedModules, readEmittedServer, type EmittedServer } from './emitted-server';
 import { writeFilesModule } from './files-module';
-import { BUNDLED_PROJECT_ROOT, ProjectFiles, type LeftOutFile } from './project-files';
+import { BUNDLED_PROJECT_ROOT, ProjectFiles, type BundledSkillFile, type LeftOutFile } from './project-files';
 import { compileWidgets, type CompiledWidget, type NamedWidget, type WidgetCompiler } from './widgets';
 
 export { BUNDLED_FILES_MODULE } from './files-module';
@@ -14,9 +14,20 @@ export { BUNDLED_FILES_MODULE } from './files-module';
 /** A Worker may have 64 MiB uncompressed, of which the server's own code takes up to 20. */
 const LARGE_BYTES = 40 * 1024 * 1024;
 
+interface NamedSkill {
+  skill: string;
+  notServed: string[];
+  error?: string;
+}
+
 /** The part of the project's `@frontmcp/sdk` that names a server's files. */
 interface FilesSdk {
-  listServerFiles(configOrClass: unknown, root: string): Promise<{ widgets: NamedWidget[] }>;
+  readSkillFilesWith(reader?: ProjectFiles): void;
+  listServerFiles(
+    configOrClass: unknown,
+    root: string,
+    onSkill: (skill: string) => void,
+  ): Promise<{ widgets: NamedWidget[]; skills: NamedSkill[] }>;
 }
 
 export interface BundledServerFiles {
@@ -34,13 +45,17 @@ function loadProjectPackages(cwd: string): { sdk: FilesSdk; uipack: WidgetCompil
   const sdkPath = require.resolve('@frontmcp/sdk', { paths: [cwd, __dirname] });
   const sdk = require(sdkPath) as FilesSdk;
   if (typeof sdk.listServerFiles !== 'function') {
-    throw new Error('the installed @frontmcp/sdk does not bundle widgets; upgrade it with the frontmcp package');
+    throw new Error('the installed @frontmcp/sdk does not bundle files; upgrade it with the frontmcp package');
   }
   return { sdk, uipack: require(require.resolve('@frontmcp/uipack', { paths: [path.dirname(sdkPath)] })) };
 }
 
 function bytesOfWidget({ component, serverCode }: CompiledWidget): number {
   return Buffer.byteLength(component.code ?? '') + Buffer.byteLength(serverCode ?? '');
+}
+
+function bytesOfSkillFile(file: BundledSkillFile): number {
+  return Buffer.byteLength('text' in file ? file.text : file.base64);
 }
 
 function inKilobytes(bytes: number): string {
@@ -51,13 +66,16 @@ function projectPath(file: string): string {
   return file.startsWith(`${BUNDLED_PROJECT_ROOT}/`) ? file.slice(BUNDLED_PROJECT_ROOT.length + 1) : file;
 }
 
-function reportBundled(widgets: ReadonlyMap<string, CompiledWidget>): void {
+function reportBundled(widgets: ReadonlyMap<string, CompiledWidget>, skillFiles: ProjectFiles['skillFiles']): void {
   const bundled = [...widgets.values()].map((widget) => {
     const { file, build } = widget;
     const react = build.inlineReact ? 'React in the page' : 'React from the CDN';
     const label = `${projectPath(file)} (widget, ${react}${build.hydrate ? ', hydrated' : ''})`;
     return { label, bytes: bytesOfWidget(widget) };
   });
+  for (const [file, content] of Object.entries(skillFiles)) {
+    bundled.push({ label: `${projectPath(file)} (skill)`, bytes: bytesOfSkillFile(content) });
+  }
   const totalBytes = bundled.reduce((total, { bytes }) => total + bytes, 0);
   console.log(`${c('cyan', '[build]')} bundled the files the server names, ${inKilobytes(totalBytes)}:`);
   for (const { label, bytes } of bundled) console.log(c('gray', `  ${label}: ${inKilobytes(bytes)}`));
@@ -69,38 +87,52 @@ function reportBundled(widgets: ReadonlyMap<string, CompiledWidget>): void {
   }
 }
 
-function reportLeftOut(leftOut: Iterable<LeftOutFile>): void {
+function reportLeftOut(leftOut: readonly LeftOutFile[], skills: readonly NamedSkill[]): void {
   for (const { path: file, reason, askedBy } of leftOut) {
-    warn(`not bundled for ${askedBy}: ${projectPath(file)} ${reason}.`);
+    warn(`not bundled${askedBy ? ` for ${askedBy}` : ''}: ${projectPath(file)} ${reason}.`);
+  }
+  for (const { skill, notServed, error } of skills) {
+    for (const file of notServed) {
+      warn(`skill "${skill}" does not serve its file ${file}, as on Node: a link in it leaves the skill's folder.`);
+    }
+    if (error) warn(`skill "${skill}" cannot be read in the Worker: ${error}`);
   }
 }
 
-/** Bundles the widgets a compiled server names; undefined where its code names no file or it did not boot. */
+/** Bundles the widget and skill files a compiled server names; undefined where its code names none or it did not boot. */
 export async function bundleServerFiles(server: EmittedServer): Promise<BundledServerFiles | undefined> {
+  let packages: ReturnType<typeof loadProjectPackages> | undefined;
   try {
     const modules = await locatedModules(server);
     if (!modules) return undefined;
-    const { sdk, uipack } = loadProjectPackages(server.cwd);
-    let named: NamedWidget[] = [];
+    packages = loadProjectPackages(server.cwd);
+    const { sdk, uipack } = packages;
+    const files = await ProjectFiles.of(server.cwd);
+    let named: Awaited<ReturnType<FilesSdk['listServerFiles']>> = { widgets: [], skills: [] };
+    sdk.readSkillFilesWith(files);
     const schema = await readEmittedServer(server, modules, async (configOrClass) => {
-      named = (await sdk.listServerFiles(configOrClass, BUNDLED_PROJECT_ROOT)).widgets;
+      named = await sdk.listServerFiles(configOrClass, BUNDLED_PROJECT_ROOT, (skill) => {
+        files.askedBy = `skill "${skill}"`;
+      });
     });
 
-    const files = await ProjectFiles.of(server.cwd);
-    const widgets = await compileWidgets(named, files, uipack);
-    reportLeftOut(files.leftOut.values());
-    const isBundled = widgets.size > 0;
+    const widgets = await compileWidgets(named.widgets, files, uipack);
+    reportLeftOut([...files.leftOut.values()], named.skills);
+    const isBundled = widgets.size > 0 || Object.keys(files.skillFiles).length > 0;
     if (isBundled) {
       for (const [file, code] of modules) await writeFile(file, code);
-      await writeFilesModule(server.outDir, widgets);
-      reportBundled(widgets);
+      await writeFilesModule(server.outDir, widgets, files);
+      reportBundled(widgets, files.skillFiles);
     }
     return { schema, isBundled };
   } catch (error) {
     warn(
-      `could not read which widget files the server names (${error instanceof Error ? error.message : error}), so none is ` +
-        'bundled: a widget read from a file fails in this Worker. Build with what the server needs to boot.',
+      `could not read which widget and skill files the server names (${error instanceof Error ? error.message : error}), ` +
+        'so none is bundled: a widget or skill read from a file fails in this Worker. Build with what the server ' +
+        'needs to boot.',
     );
     return undefined;
+  } finally {
+    packages?.sdk.readSkillFilesWith();
   }
 }

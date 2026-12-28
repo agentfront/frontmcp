@@ -24,8 +24,44 @@ describe('writeModuleLocation', () => {
     ['a string or a comment', `// import.meta.url\nexport const text = 'import.meta.url __dirname';\n`],
     ['another field of import.meta', `export const main = import.meta.main;\n`],
     ['a module that reads nothing of its location', `export const total = 1;\n`],
+    ['a declaration of another package', `import { skill } from 'other';\nexport const a = skill({});\n`],
+    ['a local function named like a declaration', `const skill = (a) => a;\nexport const a = skill('@frontmcp/sdk');\n`],
   ])('leaves %s as it is', (_case, code) => {
     expect(located(code)).toBe(code);
+  });
+
+  it('names the module folder to the skill declarations the module itself calls', () => {
+    const code = [
+      `import { skill as declare, skillDir, Skill, Tool } from '@frontmcp/sdk';`,
+      `export const review = declare({ name: 'review' });`,
+      `export const handbook = await skillDir('./handbook');`,
+      `let Notes = class Notes {};`,
+      `Notes = __decorate([Skill({ name: 'notes' }), Tool({})], Notes);`,
+      `export const remote = Skill.remote('https://example.com', 'remote');`,
+      `export const later = [{}].map(declare);`,
+      ``,
+    ].join('\n');
+
+    expect(located(code).split('\n')).toEqual([
+      `import { skill as declare, skillDir, Skill, Tool } from '@frontmcp/sdk';`,
+      `export const review = __frontmcpDeclaredIn("/frontmcp-project/src/my tools", declare)({ name: 'review' });`,
+      `export const handbook = await __frontmcpDeclaredIn("/frontmcp-project/src/my tools", skillDir)('./handbook');`,
+      `let Notes = class Notes {};`,
+      `Notes = __decorate([__frontmcpDeclaredIn("/frontmcp-project/src/my tools", Skill)({ name: 'notes' }), Tool({})], Notes);`,
+      `export const remote = Skill.remote('https://example.com', 'remote');`,
+      `export const later = [{}].map(declare);`,
+      `import { declaredIn as __frontmcpDeclaredIn } from '@frontmcp/sdk';`,
+      ``,
+    ]);
+  });
+
+  it('keeps the comment that names the source map last', () => {
+    const code = `import { skill } from '@frontmcp/sdk';\nexport const a = skill({});\n//# sourceMappingURL=a.js.map`;
+
+    expect(located(code).split('\n').slice(-2)).toEqual([
+      `import { declaredIn as __frontmcpDeclaredIn } from '@frontmcp/sdk';`,
+      `//# sourceMappingURL=a.js.map`,
+    ]);
   });
 
   it('points an import through a path alias at the compiled module', () => {

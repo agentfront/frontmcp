@@ -9,7 +9,7 @@
  * @module skill/skill-md-parser
  */
 
-import { loadYaml, readFile } from '@frontmcp/utils';
+import { loadYaml } from '@frontmcp/utils';
 
 import type {
   SkillExample,
@@ -19,6 +19,7 @@ import type {
   SkillToolRef,
 } from '../common/metadata/skill.metadata';
 import { InvalidSkillError } from '../errors/sdk.errors';
+import { readFile } from './skill-files';
 
 /**
  * Result of parsing SKILL.md frontmatter.

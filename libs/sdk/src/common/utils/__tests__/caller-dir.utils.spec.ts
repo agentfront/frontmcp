@@ -5,7 +5,7 @@
  */
 import { dirname, pathToFileURL } from '@frontmcp/utils';
 
-import { captureCallerDir, captureCallerFile, firstCallerFile, parseCallerDir } from '../caller-dir.utils';
+import { captureCallerDir, captureCallerFile, declaredIn, firstCallerFile, parseCallerDir } from '../caller-dir.utils';
 
 describe('parseCallerDir (pure stack parser)', () => {
   it('always self-skips caller-dir.utils.ts; first non-skipped frame wins', () => {
@@ -183,5 +183,32 @@ describe('captureCallerFile', () => {
     const files = [sdk, sdk, declaring, 'node:internal/modules/cjs/loader', '/srv/app/dist/main.js'];
 
     expect(firstCallerFile(files)).toBe(declaring);
+  });
+});
+
+describe('declaredIn (a declaration whose module the build names)', () => {
+  const declaringDir = () => captureCallerDir();
+
+  it('gives the declaration the named folder, and the next one the stack again', () => {
+    const fromTheStack = declaringDir();
+
+    expect(declaredIn('/frontmcp-project/src/skills', declaringDir)()).toBe('/frontmcp-project/src/skills');
+    expect(declaringDir()).toBe(fromTheStack);
+  });
+
+  it('keeps the folder of the outer declaration around an inner one, also when that one throws', () => {
+    const failing = declaredIn('/inner', () => {
+      throw new Error('refused');
+    });
+    const outer = declaredIn('/outer', () => {
+      expect(failing).toThrow('refused');
+      return [declaredIn('/inner', declaringDir)(), declaringDir()];
+    });
+
+    expect(outer()).toEqual(['/inner', '/outer']);
+  });
+
+  it('passes the arguments and the result on', () => {
+    expect(declaredIn('/src', (first: number, second: number) => first - second)(5, 2)).toBe(3);
   });
 });

@@ -37,7 +37,7 @@ export type AdapterBuildContext = {
    * them to the SDK with `registerOptionalModule()` (#768).
    */
   optionalPeers?: string[];
-  /** The generated module with the server's widgets, which the entry imports before the server. */
+  /** The generated module with the server's widget and skill files, which the entry imports before the server. */
   bundledFilesModule?: string;
 };
 
@@ -83,7 +83,7 @@ export type AdapterTemplate = {
    */
   shouldBundle?: boolean;
 
-  /** Whether the output holds the widgets the server names, for a platform without a file system. */
+  /** Whether the output holds the widget and skill files the server names, for a platform without a file system. */
   bundlesServerFiles?: boolean;
 
   /**

@@ -2,16 +2,21 @@ import 'reflect-metadata';
 
 import { ReportTool as SupportReportTool } from '@support/report.tool';
 
-import { App, FrontMcp } from '@frontmcp/sdk';
+import { App, FrontMcp, skillDir } from '@frontmcp/sdk';
 
 import { ReportTool as SalesReportTool } from './sales/report.tool';
 import { makeCounterTool } from './shared/make-counter-tool';
+import { reviewNotesSkill } from './skills/review-notes/notes.skill';
+import { ReviewSkill } from './skills/review/review.skill';
 import { WelcomeTool } from './support/welcome.tool';
+
+const handbookSkill = await skillDir('./skills/handbook');
 
 @App({
   id: 'sales',
   name: 'sales',
   tools: [SalesReportTool, makeCounterTool('count_orders', './src/shared/counter.widget.tsx')],
+  skills: [ReviewSkill, reviewNotesSkill, handbookSkill],
 })
 class SalesApp {}
 

@@ -8,7 +8,7 @@
  * display name only.
  */
 
-import { isAbsolute, joinPath, pathResolve, readFileBuffer, realpath } from '@frontmcp/utils';
+import { isAbsolute, joinPath, pathResolve } from '@frontmcp/utils';
 
 import type { ScopeEntry, SkillEntry } from '../../common';
 import type { SkillLoadResult } from '../../common/entries/skill.entry';
@@ -21,6 +21,7 @@ import { filterSkillsByAuthorities } from '../skill-authorities.helper';
 import { findSkillCatalogSource, readySkillCatalog } from '../skill-catalog-source';
 import { createSkillEntryResolver } from '../skill-entry.resolver';
 import { externalSkillEntry } from '../skill-external-entry';
+import { readFileBuffer, realpath } from '../skill-files';
 import { isSkillServable } from '../skill-filter.helper';
 import { parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';

@@ -189,7 +189,7 @@ function resolveManagedFields(main: string, deployment?: CloudflareDeployment): 
   };
 }
 
-/** The import of the module that hands the SDK the server's widgets, before the server is imported. */
+/** The import of the module that hands the SDK the server's widget and skill files, before the server is imported. */
 function bundledFilesImport(context?: AdapterBuildContext): string {
   return context?.bundledFilesModule ? `import './${context.bundledFilesModule}';\n` : '';
 }

@@ -1,8 +1,10 @@
 /**
- * E2E: the `{ file }` widgets of a server built with `frontmcp build --target cloudflare` are in its Worker: on the
- * default compatibility date and a current one, with workerd's file system and without it.
+ * E2E: what a server built with `frontmcp build --target cloudflare` reads from files on Node, its `{ file }` widgets
+ * and the files of its skills, is in its Worker: on the default compatibility date and a current one, with workerd's
+ * file system and without it.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -13,6 +15,7 @@ const ROOT_DIR = path.resolve(__dirname, '../../../..');
 const FIXTURE_DIR = path.resolve(__dirname, '..', 'fixture-worker-files');
 const FRONTMCP_BIN = path.join(ROOT_DIR, 'libs', 'cli', 'dist', 'src', 'core', 'cli.js');
 const WRANGLER_BIN = path.join(ROOT_DIR, 'node_modules', '.bin', 'wrangler');
+const SKILLS_DIR = path.join(FIXTURE_DIR, 'src', 'skills');
 
 const RUNTIMES = [
   { runtime: 'the default compatibility date', date: '2024-11-11', flags: [] },
@@ -24,6 +27,8 @@ interface Reply {
   result?: {
     _meta?: { 'ui/html'?: string };
     structuredContent?: unknown;
+    contents?: Array<{ mimeType: string; text?: string; blob?: string }>;
+    skills?: Array<{ uri: string; resources: Array<{ uri: string; digest: string; size: number }> }>;
   };
   error?: { code: number; message: string };
 }
@@ -44,6 +49,10 @@ function bundleWorker(projectDir: string): string {
     stdio: 'pipe',
   });
   return bundleDir;
+}
+
+function digestOf(bytes: Buffer): { digest: string; size: number } {
+  return { digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, size: bytes.byteLength };
 }
 
 class LocalWorker {
@@ -69,7 +78,7 @@ class LocalWorker {
   }
 
   async rpc(method: string, params: Record<string, unknown>, clientName = 'e2e'): Promise<Reply> {
-    const target = params['name'];
+    const target = params['name'] ?? params['uri'];
     const response = await this.miniflare.dispatchFetch('http://localhost/mcp', {
       method: 'POST',
       headers: {
@@ -104,12 +113,19 @@ class LocalWorker {
     return result?._meta?.['ui/html'] ?? `no page. Worker log:\n${this.log.join('\n').slice(-3000)}`;
   }
 
+  async read(uri: string): Promise<Buffer | string | undefined> {
+    const { result, error } = await this.rpc('resources/read', { uri });
+    const content = result?.contents?.[0];
+    if (content?.blob !== undefined) return Buffer.from(content.blob, 'base64');
+    return content?.text ?? error?.message;
+  }
+
   stop(): Promise<void> {
     return this.miniflare.dispose();
   }
 }
 
-describe('the widgets of a server on Cloudflare Workers (workerd)', () => {
+describe('the widget and skill files of a server on Cloudflare Workers (workerd)', () => {
   let buildOutput: string;
   let bundleDir: string;
 
@@ -127,6 +143,7 @@ describe('the widgets of a server on Cloudflare Workers (workerd)', () => {
       /src\/sales\/report\.widget\.tsx \(widget, React from the CDN\): [\d.]+ kB/,
       /src\/sales\/report\.widget\.tsx \(widget, React in the page\): [\d.]+ kB/,
       /src\/support\/welcome\.widget\.tsx \(widget, React from the CDN, hydrated\): [\d.]+ kB/,
+      /src\/skills\/handbook\/assets\/logo\.png \(skill\): [\d.]+ kB/,
     ]) {
       expect(buildOutput).toMatch(line);
     }
@@ -136,7 +153,11 @@ describe('the widgets of a server on Cloudflare Workers (workerd)', () => {
 
   it('writes the server manifest from the same boot', () => {
     const manifest = fs.readFileSync(path.join(FIXTURE_DIR, 'dist/cloudflare/frontmcp.manifest.json'), 'utf8');
-    expect((JSON.parse(manifest) as { tools: unknown[] }).tools).toHaveLength(5);
+    expect((JSON.parse(manifest) as { skills: Array<{ name: string }> }).skills.map(({ name }) => name)).toEqual([
+      'handbook',
+      'review',
+      'review-notes',
+    ]);
   });
 
   it('holds no folder of the machine that built it', () => {
@@ -146,7 +167,7 @@ describe('the widgets of a server on Cloudflare Workers (workerd)', () => {
       .map((entry) => fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8'))
       .join('\n');
 
-    expect(output).toContain('/frontmcp-project/src/support/report.widget.tsx');
+    expect(output).toContain('/frontmcp-project/src/skills/handbook/SKILL.md');
     expect(output).not.toContain(ROOT_DIR);
     expect(output).not.toContain(os.homedir());
   });
@@ -193,6 +214,44 @@ describe('the widgets of a server on Cloudflare Workers (workerd)', () => {
       expect(page).toMatch(/<div id="root"><h1>rendered on the server: (<!-- -->)?7<\/h1><\/div>/);
       expect(page).toContain('https://api.example.com');
     });
+
+    it('lists each skill file with the digest and size of its bytes on disk', async () => {
+      const { result } = await worker.rpc('skills/list', {});
+      const handbook = result?.skills?.find(({ uri }) => uri === 'skill://handbook/SKILL.md');
+      const expected = ['SKILL.md', 'LICENSE', 'assets/logo.png', 'references/style.md'].map((file) => ({
+        uri: `skill://handbook/${file}`,
+        ...digestOf(fs.readFileSync(path.join(SKILLS_DIR, 'handbook', file))),
+      }));
+
+      expect(result?.skills).toHaveLength(3);
+      expect(handbook?.resources).toEqual(expected);
+    });
+
+    it('serves the files of a skill folder byte for byte', async () => {
+      const onDisk = (file: string) => fs.readFileSync(path.join(SKILLS_DIR, 'handbook', file));
+
+      expect(await worker.read('skill://handbook/SKILL.md')).toBe(onDisk('SKILL.md').toString());
+      expect(await worker.read('skill://handbook/assets/logo.png')).toEqual(onDisk('assets/logo.png'));
+      expect(await worker.read('skill://handbook/LICENSE')).toEqual(onDisk('LICENSE'));
+    });
+
+    it('serves the instructions, references and scripts of a skill declared in code', async () => {
+      const skillMd = await worker.read('skill://review/SKILL.md');
+
+      expect(skillMd).toContain('Read the diff twice — then comment.');
+      expect(skillMd).toContain('| `checklist` | What to look for |');
+      expect(await worker.read('skill://review/references/checklist.md')).toBe('\nLook for missing tests.\n');
+      expect(await worker.read('skill://review/scripts/lint.sh')).toBe('#!/bin/sh\necho "lint"\n');
+      expect(await worker.read('skill://review-notes/SKILL.md')).toContain(
+        'Notes that only the author of a review reads.',
+      );
+    });
+
+    it('answers for a file a skill does not have as Node does', async () => {
+      expect(await worker.read('skill://handbook/references/missing.md')).toBe(
+        'Resource not found: skill://handbook/references/missing.md',
+      );
+    });
   });
 });
 
@@ -212,6 +271,10 @@ describe('a server that names files the build cannot bundle', () => {
     const code = fs.readFileSync(main, 'utf8');
     const withMissingWidget = code.replace('./src/shared/counter.widget.tsx', './src/shared/missing.widget.tsx');
     fs.writeFileSync(main, `${withMissingWidget}\nconsole.log('the server was loaded');\n`);
+    const handbook = path.join(projectDir, 'src', 'skills', 'handbook');
+    fs.writeFileSync(path.join(handbook, '.env.local'), 'NAME=value\n');
+    fs.symlinkSync(path.join(FIXTURE_DIR, 'package.json'), path.join(handbook, 'package.json'));
+    fs.symlinkSync('../review-notes/notes.md', path.join(handbook, 'neighbour.md'));
     buildOutput = buildWorker(projectDir);
     bundleDir = bundleWorker(projectDir);
     worker = await LocalWorker.start(bundleDir, '2024-11-11', []);
@@ -223,10 +286,15 @@ describe('a server that names files the build cannot bundle', () => {
     fs.rmSync(projectDir, { recursive: true, force: true });
   });
 
-  it('says which it left out, for which tool, and why', () => {
-    expect(buildOutput).toContain(
+  it('says which it left out, for which tool or skill, and why', () => {
+    for (const line of [
       'not bundled for tool "sales.count_orders": src/shared/missing.widget.tsx does not exist.',
-    );
+      'not bundled for skill "sales:handbook": src/skills/handbook/.env.local is named like a secret.',
+      'not bundled for skill "sales:handbook": src/skills/handbook/package.json is behind a link that leaves the project folder.',
+      `skill "sales:handbook" does not serve its file neighbour.md, as on Node: a link in it leaves the skill's folder.`,
+    ]) {
+      expect(buildOutput).toContain(line);
+    }
   });
 
   it('loads the server once to read it, for its files and its manifest', () => {
@@ -240,5 +308,13 @@ describe('a server that names files the build cannot bundle', () => {
     expect(worker.log.join('\n')).toContain(
       'The FileSource widget "./src/shared/missing.widget.tsx" is not in this bundle.',
     );
+    const { result } = await worker.rpc('skills/list', {});
+    const handbook = result?.skills?.find(({ uri }) => uri === 'skill://handbook/SKILL.md');
+    expect(handbook?.resources.map(({ uri }) => uri)).toEqual([
+      'skill://handbook/SKILL.md',
+      'skill://handbook/LICENSE',
+      'skill://handbook/assets/logo.png',
+      'skill://handbook/references/style.md',
+    ]);
   });
 });

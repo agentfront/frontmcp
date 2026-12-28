@@ -2,11 +2,20 @@ import type { Identifier, Node } from 'typescript';
 
 import {
   applyEdits,
+  importedBindings,
   parseSource,
+  referencesTo,
   type ParsedSource,
   type TextEdit,
   type TypeScript,
 } from '../../upgrade/auto-fixes/typescript';
+
+const SDK = '@frontmcp/sdk';
+
+/** The declarations whose relative paths start from the calling module's folder, which the SDK reads from the stack. */
+const SKILL_DECLARATIONS = ['Skill', 'FrontMcpSkill', 'skill', 'frontMcpSkill', 'skillDir', 'loadSkillDirectory'];
+
+const DECLARED_IN = '__frontmcpDeclaredIn';
 
 const READS_ITS_LOCATION = /\bimport\.meta\b|\b__dirname\b|\b__filename\b/;
 
@@ -42,6 +51,19 @@ function locationEdits(ts: TypeScript, parsed: ParsedSource, modulePath: string)
   return edits;
 }
 
+function declarationEdits(ts: TypeScript, parsed: ParsedSource, modulePath: string): TextEdit[] {
+  const { sourceFile } = parsed;
+  const folder = JSON.stringify(modulePath.slice(0, modulePath.lastIndexOf('/')));
+  return SKILL_DECLARATIONS.flatMap((name) => importedBindings(ts, sourceFile, [SDK], name))
+    .flatMap((binding) => referencesTo(ts, parsed, binding))
+    .filter(({ parent, ...node }) => ts.isCallExpression(parent) && parent.expression.end === node.end)
+    .map((callee) => ({
+      start: callee.getStart(sourceFile),
+      end: callee.end,
+      text: `${DECLARED_IN}(${folder}, ${callee.text})`,
+    }));
+}
+
 /** Points each import through a tsconfig path alias at the compiled module, whose location is written in too. */
 function aliasEdits(ts: TypeScript, { sourceFile }: ParsedSource, emittedPathOf: EmittedPathLookup): TextEdit[] {
   const edits: TextEdit[] = [];
@@ -74,9 +96,23 @@ export function writeModuleLocation(
   modulePath: string,
   emittedPathOf?: EmittedPathLookup,
 ): string {
-  if (!emittedPathOf && !READS_ITS_LOCATION.test(code)) return code;
+  const declaresSkills = code.includes(SDK) && SKILL_DECLARATIONS.some((name) => code.includes(name));
+  if (!declaresSkills && !emittedPathOf && !READS_ITS_LOCATION.test(code)) return code;
 
   const parsed = parseSource(ts, modulePath, code);
+  const declarations = declaresSkills ? declarationEdits(ts, parsed, modulePath) : [];
   const aliases = emittedPathOf ? aliasEdits(ts, parsed, emittedPathOf) : [];
-  return applyEdits(code, [...locationEdits(ts, parsed, modulePath), ...aliases]);
+  const located = applyEdits(code, [...locationEdits(ts, parsed, modulePath), ...declarations, ...aliases]);
+  return declarations.length > 0 ? withLastLine(located, importOfDeclaredIn()) : located;
+}
+
+function importOfDeclaredIn(): string {
+  return `import { declaredIn as ${DECLARED_IN} } from '${SDK}';\n`;
+}
+
+/** Adds `line` at the end of the module, where it moves no other line, before the comment that names its source map. */
+function withLastLine(code: string, line: string): string {
+  const sourceMap = code.lastIndexOf('\n//# sourceMappingURL=');
+  if (sourceMap === -1) return `${code}${code.endsWith('\n') ? '' : '\n'}${line}`;
+  return `${code.slice(0, sourceMap + 1)}${line}${code.slice(sourceMap + 1)}`;
 }

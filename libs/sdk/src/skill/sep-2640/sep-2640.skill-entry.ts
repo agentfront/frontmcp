@@ -6,12 +6,13 @@
  * exact bytes `resources/read` returns for that caller.
  */
 
-import { base64Decode, isAbsolute, joinPath, lstat, pathResolve, readdir, sha256Hex, stat } from '@frontmcp/utils';
+import { base64Decode, isAbsolute, joinPath, pathResolve, sha256Hex } from '@frontmcp/utils';
 
 import type { FrontMcpLogger, ScopeEntry, SkillEntry } from '../../common';
 import type { SkillContent } from '../../common/interfaces';
 import { InvalidSkillError, ResourceNotFoundError } from '../../errors';
 import { filterSkillsByAuthorities } from '../skill-authorities.helper';
+import { lstat, readdir, stat } from '../skill-files';
 import { isSkillServable } from '../skill-filter.helper';
 import { frontmatterSizeProblem, parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';

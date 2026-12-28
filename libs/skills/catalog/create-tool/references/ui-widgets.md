@@ -325,7 +325,7 @@ The widget is read when the tool is called, from the path the **compiled** tool 
 
 - `frontmcp build` copies every `*.widget.tsx` / `*.widget.jsx` under the entry's directory into the output. The tsc-output target `distributed` gets them at the same relative path, next to each compiled tool. Bundled targets (`node`, `cli`, `lambda`, `vercel`) get them directly next to the bundle, because every bundled module's `__dirname` is the bundle's directory — keep each widget beside its tool and give it a unique file name (the build skips, and warns about, names used twice).
 - Only widget files are copied, not other local files a widget imports.
-- `frontmcp build --target cloudflare` copies none. A Worker has no file system and can't run esbuild, so the build compiles each `.tsx` / `.jsx` widget that a tool names, with the local files it imports, and puts the result into the Worker. See "Widget files" in `deploy-to-cloudflare`.
+- `frontmcp build --target cloudflare` copies none. A Worker has no file system and can't run esbuild, so the build compiles each `.tsx` / `.jsx` widget that a tool names, with the local files it imports, and puts the result into the Worker. See "Widget and skill files" in `deploy-to-cloudflare`.
 - A plain `tsc` build copies nothing — add a copy step. A missing widget fails the call with an `ENOENT` error naming the path it looked for, and the `src/` file when one matches.
 
 ## `@frontmcp/ui` prerequisite (#443)
