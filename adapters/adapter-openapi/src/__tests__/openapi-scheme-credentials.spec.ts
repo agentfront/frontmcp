@@ -306,6 +306,33 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       expect(received).toMatchObject([{ path: '/reports/hybrid?export_key=export-key', reportsKey: 'reports-key' }]);
     });
 
+    it.each<[string, (authorization: string) => Partial<OpenApiAdapterOptions>]>([
+      ['additionalHeaders', (authorization) => ({ additionalHeaders: { Authorization: authorization } })],
+      [
+        'headersMapper',
+        (authorization) => ({
+          headersMapper: (_ctx, headers) => {
+            headers.set('Authorization', authorization);
+            return headers;
+          },
+        }),
+      ],
+    ])('counts a key that %s sets in Authorization for no token that is needed there too', async (_from, replacing) => {
+      const spec = specWith([{ DeskToken: [], DeskKey: [] }]);
+      const DeskKey: OAS30.SecuritySchemeObject = { type: 'apiKey', in: 'header', name: 'Authorization' };
+      spec.components = { securitySchemes: { ...spec.components?.securitySchemes, DeskKey } };
+      const staticAuth = { jwt: 'desk-token', apiKeys: { Authorization: 'desk-key' } };
+      const withKey = await startAdapter({ staticAuth, ...replacing('other-key') }, spec);
+      const withToken = await startAdapter({ staticAuth, ...replacing('Bearer other-token') }, spec);
+
+      await expect(withKey.tool('hybridReport')({}, callerContext)).rejects.toThrow(
+        /Required security schemes: DeskToken \(http\)\n/,
+      );
+      expect(received).toHaveLength(0);
+      await withToken.tool('hybridReport')({}, callerContext);
+      expect(received).toMatchObject([{ authorization: 'Bearer other-token' }]);
+    });
+
     it('names the missing key where a headersMapper fails without the token', async () => {
       const authProviderMapper = { DeskToken: () => 'desk-token', ReportsKey: () => undefined };
       const headersMapper = (_ctx: unknown, headers: Headers) => {

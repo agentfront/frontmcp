@@ -478,10 +478,10 @@ export async function firstCompleteRequest<T extends { url: string; headers: Hea
       if (!missing) throw error;
       continue;
     }
-    const missingOf = needed.map((entries) => missingIn(entries, request, isComplete));
+    const missingOf = needed.map((entries) => missingIn(entries, request, isComplete, credentials));
     if (missingOf.some((entries) => entries.length === 0)) return request;
     missing ??= missingOf.flat();
-    isReturnedGone ||= missingIn(returned ?? [], request, true).length > 0;
+    isReturnedGone ||= missingIn(returned ?? [], request, true, credentials).length > 0;
   }
   throw authenticationRequiredError(tool, missing ?? tool.mapper, options);
 }
@@ -491,6 +491,7 @@ function missingIn(
   entries: ParameterMapper[],
   { url, headers }: { url: string; headers: Headers },
   isComplete: boolean,
+  credentials: ResolvedSecurity,
 ): ParameterMapper[] {
   const parsedUrl = new URL(url);
   const cookieKeys = entries.flatMap(({ type, key }) => (type === 'cookie' ? [key] : []));
@@ -501,7 +502,11 @@ function missingIn(
   const missing = entries.filter((entry) => !carriesSchemeParameter(entry, parsedUrl, headers) || isOfOthers(entry));
   // Only header names have no case: `sid` and `SID` are two cookies
   const placeOf = ({ type, key }: ParameterMapper) => `${type} ${type === 'header' ? key.toLowerCase() : key}`;
-  const carried = new Set(entries.filter((entry) => !missing.includes(entry)).map(placeOf));
+  const placed = new Headers(credentials.headers);
+  // A text of any form is an API key, so in a header that was replaced, one counts for no other scheme
+  const counts = ({ type, key, security }: ParameterMapper) =>
+    type !== 'header' || security?.type !== 'apiKey' || headers.get(key) === placed.get(key);
+  const carried = new Set(entries.filter((entry) => !missing.includes(entry) && counts(entry)).map(placeOf));
   return isComplete ? missing.filter((entry) => !carried.has(placeOf(entry))) : missing;
 }
 
@@ -768,12 +773,24 @@ export async function resolveToolSecurity(
   options: CredentialOptions,
   request: ResolveToolSecurityRequest = {},
 ): Promise<ResolvedSecurity> {
-  const missing: ParameterMapper[] = [];
+  let missing: ParameterMapper[] | undefined;
   for await (const { credentials, needed, isComplete } of await placeCredentials(tool, ctx, options, request)) {
     if (isComplete) return credentials;
-    missing.push(...needed.flat());
+    const placed = requestWithCredentials(credentials, options);
+    missing ??= needed.flatMap((entries) => missingIn(entries, placed, false, credentials));
   }
-  throw authenticationRequiredError(tool, missing, options);
+  throw authenticationRequiredError(tool, missing ?? tool.mapper, options);
+}
+
+/** A request with the credentials and `additionalHeaders` alone, to name what it lacks. */
+function requestWithCredentials(
+  { headers, query, cookies }: ResolvedSecurity,
+  { additionalHeaders }: Pick<OpenApiAdapterOptions, 'additionalHeaders'>,
+): { url: string; headers: Headers } {
+  const placed = new Headers(headers);
+  for (const [name, value] of Object.entries(cookies)) placed.append('Cookie', `${name}=${value}`);
+  for (const [name, value] of Object.entries(additionalHeaders ?? {})) placed.set(name, value);
+  return { url: `http://placed.invalid/?${new URLSearchParams(query)}`, headers: placed };
 }
 
 /** The credentials to build the request of a call with, in this order, for `firstCompleteRequest`. */
