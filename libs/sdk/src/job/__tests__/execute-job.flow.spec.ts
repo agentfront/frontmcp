@@ -951,11 +951,13 @@ describe('jobs:execute-job flow (#700)', () => {
     await expect(recorder.getStatus(result.runId)).resolves.toEqual(expect.objectContaining({ logs }));
   });
 
-  it("fails a completed job's run with the store's error, not by running the job again, when the store keeps failing", async () => {
+  it("fails a completed job's run, not by running the job again, when the store keeps failing", async () => {
     const recorder = new JobExecutionManager(new FailingCompletionStore(2), scope.logger);
 
-    await expect(recorder.executeJob(jobNamed('send_job'), {})).rejects.toThrow('the run store is unavailable');
+    await expect(recorder.executeJob(jobNamed('send_job'), {})).rejects.toMatchObject({ code: 'JOB_RESULT_NOT_KEPT' });
     expect(sendRuns).toBe(1);
+    const [run] = await recorder.listRuns({ jobId: 'send_job' });
+    expect(run).toMatchObject({ state: 'failed', attempt: 1, logs: [] });
   });
 
   it('records a thrown non-Error value as an Error', async () => {

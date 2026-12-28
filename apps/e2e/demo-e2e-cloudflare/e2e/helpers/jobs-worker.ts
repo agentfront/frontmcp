@@ -17,6 +17,7 @@ export type JobsStoreType = 'cloudflare-d1' | 'cloudflare-durable-object';
 export type Isolate = 'isolate-1' | 'isolate-2';
 
 export interface ToolAnswer {
+  content?: Array<{ type: string; text?: string }>;
   structuredContent?: Record<string, unknown>;
   isError?: boolean;
   _meta?: Record<string, unknown>;

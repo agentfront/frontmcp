@@ -63,6 +63,20 @@ describe.each<JobsStoreType>(['cloudflare-d1', 'cloudflare-durable-object'])(
       expect(await charge('isolate-2')).toMatchObject({ structuredContent: { run: 1 } });
     });
 
+    it('ends a run whose result is over the size limit of the store as failed, and keeps that through a restart', async () => {
+      const refused = await worker.callTool('execute_job', { name: 'export', input: { length: 9_000_000 } });
+
+      expect(refused).toMatchObject({ isError: true, _meta: { code: 'JOB_RESULT_NOT_KEPT' } });
+      const runId = /Run "([^"]+)"/.exec(refused.content?.[0]?.text ?? '')?.[1];
+      await worker.restart();
+      const kept = await worker.callTool('get_job_status', { runId }, { isolate: 'isolate-2' });
+      expect(kept.structuredContent).toMatchObject({
+        state: 'failed',
+        error: { name: 'JobResultNotKeptError' },
+        logs: [],
+      });
+    }, 60_000);
+
     it('keeps runs and results through a restart, for the caller who made them', async () => {
       const { runId, result } = await report(10, 'isolate-1');
       const charge = { amount: 70, ms: 0 };

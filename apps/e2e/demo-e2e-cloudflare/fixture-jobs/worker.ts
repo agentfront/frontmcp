@@ -26,6 +26,18 @@ class ReportJob extends JobContext {
   }
 }
 
+@Job({
+  name: 'export',
+  description: 'Answers a text of the given length',
+  inputSchema: { length: z.number() },
+  outputSchema: { text: z.string() },
+})
+class ExportJob extends JobContext {
+  async execute({ length }: { length: number }) {
+    return { text: 'x'.repeat(length) };
+  }
+}
+
 @Tool({
   name: 'charge',
   description: 'Counts each run in the store and answers its number',
@@ -42,7 +54,7 @@ class ChargeTool extends ToolContext {
   }
 }
 
-@App({ id: 'cf-jobs-app', name: 'cf-jobs-app', jobs: [ReportJob], tools: [ChargeTool] })
+@App({ id: 'cf-jobs-app', name: 'cf-jobs-app', jobs: [ReportJob, ExportJob], tools: [ChargeTool] })
 class CfJobsApp {}
 
 const mcp = createEdgeMcp({

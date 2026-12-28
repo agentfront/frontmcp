@@ -57,6 +57,18 @@ export class JobInterruptedError extends PublicMcpError {
   }
 }
 
+/**
+ * The run did its work, but the job store refused its result, such as one over the store's size limit; the run is
+ * `failed`, without its result and logs.
+ */
+export class JobResultNotKeptError extends PublicMcpError {
+  constructor(runId: string) {
+    super(`Run "${runId}" did its work, but its result could not be kept`, 'JOB_RESULT_NOT_KEPT', 500, undefined, {
+      say: 'Check what the run did before you start it again: another run does the work once more',
+    });
+  }
+}
+
 /** The job's runner cannot run here: a detached run needs a Node server started from its entry and a shared store. */
 export class JobRunnerUnavailableError extends PublicMcpError {
   constructor(jobName: string, why: string, remedy: string, kind: 'Job' | 'Workflow' = 'Job') {
