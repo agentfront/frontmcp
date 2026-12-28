@@ -81,8 +81,13 @@ export async function resolveCallerCredentials(
     const filled = await resolve(chosen, context);
     // Of two for one header the first one listed stays, so it is written last
     const first = await resolve([...chosen].reverse(), own);
-    const hasCookieHeader = Object.keys(first.headers).some((name) => name.toLowerCase() === 'cookie');
-    const cookies = hasCookieHeader ? {} : { ...otherCookies(entries, caller), ...filled.cookies };
+    const cookieHeaders = Object.entries(first.headers).filter(([name]) => name.toLowerCase() === 'cookie');
+    const returnedCookies = cookieHeaders.flatMap(([, text]) =>
+      text.split(';').map((pair) => pair.split('=')[0].trim()),
+    );
+    const documentCookies = new Set([...caller.documentCookies, ...returnedCookies]);
+    const others = otherCookies(entries, { ...caller, documentCookies });
+    const cookies = cookieHeaders.length > 0 ? others : { ...others, ...filled.cookies };
     let placed = mergeSecurity(first, { ...filled, cookies });
     for (const entry of [...chosen, ...entries]) {
       const input = fromInput.get(entry.security.scheme);
@@ -140,12 +145,12 @@ function withoutBlanks(placed: ResolvedSecurity): ResolvedSecurity {
 
 /** Both groups of credentials; of two for one place, the one of the first group. Header names have no case. */
 export function mergeSecurity(first: ResolvedSecurity, others: ResolvedSecurity): ResolvedSecurity {
-  const taken = new Set(Object.keys(first.headers).map((name) => name.toLowerCase()));
-  const headers = Object.entries(others.headers).filter(([name]) => !taken.has(name.toLowerCase()));
+  const headers = [...Object.entries(others.headers), ...Object.entries(first.headers)];
+  const byName = new Map(headers.map((header) => [header[0].toLowerCase(), header]));
   return {
     ...others,
     ...first,
-    headers: { ...Object.fromEntries(headers), ...first.headers },
+    headers: Object.fromEntries(byName.values()),
     query: { ...others.query, ...first.query },
     cookies: { ...others.cookies, ...first.cookies },
   };

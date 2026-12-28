@@ -446,7 +446,8 @@ With `authProviderMapper`, an operation with alternatives gets the credential of
 app key with every request, set it in `additionalHeaders`. They are added after the credentials: one with the name of a
 credential's header replaces the credential. A `headersMapper` runs after both.
 Cookies in `staticAuth.cookies` that no security scheme of the document names go out with every request, also beside the
-credential of a caller.
+credential of a caller, except one whose name a returned `Cookie` header already has. Keep the session cookie of an
+account out of them unless a cookie scheme names it.
 
 **Note:** When using `securitySchemesInInput`, only the specified schemes appear in the tool's input schema. All other schemes must have mappings in `authProviderMapper` or will use the default resolution.
 
