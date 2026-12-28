@@ -1,5 +1,4 @@
 import {
-  createSecurityContext,
   SecurityResolver,
   type ParameterMapper,
   type ResolvedSecurity,
@@ -10,48 +9,60 @@ import {
 type CredentialEntry = ParameterMapper & { security: SecurityParameterInfo };
 
 /** For an entry on its own, as if the operation took no other alternative. */
-const NO_CHOICE = {
+export const NO_CHOICE = {
   alternatives: undefined,
   alternativeScopes: undefined,
   clientCertificates: undefined,
   optional: undefined,
 };
 
-/** What a call has to choose its credentials from, where a function of `authProviderMapper` returned one. */
+/** What a call has to choose its credentials from. */
 export interface CallerCredentials {
-  /** What the functions returned, by the name of the security scheme. */
+  /** What the functions of `authProviderMapper` returned, by the name of the security scheme. */
   returned: ReadonlyMap<string, string>;
-  staticAuth: Partial<SecurityContext>;
+  /** What fills a scheme without one: `staticAuth`, or without any returned one the context of the call. */
+  fallback: Partial<SecurityContext>;
   /** What the tool input has for a security scheme, by its name, as it is placed in the request. */
   fromInput: ReadonlyMap<string, ResolvedSecurity>;
   /** Whether `additionalHeaders` have the credential of an entry; `false` only if they replace it with none. */
   isInHeaders: (entry: ParameterMapper) => boolean | undefined;
-  /** Whether a `headersMapper` can still add what is missing. */
-  canBeCompleted: boolean;
-  /** The cookie names of every API key scheme in the document. */
+  /** The cookie names of the API key schemes in the document, none of which is sent beside a returned credential. */
   documentCookies: ReadonlySet<string>;
 }
 
+/** Credentials for a request, which is sent only with every entry of one of the groups it needs. */
+export interface PlacedCredentials {
+  credentials: ResolvedSecurity;
+  needed: CredentialEntry[][];
+  /** Whether there is a credential for every entry, with what `additionalHeaders` have. */
+  isComplete: boolean;
+}
+
 /**
- * The credentials of a call, by the first of these that applies:
+ * The credentials of a call: those of one alternative of the operation, the first of these that is complete.
  *
- * 1. The returned ones alone, where they are all that one alternative of the operation needs.
- * 2. An alternative with a returned one, where `staticAuth`, `additionalHeaders` and the tool input have the others.
- * 3. An alternative that these fill without a returned one.
- * 4. What there is of the credentials that are all needed.
+ * 1. One that the returned credentials fill alone.
+ * 2. One with a returned credential, where the fallback, `additionalHeaders` and the tool input have the others.
+ * 3. One that these fill without a returned one, if possible without the tool input: the model chooses that.
  *
- * A returned credential is sent for its own scheme only. Where one can't be sent, as for digest, the result is
- * `undefined`, and the call is to be refused. The tool input is used for a scheme that nothing else has a credential for.
+ * Where none is complete, a `headersMapper` can still add what is missing: the result has each alternative that something
+ * is there for. One without its client certificate is only there for the error to name it. The last item has no
+ * credentials, for a request that gets them all from headers, or needs none. So what is placed for one alternative counts
+ * for no other.
+ *
+ * A returned credential is sent for its own scheme only. Where one can't be sent, as for digest, the fallback fills only
+ * an alternative with another returned one. The tool input is used for a scheme that nothing else has a value for.
  */
 export async function resolveCallerCredentials(
   mapper: ParameterMapper[],
   caller: CallerCredentials,
-): Promise<ResolvedSecurity | undefined> {
-  const { returned, staticAuth, fromInput } = caller;
+): Promise<PlacedCredentials[]> {
+  const { returned, fallback } = caller;
+  const fromInput = new Map([...caller.fromInput].filter(([scheme]) => !returned.has(scheme)));
   const resolver = new SecurityResolver();
   const entries = mapper.filter((entry): entry is CredentialEntry => entry.security !== undefined);
   const own = contextOf(entries, returned, {});
-  const all = contextOf(entries, returned, staticAuth);
+  const all = contextOf(entries, returned, fallback);
 
   const resolve = async (chosen: CredentialEntry[], context: SecurityContext) =>
     withoutBlanks(await resolver.resolve(chosen, context));
@@ -63,21 +74,24 @@ export async function resolveCallerCredentials(
   };
   const isFilledIn = (context: SecurityContext) => async (entry: CredentialEntry) =>
     caller.isInHeaders(entry) !== false && hasTextIn(context)(entry);
-  const isEnough = (needed: CredentialEntry[]) => every(needed, hasTextIn(own));
-  const isCarried = (entry: CredentialEntry) => caller.isInHeaders(entry) ?? fromInput.has(entry.security.scheme);
-  const isComplete = (needed: CredentialEntry[]) =>
-    every(needed, async (entry) => isCarried(entry) || (await isFilledIn(all)(entry)));
+  const isEnough = async (needed: CredentialEntry[]) => needed.length > 0 && every(needed, hasTextIn(own));
 
-  const unusable = new Set<string>();
+  const usable = new Set<string>();
   for (const entry of entries) {
     const { scheme } = entry.security;
-    if (returned.has(scheme) && !(await isFilledIn(own)(entry))) unusable.add(scheme);
+    if (returned.has(scheme) && (await isFilledIn(own)(entry))) usable.add(scheme);
   }
-  const isUnusable = ({ security }: CredentialEntry) => unusable.has(security.scheme);
+  const isUsable = ({ security }: CredentialEntry) => usable.has(security.scheme);
+  const isUnusable = (entry: CredentialEntry) => returned.has(entry.security.scheme) && !isUsable(entry);
+  const contextFor = (needed: CredentialEntry[]) =>
+    entries.some(isUnusable) && (needed.some(isUnusable) || !needed.some(isUsable)) ? own : all;
+  const isThere =
+    (needed: CredentialEntry[], input: CallerCredentials['fromInput'] = fromInput) =>
+    async (entry: CredentialEntry) =>
+      (caller.isInHeaders(entry) ?? input.has(entry.security.scheme)) || isFilledIn(contextFor(needed))(entry);
 
   const place = async (chosen: CredentialEntry[]) => {
-    const isOwnOnly = unusable.size > 0 && (chosen.length === 0 || chosen.some(isUnusable));
-    const context = isOwnOnly ? own : all;
+    const context = contextFor(chosen);
     const filled = await resolve(chosen, context);
     // Of two for one header the first one listed stays, so it is written last
     const first = await resolve([...chosen].reverse(), own);
@@ -86,34 +100,49 @@ export async function resolveCallerCredentials(
       text.split(';').map((pair) => pair.split('=')[0].trim()),
     );
     const documentCookies = new Set([...caller.documentCookies, ...returnedCookies]);
-    const others = otherCookies(entries, { ...caller, documentCookies });
+    // Beside a returned credential, no other cookie may pass for a scheme that is the `Cookie` header itself
+    const asked = chosen.length > 0 ? chosen : entries;
+    const isMistakable = returned.size > 0 && cookieHeaders.length === 0 && asked.some(isCookieHeader);
+    const others = isMistakable ? {} : otherCookies(entries, { ...caller, documentCookies });
     const cookies = cookieHeaders.length > 0 ? others : { ...others, ...filled.cookies };
     let placed = mergeSecurity(first, { ...filled, cookies });
-    for (const entry of [...chosen, ...entries]) {
+    for (const entry of chosen) {
       const input = fromInput.get(entry.security.scheme);
-      if (!input || returned.has(entry.security.scheme)) continue;
-      if (!(await isFilledIn(context)(entry))) placed = mergeSecurity(placed, input);
+      if (input && !(await isFilledIn(context)(entry))) placed = mergeSecurity(placed, input);
     }
     return placed;
   };
 
-  const alternatives = alternativesOf(entries, Boolean(staticAuth.clientCertificate));
-  const withReturned = alternatives.filter((needed) =>
-    needed.some((entry) => returned.has(entry.security.scheme) && !isUnusable(entry)),
-  );
-  const candidates = unusable.size > 0 ? withReturned : [...withReturned, ...alternatives];
-  const complete = (await firstOf(alternatives, isEnough)) ?? (await firstOf(candidates, isComplete));
-  const chosen = complete ?? (caller.canBeCompleted ? withReturned[0] : undefined);
-  if (chosen) return place(chosen);
-  if (unusable.size > 0) {
-    const isOptional = entries.some(({ security }) => security.optional);
-    const isFilledElsewhere = caller.canBeCompleted || alternatives.some((needed) => needed.every(isCarried));
-    return isOptional || isFilledElsewhere ? place([]) : undefined;
-  }
+  const documented = alternativesOf(entries, Boolean(fallback.clientCertificate));
+  const alternatives = documented.filter((needed) => !needed.some(isMissingCertificate));
+  const withReturned = alternatives.filter((needed) => needed.some(isUsable));
+  const complete =
+    (await firstOf(withReturned, (needed) => every(needed, isFilledIn(own)))) ??
+    (await firstOf(alternatives, isEnough)) ??
+    (await firstOf(withReturned, (needed) => every(needed, isThere(needed)))) ??
+    (await firstOf(alternatives, (needed) => every(needed, isThere(needed, new Map())))) ??
+    (await firstOf(alternatives, (needed) => every(needed, isThere(needed))));
+  const isNeeded = ({ required, security }: CredentialEntry) => !!(required || security.alternatives);
+  const isOptional = entries.some(({ security }) => security.optional) || !entries.some(isNeeded);
+  const nothing = { credentials: await place([]), needed: isOptional ? [[]] : documented, isComplete: isOptional };
+  if (complete) return [{ credentials: await place(complete), needed: [complete], isComplete: true }, nothing];
 
-  const allNeeded = entries.filter(({ security }) => security.alternatives === undefined);
-  const isSent = await firstOf(allNeeded, async (entry) => canGoAlone(entry, entries, returned) && isComplete([entry]));
-  return place(isSent ? allNeeded : []);
+  const started: PlacedCredentials[] = [];
+  for (const needed of new Set([...withReturned, ...alternatives, ...documented])) {
+    const chosen = needed.filter((entry) => !isMissingCertificate(entry));
+    if (!(await firstOf(chosen, isThere(chosen)))) continue;
+    started.push({ credentials: await place(chosen), needed: [needed], isComplete: false });
+  }
+  return [...started, nothing];
+}
+
+/** Whether an entry stands for a client certificate that is not set: no request carries it. */
+function isMissingCertificate({ security }: CredentialEntry): boolean {
+  return security.type === 'mutualTLS';
+}
+
+function isCookieHeader({ type, key }: ParameterMapper): boolean {
+  return type === 'header' && key.toLowerCase() === 'cookie';
 }
 
 async function firstOf<T>(items: T[], fits: (item: T) => Promise<boolean>): Promise<T | undefined> {
@@ -144,7 +173,7 @@ function withoutBlanks(placed: ResolvedSecurity): ResolvedSecurity {
 }
 
 /** Both groups of credentials; of two for one place, the one of the first group. Header names have no case. */
-export function mergeSecurity(first: ResolvedSecurity, others: ResolvedSecurity): ResolvedSecurity {
+function mergeSecurity(first: ResolvedSecurity, others: ResolvedSecurity): ResolvedSecurity {
   const headers = [...Object.entries(others.headers), ...Object.entries(first.headers)];
   const byName = new Map(headers.map((header) => [header[0].toLowerCase(), header]));
   return {
@@ -158,14 +187,14 @@ export function mergeSecurity(first: ResolvedSecurity, others: ResolvedSecurity)
 
 /** The entries of each alternative the operation takes, as if it took no other; all of them where it has no choice. */
 function alternativesOf(entries: CredentialEntry[], hasCertificate: boolean): CredentialEntry[][] {
-  const indexes = new Set(entries.flatMap(({ security }) => security.alternatives ?? []));
-  if (indexes.size === 0) return [entries];
-  const certificates = entries.flatMap(({ security }) => security.clientCertificates ?? []);
-  return [...indexes]
-    .filter((index) => hasCertificate || !certificates.some(({ alternatives }) => alternatives.includes(index)))
+  const indexes = entries.flatMap(({ security }) => security.alternatives ?? []);
+  if (indexes.length === 0) return [entries];
+  const certificates = entries[0].security.clientCertificates ?? [];
+  return [...new Set([...indexes, ...certificates.flatMap(({ alternatives }) => alternatives)])]
     .sort((first, second) => first - second)
-    .map((index) =>
-      entries.flatMap((entry) => {
+    .map((index) => {
+      const missing = certificates.filter(({ alternatives }) => !hasCertificate && alternatives.includes(index));
+      const credentials = entries.flatMap((entry) => {
         const { alternatives, alternativeScopes, scopes } = entry.security;
         const position = alternatives?.indexOf(index) ?? -1;
         const security = {
@@ -174,8 +203,13 @@ function alternativesOf(entries: CredentialEntry[], hasCertificate: boolean): Cr
           scopes: alternativeScopes?.[position] ?? scopes,
         };
         return position < 0 ? [] : [{ ...entry, security }];
-      }),
-    );
+      });
+      return [...missing.map(({ scheme }) => missingCertificate(scheme)), ...credentials];
+    });
+}
+
+function missingCertificate(scheme: string): CredentialEntry {
+  return { inputKey: scheme, type: 'body', key: scheme, security: { scheme, type: 'mutualTLS' } };
 }
 
 /** What is sent for a returned credential; `undefined` for a scheme that takes more than one text, such as digest. */
@@ -185,51 +219,42 @@ function sentValueOf({ type, httpScheme = 'bearer' }: SecurityParameterInfo, cre
   return httpScheme.toLowerCase() === 'basic' ? `Basic ${credential}` : undefined;
 }
 
-/** The context that fills each scheme from its returned credential, and only a scheme without one from `staticAuth`. */
+/** The context that fills each scheme from its returned credential, and only a scheme without one from the fallback. */
 function contextOf(
   entries: CredentialEntry[],
   returned: ReadonlyMap<string, string>,
-  staticAuth: Partial<SecurityContext>,
+  fallback: Partial<SecurityContext>,
 ): SecurityContext {
   const keySchemes = new Set(entries.flatMap(({ security }) => (security.type === 'apiKey' ? [security.scheme] : [])));
   const answers = new Map<string, ReturnType<NonNullable<SecurityContext['customResolver']>> | undefined>();
-  const askServer = (security: SecurityParameterInfo) => {
+  const askFallback = (security: SecurityParameterInfo) => {
     const question = JSON.stringify([security.scheme, security.scopes]);
-    if (!answers.has(question)) answers.set(question, staticAuth.customResolver?.(security));
+    if (!answers.has(question)) answers.set(question, fallback.customResolver?.(security));
     return answers.get(question);
   };
-  return createSecurityContext({
-    ...staticAuth,
+  const changed: SecurityContext = {
     cookies: undefined,
-    apiKey: keySchemes.size === 1 ? staticAuth.apiKey : undefined,
+    apiKey: keySchemes.size === 1 ? fallback.apiKey : undefined,
     customResolver: async (security) => {
       if (returned.has(security.scheme)) return sentValueOf(security, returned.get(security.scheme)) ?? '';
-      const cookie = security.apiKeyIn === 'cookie' ? ownValue(staticAuth.cookies, security.apiKeyName) : undefined;
-      return cookie ?? askServer(security);
+      const cookie = security.apiKeyIn === 'cookie' ? ownValue(fallback.cookies, security.apiKeyName) : undefined;
+      return cookie ?? askFallback(security);
     },
+  };
+  // The other fields are read from the fallback itself, which can be an object of a class
+  return new Proxy(changed, {
+    get: (_, name: keyof SecurityContext) => (Object.hasOwn(changed, name) ? changed[name] : fallback[name]),
   });
 }
 
-/** The cookies of `staticAuth` that are no credential of the operation, nor of another one in the document. */
+/** The cookies of the fallback that are no credential of the operation, nor of another one in the document. */
 function otherCookies(
   entries: CredentialEntry[],
-  { staticAuth, documentCookies }: CallerCredentials,
+  { fallback, documentCookies }: CallerCredentials,
 ): Record<string, string> {
   const isCredential = (name: string) =>
     documentCookies.has(name) || entries.some(({ type, key }) => type === 'cookie' && key === name);
-  return Object.fromEntries(Object.entries(staticAuth.cookies ?? {}).filter(([name]) => !isCredential(name)));
-}
-
-/** Whether a request goes out with this credential while another one it needs is missing, as in earlier versions. */
-function canGoAlone(
-  { security }: CredentialEntry,
-  entries: CredentialEntry[],
-  returned: ReadonlyMap<string, string>,
-): boolean {
-  if (!returned.has(security.scheme)) return true;
-  if (security.type === 'apiKey') return entries.filter((entry) => entry.security.type === 'apiKey').length === 1;
-  const hasBearer = entries.some((entry) => entry.security.httpScheme?.toLowerCase() === 'bearer');
-  return security.type !== 'openIdConnect' || hasBearer;
+  return Object.fromEntries(Object.entries(fallback.cookies ?? {}).filter(([name]) => !isCredential(name)));
 }
 
 function ownValue(values: Record<string, string> | undefined, name: string | undefined): string | undefined {

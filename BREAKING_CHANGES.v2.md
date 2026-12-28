@@ -6314,3 +6314,44 @@ OpenapiAdapter.init({ name: 'desk', url, baseUrl, additionalHeaders, authProvide
 ```
 
 **Automatic fix:** no
+
+## BC2-354: An OpenAPI operation is called only with every credential it needs
+
+**Package:** `@frontmcp/adapter-openapi` | **Category:** change | **Severity:** medium
+
+A tool of the OpenAPI adapter calls its operation only with every credential the operation needs. Where its `security` has alternatives, that is every credential of one of them. Otherwise the call fails with `Authentication required for tool '…'`, which names the missing schemes, and nothing is sent.
+
+- **What counts:** the credentials of `authProviderMapper`, `securityResolver`, `staticAuth`, `passthroughCallerToken` and the tool input, and what `additionalHeaders` and `headersMapper` set. The MCP client's token is used only without `staticAuth`, and when no `authProviderMapper` function returned a credential.
+- **The form of a header:** a header that `additionalHeaders` or a `headersMapper` sets counts only in the form its scheme names, such as `Bearer …` for a bearer scheme. For an API that takes `token …` there, make the scheme an API key with an overlay (`loadOptions.overlays`): `{ target: '$.components.securitySchemes.UserToken', update: { type: 'apiKey', in: 'header', name: 'Authorization' } }`. The credential is then the whole text, also where `authProviderMapper` returns it.
+- **What does not count:** a credential for an alternative that stays incomplete. It is not used for another alternative, and is not sent. So of `staticAuth`, only what the chosen alternative needs goes out, also of the cookies that the schemes of the operation name. `additionalHeaders` go out with every call.
+- **An operation that can be called without a credential** (`security: []`, or `{}` as an alternative) is also called without one.
+- **An alternative with a client certificate** (`mutualTLS`) counts only where `staticAuth` or `securityResolver` has a `clientCertificate`. With one entry in `security`, a missing one is not checked.
+- **`headersMapper`** can run several times for one call where credentials are missing.
+- **`resolveToolSecurity()`** throws the same error where a credential is missing. It does not count what a `headersMapper` would set.
+
+To change: return the missing credential from `authProviderMapper`, or set it with `additionalHeaders` or `headersMapper`. Where the document asks for a credential that the API does not need, take its scheme out with an overlay (`loadOptions.overlays`). Verify: one operation of each kind of `security` in the document answers.
+
+**Before:**
+
+```typescript
+// GET /reports has `security: [{ UserToken: [], AppKey: [] }]`
+OpenapiAdapter.init({
+  name: 'desk',
+  url,
+  baseUrl,
+  authProviderMapper: { UserToken: tokenOf, AppKey: () => undefined },
+});
+```
+
+**After:**
+
+```typescript
+OpenapiAdapter.init({
+  name: 'desk',
+  url,
+  baseUrl,
+  authProviderMapper: { UserToken: tokenOf, AppKey: () => appKey },
+});
+```
+
+**Automatic fix:** no

@@ -11,7 +11,12 @@ import {
 
 import { PublicMcpError, type FrontMcpContext } from '@frontmcp/sdk';
 
-import { holdsCredential, mergeSecurity, resolveCallerCredentials } from './openapi.call-credentials';
+import {
+  holdsCredential,
+  NO_CHOICE,
+  resolveCallerCredentials,
+  type PlacedCredentials,
+} from './openapi.call-credentials';
 import type { OpenApiAdapterOptions } from './openapi.types';
 
 /**
@@ -287,7 +292,7 @@ function schemeParametersOf(tools: McpOpenAPITool[]): Map<string, ParameterMappe
  * How a scheme with no `authProviderMapper` entry gets its credential from the request's own headers:
  * `'static'` when `additionalHeaders` carries it, `'per-request'` when `headersMapper` may set it (a
  * header or cookie scheme; it cannot set a query parameter), or `undefined` when neither can.
- * `assertRequestHasCredential` then checks each request as built.
+ * `firstCompleteRequest` then checks each request as built.
  */
 function headerCredentialSource(
   parameter: ParameterMapper | undefined,
@@ -366,32 +371,40 @@ export function formatMissingSecurityMappingsError(
     lines.push(
       '',
       `4. passthroughCallerToken: true, for the HTTP bearer schemes (${bearerSchemes.join(', ')}) only, and only if the API`,
-      "   accepts the MCP client's own token (same issuer and audience). It sends nothing for other schemes.",
+      "   accepts the MCP client's own token (same issuer and audience). It sends nothing for other schemes, and is used",
+      '   only without staticAuth, and when no authProviderMapper function returned a credential.',
     );
   }
   return lines.join('\n');
 }
 
-/**
- * The error for a call whose operation requires authentication and would be sent with no
- * credential for any of its security schemes.
- */
-function authenticationRequiredError(tool: McpOpenAPITool): Error {
-  const required = requiredSecurityOf(tool);
+/** The error for a call that has not every credential its operation needs: it names the schemes that are missing. */
+function authenticationRequiredError(
+  tool: McpOpenAPITool,
+  missing: ParameterMapper[],
+  { passthroughCallerToken }: Pick<OpenApiAdapterOptions, 'passthroughCallerToken'>,
+): Error {
+  const required = missing.flatMap(({ security }) => (security ? [security] : []));
   const schemes = [...new Map(required.map((security) => [security.scheme, security])).values()];
   const schemesStr = schemes.map((security) => `${security.scheme} (${security.type})`).join(', ') || 'unknown';
-  const first = schemes[0];
-  const firstScheme = first?.scheme ?? 'BearerAuth';
+  const first = schemes.find((security) => security.type !== 'mutualTLS');
   const field = credentialFieldOf(first);
   const bearerSchemes = schemes.filter(isBearerScheme).map((security) => security.scheme);
-  const solutions = [
-    `  1. Add authProviderMapper: { '${firstScheme}': (ctx) => getApiCredential(ctx) }, returning the ${field} issued for the API`,
-    `  2. Add securityResolver: async (tool, ctx) => ({ ${field}: await getApiCredential(ctx) })`,
-    `  3. Add staticAuth: { ${field}: process.env.API_CREDENTIAL }`,
-  ];
+  const solutions = first
+    ? [
+        `  1. Add authProviderMapper: { '${first.scheme}': (ctx) => getApiCredential(ctx) }, returning the ${field} issued for the API`,
+        `  2. Add securityResolver: async (tool, ctx) => ({ ${field}: await getApiCredential(ctx) })`,
+        `  3. Add staticAuth: { ${field}: process.env.API_CREDENTIAL }`,
+      ]
+    : [
+        '  1. Set clientCertificate in staticAuth or securityResolver, for a certificate that your HTTP client presents (either one turns passthroughCallerToken off)',
+      ];
   if (bearerSchemes.length > 0) {
+    const limits = `it fills ${bearerSchemes.join(', ')} only, only without staticAuth, and when no authProviderMapper function returned a credential`;
     solutions.push(
-      `  4. Set passthroughCallerToken: true, only if the API accepts the MCP client's own token (it fills ${bearerSchemes.join(', ')} only)`,
+      passthroughCallerToken
+        ? `  passthroughCallerToken is set: ${limits}`
+        : `  4. Set passthroughCallerToken: true, only if the API accepts the MCP client's own token (${limits})`,
     );
   }
   return new Error(
@@ -399,13 +412,6 @@ function authenticationRequiredError(tool: McpOpenAPITool): Error {
       `Required security schemes: ${schemesStr}\n` +
       `Solutions:\n` +
       solutions.join('\n'),
-  );
-}
-
-/** The mapper entries of an operation's security schemes. */
-function requiredSecurityOf(tool: McpOpenAPITool): SecurityParameterInfo[] {
-  return tool.mapper.flatMap(({ security, required }) =>
-    security && (required === true || security.alternatives) ? [security] : [],
   );
 }
 
@@ -442,25 +448,45 @@ function carriesSchemeParameter(mapper: ParameterMapper, url: URL, headers: Head
 }
 
 /**
- * Refuse a request, before it is sent, when its operation requires authentication and the request
- * carries no credential for any of the operation's security schemes.
+ * The first request that has every credential of the alternative it is built for. It is checked as built, after
+ * `additionalHeaders` and `headersMapper`, so a credential those set counts.
  *
- * `resolveToolSecurity` only checks that some credential source answered. That answer may not fit
- * the operation: `passthroughCallerToken` and a `staticAuth` holding only `jwt` fill the bearer
- * token, which an API key, basic, OAuth2 or OpenID Connect scheme never reads, so the request
- * would go out with no credential at all. The request is checked as built, after `additionalHeaders`
- * and `headersMapper`, so a key those set counts. An OpenAPI spec may accept any one of an
- * operation's schemes, so one is enough.
- *
- * @throws Error `Authentication required for tool '…'`
+ * @throws Error `Authentication required for tool '…'` when there is none, before anything is sent
  */
-export function assertRequestHasCredential(tool: McpOpenAPITool, url: string, headers: Headers): void {
-  const securityMappers = tool.mapper.filter((mapper) => mapper.security && mapper.required === true);
-  if (securityMappers.length === 0) return;
-  const parsedUrl = new URL(url);
-  if (!securityMappers.some((mapper) => carriesSchemeParameter(mapper, parsedUrl, headers))) {
-    throw authenticationRequiredError(tool);
+export function firstCompleteRequest<T extends { url: string; headers: Headers }>(
+  tool: McpOpenAPITool,
+  placed: PlacedCredentials[],
+  requestWith: (credentials: ResolvedSecurity) => T,
+  options: Pick<OpenApiAdapterOptions, 'passthroughCallerToken'>,
+): T {
+  let missing: ParameterMapper[] | undefined;
+  for (const { credentials, needed, isComplete } of placed) {
+    let request: T;
+    try {
+      request = requestWith(credentials);
+    } catch (error) {
+      // A `headersMapper` can fail without a header that only the first request had: the missing scheme says more
+      if (!missing) throw error;
+      continue;
+    }
+    const missingOf = needed.map((entries) => missingIn(entries, request, isComplete));
+    if (missingOf.some((entries) => entries.length === 0)) return request;
+    missing ??= missingOf.flat();
   }
+  throw authenticationRequiredError(tool, missing ?? tool.mapper, options);
+}
+
+/** The entries a request has no credential for. Where each has one, the one that is sent counts for all in its header. */
+function missingIn(
+  entries: ParameterMapper[],
+  { url, headers }: { url: string; headers: Headers },
+  isComplete: boolean,
+): ParameterMapper[] {
+  const parsedUrl = new URL(url);
+  const missing = entries.filter((entry) => !carriesSchemeParameter(entry, parsedUrl, headers));
+  const placeOf = ({ type, key }: ParameterMapper) => `${type} ${key.toLowerCase()}`;
+  const carried = new Set(entries.filter((entry) => !missing.includes(entry)).map(placeOf));
+  return isComplete ? missing.filter((entry) => !carried.has(placeOf(entry))) : missing;
 }
 
 /**
@@ -573,7 +599,7 @@ function validateCredentialSources(
     const passthroughFallback: string[] = [];
     // A scheme with no mapper entry is also covered when the request's own headers carry its
     // credential (`additionalHeaders`, or `headersMapper` for each request); the request-time check
-    // (`assertRequestHasCredential`) refuses an operation whose request ends up without it.
+    // (`firstCompleteRequest`) refuses an operation whose request ends up without it.
     const perRequestHeaders: string[] = [];
     const schemeParameters = schemeParametersOf(tools);
     for (const [scheme, security] of securitySchemes) {
@@ -605,14 +631,14 @@ function validateCredentialSources(
 
     if (perRequestHeaders.length > 0) {
       result.warnings.push(
-        `INFO: Security schemes with no authProviderMapper entry (${perRequestHeaders.join(', ')}) take their credential from headersMapper. An operation that requires only them is refused when headersMapper sets none.`,
+        `INFO: Security schemes with no authProviderMapper entry (${perRequestHeaders.join(', ')}) take their credential from headersMapper. An operation that needs one of them, also beside other schemes, is refused when headersMapper doesn't set it.`,
       );
     }
 
     withPassthroughRisk(result, securitySchemes, options);
     if (passthroughFallback.length > 0) {
       result.warnings.push(
-        `SECURITY WARNING: Security schemes with no authProviderMapper entry (${passthroughFallback.join(', ')}) get the MCP client's own token, because passthroughCallerToken is enabled.`,
+        `SECURITY WARNING: Security schemes with no authProviderMapper entry (${passthroughFallback.join(', ')}) get the MCP client's own token, because passthroughCallerToken is enabled, only without staticAuth, and when no authProviderMapper function returned a credential.`,
       );
     }
     return result;
@@ -635,7 +661,7 @@ function validateCredentialSources(
     result.securityRiskScore = 'medium';
     result.warnings.push(
       `SECURITY WARNING: The adapter has no credentials for the API for security schemes: ${unfilled.join(', ')}. ` +
-        `passthroughCallerToken sends only a bearer token, which these schemes don't use, so operations that require only them fail unless additionalHeaders or headersMapper sets their credential. ` +
+        `passthroughCallerToken sends only a bearer token, which these schemes don't use, so operations that need one of them, also beside a bearer scheme, fail unless additionalHeaders or headersMapper sets its credential. ` +
         `Configure authProviderMapper, securityResolver or staticAuth for them.`,
     );
   }
@@ -690,15 +716,21 @@ export interface ResolveToolSecurityRequest {
    * after): the model chooses them, so a prompt injection could otherwise swap in another account.
    */
   input?: Record<string, unknown>;
-  /**
-   * The caller checks the request it builds with `assertRequestHasCredential` (after
-   * `additionalHeaders` and `headersMapper`), so an operation is not refused here for a context with
-   * no credential: a header those set, or an input credential, may still supply it.
-   */
-  deferCredentialCheck?: boolean;
   /** The cookie names of the API key schemes in the document (`cookieKeysOf`). */
   documentCookies?: ReadonlySet<string>;
 }
+
+/** The options a call takes its credentials from. */
+type CredentialOptions = Pick<
+  OpenApiAdapterOptions,
+  | 'securityResolver'
+  | 'authProviderMapper'
+  | 'staticAuth'
+  | 'passthroughCallerToken'
+  | 'generateOptions'
+  | 'securitySchemesInInput'
+  | 'additionalHeaders'
+>;
 
 /**
  * Resolve security for an OpenAPI tool with validation
@@ -706,70 +738,40 @@ export interface ResolveToolSecurityRequest {
  * @param tool - OpenAPI tool with mapper
  * @param ctx - FrontMCP request context with authInfo, sessionId, traceId, etc.
  * @param options - Adapter options with auth configuration
- * @param request - The call's input, and whether the caller checks the built request itself
+ * @param request - The call's input
  * @returns Resolved security (headers, query params, etc.)
- * @throws Error if security cannot be resolved
+ * @throws Error if a credential the operation needs is missing
  */
 export async function resolveToolSecurity(
   tool: McpOpenAPITool,
   ctx: FrontMcpContext,
-  options: Pick<
-    OpenApiAdapterOptions,
-    | 'securityResolver'
-    | 'authProviderMapper'
-    | 'staticAuth'
-    | 'passthroughCallerToken'
-    | 'generateOptions'
-    | 'securitySchemesInInput'
-    | 'additionalHeaders'
-    | 'headersMapper'
-  >,
+  options: CredentialOptions,
   request: ResolveToolSecurityRequest = {},
 ): Promise<ResolvedSecurity> {
-  const securityResolver = new SecurityResolver();
+  const placed = await placeCredentials(tool, ctx, options, request);
+  const complete = placed.find(({ isComplete }) => isComplete);
+  if (complete) return complete.credentials;
+  const needed = placed.flatMap((credentials) => credentials.needed.flat());
+  throw authenticationRequiredError(tool, needed, options);
+}
+
+/** The credentials to build the request of a call with, in this order, for `firstCompleteRequest`. */
+export async function placeCredentials(
+  tool: McpOpenAPITool,
+  ctx: FrontMcpContext,
+  options: CredentialOptions,
+  request: ResolveToolSecurityRequest,
+): Promise<PlacedCredentials[]> {
   const returned = new Map<string, string>();
   const securityContext = await securityContextOf(tool, ctx, options, returned);
-
-  // Validate that we have auth for this tool
-  const hasAuth =
-    securityContext.jwt ||
-    securityContext.apiKey ||
-    securityContext.basic ||
-    securityContext.oauth2Token ||
-    (securityContext.apiKeys && Object.keys(securityContext.apiKeys).length > 0) ||
-    (securityContext.customHeaders && Object.keys(securityContext.customHeaders).length > 0);
-
-  // Check if this tool requires security
-  // A tool requires security ONLY if a mapper has security with required=true
-  // Optional security schemes (required=false or undefined) should not block requests
-  const requiresSecurity = tool.mapper.some((m) => m.security && m.required === true);
-
-  // Credentials the tool input carries for its schemes (`includeSecurityInInput`,
-  // `securitySchemesInInput`) count like any other, but only where the server supplies none: the
-  // model chooses them. `additionalHeaders` and `headersMapper` set their headers over these too.
-  const fromInput = await resolveInputSecurity(tool, request.input ?? {}, options, securityResolver);
-
-  // A credential may still not fit the operation's schemes (a bearer token for an API-key scheme),
-  // and a header `additionalHeaders` or `headersMapper` sets may supply one: a caller that builds the
-  // request checks it with `assertRequestHasCredential` and defers this check.
-  if (requiresSecurity && !hasAuth && fromInput.size === 0 && !request.deferCredentialCheck) {
-    throw authenticationRequiredError(tool);
-  }
-
-  if (returned.size > 0) {
-    const chosen = await resolveCallerCredentials(tool.mapper, {
-      returned,
-      staticAuth: options.staticAuth ?? {},
-      fromInput,
-      isInHeaders: (entry) => isInAdditionalHeaders(entry, options),
-      canBeCompleted: options.headersMapper !== undefined,
-      documentCookies: request.documentCookies ?? new Set(),
-    });
-    if (!chosen) throw authenticationRequiredError(tool);
-    return chosen;
-  }
-  const resolved = await securityResolver.resolve(tool.mapper, securityContext);
-  return [...fromInput.values()].reduceRight((merged, input) => mergeSecurity(merged, input), resolved);
+  const hasReturned = returned.size > 0;
+  return resolveCallerCredentials(tool.mapper, {
+    returned,
+    fallback: hasReturned ? (options.staticAuth ?? {}) : securityContext,
+    fromInput: await resolveInputSecurity(tool, request.input ?? {}, options, new SecurityResolver()),
+    isInHeaders: (entry) => isInAdditionalHeaders(entry, options),
+    documentCookies: (hasReturned && request.documentCookies) || new Set(),
+  });
 }
 
 /**
@@ -849,7 +851,8 @@ async function resolveInputSecurity(
     if (/[\r\n\x00\f\v]/.test(value)) refuse('contains control characters (possible header injection attack)');
     const context = inputCredentialContext(security, value);
     if (!context) continue;
-    const one = await securityResolver.resolve([mapper], createSecurityContext(context)).catch((error: unknown) => {
+    const alone = { ...mapper, security: { ...security, ...NO_CHOICE } };
+    const one = await securityResolver.resolve([alone], createSecurityContext(context)).catch((error: unknown) => {
       if (error instanceof RequestBuildError) refuse(`contains characters a ${mapper.type} cannot carry`);
       throw error;
     });

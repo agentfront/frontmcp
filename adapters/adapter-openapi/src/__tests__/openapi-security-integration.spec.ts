@@ -348,6 +348,30 @@ describe('OpenAPI Security Integration (Real SecurityResolver)', () => {
       expect(security.headers['Authorization']).toBe('Bearer custom-resolver-token');
     });
 
+    it.each([
+      [undefined, null],
+      [{ region: 'eu' }, 'region=eu'],
+    ])('takes the credential of a class with a private field, with the cookies %j', async (cookies, sent) => {
+      class SignedInUser {
+        #token = 'user-token';
+        cookies = cookies;
+        get jwt() {
+          return this.#token;
+        }
+        customResolver() {
+          return `Bearer ${this.#token}`;
+        }
+      }
+      const tool = createBearerAuthTool();
+      const securityResolver = () => new SignedInUser();
+      const security = await resolveToolSecurity(tool, createMockContext({}), { securityResolver });
+
+      const { headers } = buildRequest(tool, {}, security, 'https://api.example.com');
+
+      expect(headers.get('Authorization')).toBe('Bearer user-token');
+      expect(headers.get('Cookie')).toBe(sent);
+    });
+
     it('should prioritize securityResolver over staticAuth', async () => {
       const tool = createBearerAuthTool();
       const ctx = createMockContext({});

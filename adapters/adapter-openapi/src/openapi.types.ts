@@ -691,6 +691,7 @@ interface BaseOptions {
    * For example, mapping tenantId from authenticated session payload to
    * a specific header, this key will be hidden to mcp clients
    * and filled by the adapter before sending the request to the API.
+   * Where credentials are missing, it can run several times for one call.
    * @param ctx - FrontMCP request context with authInfo, sessionId, traceId, etc.
    * @param headers
    */
@@ -781,8 +782,8 @@ interface BaseOptions {
   staticAuth?: Partial<SecurityContext>;
 
   /**
-   * Forward the MCP client's own bearer token (`ctx.authInfo.token`) to the API when no other
-   * credential source (`authProviderMapper`, `staticAuth`) supplied a credential.
+   * Forward the MCP client's own bearer token (`ctx.authInfo.token`) to the API, only without
+   * `staticAuth`, and when no `authProviderMapper` function returned a credential.
    *
    * Off by default: the caller's token was issued for this MCP server, and sending it to another
    * service is token passthrough, which the MCP specification forbids. Without this option an
@@ -790,8 +791,9 @@ interface BaseOptions {
    * Enable it only when the API is meant to accept the same token (same issuer and audience).
    * The token is sent as the bearer token (`jwt`), so it fills only HTTP bearer schemes: it also
    * covers such a scheme when it has no `authProviderMapper` entry (otherwise refused at startup),
-   * and an operation whose schemes are all of other types (API key, basic, OAuth2, OpenID
-   * Connect) still fails with `Authentication required for tool '…'`.
+   * and an operation that needs a scheme of another type (API key, basic, OAuth2, OpenID
+   * Connect), also beside a bearer one, still fails with `Authentication required for tool '…'`
+   * unless another option has its credential.
    *
    * @default false
    */

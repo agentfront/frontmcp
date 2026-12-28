@@ -1,5 +1,5 @@
 /**
- * `assertRequestHasCredential` checks the request as built, after `additionalHeaders` and
+ * `firstCompleteRequest` checks the request as built, after `additionalHeaders` and
  * `headersMapper`. An `Authorization` header counts for an HTTP, OAuth2 or OpenID Connect scheme
  * only when it carries that scheme's credential: `Bearer attacker-token` set by a `headersMapper`
  * is no HTTP Basic credential. A header API key only has to be present.
@@ -7,7 +7,7 @@
 
 import type { McpOpenAPITool } from 'mcp-from-openapi';
 
-import { assertRequestHasCredential } from '../openapi.security';
+import { firstCompleteRequest } from '../openapi.security';
 
 type Security = { scheme: string; type: string; httpScheme?: string };
 
@@ -19,9 +19,17 @@ function toolWith(security: Security, key = 'Authorization'): McpOpenAPITool {
 }
 
 const URL_ = 'https://api.example.com/op';
+function assertRequestHasCredential(tool: McpOpenAPITool, url: string, headers: Headers): void {
+  const placed = {
+    credentials: { headers: {}, query: {}, cookies: {} },
+    needed: [tool.mapper as never],
+    isComplete: false,
+  };
+  firstCompleteRequest(tool, [placed], () => ({ url, headers }), {});
+}
 const withAuthorization = (value: string) => new Headers({ Authorization: value });
 
-describe('assertRequestHasCredential: the Authorization header must fit the scheme', () => {
+describe('firstCompleteRequest: the Authorization header must fit the scheme', () => {
   const basic = toolWith({ scheme: 'BasicAuth', type: 'http', httpScheme: 'basic' });
   const bearer = toolWith({ scheme: 'BearerAuth', type: 'http', httpScheme: 'bearer' });
   const oauth2 = toolWith({ scheme: 'OAuth', type: 'oauth2' });

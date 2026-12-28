@@ -1,9 +1,8 @@
 /**
  * Unit tests for OpenAPI security functions
  *
- * These tests mock SecurityResolver to test createSecurityContextFromAuth
- * in isolation. For end-to-end security flow tests (including actual
- * Authorization header generation), see openapi-security-integration.spec.ts
+ * For end-to-end security flow tests (including actual Authorization header
+ * generation), see openapi-security-integration.spec.ts
  */
 
 import type { McpOpenAPITool } from 'mcp-from-openapi';
@@ -18,15 +17,8 @@ import {
   validateSecurityConfiguration,
 } from '../openapi.security';
 
-// Mock mcp-from-openapi
 jest.mock('mcp-from-openapi', () => ({
-  SecurityResolver: jest.fn().mockImplementation(() => ({
-    resolve: jest.fn().mockImplementation(async (mappers: { type: string; key: string }[]) => ({
-      headers: {},
-      query: Object.fromEntries(mappers.flatMap(({ type, key }) => (type === 'query' ? [[key, 'credential']] : []))),
-      cookies: {},
-    })),
-  })),
+  ...jest.requireActual('mcp-from-openapi'),
   createSecurityContext: jest.fn((context) => context),
 }));
 
