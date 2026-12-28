@@ -118,6 +118,26 @@ describe('writeModuleLocation', () => {
     ]);
   });
 
+  it('names the module folder to a declaration of a namespace import from a module that exports it again', () => {
+    const code = [
+      `import * as barrel from './sdk-barrel.js';`,
+      `import * as aliased from '@app/sdk';`,
+      `import * as other from 'other';`,
+      `export const a = await barrel.skillDir('./a');`,
+      `export const b = aliased.skill({ name: 'b' });`,
+      `export const c = other.skill({ name: 'c' });`,
+      ``,
+    ].join('\n');
+    const emittedPathOf = (specifier: string) => (specifier === '@app/sdk' ? './sdk.js' : undefined);
+    const declared = (name: string) => `__frontmcpDeclaredIn("/frontmcp-project/src/my tools", ${name})`;
+
+    expect(located(code, emittedPathOf).split('\n').slice(3, 6)).toEqual([
+      `export const a = await ${declared('barrel.skillDir')}('./a');`,
+      `export const b = ${declared('aliased.skill')}({ name: 'b' });`,
+      `export const c = other.skill({ name: 'c' });`,
+    ]);
+  });
+
   it('keeps the comment that names the source map last', () => {
     const code = `import { skill } from '@frontmcp/sdk';\nexport const a = skill({});\n//# sourceMappingURL=a.js.map`;
 

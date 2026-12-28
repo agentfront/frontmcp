@@ -191,6 +191,19 @@ describe('the skill files of a bundle', () => {
     expect(await answersFor(ROOT, path)).toEqual(onDisk);
   });
 
+  it('tells the size of a file without reading it', async () => {
+    registerBundledFiles(await bundleOf(project));
+    const readBytes = jest.spyOn(Buffer, 'from');
+
+    try {
+      const { size } = await skillFiles.stat(`${ROOT}/skills/handbook/assets/logo.png`);
+      expect(size).toBe(LOGO.byteLength);
+      expect(readBytes).not.toHaveBeenCalled();
+    } finally {
+      readBytes.mockRestore();
+    }
+  });
+
   it('names a file it does not hold, and where to look', async () => {
     registerBundledFiles(await bundleOf(project));
 

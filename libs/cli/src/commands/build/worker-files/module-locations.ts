@@ -79,12 +79,12 @@ function locationEdits(ts: TypeScript, parsed: ParsedSource, location: ModuleLoc
   return edits;
 }
 
-/** `sdk` in `import * as sdk from '@frontmcp/sdk'`. */
-function namespaceBindings(ts: TypeScript, { sourceFile }: ParsedSource): Identifier[] {
+/** `sdk` in `import * as sdk from '@frontmcp/sdk'`, for an import from one of `modules`. */
+function namespaceBindings(ts: TypeScript, { sourceFile }: ParsedSource, modules: string[]): Identifier[] {
   return sourceFile.statements.flatMap((statement) => {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) return [];
     const bindings = statement.importClause?.namedBindings;
-    const isNamespace = statement.moduleSpecifier.text === SDK && bindings && ts.isNamespaceImport(bindings);
+    const isNamespace = bindings && ts.isNamespaceImport(bindings) && modules.includes(statement.moduleSpecifier.text);
     return isNamespace ? [bindings.name] : [];
   });
 }
@@ -110,7 +110,7 @@ function declarationEdits(
   const named: Node[] = DECLARATIONS.flatMap((name) => importedBindings(ts, sourceFile, modules, name)).flatMap(
     (binding) => referencesTo(ts, parsed, binding),
   );
-  const ofNamespace = namespaceBindings(ts, parsed)
+  const ofNamespace = namespaceBindings(ts, parsed, modules)
     .flatMap((binding) => referencesTo(ts, parsed, binding))
     .map(({ parent }) => parent)
     .filter((node) => ts.isPropertyAccessExpression(node) && DECLARATIONS.includes(node.name.text));
