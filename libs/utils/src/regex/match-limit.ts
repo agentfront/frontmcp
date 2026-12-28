@@ -60,21 +60,31 @@ export function uncountedKeywordIn(schema: unknown, reader?: SchemaReader): Keyw
   return matchLimitCheck(schema, reader)?.uncounted;
 }
 
-/** The keywords below which a pattern decides more than its own text. */
-const DECIDED_BY_PATTERNS = /"(?:oneOf|contains|not|if|patternProperties|dependentSchemas|unevaluated\w+)":/;
+/** The keywords below which a pattern decides more than its own text, and those for what no other keyword matched. */
+const DECIDING = ['oneOf', 'contains', 'not', 'if'];
+const UNEVALUATED = ['unevaluatedItems', 'unevaluatedProperties'];
+const REFERRING = ['$ref', '$dynamicRef', '$recursiveRef'];
 
-/** A copy of a schema without its patterns, for its other checks; undefined where a pattern can decide those too. */
-export function schemaWithoutPatterns(schema: unknown): unknown {
-  const compared = new Set<unknown>();
-  let isValueChanged = false;
-  const json = JSON.stringify(schema, function (this: unknown, key: string, value: unknown) {
-    const isCompared = compared.has(this);
-    if (isCompared || key === 'const' || key === 'enum') compared.add(value);
-    if (key !== 'pattern' || typeof value !== 'string') return value;
-    isValueChanged ||= isCompared;
-    return undefined;
-  });
-  return isValueChanged || DECIDED_BY_PATTERNS.test(json) ? undefined : JSON.parse(json);
+/**
+ * A copy of a schema without its patterns, for its other checks. Undefined where a pattern can decide those too, and where
+ * one can stay: in `patternProperties`, or in a value such as a `default` that a reference leads to.
+ */
+export function schemaWithoutPatterns(schema: unknown, reader?: SchemaReader): unknown {
+  const copy: unknown = JSON.parse(JSON.stringify(schema));
+  const parts = partsOf(schemasIn(copy));
+  const deciding = partsOf(schemasIn(parts.map((part) => DECIDING.map((keyword) => part[keyword]))));
+  const hasOne = (schemas: Json[], keywords: string[]) =>
+    schemas.some((part) => keywords.some((keyword) => part[keyword] !== undefined));
+
+  const withPattern = parts.filter((part) => typeof part['pattern'] === 'string');
+  const isDecidedByOne = hasOne(deciding, ['pattern', ...REFERRING]) || hasOne(parts, UNEVALUATED);
+  if (hasOne(parts, ['patternProperties']) || (withPattern.length > 0 && isDecidedByOne)) return undefined;
+
+  for (const part of withPattern) delete part['pattern'];
+  const references = readReferences(copy, reader);
+  if ('unread' in references) return matchLimitCheck(copy, reader) ? undefined : copy;
+  const known = new Set<unknown>([true, false, ...parts]);
+  return [...references.targets.values()].every((target) => known.has(target)) ? copy : undefined;
 }
 
 /** The keywords with a value, not a schema, and those with a schema for each name. */

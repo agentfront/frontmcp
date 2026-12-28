@@ -118,6 +118,25 @@ describe('the check of what a remote tool answers', () => {
     ]);
   });
 
+  it('checks the types of an answer beside a text that reaches the step limit of its pattern', async () => {
+    const properties = { text: { type: 'string', pattern: '[a-z]+@' }, size: { type: 'integer' } };
+    const outputSchema = { type: 'object', properties: { total: { type: 'object', properties } } };
+    secondPage = [{ name: 'quote', inputSchema: { type: 'object' }, outputSchema }];
+    await service.discoverCapabilities('shop');
+    const text = 'a'.repeat(40_000);
+    const quote = (total: unknown) => service.callTool('shop', 'quote', { total });
+
+    const { structuredContent } = await quote({ text, size: 3 });
+    expect(structuredContent).toEqual({ total: { text, size: 3 } });
+    await expect(quote({ text, size: 'three' })).rejects.toThrow('data/total/size must be integer');
+    await expect(quote({ text: 'a', size: 3 })).rejects.toThrow('must match pattern');
+    const warnings = jest.mocked(logger.warn).mock.calls.map(([line]) => line);
+    expect(warnings.filter((line) => line.includes('its output schema'))).toEqual([
+      'The remote app "shop" has a tool whose answers are checked without the patterns of its output schema: ' +
+        'those with a text that reaches the step limit of a pattern',
+    ]);
+  });
+
   it('leaves out a tool whose output schema refers to one of another page, and that tool only', async () => {
     const inputSchema = { type: 'object' };
     secondPage = [

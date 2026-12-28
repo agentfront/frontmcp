@@ -71,8 +71,8 @@ interface CallInput {
 
 /**
  * The input with its schema's defaults filled in, and a required parameter that is absent or `null` given its spec
- * default, as `buildRequest` sends it. What is filled in is checked, and gets the defaults of its own, as a value of the
- * caller does.
+ * default, as `buildRequest` sends it. The schema is applied twice, so an object that is a default gets its own ones too,
+ * one level deep.
  */
 export function callInputOf(entry: HiddenOpEntry, input: Record<string, unknown>): CallInput {
   const { inputFor } = getCompiledOpSchemas(entry.op);
@@ -89,7 +89,7 @@ function withRequiredDefaults(entry: HiddenOpEntry, input: Record<string, unknow
   const properties = (entry.op.inputSchema['properties'] ?? {}) as Record<string, { default?: unknown } | null>;
   for (const mapper of entry.op.mapper) {
     if (mapper.security || !mapper.required) continue;
-    const value = effective[mapper.inputKey];
+    const value = Object.hasOwn(effective, mapper.inputKey) ? effective[mapper.inputKey] : undefined;
     const specDefault = properties[mapper.inputKey]?.default;
     if ((value === undefined || value === null) && specDefault !== undefined) {
       effective[mapper.inputKey] = specDefault;

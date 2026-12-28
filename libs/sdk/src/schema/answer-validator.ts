@@ -5,6 +5,7 @@ import type { FrontMcpLogger } from '../common';
 
 const MAX_WARNINGS = 20;
 const MAX_WARNING_LENGTH = 300;
+const LIMIT_REACHED = 'those with a text that reaches the step limit of a pattern';
 
 type Schema = Parameters<AjvJsonSchemaValidator['getValidator']>[0];
 
@@ -29,7 +30,7 @@ export async function answerValidator(
   });
   const checkWithoutPatterns = <Value>(schema: Schema, message: string) => {
     try {
-      const rest = schemaWithoutPatterns(schema);
+      const rest = schemaWithoutPatterns(schema, 'ajv');
       const check = rest ? new AjvJsonSchemaValidator().getValidator<Value>(rest) : undefined;
       warnOnce(message, check ? 'are checked without the patterns of' : undefined);
       return check ?? unchecked<Value>;
@@ -47,17 +48,15 @@ export async function answerValidator(
       }
       try {
         const check = validator.getValidator<Value>(schema);
-        let limit: { unmatchedIn?: MatchLimitCheck; checkOfRest?: typeof check } | undefined;
+        let limit: { unmatchedIn?: MatchLimitCheck } | undefined;
+        let checkOfRest: typeof check | undefined;
         return (value: unknown) => {
-          if (!limit) {
-            limit = { unmatchedIn: matchLimitCheck(schema, 'ajv') };
-            const uncounted = limit.unmatchedIn?.uncounted && limit.unmatchedIn(value);
-            if (uncounted) limit.checkOfRest = checkWithoutPatterns<Value>(schema, uncounted.message);
-          }
-          if (limit.checkOfRest) return limit.checkOfRest(value);
-          if (!limit.unmatchedIn?.(value)) return check(value);
-          warnOnce('a text reaches the step limit of a pattern of it');
-          return unchecked<Value>(value);
+          limit ??= { unmatchedIn: matchLimitCheck(schema, 'ajv') };
+          const unmatched = limit.unmatchedIn?.(value);
+          if (!unmatched) return check(value);
+          const reason = limit.unmatchedIn?.uncounted ? unmatched.message : LIMIT_REACHED;
+          checkOfRest ??= checkWithoutPatterns<Value>(schema, reason);
+          return checkOfRest(value);
         };
       } catch (error) {
         // Told by its field, as a bundle can hold more than one copy of Ajv's error class

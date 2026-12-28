@@ -30,6 +30,23 @@ describe('schema-cache', () => {
     }
   });
 
+  it('checks the rest of an answer where a definition with a pattern stands in a oneOf too', () => {
+    const word = { $ref: '#/$defs/word' };
+    const outputSchema = {
+      $defs: { word: { type: 'string', pattern: '[a-z]+@' } },
+      type: 'object',
+      properties: { word, other: { oneOf: [word, { type: 'integer' }] }, size: { type: 'integer' } },
+    };
+    const { outputFor } = getCompiledOpSchemas({ inputSchema: {}, outputSchema });
+    const isTaken = (answer: Record<string, unknown>) => outputFor(answer).safeParse(answer).success;
+    const text = 'a'.repeat(40_000);
+
+    expect(isTaken({ word: text, other: text, size: 1 })).toBe(true);
+    expect(isTaken({ word: text, size: 'big' })).toBe(false);
+    expect(isTaken({ word: text, other: true })).toBe(false);
+    expect(isTaken({ word: 'a', size: 1 })).toBe(false);
+  });
+
   it('rejects missing required fields on the input schema', () => {
     const { input } = getCompiledOpSchemas({
       inputSchema: {

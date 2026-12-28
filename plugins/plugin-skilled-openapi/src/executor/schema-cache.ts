@@ -76,7 +76,7 @@ export function uncheckedInputsOf({ inputSchema }: OperationSchemas): { all: boo
   return { all: compileOne(schema as OperationSchemas['inputSchema']).failed, places: unchecked };
 }
 
-function compilePicker(jsonSchema: Record<string, unknown>, undecided: CompiledSchema) {
+function compilePicker(jsonSchema: Record<string, unknown>, undecided?: CompiledSchema) {
   const { schema, failed } = compileOne(jsonSchema);
   if (failed) return { schema, failed, schemaFor: () => schema };
   const compile = (rest: unknown) => compileOne(rest as Record<string, unknown>).schema;
@@ -94,7 +94,7 @@ export function getCompiledOpSchemas(operation: OperationSchemas): CompiledOpSch
 
   const inputSchema = withoutUnresolvedRefs(operation.inputSchema).schema as OperationSchemas['inputSchema'];
   const input = compilePicker(inputSchema, z.never(STEP_LIMIT_REACHED));
-  const output = compilePicker(operation.outputSchema, z.unknown());
+  const output = compilePicker(operation.outputSchema);
   const value: CompiledOpSchemas = {
     input: input.schema,
     output: output.schema,

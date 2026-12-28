@@ -472,32 +472,53 @@ describe('matchLimitCheck, for a value in a schema', () => {
 });
 
 describe('schemaWithoutPatterns', () => {
-  it('leaves out the patterns, and nothing else', () => {
-    const schema = {
-      $defs: { a: { $anchor: 'a', type: 'string', pattern: '^a' } },
-      properties: { pattern: { type: 'string', pattern: '^b', maxLength: 3 }, a: { $ref: '#a' } },
-      required: ['pattern'],
-      enum: [null, { a: '^a' }],
-    };
+  const patterned = { type: 'string', pattern: '^a' };
+  const values = { const: { pattern: '^a' }, enum: [null, { not: { pattern: '^a' } }], default: { pattern: '^a' } };
 
-    expect(schemaWithoutPatterns(schema)).toEqual({
-      $defs: { a: { $anchor: 'a', type: 'string' } },
-      properties: { pattern: { type: 'string', maxLength: 3 }, a: { $ref: '#a' } },
-      required: ['pattern'],
-      enum: [null, { a: '^a' }],
-    });
+  it.each<[string, Json, Json]>([
+    ['beside other keywords', { ...patterned, maxLength: 3 }, { type: 'string', maxLength: 3 }],
+    [
+      'in a definition',
+      { $defs: { a: patterned }, $ref: '#/$defs/a' },
+      { $defs: { a: { type: 'string' } }, $ref: '#/$defs/a' },
+    ],
+    [
+      'beside a oneOf without one',
+      { oneOf: [{}, false], items: patterned },
+      { oneOf: [{}, false], items: { type: 'string' } },
+    ],
+    ['in dependentSchemas', { dependentSchemas: { a: patterned } }, { dependentSchemas: { a: { type: 'string' } } }],
+    [
+      'in properties with the names of keywords',
+      { properties: { not: patterned, const: patterned, pattern: patterned }, required: ['pattern'] },
+      {
+        properties: { not: { type: 'string' }, const: { type: 'string' }, pattern: { type: 'string' } },
+        required: ['pattern'],
+      },
+    ],
+    ['but not in a value', { ...values, items: patterned }, { ...values, items: { type: 'string' } }],
+  ])('leaves out a pattern %s', (_place, schema, rest) => {
+    expect(schemaWithoutPatterns(schema, 'ajv')).toEqual(rest);
+  });
+
+  it('keeps a schema without patterns as it is', () => {
+    const schema = { $defs: { a: { type: 'string' } }, not: { $ref: '#/$defs/a' }, unevaluatedProperties: false };
+
+    expect(schemaWithoutPatterns(schema, 'ajv')).toEqual(schema);
   });
 
   it.each<Json>([
-    { oneOf: [{ pattern: '^a' }, {}] },
-    { items: { not: { pattern: '^a' } } },
-    { contains: { pattern: '^a' } },
+    { oneOf: [patterned, {}] },
+    { items: { not: { properties: { a: patterned } } } },
+    { contains: patterned },
+    { if: patterned, then: false },
+    { $defs: { a: patterned }, oneOf: [{ $ref: '#/$defs/a' }, {}] },
+    { not: { $dynamicRef: '#a' }, items: patterned },
+    { properties: { a: patterned }, unevaluatedProperties: false },
     { patternProperties: { '^a': false } },
-    { const: { pattern: '^a' } },
-    { enum: [{ pattern: '^a' }] },
-    { enum: [null, { pattern: '^a' }] },
-    { const: ['a', [{ b: { pattern: '^a' } }]] },
-  ])('has none for %j, where the pattern decides more than its text', (schema) => {
-    expect(schemaWithoutPatterns(schema)).toBeUndefined();
+    { default: patterned, items: { $ref: '#/default' } },
+    { default: { pattern: SLOW }, items: { $recursiveRef: '#' } },
+  ])('has none for %j, where a pattern decides more than its text or stays', (schema) => {
+    expect(schemaWithoutPatterns(schema, 'ajv')).toBeUndefined();
   });
 });
