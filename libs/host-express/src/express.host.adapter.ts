@@ -23,6 +23,7 @@ const {
   HttpListener,
   isJson,
   isUrlencoded,
+  joinSmallPieces,
   keepBodyBytes,
   markCorsPreflight,
   planHostValidation,
@@ -106,6 +107,10 @@ export class ExpressHostAdapter extends HostServerAdapter {
 
     const jsonLimit = options?.bodyLimit ?? DEFAULT_EXPRESS_BODY_LIMIT;
     const formLimit = options?.urlencodedLimit ?? jsonLimit;
+    this.app.use((req, _res, next) => {
+      if (isUrlencoded(req) || isJson(req)) joinSmallPieces(req);
+      next();
+    });
     this.app.use(express.urlencoded({ extended: true, limit: formLimit, type: isUrlencoded, verify: keepBodyBytes }));
     this.app.use(utf8JsonParser(jsonLimit));
     this.app.use(express.json({ limit: jsonLimit, type: isJson, verify: keepBodyBytes }));

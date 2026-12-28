@@ -1,3 +1,5 @@
+import { ReceivedBytes } from './received-bytes';
+
 /**
  * Read an HTTP response body without holding more than a set number of bytes.
  *
@@ -32,17 +34,6 @@ function checkLimit(maxBytes: number): void {
   if (!Number.isFinite(maxBytes) || maxBytes < 0) {
     throw new RangeError(`maxBytes must be a non-negative finite number, got ${maxBytes}`);
   }
-}
-
-function concat(chunks: Uint8Array[], total: number): Uint8Array {
-  if (chunks.length === 1) return chunks[0];
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return out;
 }
 
 /**
@@ -93,7 +84,7 @@ export async function readBodyWithLimit(response: LimitedBodySource, maxBytes: n
   }
 
   const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
+  const received = new ReceivedBytes(maxBytes);
   let total = 0;
   try {
     for (;;) {
@@ -104,12 +95,12 @@ export async function readBodyWithLimit(response: LimitedBodySource, maxBytes: n
         await reader.cancel().catch(() => undefined);
         throw new ResponseTooLargeError(maxBytes);
       }
-      chunks.push(value);
+      received.add(value);
     }
   } finally {
     reader.releaseLock();
   }
-  return concat(chunks, total);
+  return received.take();
 }
 
 /**
