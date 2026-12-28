@@ -105,6 +105,15 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('jobs.store and id
     expect(await charge(second, BOB)).toMatchObject({ structuredContent: { charge: 2, amount: 40 } });
   });
 
+  it('runs a call with the key a caller used at a server of another name', async () => {
+    const other = await startServer({ ...options, info: { name: 'front-desk', version: '1.0.0' } });
+    for (const server of [await startServer(options), other]) {
+      await callTool(server, ALICE, 'charge', { amount: 40 }, { [IDEMPOTENCY_KEY_META]: 'order-1' });
+    }
+
+    expect(charges).toBe(2);
+  });
+
   it.each([
     ['jobs.store', { jobs: options.jobs }],
     ['idempotency.store', { idempotency: options.idempotency, jobs: { enabled: false } }],

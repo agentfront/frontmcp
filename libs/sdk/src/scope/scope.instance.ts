@@ -2017,6 +2017,7 @@ export class Scope extends ScopeEntry {
     this.idempotencyLedgerPromise ??= (async () => {
       const { openIdempotencyLedger } = await import('../tool/idempotency/idempotency-store.js');
       const { ledger, close } = await openIdempotencyLedger({
+        serverName: this.metadata.info.name,
         idempotency: this.metadata.idempotency,
         redis: this.metadata.redis,
         sqlite: this.idempotencySqlite,
