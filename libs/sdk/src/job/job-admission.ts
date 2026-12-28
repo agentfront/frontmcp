@@ -1,10 +1,14 @@
 import { getHostname, randomUUID } from '@frontmcp/utils';
 
 import { JobAdmissionLostError, JobAdmissionTimeoutError, JobStoreNotSupportedError } from '../errors';
+import type { JobStateStoreResult } from './store/job-state-store.factory';
 import type { JobStateStore } from './store/job-state.interface';
 
 /** How long an attempt waits, at most, between two checks for a slot (free memory is polled). */
 const RECHECK_MS = 250;
+
+/** The same on a Worker's store, where each check is a query of the request that waits. */
+const WORKER_STORE_RECHECK_MS = 1_000;
 
 const BYTES_PER_MB = 1024 * 1024;
 
@@ -202,7 +206,7 @@ interface HeldSlot {
  * so at most `concurrency` run at once on the machine, and each claims `memoryMb` of free memory beyond what the
  * running ones claimed. Its process renews its lease every third of its 30 s; an attempt whose lease is gone, or would
  * end before the next renewal while the renewals fail, is stopped with `JobAdmissionLostError`. A process's own
- * attempts wait in the order they arrived, and a waiting one checks the store every 250 ms.
+ * attempts wait in the order they arrived, and a waiting one checks the store every 250 ms (every second on a Worker's).
  */
 export class MachineJobAdmission implements JobAdmissionGate {
   private readonly queue: object[] = [];
@@ -518,6 +522,7 @@ export function createJobAdmission(
   options: JobAdmissionOptions | undefined,
   store: JobStateStore,
   onStoreError?: (message: string) => void,
+  storeType?: JobStateStoreResult['type'],
 ): JobAdmissionGate | undefined {
   if (!options) return undefined;
   if (options.scope !== 'machine') return new JobAdmission(options);
@@ -527,5 +532,8 @@ export function createJobAdmission(
       "jobs.admission.scope 'machine' needs a job store that keeps leases: jobs.store.sqlite, a top-level sqlite, or Redis",
     );
   }
-  return new MachineJobAdmission(options, store as JobStateStore & AdmissionLeaseStore, onStoreError);
+  const isWorkerStore = storeType === 'cloudflare-d1' || storeType === 'cloudflare-durable-object';
+  return new MachineJobAdmission(options, store as JobStateStore & AdmissionLeaseStore, onStoreError, {
+    recheckMs: isWorkerStore ? WORKER_STORE_RECHECK_MS : RECHECK_MS,
+  });
 }

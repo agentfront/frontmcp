@@ -66,7 +66,7 @@ export interface JobsConfig {
    */
   allowDynamicRegistration?: boolean;
   /**
-   * Where runs and dynamic definitions are kept; unset, the top-level `redis` or `sqlite` (see {@link resolveJobsStore}).
+   * Where runs are kept; unset, the top-level `redis` or `sqlite` (see {@link resolveJobsStore}).
    * `false` keeps them in memory although the server has either.
    */
   store?: JobsStoreConfig | false;
@@ -252,7 +252,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   // Machine-wide admission keeps its leases in the job store, which a memory store shares with no other process
   let admission: ReturnType<typeof createJobAdmission>;
   try {
-    admission = createJobAdmission(jobsConfig.admission, stateStore, (message) => logger.warn(message));
+    admission = createJobAdmission(jobsConfig.admission, stateStore, (message) => logger.warn(message), stateStoreType);
   } catch (error) {
     await stateStore.dispose();
     await definitionStore.dispose();
