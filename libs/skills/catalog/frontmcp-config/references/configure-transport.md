@@ -202,6 +202,10 @@ transport: {
   session opens. **Since 1.14**; up to 1.13 a session stayed until the client sent `DELETE` or closed its SSE
   stream. `{ idleTimeoutMs: false, maxSessions: false }` turns idle and capacity release off; a public-mode
   session is still released when its `auth.sessionTtl` ends.
+- On a Cloudflare Worker with `sessions`, `idleTimeoutMs` holds too: the Durable Object of an idle session deletes
+  what it keeps, at the latest after one and a half times the timeout. `maxSessions` holds for Node servers. On a
+  Worker the idle timeout empties what is left, and `throttle.global` or a rate limiting rule at Cloudflare slows
+  down a caller who opens many sessions. **Since 2.0**.
 
 A JSON-RPC request other than `initialize` that carries no `Mcp-Session-Id`, on a server that needs one, is
 answered HTTP `400` with the JSON-RPC error `-32600` (`Session not initialized`, `data.code:

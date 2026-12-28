@@ -95,6 +95,10 @@ new_classes = ["FrontMcpSession"]
 
 If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. In production, sessions need `MCP_SESSION_SECRET` in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`.
 
+A session goes on after Cloudflare evicted or redeployed its Durable Object. The object keeps what the session needs in its storage, but no token, and restores it on the owner's next request. The client opens its `GET` stream again; a notification sent in between is lost.
+
+A session without a request or an open stream for `transport.sessions.idleTimeoutMs` (30 minutes by default) is deleted, at the latest after one and a half times that. `transport.sessions.maxSessions` holds for Node servers. On a Worker the idle timeout empties what is left, and `throttle.global` or a rate limiting rule at Cloudflare slows down a caller who opens many sessions.
+
 ## Stores on KV, D1 and Durable Objects
 
 The SDK's stores take a `@frontmcp/utils` store, and three of them run on a Worker's own storage. Each finds its binding in the Worker's `env`, which the handler records on every request (`setWorkerBindings(env)`), so the config names only the store:
