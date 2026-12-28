@@ -57,7 +57,8 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then +61 KB: one order for checking a value with a JSON Schema, with a count of its reads, and 11 KB of room
 // Then +32 KB: remote answers whose schema can't be checked (+3 KB), and 0.1 % over the highest value of Linux CI, which
 // measured 25,696,984: its runs of the same files differ by some KB
-const LIVE_HEAP_MAX_BYTES = 25_726_000;
+// Then +48 KB: questions, events, jobs and idempotent results in the stores of a Cloudflare Worker (+51 KB)
+const LIVE_HEAP_MAX_BYTES = 25_774_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -112,7 +113,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +51 KB: one order for checking a value with a JSON Schema, with a count of its reads, and 10 KB of room
 // Then +21 KB: remote answers whose schema can't be checked (+3 KB), and 0.1 % over the highest value of Linux CI, which
 // measured 20,013,712: its runs of the same files differ by some KB
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_037_000;
+// Then +57 KB: questions, events, jobs and idempotent results in the stores of a Cloudflare Worker (+59 KB)
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_094_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

@@ -30,7 +30,6 @@ import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-
 import { isElicitationEncryptionAvailable } from './elicitation-encryption';
 import { type ElicitationStore } from './elicitation.store';
 import { EncryptedElicitationStore } from './encrypted-elicitation.store';
-import { IsolateElicitationStore } from './isolate-elicitation.store';
 import { StorageElicitationStore } from './storage-elicitation.store';
 
 /**
@@ -340,10 +339,11 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
 
   // Create the base store
   const type = detectStorageType(storage, finalStorageConfig?.type);
-  let store: ElicitationStore =
+  const Store =
     isEdgeRuntime && type === 'memory'
-      ? new IsolateElicitationStore(storage, logger)
-      : new StorageElicitationStore(storage, logger);
+      ? (await import('./isolate-elicitation.store.js')).IsolateElicitationStore
+      : StorageElicitationStore;
+  let store: ElicitationStore = new Store(storage, logger);
 
   // Determine if encryption should be enabled
   const encryptionEnabled = encryption?.enabled ?? 'auto';

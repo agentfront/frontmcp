@@ -1,4 +1,4 @@
-import { internalZ as z } from '@frontmcp/lazy-zod';
+import { lazyZ, internalZ as z } from '@frontmcp/lazy-zod';
 import type {
   CloudflareD1AdapterOptions,
   CloudflareDurableObjectAdapterOptions,
@@ -66,7 +66,7 @@ function boundObjectSchema<Bound extends object>() {
   return z.custom<Bound>((value) => typeof value === 'object' && value !== null).optional();
 }
 
-const sharedStoreShape = {
+const sharedStoreShape = () => ({
   type: z
     .enum(SHARED_STORE_TYPES, {
       error: ({ input }) =>
@@ -89,7 +89,7 @@ const sharedStoreShape = {
     name: z.string().min(1).optional(),
   }).optional(),
   keyPrefix: z.string().optional(),
-};
+});
 
 /** Why the blocks of a store do not name one store, if so. */
 function storeConflict(option: string, store: SharedStoreBlocks): string | undefined {
@@ -127,9 +127,11 @@ function storeError(option: string, kept: string) {
 
 /** A store option that names one shared store; `option` is its name in the errors. A key it does not know is refused. */
 export function sharedStoreSchema(option: string) {
-  return strictOption(option, sharedStoreShape).refine((store) => !storeConflict(option, store), {
-    error: ({ input }) => storeConflict(option, input as SharedStoreBlocks),
-  });
+  return lazyZ(() =>
+    strictOption(option, sharedStoreShape()).refine((store) => !storeConflict(option, store), {
+      error: ({ input }) => storeConflict(option, input as SharedStoreBlocks),
+    }),
+  );
 }
 
 /** {@link sharedStoreSchema}, or `false` to keep `kept` in memory. */

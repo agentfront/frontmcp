@@ -12,7 +12,6 @@ import {
   type HttpRouteType,
 } from '../../common';
 import { ElicitationNotSupportedError, InvalidInputError } from '../../errors';
-import { formatSseEvent } from '../../http-route/sse-route.stream';
 import { questionSubjectOf } from './question-subject';
 import { QuestionNotFoundError } from './question.errors';
 import { QUESTIONS_TOPIC, type PersistentQuestion, type QuestionStore } from './question.store';
@@ -126,6 +125,7 @@ export function questionInboxRoutes(store: QuestionStore, options: { tellsOfChan
   @HttpRoute({ method: 'GET', path: `${QUESTIONS_PATH}/events`, auth: 'subject' })
   class CurrentQuestionsRoute extends HttpRouteContext {
     async handle(): Promise<HttpOutput> {
+      const { formatSseEvent } = await import('../../http-route/sse-route.stream.js');
       const body = `retry: ${ASK_AGAIN_MS}\n${formatSseEvent(await inboxOf(this, store))}`;
       return { kind: 'text', status: 200, body, contentType: 'text/event-stream', headers: { ...NO_STORE_HEADERS } };
     }
