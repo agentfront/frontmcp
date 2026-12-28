@@ -55,17 +55,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@apidevtools/json-schema-ref-parser@npm:16.1.4":
-  version: 16.1.4
-  resolution: "@apidevtools/json-schema-ref-parser@npm:16.1.4"
-  dependencies:
-    js-yaml: "npm:^5.6.0"
-  peerDependencies:
-    "@types/json-schema": ^7.0.15
-  checksum: 10c0/e8e9be9ea942b754cdba75c4b151eaf910bd50463d4cd2a33918f254d9e8948cdae10013acb3ba1a1e140a41ade9a7e9fed3319e59500d6499f40264996ccce3
-  languageName: node
-  linkType: hard
-
 "@asamuzakjp/css-color@npm:^3.2.0":
   version: 3.2.0
   resolution: "@asamuzakjp/css-color@npm:3.2.0"
@@ -2736,8 +2725,8 @@ __metadata:
   dependencies:
     "@frontmcp/sdk": "npm:2.0.0-rc.2"
     "@frontmcp/utils": "npm:2.0.0-rc.2"
-    mcp-from-openapi: "npm:2.12.2"
-    openapi-spec: "npm:^1.0.1"
+    mcp-from-openapi: "npm:2.13.0"
+    openapi-spec: "npm:^1.1.0"
   peerDependencies:
     "@frontmcp/lazy-zod": 2.0.0-rc.2
   languageName: unknown
@@ -2752,7 +2741,7 @@ __metadata:
     "@frontmcp/di": "npm:2.0.0-rc.2"
     "@frontmcp/sdk": "npm:2.0.0-rc.2"
     "@frontmcp/utils": "npm:2.0.0-rc.2"
-    mcp-from-openapi: "npm:2.12.2"
+    mcp-from-openapi: "npm:2.13.0"
   peerDependencies:
     "@frontmcp/lazy-zod": 2.0.0-rc.2
   languageName: unknown
@@ -3311,12 +3300,12 @@ __metadata:
     katex: "npm:^0.19.1"
     leaflet: "npm:^1.9.4"
     lint-staged: "npm:^17.7.1"
-    mcp-from-openapi: "npm:2.12.2"
+    mcp-from-openapi: "npm:2.13.0"
     mermaid: "npm:^13.0.0"
     nx: "npm:24.1.1"
     nyc: "npm:^18.0.0"
     openai: "npm:^7.80.0"
-    openapi-spec: "npm:^1.0.1"
+    openapi-spec: "npm:^1.1.0"
     pdfjs-dist: "npm:^6.5.438"
     postcss: "npm:^8.5.35"
     prettier: "npm:~3.10.3"
@@ -15580,7 +15569,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"js-yaml@npm:^5.6.0, js-yaml@npm:^5.6.1":
+"js-yaml@npm:^5.6.1":
   version: 5.6.1
   resolution: "js-yaml@npm:5.6.1"
   dependencies:
@@ -16476,16 +16465,22 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mcp-from-openapi@npm:2.12.2":
-  version: 2.12.2
-  resolution: "mcp-from-openapi@npm:2.12.2"
+"mcp-from-openapi@npm:2.13.0":
+  version: 2.13.0
+  resolution: "mcp-from-openapi@npm:2.13.0"
   dependencies:
-    "@apidevtools/json-schema-ref-parser": "npm:16.1.4"
-    openapi-spec: "npm:^1.0.1"
+    openapi-spec: "npm:^1.1.0"
     yaml: "npm:^2.9.0"
   peerDependencies:
     zod: ^4.0.0
-  checksum: 10c0/273c7fbadb035ccf93da350a650d84f8038b85699a3bb1395c319414b59c2afe45bcc0e132aab5c0fc67fd8a6e082af535f42c248ae32d57a6b97193121f9297
+  dependenciesMeta:
+    "@swc/core":
+      built: true
+    esbuild:
+      built: true
+    unrs-resolver:
+      built: true
+  checksum: 10c0/055a7f15ff09d98ee1c5b16d983d95497ce12493228305eb70657aede43c0175cd3d425b72bbd07d340dad15f29d0c60d63a74c59a7d674566fc32c9035ca4a7
   languageName: node
   linkType: hard
 
@@ -18087,10 +18082,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"openapi-spec@npm:^1.0.1":
-  version: 1.0.1
-  resolution: "openapi-spec@npm:1.0.1"
-  checksum: 10c0/df4eecc37c50bd09e4f6bba4cb1c727853a83ee54b47029dde91a1ec513f950ad390ce5e50e2b88bac4bb2dad8d8ff7922c2a9202192c0c4335dd9acc67fe774
+"openapi-spec@npm:^1.1.0":
+  version: 1.1.0
+  resolution: "openapi-spec@npm:1.1.0"
+  dependenciesMeta:
+    "@swc/core":
+      built: true
+    esbuild:
+      built: true
+    unrs-resolver:
+      built: true
+  checksum: 10c0/5788596863e1f79eb3d6412368e0d7729792b72ca3ff2d44fe6d3142c572d9ca63427284b6c1ce9dcd66e6b40aba530a55312a893ca2fb754471cb293fa4748b
   languageName: node
   linkType: hard
 

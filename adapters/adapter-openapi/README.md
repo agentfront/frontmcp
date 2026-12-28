@@ -125,6 +125,11 @@ const adapter = new OpenapiAdapter({
 });
 ```
 
+`validate: false` makes tools from a document that fails the check (`Invalid OpenAPI document: …`); the narrower way is an
+overlay that corrects the one place, as the rest of the document is still checked, such as
+`overlays: { overlay: '1.0.0', actions: [{ target: "$.paths['/keys/{id}'].get.parameters[0]", update: { required: true } }] }`
+for a path parameter without `required: true`.
+
 ### Generate Options
 
 Control which tools are generated:
@@ -1709,6 +1714,7 @@ const adapter = new OpenapiAdapter({
 | Size of a downloaded document          | 10 MB                                      | None                                              |
 | Time for an `inputTransforms` function | 5 seconds                                  | None                                              |
 | Size of a tool's schema                | 25,000 nodes, then it is cut shallower     | `generateOptions.maxSchemaNodes`                  |
+| Size of all generated tools            | 10,000,000 nodes, then the start fails     | `generateOptions.maxTotalSchemaNodes`             |
 | Polling                                | Every 60 seconds, 10 seconds for a request | `polling.intervalMs` and `polling.fetchTimeoutMs` |
 | A poll that fails                      | 3 more tries, after 1, 2 and 4 seconds     | `polling.retry`                                   |
 
@@ -1761,7 +1767,7 @@ headersMapper: (ctx, headers) => {
 
 ### Tools not generated
 
-- Check that your OpenAPI spec is valid (`validate: true`)
+- Check that your OpenAPI spec is valid (`validate: true`). To use one that isn't, see [Load Options](#load-options)
 - Verify `filterFn` isn't excluding all operations
 - Check console for validation errors
 

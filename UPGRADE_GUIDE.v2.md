@@ -4436,7 +4436,8 @@ update from a release candidate, let the retries of `idempotent` calls end.
 **Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-340-a-baseurl-no-request-can-use-stops-the-server-and-an-answer-without-a-body-is-null)
 
 **Applies when:** the server uses `OpenapiAdapter` or `SkilledOpenApiPlugin`, and its `baseUrl` comes from the environment or has a
-`#`, or a client or a transform reads `data` of an answer without a body:
+`#`, its document is very large or has an API key in a header such as `Host`, or a client or a transform reads `data` of an
+answer without a body:
 
 ```bash
 rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi" -g '!node_modules'
@@ -4448,6 +4449,10 @@ rg -n "dataTransforms|data === ''" -g '*.ts' -g '!node_modules'
 `loadOptions.overlays`, when they made a tool in 1.x. Define a security scheme that a startup warning says is not
 defined, in the same way: until then its operations are called without a credential. Give the server of the document as
 `baseUrl` when its URL has a query, and a `baseUrl` to `compileSkilledBundleFromOpenApi()` when it refuses that server.
+Above 10,000,000 schema nodes in all tools together, choose operations or raise `generateOptions.maxTotalSchemaNodes`; give
+each option of `loadOptions` its own type; and take an API key for `Host` or an `X-Forwarded-*` header out of the document
+with an overlay, only its scheme (`$.paths['/orders'].get.security[0].proxyUser`), and set the header with
+`additionalHeaders` when its value is the same for every caller, or with `headersMapper` when it differs by caller.
 Where `includeTags`, `excludeTags` or `excludePaths` choose the operations, compare the tools: `tags` written as a text, and
 paths with a query or a fragment, count there now.
 
