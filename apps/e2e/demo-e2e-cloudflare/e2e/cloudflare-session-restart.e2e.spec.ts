@@ -266,10 +266,30 @@ describe('Durable Object sessions across a restart of workerd', () => {
     await stopWorker();
     await startWorker();
 
+    expect((await call(owner, sessionId, 'initialize', initialize.params)).status).toBe(400);
     const allowed = await call(owner, sessionId, 'tools/call', { name: 'add_order', arguments: {} });
     const refused = await call(owner, sessionId, 'tools/call', { name: 'cancel_orders', arguments: {} });
     expect(allowed.result?.structuredContent).toEqual({ added: true });
     expect(refused.result?.isError).toBe(true);
+  });
+
+  it('keep up to 64000 characters of what the client declares, in any script', async () => {
+    const owner = await sign('acme');
+    const initializeWith = (note: string) => {
+      const capabilities = { experimental: { notes: { note } } };
+      return send('POST', owner, undefined, { ...initialize, params: { ...initialize.params, capabilities } });
+    };
+    const refused = await initializeWith('x'.repeat(64_000));
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain('SESSION_DATA_TOO_LARGE');
+    const opened = await initializeWith('漢'.repeat(63_900));
+    await opened.text();
+    const sessionId = opened.headers.get('mcp-session-id') ?? '';
+
+    await stopWorker();
+    await startWorker();
+
+    expect((await call(owner, sessionId, 'tools/list')).status).toBe(200);
   });
 
   it('do not come back once their owner ended them', async () => {

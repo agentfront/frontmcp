@@ -45,6 +45,8 @@ class FakeStorage implements DurableObjectStorageLike {
   readonly values = new Map<string, unknown>();
   alarmAt: number | undefined;
   writes = 0;
+  /** `deleteAll()` stops after this many values and fails, as it can on an object with key-value storage. */
+  deletesAtMost: number | undefined;
 
   async get(key: string) {
     return this.values.get(key);
@@ -57,7 +59,8 @@ class FakeStorage implements DurableObjectStorageLike {
     return this.values.delete(key);
   }
   async deleteAll() {
-    this.values.clear();
+    for (const key of [...this.values.keys()].slice(0, this.deletesAtMost)) this.values.delete(key);
+    if (this.deletesAtMost !== undefined) throw new Error('deleteAll() failed');
   }
   async setAlarm(scheduledTime: number) {
     this.writes++;
@@ -203,6 +206,41 @@ describe('the Durable Object of a session, evicted between two requests', () => 
       platform.evict();
     }
     expect(storage.values.size).toBe(0);
+  });
+});
+
+describe('a DELETE of a session whose storage cannot be deleted', () => {
+  it.each([0, 1])('is answered with an error, and can be sent again (%s values deleted)', async (deletesAtMost) => {
+    const platform = await startPlatform();
+    const sessionId = await openSession(platform);
+    const storage = platform.storageOf(sessionId);
+    storage.deletesAtMost = deletesAtMost;
+
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(503);
+    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(404);
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(503);
+
+    storage.deletesAtMost = undefined;
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(200);
+    expect([storage.values.size, storage.alarmAt]).toEqual([0, undefined]);
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(404);
+  });
+
+  it.each([true, false])('ends the session, and the alarm deletes the rest (evicted: %s)', async (isEvicted) => {
+    const platform = await startPlatform();
+    const sessionId = await openSession(platform);
+    const storage = platform.storageOf(sessionId);
+    storage.deletesAtMost = 1;
+    await statusOf(platform.send('DELETE', sessionId));
+
+    if (isEvicted) platform.evict();
+    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(404);
+    expect(await statusOf(platform.send('POST', sessionId, initialize))).toBe(404);
+    expect(storage.values.size).toBeGreaterThan(0);
+
+    storage.deletesAtMost = undefined;
+    await platform.pass(15 * MINUTE_MS);
+    expect([storage.values.size, storage.alarmAt]).toEqual([0, undefined]);
   });
 });
 

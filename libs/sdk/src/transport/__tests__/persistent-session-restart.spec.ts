@@ -25,7 +25,11 @@ import {
 } from '../../common';
 import { MAX_RESOURCE_SUBSCRIPTIONS } from '../../notification/notification.service';
 import { type Scope } from '../../scope/scope.instance';
-import { type PersistentSession, type PersistentSessionStateStore } from '../persistent-session-state';
+import {
+  MAX_CLIENT_DATA_LENGTH,
+  type PersistentSession,
+  type PersistentSessionStateStore,
+} from '../persistent-session-state';
 import { runHttpRequestFlowWeb } from '../web-fetch-handler';
 import { buildPersistentWebStandardMcp } from '../web-standard-mcp';
 
@@ -85,6 +89,8 @@ interface Kept {
   maxStateLength?: number;
   /** What the storage waits for before it takes a state. */
   storageReady?: Promise<void>;
+  /** The storage takes and deletes nothing. */
+  isFailing?: boolean;
 }
 
 interface Instance {
@@ -125,6 +131,7 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
     },
     save: async (newState) => {
       if (newState.length > (kept.maxStateLength ?? Infinity)) throw new Error('the value is too large');
+      if (kept.isFailing) throw new Error('the storage is down');
       await kept.storageReady;
       saves.push(newState);
       kept.state = newState;
@@ -132,6 +139,7 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
     renew: async () => undefined,
     forget: async () => {
       isGone = true;
+      if (kept.isFailing) throw new Error('the storage is down');
       delete kept.owner;
       delete kept.state;
     },
@@ -180,7 +188,8 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
   };
 }
 
-const toolsList = { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} };
+const rpc = (method: string, params: Record<string, unknown> = {}) => ({ jsonrpc: '2.0', id: 2, method, params });
+const toolsList = rpc('tools/list');
 const initialize = {
   jsonrpc: '2.0',
   id: 1,
@@ -191,6 +200,14 @@ const initialize = {
     clientInfo: { name: 'claude-desktop', version: '1.2.3', title: 'Claude' },
   },
 };
+
+/** An `initialize` whose client name, version and capabilities take up this many characters of JSON. */
+function initializeWith(length: number) {
+  const { clientInfo } = initialize.params;
+  const declared = { name: clientInfo.name, version: clientInfo.version };
+  const note = 'x'.repeat(length - JSON.stringify([declared, { experimental: { notes: { note: '' } } }, []]).length);
+  return { ...initialize, params: { ...initialize.params, capabilities: { experimental: { notes: { note } } } } };
+}
 
 async function initializeAs(instance: Instance, sub: string): Promise<number> {
   const opened = await instance.send('POST', sub, initialize);
@@ -210,6 +227,15 @@ async function openedSession(use?: (instance: Instance) => Promise<void>, app?: 
 
 async function limitToSkill({ call }: Instance): Promise<void> {
   await call('nour', 'skills/load', { skillIds: ['take-orders'], activateSession: true, policyMode: 'strict' });
+}
+
+/** The owner's requests get 404, an `initialize` too, and nothing of the session is kept. */
+async function expectEnded(instance: Instance, kept: Kept): Promise<void> {
+  const end = jest.spyOn(instance.scope.notifications, 'terminateSession');
+  expect((await instance.send('POST', 'nour', toolsList)).status).toBe(404);
+  expect((await instance.send('POST', 'nour', initialize)).status).toBe(404);
+  expect([kept.owner, kept.state]).toEqual([undefined, undefined]);
+  expect(end).toHaveBeenCalledTimes(1);
 }
 
 /** What a refused caller can tell apart: all of the answer but the id and time of this one error. */
@@ -343,10 +369,11 @@ describe('a persistent session whose instance was built again, with its state', 
     expect([allowed.result?.isError ?? false, refused.result?.isError]).toEqual([false, true]);
   });
 
-  it('is answered 404 when the server has no skills any more that it is limited to', async () => {
-    const instance = await startInstance(await openedSession(limitToSkill), CounterWithoutSkillsApp);
+  it('ends when the server has no skills any more that it is limited to', async () => {
+    const kept = await openedSession(limitToSkill);
+    const instance = await startInstance(kept, CounterWithoutSkillsApp);
 
-    expect((await instance.send('POST', 'nour', toolsList)).status).toBe(404);
+    await expectEnded(instance, kept);
   });
 
   it('is restored once for two requests at the same time', async () => {
@@ -357,12 +384,12 @@ describe('a persistent session whose instance was built again, with its state', 
     const watch = jest.spyOn(scope.resources, 'watchUri');
     const restore = jest.spyOn(scope.notifications, 'setClientInfo');
 
-    const accepted = await Promise.all([
-      session?.accepts(new Request('http://localhost/')),
-      session?.accepts(new Request('http://localhost/')),
+    const refusals = await Promise.all([
+      session?.refusalOf({ method: 'POST', body: toolsList }),
+      session?.refusalOf({ method: 'POST', body: toolsList }),
     ]);
 
-    expect(accepted).toEqual([true, true]);
+    expect(refusals).toEqual([undefined, undefined]);
     expect([watch.mock.calls.length, restore.mock.calls.length]).toEqual([1, 1]);
   });
 
@@ -376,37 +403,38 @@ describe('a persistent session whose instance was built again, with its state', 
     expect((await instance.call('nour', 'tools/list')).status).toBe(200);
   });
 
-  it('starts over when its owner initializes it again', async () => {
-    const kept = await openedSession(async (instance) => {
-      await instance.call('nour', 'resources/subscribe', { uri: 'orders://open' });
-    });
+  it('answers an initialize of its owner as before the restart, and goes on as it was', async () => {
+    const kept = await openedSession(limitToSkill);
     const instance = await startInstance(kept);
 
-    expect(await initializeAs(instance, 'nour')).toBe(200);
+    const again = await instance.send('POST', 'nour', initialize);
+    const refused = await instance.call('nour', 'tools/call', { name: 'cancel_orders', arguments: {} });
 
-    expect(instance.scope.notifications.isSubscribed(SESSION_ID, 'orders://open')).toBe(false);
-    expect(kept.state).not.toContain('orders://open');
+    expect(again.status).toBe(400);
+    expect(await again.text()).toContain('Server already initialized');
+    expect(refused.result?.isError).toBe(true);
   });
 
   it.each([
     ['cut off', (state: string) => state.slice(0, -5)],
     ['of another version', (state: string) => state.replace('"version":1', '"version":2')],
     ['with a level that does not exist', (state: string) => state.replace('"version":1', '"version":1,"logLevel":"x"')],
-  ])('is answered 404 when its state is %s', async (_case, change) => {
+  ])('ends when its state is %s', async (_case, change) => {
     const kept = await openedSession();
-    const instance = await startInstance({ ...kept, state: change(kept.state ?? '') });
+    kept.state = change(kept.state ?? '');
 
-    expect((await instance.send('POST', 'nour', toolsList)).status).toBe(404);
+    await expectEnded(await startInstance(kept), kept);
   });
 
-  it('is answered 404, with nothing of it restored, when it holds more subscriptions than a session may', async () => {
+  it('ends, with nothing of it restored, when it holds more subscriptions than a session may', async () => {
     const kept = await openedSession();
     const resourceUris = Array.from({ length: MAX_RESOURCE_SUBSCRIPTIONS + 1 }, (_, order) => `orders://${order}`);
-    const state = JSON.stringify({ ...JSON.parse(kept.state ?? ''), resourceUris });
-    const instance = await startInstance({ ...kept, state });
+    kept.state = JSON.stringify({ ...JSON.parse(kept.state ?? ''), resourceUris });
+    const instance = await startInstance(kept);
+    const watch = jest.spyOn(instance.scope.resources, 'watchUri');
 
-    expect((await instance.send('POST', 'nour', toolsList)).status).toBe(404);
-    expect(instance.scope.notifications.getRegisteredServer(SESSION_ID)?.resourceUris).toBeUndefined();
+    await expectEnded(instance, kept);
+    expect(watch).not.toHaveBeenCalled();
   });
 });
 
@@ -449,19 +477,107 @@ describe('the state kept of a persistent session', () => {
     expect(events).toEqual(['stored', 'answered']);
   });
 
-  it('is dropped when it cannot be stored, so the session goes on until its instance is gone', async () => {
-    const kept: Kept = { maxStateLength: 1000 };
+  it('takes up to 64000 characters of what the client declares, and gives them back after a restart', async () => {
+    const kept: Kept = {};
+    const refusing = await startInstance(kept);
+    const refusal = await readRefusal(await refusing.send('POST', 'nour', initializeWith(MAX_CLIENT_DATA_LENGTH + 1)));
+    expect(refusal).toMatchObject({ status: 400, id: 1, error: { data: { code: 'SESSION_DATA_TOO_LARGE' } } });
+    expect(refusal.error.message).toContain('64000 characters');
+    expect(kept.state).toBeUndefined();
+
+    const instance = await startInstance({});
+    const opened = await instance.send('POST', 'nour', initializeWith(MAX_CLIENT_DATA_LENGTH));
+    expect(await opened.text()).toContain('"result"');
+    const restarted = await startInstance({ ...kept, state: instance.saves[0] });
+
+    expect(opened.status).toBe(200);
+    expect((await restarted.call('nour', 'tools/list')).status).toBe(200);
+  });
+
+  it('refuses a subscription past that length, and keeps the ones before it', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    await (await instance.send('POST', 'nour', initializeWith(MAX_CLIENT_DATA_LENGTH - 200))).text();
+    await instance.call('nour', 'resources/subscribe', { uri: 'orders://open' });
+    const uri = `orders://${'x'.repeat(200)}`;
+
+    const refused = await instance.send('POST', 'nour', rpc('resources/subscribe', { uri }));
+    expect(await readRefusal(refused)).toMatchObject({
+      status: 400,
+      error: { data: { code: 'SESSION_DATA_TOO_LARGE' } },
+    });
+
+    const restarted = await startInstance(kept);
+    await restarted.call('nour', 'tools/list');
+    const { notifications } = restarted.scope;
+    expect(notifications.isSubscribed(SESSION_ID, 'orders://open')).toBe(true);
+    expect(notifications.isSubscribed(SESSION_ID, uri)).toBe(false);
+  });
+
+  it('is what an initialize is answered with an error for, when it cannot be stored', async () => {
+    const instance = await startInstance({ maxStateLength: 0 });
+
+    const opened = await instance.call('nour', 'initialize', initialize.params);
+
+    expect(opened.result).toBeUndefined();
+    expect(opened.error?.message).toBe('The session could not be stored. Try again.');
+  });
+
+  it('stays as the client was told when the storage takes nothing any more', async () => {
+    const kept = await openedSession();
+    const { state } = kept;
+    const instance = await startInstance(kept);
+    await instance.call('nour', 'tools/list');
+    kept.isFailing = true;
+
+    const subscribed = await instance.call('nour', 'resources/subscribe', { uri: 'orders://open' });
+
+    expect(subscribed.error?.message).toBe('The session could not be stored. Try again.');
+    expect(kept.state).toBe(state);
+  });
+
+  it.each([
+    ['than the storage takes', 1000, 1000],
+    ['than a session keeps', undefined, MAX_CLIENT_DATA_LENGTH],
+  ])(
+    'is dropped when it is longer %s, so the session ends with its instance',
+    async (_what, maxStateLength, length) => {
+      const kept: Kept = { maxStateLength };
+      const instance = await startInstance(kept);
+      await initializeAs(instance, 'nour');
+      const uri = `orders://${'x'.repeat(length)}`;
+
+      instance.scope.notifications.subscribeResource(SESSION_ID, uri);
+      const listed = await instance.call('nour', 'tools/list');
+      const listedAgain = await instance.call('nour', 'tools/list');
+
+      expect([listed.status, listedAgain.status, kept.state]).toEqual([200, 200, '']);
+      const restarted = await startInstance(kept);
+      expect((await restarted.send('POST', 'nour', toolsList)).status).toBe(404);
+    },
+  );
+
+  it('is deleted by a DELETE that is sent again after the storage failed', async () => {
+    const kept: Kept = {};
     const instance = await startInstance(kept);
     await initializeAs(instance, 'nour');
-    const uri = `orders://${'x'.repeat(1000)}`;
+    const end = jest.spyOn(instance.scope.notifications, 'terminateSession');
+    kept.isFailing = true;
 
-    instance.scope.notifications.subscribeResource(SESSION_ID, uri);
-    const listed = await instance.call('nour', 'tools/list');
-    const listedAgain = await instance.call('nour', 'tools/list');
+    const refusal = await readRefusal(await instance.send('DELETE', 'nour'));
+    const statuses = [
+      (await instance.send('POST', 'nour', toolsList)).status,
+      (await instance.send('DELETE', 'mallory')).status,
+      (await instance.send('DELETE', 'nour')).status,
+    ];
+    kept.isFailing = false;
+    statuses.push((await instance.send('DELETE', 'nour')).status, (await instance.send('DELETE', 'nour')).status);
 
-    expect([listed.status, listedAgain.status, kept.state]).toEqual([200, 200, '']);
-    const restarted = await startInstance(kept);
-    expect((await restarted.send('POST', 'nour', toolsList)).status).toBe(404);
+    expect(refusal).toMatchObject({ status: 503, error: { data: { code: 'SESSION_STORAGE_UNAVAILABLE' } } });
+    expect(refusal.error.message).toBe('The session ended, but was not deleted. Send the DELETE again.');
+    expect(statuses).toEqual([404, 404, 503, 200, 404]);
+    expect([kept.state, kept.owner]).toEqual([undefined, undefined]);
+    expect(end).toHaveBeenCalledTimes(1);
   });
 
   it('is deleted when the owner ends the session', async () => {

@@ -291,36 +291,36 @@ describe('the end of a persistent session', () => {
     expect(cleanup).toHaveBeenCalledWith(SESSION_ID);
   });
 
-  describe('by a DELETE at its transport', () => {
-    const sendDelete = ({ scope, persistent }: Instance, protocol: string) => {
-      const headers = { 'mcp-session-id': SESSION_ID, 'mcp-protocol-version': protocol };
-      const serverOptions = buildScopedServerOptions(scope);
+  it('runs onSessionEnd() once for two DELETEs at the same time', async () => {
+    const { scope, persistent } = await startInstance();
+    const ended: string[] = [];
+    endSession = (sessionId) => void ended.push(sessionId);
+    const headers = { 'mcp-session-id': SESSION_ID, 'mcp-protocol-version': PROTOCOL };
+    const sendDelete = () => {
       const request = new Request('http://localhost/', { method: 'DELETE', headers });
-      return runWebStandardMcp(scope, request, { serverOptions, sse: true, persistent });
+      return runWebStandardMcp(scope, request, {
+        serverOptions: buildScopedServerOptions(scope),
+        sse: true,
+        persistent,
+      });
     };
 
-    it('runs onSessionEnd() once for two at the same time', async () => {
-      const instance = await startInstance();
-      const ended: string[] = [];
-      endSession = (sessionId) => void ended.push(sessionId);
+    const responses = await Promise.all([sendDelete(), sendDelete()]);
 
-      const responses = await Promise.all([sendDelete(instance, PROTOCOL), sendDelete(instance, PROTOCOL)]);
+    expect(responses.map(({ status }) => status)).toEqual([200, 200]);
+    expect(ended).toEqual([SESSION_ID]);
+  });
 
-      expect(responses.map(({ status }) => status)).toEqual([200, 200]);
-      expect(ended).toEqual([SESSION_ID]);
-    });
+  it('is not reached by a DELETE that is refused', async () => {
+    const { send, call } = await startInstance();
+    const hook = jest.fn();
+    endSession = hook;
 
-    it('is not reached when the transport refuses it', async () => {
-      const instance = await startInstance();
-      const hook = jest.fn();
-      endSession = hook;
+    const refused = await send('DELETE', undefined, { 'mcp-protocol-version': '1999-01-01' });
+    const later = await call('tools/call', describeCall);
 
-      const refused = await sendDelete(instance, '1999-01-01');
-      const later = await instance.call('tools/call', describeCall);
-
-      expect([refused.status, later.status]).toEqual([400, 200]);
-      expect(hook).not.toHaveBeenCalled();
-    });
+    expect([refused.status, later.status]).toEqual([405, 200]);
+    expect(hook).not.toHaveBeenCalled();
   });
 
   it.each([

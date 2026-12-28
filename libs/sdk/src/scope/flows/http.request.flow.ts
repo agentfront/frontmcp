@@ -848,9 +848,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
   @Stage('checkPersistentSessionOwner')
   async checkPersistentSessionOwner() {
     const req = this.rawInput.request as unknown as Record<PropertyKey, unknown>;
-    const webRequest = req[ServerRequestTokens.webRequest] as Request | undefined;
     const persistent = req[ServerRequestTokens.webTransport] as WebStandardMcpPair | undefined;
-    if (!webRequest || !persistent || typeof persistent !== 'object') return;
+    if (!req[ServerRequestTokens.webRequest] || !persistent || typeof persistent !== 'object') return;
 
     const { claimPersistentSession, persistentSessionCallerKey } =
       await import('../../transport/persistent-session-owner.js');
@@ -868,11 +867,13 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     }
     if (claim === 'claimed') await store?.save(callerKey);
 
-    if (this.state.intent === 'mcp-20260728') return;
-    if (session && !(await session.accepts(webRequest))) {
-      this.respond(this.refusal(new SessionNotFoundError()));
-      return;
-    }
+    // MCP 2026-07-28 has no sessions, but a request that names one that is gone gets the same 404
+    const isSessionless = this.state.intent === 'mcp-20260728';
+    const refusal = isSessionless
+      ? session?.isGone() && new SessionNotFoundError()
+      : await session?.refusalOf(this.rawInput.request);
+    if (refusal) this.respond(this.refusal(refusal));
+    if (isSessionless) return;
     if (authorization && sessionId !== undefined) this.recordPersistentSession(authorization, sessionId);
   }
 

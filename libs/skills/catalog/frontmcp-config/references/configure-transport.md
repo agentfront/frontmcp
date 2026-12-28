@@ -237,6 +237,8 @@ RFC 6749 `{ error, error_description }`, and health and custom `http.routes` kee
 | Rate-limit store unreachable                                  | 503 + `Retry-After`          | `-32603`     | `GUARD_STORAGE_UNAVAILABLE`            |
 | `DELETE` not confirmed by every instance                      | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
 | `DELETE` while the session store was not reached yet          | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
+| More client data than a session on a Worker keeps             | 400                          | `-32600`     | `SESSION_DATA_TOO_LARGE`               |
+| The storage of a session on a Worker failed                   | 503                          | `-32603`     | `SESSION_STORAGE_UNAVAILABLE`          |
 | A body that is an array of messages (one message per request) | 400                          | `-32600`     | `INVALID_REQUEST`                      |
 | Any other error out of the request                            | its status, else 500         | its class's  | its class's (`SERVER_ERROR`)           |
 
