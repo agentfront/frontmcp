@@ -13,9 +13,10 @@ const securitySchemes = {
   UserKey: { type: 'apiKey', in: 'header', name: 'X-User-Key' },
   QueryKey: { type: 'apiKey', in: 'query', name: 'api_key' },
   CookieKey: { type: 'apiKey', in: 'cookie', name: 'api_key' },
+  CookieHeader: { type: 'apiKey', in: 'header', name: 'Cookie' },
 };
 
-type CredentialOptions = Pick<OpenApiAdapterOptions, 'authProviderMapper'>;
+type CredentialOptions = Pick<OpenApiAdapterOptions, 'authProviderMapper' | 'staticAuth'>;
 
 async function credentialsOf(security: Record<string, string[]>[], options: CredentialOptions) {
   const generator = await OpenAPIToolGenerator.fromJSON({
@@ -69,6 +70,14 @@ describe('authProviderMapper: a credential per security scheme', () => {
     const sent = await credentialsOf([{ QueryKey: [], CookieKey: [] }], { authProviderMapper });
 
     expect(sent).toMatchObject({ query: { api_key: 'query-1' }, cookies: { api_key: 'cookie-1' } });
+  });
+
+  it('sends a cookie of staticAuth that no scheme names beside a Cookie header', async () => {
+    const authProviderMapper = { CookieHeader: () => 'login=user-1' };
+    const staticAuth = { cookies: { region: 'eu' } };
+    const sent = await credentialsOf([{ CookieHeader: [] }], { authProviderMapper, staticAuth });
+
+    expect(sent).toMatchObject({ headers: { Cookie: 'login=user-1' }, cookies: { region: 'eu' } });
   });
 
   it.each([
