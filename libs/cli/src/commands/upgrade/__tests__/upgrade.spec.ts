@@ -302,6 +302,7 @@ describe('frontmcp upgrade', () => {
     const result = await runUpgrade({ cwd: root, to: '2.0.0' }, value);
 
     expect(result.peers.bumps.map((bump) => `${bump.field} ${bump.name} ${bump.from} -> ${bump.to}`)).toEqual([
+      'dependencies zod ^4.0.0 -> ^4.6.1',
       'dependencies ioredis ^5.4.0 -> ^6.2.0',
       'dependencies @enclave-vm/core 2.16.0 -> 2.21.10',
       'devDependencies undici ~7.30.0 -> ~8.14.1',
@@ -312,6 +313,7 @@ describe('frontmcp upgrade', () => {
       '@frontmcp/sdk': '^2.0.0',
       '@frontmcp/storage-sqlite': '^2.0.0',
       'better-sqlite3': '^12.6.2',
+      zod: '^4.6.1',
       ioredis: '^6.2.0',
       '@enclave-vm/core': '2.21.10',
     });
@@ -323,27 +325,30 @@ describe('frontmcp upgrade', () => {
     });
     expect(install).toHaveBeenCalledTimes(1);
     const output = lines.join('\n');
-    expect(output).toContain('Peers raised to the range 2.0.0 takes (3)');
+    expect(output).toContain('Peers raised to the range 2.0.0 takes (4)');
+    expect(output).toContain('package.json  zod ^4.0.0 -> ^4.6.1  (BC2-356)');
     expect(output).toContain('package.json  ioredis ^5.4.0 -> ^6.2.0  (BC2-195)');
     expect(output).toContain('package.json  @enclave-vm/core 2.16.0 -> 2.21.10  (BC2-173, BC2-196)');
     expect(output).toContain('left as is: package.json  @enclave-vm/browser 2.x  (BC2-173)');
   });
 
   it.each([
-    ['5.11.1', '6.2.0'],
-    ['~5.11.1', '~6.2.0'],
-    ['6.1.1', '6.2.0'],
-    ['~6.1.1', '~6.2.0'],
-  ])('raises an ioredis pinned at %s to %s, which the 2.0 packages accept', async (from, to) => {
-    const manifest = { ...ROOT_MANIFEST, dependencies: { ...ROOT_MANIFEST.dependencies, ioredis: from } };
+    ['ioredis', '5.11.1', '6.2.0'],
+    ['ioredis', '~5.11.1', '~6.2.0'],
+    ['ioredis', '6.1.1', '6.2.0'],
+    ['ioredis', '~6.1.1', '~6.2.0'],
+    ['zod', '4.6.0', '4.6.1'],
+    ['zod', '~4.5.0', '~4.6.1'],
+  ])('raises %s pinned at %s to %s, which the 2.0 packages accept', async (name, from, to) => {
+    const manifest = { ...ROOT_MANIFEST, dependencies: { ...ROOT_MANIFEST.dependencies, [name]: from } };
     fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
 
     const result = await runUpgrade({ cwd: root, to: '2.0.0' }, services({ cliVersion: '2.0.0' }).value);
 
-    expect(result.peers.bumps.map((bump) => `${bump.name} ${bump.from} -> ${bump.to}`)).toEqual([
-      `ioredis ${from} -> ${to}`,
-    ]);
-    expect(JSON.parse(readProject(root)['package.json']).dependencies.ioredis).toBe(to);
+    expect(result.peers.bumps.map((bump) => `${bump.name} ${bump.from} -> ${bump.to}`)).toContain(
+      `${name} ${from} -> ${to}`,
+    );
+    expect(JSON.parse(readProject(root)['package.json']).dependencies[name]).toBe(to);
   });
 
   it('runs only the 2.0 fixes for a project on a 2.0.0 pre-release, and none for one on 2.0.0', async () => {

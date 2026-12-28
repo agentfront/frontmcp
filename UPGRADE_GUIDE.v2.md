@@ -192,6 +192,7 @@ install would otherwise refuse the new FrontMCP packages (`ERESOLVE`). It adds n
 - `pino@^9.0.0` (BC2-202)
 - `@mui/material@^9.0.0`, `recharts@^3.0.0`, `react-markdown@^10.0.0`, `react-pdf@^11.0.0`, `pdfjs-dist@^6.2.108`,
   `jest@^30.0.0` and `@jest/globals@^30.0.0` (BC2-204)
+- `zod@^4.6.1` (BC2-356)
 
 Without the CLI, move them in the install that moves FrontMCP, naming only the ones your package.json lists, for
 example `npm i @frontmcp/sdk@^2.0.0 ioredis@^6.2.0` (`yarn add` or `pnpm add` with the same specifiers).
@@ -238,7 +239,7 @@ Find the entries of an area:
 
 | Area                                                           |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207                                                                                                                                                                                                                                                                                                          |
+| Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207, BC2-356                                                                                                                                                                                                                                                                                                 |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -4686,6 +4687,18 @@ App.remote(url, { remoteAuth: token ? { mode: 'static', credentials: { type: 'be
 
 **Verify:** the server starts, and the tools of the remote app are in `tools/list`. Without the credential, the start fails
 with an error that names the app and `remoteAuth.credentials.value`.
+
+#### BC2-356: FrontMCP takes Zod 4.6.1 or later
+
+**Package:** `@frontmcp/lazy-zod, @frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-356-frontmcp-takes-zod-461-or-later)
+
+**Applies when:** the project has a Zod below 4.6.1, or two copies of Zod: `npm ls zod`.
+
+**Change:** `frontmcp upgrade` (Phase 2) already raised a `zod` that a package.json lists to `^4.6.1`, or a pin to `4.6.1`; by
+hand, `npm install zod@^4.6.1`.
+
+**Verify:** `npm install` reports no `ERESOLVE` for `zod`, and `npm ls zod` shows one version, 4.6.1 or later
+(beside a pin to `4.6.1`, `@frontmcp/uipack` has a newer one of its own).
 
 ### Removals
 

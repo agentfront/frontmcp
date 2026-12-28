@@ -6384,3 +6384,28 @@ App.remote('https://crm.example.com/mcp', {
 ```
 
 **Automatic fix:** no
+
+## BC2-356: FrontMCP takes Zod 4.6.1 or later
+
+**Package:** `@frontmcp/lazy-zod`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`@frontmcp/lazy-zod`, which comes with `@frontmcp/sdk`, has the peer `zod` `^4.6.1`. The project needs that version, and one copy of it. Beside a `zod` that a package.json pins to an older one (`4.6.0`, `~4.5.0`):
+
+- **npm** refuses the install (`ERESOLVE`) where the project lists `@frontmcp/lazy-zod` or a package that has it as a peer, such as `@frontmcp/testing`, `@frontmcp/react`, `@frontmcp/adapters` or `@frontmcp/plugin-remember`. With `@frontmcp/sdk` alone it installs a second Zod for the SDK.
+- **Yarn and pnpm** warn, and install the older one.
+
+`frontmcp upgrade` (Phase 2) raises a `zod` that a package.json lists to `^4.6.1`, or a pin to `4.6.1`. By hand: `npm install zod@^4.6.1` (`yarn add` or `pnpm add` with the same specifier). Then `npm ls zod` (`yarn why zod`, `pnpm why zod`) shows one version, 4.6.1 or later. Beside a pin to `4.6.1`, `@frontmcp/uipack` has a newer one of its own.
+
+**Before:**
+
+```json
+{ "dependencies": { "@frontmcp/sdk": "^1.15.0", "zod": "4.6.0" } }
+```
+
+**After:**
+
+```json
+{ "dependencies": { "@frontmcp/sdk": "^2.0.0", "zod": "^4.6.1" } }
+```
+
+**Automatic fix:** no

@@ -10,7 +10,7 @@ Rate limiting, concurrency limits, execution timeouts and IP filtering for Front
 npm install @frontmcp/guard @frontmcp/lazy-zod zod
 ```
 
-`@frontmcp/lazy-zod` is a peer dependency (the configuration schemas use it), and it needs `zod` 4. Node.js 24 or later. A FrontMCP server doesn't need this install: `@frontmcp/sdk` depends on `@frontmcp/guard` and re-exports everything in it.
+`@frontmcp/lazy-zod` is a peer dependency (the configuration schemas use it), and it needs `zod` 4.6.1 or later. Node.js 24 or later. A FrontMCP server doesn't need this install: `@frontmcp/sdk` depends on `@frontmcp/guard` and re-exports everything in it.
 
 ## Usage
 

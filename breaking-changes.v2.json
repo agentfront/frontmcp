@@ -2760,5 +2760,19 @@
     "old": "App.remote('https://crm.example.com/mcp', {\n  remoteAuth: { mode: 'static', credentials: { type: 'bearer', value: process.env['CRM_TOKEN'] ?? '' } },\n});",
     "new": "// for a remote that also answers without a token; for any other, set CRM_TOKEN where the server starts\nconst token = process.env['CRM_TOKEN'];\nApp.remote('https://crm.example.com/mcp', {\n  remoteAuth: token ? { mode: 'static', credentials: { type: 'bearer', value: token } } : undefined,\n});",
     "migration": "A server does not start while a remote app has `remoteAuth` mode `'static'` and the `value` of its `credentials` is empty or blank, for every `type`. The error names the app and the field, and never the value: `Remote app \"crm\": remoteAuth.credentials.value must be a string that is not empty or blank.` The same holds for `Tool.remote()`, `Resource.remote()` and `Prompt.remote()`, whose error names the entry. With mode `'mapped'`, a call whose mapper returns a blank `value` fails with `RemoteAuthError`, as with an empty one.\n\nTo change: set the environment variable that the credential comes from wherever the server starts, and where `frontmcp build` runs, which starts the server to write `frontmcp.manifest.json`. For a remote that also answers without a credential, leave `remoteAuth` out while there is none."
+  },
+  {
+    "id": "BC2-356",
+    "title": "FrontMCP takes Zod 4.6.1 or later",
+    "package": "@frontmcp/lazy-zod, @frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "{ \"dependencies\": { \"@frontmcp/sdk\": \"^1.15.0\", \"zod\": \"4.6.0\" } }",
+    "new": "{ \"dependencies\": { \"@frontmcp/sdk\": \"^2.0.0\", \"zod\": \"^4.6.1\" } }",
+    "migration": "`@frontmcp/lazy-zod`, which comes with `@frontmcp/sdk`, has the peer `zod` `^4.6.1`. The project needs that version, and one copy of it. Beside a `zod` that a package.json pins to an older one (`4.6.0`, `~4.5.0`):\n\n- **npm** refuses the install (`ERESOLVE`) where the project lists `@frontmcp/lazy-zod` or a package that has it as a peer, such as `@frontmcp/testing`, `@frontmcp/react`, `@frontmcp/adapters` or `@frontmcp/plugin-remember`. With `@frontmcp/sdk` alone it installs a second Zod for the SDK.\n- **Yarn and pnpm** warn, and install the older one.\n\n`frontmcp upgrade` (Phase 2) raises a `zod` that a package.json lists to `^4.6.1`, or a pin to `4.6.1`. By hand: `npm install zod@^4.6.1` (`yarn add` or `pnpm add` with the same specifier). Then `npm ls zod` (`yarn why zod`, `pnpm why zod`) shows one version, 4.6.1 or later. Beside a pin to `4.6.1`, `@frontmcp/uipack` has a newer one of its own.",
+    "peerRanges": {
+      "zod": "^4.6.1"
+    }
   }
 ]

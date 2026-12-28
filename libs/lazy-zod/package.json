@@ -59,7 +59,7 @@
     "node": ">=24.0.0"
   },
   "peerDependencies": {
-    "zod": "^4.0.0"
+    "zod": "^4.6.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import * as mini from 'zod/mini';
 
+import { peerDependencies } from '../../package.json';
 import { z as lazyZ, safeParseInput, safeParseInputAsync } from '../index';
 
 jest.setTimeout(30_000);
@@ -976,6 +977,15 @@ describe('the first problems of a large value', () => {
         expect(messagesOf(await safeParseInputAsync(other, listOf(1)))).toHaveLength(COUNT);
       }
       expect(safeParseInput(schema, listOf('a')).success).toBe(true);
+    });
+
+    it('which is one before the lowest that the package takes as its peer', () => {
+      const [major, minor, patch] = peerDependencies.zod.replace('^', '').split('.').map(Number);
+      const lowest = z.array(older(z.string(), { major, minor, patch }));
+      const before = z.array(older(z.string(), { major, minor, patch: patch - 1 }));
+
+      expect(messagesOf(safeParseInput(lowest, listOf(1)))).toHaveLength(2);
+      expect(messagesOf(safeParseInput(before, listOf(1)))).toHaveLength(COUNT);
     });
 
     it('but names the first problems if the parse comes to that part later', async () => {
