@@ -129,8 +129,11 @@ The fallback also decides what a production server does without
 `'2026-07-28'` the server starts and logs a warning; a client that names an
 older revision still gets `500 SESSION_SECRET_REQUIRED` on `initialize`, and
 `/readyz` lists a `degraded` `session-secret` check (the server stays ready).
-stdio, `createDirect()` and `connect()` mint no encrypted session ids and never
-need it.
+
+A server that keeps no sessions never needs it, for clients of any revision: a
+Node server on `transport.protocol: 'stateless-api'`, `createFetchHandler()`
+(Next.js and other web frameworks) and a Cloudflare Worker without `sessions`.
+stdio, `createDirect()` and `connect()` don't either.
 
 When the SERVER defaults a request to 2026-07-28, the mirrored-header rules are
 NOT enforced — the client never opted into SEP-2243. Headers that ARE present

@@ -39,7 +39,7 @@ import {
   type ScopeEntry,
   type ServerRequest,
 } from '../../common';
-import { toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
+import { isSessionlessProtocol, toLegacyProtocolFlags } from '../../common/types/options/transport/schema';
 import { countBuiltin } from '../../common/utils/builtin-counters';
 import { countsUnauthenticatedByIp } from '../../common/utils/unauthenticated-throttle.utils';
 import {
@@ -416,10 +416,10 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     this.logger.verbose(`[${this.requestId}] checkAuthorization: verifying session`);
 
     try {
-      // MCP 2026-07-28 has no sessions: its anonymous and static-key callers get none minted (#629).
+      // An anonymous or static-key caller of a request without a session gets none minted (#629).
       const result = await this.scope.runFlow('session:verify', {
         request,
-        sessionless: this.servesProtocol20260728(),
+        sessionless: this.servesWithoutSession(),
       });
       if (!result) {
         this.logger.error(`[${this.requestId}] failed to verify session`);
@@ -537,6 +537,17 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       body: request.body,
       defaultVersion: defaultProtocolVersion,
     });
+  }
+
+  /**
+   * Whether this request is served on its own, so its client never gets a session id: under MCP 2026-07-28, by a fetch
+   * handler (unless a session's host handed the request its transport), and by a Node server that keeps no sessions.
+   */
+  private servesWithoutSession(): boolean {
+    if (this.servesProtocol20260728()) return true;
+    const request = this.rawInput.request as unknown as Record<PropertyKey, unknown>;
+    if (request[ServerRequestTokens.webRequest]) return !request[ServerRequestTokens.webTransport];
+    return isSessionlessProtocol(this.scope.metadata.transport?.protocol);
   }
 
   @Stage('resolveSkillsOnlyMode')

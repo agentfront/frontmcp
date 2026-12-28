@@ -2,7 +2,8 @@
  * In production, a server that serves MCP over HTTP encrypts the session ids of clients before MCP 2026-07-28 with
  * MCP_SESSION_SECRET. It used to start without it, then answer those clients' `initialize` with 500
  * SESSION_SECRET_REQUIRED while `/healthz` answered 200. A server that falls back to the session pipeline now
- * refuses to start; one that falls back to MCP 2026-07-28 starts, and `/readyz` reports the missing secret.
+ * refuses to start; one that falls back to MCP 2026-07-28 starts, and `/readyz` reports the missing secret. A server
+ * that keeps no sessions needs none: a fetch handler without a session host, and a Node server on 'stateless-api'.
  */
 import 'reflect-metadata';
 
@@ -19,6 +20,9 @@ class PingTool extends ToolContext {
 
 @App({ id: 'desk', name: 'Desk', tools: [PingTool] })
 class DeskApp {}
+
+/** A session host, as a Worker with `sessions` has: its session ids are encrypted. */
+const sessionHost = { sessionRouter: async () => undefined };
 
 function serverConfig(extra: Partial<FrontMcpConfigInput> = {}): FrontMcpConfigInput {
   return {
@@ -64,8 +68,12 @@ describe('MCP_SESSION_SECRET at startup', () => {
         () => FrontMcpInstance.runUnixSocket({ ...serverConfig(), socketPath: '/tmp/frontmcp-secret-test.sock' }),
       ],
       [
-        'createFetchHandler() with defaultProtocolVersion legacy',
-        () => FrontMcpInstance.createFetchHandler(serverConfig({ transport: { defaultProtocolVersion: 'legacy' } })),
+        'createFetchHandler() with a session host and defaultProtocolVersion legacy',
+        () =>
+          FrontMcpInstance.createFetchHandler(
+            serverConfig({ transport: { defaultProtocolVersion: 'legacy' } }),
+            sessionHost,
+          ),
       ],
     ])('%s refuses to start without it', async (_label, start) => {
       await expect(start()).rejects.toMatchObject(REFUSED);
@@ -84,7 +92,10 @@ describe('MCP_SESSION_SECRET at startup', () => {
 
   describe('a server that falls back to MCP 2026-07-28', () => {
     it('starts, and /readyz stays ready with a degraded session-secret check', async () => {
-      const handler = await FrontMcpInstance.createFetchHandler(serverConfig({ health: { includeDetails: true } }));
+      const handler = await FrontMcpInstance.createFetchHandler(
+        serverConfig({ health: { includeDetails: true } }),
+        sessionHost,
+      );
 
       const response = await handler(new Request('https://desk.example.com/readyz'));
       const body = (await response.json()) as { status: string; probes?: Record<string, { status: string }> };
@@ -105,13 +116,59 @@ describe('MCP_SESSION_SECRET at startup', () => {
 
     it('has no session-secret check when the secret is set', async () => {
       process.env['MCP_SESSION_SECRET'] = 'session-secret-startup-spec-0123456789abcdef';
-      const handler = await FrontMcpInstance.createFetchHandler(serverConfig({ health: { includeDetails: true } }));
+      const handler = await FrontMcpInstance.createFetchHandler(
+        serverConfig({ health: { includeDetails: true } }),
+        sessionHost,
+      );
 
       const body = (await (await handler(new Request('https://desk.example.com/readyz'))).json()) as {
         probes?: Record<string, unknown>;
       };
 
       expect(body.probes?.['session-secret']).toBeUndefined();
+    });
+  });
+
+  describe('a server that keeps no sessions', () => {
+    const statelessApi = serverConfig({ transport: { protocol: 'stateless-api' } });
+
+    it.each([
+      ['bootstrap()', () => FrontMcpInstance.bootstrap(statelessApi)],
+      ['createHandler()', () => FrontMcpInstance.createHandler(statelessApi)],
+      [
+        'runUnixSocket()',
+        () => FrontMcpInstance.runUnixSocket({ ...statelessApi, socketPath: '/tmp/frontmcp-no-secret-test.sock' }),
+      ],
+    ])("%s starts on 'stateless-api' without it", async (_label, start) => {
+      await expect(start()).resolves.toBeDefined();
+    });
+
+    it.each([
+      ['by default', undefined],
+      ['with defaultProtocolVersion legacy', { defaultProtocolVersion: 'legacy' as const }],
+    ])('a fetch handler starts without it %s, with nothing to report on /readyz', async (_label, transport) => {
+      const handler = await FrontMcpInstance.createFetchHandler(
+        serverConfig({ health: { includeDetails: true }, transport }),
+      );
+
+      const body = (await (await handler(new Request('https://desk.example.com/readyz'))).json()) as {
+        status: string;
+        probes?: Record<string, unknown>;
+      };
+
+      expect(body.status).toBe('ready');
+      expect(body.probes?.['session-secret']).toBeUndefined();
+    });
+
+    it.each([
+      ['streamable HTTP too', { stateless: true, streamable: true, sse: false, legacy: false, json: false }],
+      ['the SSE listener too', { stateless: true, streamable: false, sse: true, legacy: false, json: false }],
+      ['legacy SSE too', { stateless: true, streamable: false, sse: false, legacy: true, json: false }],
+      ['stateful JSON too', { stateless: true, streamable: false, sse: false, legacy: false, json: true }],
+    ])('a Node server that serves %s still refuses to start', async (_label, protocol) => {
+      await expect(FrontMcpInstance.createHandler(serverConfig({ transport: { protocol } }))).rejects.toMatchObject(
+        REFUSED,
+      );
     });
   });
 

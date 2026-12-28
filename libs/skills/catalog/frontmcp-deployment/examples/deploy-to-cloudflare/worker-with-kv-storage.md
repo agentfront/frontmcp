@@ -123,9 +123,8 @@ npx wrangler d1 create rates
 # Build: this writes wrangler.toml, which the next commands read
 npx frontmcp build --target cloudflare
 
-# Store secrets securely (not in [vars]); MCP_SESSION_SECRET is for clients on a protocol version before 2026-07-28
+# Store secrets securely (not in [vars])
 npx wrangler secret put REMEMBER_SECRET
-npx wrangler secret put MCP_SESSION_SECRET
 
 npx wrangler deploy
 ```

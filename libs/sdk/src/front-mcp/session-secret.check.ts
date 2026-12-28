@@ -5,6 +5,7 @@ import { isProduction } from '@frontmcp/utils';
 
 import { type FrontMcpConfigType } from '../common';
 import type { HealthProbeDefinition } from '../common/types/options/health';
+import { isSessionlessProtocol } from '../common/types/options/transport/schema';
 
 /** What a request that names no MCP revision gets: the session pipeline (`'legacy'`) or stateless MCP 2026-07-28. */
 export type ProtocolFallback = 'legacy' | '2026-07-28';
@@ -41,4 +42,9 @@ export function checkSessionSecret(
     );
   }
   return true;
+}
+
+/** {@link checkSessionSecret} for a Node server, which needs no secret on a protocol without sessions. */
+export function checkNodeSessionSecret(config: Pick<FrontMcpConfigType, 'transport'>): boolean {
+  return !isSessionlessProtocol(config.transport?.protocol) && checkSessionSecret(config, 'legacy');
 }

@@ -59,7 +59,12 @@ import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
-import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
+import {
+  checkNodeSessionSecret,
+  checkSessionSecret,
+  MISSING_SESSION_SECRET_WARNING,
+  missingSessionSecretProbe,
+} from './session-secret.check';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
   exitOnShutdownSignals,
@@ -583,7 +588,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
 
     markEntryServer(parsedConfig);
-    const sessionSecretMissing = parsedConfig.serve !== false && checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = parsedConfig.serve !== false && checkNodeSessionSecret(parsedConfig);
     if (parsedConfig.serve !== false) {
       (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
       (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
@@ -667,7 +672,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     entry: string,
   ): Promise<{ instance: FrontMcpInstance; server: FrontMcpServer }> {
     const parsedConfig = parseSetConfigKeys(options);
-    const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = checkNodeSessionSecret(parsedConfig);
     (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
     (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
     // `serve: false` only keeps a server from listening on a port, which a handler never does: build its HTTP host
@@ -749,7 +754,9 @@ export class FrontMcpInstance implements FrontMcpInterface {
       try {
         // A fetch handler never listens, so it gets no HTTP host (a browser or worker build has no Express)
         const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
-        sessionSecretMissing = checkSessionSecret(parsedConfig, '2026-07-28');
+        // Only a session's host sends session ids; the handler itself keeps no sessions
+        sessionSecretMissing =
+          handlerOptions?.sessionRouter !== undefined && checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
         frontMcp = new FrontMcpInstance(parsedConfig);
@@ -1029,7 +1036,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     });
 
     markEntryServer(parsedConfig);
-    const sessionSecretMissing = checkSessionSecret(parsedConfig, 'legacy');
+    const sessionSecretMissing = checkNodeSessionSecret(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     if (sessionSecretMissing) frontMcp.reportMissingSessionSecret();
