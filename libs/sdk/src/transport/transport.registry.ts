@@ -34,6 +34,7 @@ import {
   SessionEndChannel,
   type SessionEndPubSub,
 } from './session-end-channel';
+import { DEFAULT_SESSION_IDLE_TIMEOUT_MS } from './session-idle-timeout';
 import { LocalTransporter } from './transport.local';
 import { RemoteTransporter } from './transport.remote';
 import {
@@ -79,9 +80,6 @@ async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
   });
   await Promise.race([work.catch(() => undefined), elapsed]).finally(() => clearTimeout(timer));
 }
-
-/** `transport.sessions.idleTimeoutMs` by default: 30 minutes. */
-export const DEFAULT_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /** `transport.sessions.maxSessions` by default. */
 export const DEFAULT_MAX_SESSIONS = 10_000;

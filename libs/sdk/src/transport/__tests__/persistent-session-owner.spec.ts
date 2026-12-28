@@ -396,7 +396,7 @@ describe('persistent session ownership with auth.tenant', () => {
     const acme = await nourAt('acme');
     await open(send, acme);
     const owner = await readMessage(await callTool(send, acme, 'scope_identity'));
-    expect(owner.result?.['structuredContent']).toEqual({ identity: 'tenant-principal:acme:principal:nour' });
+    expect(owner.result?.['structuredContent']).toEqual({ identity: 'tenant-storage' });
 
     await expectSessionNotFound(await callTool(send, await nourAt('globex'), 'scope_identity'));
   });

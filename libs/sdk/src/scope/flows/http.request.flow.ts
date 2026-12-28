@@ -53,6 +53,7 @@ import {
   SessionNotFoundError,
   SessionNotInitializedError,
   SessionOwnerUnreachableError,
+  SessionStorageUnavailableError,
   SessionVerificationFailedError,
   UnauthorizedError,
   UnsupportedMediaTypeError,
@@ -67,7 +68,7 @@ import {
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
 import { mcpFlowErrorOutput, mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
-import { type PersistentSessionOwnerStore } from '../../transport/persistent-session-owner';
+import { type WebStandardMcpPair } from '../../transport/web-standard-mcp';
 import { type Scope } from '../scope.instance';
 import { headersForLog } from './request-log.redaction';
 
@@ -842,12 +843,13 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
    * the only credential, as for any anonymous session.
    * The owner is also recorded in the session's owner store (a Durable Object's
    * storage), so an instance rebuilt after eviction keeps refusing strangers.
-   * No-op outside that path.
+   * For its owner the session is restored if this instance has it not yet, and is
+   * from here on the request's verified session. No-op outside that path.
    */
   @Stage('checkPersistentSessionOwner')
   async checkPersistentSessionOwner() {
     const req = this.rawInput.request as unknown as Record<PropertyKey, unknown>;
-    const persistent = req[ServerRequestTokens.webTransport];
+    const persistent = req[ServerRequestTokens.webTransport] as WebStandardMcpPair | undefined;
     if (!req[ServerRequestTokens.webRequest] || !persistent || typeof persistent !== 'object') return;
 
     const { claimPersistentSession, persistentSessionCallerKey } =
@@ -856,17 +858,40 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const callerKey = persistentSessionCallerKey(authorization);
     // A Durable Object keeps the owner in its storage, so an instance rebuilt after eviction still
     // knows it (the decision stays here; the store only remembers it).
-    const store = (persistent as { owner?: PersistentSessionOwnerStore }).owner;
+    const { owner: store, session, sessionId } = persistent;
     const claim = claimPersistentSession(persistent, callerKey, store);
-    if (claim === 'claimed') {
-      await store?.save(callerKey);
+    if (claim === 'refused') {
+      this.logger.warn(`[${this.requestId}] Persistent session refused: it was opened by another caller`);
+      // What MCP answers for a session it doesn't know: the client starts a new one.
+      this.respond(this.refusal(new SessionNotFoundError()));
       return;
     }
-    if (claim === 'owner') return;
+    if (claim === 'claimed') {
+      try {
+        await store?.save(callerKey);
+      } catch (error) {
+        this.logError(error, 'checkPersistentSessionOwner');
+        this.respond(this.refusal(new SessionStorageUnavailableError()));
+      }
+    }
 
-    this.logger.warn(`[${this.requestId}] Persistent session refused: it was opened by another caller`);
-    // What MCP answers for a session it doesn't know: the client starts a new one.
-    this.respond(this.refusal(new SessionNotFoundError()));
+    // MCP 2026-07-28 has no sessions, but a request that names one that is gone gets the same 404
+    const isSessionless = this.state.intent === 'mcp-20260728';
+    const refusal = isSessionless
+      ? session?.isGone() && new SessionNotFoundError()
+      : await session?.refusalOf(this.rawInput.request);
+    if (refusal) this.respond(this.refusal(refusal));
+    if (isSessionless) return;
+    if (authorization && sessionId !== undefined) this.recordPersistentSession(authorization, sessionId);
+  }
+
+  /** Record the persistent session of a request that presented it, as `checkAuthorization` does for a Node session. */
+  private recordPersistentSession(authorization: Authorization, sessionId: string): void {
+    const { request } = this.rawInput;
+    if (sessionIdPresentedBy(request) !== sessionId) return;
+    request[ServerRequestTokens.auth] = { ...authorization, session: { id: sessionId } };
+    const context = this.tryGetContext();
+    context?.updateAuthInfo({ extra: { ...context.authInfo.extra, sessionId } });
   }
 
   @Stage('handleWebFetch')
@@ -904,8 +929,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
       // Stateful sessions: a Durable Object threads its persistent server +
       // transport here so the GET notification stream stays open across requests.
-      const persistent = req[ServerRequestTokens.webTransport] as
-        Parameters<typeof runWebStandardMcp>[2]['persistent'] | undefined;
+      const persistent = req[ServerRequestTokens.webTransport] as WebStandardMcpPair | undefined;
 
       const response = await runWebStandardMcp(scope, webRequest, {
         serverOptions: buildScopedServerOptions(scope),

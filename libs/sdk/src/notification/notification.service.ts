@@ -510,6 +510,8 @@ export interface RegisteredServer {
   platformEnv?: unknown;
   /** The URIs of the resources whose updates the connection's client subscribed to */
   resourceUris?: Set<string>;
+  /** Throws when the session has no room to keep a subscription to one more URI */
+  assertRoomFor?: (uri: string) => void;
   /** The channel messages the connection's caller may still answer, by the reply token each was sent with */
   replyTokens?: Map<string, SentChannelNotification>;
   /** Client capabilities from the initialize request */
@@ -1054,9 +1056,10 @@ export class NotificationService {
       this.logger.warn(`Cannot subscribe unregistered session ${sessionId.slice(0, 20)}... to resource ${uri}`);
       return false;
     }
+    const isNew = !held?.has(uri);
+    if (isNew) registered.assertRoomFor?.(uri);
     if (platformEnv !== undefined) registered.platformEnv = platformEnv;
 
-    const isNew = !held?.has(uri);
     (registered.resourceUris ??= new Set()).add(uri);
 
     if (isNew) {

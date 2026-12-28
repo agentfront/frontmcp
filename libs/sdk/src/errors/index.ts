@@ -327,6 +327,8 @@ export {
   SessionOwnerUnreachableError,
   SessionEndUnconfirmedError,
   SessionLimitReachedError,
+  SessionDataTooLargeError,
+  SessionStorageUnavailableError,
   InvalidMcpRequestError,
   SessionNotFoundError,
   SessionNotInitializedError,

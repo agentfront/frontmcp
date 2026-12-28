@@ -210,6 +210,9 @@ requests that wait for a decision. Each record belongs to a session, a user or b
 Without sessions, a session approval lasts until it is revoked or expires. Grant time-limited approvals when that
 matters.
 
+In a session on a Cloudflare Worker, a time-limited or context approval needs a signed-in caller: granted to an anonymous
+one, it applies to no later call, and the tool asks again. An approval for the session holds.
+
 `this.approval` reads, grants and revokes for the caller of the request only: another caller's records never come back
 from `queryApprovals()`. The store behind `ApprovalStoreToken` has no such limit. It reads and changes the records of
 everyone, so check who asks before you use it.

@@ -110,6 +110,24 @@ export class SessionNotInitializedError extends InvalidMcpRequestError {
   }
 }
 
+/** A client would have its session on a Worker keep more than it may: HTTP 400, `-32600`, `SESSION_DATA_TOO_LARGE`. */
+export class SessionDataTooLargeError extends InvalidMcpRequestError {
+  constructor(maxLength: number) {
+    super(
+      `A session keeps at most ${maxLength} characters (as JSON) of client info, capabilities and subscribed URIs. ` +
+        'Declare less in `initialize`, or unsubscribe from a resource first.',
+      'SESSION_DATA_TOO_LARGE',
+    );
+  }
+}
+
+/** The storage of a session on a Worker failed: HTTP 503, `SESSION_STORAGE_UNAVAILABLE`. The client can try again. */
+export class SessionStorageUnavailableError extends PublicMcpError {
+  constructor(message = 'The session could not be stored. Try again.') {
+    super(message, 'SESSION_STORAGE_UNAVAILABLE', 503);
+  }
+}
+
 /** A POST to the MCP endpoint whose `Content-Type` is not `application/json`: HTTP 415, `-32600`. */
 export class UnsupportedMediaTypeError extends InvalidMcpRequestError {
   constructor() {
