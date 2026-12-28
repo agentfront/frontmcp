@@ -38,9 +38,20 @@ describe('the store settings of a server config', () => {
     });
   });
 
+  it.each([
+    ['cloudflare-d1', { type: 'cloudflare-d1' }],
+    ['redis', undefined],
+    ['sqlite', undefined],
+  ])('keep a jobs.store of type %s for the check only when it needs no connection', (type, kept) => {
+    const config = { redis: stores.redis, jobs: { enabled: true, store: { type } } };
+
+    expect(withoutStores(config)).toEqual({ jobs: { enabled: true, store: kept } });
+  });
+
   it('that a build checks are left out of the checked config', () => {
-    const { idempotency, events, tasks } = stores;
-    expect(withoutCheckedStores({ idempotency, events, tasks })).toEqual({
+    const { jobs, idempotency, events, tasks } = stores;
+    expect(withoutCheckedStores({ jobs, idempotency, events, tasks })).toEqual({
+      jobs: { enabled: true, store: undefined },
       idempotency: { ttl: 60, store: undefined },
       events: { enabled: true, store: undefined },
       tasks,

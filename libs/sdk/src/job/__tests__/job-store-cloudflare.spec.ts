@@ -16,6 +16,7 @@ import {
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, IDEMPOTENCY_KEY_META, Job, JobContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { StorageJobStateStore } from '../store/storage-job-state.store';
 
 const ALICE = 'alice-key';
 const BOB = 'bob-key';
@@ -29,6 +30,16 @@ class ReportJob extends JobContext {
   }
 }
 
+let print: () => Promise<void> = async () => undefined;
+
+@Job({ name: 'print', inputSchema: {}, outputSchema: {} })
+class PrintJob extends JobContext {
+  async execute() {
+    await print();
+    return {};
+  }
+}
+
 @Tool({ name: 'charge', inputSchema: { amount: z.number() }, idempotent: true })
 class ChargeTool extends ToolContext {
   async execute({ amount }: { amount: number }) {
@@ -37,7 +48,7 @@ class ChargeTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', jobs: [ReportJob], tools: [ChargeTool] })
+@App({ id: 'desk', name: 'Desk', jobs: [ReportJob, PrintJob], tools: [ChargeTool] })
 class DeskApp {}
 
 const servers: TestFetchServer[] = [];
@@ -137,12 +148,32 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('jobs.store and id
 });
 
 it.each([
+  ['jobs.store', { jobs: { enabled: true, store: { type: 'cloudflare-d1', prefix: 'desk:' } } }, 'prefix'],
+  ['jobs.store.type', { jobs: { enabled: true, store: { type: 'cloudflare-kv' } } }, 'Cloudflare KV'],
   ['idempotency.store', { idempotency: { store: { type: 'cloudflare-d1', prefix: 'desk:' } } }, 'has no key'],
   ['events.store', { events: { store: { sqlite: { path: '' } } } }, 'path'],
 ])('stops a build on a wrong %s, as it stops the start', async (_option, options, problem) => {
   const config = { info: { name: 'desk', version: '1.0.0' }, apps: [DeskApp], ...options } as FrontMcpConfigInput;
 
   await expect(FrontMcpInstance.createForManifest(config)).rejects.toThrow(problem);
+});
+
+it('reads a server for a build that lacks what its jobs.store reads from the environment', async () => {
+  const unset = undefined as unknown as string;
+  const stores = [
+    { redis: { url: unset } },
+    { type: 'redis', redis: { url: unset } },
+    { type: 'cloudflare-d1', cloudflareD1: { binding: unset, database: unset } },
+  ];
+  for (const store of stores) {
+    const jobs = { enabled: true, store };
+    const config = { info: { name: 'desk', version: '1.0.0' }, apps: [DeskApp], jobs } as FrontMcpConfigInput;
+
+    const server = await FrontMcpInstance.createForManifest(config);
+
+    expect(server.getScopes()).toHaveLength(1);
+    await server.shutdown();
+  }
 });
 
 it('reads a server for a build whose events need their store', async () => {
@@ -170,6 +201,34 @@ it('does not read the stored runs when a server starts on D1', async () => {
 
   expect(prepare.mock.calls.filter(([sql]) => sql.startsWith('SELECT key, value'))).toEqual([]);
 });
+
+it.each(['cloudflare-d1', 'cloudflare-durable-object'])(
+  'looks for a free slot of jobs.admission on %s once a second',
+  async (type) => {
+    const admission = { concurrency: 1, scope: 'machine', maxWaitMs: 700 };
+    const server = await startServer({ jobs: { enabled: true, store: { type }, admission } });
+    let finishPrinting = (): void => undefined;
+    const printing = new Promise<void>((started) => {
+      print = () =>
+        new Promise((finished) => {
+          finishPrinting = finished;
+          started();
+        });
+    });
+    const busy = callTool(server, ALICE, 'execute_job', { name: 'print', input: {} });
+    await printing;
+    const readLeases = jest.spyOn(StorageJobStateStore.prototype, 'readLeases');
+
+    const refused = await callTool(server, ALICE, 'execute_job', { name: 'report', input: { month: 'May' } });
+
+    const looksAtStartAndDeadline = 2;
+    expect(readLeases).toHaveBeenCalledTimes(looksAtStartAndDeadline);
+    expect(refused).toMatchObject({ isError: true, _meta: { code: 'JOB_ADMISSION_TIMEOUT' } });
+    readLeases.mockRestore();
+    finishPrinting();
+    await busy;
+  },
+);
 
 it.each([
   ['jobs.store', { jobs: { enabled: true, store: { type: 'cloudflare-kv' } } }],
