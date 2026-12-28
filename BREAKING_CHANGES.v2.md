@@ -6530,3 +6530,42 @@ const invoicePaid = event({
 ```
 
 **Automatic fix:** no
+
+## BC2-364: Used DPoP proofs are kept in the server's shared store, and refused while it does not answer
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with `auth.dpop`; 1.x has no such option. Each DPoP proof is accepted once, so the server keeps the ones it accepted. In `transparent` mode a release candidate keeps them in the top-level `redis` when that is a Redis server, else in the memory of each instance. In 2.0 they go to the first store the server has of the ones that keep its signed requests: the Redis of `jobs.store`, the top-level `redis` (Upstash too), the Redis of `events.store`, the SQLite of `jobs.store`, the top-level `sqlite`, the SQLite of `events.store`, the D1 database or Durable Object of `jobs.store`, `events.store` or `idempotency.store`, and last the Redis or SQLite of `idempotency.store`. `local` and `remote` mode keep them in `auth.tokenStorage` as before, and use the same list when that is in memory or cannot write a key for one caller only.
+
+This concerns a server with `auth.dpop` whose proofs were in memory and which has such a store, on Node.js as on Cloudflare Workers:
+
+- **One more write per request:** each request with a DPoP-bound token writes one key, which expires after about 6 minutes.
+- **A store that is down refuses requests:** while the store fails, or does not answer within 5 seconds, a request with a DPoP-bound token gets `503` with the code `DPOP_PROOF_NOT_CHECKED`, and the log says `The store did not say whether a DPoP proof was used`. It is no `401`, so a client does not sign in again: it retries with a new proof. Requests with bearer tokens do not ask the store.
+- **During the update:** the two versions do not read each other's keys. While instances of both run, a proof used at one can be used once more at the other, for as long as it is valid (`proofMaxAgeSeconds`, at most 5 minutes). Stop the instances of the release candidate before the new ones start to avoid that. Signed requests keep their place and their keys, except on a server whose only store is `idempotency.store` on Redis or SQLite: it kept them in memory, and keeps them there now. For signed requests a Redis `auth.tokenStorage` comes before the SQLite files, and any other `auth.tokenStorage` after the D1 database or Durable Object, since one such as Cloudflare KV cannot write a key for one caller only.
+
+To change: nothing, when that store is as available as the server has to be. Otherwise name the store to use in an option that comes earlier in the list. A server without any store starts as before; where instances come and go, such as on a Worker, its log warns that each instance keeps the proofs by itself, and names the way out: `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate, on a Cloudflare Worker: each isolate remembers the proofs it accepted
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'transparent', provider: 'https://auth.example.com', dpop: { required: true } },
+})
+```
+
+**After:**
+
+```typescript
+// every isolate reads the proofs the others accepted
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'transparent', provider: 'https://auth.example.com', dpop: { required: true } },
+  idempotency: { store: { type: 'cloudflare-d1' } }, // or 'cloudflare-durable-object'; needs no idempotent tool
+})
+```
+
+**Automatic fix:** no

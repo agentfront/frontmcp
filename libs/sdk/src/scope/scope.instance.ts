@@ -12,6 +12,7 @@ import AppRegistry from '../app/app.registry';
 import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
+import { dpopOptionsOf } from '../auth/dpop-binding';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
 import { layoutScopeOf, signInIssuerOf, userStoreIssuerOf } from '../auth/user-store-issuer';
@@ -1109,6 +1110,12 @@ export class Scope extends ScopeEntry {
     // A store named by a Worker binding is opened now, so a missing binding stops the start
     const idempotencyStore = this.metadata.idempotency?.store;
     if (idempotencyStore && isCloudflareStorage(idempotencyStore.type)) await this.idempotencyLedger();
+
+    // Where used DPoP proofs are kept is chosen now, so the log says when the server's instances don't share it
+    if (dpopOptionsOf(this.auth?.options)) {
+      const { dpopProofClaimsOf } = await import('../auth/dpop-claims.js');
+      dpopProofClaimsOf(this);
+    }
 
     // Initialize notification service after all registries are ready
     this.notificationService = new NotificationService(this);

@@ -13,6 +13,8 @@ import { DPOP_PROOF_MAX_AGE_SECONDS, DPOP_SIGNING_ALGORITHMS, type DpopSigningAl
 export const DPOP_PROOF_TYPE = 'dpop+jwt';
 
 const MAX_PROOF_LENGTH = 8_192;
+/** How far apart the clocks of two instances may be for both to refuse a used proof, in seconds. */
+const CLOCK_SKEW_SECONDS = 60;
 const PRIVATE_JWK_MEMBERS = ['d', 'p', 'q', 'dp', 'dq', 'qi', 'k', 'oth'];
 
 /** Why a DPoP proof was refused; a server answers each with `invalid_dpop_proof`. */
@@ -128,7 +130,8 @@ export async function verifyDpopProof(check: DpopProofCheck): Promise<VerifiedDp
   const { jti, iat, htm, htu, ath } = payload as JWTPayload & { htm?: unknown; htu?: unknown; ath?: unknown };
   if (typeof jti !== 'string' || jti.length === 0 || typeof iat !== 'number') throw new DpopProofError('missing_claim');
   const maxAge = Math.min(check.maxAgeSeconds ?? DPOP_PROOF_MAX_AGE_SECONDS, DPOP_PROOF_MAX_AGE_SECONDS);
-  if (Math.abs(Math.floor(Date.now() / 1000) - iat) > maxAge) throw new DpopProofError('stale');
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSeconds - iat) > maxAge) throw new DpopProofError('stale');
   if (htm !== check.method.toUpperCase()) throw new DpopProofError('wrong_method');
   const target = dpopTargetUri(check.url);
   if (typeof htu !== 'string' || target === undefined || dpopTargetUri(htu) !== target) {
@@ -140,7 +143,8 @@ export async function verifyDpopProof(check: DpopProofCheck): Promise<VerifiedDp
 
   const jkt = await jose.calculateJwkThumbprint(jwk, 'sha256');
   if (check.expectedJkt !== undefined && jkt !== check.expectedJkt) throw new DpopProofError('wrong_key');
-  const claimTtlMs = (maxAge * 2 + 1) * 1000;
+  // The proof is accepted for the whole of its last second, hence one more
+  const claimTtlMs = (iat + maxAge + 1 + CLOCK_SKEW_SECONDS - nowSeconds) * 1000;
   if (check.claimOnce && !(await check.claimOnce(`dpop:${sha256Hex(`${jkt}\n${jti}`)}`, claimTtlMs))) {
     throw new DpopProofError('replayed');
   }

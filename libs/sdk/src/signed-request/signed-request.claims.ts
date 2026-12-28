@@ -1,21 +1,10 @@
-import { isOrchestratedMode, isRedisTokenStorage } from '@frontmcp/auth';
-import {
-  createNamespacedStorage,
-  createStorage,
-  MemoryStorageAdapter,
-  randomUUID,
-  sha256Hex,
-  StorageNotSupportedError,
-  StorageOperationError,
-  type NamespacedStorage,
-} from '@frontmcp/utils';
+import { sha256Hex, StorageNotSupportedError } from '@frontmcp/utils';
 
 import { type FrontMcpLogger, type ScopeEntry } from '../common';
 import { describeThrown } from '../duty/describe-thrown';
 import { isLongLivedProcess } from '../duty/lease-store';
-import { outlasts } from '../provider/provider.lifecycle';
-import type { Scope } from '../scope/scope.instance';
-import { idempotencyStorageConfig } from '../tool/idempotency/idempotency-store';
+import { claimsNotShared, claimStorageOf } from '../storage/server-claim-storage';
+import { SharedClaims, type OpenClaimStorage } from '../storage/shared-claims';
 import {
   checkWorkflowWebhookSignature,
   WORKFLOW_WEBHOOK_TOLERANCE_SECONDS,
@@ -28,12 +17,6 @@ import {
 /** How far apart the clocks of two instances may be for a claim to hold on both, in seconds. */
 const CLAIM_CLOCK_SKEW_SECONDS = 60;
 
-/** How long a request waits for the store to answer its claim. */
-export const SIGNED_REQUEST_CLAIM_TIMEOUT_MS = 5_000;
-
-const DEFAULT_JOBS_KEY_PREFIX = 'mcp:jobs:';
-const DEFAULT_EVENTS_KEY_PREFIX = 'mcp:events:';
-
 /**
  * Why a signed request gets no claim: an earlier one has it, this process remembers as many as it can, or the shared
  * store did not say.
@@ -45,20 +28,6 @@ export type SignedRequestClaimRefusal = 'replayed' | 'too many' | 'unavailable';
  * before, and only the server's log says which.
  */
 export type SignedRequestRefusal = WorkflowWebhookRefusal | SignedRequestClaimRefusal;
-
-/**
- * Opens the store every instance of the server claims in, connected; called on the first claim. `signal` aborts
- * when that took too long and the next claim opens it anew: what still opens after that is closed.
- */
-export type OpenSignedRequestClaimStore = (
-  signal: AbortSignal,
-) => Promise<Pick<NamespacedStorage, 'get' | 'setIfAbsent'>>;
-
-/** A store being opened, or open. */
-interface OpenedClaimStore {
-  store: ReturnType<OpenSignedRequestClaimStore>;
-  abort: AbortController;
-}
 
 /** What tells the claims of one server's scope from those of others in the same store. */
 export interface SignedRequestClaimOwner {
@@ -80,16 +49,15 @@ export interface SignedRequestEndpoint {
  */
 export class SignedRequestClaims {
   private readonly inProcess = new Map<string, WorkflowWebhookReplayGuard>();
-  private opened?: OpenedClaimStore;
-  private openStore?: OpenSignedRequestClaimStore;
+  private shared?: SharedClaims;
 
   /** Without `openStore`, claims are kept in this process's memory. */
   constructor(
     private readonly owner: SignedRequestClaimOwner,
     private readonly logger: Pick<FrontMcpLogger, 'warn' | 'error'>,
-    openStore?: OpenSignedRequestClaimStore,
+    openStore?: OpenClaimStorage,
   ) {
-    this.openStore = openStore;
+    this.shared = openStore && new SharedClaims(openStore);
   }
 
   /** Check a request's signature, then claim it; answers why it may have no effect, if so. */
@@ -109,10 +77,10 @@ export class SignedRequestClaims {
     signed: SignedWorkflowWebhook,
     nowSeconds: number,
   ): Promise<SignedRequestClaimRefusal | undefined> {
-    const { openStore } = this;
-    if (openStore) {
+    const { shared } = this;
+    if (shared) {
       try {
-        return (await this.claimInStore(openStore, endpoint, signed, nowSeconds)) ? undefined : 'replayed';
+        return (await this.claimInStore(shared, endpoint, signed, nowSeconds)) ? undefined : 'replayed';
       } catch (error) {
         if (!(error instanceof StorageNotSupportedError)) {
           this.logger.error(`The store did not claim a signed request: ${describeThrown(error)}`);
@@ -126,14 +94,13 @@ export class SignedRequestClaims {
 
   /** Claim in memory from now on, since the store has no write that succeeds for one caller only. */
   private claimInProcess(error: StorageNotSupportedError): void {
-    if (!this.openStore) return;
-    this.openStore = undefined;
+    if (!this.shared) return;
+    this.shared = undefined;
     this.logger.warn(notShared(`the store can't claim a request (${error.message})`));
   }
 
-  /** Whether this request took the claim, within {@link SIGNED_REQUEST_CLAIM_TIMEOUT_MS}. */
-  private async claimInStore(
-    openStore: OpenSignedRequestClaimStore,
+  private claimInStore(
+    shared: SharedClaims,
     { kind, name }: SignedRequestEndpoint,
     { signature, timestamp }: SignedWorkflowWebhook,
     nowSeconds: number,
@@ -142,37 +109,7 @@ export class SignedRequestClaims {
     const key = sha256Hex(JSON.stringify([kind, serverName, scopeId, name, signature]));
     // The timestamp is accepted for the whole of its last second, hence one more
     const ttlSeconds = timestamp + WORKFLOW_WEBHOOK_TOLERANCE_SECONDS + 1 + CLAIM_CLOCK_SKEW_SECONDS - nowSeconds;
-    const opening = this.openedStore(openStore);
-    let open = false;
-    let claimed = false;
-    const claiming = async () => {
-      const store = await opening.store;
-      open = true;
-      const token = randomUUID();
-      // A client that lost the store's answer sends the claim again, and then finds its own token there
-      claimed = (await store.setIfAbsent(key, token, { ttlSeconds })) || (await store.get(key)) === token;
-    };
-    if (await outlasts(claiming, SIGNED_REQUEST_CLAIM_TIMEOUT_MS)) {
-      // It may never open, so the next claim opens it anew
-      if (!open) this.giveUp(opening);
-      throw new StorageOperationError('setIfAbsent', key, `no answer within ${SIGNED_REQUEST_CLAIM_TIMEOUT_MS} ms`);
-    }
-    return claimed;
-  }
-
-  /** The store, opened once; an open that failed or took too long is tried again on the next claim. */
-  private openedStore(openStore: OpenSignedRequestClaimStore): OpenedClaimStore {
-    if (this.opened) return this.opened;
-    const abort = new AbortController();
-    const opening: OpenedClaimStore = { store: openStore(abort.signal), abort };
-    opening.store.catch(() => this.giveUp(opening));
-    this.opened = opening;
-    return opening;
-  }
-
-  private giveUp(opening: OpenedClaimStore): void {
-    opening.abort.abort();
-    if (this.opened === opening) this.opened = undefined;
+    return shared.take(key, ttlSeconds);
   }
 
   private guardOf({ kind, name }: SignedRequestEndpoint): WorkflowWebhookReplayGuard {
@@ -198,57 +135,17 @@ export function signedRequestClaimsOf(scope: ScopeEntry): SignedRequestClaims {
   return claims;
 }
 
-/**
- * The claims in the server's first store of these: the Redis of `jobs.store`, the top-level `redis` (Upstash
- * included), the Redis of `events.store`, a Redis `auth.tokenStorage`, the SQLite of `jobs.store`, the top-level
- * `sqlite`, the SQLite of `events.store`, any other `auth.tokenStorage`; in memory without one. A Redis comes before a
- * SQLite file, which only the processes of one machine share. Their keys are under the jobs' key prefix, and in
- * `events.store` under its own.
- */
+/** The claims in the server's own store ({@link claimStorageOf}); in memory without one, as the log then says. */
 function claimsInServerStore(scope: ScopeEntry): SignedRequestClaims {
   const { logger } = scope;
-  const owner = { serverName: scope.metadata.info.name, scopeId: scope.id };
-  const { redis, jobs, events } = scope.metadata;
-  const jobsStore = jobs?.store || undefined;
-  const eventsStore = events?.store;
-  const serverPrefix = jobsStore?.redis ? undefined : redis?.keyPrefix;
-  const jobsPrefix =
-    jobsStore?.keyPrefix ?? (serverPrefix === undefined ? DEFAULT_JOBS_KEY_PREFIX : `${serverPrefix}jobs:`);
-
-  const serverRedis = jobsStore?.redis ?? redis;
-  const serverSqlite = jobsStore?.sqlite ?? (scope as Scope).topLevelSqlite;
-  const config = idempotencyStorageConfig({
-    redis: serverRedis ?? eventsStore?.redis,
-    sqlite: serverSqlite ?? eventsStore?.sqlite,
-  });
-  const tokenStorage = scope.auth?.tokenStorageAdapter;
-  const tokensInRedis =
-    tokenStorage && isOrchestratedMode(scope.auth.options) && isRedisTokenStorage(scope.auth.options.tokenStorage);
-  if (config.type !== 'memory' && !(config.type === 'sqlite' && tokensInRedis)) {
-    const inEventsStore = config.type === 'sqlite' ? !serverSqlite : !serverRedis;
-    if (config.type === 'sqlite' && serverSqlite && !jobsStore?.sqlite) (scope as Scope).topLevelSqliteUsed = true;
-    const storePrefix = inEventsStore ? (eventsStore?.keyPrefix ?? DEFAULT_EVENTS_KEY_PREFIX) : jobsPrefix;
-    return new SignedRequestClaims(owner, logger, async (signal) => {
-      const storage = await createStorage({ ...config, prefix: `${storePrefix}webhook:` });
-      if (signal.aborted) await storage.disconnect();
-      else scope.onDispose(() => storage.disconnect());
-      return storage;
-    });
-  }
-  if (tokenStorage && !(tokenStorage instanceof MemoryStorageAdapter)) {
-    return new SignedRequestClaims(owner, logger, async () =>
-      createNamespacedStorage(tokenStorage, `${jobsPrefix}webhook:`),
-    );
-  }
-  if (!isLongLivedProcess()) logger.warn(notShared('the server has no store its instances share'));
-  return new SignedRequestClaims(owner, logger);
+  const openStore = claimStorageOf(scope, 'webhook');
+  if (!openStore && !isLongLivedProcess()) logger.warn(notShared('the server has no store its instances share'));
+  return new SignedRequestClaims({ serverName: scope.metadata.info.name, scopeId: scope.id }, logger, openStore);
 }
 
 function notShared(reason: string): string {
-  return (
-    `Signed requests to webhook workflows, webhook channels and the events publish endpoint: ${reason}, so each ` +
-    'instance remembers the ones it took in its own memory, and one sent to two instances can take effect twice. Give ' +
-    'the server a redis (Upstash works too), a sqlite for the processes of one machine, or on Workers an ' +
-    'auth.tokenStorage on Durable Objects or D1.'
+  return claimsNotShared(
+    'Signed requests to webhook workflows, webhook channels and the events publish endpoint',
+    reason,
   );
 }
