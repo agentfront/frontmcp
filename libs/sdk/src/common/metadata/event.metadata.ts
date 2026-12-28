@@ -4,10 +4,11 @@ import { EVENT_DELIVERY_MODES, type EventDeliveryMode } from '@frontmcp/protocol
 import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils';
 
 import { type RawZodShape } from '../types';
-import { redisOptionsSchema, type RedisOptionsInput } from '../types/options/redis';
-import { sqliteOptionsSchema, type SqliteOptionsInput } from '../types/options/sqlite';
+import { type RedisOptionsInput } from '../types/options/redis';
+import { type SqliteOptionsInput } from '../types/options/sqlite';
 import { deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
 import { DEFAULT_MAX_BACKOFF_MS } from '../utils/event-delivery-waits.utils';
+import { sharedStorageOf, sharedStoreSchema, type CloudflareStoreOptions } from './shared-store.metadata';
 
 declare global {
   /** Declarative metadata extends for the Event decorator. */
@@ -154,8 +155,12 @@ export const frontMcpEventMetadataSchema = z
 /** Which dialect of the events protocol a caller is answered in. */
 export type EventsCompat = 'auto' | 'sep-3415' | 'sketch';
 
-/** Where subscriptions are kept. Without `redis` or `sqlite` they live in memory and end with the process. */
-export interface EventsStoreOptions {
+/**
+ * Where subscriptions are kept: Redis, a SQLite file, or on Cloudflare Workers a D1 database or a Durable Object, which
+ * every isolate shares (`{ type: 'cloudflare-d1' }`, `{ type: 'cloudflare-durable-object' }`). Without one they live in
+ * memory and end with the process.
+ */
+export interface EventsStoreOptions extends CloudflareStoreOptions {
   redis?: RedisOptionsInput;
   sqlite?: SqliteOptionsInput & { path: string };
   /**
@@ -318,14 +323,10 @@ export interface EventsConfigOptions {
 
 const positiveIntegerSchema = z.number().int().positive();
 
-const eventsStoreSchema = z
-  .object({
-    redis: redisOptionsSchema.optional(),
-    sqlite: sqliteOptionsSchema.extend({ path: z.string().min(1) }).optional(),
-    keyPrefix: z.string().min(1).optional(),
-  })
-  .strict()
-  .refine((store) => !(store.redis && store.sqlite), { message: 'events.store takes redis or sqlite, not both' });
+const eventsStoreSchema = sharedStoreSchema('events.store').refine((store) => store.keyPrefix !== '', {
+  message: 'events.store.keyPrefix must not be empty',
+  path: ['keyPrefix'],
+});
 
 const eventSubscriptionsSchema = z
   .object({
@@ -468,9 +469,15 @@ export const eventsConfigSchema = z
     bridge: z.boolean().optional().default(true),
   } satisfies RawZodShape<EventsConfigOptions>)
   .strict()
-  .refine((config) => !config.subscriptions.allowNoExpiry || Boolean(config.store?.redis ?? config.store?.sqlite), {
-    message: 'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite',
-  });
+  .refine(
+    ({ subscriptions, store }) =>
+      !subscriptions.allowNoExpiry || Boolean(store && (store.redis ?? sharedStorageOf(store))),
+    {
+      message:
+        'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite, or on Cloudflare Workers ' +
+        "events.store.type: 'cloudflare-d1' or 'cloudflare-durable-object'",
+    },
+  );
 
 /** The events configuration with its defaults applied. */
 export type EventsConfig = z.infer<typeof eventsConfigSchema>;

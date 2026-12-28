@@ -22,6 +22,7 @@ import {
   type ScopeEntry,
   type ServerRequest,
 } from '../../common';
+import { keepRequestAlive } from '../../context/frontmcp-context-storage';
 import { PublicMcpError } from '../../errors';
 import { matchRoutePath } from '../../flows/flow.http-path';
 import { keptNoBodyBytes } from '../../workflow/trigger/workflow-webhook.signature';
@@ -144,6 +145,8 @@ function summarizeIssues(error: z.ZodError): Array<{ path: string; message: stri
 })
 export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   logger = this.scopeLogger.child('EventPublishHttpFlow');
+  /** Tells that the claim of an `eventId` has its answer or was given back. */
+  private claimSettled?: () => void;
 
   /** Whether the request is a `POST` to the publish endpoint of a scope that serves one. */
   static canActivate(request: ServerRequest, scope: ScopeEntry): boolean {
@@ -354,6 +357,8 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
       this.refuse(409, `Event "${eventName}" with eventId "${eventId}" is being published; retry for its answer`);
     }
     this.state.set({ claimedEventId: eventId, claimToken: claim.token });
+    // A sender that hangs up repeats the eventId, so its answer is kept, or the claim given back, all the same
+    keepRequestAlive(new Promise<void>((resolve) => (this.claimSettled = resolve)));
   }
 
   /** Publish through the server's publisher, as `this.events.publish()` does; a failure gives the `eventId` back. */
@@ -398,6 +403,7 @@ export default class EventPublishHttpFlow extends FlowBase<typeof name> {
   /** Runs however the request ended, so a hook on it sees every request, with a refusal or a failure as `ctx.error`. */
   @Stage('finalize')
   async finalize() {
+    this.claimSettled?.();
     this.logger.verbose(`finalize: ${this.state.result ? 'published' : 'not published'}`);
   }
 

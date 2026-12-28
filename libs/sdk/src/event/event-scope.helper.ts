@@ -1,6 +1,6 @@
 import { isPublicMode } from '@frontmcp/auth/schemas';
 import { type Token } from '@frontmcp/di';
-import { getRuntimeContext, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
+import { getRuntimeContext, isEdgeRuntime, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
 import { layoutScopeOf } from '../auth/user-store-issuer';
 import {
@@ -15,6 +15,7 @@ import { eventsConfigSchema, type EventsConfig, type EventsConfigOptions } from 
 import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { type HealthProbeResult } from '../common/types/options/health';
 import { serverKeyPart } from '../common/utils/server-keys.utils';
+import { contextStorageOf } from '../context/frontmcp-context-storage';
 import { ownRequest } from '../context/request-owner';
 import { isLongLivedProcess } from '../duty/lease-store';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
@@ -172,8 +173,7 @@ async function enableWebhookDelivery(
 ): Promise<NamespacedStorage> {
   const { webhook, store: storeConfig } = eventsConfig;
   const { store, durable, storage, secret } = await createEventSubscriptionStore({
-    redis: storeConfig?.redis,
-    sqlite: storeConfig?.sqlite,
+    ...storeConfig,
     keyPrefix: storeKeyPrefixOf(scope, eventsConfig),
     logger,
   });
@@ -215,6 +215,7 @@ async function enableWebhookDelivery(
       // The deliveries of an ended subscription do not wait for a newer one with its id
       return stored?.active === false && (subscriptionCreatedAt ?? stored.createdAt) === stored.createdAt;
     },
+    runningRequest: isEdgeRuntime() ? () => contextStorageOf(scope)?.getStore() : undefined,
     metrics: eventRegistry.metrics ?? createEventMetrics(undefined),
     logger,
   });

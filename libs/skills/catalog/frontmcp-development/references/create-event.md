@@ -406,7 +406,9 @@ An event's `ttl.maxMs` lowers the maximum for that event, never raises it. No ex
 
 A subscription whose lifetime is over is no longer returned, and its event's `onUnsubscribe(args, subscription,
 'expired')` is called once. A long-lived process looks for expired subscriptions every 60 seconds. On serverless and
-edge runtimes the look happens on an `events/subscribe` or `events/unsubscribe` request, at most once a minute.
+edge runtimes the look happens on an `events/subscribe` or `events/unsubscribe` request or a `publish()`, at most once a
+minute. A stored subscription is removed one hour after its end: when no such request came by then, `onUnsubscribe` is
+not called for it.
 
 ### Unsubscribing
 
@@ -433,8 +435,35 @@ when no such subscription exists, so a client can repeat it. An anonymous caller
 In memory by default: they end with the process. With `events.store.sqlite: { path }` or `events.store.redis` they
 are kept, and shared by every process of the server. A kept store holds webhook secrets, so it needs a secret to
 encrypt them with: `MCP_EVENTS_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`. Without one the server
-refuses to start. Upstash is refused: it has no atomic compare-and-set. On Cloudflare Workers `events.store.sqlite`
-runs in a Durable Object, on the object's own SQLite database (see `setup-sqlite`).
+refuses to start. Upstash is refused: it has no atomic compare-and-set.
+
+On Cloudflare Workers, keep them in a D1 database or a Durable Object, which all isolates of the Worker share. In
+memory, each isolate would know only the subscriptions made on it:
+
+```typescript
+@FrontMcp({
+  info: { name: 'shop', version: '1.0.0' },
+  apps: [OrdersApp],
+  events: { store: { type: 'cloudflare-d1' } }, // or 'cloudflare-durable-object'
+})
+class ShopServer {}
+```
+
+```js
+// frontmcp.config.js: the build writes the binding into wrangler.toml
+module.exports = {
+  name: 'shop',
+  entry: './src/main.ts',
+  deployments: [{ target: 'cloudflare', storage: { d1: {} } }], // or { durableObject: {} }
+};
+```
+
+Set the secret with `wrangler secret put MCP_EVENTS_SECRET`. The store uses the binding `FRONTMCP_DB` or
+`FRONTMCP_STORE`; `cloudflareD1: { binding, table }` and `cloudflareDurableObject: { binding, name }` name others.
+Without the binding the server does not start: it answers `503`, and the log names the binding and where to declare it.
+Cloudflare KV is refused: it has no compare-and-set. `events.store.sqlite` runs only inside a Durable Object, on the
+object's own SQLite database (see `setup-sqlite`). What is delivered when is in
+[Deliveries of a Worker](#deliveries-of-a-worker).
 
 An app with an endpoint of its own (`splitByApp`, or a standalone app) keeps its subscriptions, events and cursors under
 keys of its own, `<keyPrefix>app:<hash of the app's id>:`, so what one app publishes goes to the subscribers of that app
@@ -572,7 +601,9 @@ class PlaceOrderTool extends ToolContext {
   long-lived process deliveries happen after `publish()` returned. On a serverless, edge or browser runtime the first
   attempt of each delivery is made before `publish()` resolves (all of them at once, within `delivery.concurrency`),
   so `publish()` can take as long as the slowest callback, up to `webhook.delivery.timeoutMs`. A browser build without
-  `AsyncContext` makes them one after another, so there it can take as long as all of them together.
+  `AsyncContext` makes them one after another, so there it can take as long as all of them together. On a Cloudflare
+  Worker the attempts go on when the tool does not await `publish()` or its caller hangs up, for as long as the
+  platform's `waitUntil` allows (about 30 seconds after the answer).
 - Outside a context, use `scope.events.publisher`. A provider, a duty or a worker takes the publisher in its
   constructor: see [Publishing from Background Code](#publishing-from-background-code).
 - `matched` counts the webhook deliveries queued by this publish. Readers that poll or hold a stream are not counted:
@@ -699,8 +730,9 @@ the events of that app. The endpoint answers `POST` only.
   signatures they accepted, so a signed request publishes at most once whichever of them gets it. They keep them in the
   store webhook workflows use (see `create-workflow` for the order): the server's `redis` or `sqlite`, else
   `events.store`, whose Redis comes before the server's `sqlite`. Without a store, each process remembers its own, and
-  a serverless or edge server logs a warning at startup. A request counts as used once its signature is right, whatever
-  it is then answered.
+  a serverless or edge server logs a warning at startup. The D1 database or Durable Object of `events.store.type` does
+  not keep them: send an `eventId` there, so a request that reaches two isolates is published once. A request counts as
+  used once its signature is right, whatever it is then answered.
 - **Without `secret`**: the caller presents the bearer credentials of the MCP endpoint in the `Authorization` header,
   which the same `session:verify` flow verifies. An anonymous caller is refused, also on a server whose auth lets
   anonymous callers in. With `events.publishEndpoint.authorities`, the caller must satisfy that rule too. It is
@@ -784,8 +816,8 @@ per tenant: a repeat within them is answered `202` with the answer of the first 
 The repeat is checked like any request first (its caller, its body, its `data`). A sender that retries after a timeout
 therefore sends the same `eventId`, and signs the retry again.
 
-- The answers are kept in the events store (`events.store`), so with `redis` or `sqlite` every process of the server
-  sees them. In memory they belong to one process.
+- The answers are kept in the events store (`events.store`), so with `redis`, `sqlite` or a Cloudflare store every
+  process or isolate of the server sees them. In memory they belong to one process.
 - A publish that fails gives its `eventId` back: the retry publishes.
 - When the store cannot keep the answer of a publish that succeeded, the request still answers `202` and the server
   logs a warning. A repeat within 60 seconds is then answered `409`, and a repeat after that publishes again.
@@ -1255,6 +1287,25 @@ A pending delivery is a record in the same store as the subscriptions, removed w
 
 `scope.events.outbox` is the server's `EventOutbox` (`depth()`, `sweep()`).
 
+### Deliveries of a Worker
+
+A Cloudflare Worker runs only while it answers a request, so nothing retries a delivery between two requests:
+
+- The first attempt is made at once, in the request that publishes.
+- A failed one is made again by a later `publish()` of any event, on any isolate, once its wait is over
+  (see [Retries](#retries)). Each isolate looks at most every 30 seconds, and the first `publish()` of a new isolate
+  always looks. That `publish()` waits for the attempts it makes.
+- Without a later `publish()`, the delivery stays in the store and is not sent. The `publish()` that finds it after
+  `retryWindowMs` makes one last attempt, however old it is, so a receiver reads `timestamp`.
+- An attempt the platform ended is made again by a `publish()` at least `timeoutMs` and 30 seconds after it began.
+- Each request has delivery slots of its own: `concurrency` and `concurrencyPerSubscriber` hold for one request, not
+  for the isolate.
+- An event with `check()` is not offered by webhook, and `events/poll` and `events/stream` read what their own isolate
+  published.
+
+A receiver that must not miss an event therefore reads the current state with a tool from time to time. A server that
+publishes rarely can publish a small event on a schedule: call the tool that publishes it from outside.
+
 ### Hooks, metrics and health
 
 - One attempt runs the hookable `events:deliver` flow (`EventDeliverHook`): `loadSubscription`, `buildHeaders`,
@@ -1684,13 +1735,16 @@ unknown keys.
 | `compat?`  | `'auto' \| 'sep-3415' \| 'sketch'` | `'auto'` | The dialect subscriptions and deliveries use: SEP-3415, or the design sketch ChatGPT implements. `'auto'` picks per caller  |
 | `bridge?`  | `boolean`                          | `true`   | Also emits each published event on the server's event bus, for `trigger: 'event'` workflows and `app-event` channels        |
 
-`events.store` (where subscriptions are kept; `redis` or `sqlite`, not both):
+`events.store` (where subscriptions are kept; one of `redis`, `sqlite` and a Cloudflare `type`):
 
-| Field        | Type            | Default                                 | Notes                                                                                               |
-| ------------ | --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `redis?`     | Redis options   | None                                    | A Redis server. Upstash is refused                                                                  |
-| `sqlite?`    | `{ path, ... }` | None                                    | A SQLite file; `path` is required                                                                   |
-| `keyPrefix?` | `string`        | `mcp:events:<hash of the server name>:` | The prefix of every key the store writes; an app with its own endpoint adds `app:<hash of its id>:` |
+| Field                      | Type                                               | Default                                 | Notes                                                                                               |
+| -------------------------- | -------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `redis?`                   | Redis options                                      | None                                    | A Redis server. Upstash is refused                                                                  |
+| `sqlite?`                  | `{ path, ... }`                                    | None                                    | A SQLite file; `path` is required                                                                   |
+| `type?`                    | `'cloudflare-d1'` or `'cloudflare-durable-object'` | None                                    | The Worker's own storage. `'redis'` and `'sqlite'` are taken beside their block                     |
+| `cloudflareD1?`            | `{ binding?, table?, database? }`                  | `FRONTMCP_DB`, `frontmcp_kv`            | For `type: 'cloudflare-d1'`                                                                         |
+| `cloudflareDurableObject?` | `{ binding?, name?, namespace? }`                  | `FRONTMCP_STORE`, `frontmcp-store`      | For `type: 'cloudflare-durable-object'`                                                             |
+| `keyPrefix?`               | `string`                                           | `mcp:events:<hash of the server name>:` | The prefix of every key the store writes; an app with its own endpoint adds `app:<hash of its id>:` |
 
 `events.subscriptions`:
 
@@ -1699,7 +1753,7 @@ unknown keys.
 | `defaultTtlMs?`       | `number`  | `3600000` (1 hour)    | The lifetime of a subscription that asks for none                           |
 | `maxTtlMs?`           | `number`  | `86400000` (24 hours) | The longest lifetime granted                                                |
 | `minTtlMs?`           | `number`  | `60000` (1 minute)    | The shortest lifetime granted                                               |
-| `allowNoExpiry?`      | `boolean` | `false`               | Grants `ttlMs: null`. Needs `events.store.redis` or `events.store.sqlite`   |
+| `allowNoExpiry?`      | `boolean` | `false`               | Grants `ttlMs: null`. Needs an `events.store` that is not in memory         |
 | `maxPerPrincipal?`    | `number`  | `100`                 | One caller's limit of webhook subscriptions, of poll leases and of streams  |
 | `reauthorizeEveryMs?` | `number`  | `300000` (5 minutes)  | How often a publish checks an owner against `authorities` and `authorize()` |
 | `suspendedTtlMs?`     | `number`  | `604800000` (7 days)  | How long a suspended subscription without expiry is kept                    |
@@ -1895,6 +1949,8 @@ event are served one after another in a browser build without `AsyncContext`, th
 | `Invalid delivery.secret`                                      | The secret is not `whsec_` and 24 to 64 bytes of base64                                | Generate one with `generateStandardWebhookSecret()` from `@frontmcp/utils`              |
 | `Event subscription store: ... needs a secret`                 | `events.store` is set and no secret is                                                 | Set `MCP_EVENTS_SECRET`                                                                 |
 | A subscription is gone after a restart                         | Subscriptions are kept in memory by default                                            | Set `events.store.sqlite` or `events.store.redis`                                       |
+| On a Worker, `publish()` answers `matched: 0` at times         | Without `events.store`, each isolate knows only the subscriptions made on it           | Set `events.store: { type: 'cloudflare-d1' }`, or `'cloudflare-durable-object'`         |
+| `Event subscription store: ... the Worker has no binding`      | `events.store.type` is set, and `wrangler.toml` does not declare the binding           | Set `deployments[].storage`, or declare the binding the message names                   |
 | `publish()` answers `matched: 0`                               | No subscription, `audience`, `match()`, or a suspended one                             | Check `events/subscribe` succeeded and what `match()` returns                           |
 | `events/poll` answers `truncated: true`                        | The server restarted, another process answered, or the cursor is older than the buffer | Continue from the cursor of the answer; read current state with a tool if a gap matters |
 | A poll misses events behind a load balancer                    | Each process buffers what it published                                                 | Declare `check()` on the event, or use the webhook mode                                 |

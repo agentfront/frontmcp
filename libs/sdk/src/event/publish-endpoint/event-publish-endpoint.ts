@@ -98,7 +98,7 @@ export async function enablePublishEndpoint(args: EnablePublishEndpointArgs): Pr
 
   let storage = eventRegistry.storage;
   if (!storage) {
-    const ownStorage = await openEventStorage({ redis: storeConfig?.redis, sqlite: storeConfig?.sqlite, keyPrefix });
+    const ownStorage = await openEventStorage({ ...storeConfig, keyPrefix });
     scope.onDispose(() => ownStorage.disconnect());
     storage = ownStorage;
   }
