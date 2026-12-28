@@ -53,6 +53,7 @@ import {
   SessionNotFoundError,
   SessionNotInitializedError,
   SessionOwnerUnreachableError,
+  SessionStorageUnavailableError,
   SessionVerificationFailedError,
   UnauthorizedError,
   UnsupportedMediaTypeError,
@@ -865,7 +866,14 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       this.respond(this.refusal(new SessionNotFoundError()));
       return;
     }
-    if (claim === 'claimed') await store?.save(callerKey);
+    if (claim === 'claimed') {
+      try {
+        await store?.save(callerKey);
+      } catch (error) {
+        this.logError(error, 'checkPersistentSessionOwner');
+        this.respond(this.refusal(new SessionStorageUnavailableError()));
+      }
+    }
 
     // MCP 2026-07-28 has no sessions, but a request that names one that is gone gets the same 404
     const isSessionless = this.state.intent === 'mcp-20260728';

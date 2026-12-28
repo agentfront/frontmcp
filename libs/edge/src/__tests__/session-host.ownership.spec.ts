@@ -72,7 +72,9 @@ function durableState(): { storage: DurableObjectStorageLike } {
       put: async (key, value) => {
         values.set(key, structuredClone(value));
       },
-      delete: async (key) => values.delete(key),
+      delete: async (keys) => {
+        for (const key of [keys].flat()) values.delete(key);
+      },
       deleteAll: async () => values.clear(),
       setAlarm: async () => undefined,
       deleteAlarm: async () => undefined,

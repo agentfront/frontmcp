@@ -4741,8 +4741,9 @@ rg -n "remember\.\w+\(|(grantSession|revoke)Approval|ApprovalPlugin|ResultHandle
 **Change:** a limit that is meant per person takes `partitionBy: 'caller'` or `'userId'`, and a shared
 `throttle.storage`: `'session'` counts each session alone, signed in or not, and each session has an instance of its
 own. Keep nothing in a `CONTEXT` provider that belongs to a single request, as a session has one instance of it. Give
-what you keep per session a TTL, or set Remember's `retention`: a session that expires runs no `onSessionEnd()`. A
-client that loads a skill with `activateSession: true` has only the tools of that skill in its session.
+what you keep per session a TTL, or set Remember's `retention`: a session that expires runs `onSessionEnd()` only if its
+Durable Object is still in memory. A client that loads a skill with `activateSession: true` has only the tools of that
+skill in its session.
 
 Tell users that they connect again the providers whose credentials have the scope `session`, and that a tool can ask
 again for an approval they gave for a session. To end an approval in every session, give and revoke it for the user:

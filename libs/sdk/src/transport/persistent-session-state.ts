@@ -54,7 +54,7 @@ export interface PersistentSession {
 }
 
 /** What the MCP SDK's web-standard transport sets when it takes an `initialize`, and the streams it has open. */
-interface SessionTransport extends Pick<Transport, 'send'> {
+interface SessionTransport extends Pick<Transport, 'send' | 'onmessage'> {
   _initialized: boolean;
   sessionId?: string;
   readonly _streamMapping: ReadonlyMap<string, unknown>;
@@ -91,6 +91,15 @@ function isTooLarge(clientData: unknown[]): boolean {
   return JSON.stringify(clientData).length > MAX_CLIENT_DATA_LENGTH;
 }
 
+/** The requests whose answer says what the session has from then on, so it must have it after a restart too. */
+const SESSION_CHANGES = [
+  'initialize',
+  'logging/setLevel',
+  'resources/subscribe',
+  'resources/unsubscribe',
+  'skills/load',
+];
+
 interface ClientMessage {
   method?: unknown;
   params?: { clientInfo?: { name?: unknown; version?: unknown }; capabilities?: unknown; uri?: unknown };
@@ -98,12 +107,6 @@ interface ClientMessage {
 
 function isResponse(message: JSONRPCMessage): message is JSONRPCMessage & { id: string | number } {
   return 'id' in message && !('method' in message);
-}
-
-/** The answer to a request in place of the one that says what the session could not keep. */
-function notStoredAnswer({ id }: { id: string | number }): JSONRPCMessage {
-  const error = new SessionStorageUnavailableError('The session could not be stored. Try again.');
-  return mcpRefusal(error, { id }).body as JSONRPCMessage;
 }
 
 /**
@@ -123,6 +126,8 @@ export async function keepPersistentSession(
   let isEndUnfinished = false;
   let savedState = store?.initial;
   let saving = Promise.resolve();
+  /** The {@link SESSION_CHANGES} that are not answered yet: their methods by request id. */
+  const unansweredChanges = new Map<unknown, string>();
 
   const logFailure = (message: string, error: unknown): void =>
     scope.logger.warn(message, {
@@ -145,12 +150,15 @@ export async function keepPersistentSession(
     };
   };
 
-  /** Rejects when the client must not be told what it asked for, as the session would not have it after a restart. */
+  const isGone = (): boolean => releasing !== undefined || store?.isGone === true;
+
+  /** Rejects when the session would go on without its latest changes after a restart. */
   const saveTo = async (stateStore: PersistentSessionStateStore): Promise<void> => {
     try {
       const current = await currentState();
       const state = JSON.stringify(current);
-      if (state === savedState) return;
+      // A session that ended has lost its limits here, and is still kept until its providers heard of the end
+      if (state === savedState || isGone()) return;
       if (isTooLarge([current.clientInfo, current.clientCapabilities, current.resourceUris])) {
         throw new SessionDataTooLargeError(MAX_CLIENT_DATA_LENGTH);
       }
@@ -163,6 +171,17 @@ export async function keepPersistentSession(
       if (savedState !== '') await stateStore.save('');
       savedState = '';
     }
+  };
+
+  /** What a client is told when the session could not be stored: only the answer to a change of the session differs. */
+  const answerWhenNotStored = (answer: JSONRPCMessage & { id: string | number }): JSONRPCMessage => {
+    const change = unansweredChanges.get(answer.id);
+    if (change === undefined) return answer;
+    const error =
+      change === 'initialize'
+        ? new SessionStorageUnavailableError()
+        : new SessionStorageUnavailableError('The request was carried out, but the session could not be stored.');
+    return mcpRefusal(error, { id: answer.id }).body as JSONRPCMessage;
   };
 
   const applyState = async (state: SessionState): Promise<void> => {
@@ -187,17 +206,20 @@ export async function keepPersistentSession(
       notifications.terminateSession(sessionId);
       releasing = notifications.sessionEndSettled(sessionId);
     }
-    ending ??= Promise.all([store?.forget(), releasing]).then(
-      () => {
-        isEndUnfinished = false;
-      },
-      (error: unknown) => {
-        logFailure('The storage of a session that ended was not deleted', error);
-        ending = undefined;
-        isEndUnfinished = true;
-        throw new SessionStorageUnavailableError('The session ended, but was not deleted. Send the DELETE again.');
-      },
-    );
+    // The hooks first: when this instance stops before they ran, the session is still kept and can be ended again
+    ending ??= releasing
+      .then(() => store?.forget())
+      .then(
+        () => {
+          isEndUnfinished = false;
+        },
+        (error: unknown) => {
+          logFailure('The storage of a session that ended was not deleted', error);
+          ending = undefined;
+          isEndUnfinished = true;
+          throw new SessionStorageUnavailableError('The session ended, but was not deleted. Send the DELETE again.');
+        },
+      );
     return ending;
   };
 
@@ -217,47 +239,78 @@ export async function keepPersistentSession(
     }
   };
 
+  /** What the session keeps of its client's data with a subscription to one more URI. */
+  const clientDataWith = (uri: unknown): unknown[] => {
+    const registered = notifications.getRegisteredServer(sessionId);
+    const resourceUris = new Set<unknown>(registered?.resourceUris).add(uri);
+    return [registered?.clientInfo, registered?.clientCapabilities, [...resourceUris]];
+  };
+
   /** What the session would keep of its client's data after the message; undefined for one that adds nothing. */
   const clientDataAfter = ({ method, params }: ClientMessage): unknown[] | undefined => {
     if (method === 'initialize') {
       const { name, version } = params?.clientInfo ?? {};
       return [{ name, version }, params?.capabilities, []];
     }
-    if (method !== 'resources/subscribe') return undefined;
-    const registered = notifications.getRegisteredServer(sessionId);
-    const resourceUris = new Set<unknown>(registered?.resourceUris).add(params?.uri);
-    return [registered?.clientInfo, registered?.clientCapabilities, [...resourceUris]];
+    return method === 'resources/subscribe' ? clientDataWith(params?.uri) : undefined;
   };
 
   if (store) {
     // The skills of this session are kept here and in `store`, not looked up in a session store with each call
     await scope.skillSession?.importSession(sessionId, '');
-    const { send } = transport;
+    const registered = notifications.getRegisteredServer(sessionId);
+    if (registered) {
+      // Checked again with each subscription that is made, as several requests can pass `refusalOf` at once
+      registered.assertRoomFor = (uri) => {
+        if (isTooLarge(clientDataWith(uri))) throw new SessionDataTooLargeError(MAX_CLIENT_DATA_LENGTH);
+      };
+    }
+    const { send, onmessage } = transport;
+    transport.onmessage = (message, extra) => {
+      if ('method' in message) {
+        if ('id' in message && SESSION_CHANGES.includes(message.method)) {
+          unansweredChanges.set(message.id, message.method);
+        }
+        // A request that its client cancels gets no answer
+        if (message.method === 'notifications/cancelled') unansweredChanges.delete(message.params?.['requestId']);
+      }
+      onmessage?.call(transport, message, extra);
+    };
     transport.send = async (message, options) => {
       if (!isResponse(message)) return send.call(transport, message, options);
       // Saved before the client is told, so what it was told outlives a restart
       saving = saving.catch(() => undefined).then(() => saveTo(store));
-      const isSaved = await saving.then(
-        () => true,
-        () => false,
+      const answer = await saving.then(
+        () => message,
+        () => answerWhenNotStored(message),
       );
-      return send.call(transport, isSaved ? message : notStoredAnswer(message), options);
+      unansweredChanges.delete(message.id);
+      return send.call(transport, answer, options);
     };
   }
 
   return {
-    isGone: () => store?.isGone === true,
+    isGone,
     async refusalOf({ method, body }) {
-      const endsAgain = isEndUnfinished && method === 'DELETE' && transport._initialized;
-      if (store?.isGone) return endsAgain ? undefined : new SessionNotFoundError();
+      const endsAgain = isEndUnfinished && method === 'DELETE';
+      if (isGone()) return endsAgain ? undefined : new SessionNotFoundError();
       const idleTimeoutMs = scope.metadata.transport?.sessions?.idleTimeoutMs ?? DEFAULT_SESSION_IDLE_TIMEOUT_MS;
-      await store?.renew(idleTimeoutMs || undefined);
+      try {
+        await store?.renew(idleTimeoutMs || undefined);
+      } catch (error) {
+        logFailure('The time a session expires was not stored, so its request was refused', error);
+        return new SessionStorageUnavailableError();
+      }
       const message = (body ?? {}) as ClientMessage;
       if (!transport._initialized) {
         restoring ??= restore();
         // Its client can open the session as long as nothing is kept of it
         const canOpen = store?.initial === undefined && message.method === 'initialize';
-        if (!(await restoring) && !canOpen) return new SessionNotFoundError();
+        if (!(await restoring) && !canOpen) {
+          // Its owner is still kept when an earlier version kept nothing else
+          if (store && method === 'DELETE') await end();
+          return new SessionNotFoundError();
+        }
       }
       const clientData = store && clientDataAfter(message);
       return clientData && isTooLarge(clientData) ? new SessionDataTooLargeError(MAX_CLIENT_DATA_LENGTH) : undefined;

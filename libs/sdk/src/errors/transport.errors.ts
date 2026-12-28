@@ -123,7 +123,7 @@ export class SessionDataTooLargeError extends InvalidMcpRequestError {
 
 /** The storage of a session on a Worker failed: HTTP 503, `SESSION_STORAGE_UNAVAILABLE`. The client can try again. */
 export class SessionStorageUnavailableError extends PublicMcpError {
-  constructor(message: string) {
+  constructor(message = 'The session could not be stored. Try again.') {
     super(message, 'SESSION_STORAGE_UNAVAILABLE', 503);
   }
 }

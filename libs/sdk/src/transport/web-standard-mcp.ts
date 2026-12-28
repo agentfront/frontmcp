@@ -146,9 +146,14 @@ export async function runWebStandardMcp(
     if (sessionId !== undefined) {
       scope.notifications.setCaller(sessionId, sessionCallerOf(options.authInfo ?? {}, scope.auth?.options));
     }
-    // Before the transport closes, so that the DELETE can be sent again when the session was not deleted
-    if (request.method === 'DELETE') await session?.end();
-    return transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
+    const isDelete = request.method === 'DELETE';
+    // The transport closed with the first DELETE, so one that is sent again only deletes the session
+    const response =
+      isDelete && session?.isGone()
+        ? new Response(null, { status: 200 })
+        : await transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
+    if (isDelete && response.ok) await session?.end();
+    return response;
   }
 
   // A server built for one request can never write to a standalone GET stream, so it offers none, as the spec allows.

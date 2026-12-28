@@ -131,7 +131,10 @@ export function createEdgeSessionDurableObject(
 
     /** The Durable Object alarm: ends the session when it is no longer used. */
     async alarm(): Promise<void> {
-      await this.#storage?.endIfIdle(this.#servedPair?.session?.hasOpenStreams() === true);
+      const session = this.#servedPair?.session;
+      if (!(await this.#storage?.isOver(session?.hasOpenStreams() === true))) return;
+      // An instance that started for the alarm has no server, and so no provider with an `onSessionEnd()`
+      await (session ? session.end() : this.#storage?.forget());
     }
 
     async fetch(request: Request): Promise<Response> {

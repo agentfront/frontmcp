@@ -5,10 +5,19 @@
  */
 import 'reflect-metadata';
 
-import { App, createWebFetchHandler, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
+import {
+  App,
+  createWebFetchHandler,
+  FrontMcpInstance,
+  LogLevel,
+  Provider,
+  ProviderScope,
+  Tool,
+  ToolContext,
+} from '@frontmcp/sdk';
 
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from '../session-host';
-import { type DurableObjectStorageLike } from '../session-storage';
+import { SessionStorage, type DurableObjectStorageLike } from '../session-storage';
 
 @Tool({ name: 'ping', inputSchema: {} })
 class PingTool extends ToolContext {
@@ -17,7 +26,17 @@ class PingTool extends ToolContext {
   }
 }
 
-@App({ id: 'desk', name: 'Desk', tools: [PingTool] })
+/** The sessions whose end the server's provider heard of. */
+const endedSessions: string[] = [];
+
+@Provider({ name: 'desk-notes', scope: ProviderScope.GLOBAL })
+class DeskNotesProvider {
+  onSessionEnd(sessionId: string) {
+    endedSessions.push(sessionId);
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', tools: [PingTool], providers: [DeskNotesProvider] })
 class DeskApp {}
 
 type Scope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableObject>[0]>>;
@@ -32,6 +51,7 @@ let now = STARTED_AT;
 
 beforeEach(() => {
   now = STARTED_AT;
+  endedSessions.length = 0;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
 });
 
@@ -45,6 +65,10 @@ class FakeStorage implements DurableObjectStorageLike {
   readonly values = new Map<string, unknown>();
   alarmAt: number | undefined;
   writes = 0;
+  /** The next alarm can't be set. */
+  isAlarmFailing = false;
+  /** Nothing can be deleted by its key. */
+  isDeleteFailing = false;
   /** `deleteAll()` stops after this many values and fails, as it can on an object with key-value storage. */
   deletesAtMost: number | undefined;
 
@@ -55,14 +79,16 @@ class FakeStorage implements DurableObjectStorageLike {
     this.writes++;
     this.values.set(key, value);
   }
-  async delete(key: string) {
-    return this.values.delete(key);
+  async delete(keys: string | string[]) {
+    if (this.isDeleteFailing) throw new Error('delete() failed');
+    for (const key of [keys].flat()) this.values.delete(key);
   }
   async deleteAll() {
     for (const key of [...this.values.keys()].slice(0, this.deletesAtMost)) this.values.delete(key);
     if (this.deletesAtMost !== undefined) throw new Error('deleteAll() failed');
   }
   async setAlarm(scheduledTime: number) {
+    if (this.isAlarmFailing) throw new Error('setAlarm() failed');
     this.writes++;
     this.alarmAt = scheduledTime;
   }
@@ -210,37 +236,61 @@ describe('the Durable Object of a session, evicted between two requests', () => 
 });
 
 describe('a DELETE of a session whose storage cannot be deleted', () => {
-  it.each([0, 1])('is answered with an error, and can be sent again (%s values deleted)', async (deletesAtMost) => {
+  it('is answered with an error, and can be sent again', async () => {
     const platform = await startPlatform();
     const sessionId = await openSession(platform);
     const storage = platform.storageOf(sessionId);
-    storage.deletesAtMost = deletesAtMost;
+    storage.isDeleteFailing = true;
 
     expect(await statusOf(platform.send('DELETE', sessionId))).toBe(503);
     expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(404);
     expect(await statusOf(platform.send('DELETE', sessionId))).toBe(503);
 
-    storage.deletesAtMost = undefined;
+    storage.isDeleteFailing = false;
     expect(await statusOf(platform.send('DELETE', sessionId))).toBe(200);
     expect([storage.values.size, storage.alarmAt]).toEqual([0, undefined]);
     expect(await statusOf(platform.send('DELETE', sessionId))).toBe(404);
+    expect(endedSessions).toEqual([sessionId]);
   });
 
-  it.each([true, false])('ends the session, and the alarm deletes the rest (evicted: %s)', async (isEvicted) => {
+  it('deletes nothing, so after a restart the session goes on until the DELETE is sent again', async () => {
+    const platform = await startPlatform({ idleTimeoutMs: false });
+    const sessionId = await openSession(platform);
+    const storage = platform.storageOf(sessionId);
+    const kept = [...storage.values];
+    storage.isDeleteFailing = true;
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(503);
+    expect([...storage.values]).toEqual(kept);
+
+    storage.isDeleteFailing = false;
+    platform.evict();
+    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(200);
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(200);
+    expect(storage.values.size).toBe(0);
+  });
+
+  it('ends the session in its instance, and the alarm deletes it', async () => {
     const platform = await startPlatform();
     const sessionId = await openSession(platform);
     const storage = platform.storageOf(sessionId);
-    storage.deletesAtMost = 1;
-    await statusOf(platform.send('DELETE', sessionId));
+    storage.isDeleteFailing = true;
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(503);
 
-    if (isEvicted) platform.evict();
-    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(404);
-    expect(await statusOf(platform.send('POST', sessionId, initialize))).toBe(404);
-    expect(storage.values.size).toBeGreaterThan(0);
-
-    storage.deletesAtMost = undefined;
+    storage.isDeleteFailing = false;
     await platform.pass(15 * MINUTE_MS);
+
     expect([storage.values.size, storage.alarmAt]).toEqual([0, undefined]);
+  });
+
+  it('leaves nothing of the session when only the rest of the object cannot be deleted', async () => {
+    const platform = await startPlatform();
+    const sessionId = await openSession(platform);
+    const storage = platform.storageOf(sessionId);
+    storage.deletesAtMost = 0;
+
+    expect(await statusOf(platform.send('DELETE', sessionId))).toBe(200);
+
+    expect(storage.values.size).toBe(0);
   });
 });
 
@@ -260,13 +310,29 @@ describe('the alarm of a session', () => {
     expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(404);
   });
 
-  it('also ends the session in an instance that still runs', async () => {
+  it('also ends the session in an instance that still runs, whose providers hear of it', async () => {
     const platform = await startPlatform({ idleTimeoutMs: MINUTE_MS });
     const sessionId = await openSession(platform);
 
     await platform.pass(2 * MINUTE_MS);
 
+    expect(endedSessions).toEqual([sessionId]);
+    expect(platform.storageOf(sessionId).values.size).toBe(0);
     expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(404);
+  });
+
+  it('is tried again when the storage could not be deleted', async () => {
+    const platform = await startPlatform({ idleTimeoutMs: MINUTE_MS });
+    const sessionId = await openSession(platform);
+    const storage = platform.storageOf(sessionId);
+    storage.isDeleteFailing = true;
+    await expect(platform.pass(2 * MINUTE_MS)).rejects.toThrow('was not deleted');
+
+    storage.isDeleteFailing = false;
+    storage.alarmAt = now;
+    await platform.pass(MINUTE_MS);
+
+    expect([storage.values.size, endedSessions]).toEqual([0, [sessionId]]);
   });
 
   it('keeps a session while its GET stream is open, and for the idle timeout after it closed', async () => {
@@ -279,6 +345,47 @@ describe('the alarm of a session', () => {
     platform.evict();
     await platform.pass(MINUTE_MS - 1);
     expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(200);
+  });
+
+  it('finds a session over that ended but was not deleted, also while a stream of it is open', async () => {
+    const storage = new FakeStorage();
+    const sessionStorage = new SessionStorage(storage);
+    const { owner, state } = await sessionStorage.load(true);
+    await owner.save('nour');
+    await state.renew(MINUTE_MS);
+    storage.isDeleteFailing = true;
+    await expect(state.forget()).rejects.toThrow('delete() failed');
+
+    expect(await sessionStorage.isOver(true)).toBe(true);
+  });
+
+  it('is set by the next request when it could not be set, which is answered 503', async () => {
+    const platform = await startPlatform();
+    const sessionId = await openSession(platform);
+    const storage = platform.storageOf(sessionId);
+    now += 20 * MINUTE_MS;
+    storage.isAlarmFailing = true;
+    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(503);
+
+    storage.isAlarmFailing = false;
+    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(200);
+    expect(storage.alarmAt).toBe(now + 15 * MINUTE_MS);
+  });
+
+  it('is taken back by the next request when that failed before', async () => {
+    const settings: { idleTimeoutMs?: number | false } = {};
+    const platform = await startPlatform(settings);
+    const sessionId = await openSession(platform);
+    const storage = platform.storageOf(sessionId);
+    settings.idleTimeoutMs = false;
+    platform.evict();
+    storage.isDeleteFailing = true;
+    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(503);
+
+    storage.isDeleteFailing = false;
+    expect(await statusOf(platform.send('POST', sessionId, toolsList))).toBe(200);
+    expect(storage.alarmAt).toBeUndefined();
+    expect([...storage.values.keys()]).not.toContain('frontmcp:session-expires-at');
   });
 
   it('comes too late for a request, which then finds the session expired', async () => {

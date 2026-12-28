@@ -4,7 +4,7 @@
  */
 import 'reflect-metadata';
 
-import { type McpServer } from '@frontmcp/protocol';
+import { type McpServer, type Transport } from '@frontmcp/protocol';
 
 import {
   createTestFetchServer,
@@ -15,8 +15,11 @@ import {
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import {
   App,
+  Provider,
+  ProviderScope,
   Resource,
   ResourceContext,
+  ResourceTemplate,
   Skill,
   SkillContext,
   Tool,
@@ -42,6 +45,10 @@ let issuer: TestJwtIssuer;
 
 beforeAll(async () => {
   issuer = await createTestJwtIssuer();
+});
+
+afterEach(() => {
+  onSessionEnd = undefined;
 });
 
 afterAll(async () => {
@@ -70,12 +77,34 @@ class OpenOrdersResource extends ResourceContext {
   }
 }
 
+@ResourceTemplate({ name: 'order', uriTemplate: 'orders://by-id/{id}', mimeType: 'text/plain' })
+class OrderResource extends ResourceContext<{ id: string }> {
+  async execute(uri: string) {
+    return { contents: [{ uri, mimeType: 'text/plain', text: 'open' }] };
+  }
+}
+
 @Skill({ name: 'take-orders', description: 'Take orders', instructions: 'Add each order.', tools: ['add_order'] })
 class TakeOrdersSkill extends SkillContext {}
 
-const counter = { id: 'counter', name: 'Counter', tools: [AddOrderTool, CancelOrdersTool] };
+/** What the server's provider does when a session ends. */
+let onSessionEnd: (() => Promise<void>) | undefined;
 
-@App({ ...counter, resources: [OpenOrdersResource], skills: [TakeOrdersSkill] })
+@Provider({ name: 'session-notes', scope: ProviderScope.GLOBAL })
+class SessionNotesProvider {
+  async onSessionEnd() {
+    await onSessionEnd?.();
+  }
+}
+
+const counter = {
+  id: 'counter',
+  name: 'Counter',
+  tools: [AddOrderTool, CancelOrdersTool],
+  providers: [SessionNotesProvider],
+};
+
+@App({ ...counter, resources: [OpenOrdersResource, OrderResource], skills: [TakeOrdersSkill] })
 class CounterApp {}
 
 @App({ ...counter, resources: [OpenOrdersResource] })
@@ -91,14 +120,17 @@ interface Kept {
   storageReady?: Promise<void>;
   /** The storage takes and deletes nothing. */
   isFailing?: boolean;
+  /** The storage takes no time the session expires at. */
+  isExpiryFailing?: boolean;
 }
 
 interface Instance {
   scope: Scope;
   mcpServer: McpServer;
+  transport: Transport;
   session?: PersistentSession;
   saves: string[];
-  send(method: 'GET' | 'POST' | 'DELETE', sub: string, body?: unknown): Promise<Response>;
+  send(method: 'GET' | 'POST' | 'DELETE', sub: string, body?: unknown, headers?: object): Promise<Response>;
   call(sub: string, method: string, params?: Record<string, unknown>): Promise<RpcAnswer>;
 }
 
@@ -113,6 +145,7 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
   const server = await createTestFetchServer({
     info: { name: 'persistent-restart', version: '1.0.0' },
     apps: [app],
+    lifecycle: { shutdownHookTimeoutMs: 200 },
     auth: {
       mode: 'transparent',
       provider: issuer.issuer,
@@ -136,7 +169,9 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
       saves.push(newState);
       kept.state = newState;
     },
-    renew: async () => undefined,
+    renew: async () => {
+      if (kept.isExpiryFailing) throw new Error('the storage is down');
+    },
     forget: async () => {
       isGone = true;
       if (kept.isFailing) throw new Error('the storage is down');
@@ -149,12 +184,13 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
     owner: {
       initial: kept.owner,
       save: async (callerKey) => {
+        if (kept.isFailing) throw new Error('the storage is down');
         kept.owner = callerKey;
       },
     },
     state,
   });
-  const send: Instance['send'] = async (method, sub, body) => {
+  const send: Instance['send'] = async (method, sub, body, headers = {}) => {
     const response = await runHttpRequestFlowWeb(
       scope,
       new Request('http://localhost/', {
@@ -165,6 +201,7 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
           'mcp-session-id': SESSION_ID,
           authorization: `Bearer ${await issuer.sign({}, sub)}`,
           ...(body !== undefined && { 'content-type': 'application/json' }),
+          ...headers,
         },
         ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
@@ -176,6 +213,7 @@ async function startInstance(kept: Kept, app: unknown = CounterApp): Promise<Ins
   return {
     scope,
     mcpServer: pair.mcpServer as unknown as McpServer,
+    transport: pair.transport as unknown as Transport,
     session: pair.session,
     saves,
     send,
@@ -236,6 +274,21 @@ async function expectEnded(instance: Instance, kept: Kept): Promise<void> {
   expect((await instance.send('POST', 'nour', initialize)).status).toBe(404);
   expect([kept.owner, kept.state]).toEqual([undefined, undefined]);
   expect(end).toHaveBeenCalledTimes(1);
+}
+
+/** Lets no request past the session's check until this many are checked. */
+function letRequestsOvertake({ session }: Instance, count: number): void {
+  if (!session) throw new Error('the instance has no session');
+  const refusalOf = session.refusalOf;
+  let release: () => void = () => undefined;
+  const areChecked = new Promise<void>((resolve) => (release = resolve));
+  let checked = 0;
+  session.refusalOf = async (request) => {
+    const refusal = await refusalOf(request);
+    if (++checked === count) release();
+    await areChecked;
+    return refusal;
+  };
 }
 
 /** What a refused caller can tell apart: all of the answer but the id and time of this one error. */
@@ -299,8 +352,25 @@ describe('a persistent session whose instance was built again, with nothing kept
     expect(toStranger).toEqual(toOwner);
   });
 
+  it('is deleted by a DELETE of its owner, and of nobody else', async () => {
+    const kept = await ownerOnly();
+    const { owner } = kept;
+    const instance = await startInstance(kept);
+
+    expect((await instance.send('DELETE', 'mallory')).status).toBe(404);
+    expect(kept.owner).toBe(owner);
+    kept.isFailing = true;
+    expect((await instance.send('DELETE', 'nour')).status).toBe(503);
+    kept.isFailing = false;
+    expect((await instance.send('DELETE', 'nour')).status).toBe(200);
+
+    expect(kept.owner).toBeUndefined();
+    expect((await instance.send('POST', 'nour', initialize)).status).toBe(404);
+  });
+
   it('lets its owner initialize it again', async () => {
     const instance = await startInstance(await ownerOnly());
+    expect((await instance.send('POST', 'nour', toolsList)).status).toBe(404);
 
     expect(await initializeAs(instance, 'nour')).toBe(200);
     expect((await instance.call('nour', 'tools/list')).status).toBe(200);
@@ -514,6 +584,29 @@ describe('the state kept of a persistent session', () => {
     expect(notifications.isSubscribed(SESSION_ID, uri)).toBe(false);
   });
 
+  it('takes one of two subscriptions sent at once that are too long together, and goes on after a restart', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    await initializeAs(instance, 'nour');
+    const uris = ['a', 'b'].map((letter) => `orders://by-id/${letter.repeat(32_000)}`);
+    letRequestsOvertake(instance, uris.length);
+
+    const answers = await Promise.all(
+      uris.map(async (uri, order) => {
+        const subscribe = { ...rpc('resources/subscribe', { uri }), id: 10 + order };
+        return (await instance.send('POST', 'nour', subscribe)).text();
+      }),
+    );
+
+    const isSubscribed = (current: Instance) =>
+      uris.map((uri) => current.scope.notifications.isSubscribed(SESSION_ID, uri));
+    expect(answers.map((answer) => answer.includes('"result"'))).toEqual(isSubscribed(instance));
+    expect(answers.filter((answer) => answer.includes('SESSION_DATA_TOO_LARGE'))).toHaveLength(1);
+    const restarted = await startInstance(kept);
+    expect((await restarted.call('nour', 'tools/list')).status).toBe(200);
+    expect(isSubscribed(restarted)).toEqual(isSubscribed(instance));
+  });
+
   it('is what an initialize is answered with an error for, when it cannot be stored', async () => {
     const instance = await startInstance({ maxStateLength: 0 });
 
@@ -532,8 +625,84 @@ describe('the state kept of a persistent session', () => {
 
     const subscribed = await instance.call('nour', 'resources/subscribe', { uri: 'orders://open' });
 
-    expect(subscribed.error?.message).toBe('The session could not be stored. Try again.');
+    expect(subscribed.error?.message).toBe('The request was carried out, but the session could not be stored.');
     expect(kept.state).toBe(state);
+  });
+
+  it('does not take the place of what a tool answered when the storage takes nothing any more', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    await initializeAs(instance, 'nour');
+    await limitToSkill(instance);
+    kept.isFailing = true;
+    const warn = jest.spyOn(instance.scope.logger, 'warn');
+
+    const added = await instance.call('nour', 'tools/call', { name: 'add_order', arguments: {} });
+
+    expect(added.error).toBeUndefined();
+    expect(JSON.stringify(added.result)).toContain('added');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('was not stored'), expect.anything());
+  });
+
+  it('does not mistake a tool for a change under the same id that its client cancelled', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    await initializeAs(instance, 'nour');
+    await limitToSkill(instance);
+    kept.isFailing = true;
+    const { transport } = instance;
+    transport.onmessage?.({ jsonrpc: '2.0', id: 7, method: 'logging/setLevel', params: { level: 'warning' } });
+    transport.onmessage?.({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7 } });
+
+    const added = await instance.call('nour', 'tools/call', { name: 'add_order', arguments: {} });
+
+    expect(added.error).toBeUndefined();
+  });
+
+  it.each([
+    ['resources/subscribe', { uri: 'orders://open' }],
+    ['resources/unsubscribe', { uri: 'orders://open' }],
+    ['logging/setLevel', { level: 'warning' }],
+    ['skills/load', { skillIds: ['take-orders'], activateSession: true }],
+  ])('is what the answer to %s says, each time it could not be stored, and is stored later', async (method, params) => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    await initializeAs(instance, 'nour');
+    if (method === 'resources/unsubscribe') await instance.call('nour', 'resources/subscribe', params);
+    const before = kept.state;
+    kept.isFailing = true;
+
+    for (const _time of ['first', 'second']) {
+      const { error } = await instance.call('nour', method, params);
+      expect(error?.message).toBe('The request was carried out, but the session could not be stored.');
+    }
+    kept.isFailing = false;
+    expect((await instance.call('nour', 'tools/list')).status).toBe(200);
+
+    expect(kept.state).not.toBe(before);
+  });
+
+  it.each([
+    ['owner', { isFailing: true }],
+    ['expiry', { isExpiryFailing: true }],
+  ])('needs its %s to be stored: an initialize is answered 503 without it', async (_what, failure: Kept) => {
+    const refusal = await readRefusal(await (await startInstance(failure)).send('POST', 'nour', initialize));
+
+    expect(refusal).toMatchObject({
+      status: 503,
+      id: 1,
+      error: { message: 'The session could not be stored. Try again.', data: { code: 'SESSION_STORAGE_UNAVAILABLE' } },
+    });
+  });
+
+  it('is not deleted by a DELETE that is refused', async () => {
+    const instance = await startInstance({});
+    await initializeAs(instance, 'nour');
+
+    const refused = await instance.send('DELETE', 'nour', undefined, { 'mcp-protocol-version': '' });
+
+    expect(refused.status).toBe(400);
+    expect((await instance.call('nour', 'tools/list')).status).toBe(200);
   });
 
   it.each([
@@ -545,9 +714,8 @@ describe('the state kept of a persistent session', () => {
       const kept: Kept = { maxStateLength };
       const instance = await startInstance(kept);
       await initializeAs(instance, 'nour');
-      const uri = `orders://${'x'.repeat(length)}`;
 
-      instance.scope.notifications.subscribeResource(SESSION_ID, uri);
+      instance.scope.notifications.setClientInfo(SESSION_ID, { name: 'x'.repeat(length), version: '1' });
       const listed = await instance.call('nour', 'tools/list');
       const listedAgain = await instance.call('nour', 'tools/list');
 
@@ -578,6 +746,54 @@ describe('the state kept of a persistent session', () => {
     expect(statuses).toEqual([404, 404, 503, 200, 404]);
     expect([kept.state, kept.owner]).toEqual([undefined, undefined]);
     expect(end).toHaveBeenCalledTimes(1);
+  });
+
+  it('is deleted once the providers heard of the end, also when one of them hangs', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    await initializeAs(instance, 'nour');
+    let keptWhenHeard: Kept = {};
+    const isHeard = new Promise<void>((resolve) => {
+      onSessionEnd = () => {
+        keptWhenHeard = { ...kept };
+        resolve();
+        return new Promise(() => undefined);
+      };
+    });
+
+    const ending = instance.send('DELETE', 'nour');
+    await isHeard;
+    const answered = await instance.send('POST', 'nour', toolsList);
+
+    expect([answered.status, (await ending).status]).toEqual([404, 200]);
+    expect([typeof keptWhenHeard.owner, typeof keptWhenHeard.state]).toEqual(['string', 'string']);
+    expect(kept).toEqual({});
+  });
+
+  it('is not saved without its active skill while the session ends', async () => {
+    const kept: Kept = {};
+    const instance = await startInstance(kept);
+    await initializeAs(instance, 'nour');
+    await limitToSkill(instance);
+    let store: () => void = () => undefined;
+    kept.storageReady = new Promise((resolve) => (store = resolve));
+    const { notifications } = instance.scope;
+    const changes = [
+      { ...rpc('logging/setLevel', { level: 'warning' }), id: 10 },
+      { ...rpc('resources/subscribe', { uri: 'orders://open' }), id: 11 },
+    ].map((change) => instance.send('POST', 'nour', change));
+    while (!notifications.isSubscribed(SESSION_ID, 'orders://open')) await new Promise(setImmediate);
+    onSessionEnd = async () => {
+      store();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+
+    await instance.send('DELETE', 'nour');
+    await Promise.all(changes);
+
+    const [_opened, ...savedLater] = instance.saves;
+    expect(savedLater.length).toBeGreaterThan(1);
+    expect(savedLater.filter((state) => !state.includes('take-orders'))).toEqual([]);
   });
 
   it('is deleted when the owner ends the session', async () => {

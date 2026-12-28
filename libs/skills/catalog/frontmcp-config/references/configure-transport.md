@@ -205,7 +205,8 @@ transport: {
 - On a Cloudflare Worker with `sessions`, `idleTimeoutMs` holds too: the Durable Object of an idle session deletes
   what it keeps, at the latest after one and a half times the timeout. `maxSessions` holds for Node servers. On a
   Worker the idle timeout empties what is left, and `throttle.global` or a rate limiting rule at Cloudflare slows
-  down a caller who opens many sessions. **Since 2.0**.
+  down a caller who opens many sessions. A `DELETE` that is answered `503` (`SESSION_STORAGE_UNAVAILABLE`) deleted
+  nothing and can be sent again; until then the session may go on after a restart. **Since 2.0**.
 
 A JSON-RPC request other than `initialize` that carries no `Mcp-Session-Id`, on a server that needs one, is
 answered HTTP `400` with the JSON-RPC error `-32600` (`Session not initialized`, `data.code:

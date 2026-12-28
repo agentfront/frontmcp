@@ -6459,7 +6459,9 @@ Also as on Node:
 - **Approvals.** `this.approval.revokeApproval(toolId)` ends the approvals for the user and for the session it is called in, not one given for another session.
 - **`CONTEXT` providers.** A session has one instance, which lasts from one request to the next, unless the provider injects `FRONTMCP_CONTEXT`. Keep nothing in it that belongs to a single request.
 - **`channel-reply`.** A session replies to a message it received, named by its `reply_token`, from a channel it is subscribed to. `channels.replyRequiresSubscription: false` holds for requests without a session.
-- **The end of a session.** A `DELETE` runs the providers' `onSessionEnd()`, so Remember erases the session's memory. A session that expires runs none: give what you keep per session a TTL, or set Remember's `retention`.
+- **The end of a session.** A `DELETE` runs the providers' `onSessionEnd()`, so Remember erases the session's memory. When a session expires, they run only if its Durable Object is still in memory, and Cloudflare evicts an idle one after a minute or two: give what you keep per session a TTL, or set Remember's `retention`.
+
+If you go back to 1.x, what 2.0 kept of the open sessions (client info, capabilities, subscribed URIs, log level and active skills, but no token) stays in the storage of their Durable Objects, which 1.x neither reads nor deletes; deleting the class of these objects deletes it with all sessions ([Cloudflare's steps](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)).
 
 **Before:**
 

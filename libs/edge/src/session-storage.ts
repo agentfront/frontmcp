@@ -13,7 +13,7 @@ type SessionStateStore = NonNullable<SessionOptions['state']>;
 export interface DurableObjectStorageLike {
   get(key: string): Promise<unknown>;
   put(key: string, value: unknown): Promise<void>;
-  delete(key: string): Promise<boolean>;
+  delete(keys: string | string[]): Promise<unknown>;
   deleteAll(): Promise<void>;
   setAlarm(scheduledTime: number): Promise<void>;
   deleteAlarm(): Promise<void>;
@@ -58,7 +58,7 @@ export class SessionStorage {
     this.#isGone = owner === undefined && !opensSession;
     if (this.#expiresAt !== undefined && this.#expiresAt <= Date.now()) {
       // What this can't delete is left to the alarm
-      await this.#forget().catch(() => undefined);
+      await this.forget().catch(() => undefined);
     }
 
     const isGone = () => this.#isGone;
@@ -72,21 +72,37 @@ export class SessionStorage {
         },
         save: (newState) => this.#put(SESSION_STATE_KEY, newState),
         renew: (idleTimeoutMs) => this.#renew(idleTimeoutMs),
-        forget: () => this.#forget(),
+        forget: () => this.forget(),
       },
     };
   }
 
-  /** Called by the object's alarm: forgets a session past its time, or sets the next alarm. */
-  async endIfIdle(hasOpenStreams: boolean): Promise<void> {
-    if (hasOpenStreams && !this.#isGone) return this.#countIdleTimeFromNow();
+  /** Called by the object's alarm: whether the session is past its time. If it isn't, the next alarm is set. */
+  async isOver(hasOpenStreams: boolean): Promise<boolean> {
+    if (hasOpenStreams && !this.#isGone) {
+      await this.#countIdleTimeFromNow();
+      return false;
+    }
     const [owner, expiresAt] = await Promise.all([
       this.#storage.get(SESSION_OWNER_KEY).then(storedOwner),
       this.#storage.get(SESSION_EXPIRES_AT_KEY),
     ]);
-    const isOver = this.#isGone || owner === undefined || Number(expiresAt) <= Date.now();
-    if (isOver) await this.#forget();
-    else if (typeof expiresAt === 'number') await this.#storage.setAlarm(expiresAt);
+    if (this.#isGone || owner === undefined || Number(expiresAt) <= Date.now()) return true;
+    if (typeof expiresAt === 'number') await this.#storage.setAlarm(expiresAt);
+    return false;
+  }
+
+  /** Deletes all that is kept of the session. Where this rejects, nothing was deleted. */
+  async forget(): Promise<void> {
+    this.#isGone = true;
+    // In one call, as `deleteAll()` can stop halfway on an object with key-value storage
+    await this.#storage.delete([SESSION_OWNER_KEY, SESSION_STATE_KEY, SESSION_EXPIRES_AT_KEY]);
+    try {
+      await this.#storage.deleteAll();
+      await this.#storage.deleteAlarm();
+    } catch {
+      // Nothing of the session is left
+    }
   }
 
   async #put(key: string, value: string | null): Promise<void> {
@@ -108,20 +124,13 @@ export class SessionStorage {
     const idleTimeoutMs = this.#idleTimeoutMs;
     if (idleTimeoutMs === undefined) {
       if (this.#expiresAt === undefined) return;
-      this.#expiresAt = undefined;
       await Promise.all([this.#storage.delete(SESSION_EXPIRES_AT_KEY), this.#storage.deleteAlarm()]);
+      this.#expiresAt = undefined;
       return;
     }
     const nextLookAt = Date.now() + Math.ceil(idleTimeoutMs / 2);
-    this.#expiresAt = nextLookAt + idleTimeoutMs;
-    await Promise.all([this.#storage.put(SESSION_EXPIRES_AT_KEY, this.#expiresAt), this.#storage.setAlarm(nextLookAt)]);
-  }
-
-  async #forget(): Promise<void> {
-    this.#isGone = true;
-    // First, as `deleteAll()` can stop halfway, and an object without an owner holds no session
-    await this.#storage.delete(SESSION_OWNER_KEY);
-    await this.#storage.deleteAll();
-    await this.#storage.deleteAlarm();
+    const expiresAt = nextLookAt + idleTimeoutMs;
+    await Promise.all([this.#storage.put(SESSION_EXPIRES_AT_KEY, expiresAt), this.#storage.setAlarm(nextLookAt)]);
+    this.#expiresAt = expiresAt;
   }
 }

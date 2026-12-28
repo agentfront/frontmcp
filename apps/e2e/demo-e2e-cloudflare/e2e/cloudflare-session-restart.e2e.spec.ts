@@ -292,6 +292,31 @@ describe('Durable Object sessions across a restart of workerd', () => {
     expect((await call(owner, sessionId, 'tools/list')).status).toBe(200);
   });
 
+  it('take one of two subscriptions sent at once that are too long together', async () => {
+    const owner = await sign('acme');
+    const sessionIds = await Promise.all(Array.from({ length: 10 }, () => openSession(owner)));
+    const subscribe = async (sessionId: string, id: string) => {
+      const params = { uri: `orders://by-id/${id.repeat(32_000)}` };
+      const answer = await send('POST', owner, sessionId, {
+        jsonrpc: '2.0',
+        id,
+        method: 'resources/subscribe',
+        params,
+      });
+      return (await answer.text()).includes('"result"');
+    };
+
+    const taken = await Promise.all(
+      sessionIds.map((sessionId) => Promise.all([subscribe(sessionId, 'a'), subscribe(sessionId, 'b')])),
+    );
+    await stopWorker();
+    await startWorker();
+
+    expect(taken.map((answers) => answers.filter(Boolean).length)).toEqual(sessionIds.map(() => 1));
+    const statuses = sessionIds.map(async (sessionId) => (await call(owner, sessionId, 'tools/list')).status);
+    expect(await Promise.all(statuses)).toEqual(sessionIds.map(() => 200));
+  });
+
   it('do not come back once their owner ended them', async () => {
     const owner = await sign('acme');
     const sessionId = await openSession(owner);

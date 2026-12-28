@@ -7,6 +7,7 @@ import {
   ProviderScope,
   Resource,
   ResourceContext,
+  ResourceTemplate,
   Skill,
   SkillContext,
   Tool,
@@ -20,6 +21,13 @@ const PROVIDER = 'http://127.0.0.1:8799';
 class OpenOrdersResource extends ResourceContext {
   async execute(uri: string) {
     return { contents: [{ uri, mimeType: 'text/plain', text: 'none' }] };
+  }
+}
+
+@ResourceTemplate({ name: 'order', uriTemplate: 'orders://by-id/{id}', mimeType: 'text/plain' })
+class OrderResource extends ResourceContext<{ id: string }> {
+  async execute(uri: string) {
+    return { contents: [{ uri, mimeType: 'text/plain', text: 'open' }] };
   }
 }
 
@@ -81,7 +89,7 @@ class DescribeSessionTool extends ToolContext {
   id: 'counter',
   name: 'Counter',
   tools: [AddOrderTool, CancelOrdersTool, DescribeSessionTool, ReadNotesTool],
-  resources: [OpenOrdersResource],
+  resources: [OpenOrdersResource, OrderResource],
   skills: [TakeOrdersSkill],
   providers: [SessionNotesProvider],
 })
