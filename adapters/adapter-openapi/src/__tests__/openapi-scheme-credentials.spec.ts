@@ -292,6 +292,61 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       expect(received).toMatchObject([{ authorization: undefined, reportsKey: 'input-key' }]);
     });
 
+    it('suggests a key under its header, and sends two keys that are given that way', async () => {
+      const spec = specWith([{ ReportsKey: [], ExportKey: [] }]);
+      const apiKeys = { ...reportsKeyHeader, export_key: 'export-key' };
+      const unnamed = await startAdapter({ staticAuth: { apiKey: 'reports-key' } }, spec);
+      const named = await startAdapter({ staticAuth: { apiKeys } }, spec);
+
+      await expect(unnamed.tool('hybridReport')({}, callerContext)).rejects.toThrow(
+        "Add staticAuth: { apiKeys: { 'X-Reports-Key': process.env.API_CREDENTIAL } }",
+      );
+      expect(received).toHaveLength(0);
+      await named.tool('hybridReport')({}, callerContext);
+      expect(received).toMatchObject([{ path: '/reports/hybrid?export_key=export-key', reportsKey: 'reports-key' }]);
+    });
+
+    it.each<[string, (authorization: string) => Partial<OpenApiAdapterOptions>]>([
+      ['additionalHeaders', (authorization) => ({ additionalHeaders: { Authorization: authorization } })],
+      [
+        'headersMapper',
+        (authorization) => ({
+          headersMapper: (_ctx, headers) => {
+            headers.set('Authorization', authorization);
+            return headers;
+          },
+        }),
+      ],
+    ])('counts a key that %s sets in Authorization for no token that is needed there too', async (_from, replacing) => {
+      const spec = specWith([{ DeskToken: [], DeskKey: [] }]);
+      const DeskKey: OAS30.SecuritySchemeObject = { type: 'apiKey', in: 'header', name: 'Authorization' };
+      spec.components = { securitySchemes: { ...spec.components?.securitySchemes, DeskKey } };
+      const staticAuth = { jwt: 'desk-token', apiKeys: { Authorization: 'desk-key' } };
+      const withKey = await startAdapter({ staticAuth, ...replacing('other-key') }, spec);
+      const withToken = await startAdapter({ staticAuth, ...replacing('Bearer other-token') }, spec);
+
+      await expect(withKey.tool('hybridReport')({}, callerContext)).rejects.toThrow(
+        /Required security schemes: DeskToken \(http\)\n/,
+      );
+      expect(received).toHaveLength(0);
+      await withToken.tool('hybridReport')({}, callerContext);
+      expect(received).toMatchObject([{ authorization: 'Bearer other-token' }]);
+    });
+
+    it.each<[string, Partial<OpenApiAdapterOptions>]>([
+      ['staticAuth', { staticAuth: { jwt: 'desk-token', apiKeys: { Authorization: 'desk-key' } } }],
+      ['authProviderMapper', { authProviderMapper: { DeskToken: () => 'desk-token', DeskKey: () => 'desk-key' } }],
+    ])('sends one of a token and a key of %s that share Authorization', async (_from, options) => {
+      const spec = specWith([{ DeskToken: [], DeskKey: [] }]);
+      const DeskKey: OAS30.SecuritySchemeObject = { type: 'apiKey', in: 'header', name: 'Authorization' };
+      spec.components = { securitySchemes: { ...spec.components?.securitySchemes, DeskKey } };
+      const { tool } = await startAdapter(options, spec);
+
+      await tool('hybridReport')({}, callerContext);
+      expect(received).toHaveLength(1);
+      expect(['Bearer desk-token', 'desk-key']).toContain(received[0].authorization);
+    });
+
     it('names the missing key where a headersMapper fails without the token', async () => {
       const authProviderMapper = { DeskToken: () => 'desk-token', ReportsKey: () => undefined };
       const headersMapper = (_ctx: unknown, headers: Headers) => {
@@ -502,6 +557,9 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       );
       expect(error).toBeInstanceOf(Error);
       expect((error as Error).message).toMatch(/Missing auth provider mappings for security schemes: ReportsKey/);
+      expect((error as Error).message).toContain(
+        "staticAuth: { apiKeys: { 'X-Reports-Key': process.env.API_CREDENTIAL }",
+      );
       expect((error as Error).message).not.toContain('passthroughCallerToken');
     });
   });

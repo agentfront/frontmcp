@@ -93,7 +93,9 @@ export interface WagRegistryEntryInput {
 }
 
 /**
- * The fields `update` may change: every input field but `id`, `issuer`, `match` and `tenant`.
+ * The fields `update` may change: every input field but `id`, `issuer`, `match` and `tenant`. In an active entry, a
+ * caller who is no registry administrator only narrows `scopes`, `rules`, `algorithms`, `resources`, `maxAgents` and
+ * `rateLimit`, and keeps the keys (`jwks`, `jwksUri`, `discovery`); the other fields stay theirs to change.
  * @experimental
  */
 export type WagRegistryEntryPatch = Partial<Omit<WagRegistryEntryInput, 'id' | 'issuer' | 'match' | 'tenant'>>;
@@ -203,7 +205,8 @@ export interface WagRegistryPage {
 export interface WagRegistryApi {
   add(entry: WagRegistryEntryInput): Promise<WagRegistryAddResult>;
   update(id: string, patch: WagRegistryEntryPatch): Promise<WagStoredEntry>;
-  approve(id: string): Promise<WagStoredEntry>;
+  /** With `version`, the one the person was shown, an entry at another one is refused with `RegistryConflictError`. */
+  approve(id: string, options?: { version?: number }): Promise<WagStoredEntry>;
   disable(id: string): Promise<WagStoredEntry>;
   remove(id: string): Promise<void>;
   get(id: string): Promise<WagStoredEntry | undefined>;

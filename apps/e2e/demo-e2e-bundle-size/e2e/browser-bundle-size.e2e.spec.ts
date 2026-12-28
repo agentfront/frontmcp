@@ -275,8 +275,10 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +11,296 and +11,295: large inputs name their first problems only
   // Then +14,374 and +14,377: one order for checking a value with a JSON Schema, an estimate with some room
   // Then +557 and +555: the functions of a schema run as often for a large input as for a small one, 600 bytes of room
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_622_059 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_629_897 },
+  // Then +515 and +516: the static credential of a remote app checked at the start, and the first problems of a large
+  // input for schemas of Zod 4.5 and later, with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_622_574 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_630_413 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

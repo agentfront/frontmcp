@@ -15,4 +15,4 @@ Zod validation schemas for all `@frontmcp/guard` configuration objects. These sc
 
 ## Peer Dependency
 
-Requires `zod` (peer, `^4.0.0`).
+Requires `zod` (peer of `@frontmcp/lazy-zod`, `^4.6.1`).

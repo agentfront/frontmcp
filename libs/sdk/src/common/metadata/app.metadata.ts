@@ -345,6 +345,7 @@ export interface RemoteTransportOptions {
  */
 export interface RemoteStaticCredentials {
   type: 'bearer' | 'basic' | 'apiKey';
+  /** The credential itself; an empty or blank one is refused. */
   value: string;
   /**
    * Header name for apiKey type.
@@ -656,7 +657,7 @@ const remoteTransportOptionsSchema = z.object({
 
 const remoteStaticCredentialsSchema = z.object({
   type: z.enum(['bearer', 'basic', 'apiKey']),
-  value: z.string(),
+  value: z.string().regex(/\S/, 'must not be empty or blank'),
   headerName: z.string().optional(),
 });
 

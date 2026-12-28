@@ -214,7 +214,12 @@ describe('breaking-changes catalog', () => {
       'BC-093',
       'BC-094',
       'BC-095',
+      'BC-096',
+      'BC-097',
+      'BC-098',
+      'BC-099',
     ]);
+    expect(entriesBetween(entries, '1.15.11', '1.15.12').map((entry) => entry.id)).toEqual(['BC-100']);
   });
 
   it('links each entry to the anchor GitHub gives its heading', () => {
@@ -254,7 +259,7 @@ describe('breaking-changes catalog', () => {
 
     it('gives a 1.x project moving to 2.0 the 1.x entries it crosses, then every 2.0 entry', () => {
       const ids = entriesBetween(catalog, '1.13.2', '2.0.0').map((entry) => entry.id);
-      const oneIds = entriesBetween(entries, '1.13.2', '1.15.10').map((entry) => entry.id);
+      const oneIds = entriesBetween(entries, '1.13.2', '1.15.12').map((entry) => entry.id);
 
       expect(oneIds.length).toBeGreaterThan(0);
       expect(ids).toEqual([...oneIds, ...twoIds]);
@@ -263,10 +268,15 @@ describe('breaking-changes catalog', () => {
         'BC-093',
         'BC-094',
         'BC-095',
+        'BC-096',
+        'BC-097',
+        'BC-098',
+        'BC-099',
+        'BC-100',
         ...twoIds,
       ]);
-      expect(entriesBetween(catalog, '1.15.10', '2.0.0').map((entry) => entry.id)).toEqual(twoIds);
-      expect(entriesBetween(catalog, '1.15.10', '2.0.0-rc.1').map((entry) => entry.id)).toEqual(twoIds);
+      expect(entriesBetween(catalog, '1.15.12', '2.0.0').map((entry) => entry.id)).toEqual(twoIds);
+      expect(entriesBetween(catalog, '1.15.12', '2.0.0-rc.1').map((entry) => entry.id)).toEqual(twoIds);
     });
 
     it('gives a project on a 2.0.0 pre-release the 2.0 entries only, and one on 2.0.0 or later none of them', () => {

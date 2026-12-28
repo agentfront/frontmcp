@@ -52,6 +52,9 @@ export const WAG_CLOCK_TOLERANCE_SECONDS = 30;
 export const WAG_DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 300;
 
 /** @experimental */
+export const WAG_DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
+
+/** @experimental */
 export const WAG_MAX_ACCESS_TOKEN_TTL_SECONDS = 3600;
 
 /** @experimental */

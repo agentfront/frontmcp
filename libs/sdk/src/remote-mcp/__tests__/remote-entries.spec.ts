@@ -154,6 +154,15 @@ describe('per-entry .remote() loading', () => {
     await expect(startup).rejects.toThrow(`Failed to load tool "echo" from ${URL}`);
   });
 
+  it('fails startup when the static credential is empty', async () => {
+    connect.mockRestore();
+    const remoteAuth = { mode: 'static' as const, credentials: { type: 'bearer' as const, value: '' } };
+    const startup = start({ tools: [Tool.remote(URL, 'echo', { remoteAuth })] });
+
+    await expect(startup).rejects.toThrow(`Failed to load tool "echo" from ${URL}`);
+    await expect(startup).rejects.toThrow('the value of its remoteAuth credentials is empty or blank');
+  });
+
   it('fails startup when the server has no entry with the target name', async () => {
     const startup = start({ prompts: [Prompt.remote(URL, 'farewell')] });
 

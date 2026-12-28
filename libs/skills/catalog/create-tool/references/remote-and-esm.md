@@ -50,7 +50,7 @@ class MainApp {}
 | `targetName` | The remote tool's `name`                                                                                                               |
 | `options`    | Optional `{ transportOptions, remoteAuth, metadata }` — timeout/retries/headers, how to authenticate to the remote, metadata overrides |
 
-The server connects at startup, before it serves requests, and registers a proxy under the remote tool's own name (`search`, no namespace prefix). Calls hop through your server's `tools:call-tool` flow to the remote. To forward the caller's token to the remote, set `remoteAuth: { mode: 'forward' }`; `{ mode: 'static', credentials }` sends fixed credentials instead.
+The server connects at startup, before it serves requests, and registers a proxy under the remote tool's own name (`search`, no namespace prefix). Calls hop through your server's `tools:call-tool` flow to the remote. To forward the caller's token to the remote, set `remoteAuth: { mode: 'forward' }`; `{ mode: 'static', credentials }` sends fixed credentials instead, and the server does not start while their `value` is empty or blank.
 
 ## Loading rules (both)
 

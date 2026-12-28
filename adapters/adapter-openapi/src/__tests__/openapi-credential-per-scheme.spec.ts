@@ -65,6 +65,15 @@ describe('authProviderMapper: a credential per security scheme', () => {
     expect(headers).toEqual({ 'X-App-Key': 'app-1', 'X-User-Key': 'user-1' });
   });
 
+  it('names only the scheme without a credential where another one has it', async () => {
+    const security: Record<string, string[]>[] = [{ AppKey: [], UserKey: [] }, { Login: [] }];
+    const authProviderMapper = { AppKey: appKey, UserKey: none, Login: none };
+
+    await expect(credentialsOf(security, { authProviderMapper })).rejects.toThrow(
+      /Required security schemes: UserKey \(apiKey\)\n/,
+    );
+  });
+
   it('sends two keys of one name, each in its place', async () => {
     const authProviderMapper = { QueryKey: () => 'query-1', CookieKey: () => 'cookie-1' };
     const sent = await credentialsOf([{ QueryKey: [], CookieKey: [] }], { authProviderMapper });

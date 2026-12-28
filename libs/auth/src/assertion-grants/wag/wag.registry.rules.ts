@@ -1,6 +1,12 @@
 // What a registry write may set, and how a stored entry's rules and the server-wide policy narrow its scopes.
+import { canonicalJson } from '@frontmcp/utils';
+
 import { wagEntryProblems, wagMatchClaimProblem, wagScopeProblem } from './wag.config';
-import { WAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './wag.constants';
+import {
+  WAG_DEFAULT_ALGORITHMS,
+  WAG_DEFAULT_RATE_LIMIT_WINDOW_MS,
+  WAG_MAX_ACCESS_TOKEN_TTL_SECONDS,
+} from './wag.constants';
 import { intersectWagScopes } from './wag.policy';
 import type {
   WagRegistryActor,
@@ -149,19 +155,61 @@ export async function wagRegistryPatchedInput(
   const tenantProblems = tenantRuleProblems(entry, actor);
   if (tenantProblems.length > 0) return { problems: tenantProblems };
   const problems = wagRegistryEntryProblems(entry, actor, keepingStoredTenants(await limitsOf(entry), storedFields));
-  problems.push(...addedScopeProblems(stored, entry, actor));
+  problems.push(...beyondApprovalProblems(stored, entry, actor));
   return problems.length > 0 ? { problems } : { entry };
 }
 
-/** An approval covers the scopes the entry had, so only a registry administrator adds one to an active entry. */
-function addedScopeProblems(stored: WagStoredEntry, entry: WagRegistryEntryInput, actor: WagRegistryActor): string[] {
+type StaysWithinApproval = (approved: WagRegistryEntryInput, changed: WagRegistryEntryInput) => boolean;
+
+/** The fields an approval covers, each with whether an update of the active entry stays within what was approved. */
+const APPROVED_FIELDS = {
+  scopes: ({ scopes: approved = [] }, { scopes: changed = [] }) => holdsAll(approved, changed),
+  rules: (approved, changed) => sameRulesWithinScopes(approved.rules, changed.rules),
+  jwks: (approved, changed) => canonicalJson(approved.jwks ?? null) === canonicalJson(changed.jwks ?? null),
+  jwksUri: (approved, changed) => approved.jwksUri === changed.jwksUri,
+  discovery: (approved, changed) => approved.discovery === changed.discovery,
+  algorithms: ({ algorithms: approved = WAG_DEFAULT_ALGORITHMS }, { algorithms: changed = WAG_DEFAULT_ALGORITHMS }) =>
+    holdsAll(approved, changed),
+  resources: ({ resources: approved }, { resources: changed }) =>
+    approved === undefined || (changed !== undefined && holdsAll(approved, changed)),
+  maxAgents: ({ maxAgents: approved = Infinity }, { maxAgents: changed = Infinity }) => changed <= approved,
+  rateLimit: ({ rateLimit: approved }, { rateLimit: changed }) =>
+    approved === undefined ||
+    (changed !== undefined && windowOf(changed) === windowOf(approved) && changed.maxRequests <= approved.maxRequests),
+} satisfies Partial<Record<keyof WagRegistryEntryInput, StaysWithinApproval>>;
+
+function windowOf({ windowMs = WAG_DEFAULT_RATE_LIMIT_WINDOW_MS }: { windowMs?: number }): number {
+  return windowMs;
+}
+
+/** Only a registry administrator takes an active entry beyond its approval. */
+function beyondApprovalProblems(
+  stored: WagStoredEntry,
+  entry: WagRegistryEntryInput,
+  actor: WagRegistryActor,
+): string[] {
   if (actor.registryAdmin || stored.status !== 'active') return [];
-  const added = (entry.scopes ?? []).filter((scope) => !stored.scopes?.includes(scope));
-  if (added.length === 0) return [];
-  return [
-    `only a registry administrator adds scopes to an active entry: ${added.join(', ')}. ` +
-      'Disable the entry, change its scopes and have it approved again',
-  ];
+  return Object.entries(APPROVED_FIELDS)
+    .filter(([, staysWithinApproval]) => !staysWithinApproval(stored, entry))
+    .map(
+      ([field]) =>
+        `only a registry administrator makes this change of ${field} in an active entry. ` +
+        'Disable the entry, change it and have it approved again',
+    );
+}
+
+/** Whether every grant selects the same rule as before, if there was any, and gets no scope it did not get. */
+function sameRulesWithinScopes(
+  before: readonly WagRegistryRule[] | undefined,
+  after: readonly WagRegistryRule[] | undefined,
+): boolean {
+  if (before === undefined) return true;
+  if (before.length !== after?.length) return false;
+  return before.every((rule, index) => {
+    const changed = after[index];
+    const sameCondition = changed.claim === rule.claim && canonicalJson(changed.in) === canonicalJson(rule.in);
+    return sameCondition && holdsAll(rule.scopes, changed.scopes);
+  });
 }
 
 /** The limits of an update, under which a tenant the entry already names is not read back again. */
@@ -373,6 +421,10 @@ function limitProblems(entry: WagRegistryEntryInput): string[] {
   return problems;
 }
 
+function holdsAll(list: readonly string[], values: readonly string[]): boolean {
+  return values.every((value) => list.includes(value));
+}
+
 function withoutUndefined(record: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== undefined));
 }
@@ -381,7 +433,7 @@ function isIntegerWithin(value: unknown, min: number, max: number): boolean {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;

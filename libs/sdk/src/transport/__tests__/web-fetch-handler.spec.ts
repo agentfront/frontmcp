@@ -272,6 +272,16 @@ describe('createWebFetchHandler config-driven routing, CORS & SSE', () => {
     expect(res.headers.get('access-control-allow-origin')).toBeNull();
   });
 
+  it('answers a preflight before it reads a body', async () => {
+    const handler = createWebFetchHandler(await scopeFor({ http: { cors: { origin: '*' } } }));
+    const openBody = new ReadableStream<Uint8Array>({ start: (body) => body.enqueue(new Uint8Array(1)) });
+    const init: RequestInit & { duplex: 'half' } = { method: 'OPTIONS', body: openBody, duplex: 'half' };
+    const request = new Request('https://worker.example.com/', init);
+
+    expect((await handler(request)).status).toBe(204);
+    expect(request.bodyUsed).toBe(false);
+  });
+
   it('derives SSE streaming from the transport protocol (legacy streams, stateless-api buffers)', async () => {
     // Default (legacy): streamable + no JSON-buffering → POST streams SSE.
     const streaming = createWebFetchHandler(await scopeFor({}));

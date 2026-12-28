@@ -26,7 +26,7 @@ A complete beginner MCP server that exposes a weather lookup tool and a static r
   },
   "dependencies": {
     "@frontmcp/sdk": "^2.0.0",
-    "zod": "^4.0.0",
+    "zod": "^4.6.1",
   },
   "devDependencies": {
     "@frontmcp/testing": "^2.0.0",
