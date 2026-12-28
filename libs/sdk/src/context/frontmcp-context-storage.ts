@@ -65,13 +65,14 @@ const waitUntilOf = new WeakMap<FrontMcpContext, (work: Promise<unknown>) => voi
  * Lets `work` of the running request go on when the request is answered, or its client gone, before it is done: a
  * Worker stops it there otherwise, and with this about 30 seconds later. It does nothing in work that is no longer the
  * request's own (queued, shared, kept for later), nor where the platform needs no telling, as on Node. It reports no
- * failure of `work`: whoever starts it awaits or logs it as well.
+ * failure of `work`: whoever starts it awaits or logs it as well. Answers whether the platform took it.
  * @internal
  */
-export function keepRequestAlive(work: Promise<unknown>): void {
+export function keepRequestAlive(work: Promise<unknown>): boolean {
   const context = frontmcpContextStorage.getStore();
   const waitUntil = context && waitUntilOf.get(context);
   waitUntil?.(work.catch(() => undefined));
+  return waitUntil !== undefined;
 }
 
 /** The client IP of the request the calling code runs in; undefined outside a request, or when no address is known. */

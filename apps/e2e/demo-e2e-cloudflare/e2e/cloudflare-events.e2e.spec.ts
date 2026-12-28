@@ -132,7 +132,26 @@ describe.each<EventsStore>(['d1', 'durable-object'])('events.store of a Worker o
 
     await placeOrder('ISOLATE_2', 'o-next');
 
-    expect(ordersReceived()).toEqual(['o-failed', 'o-failed', 'o-next']);
-    expect(outside.deliveries[1].webhookId).toBe(outside.deliveries[0].webhookId);
+    await until(() => outside.deliveries.length === 3);
+    expect(ordersReceived()).toEqual(['o-failed', 'o-next', 'o-failed']);
+    expect(outside.deliveries[2].webhookId).toBe(outside.deliveries[0].webhookId);
+  });
+
+  it('answers a publish in time while the retries of failed deliveries hang', async () => {
+    await subscribe('ISOLATE_1', nour, '/hangs');
+    await subscribe('ISOLATE_1', await outside.sign('ada', 'acme'), '/orders');
+    outside.answerDelivery = async ({ path }) => new Response(null, { status: path === '/hangs' ? 503 : 200 });
+    for (let index = 0; index < 5; index++) await placeOrder('ISOLATE_1', `o-${index}`);
+    outside.answerDelivery = ({ path, orderId }) =>
+      path === '/hangs' && orderId !== 'o-next'
+        ? new Promise(() => undefined)
+        : Promise.resolve(new Response(null, { status: 200 }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const startedAt = Date.now();
+
+    await expect(placeOrder('ISOLATE_2', 'o-next')).resolves.toBe(2);
+
+    expect(Date.now() - startedAt).toBeLessThan(3_000);
+    await until(() => outside.deliveries.filter(({ path }) => path === '/hangs').length > 6);
   });
 });

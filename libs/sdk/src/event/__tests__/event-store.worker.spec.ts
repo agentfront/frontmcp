@@ -8,7 +8,7 @@ import * as http from 'node:http';
 import { type AddressInfo } from 'node:net';
 
 import { z } from '@frontmcp/lazy-zod';
-import { generateStandardWebhookSecret, setWorkerBindings } from '@frontmcp/utils';
+import { generateStandardWebhookSecret, setWorkerBindings, type NamespacedStorage } from '@frontmcp/utils';
 
 import { createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import {
@@ -123,7 +123,7 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
       },
       events: {
         store: { type },
-        webhook: { unsafeAllowLocalCallbacks: true, allowedCallbacks: [callback] },
+        webhook: { unsafeAllowLocalCallbacks: true, allowedCallbacks: [callback], delivery: { backoffMs: 1 } },
         ...events,
       },
       ...extra,
@@ -173,6 +173,42 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
     await Promise.all(ctx.kept);
     expect(received).toEqual(['o-late']);
     await expect((server.instance.getScopes()[0] as Scope).events?.outbox?.depth()).resolves.toBe(0);
+  });
+
+  it('sends its own event first, and does not wait for a retry that hangs', async () => {
+    await subscribe(await startIsolate());
+    answerDelivery = (response) => void response.writeHead(503).end();
+    await placeOrder(await startIsolate(), new WorkerContext(), 'o-failed');
+    const pending: http.ServerResponse[] = [];
+    answerDelivery = (response) =>
+      received.at(-1) === 'o-failed' ? void pending.push(response) : acknowledge(response);
+    const ctx = new WorkerContext();
+
+    const placed = await placeOrder(await startIsolate(), ctx, 'o-next');
+
+    expect(placed['structuredContent']).toEqual({ matched: 1 });
+    while (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await expect(ctx.isWaiting()).resolves.toBe(true);
+    expect(received).toEqual(['o-failed', 'o-next', 'o-failed']);
+    pending.forEach(acknowledge);
+    await Promise.all(ctx.kept);
+  });
+
+  it('publishes although the pending deliveries cannot be looked for', async () => {
+    const server = await startIsolate();
+    await subscribe(server);
+    const outbox = (server.instance.getScopes()[0] as Scope).events?.storage as NamespacedStorage;
+    const { keys } = outbox;
+    jest
+      .spyOn(outbox, 'keys')
+      .mockImplementation((pattern) =>
+        pattern?.startsWith('outbox:') ? Promise.reject(new Error('store down')) : keys.call(outbox, pattern),
+      );
+
+    const placed = await placeOrder(server, new WorkerContext(), 'o-1');
+
+    expect(placed['structuredContent']).toEqual({ matched: 1 });
+    expect(received).toEqual(['o-1']);
   });
 
   it('hands the look for ended subscriptions to waitUntil, until their event is told', async () => {
