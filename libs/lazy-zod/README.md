@@ -10,7 +10,7 @@ Zod 4's `z`, with compound schemas like `z.object()` built the first time they'r
 npm install @frontmcp/lazy-zod zod
 ```
 
-`zod` `^4.0.0` is a peer dependency: the package wraps the Zod you install. Zod 3 isn't supported. It needs Node.js 24 or later.
+`zod` `^4.6.1` is a peer dependency: the package wraps the Zod you install. Keep one copy of it in the project (`npm ls zod`). Zod 3 isn't supported. It needs Node.js 24 or later.
 
 ## Usage
 

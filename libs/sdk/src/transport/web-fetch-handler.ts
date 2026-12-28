@@ -420,16 +420,16 @@ function buildWebFetchHandler(
       }
     }
 
+    // CORS preflight — answer OPTIONS directly (transport-adapter concern), except the public server card's.
+    if (corsEnabled && request.method === 'OPTIONS' && url.pathname !== serverCardPath(scope)) {
+      return new Response(null, { status: 204, headers: corsHeadersFor(request) });
+    }
+
     // Body size limit (`http.bodyLimit`) — enforced before routing, like the
     // Express body parsers, so an oversized body is never buffered.
     const limited = await enforceBodyLimit(request, bodyLimit, ctx);
     if (limited instanceof Response) return withCors(limited, request);
     request = limited;
-
-    // CORS preflight — answer OPTIONS directly (transport-adapter concern), except the public server card's.
-    if (corsEnabled && request.method === 'OPTIONS' && url.pathname !== serverCardPath(scope)) {
-      return new Response(null, { status: 204, headers: corsHeadersFor(request) });
-    }
 
     // Liveness/readiness — cheap, no MCP server spin-up. A probe is a GET, as on the Node server: other methods go on.
     if (

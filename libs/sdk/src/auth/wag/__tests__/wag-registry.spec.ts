@@ -1,6 +1,8 @@
 import {
   AuthoritiesContextBuilder,
+  RegistryConflictError,
   RegistryForbiddenError,
+  RegistryValidationError,
   WagRegistry,
   wagRegistryMacKey,
   type WagRegistryActor,
@@ -10,7 +12,10 @@ import { CloudflareKvStorageAdapter, MemoryStorageAdapter, StorageNotSupportedEr
 
 import type { FrontMcpLogger } from '../../../common';
 import type { FrontMcpContext } from '../../../context/frontmcp-context';
+import { InputRequiredSignal } from '../../../errors';
 import { createAuthoritiesEngine } from '../../../front-mcp/authorities-engine';
+import { MrtrExchange } from '../../../transport/mcp-20260728/mrtr';
+import { decodeRequestState } from '../../../transport/mcp-20260728/request-state';
 import { ContextWagRegistry, type WagRegistryContextDeps } from '../wag-registry.context';
 import {
   checkStaticIdsNotStored,
@@ -118,6 +123,74 @@ describe('ContextWagRegistry', () => {
     expect(inputKeys).toHaveLength(2);
     expect(new Set(inputKeys).size).toBe(2);
     expect(inputKeys.every((inputKey) => inputKey.startsWith('wag-registry-confirm:'))).toBe(true);
+  });
+
+  it('asks again, and says that the entry changed, when it changed between the two rounds of an approval', async () => {
+    const { deps } = await registryDeps();
+    const tenant = {
+      sub: 'alice',
+      kind: 'person' as const,
+      tenant: 'a',
+      registryAdmin: false,
+      confirm: async () => true,
+    };
+    await deps.registry.add(tenant, { id: 'acme', issuer: 'https://wip.example.com', discovery: true });
+    const binding = { principal: 'root', binding: 'approve' };
+
+    /** One round of the call: the questions it asks, each with its message, or the approved entry. */
+    async function round(state?: string, answered: string[] = []) {
+      const decoded = decodeRequestState(state, binding);
+      const exchange = new MrtrExchange({
+        clientCapabilities: { elicitation: { form: {} } },
+        binding,
+        inputResponses: Object.fromEntries(answered.map((key) => [key, { action: 'accept', content: {} }])),
+        ...(decoded.ok && { carriedResponses: decoded.responses, carriedValues: decoded.carried }),
+      });
+      const ctx = contextOf({ sub: 'root', roles: ['registry-admin'], email: 'root@example.com' }, { kind: 'person' });
+      const registry = new ContextWagRegistry(
+        { ...ctx, getMrtrExchange: () => exchange } as unknown as FrontMcpContext,
+        deps,
+      );
+      try {
+        return { entry: await registry.approve('acme') };
+      } catch (error) {
+        if (!(error instanceof InputRequiredSignal)) throw error;
+        const questions = Object.entries(error.inputRequests);
+        return {
+          state: error.requestState,
+          keys: questions.map(([key]) => key),
+          messages: questions.map(([, { params }]) => (params as { message: string }).message),
+        };
+      }
+    }
+
+    const first = await round();
+    expect(first.messages).toEqual(["Approve version 1 of registry entry 'acme', so it issues tokens?"]);
+    await deps.registry.update(tenant, 'acme', { maxAgents: 50 });
+    const second = await round(first.state, first.keys);
+    const afterChange = (version: number) => [
+      'The entry changed since you were asked: read it again first. ' +
+        `Approve version ${version} of registry entry 'acme', so it issues tokens?`,
+    ];
+    expect(second.messages).toEqual(afterChange(2));
+    const unanswered = await round(second.state);
+    expect(unanswered.messages).toEqual(afterChange(2));
+    await deps.registry.update(tenant, 'acme', { maxAgents: 60 });
+    const third = await round(unanswered.state, unanswered.keys);
+    expect(third.messages).toEqual(afterChange(3));
+    expect((await round(third.state, third.keys)).entry).toMatchObject({ status: 'active', maxAgents: 60 });
+  });
+
+  it('approves only the version the caller names', async () => {
+    const { deps } = await registryDeps();
+    const root = { sub: 'root', roles: ['registry-admin'], email: 'root@example.com' };
+    const registry = new ContextWagRegistry(contextOf(root, { kind: 'person' }), deps);
+    await registry.add(ENTRY);
+    const { version } = await registry.disable('acme');
+
+    await expect(registry.approve('acme', { version: version - 1 })).rejects.toBeInstanceOf(RegistryConflictError);
+    await expect(registry.approve('acme', null as never)).rejects.toBeInstanceOf(RegistryValidationError);
+    expect(await registry.approve('acme', { version })).toMatchObject({ status: 'active' });
   });
 
   it('refuses a machine caller', async () => {

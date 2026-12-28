@@ -13,7 +13,7 @@ option is changed in 2.0 alone. The 1.15 `future` flags `builtInHost`, `reserved
 the 1.15.9 flag `strictRequestHost`, become the 2.0 behaviour, and the 2.0 config no longer accepts them: a key under `future` logs one warning naming its
 entry.
 
-Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-094` in
+Entries are numbered `BC2-001` onward, apart from the 1.x catalog's `BC-001` to `BC-100` in
 `BREAKING_CHANGES.v1.md`, so an id names one entry in both catalogs. Ids are never reused or renumbered: 1.x notices
 link to their entry's anchor. An entry with **Status: planned** (`"status": "planned"` in the JSON) is a stub: it names
 the change, its issue, and the 1.x notice or opt-in where there is one; the change's own pull request writes the full
@@ -6254,7 +6254,7 @@ At the start, a warning names the patterns that are found to take too long for a
 
 The reads of a value are counted too. Of a wrong value, the error names up to 20 problems and how many more there are; above 15,000 reads, only the first ones. Where a schema has a `$ref`, there is a limit: 3,000,000 reads, or 300,000 in a Worker and a browser, and up to 3,000,000 more for a value with many parts. An ordinary value takes a few for each of its parts, and more where a schema has hundreds of names or of `enum` values. Above the limit, a call is refused with `the value is not checked`, and an answer that `App.remote()` or `connect()` checks is given on. The output of a tool, an agent or a job of this server fails the call, as one that does not match its `outputSchema`: return fewer items at a time, or write the `outputSchema` without a `$ref`. A `$ref` to the value of a `const` or an `enum`, or to all schemas of a keyword such as `$defs`, is refused, except for a tool of a remote MCP server, as said above: refer to one schema, as in `#/$defs/name`. That includes a schema of your own with the name of such a keyword outside of `$defs`, such as `#/components/schemas/properties`: give it another name. In `not` and `if`, `contains` and `uniqueItems` are now also checked beside a tuple that the list has no items for. On Node.js, a schema whose `$id` is the address of a meta-schema, such as `https://json-schema.org/draft/2020-12/schema`, is refused: that address belongs in `$schema`. And a text with a space such as U+3000 in its host is no `url` there.
 
-Where a Zod schema checks the input, with Zod 4.6.1 or later, large inputs, and smaller ones with many levels, name their first problems only, and the last entry says that there can be more. All others name every problem, as before, and so do some schemas, such as compiled ones. A function given to `.superRefine()` or `.check()`, or a transform with a second parameter, is not called for a value with more than 4,000 problems, or fewer in a value with many levels: the value is refused. In an option of a union, or before a `catch()`, it is called and gets them all; with far more problems at the same time, the value is refused then too. If the items of a list have an async check in an option of a union, or before a `catch()`, the problems of all items count together. An async check behind the union or the `catch()` has no such limit. A function given to `.catch()` is called, but gets the first 4,000 problems only, or fewer in a value with many levels, so what it returns can differ from what Zod alone gives. Problems that a function of your own adds to the items or fields of that value count too. A recursive schema, where a part leads back to the whole, reads about 160 to 250 levels of a value, or fewer, large or small. The number depends on the schema, as it counts schemas that run inside of each other, and is lower where the call stack is small, as in a web worker. A deeper value is refused with "the value has too many levels". So is one for a tool of a package whose JSON Schema leads back to itself. A part that takes any value, such as `z.any()`, has no such limit. To change, for a value with more levels: send it flat, such as a list whose entries name their parent, or take that part with `z.any()` and check it in the entry's own code.
+Where a schema of Zod 4.5 or later checks the input, large inputs, and smaller ones with many levels, name their first problems only, and the last entry says that there can be more. All others name every problem, as before, and so do some schemas, such as compiled ones. A function given to `.superRefine()` or `.check()`, or a transform with a second parameter, is not called for a value with more than 4,000 problems, or fewer in a value with many levels: the value is refused. In an option of a union, or before a `catch()`, it is called and gets them all; with far more problems at the same time, the value is refused then too. If the items of a list have an async check in an option of a union, or before a `catch()`, the problems of all items count together. An async check behind the union or the `catch()` has no such limit. A function given to `.catch()` is called, but gets the first 4,000 problems only, or fewer in a value with many levels, so what it returns can differ from what Zod alone gives. Problems that a function of your own adds to the items or fields of that value count too. A recursive schema, where a part leads back to the whole, reads about 160 to 250 levels of a value, or fewer, large or small. The number depends on the schema, as it counts schemas that run inside of each other, and is lower where the call stack is small, as in a web worker. A deeper value is refused with "the value has too many levels". So is one for a tool of a package whose JSON Schema leads back to itself. A part that takes any value, such as `z.any()`, has no such limit. To change, for a value with more levels: send it flat, such as a list whose entries name their parent, or take that part with `z.any()` and check it in the entry's own code.
 
 **Before:**
 
@@ -6324,11 +6324,11 @@ A tool of the OpenAPI adapter calls its operation only with every credential the
 - **What counts:** the credentials of `authProviderMapper`, `securityResolver`, `staticAuth`, `passthroughCallerToken` and the tool input, and what `additionalHeaders` and `headersMapper` set. The MCP client's token is used only without `staticAuth`, and when no `authProviderMapper` function returned a credential.
 - **The form of a header:** a header that `additionalHeaders` or a `headersMapper` sets counts only in the form its scheme names, such as `Bearer …` for a bearer scheme. For an API that takes `token …` there, make the scheme an API key with an overlay (`loadOptions.overlays`): `{ target: '$.components.securitySchemes.UserToken', update: { type: 'apiKey', in: 'header', name: 'Authorization' } }`. The credential is then the whole text, also where `authProviderMapper` returns it.
 - **What does not count:** a credential for an alternative that stays incomplete. It is not used for another alternative, and is not sent. So of `staticAuth`, only what the chosen alternative needs goes out, also of the cookies that the schemes of the operation name. `additionalHeaders` go out with every call.
-- **Two schemes of one alternative in the same header**, such as `Authorization`: a request has that header once, so one credential counts for both where it has the form of both, such as a bearer token for `oauth2` and `openIdConnect`. Where the forms differ, as for bearer and basic, both need a credential, and one of them is sent. An API key in that header does not count for another scheme, whatever its text is.
+- **Two schemes of one alternative in the same header**, such as `Authorization`: a request has that header once, so one credential counts for both where it has the form of both, such as a bearer token for `oauth2` and `openIdConnect`. Where the forms differ, as for bearer and basic, both need a credential, and one of them is sent. An API key in that header does not count for another scheme, whatever its text is. Where `additionalHeaders` or a `headersMapper` sets an API key in that header, the call is refused, also where the other scheme has a credential: give the key with `staticAuth.apiKeys` or `authProviderMapper`. With `passthroughCallerToken`, return both from `authProviderMapper`.
 - **An operation that can be called without a credential** (`security: []`, or `{}` as an alternative) is also called without one, except where a function of `authProviderMapper` returned a credential and `additionalHeaders` fill an alternative, unless they replace the only returned one with a credential of another form.
 - **An alternative with a client certificate** (`mutualTLS`) counts only where `staticAuth` or `securityResolver` has a `clientCertificate`: with it you say that your HTTP client presents the certificate, which the adapter does not hand to it. A missing one is not checked where `security` has one entry, or where none of its entries names another scheme.
 - **`headersMapper`** can run several times for one call: where a request lacks a credential, also one that the mapper took out, it runs again for the request of the next alternative. Where a function of `authProviderMapper` returned a credential, only the first complete alternative is tried, or a request whose credentials all come from the mapper. Where no alternative is complete, each one that has a credential is tried, and the mapper can complete it, also one with a credential of `staticAuth`. That ends where the mapper takes out a value of `authProviderMapper`, or replaces it with one of another form. After a credential of `securityResolver` or the client's token was taken out, the next alternative can use the tool input. An alternative that is complete before the mapper runs goes before one that the mapper would complete.
-- **`resolveToolSecurity()`** throws the same error where a credential is missing. It does not count what a `headersMapper` would set, and has no option `deferCredentialCheck` any more: call it once your own credentials are in one of the options above, or catch the error.
+- **`resolveToolSecurity()`** throws the same error where a credential is missing. It does not count what a `headersMapper` would set, does not check a header that an API key shares with another scheme against `additionalHeaders`, and has no option `deferCredentialCheck` any more: call it once your own credentials are in one of the options above, or catch the error.
 
 To change: return the missing credential from `authProviderMapper`, or set it with `additionalHeaders` or `headersMapper`. Where the document asks for a credential that the API does not need, take its scheme out with an overlay (`loadOptions.overlays`). Verify: one operation of each kind of `security` in the document answers.
 
@@ -6353,6 +6353,61 @@ OpenapiAdapter.init({
   baseUrl,
   authProviderMapper: { UserToken: tokenOf, AppKey: () => appKey },
 });
+```
+
+**Automatic fix:** no
+
+## BC2-355: A remote app needs its static credential when the server starts
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A server does not start while a remote app has `remoteAuth` mode `'static'` and the `value` of its `credentials` is empty or blank, for every `type`. The error names the app and the field, and never the value: `Remote app "crm": remoteAuth.credentials.value must be a string that is not empty or blank.` The same holds for `Tool.remote()`, `Resource.remote()` and `Prompt.remote()`, whose error names the entry. With mode `'mapped'`, a call whose mapper returns a blank `value` fails with `RemoteAuthError`, as with an empty one.
+
+To change: set the environment variable that the credential comes from wherever the server starts, and where `frontmcp build` runs, which starts the server to write `frontmcp.manifest.json`. Without it, `cli` and `mcpb` builds stop, and the others write no `frontmcp.manifest.json`. For a remote that also answers without a credential, leave `remoteAuth` out while there is none.
+
+For a class with `@FrontMcp()`, the credential is checked when its module is loaded, so also in a unit test that imports it, and before a secret that is fetched between the import and the start. Load the secret before the import, or build the configuration after it as a plain object, for `FrontMcpInstance.bootstrap(config)`.
+
+**Before:**
+
+```typescript
+App.remote('https://crm.example.com/mcp', {
+  remoteAuth: { mode: 'static', credentials: { type: 'bearer', value: process.env['CRM_TOKEN'] ?? '' } },
+});
+```
+
+**After:**
+
+```typescript
+// for a remote that also answers without a token; for any other, set CRM_TOKEN where the server starts
+const token = process.env['CRM_TOKEN'];
+App.remote('https://crm.example.com/mcp', {
+  remoteAuth: token ? { mode: 'static', credentials: { type: 'bearer', value: token } } : undefined,
+});
+```
+
+**Automatic fix:** no
+
+## BC2-356: FrontMCP takes Zod 4.6.1 or later
+
+**Package:** `@frontmcp/lazy-zod`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+`@frontmcp/lazy-zod`, which comes with `@frontmcp/sdk`, has the peer `zod` `^4.6.1`. The project needs that version, and one copy of it. Beside a `zod` that a package.json pins to an older one (`4.6.0`, `~4.5.0`):
+
+- **npm** refuses the install (`ERESOLVE`) where the project lists `@frontmcp/lazy-zod` or a package that has it as a peer, such as `@frontmcp/testing`, `@frontmcp/react`, `@frontmcp/adapters` or `@frontmcp/plugin-remember`. With `@frontmcp/sdk` alone it installs a second Zod for the SDK.
+- **Yarn and pnpm** warn, and install the older one.
+
+`frontmcp upgrade` (Phase 2) raises a `zod` that a package.json lists to `^4.6.1`, or a pin to `4.6.1`, and lists other forms, such as `4.x`, for you to change. By hand: `npm install zod@^4.6.1` (`yarn add` or `pnpm add` with the same specifier). Then `npm ls zod` (`yarn why zod`, `pnpm why zod`) shows one version, 4.6.1 or later. Beside a pin to `4.6.1`, `@frontmcp/uipack` has a newer one of its own.
+
+**Before:**
+
+```json
+{ "dependencies": { "@frontmcp/sdk": "^1.15.0", "zod": "4.6.0" } }
+```
+
+**After:**
+
+```json
+{ "dependencies": { "@frontmcp/sdk": "^2.0.0", "zod": "^4.6.1" } }
 ```
 
 **Automatic fix:** no

@@ -10,7 +10,7 @@
  */
 import 'reflect-metadata';
 
-import { App, Tool, ToolContext, type RemoteUrlAppOptions } from '../../common';
+import { App, FrontMcp, Tool, ToolContext, type RemoteStaticCredentials, type RemoteUrlAppOptions } from '../../common';
 import { frontMcpRemoteAppMetadataSchema } from '../../common/metadata/app.metadata';
 import type { DirectMcpServer } from '../../direct/direct.types';
 import { McpClientService } from '../../remote-mcp/mcp-client.service';
@@ -73,6 +73,66 @@ describe('App.remote()', () => {
         remoteAuth: { mode: 'mapped', mapper: 'key' },
       });
       expect(result.success).toBe(false);
+    });
+
+    describe("a 'static' credential", () => {
+      const refusal = 'remoteAuth.credentials.value must be a string that is not empty or blank.';
+      const staticAuth = (type: RemoteStaticCredentials['type'], value: unknown) => ({
+        mode: 'static' as const,
+        credentials: { type, value: value as string },
+      });
+
+      it.each([
+        ['bearer', 'empty', ''],
+        ['basic', 'blank', ' \t\n'],
+        ['apiKey', 'blank', '   '],
+        ['bearer', 'missing', undefined],
+        ['bearer', 'not a string', 4711],
+      ] as const)('of type %s that is %s stops the start, and the error names the app', async (type, _, value) => {
+        const start = createGateway({ remoteAuth: staticAuth(type, value) });
+
+        const error: Error = await start.then(
+          () => new Error('the server started'),
+          (reason) => reason,
+        );
+        expect(error.message.replaceAll('\\', '')).toContain(`Remote app "upstream": ${refusal}`);
+        expect(error.message).not.toContain('4711');
+        expect(connect).not.toHaveBeenCalled();
+      });
+
+      it('that is empty is refused by @FrontMcp too', () => {
+        const decorate = FrontMcp({
+          info: { name: 'remote-gateway', version: '1.0.0' },
+          apps: [App.remote('https://crm.example.com/mcp', { remoteAuth: staticAuth('bearer', '') })],
+          serve: false,
+        });
+
+        expect(() => decorate(class Server {})).toThrow(refusal);
+      });
+
+      const failing = (field: string) => ({
+        enumerable: true,
+        get: () => {
+          throw new ReferenceError(`Cannot access '${field}' before initialization`);
+        },
+      });
+      it.each<[string, object]>([
+        ['a module of a circular import', Object.defineProperty({}, 'Billing', failing('Billing'))],
+        ['an object whose remoteAuth cannot be read', Object.defineProperty({}, 'remoteAuth', failing('remoteAuth'))],
+        ['an app without a name', { urlType: 'url', url: 'https://a.example', remoteAuth: staticAuth('bearer', '') }],
+      ])('is not named for %s: the error says what an item of apps is', (_, item) => {
+        const info = { name: 'remote-gateway', version: '1.0.0' };
+
+        expect(() => FrontMcp({ info, apps: [item as never], serve: false })(class Server {})).toThrow(
+          'apps items must be annotated with @App()',
+        );
+      });
+
+      it('with spaces around it is kept as it is', async () => {
+        await createGateway({ remoteAuth: staticAuth('apiKey', ' key ') });
+
+        expect(connect.mock.calls[0][0].auth).toEqual(staticAuth('apiKey', ' key '));
+      });
     });
   });
 

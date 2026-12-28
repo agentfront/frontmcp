@@ -93,7 +93,7 @@ Create `package.json`:
     "frontmcp": "latest",
     "@frontmcp/sdk": "latest",
     "reflect-metadata": "^0.2.0",
-    "zod": "^4.0.0"
+    "zod": "^4.6.1"
   },
   "devDependencies": {
     "typescript": "^6.0.3",

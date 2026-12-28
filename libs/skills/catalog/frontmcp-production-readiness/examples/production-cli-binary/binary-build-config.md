@@ -42,7 +42,7 @@ Shows how to configure a FrontMCP CLI binary with correct package.json `bin` fie
 
   "dependencies": {
     "@frontmcp/sdk": "^2.0.0",
-    "zod": "^4.0.0",
+    "zod": "^4.6.1",
   },
 
   "scripts": {

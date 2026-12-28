@@ -10,7 +10,7 @@ Shared helpers for the FrontMCP packages: names and URI templates, cross-platfor
 npm install @frontmcp/utils
 ```
 
-It needs Node.js 24 or later. The crypto, async context, event emitter, environment and path helpers also have browser builds, picked through the package's `imports` map. `@frontmcp/lazy-zod` is a required peer dependency (it needs `zod` 4). The others are optional, one per storage backend:
+It needs Node.js 24 or later. The crypto, async context, event emitter, environment and path helpers also have browser builds, picked through the package's `imports` map. `@frontmcp/lazy-zod` is a required peer dependency (it needs `zod` 4.6.1 or later). The others are optional, one per storage backend:
 
 | Optional peer    | Enables                                                                                                                |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
