@@ -893,9 +893,14 @@ export function buildLoginPage(params: {
    * email/name inputs and are submitted to the callback as form values.
    */
   extraFields?: LoginExtraField[];
+  /** The CSRF token the callback asks for, sent back as `csrf`. */
+  csrfToken?: string;
 }): string {
   const { clientName, client, scope, pendingAuthId, callbackPath, title, subtitle, logoUri, error, extraFields } =
     params;
+  const csrfInput = params.csrfToken
+    ? `\n        <input type="hidden" name="csrf" value="${escapeHtml(params.csrfToken)}">`
+    : '';
 
   const scopesHtml = scope
     ? `<div class="p-4 bg-gray-50 rounded-lg mb-6">
@@ -956,7 +961,7 @@ export function buildLoginPage(params: {
       ${scopesHtml}
 
       <form method="POST" action="${escapeHtml(callbackPath)}">
-        <input type="hidden" name="pending_auth_id" value="${escapeHtml(pendingAuthId)}">
+        <input type="hidden" name="pending_auth_id" value="${escapeHtml(pendingAuthId)}">${csrfInput}
 ${fieldsHtml}
 
         <!-- Submit -->

@@ -62,18 +62,21 @@ export function withoutSecretFieldValues(
  * @param ctx    Render context (client identity, scopes, pendingAuthId, callbackPath, error).
  * @param submitted Optional submitted values to pre-fill on re-render (after a failed
  *                  authenticate()). Values of `password` fields are never written back.
+ * @param csrfToken The token the answer must carry. A `login.render` page doesn't know it, so the built-in page is
+ *                  rendered with it instead.
  */
 export function renderLocalLoginPage(
   login: LoginConfig | undefined,
   ctx: LoginRenderContext,
   submitted?: Record<string, string>,
+  csrfToken?: string,
 ): string {
   const values = withoutSecretFieldValues(submitted, login?.fields);
 
   // 1. Full HTML override. Forward any submitted values so a custom renderer
   // can re-fill its form after a failed authenticate() (same as the built-in
   // page below), instead of silently dropping them.
-  if (login?.render) {
+  if (login?.render && !csrfToken) {
     return login.render({ ...ctx, values });
   }
 
@@ -91,5 +94,6 @@ export function renderLocalLoginPage(
     logoUri: login?.logoUri ?? ctx.logoUri,
     error: ctx.error,
     extraFields,
+    csrfToken,
   });
 }

@@ -63,6 +63,7 @@ import {
   authUiExtraPath,
   buildAuthUiPage,
   buildConsentState,
+  buildLoginState,
   formActionSources,
   type AuthTool,
   type AuthUiRegistry,
@@ -74,6 +75,7 @@ import {
   answerFederatedStep,
   FEDERATED_STEP_FIELD,
   getConfiguredProviders,
+  providerAuthorizationEndpoints,
   renderFederatedStep,
 } from '../federated-steps';
 import { type LocalPrimaryAuth, type UserInfo } from '../instances/instance.local-primary-auth';
@@ -566,14 +568,7 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
           await localAuth.authorizationStore.storePendingAuthorization(pendingAuth);
         }
         // Keep the pending auth alive so the user can retry on the re-rendered page.
-        // A `login.render` page is the app's own markup: no CSP is imposed on it.
-        this.respond(
-          httpRespond.html(
-            await this.renderLoginRetryPage(pendingAuth, localOptions.login, loginFields ?? {}, result),
-            200,
-            builtInAuthPageHeaders({ csp: localOptions.login?.render ? false : 'inline' }),
-          ),
-        );
+        this.respond(await this.loginRetryPage(pendingAuth, localOptions.login, loginFields ?? {}, result.message));
         return;
       }
       const accountSubject = result.sub ?? this.accountSubjectOf(localOptions.login, loginFields ?? {});
@@ -1569,16 +1564,21 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Re-render the local login page after a failed authenticate(), surfacing the
-   * verifier's message (and pre-selecting `retryField`). Submitted values are
-   * preserved on the form so the user does not have to re-enter everything.
+   * The login page again after a failed authenticate(), surfacing the
+   * verifier's message: the `auth.ui` page, or the built-in one where that has
+   * none that builds. Submitted values are preserved on the built-in form so
+   * the user does not have to re-enter everything. A sign-in that asks for a
+   * CSRF token gets a page that carries it, which a `login.render` page can't.
    */
-  private async renderLoginRetryPage(
-    pendingAuth: { clientId: string; clientName?: string; redirectUri: string; scopes: string[] },
+  private async loginRetryPage(
+    pendingAuth: PendingAuthorizationRecord,
     login: LoginConfig | undefined,
     fields: Record<string, string>,
-    failure: { message: string; retryField?: string },
-  ): Promise<string> {
+    error: string,
+  ): Promise<ReturnType<typeof httpRespond.html>> {
+    const customPage = await this.customLoginRetryPage(pendingAuth, error);
+    if (customPage) return customPage;
+
     const callbackPath = `${oauthBasePath(this.scope)}/oauth/callback`;
     const ctx: LoginRenderContext = {
       clientId: pendingAuth.clientId,
@@ -1591,9 +1591,54 @@ export default class OauthCallbackFlow extends FlowBase<typeof name> {
       clientListed: isListedClient(this.scope, pendingAuth.clientId),
       formTargets: formActionSources([pendingAuth.redirectUri]),
       fields: login?.fields ?? {},
-      error: failure.message,
+      error,
     };
-    return renderLocalLoginPage(login, ctx, fields);
+    const csrfToken = pendingAuth.authUiCsrf;
+    // A `login.render` page is the app's own markup: no CSP is imposed on it.
+    const isOwnMarkup = login?.render !== undefined && !csrfToken;
+    const html = renderLocalLoginPage(login, ctx, fields, csrfToken);
+    return httpRespond.html(html, 200, builtInAuthPageHeaders({ csp: isOwnMarkup ? false : 'inline' }));
+  }
+
+  /** The `auth.ui` login page with `error` in its state; undefined when the server has none that builds. */
+  private async customLoginRetryPage(
+    pendingAuth: PendingAuthorizationRecord,
+    error: string,
+  ): Promise<ReturnType<typeof httpRespond.html> | undefined> {
+    const authUi: AuthUiRegistry | undefined = this.scope.authUi;
+    if (!authUi?.hasSlot('login')) return undefined;
+
+    const csrfToken = pendingAuth.authUiCsrf ?? authUi.mintCsrf(pendingAuth.id);
+    const state = buildLoginState(
+      {
+        pendingAuthId: pendingAuth.id,
+        submitUrl: `${oauthBasePath(this.scope)}/oauth/callback`,
+        extraUrl: authUiExtraPath(this.scope.fullPath),
+        csrfToken,
+        addedItems: authUi.getAddedItems(pendingAuth.id),
+      },
+      {
+        clientId: pendingAuth.clientId,
+        clientName: await resolveClientDisplayName(this.scope, pendingAuth),
+        scopes: pendingAuth.scopes ?? [],
+        redirectUri: pendingAuth.redirectUri,
+      },
+    );
+    const providerIds = pendingAuth.federatedLogin?.selectedProviderIds ?? [];
+    const page = buildAuthUiPage({
+      registry: authUi,
+      slot: 'login',
+      state: { ...state, error },
+      fullPath: this.scope.fullPath,
+      formTargets: [pendingAuth.redirectUri, ...providerAuthorizationEndpoints(this.scope, providerIds)],
+    });
+    if (!page) return undefined;
+
+    if (!pendingAuth.authUiCsrf) {
+      pendingAuth.authUiCsrf = csrfToken;
+      await (this.scope.auth as LocalPrimaryAuth).authorizationStore.storePendingAuthorization(pendingAuth);
+    }
+    return httpRespond.html(page.html, 200, page.headers);
   }
 
   /**
