@@ -6524,7 +6524,7 @@ const invoicePaid = event({
   // answers from what the server can read itself, and may run several times for one delivery
   async authorize({ accountId }, subscriber) {
     if (await memberships.has(accountId, subscriber.sub)) return;
-    throw new EventForbiddenError('not a member of this account');
+    throw new PublicMcpError('not a member of this account', 'NOT_A_MEMBER', 403);
   },
 });
 ```

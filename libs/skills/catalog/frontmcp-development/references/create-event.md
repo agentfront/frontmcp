@@ -1181,9 +1181,8 @@ events: { webhook: { delivery: { concurrencyPerSubscriber: 4, reservedForHighPri
 Normal deliveries to one owner then hold at most 3 of its 4 slots, also while no high-priority one is there. The
 reserved slot is one of the owner's, not one more, and is not kept free in the process: while `concurrency` deliveries
 are in flight, a high-priority one waits as well. None is reserved in the share of the failing subscriptions: there a
-high-priority delivery waits for the turn of its subscription. In a serverless, edge or browser runtime, the
-`terminated` envelope of a subscription may take it too. At least one slot must be left for normal deliveries, or the
-server does not start:
+high-priority delivery waits for the turn of its subscription. At least one slot must be left for normal deliveries, or
+the server does not start:
 `events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ...`. An owner has 4 slots
 by default, and 2 on a Cloudflare Worker, where `concurrency` is 6: to reserve 2 or more there, set
 `concurrencyPerSubscriber` or `concurrency` too.
@@ -1294,9 +1293,9 @@ A pending delivery is a record in the same store as the subscriptions, removed w
 - **Serverless and edge runtimes** start no timers: the first attempt is made before `publish()` returns, and retries
   run during a later `publish()`, after its own deliveries. It looks for them at most every 30 seconds, and makes up to
   `concurrency` of them: a quarter at a time, the owners in turns, and it starts no more after a second. When some are
-  left, the next `publish()` goes on with them at once, first those of the owner whose last turn was longest ago. A look
-  that fails is logged, and fails no `publish()`. On a serverless Node runtime the `publish()` ends after the look; on
-  an edge runtime it does not wait for it.
+  left, the next `publish()` goes on with them at once, first those of the owner whose last turn was longest ago. One
+  look reads at most 200 pending deliveries, in a random order. A look that fails is logged, and fails no `publish()`.
+  On a serverless Node runtime the `publish()` ends after the look; on an edge runtime it does not wait for it.
 
 `scope.events.outbox` is the server's `EventOutbox` (`depth()`, `sweep()`).
 
