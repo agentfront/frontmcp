@@ -4725,7 +4725,8 @@ jobs: { enabled: true, store: { redis: { host: 'cache.internal' }, keyPrefix: 'd
 
 `{ type: 'memory' }`, and `type: 'redis'` or `type: 'sqlite'` without its block, used a top-level `redis` or `sqlite` in
 1.x. To keep using the top-level `redis` or `sqlite`, remove `type`, or the whole `store`. `store: false` keeps runs and
-results in memory.
+results in memory. On Cloudflare Workers, set `jobs.admission.concurrency` in place of `memoryMb`, which stops the start
+there. With `jobs.store` on D1 or a Durable Object it counts all isolates together: leave `jobs.admission.scope` out.
 
 **Verify:** the server starts, and its log names the store you set: `Job state store: redis`. An unknown key fails the start
 with an error that names it.

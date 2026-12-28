@@ -48,7 +48,11 @@ export class JobsWorker {
     private readonly runtimeLog: string[],
   ) {}
 
-  static async start(bundleDir: string, storeType: JobsStoreType): Promise<JobsWorker> {
+  static async start(
+    bundleDir: string,
+    storeType: JobsStoreType,
+    admission: { concurrency: number; memoryMb?: number; scope?: 'process' } = { concurrency: 1 },
+  ): Promise<JobsWorker> {
     const stateDir = await mkdtemp(join(tmpdir(), 'frontmcp-jobs-state-'));
     const runtimeLog: string[] = [];
     const isolate = (name: Isolate, scriptName?: Isolate) => ({
@@ -59,7 +63,7 @@ export class JobsWorker {
       compatibilityFlags: ['nodejs_compat'],
       d1Databases: { FRONTMCP_DB: 'jobs-e2e' },
       durableObjects: { FRONTMCP_STORE: { className: STORE_CLASS, scriptName, useSQLite: true } },
-      bindings: { STORE_TYPE: storeType },
+      bindings: { STORE_TYPE: storeType, ADMISSION: admission },
     });
     const open = async () => {
       const miniflare = new Miniflare({

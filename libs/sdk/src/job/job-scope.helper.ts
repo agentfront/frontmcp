@@ -291,6 +291,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
       workflows: { find: (name) => workflowRegistry.findByName(name), jobs: jobRegistry },
       detachedUnavailable: detachedUnavailable(stateStoreType, !entryServer && !jobWorker),
       detachedLimits: detachedRunLimitsOf(jobsConfig.detached, jobsConfig.admission),
+      inWorkerIsolates: isCloudflareStorage(stateStoreType),
     },
   );
   // At shutdown the runs left are interrupted (their cleanup runs) before the stores close
@@ -306,7 +307,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     : listenToEvents(scope, workflowRegistry, executionManager, jobRegistry, logger);
   if (workflowEvents) scope.onDispose(() => workflowEvents.stop());
   if (!jobWorker) await startSchedulesWhenServing(scope, providers, workflowRegistry, executionManager, jobRegistry);
-  // Runs a dead runner left are settled in the background; the isolates of a Worker can't tell a dead runner
+  // Runs a dead runner left are settled in the background; on a Worker whoever reads or starts a run does it
   if ((stateStoreType === 'redis' || stateStoreType === 'sqlite') && !jobWorker) {
     void executionManager
       .reconcile()

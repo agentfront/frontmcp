@@ -12,10 +12,12 @@ import {
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { sharedStorageOf, type CloudflareStoreOptions } from '../../common/metadata/shared-store.metadata';
 import { JobStoreNotSupportedError } from '../../errors/job.errors';
+import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { type JobStateStore } from './job-state.interface';
 import { MemoryJobStateStore } from './memory-job-state.store';
 import { RedisJobStateStore, type RedisStateStoreLike } from './redis-job-state.store';
 import { StorageJobStateStore } from './storage-job-state.store';
+import { WorkerJobStateStore } from './worker-job-state.store';
 
 export interface JobStateStoreOptions extends CloudflareStoreOptions {
   redis?: {
@@ -67,7 +69,8 @@ export async function createJobStateStore(
   const sharedStorage = options && sharedStorageOf(options);
   if (sharedStorage) {
     const storage = await createStorage({ ...sharedStorage, prefix: keyPrefix, fallback: 'error' });
-    return { store: new StorageJobStateStore(storage, ttlSeconds), type: sharedStorage.type };
+    const Store = isCloudflareStorage(sharedStorage.type) ? WorkerJobStateStore : StorageJobStateStore;
+    return { store: new Store(storage, ttlSeconds), type: sharedStorage.type };
   }
 
   if (options?.redis) {
