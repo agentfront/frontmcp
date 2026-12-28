@@ -538,7 +538,7 @@ export interface FrontMcpBaseMetadata {
      */
     allowDynamicRegistration?: boolean;
     /**
-     * Where runs and dynamic definitions are kept: Redis, a SQLite file the processes on one machine
+     * Where runs are kept: Redis, a SQLite file the processes on one machine
      * share (`@frontmcp/storage-sqlite`), or on Cloudflare Workers a D1 database or a Durable Object
      * (`{ type: 'cloudflare-d1' }`, `{ type: 'cloudflare-durable-object' }`). Without one, the top-level `redis`
      * (unless Upstash), then the top-level `sqlite`, then memory. `false` keeps them in memory although the server

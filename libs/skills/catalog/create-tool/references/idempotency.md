@@ -138,12 +138,13 @@ idempotency: {
 ```
 
 `cloudflareD1: { binding, table }` and `cloudflareDurableObject: { binding, name }` name another binding than
-`FRONTMCP_DB` and `FRONTMCP_STORE`; `deployments[].storage` in `frontmcp.config` writes them to `wrangler.toml`. Without
-the binding the server does not start, and the error names the binding. The keys start with
+`FRONTMCP_DB` and `FRONTMCP_STORE`; `deployments[].storage` in `frontmcp.config` writes them to `wrangler.toml`.
+Without the binding the server does not start, and the error names the binding. The keys start with
 `mcp:idempotency:<hash of info.name>:`, so servers of different names on one database keep their results apart; a
-`keyPrefix` you set is used as it is. Cloudflare KV is refused: it has no
-compare-and-set, so two isolates could run one call twice. When the platform ends the request of a running call, a
-repeat gets `IDEMPOTENCY_KEY_IN_PROGRESS` until the lease ends, then `IDEMPOTENCY_OUTCOME_UNKNOWN`.
+`keyPrefix` you set is used as it is. The results are stored as written, as in Redis, and not encrypted: whoever can
+read the database can read them. Of the caller, the key and the arguments only a hash is stored. Cloudflare KV is
+refused: it has no compare-and-set, so two isolates could run one call twice. When the platform ends the request of a
+running call, a repeat gets `IDEMPOTENCY_KEY_IN_PROGRESS` until the lease ends, then `IDEMPOTENCY_OUTCOME_UNKNOWN`.
 
 ## With the approval plugin
 

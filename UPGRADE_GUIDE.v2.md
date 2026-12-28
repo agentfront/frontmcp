@@ -4714,8 +4714,7 @@ rg -n -A8 "\b(jobs|idempotency):" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
 ```
 
 **Change:** keep only `type`, `redis`, `sqlite`, `cloudflareD1`, `cloudflareDurableObject` and `keyPrefix` there. Put
-connection fields into `redis`, call a key prefix `keyPrefix`, and write `store: false` in place of
-`store: { type: 'memory' }`:
+connection fields into `redis`, and call a key prefix `keyPrefix`:
 
 ```ts
 // 1.x: starts, and drops both keys
@@ -4723,6 +4722,10 @@ jobs: { enabled: true, store: { host: 'cache.internal', prefix: 'desk:jobs:' } }
 // 2.0
 jobs: { enabled: true, store: { redis: { host: 'cache.internal' }, keyPrefix: 'desk:jobs:' } },
 ```
+
+`{ type: 'memory' }`, and `type: 'redis'` or `type: 'sqlite'` without its block, used a top-level `redis` or `sqlite` in
+1.x. To keep using the top-level `redis` or `sqlite`, remove `type`, or the whole `store`. `store: false` keeps runs and
+results in memory.
 
 **Verify:** the server starts, and its log names the store you set: `Job state store: redis`. An unknown key fails the start
 with an error that names it.
