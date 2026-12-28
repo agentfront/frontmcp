@@ -651,8 +651,8 @@ export class Scope extends ScopeEntry {
       this.logger.info(
         '[tasks] Background tasks are unavailable on this edge/serverless runtime: the in-process ' +
           'runner cannot continue past the HTTP response, and an in-memory store is not shared between ' +
-          'isolates. Serving without tasks. Configure `tasks.redis` (Upstash Redis over HTTP works on ' +
-          'Workers) to enable them.',
+          'isolates. Serving without tasks. Do the work in the call, send it to a queue, or run the server ' +
+          'on a long-lived Node process.',
       );
     }
 

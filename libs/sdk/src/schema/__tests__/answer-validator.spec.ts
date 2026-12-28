@@ -62,39 +62,105 @@ describe('answerValidatorOf', () => {
     expect(logger.debug).not.toHaveBeenCalled();
   });
 
-  it('refuses a schema that is not one before the call', () => {
-    const validator = answerValidatorOf('A tool of this server', createMockLogger());
+  it.each([
+    ['an unknown type', { type: 'total' }],
+    ['a pattern that is none', { type: 'string', pattern: '(' }],
+    ['a $ref that is no text', { $ref: 5 }],
+    ['a $dynamicRef that is no text', { $dynamicRef: 5 }],
+  ])('refuses a schema with %s before the call', (_name, value) => {
+    const logger = createMockLogger();
+    const { getValidator } = answerValidatorOf('The server', logger);
 
-    expect(() => validator.getValidator({ properties: { a: { $ref: '#/$defs/missing' } } })).toThrow(/missing/);
+    expect(() => getValidator({ properties: { value } })).toThrow();
+    expect(() =>
+      getValidator({ properties: { value, notes: NOTES.properties.notes, note: { $ref: '#a' } } }),
+    ).toThrow();
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it('refuses a schema with a pattern and a keyword that is not followed before the call', () => {
-    const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+  it.each<[string, object, string]>([
+    [
+      'a $ref that leads nowhere',
+      { properties: { a: { $ref: '#/$defs/missing' } } },
+      "can't resolve reference #/$defs/missing from id #",
+    ],
+    [
+      'a $ref to a const',
+      { properties: { a: { $ref: '#/properties/b/const' }, b: { const: { type: 'string' } } } },
+      'A JSON Schema cannot be checked with a $ref to the value of a const or an enum',
+    ],
+    [
+      'another dialect',
+      { $schema: 'http://json-schema.org/draft-04/schema#', properties: { a: { type: 'string' } } },
+      'JSON Schema declares an unsupported dialect',
+    ],
+  ])('gives on the answers for a schema with %s, with one warning', (_name, schema, reason) => {
+    const logger = createMockLogger();
+    const { getValidator } = answerValidatorOf('The remote app "crm"', logger);
+
+    for (const check of [getValidator(schema), getValidator({ ...schema })]) {
+      expect(check({ a: 5 })).toEqual({ valid: true, data: { a: 5 }, errorMessage: undefined });
+    }
+    expect(jest.mocked(logger.warn).mock.calls).toEqual([
+      [
+        expect.stringContaining(
+          `The remote app "crm" has a tool whose answers are not checked with its output schema: ${reason}`,
+        ),
+      ],
+    ]);
+    expect(logger.debug).not.toHaveBeenCalled();
+  });
+
+  it('warns of 20 reasons at most, in one short line each', () => {
+    const logger = createMockLogger();
+    const { getValidator } = answerValidatorOf('The server', logger);
+
+    for (let index = 0; index < 25; index += 1) {
+      const $ref = `#/$defs/missing-${index}\u001b[31m${'x'.repeat(1_000)}`;
+      expect(getValidator({ properties: { a: { $ref } } })({ a: 5 }).valid).toBe(true);
+    }
+
+    const lines = jest.mocked(logger.warn).mock.calls.map(([line]) => String(line));
+    expect(lines).toHaveLength(20);
+    for (const line of lines) {
+      expect(line).toMatch(/: can't resolve reference #\/\$defs\/missing-\d+.{250,}$/);
+      expect(line).not.toContain('\u001b');
+      expect(line.length).toBeLessThan(400);
+    }
+  });
+
+  it('gives on the answers for a schema with a pattern and a keyword that is not followed', () => {
+    const logger = createMockLogger();
+    const { getValidator } = answerValidatorOf('The server', logger);
     const $defs = { note: { $anchor: 'note', type: 'string', pattern: '^[a-z]+$' } };
     const schema = { $defs, properties: { note: { $ref: '#note' } } };
 
     expect(getValidator(schema)({ note: 'a' }).valid).toBe(true);
     expect(getValidator(schema)({ note: 'A' }).valid).toBe(false);
-    expect(() => getValidator({ ...schema, items: NOTES.properties.notes.items })).toThrow(
-      'An outputSchema with the keyword $ref at /properties/note is not checked',
-    );
+    expect(getValidator({ ...schema, items: NOTES.properties.notes.items })({ note: LONG }).valid).toBe(true);
+    expect(jest.mocked(logger.warn).mock.calls).toEqual([
+      [
+        'The server has a tool whose answers are not checked with its output schema: ' +
+          'the texts for a pattern that can take too long are not counted with $ref at /properties/note',
+      ],
+    ]);
   });
 
   it('checks each answer with the schema it was given, where several have the same $id', () => {
-    const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+    const { getValidator } = answerValidatorOf('The server', createMockLogger());
     const $id = 'https://example.com/answer.json';
     const text = getValidator({ $id, type: 'string' });
     const count = getValidator({ $id, type: 'number' });
 
     expect([text('a').valid, count('a').valid]).toEqual([true, false]);
     expect([text(1).valid, count(1).valid]).toEqual([false, true]);
-    expect(() => getValidator({ $ref: $id })).toThrow(/answer\.json/);
+    expect(getValidator({ $ref: $id })(1).valid).toBe(true);
   });
 
   it.each(['https://json-schema.org/tool-answer', 'https://json-schema.org/draft/2020-12/answer#'])(
     'checks an answer with a schema that refers to itself by its $id, %s',
     ($id) => {
-      const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+      const { getValidator } = answerValidatorOf('The server', createMockLogger());
       const done = { $ref: `${$id.replace('#', '')}#/$defs/flag` };
       const check = getValidator({ $id, properties: { done }, $defs: { flag: { type: 'boolean' } } });
 
@@ -107,7 +173,7 @@ describe('answerValidatorOf', () => {
     ['https://json-schema.org/draft/2019-09/schema', 'meta/validation'],
     ['http://json-schema.org/draft-07/schema#', '#/definitions/limit'],
   ])('checks an answer with its own schema where the $id of that is %s', ($id, $ref) => {
-    const { getValidator } = answerValidatorOf('A tool of this server', createMockLogger());
+    const { getValidator } = answerValidatorOf('The server', createMockLogger());
     const definitions = { limit: { properties: { maximum: { type: 'number' } } } };
     const check = getValidator({ $schema: $id, $id, required: ['maximum'], allOf: [{ $ref }], definitions });
 
@@ -134,9 +200,19 @@ describe('answerValidatorOf', () => {
   });
 
   it('is what the answers of a remote app are checked with', async () => {
-    const answers = [
+    const answers: Array<object | undefined> = [
       { notes: [LONG], count: 1 },
       { notes: ['b'], count: 1 },
+      { total: 'three' },
+      undefined,
+    ];
+    const tools = [
+      { name: 'get_notes', inputSchema: { type: 'object' }, outputSchema: NOTES },
+      {
+        name: 'get_total',
+        inputSchema: { type: 'object' },
+        outputSchema: { type: 'object', $ref: 'http://remote.test/total' },
+      },
     ];
     const fetching = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
       if (init?.method !== 'POST') return new Response(null, { status: 405 });
@@ -148,7 +224,7 @@ describe('answerValidatorOf', () => {
           capabilities: { tools: {} },
           serverInfo: { name: 'crm', version: '1' },
         }),
-        'tools/list': () => ({ tools: [{ name: 'get_notes', inputSchema: { type: 'object' }, outputSchema: NOTES }] }),
+        'tools/list': () => ({ tools }),
         'tools/call': () => ({ content: [], structuredContent: answers.shift() }),
       };
       return Response.json({ jsonrpc: '2.0', id, result: results[method]?.() ?? {} });
@@ -161,6 +237,12 @@ describe('answerValidatorOf', () => {
         structuredContent: { notes: [LONG], count: 1 },
       });
       await expect(service.callTool('crm', 'get_notes', {})).rejects.toThrow(/output schema/);
+      await expect(service.callTool('crm', 'get_total', {})).resolves.toMatchObject({
+        structuredContent: { total: 'three' },
+      });
+      await expect(service.callTool('crm', 'get_total', {})).rejects.toMatchObject({
+        originalError: { message: expect.stringContaining('did not return structured content') },
+      });
     } finally {
       await service.dispose();
       fetching.mockRestore();
