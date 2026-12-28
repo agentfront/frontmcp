@@ -6,7 +6,7 @@ import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils
 import { type RawZodShape } from '../types';
 import { type RedisOptionsInput } from '../types/options/redis';
 import { type SqliteOptionsInput } from '../types/options/sqlite';
-import { deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
+import { defaultDeliveryConcurrency, deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
 import { DEFAULT_MAX_BACKOFF_MS } from '../utils/event-delivery-waits.utils';
 import { sharedStoreSchema, type CloudflareStoreOptions } from './shared-store.metadata';
 
@@ -220,7 +220,10 @@ export interface EventsWebhookDeliveryOptions {
   backoffMs?: number;
   /** The longest wait between two attempts. @default 60_000 with `backoffMs`, else 300_000 */
   maxBackoffMs?: number;
-  /** How many deliveries are in flight at once in one process. @default 16 */
+  /**
+   * How many deliveries are in flight at once in one process, or in one request of an edge runtime.
+   * @default 16, on a Cloudflare Worker 6
+   */
   concurrency?: number;
   /**
    * How many of them may go to the subscriptions of one owner at once, so a subscriber whose callbacks are slow does not
@@ -359,7 +362,7 @@ const eventsWebhookDeliverySchema = z
     retryWindowMs: positiveIntegerSchema.optional().default(900_000),
     backoffMs: positiveIntegerSchema.optional(),
     maxBackoffMs: positiveIntegerSchema.optional(),
-    concurrency: positiveIntegerSchema.optional().default(16),
+    concurrency: positiveIntegerSchema.optional().default(defaultDeliveryConcurrency),
     concurrencyPerSubscriber: positiveIntegerSchema.optional(),
     reservedForHighPriority: z.number().int().nonnegative().optional(),
   } satisfies RawZodShape<EventsWebhookDeliveryOptions>)

@@ -1714,20 +1714,27 @@ describe('EventOutbox', () => {
       expect(keys).toHaveBeenCalledTimes(2);
     });
 
-    it('makes the retries of others in slots of their own, so a later publish of the request waits for none', async () => {
-      const narrow = { settings: { ...settings, concurrency: 1 } };
-      const storage = await sharedStorage();
-      const { outbox, attempt } = await edgeOutbox(storage, [failed], narrow);
-      await outbox.forRequest().enqueue(delivery({ webhookId: 'msg_failed' }));
+    it('leaves slots beside retries that hang to what the request publishes next, never more together', async () => {
+      const six = { settings: { ...settings, concurrency: 6 } };
+      const { outbox, attempt } = await edgeOutbox(await sharedStorage(), [], six);
+      attempt.mockResolvedValue(failed);
+      for (let index = 0; index < 6; index++) {
+        await outbox.forRequest().enqueue(delivery({ principalKey: `failing_${index}` }));
+      }
       jest.setSystemTime(NOW + OUTBOX_SWEEP_INTERVAL_MS);
-      attempt.mockImplementationOnce(neverEnds);
+      attempt.mockReset().mockImplementation(neverEnds);
 
       request = {};
       void outbox.forRequest().sweepIfDue();
       await advance(0);
-      await outbox.forRequest().enqueue(delivery({ webhookId: 'msg_next' }));
+      expect(attempt).toHaveBeenCalledTimes(1);
+      for (let index = 0; index < 6; index++) {
+        void outbox.forRequest().enqueue(delivery({ principalKey: `owner_${index}`, webhookId: 'msg_next' }));
+      }
+      await advance(0);
 
-      expect(attempt.mock.calls.map(([record]) => record.webhookId)).toEqual(['msg_failed', 'msg_failed', 'msg_next']);
+      expect(attempt).toHaveBeenCalledTimes(6);
+      expect(attempt.mock.calls.slice(1).every(([record]) => record.webhookId === 'msg_next')).toBe(true);
     });
 
     it('is one outbox for the publishes of a request, and elsewhere one for the process', async () => {
@@ -1895,6 +1902,27 @@ describe('EventOutbox', () => {
           'msg_1',
         ]);
         expect(harness.attempt).toHaveBeenCalledTimes(concurrency);
+      });
+
+      it('begins with the owner whose last turn was longest ago, so hanging callbacks keep nobody waiting', async () => {
+        const slots = { settings: { ...settings, concurrency: 6 } };
+        const harness = await backlogOf(['hangs', 'hangs', 'hangs', 'ben'], slots);
+        const release: Array<() => void> = [];
+        harness.attempt.mockImplementation(({ principalKey }) =>
+          principalKey === 'hangs'
+            ? new Promise((resolve) => release.push(() => resolve(failed)))
+            : Promise.resolve(delivered),
+        );
+
+        const first = harness.outbox.sweepIfDue();
+        await advance(1_000);
+        release.forEach((answer) => answer());
+        await first;
+        expect(attempted(harness)).toEqual(['msg_0']);
+        void harness.outbox.sweepIfDue();
+        await advance(0);
+
+        expect(attempted(harness)).toEqual(['msg_0', 'msg_3', 'msg_1']);
       });
 
       it('makes a quarter of them at a time, and starts no more after a second', async () => {

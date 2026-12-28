@@ -1124,10 +1124,11 @@ seconds, without using an attempt; it is kept past its window, and the time it w
 delivery whose subscription is gone is dropped, also when one with the same id was created again after it was queued.
 
 Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects only to a public address over `https`.
-At most `concurrency` (16) deliveries are in flight in one process, and at most `concurrencyPerSubscriber` (a quarter
-of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the deliveries of a subscriber whose
-callbacks are slow wait for each other, not the deliveries of the others. Deliveries to failing subscriptions count
-apart, not among those of their owner: beside its `concurrencyPerSubscriber`, an owner can have some of these in flight.
+At most `concurrency` (16, on a Cloudflare Worker 6) deliveries are in flight in one process, and at most
+`concurrencyPerSubscriber` (a quarter of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the
+deliveries of a subscriber whose callbacks are slow wait for each other, not the deliveries of the others. Deliveries to
+failing subscriptions count apart, not among those of their owner: beside its `concurrencyPerSubscriber`, an owner can
+have some of these in flight.
 
 A subscription counts as failing once it has more failed attempts in a row than one subscriber has slots: from the
 fifth one on by default, so one lost request is not enough. All failing subscriptions of a process share the slots of one
@@ -1291,8 +1292,9 @@ A pending delivery is a record in the same store as the subscriptions, removed w
 - **Serverless and edge runtimes** start no timers: the first attempt is made before `publish()` returns, and retries
   run during a later `publish()`, after its own deliveries. It looks for them at most every 30 seconds, and makes up to
   `concurrency` of them: a quarter at a time, the owners in turns, and it starts no more after a second. When some are
-  left, the next `publish()` goes on with them at once. A look that fails is logged, and fails no `publish()`. On a
-  serverless Node runtime the `publish()` ends after the look; on an edge runtime it does not wait for it.
+  left, the next `publish()` goes on with them at once, first those of the owner whose last turn was longest ago. A look
+  that fails is logged, and fails no `publish()`. On a serverless Node runtime the `publish()` ends after the look; on
+  an edge runtime it does not wait for it.
 
 `scope.events.outbox` is the server's `EventOutbox` (`depth()`, `sweep()`).
 
@@ -1307,10 +1309,15 @@ A Cloudflare Worker runs only while it answers a request, so nothing retries a d
   platform's `waitUntil` allows. How many one look makes is in [Pending deliveries](#pending-deliveries).
 - Without a later `publish()`, the delivery stays in the store and is not sent. The `publish()` that finds it after
   `retryWindowMs` makes one last attempt, however old it is, so a receiver reads `timestamp`.
-- An attempt the platform ended is made again by a `publish()` at least `timeoutMs` and 30 seconds after it began.
+- An attempt the platform ended is made again by a `publish()` at least `timeoutMs` and 30 seconds after it began. It
+  counts as not made: after a first attempt, the next one is a first attempt again, and its owner is checked as for one
+  (see [Over a subscription's life](#over-a-subscriptions-life)).
 - Each request has delivery slots of its own: `concurrency` and `concurrencyPerSubscriber` hold for one request, not
-  for the isolate. The retries it makes have others. However many slots there are, the platform lets six connections of
-  one request wait for their answer at a time ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)).
+  for the isolate. The retries it makes take a quarter of them at most.
+- `concurrency` is 6 unless you set it, as the platform lets six connections of one request wait for their answer at a
+  time ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). A further delivery waits for a
+  slot, and its `timeoutMs` starts when it gets one. With a higher value it waits in the platform's queue, where its
+  `timeoutMs` already runs, so callbacks that hang can make deliveries to others fail.
 - An event with `check()` is not offered by webhook, and `events/poll` and `events/stream` read what their own isolate
   published.
 
@@ -1318,12 +1325,12 @@ A receiver that must not miss an event therefore reads the current state with a 
 publishes rarely can publish a small event on a schedule: call the tool that publishes it from outside.
 
 How many subscriptions one `publish()` can reach is bounded by what one request may do. A publish makes about 2 queries,
-and for each subscription 9 queries and one `fetch()` to its callback; the look for retries adds up to about 200 queries
+and for each subscription 9 queries and one `fetch()` to its callback; the look for retries adds up to about 100 queries
 and `concurrency` fetches. Cloudflare names its limits on the pages
 [Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and
 [D1 limits](https://developers.cloudflare.com/d1/platform/limits/). In December 2026 they leave room for:
 
-- **Free plan** (50 fetches and 1,000 D1 queries per request): about 30 subscriptions of one event.
+- **Free plan** (50 fetches and 1,000 D1 queries per request): about 40 subscriptions of one event.
 - **Paid plan** (10,000 subrequests and 10,000 D1 queries, unless you raise them): about 900.
 
 What the tool itself and other publishes of the same request use comes off that. Above a limit the platform refuses each
@@ -1813,7 +1820,7 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 | `retryWindowMs?`            | `number` | `900000` (15 minutes)                   | How long after its first attempt a delivery is still retried, not counting while its subscription is suspended |
 | `backoffMs?`                | `number` | waits of 5 s, 20 s, 80 s and 5 minutes  | The wait before the second attempt, doubled with each further one; must not exceed `maxBackoffMs`              |
 | `maxBackoffMs?`             | `number` | `60000` with `backoffMs`, else `300000` | The longest wait between two attempts                                                                          |
-| `concurrency?`              | `number` | `16`                                    | How many deliveries are in flight at once in one process                                                       |
+| `concurrency?`              | `number` | `16`, on a Cloudflare Worker `6`        | How many deliveries are in flight at once in one process                                                       |
 | `concurrencyPerSubscriber?` | `number` | a quarter of `concurrency`, at least 1  | How many of them go to one owner at once, failing ones not counted                                             |
 | `reservedForHighPriority?`  | `number` | `0`                                     | How many of those only high-priority deliveries take; not all                                                  |
 

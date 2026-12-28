@@ -176,9 +176,13 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
   });
 
   it('sends its own event first, and does not wait for a retry that hangs', async () => {
-    await subscribe(await startIsolate());
+    const first = await startIsolate();
+    await subscribe(first);
+    // Its look for retries is made with this one, so it makes none of the next itself
+    await placeOrder(first, new WorkerContext(), 'o-first');
     answerDelivery = (response) => void response.writeHead(503).end();
-    await placeOrder(await startIsolate(), new WorkerContext(), 'o-failed');
+    await placeOrder(first, new WorkerContext(), 'o-failed');
+    received.length = 0;
     const pending: http.ServerResponse[] = [];
     answerDelivery = (response) =>
       received.at(-1) === 'o-failed' ? void pending.push(response) : acknowledge(response);
@@ -189,7 +193,7 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
     expect(placed['structuredContent']).toEqual({ matched: 1 });
     while (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
     await expect(ctx.isWaiting()).resolves.toBe(true);
-    expect(received).toEqual(['o-failed', 'o-next', 'o-failed']);
+    expect(received).toEqual(['o-next', 'o-failed']);
     pending.forEach(acknowledge);
     await Promise.all(ctx.kept);
   });

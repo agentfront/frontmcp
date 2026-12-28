@@ -123,6 +123,23 @@ describe.each<EventsStore>(['d1', 'durable-object'])('events.store of a Worker o
     expect(ordersReceived()).toContain('o-next');
   });
 
+  it('delivers to the seventh of seven receivers while the other six hang', async () => {
+    for (let index = 0; index < 7; index++) {
+      await subscribe('ISOLATE_1', await outside.sign(`user-${index}`, 'acme'), `/receiver-${index}`);
+    }
+    let answered = 0;
+    outside.answerDelivery = async () => {
+      if (outside.deliveries.length <= 6) return new Promise(() => undefined);
+      answered += 1;
+      return new Response(null, { status: 200 });
+    };
+
+    await expect(placeOrder('ISOLATE_1', 'o-1')).resolves.toBe(7);
+
+    expect(new Set(outside.deliveries.map(({ path }) => path)).size).toBe(7);
+    expect(answered).toBe(1);
+  });
+
   it('makes a failed delivery again with the next publish, on any isolate, under the same webhook-id', async () => {
     await subscribe('ISOLATE_1', nour, '/orders');
     outside.answerDelivery = async () => new Response(null, { status: 503 });

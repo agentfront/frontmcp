@@ -122,7 +122,7 @@ const READ_TOGETHER = 25;
 const MAX_STARTING_MS = 1_000;
 /** How long a stop waits for the attempts to failing subscriptions that no other process can make again. */
 const FAILING_STOP_GRACE_MS = 1_000;
-/** How many failing subscriptions are remembered: one that ends without another delivery is not taken out. */
+/** How many failing subscriptions, and owners with retries, are remembered: one that ends is not taken out. */
 const MAX_FAILING_KNOWN = 10_000;
 
 /** What the last sweep of the process left for the next one. */
@@ -131,6 +131,8 @@ interface SweepState {
   lastAt: number;
   /** The parked deliveries it found, by id, so the next one does not read them again. */
   parked: Map<string, ParkedDelivery>;
+  /** When a sweep without timers last made a retry of an owner, the longest ago first. */
+  lastTurnOf: Map<string, number>;
 }
 
 interface StoredDelivery {
@@ -259,7 +261,7 @@ export class EventOutbox {
   /** Takes the storage, the delivery settings and the function that makes one attempt. */
   constructor(
     private readonly options: EventOutboxOptions,
-    private readonly sweeps: SweepState = { lastAt: 0, parked: new Map() },
+    private readonly sweeps: SweepState = { lastAt: 0, parked: new Map(), lastTurnOf: new Map() },
   ) {
     this.ownerId = `${getMachineId()}:${randomUUID()}`;
     this.logger = options.logger.child('EventOutbox');
@@ -319,12 +321,11 @@ export class EventOutbox {
 
   /**
    * Sweep when the last sweep is old enough: how retries and left-behind deliveries run without timers. A sweep that
-   * fails is logged. On an edge runtime it has slots of its own, so the request's later publishes do not wait for it.
+   * fails is logged.
    */
   async sweepIfDue(now = Date.now()): Promise<void> {
     if (now - this.sweeps.lastAt < OUTBOX_SWEEP_INTERVAL_MS) return;
-    const sweeper = this.options.runningRequest ? new EventOutbox(this.options, this.sweeps) : this;
-    await sweeper.sweep(now).catch((error: unknown) => this.logger.warn('The outbox sweep failed', error));
+    await this.sweep(now).catch((error: unknown) => this.logger.warn('The outbox sweep failed', error));
   }
 
   /**
@@ -383,22 +384,26 @@ export class EventOutbox {
 
   /**
    * A sweep where no timer runs: a request carries it, so it makes no more retries than there are slots, a quarter of
-   * them at a time, in turns of their owners, the one due the longest first. What it leaves goes with the next one.
+   * them at a time, and leaves the others to what the request publishes meanwhile. The owners take turns, the one whose
+   * last was longest ago first, each with the delivery due the longest. What is left goes with the next sweep.
    */
   private async sweepSome(keys: string[], now: number): Promise<void> {
     const { settings } = this.options;
+    const { lastTurnOf } = this.sweeps;
     const due = [...(await this.readDue(keys, now)), ...(await this.askAboutParked())];
-    due.sort((one, other) => one.dueSince - other.dueSince);
+    const turnOf = ({ owner }: SlotRequest) => lastTurnOf.get(owner) ?? 0;
+    due.sort((one, other) => turnOf(one) - turnOf(other) || one.dueSince - other.dueSince);
     const chosen = inTurnsOfOwners(highPriorityFirst(due), settings.concurrency);
     const together = deliverySlotsOfFailing(settings);
     const startBy = Date.now() + MAX_STARTING_MS;
     let started = 0;
     while (started < chosen.length && Date.now() < startBy) {
-      const ids = chosen.slice(started, started + together).map(({ id }) => id);
-      started += ids.length;
+      const next = chosen.slice(started, started + together);
+      started += next.length;
+      for (const { owner } of next) this.noteTurn(owner, now);
       const taken: SlotRequest[] = [];
       try {
-        for (const stored of await this.readAll(ids)) {
+        for (const stored of await this.readAll(next.map(({ id }) => id))) {
           const isParked = stored.record.suspendedSince !== undefined;
           const record = await (isParked ? this.takeParked(stored, now) : this.claim(stored, now));
           this.sweeps.parked.delete(stored.record.id);
@@ -409,6 +414,14 @@ export class EventOutbox {
       }
     }
     if (started < due.length) this.sweeps.lastAt = 0;
+  }
+
+  private noteTurn(owner: string, now: number): void {
+    const { lastTurnOf } = this.sweeps;
+    lastTurnOf.delete(owner);
+    const [first] = lastTurnOf.keys();
+    if (lastTurnOf.size >= MAX_FAILING_KNOWN) lastTurnOf.delete(first);
+    lastTurnOf.set(owner, now);
   }
 
   /** The stored deliveries that are due and held by nobody else; the parked ones among the others are remembered. */
