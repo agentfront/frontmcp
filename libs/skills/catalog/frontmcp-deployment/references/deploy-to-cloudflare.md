@@ -356,12 +356,14 @@ One DO per session holds a persistent transport so the `GET` notification stream
 
 A session belongs to the caller that opened it: the `Mcp-Session-Id` only addresses the DO, so the flow's `checkPersistentSessionOwner` stage binds the session to the caller of its first request (verified issuer + subject, plus its tenant when `auth.tenant` is set, else its token) and answers anyone else with `404` and the JSON-RPC error `-32600` `Session not found` (`data.code: SESSION_NOT_FOUND`) on `POST`, `GET` and `DELETE`, before every protocol handler (2026-07-28 included). On a public server (anonymous callers, no token) the unguessable session id is the only credential. The owner ends its session with `DELETE`.
 
-Cloudflare evicts an idle DO after a minute or two and restarts it on every deploy, and the session goes on. The DO keeps in its `state.storage` who owns the session, the protocol version, client info and capabilities of its `initialize`, its resource subscriptions and its log level, but no token, and restores them on the owner's next request. What to expect:
+Cloudflare evicts an idle DO after a minute or two and restarts it on every deploy, and the session goes on. The DO keeps in its `state.storage` who owns the session, the protocol version, client info and capabilities of its `initialize`, its resource subscriptions, its log level and the skills its client activated, but no token, and restores them on the owner's next request. What to expect:
 
 - **Streams end with the DO.** The client opens its `GET` stream again and gets its notifications there; one sent in between is lost. What a tool kept in memory, and a task that was running, are gone too.
 - **`404` means open a new session.** A session that ended, expired or can't be restored answers every request with it. So does one opened on a version before 2.0.0-rc.4 once its DO restarted.
 - **Idle sessions are deleted.** The DO's alarm deletes a session without a request or an open stream for `transport.sessions.idleTimeoutMs` (30 minutes by default), at the latest after one and a half times that. `false` keeps it until its owner sends `DELETE`, which deletes it at once.
 - **`wrangler dev`** keeps sessions over its own restart only with `MCP_SESSION_SECRET` set; without it the session ids are sealed with a value of the process.
+
+A request is known by its session, as on Node: `this.context.verifiedSessionId` is its id, and session memory, session approvals, session-scoped credentials, `CONTEXT` providers and limits with `partitionBy: 'session'` belong to that one session. `throttle.global` is counted before the session is known, so there `'session'` counts per signed-in user. `DELETE` runs the providers' `onSessionEnd()`, which erases the session's memory in Remember; a session that expires runs none, so give what you keep per session a TTL (`retention` in Remember). **Since 2.0** (BC2-361).
 
 OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/callback` (a federated provider's redirect and the federated consent submission): path parameters are matched like Express.
 

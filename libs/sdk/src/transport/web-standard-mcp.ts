@@ -19,18 +19,17 @@
 import { WebStandardStreamableHTTPServerTransport, type AuthInfo, type McpServer } from '@frontmcp/protocol';
 import { randomUUID } from '@frontmcp/utils';
 
-import { HttpMethodNotAllowedError, SessionNotFoundError } from '../errors';
+import { HttpMethodNotAllowedError } from '../errors';
 import { sessionCallerOf } from '../notification/notification.service';
 import { askingOnItsStream, endingQuestionsOnOpenStream } from '../notification/request-connection';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
 import { buildScopedServerOptions, type ScopedServerOptions } from './build-scoped-server-options';
-import { mcpRefusal, requestIdOf } from './mcp-refusal';
+import { mcpRefusal } from './mcp-refusal';
 import { createMcpServer } from './mcp-server.factory';
 import { type PersistentSessionOwnerStore } from './persistent-session-owner';
 import {
-  jsonBodyOf,
   keepPersistentSession,
   type PersistentSession,
   type PersistentSessionStateStore,
@@ -143,7 +142,6 @@ export async function runWebStandardMcp(
   // build, no teardown: the DO owns the server's lifecycle.
   if (options.persistent) {
     const { sessionId, session, transport } = options.persistent;
-    if (session && !(await session.accepts(request))) return sessionNotFound(scope, request);
     // As for a Node session: what the server sends on its own is checked against the caller of the latest request
     if (sessionId !== undefined) {
       scope.notifications.setCaller(sessionId, sessionCallerOf(options.authInfo ?? {}, scope.auth?.options));
@@ -182,13 +180,6 @@ export async function runWebStandardMcp(
     .then(() => mcpServer.close().catch(() => undefined));
   options.ctx?.waitUntil?.(teardown);
   return new Response(readable, response);
-}
-
-/** The answer of the owner check to a stranger, so nobody learns from it whether the session is another caller's. */
-async function sessionNotFound(scope: Scope, request: Request): Promise<Response> {
-  const id = requestIdOf(await jsonBodyOf(request));
-  const refusal = mcpRefusal(new SessionNotFoundError(), { id, logger: scope.logger });
-  return Response.json(refusal.body, { status: refusal.status, headers: { 'content-type': refusal.contentType } });
 }
 
 function methodNotAllowed(): Response {

@@ -208,17 +208,8 @@ async function openedSession(use?: (instance: Instance) => Promise<void>, app?: 
   return kept;
 }
 
-/** Limits the session to the tools of the skill, and has the client get an answer after it. */
-async function limitToSkill({ scope, call }: Instance): Promise<void> {
-  const skill = { id: 'take-orders', name: 'take-orders', tools: [{ name: 'add_order' }] };
-  await scope.skillSession?.runWithSession(SESSION_ID, async () => {
-    scope.skillSession?.activateSkill(skill.id, skill as never, { skill } as never, { policyMode: 'strict' });
-  });
-  await call('nour', 'tools/list');
-}
-
-function mayCall({ scope }: Instance, toolName: string): Promise<boolean | undefined> | undefined {
-  return scope.skillSession?.runWithSession(SESSION_ID, async () => scope.skillSession?.isToolAllowed(toolName));
+async function limitToSkill({ call }: Instance): Promise<void> {
+  await call('nour', 'skills/load', { skillIds: ['take-orders'], activateSession: true, policyMode: 'strict' });
 }
 
 /** What a refused caller can tell apart: all of the answer but the id and time of this one error. */
@@ -344,12 +335,12 @@ describe('a persistent session whose instance was built again, with its state', 
   });
 
   it('stays limited to the tools of its active skill', async () => {
-    const instance = await startInstance(await openedSession(limitToSkill));
+    const { call } = await startInstance(await openedSession(limitToSkill));
 
-    await instance.call('nour', 'tools/list');
+    const allowed = await call('nour', 'tools/call', { name: 'add_order', arguments: {} });
+    const refused = await call('nour', 'tools/call', { name: 'cancel_orders', arguments: {} });
 
-    expect(await mayCall(instance, 'add_order')).toBe(true);
-    expect(await mayCall(instance, 'cancel_orders')).toBe(false);
+    expect([allowed.result?.isError ?? false, refused.result?.isError]).toEqual([false, true]);
   });
 
   it('is answered 404 when the server has no skills any more that it is limited to', async () => {

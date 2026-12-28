@@ -29,7 +29,7 @@ const SESSION_SECRET = 'cf-session-restart-e2e-secret-0123456789';
 
 interface RpcAnswer {
   status: number;
-  result?: { structuredContent?: unknown; tools?: unknown[] };
+  result?: { structuredContent?: Record<string, unknown>; isError?: boolean; tools?: unknown[] };
   error?: { message: string };
 }
 
@@ -235,13 +235,41 @@ describe('Durable Object sessions across a restart of workerd', () => {
       call(owner, sessionId, 'tools/list'),
     ]);
     expect(after.result?.structuredContent).toEqual(before.result?.structuredContent);
-    expect(listed.result?.tools).toHaveLength(2);
+    expect(listed.result?.tools).toHaveLength(4);
 
     const stream = await send('GET', owner, sessionId);
     expect(stream.status).toBe(200);
     const received = readUntil(stream, 'orders://open');
     await call(owner, sessionId, 'tools/call', { name: 'add_order', arguments: {} });
     expect(await received).toContain('notifications/resources/updated');
+  });
+
+  it('have CONTEXT providers of their own, which last from one request to the next', async () => {
+    const owner = await sign('acme');
+    const [first, second] = [await openSession(owner), await openSession(owner)];
+    const readNotes = async (sessionId: string) =>
+      (await call(owner, sessionId, 'tools/call', { name: 'read_notes', arguments: {} })).result?.structuredContent;
+
+    const notes = await readNotes(first);
+
+    expect(notes).toMatchObject({ keys: 1, session: first });
+    expect(await readNotes(first)).toEqual(notes);
+    expect(await readNotes(second)).toMatchObject({ id: expect.not.stringMatching(String(notes?.['id'])) });
+  });
+
+  it('stay limited to the tools of the skill their client activated', async () => {
+    const owner = await sign('acme');
+    const sessionId = await openSession(owner);
+    const skill = { skillIds: ['take-orders'], activateSession: true, policyMode: 'strict' };
+    await call(owner, sessionId, 'skills/load', skill);
+
+    await stopWorker();
+    await startWorker();
+
+    const allowed = await call(owner, sessionId, 'tools/call', { name: 'add_order', arguments: {} });
+    const refused = await call(owner, sessionId, 'tools/call', { name: 'cancel_orders', arguments: {} });
+    expect(allowed.result?.structuredContent).toEqual({ added: true });
+    expect(refused.result?.isError).toBe(true);
   });
 
   it('do not come back once their owner ended them', async () => {

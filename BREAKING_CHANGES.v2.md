@@ -6411,3 +6411,48 @@ App.remote('https://crm.example.com/mcp', {
 ```
 
 **Automatic fix:** no
+
+## BC2-361: A session on a Worker is known to what is kept per session
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge` | **Category:** change | **Severity:** medium
+
+A Worker with `sessions` keeps each session of a client on a protocol version before 2026-07-28 in a Durable Object. A request to such a session is known by it, as on Node: `this.context.verifiedSessionId` is the session's id, and what is kept or counted per session belongs to that session. In 1.x it was undefined on a Worker, and what is kept per session was kept for the signed-in user, over all their sessions.
+
+A session does not find these values from before the upgrade:
+
+- the `session` and `tool` memory of `@frontmcp/plugin-remember`;
+- secrets of `this.secureStore` with the scope `session`, and credentials of auth providers with the scope `session`: the user connects again;
+- approvals of a tool for the session, and denials recorded for it: the tool asks for an approval again. Those recorded for the user still hold;
+- answers kept by `@frontmcp/plugin-result-handles`;
+- a question that waits for its answer through `sendElicitationResult`: the tool asks again.
+
+They stay under the user's key, where the user's requests without a session (MCP 2026-07-28) find them, until their TTL ends. To delete them earlier, or where they have no TTL: `eraseOwner({ userId, issuer, tenant })` of `RememberEraserToken` erases all memory of a user, and in a request without a session `this.secureStore.delete(key)`, `this.authProviders.revoke(name)` and `this.approval.revokeApproval(toolId)` delete the others.
+
+Also as on Node:
+
+- **Limits.** `partitionBy: 'session'` counts each session alone. A limit per person needs `'userId'` or `'caller'`. `throttle.global` is counted before the session is known, so there `'session'` still counts per user on a Worker.
+- **`CONTEXT` providers.** A session has one instance, which lasts from one request to the next, unless the provider injects `FRONTMCP_CONTEXT`. Keep nothing in it that belongs to a single request.
+- **`channel-reply`.** A session replies to a message it received, named by its `reply_token`, from a channel it is subscribed to. `channels.replyRequiresSubscription: false` holds for requests without a session.
+- **The end of a session.** A `DELETE` runs the providers' `onSessionEnd()`, so Remember erases the session's memory. A session that expires runs none: give what you keep per session a TTL, or set Remember's `retention`.
+
+**Before:**
+
+```typescript
+// 1.x: on a Worker, 10 calls a minute for a user, over all their sessions
+@Tool({
+  name: 'export',
+  rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'session' },
+})
+```
+
+**After:**
+
+```typescript
+// 2.0: 'session' counts each session alone, 'caller' each person
+@Tool({
+  name: 'export',
+  rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'caller' },
+})
+```
+
+**Automatic fix:** no

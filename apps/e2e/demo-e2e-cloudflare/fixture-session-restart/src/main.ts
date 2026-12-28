@@ -1,6 +1,17 @@
 import 'reflect-metadata';
 
-import { App, FrontMcp, Resource, ResourceContext, Tool, ToolContext } from '@frontmcp/sdk';
+import {
+  App,
+  FrontMcp,
+  Provider,
+  ProviderScope,
+  Resource,
+  ResourceContext,
+  Skill,
+  SkillContext,
+  Tool,
+  ToolContext,
+} from '@frontmcp/sdk';
 
 /** The identity provider the e2e spec serves its signing keys from. */
 const PROVIDER = 'http://127.0.0.1:8799';
@@ -20,6 +31,37 @@ class AddOrderTool extends ToolContext {
   }
 }
 
+@Tool({ name: 'cancel_orders', description: 'Cancel all orders', inputSchema: {} })
+class CancelOrdersTool extends ToolContext {
+  async execute() {
+    return { cancelled: true };
+  }
+}
+
+/** One per session. The request it starts in the session's first call is still read in the next one. */
+@Provider({ name: 'session-notes', scope: ProviderScope.CONTEXT })
+class SessionNotesProvider {
+  readonly id = crypto.randomUUID();
+  readonly signingKeys = fetch(`${PROVIDER}/jwks`);
+}
+
+@Tool({ name: 'read_notes', description: 'The notes object that the session has', inputSchema: {} })
+class ReadNotesTool extends ToolContext {
+  async execute() {
+    const { id, signingKeys } = this.get(SessionNotesProvider);
+    const { keys } = (await (await signingKeys).clone().json()) as { keys: unknown[] };
+    return { id, keys: keys.length, session: this.context.verifiedSessionId };
+  }
+}
+
+@Skill({
+  name: 'take-orders',
+  description: 'Take orders at the counter',
+  instructions: 'Add each order.',
+  tools: ['add_order'],
+})
+class TakeOrdersSkill extends SkillContext {}
+
 @Tool({ name: 'describe_session', description: 'What the server knows of the session', inputSchema: {} })
 class DescribeSessionTool extends ToolContext {
   async execute() {
@@ -38,8 +80,10 @@ class DescribeSessionTool extends ToolContext {
 @App({
   id: 'counter',
   name: 'Counter',
-  tools: [AddOrderTool, DescribeSessionTool],
+  tools: [AddOrderTool, CancelOrdersTool, DescribeSessionTool, ReadNotesTool],
   resources: [OpenOrdersResource],
+  skills: [TakeOrdersSkill],
+  providers: [SessionNotesProvider],
 })
 class CounterApp {}
 

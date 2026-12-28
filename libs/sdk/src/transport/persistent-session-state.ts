@@ -41,7 +41,7 @@ export interface PersistentSession {
   accepts(request: Request): Promise<boolean>;
   /** Whether a request or the GET stream of the session is open. */
   hasOpenStreams(): boolean;
-  /** The owner ended the session. */
+  /** The owner ended the session: forget what is kept of it, and wait for the providers' `onSessionEnd()`, once. */
   end(): Promise<void>;
 }
 
@@ -77,17 +77,13 @@ function isResponse(message: JSONRPCMessage): boolean {
   return 'id' in message && !('method' in message);
 }
 
-/** The JSON body of a request that is still to be read; undefined for none. */
-export function jsonBodyOf(request: Request): Promise<unknown> {
-  return request
+/** Whether the request, whose body is still to be read, is an `initialize`. */
+async function isInitialize(request: Request): Promise<boolean> {
+  const body: unknown = await request
     .clone()
     .json()
     .catch(() => undefined);
-}
-
-async function isInitialize(request: Request): Promise<boolean> {
-  const body = (await jsonBodyOf(request)) as { method?: unknown } | null | undefined;
-  return body?.method === 'initialize';
+  return (body as { method?: unknown } | null | undefined)?.method === 'initialize';
 }
 
 /**
@@ -102,6 +98,7 @@ export async function keepPersistentSession(
   const transport = session.transport as SessionTransport;
   const { notifications } = scope;
   let restoring: Promise<boolean> | undefined;
+  let ending: Promise<void> | undefined;
   let savedState = store?.initial;
   let saving = Promise.resolve();
 
@@ -172,6 +169,12 @@ export async function keepPersistentSession(
     }
   };
 
+  const endSession = async (): Promise<void> => {
+    notifications.terminateSession(sessionId);
+    await store?.forget();
+    await notifications.sessionEndSettled(sessionId);
+  };
+
   if (store) {
     // The skills of this session are kept here and in `store`, not looked up in a session store with each call
     await scope.skillSession?.importSession(sessionId, '');
@@ -198,6 +201,6 @@ export async function keepPersistentSession(
       return restoring;
     },
     hasOpenStreams: () => transport._streamMapping.size > 0,
-    end: async () => store?.forget(),
+    end: () => (ending ??= endSession()),
   };
 }
