@@ -1,8 +1,9 @@
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { createStorage, mkdtemp, rm } from '@frontmcp/utils';
+import { createStorage, mkdtemp, rm, setWorkerBindings } from '@frontmcp/utils';
 
+import { createTestD1Database, createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { EventSubscriptionStoreError } from '../../errors';
 import { createEventSubscriptionStore, openEventStorage } from '../subscription/event-subscription-store.factory';
 
@@ -101,6 +102,75 @@ describe('createEventSubscriptionStore', () => {
     jest.mocked(createStorage).mockRejectedValueOnce('storage offline');
 
     await expect(createEventSubscriptionStore()).rejects.toThrow('the memory store cannot be opened: storage offline');
+  });
+});
+
+describe('the store of a Cloudflare Worker', () => {
+  const secret = 'a-secret-for-specs';
+
+  afterEach(() => setWorkerBindings({}));
+
+  it.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)(
+    'opens %s through the binding of the Worker as a durable, encrypted store',
+    async (type) => {
+      setWorkerBindings(createTestWorkerBindings());
+
+      const result = await createEventSubscriptionStore({ type, keyPrefix: 'shop:', secret });
+      const other = await createEventSubscriptionStore({ type, keyPrefix: 'shop:', secret });
+      await result.storage.set('s:1', 'kept');
+
+      expect(result).toMatchObject({ type, durable: true, encrypted: true });
+      await expect(other.storage.get('s:1')).resolves.toBe('kept');
+      expect(createStorage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type, prefix: 'shop:', fallback: 'error' }),
+      );
+    },
+  );
+
+  it('opens a binding with another name, and a database handed to it', async () => {
+    const database = createTestD1Database();
+    setWorkerBindings({ EVENTS_DB: database });
+
+    const named = await createEventSubscriptionStore({
+      type: 'cloudflare-d1',
+      cloudflareD1: { binding: 'EVENTS_DB' },
+      secret,
+    });
+    setWorkerBindings({});
+    const given = await createEventSubscriptionStore({ type: 'cloudflare-d1', cloudflareD1: { database }, secret });
+    await given.storage.set('s:1', 'kept');
+    setWorkerBindings({ EVENTS_DB: database });
+
+    await expect(named.storage.get('s:1')).resolves.toBe('kept');
+  });
+
+  it.each([
+    [{ type: 'cloudflare-d1' }, 'FRONTMCP_DB', '[[d1_databases]]', 'd1'],
+    [{ type: 'cloudflare-d1', cloudflareD1: { binding: 'EVENTS_DB' } }, 'EVENTS_DB', '[[d1_databases]]', 'd1'],
+    [{ type: 'cloudflare-durable-object' }, 'FRONTMCP_STORE', '[[durable_objects.bindings]]', 'durableObject'],
+  ] as const)('refuses to open %j without its binding, and says where to declare it', async (store, ...named) => {
+    const [binding, section, buildOption] = named;
+    jest.mocked(createStorage).mockClear();
+
+    for (const opening of [createEventSubscriptionStore({ ...store, secret }), openEventStorage(store)]) {
+      await expect(opening).rejects.toThrow(EventSubscriptionStoreError);
+      await expect(opening).rejects.toThrow(
+        `events.store.type is '${store.type}', but the Worker has no binding "${binding}". Declare it in ` +
+          `wrangler.toml (${section}), or set deployments[].storage.${buildOption} in frontmcp.config`,
+      );
+    }
+    expect(createStorage).not.toHaveBeenCalled();
+  });
+
+  it('refuses it without a secret to encrypt subscriptions with', async () => {
+    setWorkerBindings(createTestWorkerBindings());
+    const savedEnv = Object.fromEntries(SECRET_NAMES.map((name) => [name, process.env[name]]));
+    for (const name of SECRET_NAMES) delete process.env[name];
+
+    await expect(createEventSubscriptionStore({ type: 'cloudflare-d1' })).rejects.toThrow(
+      'the cloudflare-d1 store keeps webhook signing secrets, so it needs a secret to encrypt them with',
+    );
+    for (const name of SECRET_NAMES) if (savedEnv[name] !== undefined) process.env[name] = savedEnv[name];
   });
 });
 

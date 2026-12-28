@@ -6462,3 +6462,45 @@ await sendToPerson(subject, code); // your own mail or chat
 ```
 
 **Automatic fix:** no
+
+## BC2-363: authorities and authorize() of an event also run before each retry of a webhook delivery
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Before each retry of a webhook delivery, on every runtime, the event's `authorities` and then its `authorize()` are asked whether the owner of the subscription may still get the event. They run as they do on a publish: in a request of the owner, with the stored `subscriber` and arguments, and without a token or headers. A delivery has up to four retries (`events.webhook.delivery.maxAttempts`, 5 attempts), so `authorize()` may be called several times for one delivery. The first attempt is checked too when it comes later than `events.subscriptions.reauthorizeEveryMs` (5 minutes) after the last check.
+
+- **A refusal** (the rule denies, or `authorize()` throws an `EventForbiddenError` or another `PublicMcpError`) ends the subscription and drops the delivery.
+- **A check that cannot be made** (`authorize()` throws any other error, or needs the owner's token) refuses nothing: the last check holds until it is older than `reauthorizeEveryMs`. After that the delivery is kept, without using an attempt, and waits until a check can be made or the client refreshes the subscription.
+
+To change: let `authorize()` answer from data the server can read without the owner's request, such as the owner's stored claims or an upstream asked with the server's own credentials. Let it answer quickly, as the delivery waits for it, and let it change nothing, as it may be called several times for one delivery.
+
+**Before:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // needs the token of the owner's own request, which a retry does not have
+  async authorize({ accountId }) {
+    await this.callTool('crm:get_account', { accountId });
+  },
+});
+```
+
+**After:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // answers from what the server can read itself, and may run several times for one delivery
+  async authorize({ accountId }, subscriber) {
+    if (await memberships.has(accountId, subscriber.sub)) return;
+    throw new EventForbiddenError('not a member of this account');
+  },
+});
+```
+
+**Automatic fix:** no

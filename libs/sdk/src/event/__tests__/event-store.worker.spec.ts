@@ -1,0 +1,299 @@
+/**
+ * Events on a Cloudflare Worker, with `events.store` on D1 or a Durable Object: each server here is one isolate, and all
+ * share the Worker's bindings. The platform stops a request once it is answered, but for what `ctx.waitUntil` has.
+ */
+import 'reflect-metadata';
+
+import * as http from 'node:http';
+import { type AddressInfo } from 'node:net';
+
+import { z } from '@frontmcp/lazy-zod';
+import { generateStandardWebhookSecret, setWorkerBindings, type NamespacedStorage } from '@frontmcp/utils';
+
+import { createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
+import {
+  createTestFetchServer,
+  createTestJwtIssuer,
+  rpc20260728,
+  type TestFetchServer,
+  type TestJwtIssuer,
+} from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { App, event, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { type Scope } from '../../scope/scope.instance';
+import { signWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
+import { ScopeEventPublisher } from '../event-publisher';
+import { EventPublishIdempotency } from '../publish-endpoint/event-publish-idempotency';
+import { SUBSCRIPTION_SWEEP_INTERVAL_MS } from '../subscription/event-subscriptions';
+
+jest.mock('@frontmcp/utils', () => {
+  const actual = jest.requireActual('@frontmcp/utils');
+  const getRuntimeContext = () => ({ ...actual.getRuntimeContext(), runtime: 'edge', deployment: 'serverless' });
+  return { ...actual, getRuntimeContext, isEdgeRuntime: () => true };
+});
+
+jest.setTimeout(30_000);
+
+const PUBLISH_SECRET = 'publish-endpoint-secret-of-32-chars!';
+const onUnsubscribe = jest.fn();
+const orderCreated = event({ name: 'order.created', payloadSchema: { orderId: z.string() }, onUnsubscribe });
+
+@Tool({ name: 'place_order', inputSchema: { orderId: z.string(), wait: z.boolean() } })
+class PlaceOrderTool extends ToolContext {
+  async execute({ orderId, wait }: { orderId: string; wait: boolean }) {
+    const publishing = this.events.publish(orderCreated, { orderId });
+    return { matched: wait ? (await publishing).matched : null };
+  }
+}
+
+@App({ id: 'shop', name: 'Shop', tools: [PlaceOrderTool], events: [orderCreated] })
+class ShopApp {}
+
+/** A Worker's `ctx` for one request: what it was asked to wait for. */
+class WorkerContext {
+  readonly kept: Array<Promise<unknown>> = [];
+
+  waitUntil(work: Promise<unknown>): void {
+    this.kept.push(work);
+  }
+
+  /** Whether the platform still waits for some of it. */
+  async isWaiting(): Promise<boolean> {
+    const soon = new Promise((resolve) => setTimeout(() => resolve('waiting'), 50));
+    return (await Promise.race([Promise.all(this.kept), soon])) === 'waiting';
+  }
+}
+
+describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events of a Worker on %s', (type) => {
+  const savedSecret = process.env['MCP_EVENTS_SECRET'];
+  const isolates: TestFetchServer[] = [];
+  const received: string[] = [];
+  let issuer: TestJwtIssuer;
+  let receiver: http.Server;
+  let callback: string;
+  let answerDelivery: (response: http.ServerResponse) => void;
+
+  const acknowledge = (response: http.ServerResponse) => void response.writeHead(200).end();
+
+  beforeAll(async () => {
+    process.env['MCP_EVENTS_SECRET'] = 'an-events-secret-for-specs';
+    issuer = await createTestJwtIssuer();
+    receiver = http.createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      request.on('end', () => {
+        received.push((JSON.parse(body) as { data: { orderId: string } }).data.orderId);
+        answerDelivery(response);
+      });
+    });
+    await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve));
+    callback = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hook`;
+  });
+
+  beforeEach(() => {
+    setWorkerBindings(createTestWorkerBindings());
+    received.length = 0;
+    answerDelivery = acknowledge;
+    onUnsubscribe.mockReset();
+  });
+
+  afterEach(async () => {
+    for (const { instance } of isolates.splice(0)) await instance.shutdown();
+    setWorkerBindings({});
+  });
+
+  afterAll(async () => {
+    if (savedSecret === undefined) delete process.env['MCP_EVENTS_SECRET'];
+    else process.env['MCP_EVENTS_SECRET'] = savedSecret;
+    receiver.closeAllConnections();
+    await new Promise((resolve) => receiver.close(resolve));
+  });
+
+  async function startIsolate(
+    events: FrontMcpConfigInput['events'] = {},
+    extra: Partial<FrontMcpConfigInput> = {},
+  ): Promise<TestFetchServer> {
+    const server = await createTestFetchServer({
+      info: { name: 'worker-events', version: '1.0.0' },
+      apps: [ShopApp],
+      auth: {
+        mode: 'transparent',
+        provider: issuer.issuer,
+        providerConfig: { jwks: issuer.jwks },
+        requireAudience: false,
+      },
+      events: {
+        store: { type },
+        webhook: { unsafeAllowLocalCallbacks: true, allowedCallbacks: [callback], delivery: { backoffMs: 1 } },
+        ...events,
+      },
+      ...extra,
+    } as FrontMcpConfigInput);
+    isolates.push(server);
+    return server;
+  }
+
+  async function call(server: TestFetchServer, ctx: WorkerContext, method: string, params: Record<string, unknown>) {
+    const headers = { authorization: `Bearer ${await issuer.sign({}, 'ada')}` };
+    const { message } = await rpc20260728((request) => server.handler(request, ctx), method, params, { headers });
+    if (message.error) throw new Error(JSON.stringify(message.error));
+    return message.result as Record<string, unknown>;
+  }
+
+  const subscribe = (server: TestFetchServer, ctx = new WorkerContext(), ttlMs?: number) =>
+    call(server, ctx, 'events/subscribe', {
+      name: 'order.created',
+      arguments: {},
+      delivery: { mode: 'webhook', url: callback, secret: generateStandardWebhookSecret() },
+      ttlMs,
+    });
+
+  const placeOrder = (server: TestFetchServer, ctx: WorkerContext, orderId: string, wait = true) =>
+    call(server, ctx, 'tools/call', { name: 'place_order', arguments: { orderId, wait } });
+
+  it('delivers what one isolate publishes to a subscription made on another', async () => {
+    await subscribe(await startIsolate());
+
+    const placed = await placeOrder(await startIsolate(), new WorkerContext(), 'o-1');
+
+    expect(placed['structuredContent']).toEqual({ matched: 1 });
+    expect(received).toEqual(['o-1']);
+  });
+
+  it('hands a publish that nobody waits for to waitUntil, until its delivery is answered', async () => {
+    const server = await startIsolate();
+    await subscribe(server);
+    const pending: http.ServerResponse[] = [];
+    answerDelivery = (response) => void pending.push(response);
+    const ctx = new WorkerContext();
+
+    await placeOrder(server, ctx, 'o-late', false);
+
+    await expect(ctx.isWaiting()).resolves.toBe(true);
+    pending.forEach(acknowledge);
+    await Promise.all(ctx.kept);
+    expect(received).toEqual(['o-late']);
+    await expect((server.instance.getScopes()[0] as Scope).events?.outbox?.depth()).resolves.toBe(0);
+  });
+
+  it('sends its own event first, and does not wait for a retry that hangs', async () => {
+    const first = await startIsolate();
+    await subscribe(first);
+    // Its look for retries is made with this one, so it makes none of the next itself
+    await placeOrder(first, new WorkerContext(), 'o-first');
+    answerDelivery = (response) => void response.writeHead(503).end();
+    await placeOrder(first, new WorkerContext(), 'o-failed');
+    received.length = 0;
+    const pending: http.ServerResponse[] = [];
+    answerDelivery = (response) =>
+      received.at(-1) === 'o-failed' ? void pending.push(response) : acknowledge(response);
+    const ctx = new WorkerContext();
+
+    const placed = await placeOrder(await startIsolate(), ctx, 'o-next');
+
+    expect(placed['structuredContent']).toEqual({ matched: 1 });
+    while (pending.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await expect(ctx.isWaiting()).resolves.toBe(true);
+    expect(received).toEqual(['o-next', 'o-failed']);
+    pending.forEach(acknowledge);
+    await Promise.all(ctx.kept);
+  });
+
+  it('publishes although the pending deliveries cannot be looked for', async () => {
+    const server = await startIsolate();
+    await subscribe(server);
+    const outbox = (server.instance.getScopes()[0] as Scope).events?.storage as NamespacedStorage;
+    const { keys } = outbox;
+    jest
+      .spyOn(outbox, 'keys')
+      .mockImplementation((pattern) =>
+        pattern?.startsWith('outbox:') ? Promise.reject(new Error('store down')) : keys.call(outbox, pattern),
+      );
+
+    const placed = await placeOrder(server, new WorkerContext(), 'o-1');
+
+    expect(placed['structuredContent']).toEqual({ matched: 1 });
+    expect(received).toEqual(['o-1']);
+  });
+
+  it('hands the look for ended subscriptions to waitUntil, until their event is told', async () => {
+    const server = await startIsolate({ subscriptions: { minTtlMs: 1, defaultTtlMs: 1 } });
+    await subscribe(server, new WorkerContext(), 1);
+    let endTelling: () => void = () => undefined;
+    onUnsubscribe.mockReturnValue(new Promise<void>((resolve) => (endTelling = resolve)));
+    const ctx = new WorkerContext();
+    const later = Date.now() + SUBSCRIPTION_SWEEP_INTERVAL_MS + 1;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => later);
+
+    await placeOrder(await startIsolate(), ctx, 'o-2');
+    clock.mockRestore();
+
+    await expect(ctx.isWaiting()).resolves.toBe(true);
+    expect(onUnsubscribe).toHaveBeenCalledWith({}, expect.objectContaining({ name: 'order.created' }), 'expired');
+    endTelling();
+    await Promise.all(ctx.kept);
+  });
+
+  describe('the publish endpoint', () => {
+    const publishEndpoint = { enabled: true, secret: PUBLISH_SECRET };
+    let signedAt = Math.floor(Date.now() / 1000) - 60;
+
+    afterEach(() => jest.restoreAllMocks());
+
+    const publish = (server: TestFetchServer, ctx = new WorkerContext()) => {
+      const body = JSON.stringify({ name: 'order.created', data: { orderId: 'o-3' }, eventId: 'upstream-3' });
+      const timestamp = String(++signedAt);
+      const signature = signWorkflowWebhook(PUBLISH_SECRET, timestamp, new TextEncoder().encode(body));
+      const headers = {
+        'content-type': 'application/json',
+        'x-frontmcp-timestamp': timestamp,
+        'x-frontmcp-signature': signature,
+      };
+      return server.handler(new Request('http://localhost/events/publish', { method: 'POST', headers, body }), ctx);
+    };
+
+    it('hands a publish with an eventId to waitUntil until its answer is kept for a repeat', async () => {
+      const server = await startIsolate({ publishEndpoint });
+      const { complete } = EventPublishIdempotency.prototype;
+      let isKept = false;
+      jest.spyOn(EventPublishIdempotency.prototype, 'complete').mockImplementation(async function (
+        this: EventPublishIdempotency,
+        ...args
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        await complete.apply(this, args);
+        isKept = true;
+      });
+      const ctx = new WorkerContext();
+
+      void publish(server, ctx);
+      while (ctx.kept.length < 2) await new Promise((resolve) => setImmediate(resolve));
+      await Promise.all(ctx.kept);
+
+      expect(isKept).toBe(true);
+    });
+
+    it.each([
+      ['with webhook delivery', {}],
+      ['without it, in public auth mode', { auth: { mode: 'public' } }],
+    ])('publishes an eventId once among the isolates %s', async (_label, extra) => {
+      const publishes = jest.spyOn(ScopeEventPublisher.prototype, 'publish');
+      const [first, second] = [
+        await startIsolate({ publishEndpoint }, extra as Partial<FrontMcpConfigInput>),
+        await startIsolate({ publishEndpoint }, extra as Partial<FrontMcpConfigInput>),
+      ];
+
+      const answers = [await publish(first), await publish(second)];
+
+      expect(answers.map(({ status }) => status)).toEqual([202, 202]);
+      expect(publishes).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('does not start without the binding of its store', async () => {
+    setWorkerBindings({});
+
+    await expect(startIsolate()).rejects.toThrow(
+      `events.store.type is '${type}', but the Worker has no binding "${type === 'cloudflare-d1' ? 'FRONTMCP_DB' : 'FRONTMCP_STORE'}"`,
+    );
+  });
+});

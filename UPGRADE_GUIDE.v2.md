@@ -242,7 +242,7 @@ Find the entries of an area:
 | Packages and installation                                      | BC2-002, BC2-017, BC2-051, BC2-052, BC2-156, BC2-158, BC2-159, BC2-160, BC2-162, BC2-163, BC2-164, BC2-167, BC2-168, BC2-169, BC2-173, BC2-195, BC2-196, BC2-200, BC2-201, BC2-202, BC2-203, BC2-204, BC2-207, BC2-356                                                                                                                                                                                                                                                                                                          |
 | The HTTP host and routes                                       | BC2-001, BC2-002, BC2-003, BC2-004, BC2-005, BC2-006, BC2-021, BC2-130, BC2-231, BC2-256, BC2-290, BC2-296                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Configuration and ports                                        | BC2-022, BC2-161, BC2-267                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| MCP protocol and types                                         | BC2-013, BC2-017, BC2-018, BC2-019, BC2-230, BC2-281, BC2-282, BC2-291, BC2-292, BC2-336, BC2-348, BC2-350, BC2-363                                                                                                                                                                                                                                                                                                                                                                                                             |
 | What clients see: codes and errors                             | BC2-020, BC2-029, BC2-030, BC2-031, BC2-032, BC2-033, BC2-034, BC2-035, BC2-036, BC2-037, BC2-110, BC2-120, BC2-246, BC2-272, BC2-282, BC2-283, BC2-287, BC2-290, BC2-292, BC2-298, BC2-299, BC2-320, BC2-323, BC2-347                                                                                                                                                                                                                                                                                                          |
 | Production defaults                                            | BC2-026, BC2-027, BC2-028, BC2-080, BC2-170, BC2-213, BC2-214, BC2-216, BC2-217, BC2-263, BC2-274, BC2-283, BC2-290, BC2-297, BC2-320                                                                                                                                                                                                                                                                                                                                                                                           |
 | Authentication and sessions                                    | BC2-007, BC2-023, BC2-024, BC2-026, BC2-070, BC2-080, BC2-151, BC2-153, BC2-155, BC2-157, BC2-170, BC2-186, BC2-206, BC2-209, BC2-210, BC2-211, BC2-212, BC2-213, BC2-215, BC2-217, BC2-218, BC2-219, BC2-229, BC2-240, BC2-241, BC2-242, BC2-243, BC2-254, BC2-258, BC2-260, BC2-261, BC2-262, BC2-263, BC2-264, BC2-265, BC2-266, BC2-270, BC2-271, BC2-275, BC2-280, BC2-284, BC2-285, BC2-286, BC2-287, BC2-294, BC2-318, BC2-323, BC2-324, BC2-326, BC2-327, BC2-332, BC2-336, BC2-339, BC2-343, BC2-344, BC2-345, BC2-362 |
@@ -4749,6 +4749,26 @@ code works only where one Durable Object serves every request; otherwise keep th
 store.
 
 **Verify:** the person signs in at `/_frontmcp/people/login` with the code, and the log holds no token and no link.
+
+#### BC2-363: authorities and authorize() of an event also run before each retry of a webhook delivery
+
+**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-363-authorities-and-authorize-of-an-event-also-run-before-each-retry-of-a-webhook-delivery)
+
+**Applies when:** an event that is delivered by webhook has `authorities` or `authorize()`:
+
+```bash
+rg -n "\bauthorize\s*[(:]" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
+rg -n -A12 "@Event\(|\bevent\(\{" -g '*.{ts,js,mts,mjs}' -g '!node_modules' | rg "authorities:"
+```
+
+**Change:** let `authorize()` answer from data the server can read without the owner's request, such as the owner's stored
+claims or an upstream asked with the server's own credentials. Let it answer quickly and change nothing, as it may be
+called several times for one delivery. Where it needs the owner's token, the last check holds until it is older than
+`events.subscriptions.reauthorizeEveryMs` (5 minutes); after that the delivery waits until the client refreshes the
+subscription.
+
+**Verify:** while a callback answers `503`, withdraw the right of its subscriber: the subscription ends at the next retry,
+and the callback gets no further event.
 
 ### Removals
 

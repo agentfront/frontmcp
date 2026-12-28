@@ -14,11 +14,11 @@ jest.mock('@frontmcp/utils', () => {
   return { ...actual, getRuntimeContext: () => browser };
 });
 
-/** More than a sweep collects before it starts what it has. */
+/** More than one sweep attempts. */
 const DELIVERIES = 230;
 
 describe('EventOutbox on the browser async context', () => {
-  it('makes the attempts of a sweep one at a time, also of a list too long to collect at once', async () => {
+  it('makes the attempts of a sweep one at a time, and goes on with the next where the list is too long for one', async () => {
     const storage = createMemoryStorage({ prefix: 'spec:events:' });
     await storage.connect();
     const overlap = { now: 0, most: 0 };
@@ -50,7 +50,9 @@ describe('EventOutbox on the browser async context', () => {
     attempt.mockClear();
     outcome = { result: 'delivered' };
 
-    await outbox.sweepIfDue(Date.now() + 10 * OUTBOX_SWEEP_INTERVAL_MS);
+    while ((await outbox.depth()) > 0 && attempt.mock.calls.length < DELIVERIES) {
+      await outbox.sweepIfDue(Date.now() + 10 * OUTBOX_SWEEP_INTERVAL_MS);
+    }
 
     expect(attempt).toHaveBeenCalledTimes(DELIVERIES);
     expect(overlap.most).toBe(1);

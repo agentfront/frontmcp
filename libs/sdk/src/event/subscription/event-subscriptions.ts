@@ -8,6 +8,7 @@ import {
   type FrontMcpLogger,
 } from '../../common';
 import { type EventsConfig } from '../../common/metadata/event.metadata';
+import { keepRequestAlive } from '../../context/frontmcp-context-storage';
 import { OUTSIDE } from '../../context/request-owner';
 import { type OwnedSubscription } from '../event-owner';
 import { type EventCallbackVerifier } from './event-callback-verifier';
@@ -263,8 +264,9 @@ export class EventSubscriptions {
   private sweepInBackground(now: number): void {
     // Before the sweep has its turn, so nothing starts another meanwhile
     this.lastSweepAt = now;
-    this.nobody()
+    const sweeping = this.nobody()
       .start(() => this.sweep(now))
       .catch((error: unknown) => this.logger.warn('The subscription expiry sweep failed', error));
+    keepRequestAlive(sweeping);
   }
 }
