@@ -1,13 +1,15 @@
 ---
 name: deploy-manifest-yaml
-description: The frontmcp.deploy.yaml v1 schema — declarative manifest the GitHub Action consumes on every push to build, sign, and hot-reload the Cloudflare Worker
+description: The frontmcp.deploy.yaml v1 schema — declarative manifest of a Cloudflare Worker, with its validators; the GitHub Action that builds, signs and hot-reloads the Worker from it is on the roadmap
 ---
 
 # `frontmcp.deploy.yaml` — Schema Reference
 
-This is the declarative manifest the GitHub Action ingests on every push. It is the source of truth for what your Cloudflare Worker serves. The schema is strict — unknown keys fail validation.
+This is the declarative manifest of what a Cloudflare Worker serves. The schema is strict — unknown keys fail validation.
 
-For the runtime that consumes the bundle, see `deploy-to-cloudflare-skills-only.md` in this same folder.
+> **Status.** `@frontmcp/adapters/skills` has the schema, its validators and `buildFrontMcpConfigFromManifest()`, which maps a manifest onto the config fields of `@FrontMcp` and `createEdgeMcp()`. The GitHub Action that would read the manifest on every push is ROADMAP, and no Worker reads the file itself.
+
+For the Worker that serves a bundle, see `deploy-to-cloudflare-skills-only.md` in this same folder.
 For deploying to Cloudflare Workers, see https://frontmcp.dev/reference/deployment/cloudflare-workers.
 
 ## Minimum Manifest
@@ -303,6 +305,6 @@ import {
 
 ## See Also
 
-- `references/deploy-to-cloudflare-skills-only.md` — the runtime that consumes the manifest
+- `references/deploy-to-cloudflare-skills-only.md` — the Worker that serves a bundle
 - Docs: https://frontmcp.dev/reference/deployment/cloudflare-workers
 - Docs: https://frontmcp.dev/reference/sdk/skill#connecting-for-skills-only

@@ -1,6 +1,6 @@
 # @frontmcp/guard
 
-Rate limiting, concurrency limits, execution timeouts and IP filtering for FrontMCP. `@frontmcp/sdk` uses it for the `throttle` option of `@FrontMcp` and the `rateLimit`, `concurrency` and `timeout` options of tools and agents, so in a FrontMCP server you set those options and don't import this package. Install it directly to use the limiters on their own. They keep their counters behind the `StorageAdapter` interface of `@frontmcp/utils`, so they work with memory, Redis, Upstash and Cloudflare KV storage.
+Rate limiting, concurrency limits, execution timeouts and IP filtering for FrontMCP. `@frontmcp/sdk` uses it for the `throttle` option of `@FrontMcp` and the `rateLimit`, `concurrency` and `timeout` options of tools and agents, so in a FrontMCP server you set those options and don't import this package. Install it directly to use the limiters on their own. They keep their counters behind the `StorageAdapter` interface of `@frontmcp/utils`, so they work with memory, Redis, Upstash, Cloudflare D1 and Durable Object storage.
 
 [![npm](https://img.shields.io/npm/v/@frontmcp/guard.svg)](https://www.npmjs.com/package/@frontmcp/guard) [![License](https://img.shields.io/npm/l/@frontmcp/guard.svg)](https://github.com/agentfront/frontmcp/blob/main/LICENSE)
 

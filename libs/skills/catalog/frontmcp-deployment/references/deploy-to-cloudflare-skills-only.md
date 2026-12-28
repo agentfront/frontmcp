@@ -113,8 +113,8 @@ For the production-ready decorator build, see [`deploy-to-cloudflare.md`](./depl
 ### Must Use
 
 - Deploying a FrontMCP server using the v1.3 skills-only model on Cloudflare
-- Setting up GitHub-Action-driven hot-reload of skills + OpenAPI specs without a wrangler redeploy on every push
-- Configuring AgentScript with namespaced OpenAPI bindings (`acme.getUser({...})`)
+- Changing skills and OpenAPI specs without a `wrangler deploy` for each change: a Cron Trigger pulls the new bundle, or the SaaS pushes it
+- Letting an agent chain API calls in one AgentScript program (`run_workflow`, with `await callTool(actionId, input)`)
 
 ### Recommended
 
@@ -124,8 +124,8 @@ For the production-ready decorator build, see [`deploy-to-cloudflare.md`](./depl
 ### Skip When
 
 - You want a long-running Node process — use `deploy-to-node`
-- You need the full `@enclave-vm/core` CodeCall VM (pause / rerun) — host on Node; the Worker uses AST-preflight only
-- You're shipping `scripts/` skill blobs (Anthropic Agent Skills spec) — that ships in v1.7
+- You need CodeCall's `node-vm` runtime — host on Node; in a Worker, CodeCall runs scripts in Enclave's interpreter (`vm.runtime: 'interpreter'`)
+- You ship files such as `scripts/` with a skill — a bundle's skill has instructions and operations only
 
 ## Worker Entry File
 
@@ -138,6 +138,9 @@ import { createEdgeMcp, kvBundleCacheFromEnv } from '@frontmcp/edge';
 export default createEdgeMcp({
   info: { name: 'my-worker', version: '1.0.0' },
   apps: [],
+  http: { entryPath: '/mcp' },
+  // Who may call the server: a deployed Worker without `auth` answers 500 AUTH_MODE_REQUIRED
+  auth: { mode: 'transparent', provider: 'https://auth.example.com', expectedAudience: 'https://mcp.example.com/mcp' },
   tasks: { enabled: false },
   managed: {
     // @frontmcp/plugin-skilled-openapi is an optional peer of @frontmcp/edge: install it, and load it here
@@ -160,7 +163,8 @@ export default createEdgeMcp({
 });
 ```
 
-`createEdgeMcp` returns `{ fetch, scheduled }`: `fetch` serves MCP; `scheduled`
+`createEdgeMcp` returns `{ fetch, scheduled }` and the Durable Object classes
+you export: `fetch` serves MCP; `scheduled`
 is the **Cron Trigger** entrypoint that pulls a fresh bundle and hot-swaps it.
 The Cron run ends once that bundle is applied and kept in the KV cache, also
 when it is the first event an isolate gets (it starts the bundle sync, whose
@@ -196,7 +200,7 @@ is `degraded` with `details: { state: 'stale', bundleId, bundleVersion,
 lastSync: { status: 'refused' | 'failed', reason, at, ... } }`. Each isolate
 answers for its own bundle.
 A `run_workflow` already running when the new bundle is applied finishes on the operations of the bundle it started on.
-Managed mode runs on `@frontmcp/plugin-skilled-openapi`, which `@frontmcp/edge` depends on. When the boot pull fails and the KV cache is empty, the error says no bundle is available in the injected bundle cache (no file path), and `search_skill`, `load_skill` and `run_workflow` answer `No skill bundle is loaded: <that reason>` (code `SKILL_BUNDLE_NOT_LOADED`, `_meta.retryable: true`) until a Cron refresh loads a bundle. The SDK's skill surfaces answer the same, as a JSON-RPC error with `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`: `skills/list` and `skills/search`, and `skills/load` or a `SKILL.md` read of a skill not found. `initialize` says the skills have not loaded yet. A stateless request, which skips `initialize`, starts the pull and gets the same answer. Up to 1.11.0 they answered as if the server had no skills.
+Managed mode runs on `@frontmcp/plugin-skilled-openapi`, an optional peer of `@frontmcp/edge` that you install and `managed.loadPlugin` loads. When the boot pull fails and the KV cache is empty, the error says no bundle is available in the injected bundle cache (no file path), and `search_skill`, `load_skill` and `run_workflow` answer `No skill bundle is loaded: <that reason>` (code `SKILL_BUNDLE_NOT_LOADED`, `_meta.retryable: true`) until a Cron refresh loads a bundle. The SDK's skill surfaces answer the same, as a JSON-RPC error with `data: { code: 'SKILL_BUNDLE_NOT_LOADED', retryable: true }`: `skills/list` and `skills/search`, and `skills/load` or a `SKILL.md` read of a skill not found. `initialize` says the skills have not loaded yet. A stateless request, which skips `initialize`, starts the pull and gets the same answer. Up to 1.11.0 they answered as if the server had no skills.
 Its `outbound.egressProxy` option needs Node.js (undici's `ProxyAgent`); on a
 Worker a configured proxy makes every operation call fail with
 `egress proxy unavailable`, so leave it unset there.
@@ -335,19 +339,21 @@ new_sqlite_classes = ["FrontMcpPushReplay"]
 crons = ["*/5 * * * *"]
 ```
 
-## Storage Layout (Opinionated Default)
+## Storage Layout
 
-| Binding        | Class / kind        | Purpose                                                     |
-| -------------- | ------------------- | ----------------------------------------------------------- |
-| `SESSIONS`     | DO (`SessionDO`)    | MCP session store; survives Worker restarts                 |
-| `EVENTS`       | DO (`EventStoreDO`) | Event store for Streamable HTTP + SSE resumability          |
-| `BUNDLE`       | DO (`BundleDO`)     | Last-good envelope + active classifications (hot-swappable) |
-| `AUDIT`        | D1                  | Hash-chained skill action audit log (v1.2 audit spec)       |
-| `BUNDLE_CACHE` | KV                  | Fallback bundle reused if a resync push fails               |
-| `REPLAY_NONCE` | KV                  | Replay-guard nonce dedupe (`signing.replay.windowSeconds`)  |
-| `SKILL_DATA`   | R2                  | Large skill `data/` blobs                                   |
+| Binding                                                       | Kind                                           | Purpose                                                                                                           |
+| ------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `BUNDLE_CACHE`, or the name you give `kvBundleCacheFromEnv()` | KV                                             | The last bundle applied, which a new isolate serves when its pull fails                                           |
+| `FRONTMCP_PUSH_REPLAY`                                        | Durable Object (`mcp.PushReplayDurableObject`) | The `jti`s of pushed bundles, with `managed.enableWebhook`                                                        |
+| `FRONTMCP_SESSIONS`                                           | Durable Object (`mcp.SessionDurableObject`)    | One object per MCP session, with `sessions: {}`                                                                   |
+| `FRONTMCP_SKILL_INDEX`                                        | KV                                             | The skills' search index, with `skillIndex: {}`                                                                   |
+| `FRONTMCP_STORE`, `FRONTMCP_DB`, `FRONTMCP_KV`                | Durable Object, D1, KV                         | FrontMCP's own stores: see [Cloudflare stores](./deploy-to-cloudflare.md#cloudflare-stores-kv-d1-durable-objects) |
 
-## Hot-Reload Cycle
+## Hot-Reload Cycle (roadmap, not yet implemented)
+
+> The packaged GitHub Action and `POST /_frontmcp/resync` are ROADMAP. Today a Cron
+> Trigger pulls the bundle and, with `managed.enableWebhook`, the SaaS pushes it to
+> `POST /__skilled_openapi/push` (see [Pushed Bundles](#pushed-bundles)).
 
 ```text
 GitHub push → frontmcp/deploy-action@v1
@@ -372,12 +378,12 @@ Day-to-day skill / OpenAPI edits are pure hot-reload. `wrangler deploy` is only 
 
 ## Isolation Strategy
 
-`codecall.execute` runs agent-authored AgentScript inside the Worker isolate. Two layers:
+`run_workflow` runs agent-authored AgentScript inside the Worker isolate. It needs `@enclave-vm/ast` and `@enclave-vm/core`, optional peers of the plugin. Two layers:
 
-1. **AST preflight on every call** via `@enclave-vm/ast` (pure-JS, Acorn-based, Worker-safe). Rejects `eval`, `Function`, `process`, `require`, dynamic `import`, raw `fetch`, prototype-walks, etc. before the script runs.
-2. **Frozen capability scope.** Script executes with `new Function('skills', 'ctx', code)` against a frozen object that holds only the active skills' generated namespaces + `callTool` / `getTool` / `mcpLog` / `mcpNotify`.
+1. **A check before the run** with `@enclave-vm/ast` (pure JS, Worker-safe). It refuses `eval`, `Function`, `process`, `require`, dynamic `import`, raw `fetch` and every other global but `callTool`, `Math` and `JSON`.
+2. **An interpreter** from `@enclave-vm/core/worker`, which executes the program step by step, without `node:vm` and without code made from text, both of which a Worker lacks. It ends a script after 2,000,000 steps, 25 calls or 8 seconds, and `callTool` is the script's only way out.
 
-`@enclave-vm/core` (full VM) needs `node:vm` and is NOT Worker-safe — the Worker target uses AST-preflight + frozen scope only.
+With `CodeCallPlugin`, `codecall.execute` runs in a Worker with `vm.runtime: 'interpreter'`. The default, `'node-vm'`, needs `node:vm` and doesn't run there (see `official-plugins`).
 
 ## Auth at the Edge 🚧 Roadmap — not yet implemented
 
@@ -455,8 +461,8 @@ Action outputs:
 ## Common Mistakes
 
 - **Embedding secrets in `wrangler.toml` or the deploy YAML.** The cross-validator + schema both reject inline secret values. Always `wrangler secret put`.
-- **Using `wrangler deploy` for every push.** Once the Worker has its DO + KV + D1 bindings, day-to-day skill changes flow through `POST /_frontmcp/resync`. Only structural changes need a redeploy.
-- **Forgetting to declare `signing.replay.nonceKv`.** The cross-validator requires the value to match a binding in `bindings.kvNamespaces[]`. Without it the Worker can't dedupe replays.
+- **Using `wrangler deploy` for every push.** A new bundle reaches the Worker through its Cron Trigger or a push to `POST /__skilled_openapi/push`. Only a change of the Worker itself needs a deploy.
+- **Forgetting to declare `signing.replay.nonceKv`.** The cross-validator of the manifest requires the value to match a binding in `bindings.kvNamespaces[]`. The Worker itself keeps the `jti`s of pushes in the `FRONTMCP_PUSH_REPLAY` Durable Object.
 - **Mixing `acme-api` as both a spec id AND an AgentScript namespace.** Dashes aren't valid JS identifiers — add `bindingName: acmeApi` on the spec entry, or rename the spec.
 - **Assuming `notifications/resources/updated` carries no URI.** It does — `notifications/resources/list_changed` is the one with empty params.
 - **Wrapping `callTool` in `try`/`catch`.** AgentScript has none (`Unsupported statement: TryStatement`). Pass `{ throwOnError: false }` and branch on `ok` and `status`.
@@ -466,7 +472,7 @@ Action outputs:
 ## See Also
 
 - `references/deploy-manifest-yaml.md` — full `frontmcp.deploy.yaml` schema reference
-- `references/deploy-to-cloudflare.md` — the older Express-to-Workers adapter path
-- `references/wrangler-config.md` — wrangler.toml checklist
+- `references/deploy-to-cloudflare.md` — the decorator build, `frontmcp build --target cloudflare`
+- `wrangler-config`, an example of `production-cloudflare` in `frontmcp-production-readiness` — wrangler.toml checklist
 - Docs: https://frontmcp.dev/reference/deployment/cloudflare-workers
 - Docs: https://frontmcp.dev/reference/sdk/skill#connecting-for-skills-only

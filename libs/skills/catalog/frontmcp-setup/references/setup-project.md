@@ -204,7 +204,9 @@ export default class Server {}
 export default class Server {}
 ```
 
-**Lambda / Cloudflare:** Use the `modern` transport preset. Session storage must be external (Redis).
+**Cloudflare:** The scaffold turns on sessions in a Durable Object (`deployments[].sessions` in `frontmcp.config.ts`). For other state use KV, D1, a Durable Object or Upstash: the build refuses `sqlite` and any other `redis`. See `deploy-to-cloudflare`.
+
+**Lambda:** Use the `modern` transport preset. Session storage must be external (Redis).
 
 ```typescript
 @FrontMcp({
@@ -568,13 +570,13 @@ Run with: `nx serve <projectName>`.
 
 ## Common Patterns
 
-| Pattern                   | Correct                                                                      | Incorrect                                       | Why                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Server class export       | `export default class Server {}` with `@FrontMcp` decorator                  | Named export or no decorator                    | The SDK bootstrap expects a default-exported class decorated with `@FrontMcp`               |
-| Decorator prerequisites   | `experimentalDecorators: true` and `emitDecoratorMetadata: true` in tsconfig | Omitting either flag                            | FrontMCP decorators (`@FrontMcp`, `@App`, `@Tool`) rely on both TypeScript compiler options |
-| Reflect metadata import   | `import 'reflect-metadata'` at the top of `src/main.ts`                      | Importing it in individual tool/resource files  | The polyfill must load once before any decorator runs; the entry point is the correct place |
-| Deployment target storage | External Redis/Upstash for serverless targets (Vercel, Lambda, Cloudflare)   | In-memory or SQLite storage on serverless       | Serverless functions are stateless; persistent storage requires an external provider        |
-| Environment secrets       | `.env` file excluded via `.gitignore`, values read with `process.env`        | Hardcoded secrets in source or committed `.env` | Secrets must never be committed to version control                                          |
+| Pattern                   | Correct                                                                                       | Incorrect                                       | Why                                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Server class export       | `export default class Server {}` with `@FrontMcp` decorator                                   | Named export or no decorator                    | The SDK bootstrap expects a default-exported class decorated with `@FrontMcp`               |
+| Decorator prerequisites   | `experimentalDecorators: true` and `emitDecoratorMetadata: true` in tsconfig                  | Omitting either flag                            | FrontMCP decorators (`@FrontMcp`, `@App`, `@Tool`) rely on both TypeScript compiler options |
+| Reflect metadata import   | `import 'reflect-metadata'` at the top of `src/main.ts`                                       | Importing it in individual tool/resource files  | The polyfill must load once before any decorator runs; the entry point is the correct place |
+| Deployment target storage | External Redis/Upstash on Vercel and Lambda; KV, D1, Durable Objects or Upstash on Cloudflare | In-memory or SQLite storage on serverless       | Serverless functions are stateless; persistent storage requires an external provider        |
+| Environment secrets       | `.env` file excluded via `.gitignore`, values read with `process.env`                         | Hardcoded secrets in source or committed `.env` | Secrets must never be committed to version control                                          |
 
 ## Verification Checklist
 
