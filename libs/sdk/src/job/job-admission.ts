@@ -1,6 +1,7 @@
 import { getHostname, randomUUID } from '@frontmcp/utils';
 
 import { JobAdmissionLostError, JobAdmissionTimeoutError, JobStoreNotSupportedError } from '../errors';
+import { isCloudflareStorage } from '../storage/cloudflare-storage';
 import type { JobStateStoreResult } from './store/job-state-store.factory';
 import type { JobStateStore } from './store/job-state.interface';
 
@@ -532,8 +533,7 @@ export function createJobAdmission(
       "jobs.admission.scope 'machine' needs a job store that keeps leases: jobs.store.sqlite, a top-level sqlite, or Redis",
     );
   }
-  const isWorkerStore = storeType === 'cloudflare-d1' || storeType === 'cloudflare-durable-object';
   return new MachineJobAdmission(options, store as JobStateStore & AdmissionLeaseStore, onStoreError, {
-    recheckMs: isWorkerStore ? WORKER_STORE_RECHECK_MS : RECHECK_MS,
+    recheckMs: isCloudflareStorage(storeType) ? WORKER_STORE_RECHECK_MS : RECHECK_MS,
   });
 }

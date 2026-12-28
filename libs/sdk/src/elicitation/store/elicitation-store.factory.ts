@@ -26,7 +26,7 @@ import { normalizeRedisOptions } from '../../common/types/options/redis/schema';
 import { ElicitationNotSupportedError } from '../../errors/elicitation.error';
 import { requireOptionalModule } from '../../scope/optional-dependency.util';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
-import { isCloudflareStorage, type CloudflareStorageType } from '../cloudflare-storage';
+import { isCloudflareStorage, type CloudflareStorageType } from '../../storage/cloudflare-storage';
 import { isElicitationEncryptionAvailable } from './elicitation-encryption';
 import { type ElicitationStore } from './elicitation.store';
 import { EncryptedElicitationStore } from './encrypted-elicitation.store';

@@ -15,7 +15,7 @@ import {
 import { isRedisConnectionOptions, redisOptionsSchema, redisStorageConfigOf, type FrontMcpLogger } from '../../common';
 import { type PersistentQuestionsStorage } from '../../common/types/options/elicitation';
 import { findReplaceableDirectory } from '../../server/security/replaceable-directory';
-import { isCloudflareStorage } from '../cloudflare-storage';
+import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { getElicitationSecret } from '../store/elicitation-encryption';
 import { InvalidQuestionStoreError } from './question.errors';
 import { QuestionStore } from './question.store';

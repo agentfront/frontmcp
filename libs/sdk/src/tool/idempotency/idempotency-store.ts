@@ -10,6 +10,7 @@ import {
 } from '../../common';
 import { sharedStorageOf } from '../../common/metadata/shared-store.metadata';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
+import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { IdempotencyLedger } from './idempotency-ledger';
 
 const DEFAULT_KEY_PREFIX = 'mcp:idempotency:';
@@ -36,10 +37,6 @@ function sqliteStorageOf(sqlite: SqliteOptionsInput | undefined): StorageConfig 
   return sqlite?.path ? { type: 'sqlite', sqlite: { ...sqlite, path: sqlite.path } } : undefined;
 }
 
-function isWorkerStorage(config: StorageConfig | undefined): boolean {
-  return config?.type === 'cloudflare-d1' || config?.type === 'cloudflare-durable-object';
-}
-
 /**
  * Where idempotent results are kept: `idempotency.store`, else the server's `redis`, else its `sqlite`, else memory.
  * `idempotency.store: false` keeps them in memory. In D1 and a Durable Object the default prefix names the server.
@@ -53,7 +50,7 @@ export function idempotencyStorageConfig(sources: IdempotencyStoreSources): Stor
       : store && (store.type || store.redis || store.sqlite)
         ? (sharedStorageOf(store) ?? redisStorageOf(store.redis))
         : (redisStorageOf(redis) ?? sqliteStorageOf(sqlite));
-  const namesServer = serverName !== undefined && isWorkerStorage(backend);
+  const namesServer = serverName !== undefined && isCloudflareStorage(backend?.type);
   const defaultPrefix = namesServer ? `${DEFAULT_KEY_PREFIX}${serverKeyPart(serverName)}:` : DEFAULT_KEY_PREFIX;
   const prefix = (store && store.keyPrefix) || defaultPrefix;
   return { ...(backend ?? { type: 'memory' }), prefix, fallback: 'error' };
@@ -66,6 +63,6 @@ export async function openIdempotencyLedger(
   const config = idempotencyStorageConfig(sources);
   const storage = await createStorage(config);
   // Only a statement looks for a Worker's binding
-  if (isWorkerStorage(config)) await storage.get('start');
+  if (isCloudflareStorage(config.type)) await storage.get('start');
   return { ledger: new IdempotencyLedger(storage), close: () => storage.disconnect() };
 }

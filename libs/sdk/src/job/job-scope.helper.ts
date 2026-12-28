@@ -19,6 +19,7 @@ import { type WorkflowStep } from '../common/metadata/workflow.metadata';
 import type FlowRegistry from '../flows/flow.registry';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../provider/provider.registry';
+import { isCloudflareStorage } from '../storage/cloudflare-storage';
 import { validateWorkflowDag } from '../workflow/engine/workflow.engine';
 import ExecuteWorkflowTool from '../workflow/tools/execute-workflow.tool';
 import GetWorkflowStatusTool from '../workflow/tools/get-workflow-status.tool';
@@ -140,7 +141,7 @@ export function jobsServerStore(
   topLevel: { redis?: RedisOptionsInput; sqlite?: unknown },
 ): string | undefined {
   if (store === false) return undefined;
-  if (store?.type === 'cloudflare-d1' || store?.type === 'cloudflare-durable-object') {
+  if (store && isCloudflareStorage(store.type)) {
     return `jobs.store: { type: '${store.type}' }`;
   }
   if (store?.sqlite) return 'jobs.store.sqlite';

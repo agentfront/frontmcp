@@ -18,6 +18,7 @@ import { createMemoryStorage, createStorage, getEnv, type RootStorage, type Stor
 import { isUpstashProvider, redisStorageConfigOf, type FrontMcpLogger, type RedisOptionsInput } from '../../common';
 import { normalizeRedisOptions } from '../../common/types/options/redis/schema';
 import { requireOptionalModule } from '../../scope/optional-dependency.util';
+import { isCloudflareStorage, type CloudflareStorageType } from '../../storage/cloudflare-storage';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
 import { type TaskListSource } from '../task.types';
 import { CANCEL_POLL_INTERVAL_MS, StorageTaskStore } from './storage-task.store';
@@ -60,14 +61,9 @@ export interface TaskStoreOptions {
   };
 }
 
-/** The strongly consistent Cloudflare stores, which compare-and-set a task's status in one step. */
-const CLOUDFLARE_TASK_STORAGE = ['cloudflare-d1', 'cloudflare-durable-object'] as const;
-
-type CloudflareTaskStorage = (typeof CLOUDFLARE_TASK_STORAGE)[number];
-
 export interface TaskStoreResult {
   store: TaskStore;
-  type: 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareTaskStorage | 'auto';
+  type: 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareStorageType | 'auto';
   /**
    * Underlying storage instance (not populated for the SQLite backend, which
    * manages its own Database connection internally).
@@ -83,7 +79,7 @@ export interface TaskStoreResult {
 function detectStorageType(
   storage: RootStorage,
   configuredType?: StorageConfig['type'],
-): 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareTaskStorage | 'auto' {
+): 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareStorageType | 'auto' {
   // A store that fell back to memory, or `auto` that found nothing, is memory whatever the config named
   const adapterBackend = (storage as unknown as { root?: { backendName?: string } }).root?.backendName;
   if (
@@ -98,9 +94,7 @@ function detectStorageType(
   if (configuredType === 'upstash') return 'upstash';
   if (configuredType === 'sqlite') return 'sqlite';
   if (configuredType === 'memory') return 'memory';
-  if (CLOUDFLARE_TASK_STORAGE.includes(configuredType as CloudflareTaskStorage)) {
-    return configuredType as CloudflareTaskStorage;
-  }
+  if (isCloudflareStorage(configuredType)) return configuredType;
   const storageBackend =
     (storage as unknown as { type?: string; backendName?: string }).type ??
     (storage as unknown as { backendName?: string }).backendName;

@@ -61,7 +61,6 @@ import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
 import type { ElicitationStore } from '../elicitation';
-import { isCloudflareStorage } from '../elicitation/cloudflare-storage';
 import type { PersistentQuestions } from '../elicitation/questions/question-scope.helper';
 import type { ElicitationStoreResult } from '../elicitation/store/elicitation-store.factory';
 import { FlowExitedWithoutOutputError, InternalMcpError, InvalidToolUiConfigError } from '../errors';
@@ -107,6 +106,7 @@ import {
   serveSkillMethods,
 } from '../skill/skill-scope.helper';
 import SkillRegistry from '../skill/skill.registry';
+import { isCloudflareStorage } from '../storage/cloudflare-storage';
 import { isEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
@@ -1108,7 +1108,7 @@ export class Scope extends ScopeEntry {
 
     // A store named by a Worker binding is opened now, so a missing binding stops the start
     const idempotencyStore = this.metadata.idempotency?.store;
-    if (idempotencyStore && idempotencyStore.type?.startsWith('cloudflare-')) await this.idempotencyLedger();
+    if (idempotencyStore && isCloudflareStorage(idempotencyStore.type)) await this.idempotencyLedger();
 
     // Initialize notification service after all registries are ready
     this.notificationService = new NotificationService(this);

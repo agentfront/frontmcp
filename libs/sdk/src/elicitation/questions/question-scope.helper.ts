@@ -11,7 +11,7 @@ import {
 } from '../../common/types/options/elicitation';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
-import { CLOUDFLARE_STORAGE, isCloudflareStorage, type CloudflareStorageType } from '../cloudflare-storage';
+import { CLOUDFLARE_STORAGE, isCloudflareStorage, type CloudflareStorageType } from '../../storage/cloudflare-storage';
 import { isElicitationEncryptionAvailable } from '../store/elicitation-encryption';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
