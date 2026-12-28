@@ -588,6 +588,8 @@ export interface FrontMcpBaseMetadata {
      * free memory. An attempt waits up to `maxWaitMs` (default 600000) and is then refused with
      * `JOB_ADMISSION_TIMEOUT`. `scope: 'process'` (the default) counts this process's attempts; `'machine'` those of
      * every process on the machine that shares the job store, its detached runners included, which hold leases in it.
+     * With `store` on D1 or a Durable Object the default is `'machine'` and `'process'` is refused: `concurrency` is
+     * then the number for all isolates together, not for each one. `memoryMb` is refused on Cloudflare Workers.
      */
     admission?: {
       concurrency?: number;

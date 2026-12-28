@@ -101,3 +101,21 @@ describe.each<JobsStoreType>(['cloudflare-d1', 'cloudflare-durable-object'])(
     }, 60_000);
   },
 );
+
+describe('jobs.admission on a Worker', () => {
+  it.each([
+    ['memoryMb', { concurrency: 1, memoryMb: 1 }, 'jobs.admission.memoryMb needs a runtime that tells how much'],
+    ["scope 'process'", { concurrency: 1, scope: 'process' as const }, "jobs.admission.scope 'process' can't be used"],
+  ])(
+    'refuses %s at the start',
+    async (_option, admission, reason) => {
+      const worker = await JobsWorker.start(bundleDir, 'cloudflare-d1', admission);
+      try {
+        await expect(worker.callTool('execute_job', { name: 'report', input: { ms: 1 } })).rejects.toThrow(reason);
+      } finally {
+        await worker.dispose();
+      }
+    },
+    30_000,
+  );
+});

@@ -7,7 +7,10 @@ import { createEdgeMcp } from '@frontmcp/edge';
 import { App, Job, JobContext, Tool, ToolContext, z } from '@frontmcp/sdk';
 import { createStorage } from '@frontmcp/utils';
 
-const { STORE_TYPE: type } = env as unknown as { STORE_TYPE: 'cloudflare-d1' | 'cloudflare-durable-object' };
+const { STORE_TYPE: type, ADMISSION: admission } = env as unknown as {
+  STORE_TYPE: 'cloudflare-d1' | 'cloudflare-durable-object';
+  ADMISSION: { concurrency: number; memoryMb?: number; scope?: 'process' };
+};
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -63,7 +66,7 @@ const mcp = createEdgeMcp({
   http: { entryPath: '/mcp' },
   auth: { mode: 'static', tokens: ['desk-key', 'other-desk-key'] },
   tasks: { enabled: false },
-  jobs: { enabled: true, store: { type }, admission: { concurrency: 1, scope: 'machine', maxWaitMs: 20_000 } },
+  jobs: { enabled: true, store: { type }, admission: { ...admission, maxWaitMs: 20_000 } },
   idempotency: { store: { type } },
 });
 
