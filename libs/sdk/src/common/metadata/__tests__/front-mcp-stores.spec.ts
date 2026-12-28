@@ -5,6 +5,8 @@ const stores = {
   pubsub: { host: 'pubsub' },
   sqlite: { path: '/data/sessions.sqlite' },
   jobs: { enabled: true, store: { redis: { url: 'redis://jobs:6379' } } },
+  idempotency: { ttl: 60, store: { type: 'cloudflare-d1' } },
+  events: { enabled: true, store: { sqlite: { path: '/data/events.sqlite' } } },
   tasks: { enabled: true, redis: { url: 'redis://tasks:6379' }, sqlite: { path: '/data/tasks.sqlite' } },
   transport: {
     protocol: 'legacy',
@@ -25,6 +27,8 @@ describe('the store settings of a server config', () => {
     expect(withoutStores({ info: { name: 'stores' }, ...stores })).toEqual({
       info: { name: 'stores' },
       jobs: { enabled: true, store: undefined },
+      idempotency: { ttl: 60, store: undefined },
+      events: { enabled: true, store: undefined },
       tasks: { enabled: true, redis: undefined, sqlite: undefined },
       transport: { protocol: 'legacy', persistence: undefined, eventStore: undefined },
       elicitation: { enabled: true, redis: undefined },

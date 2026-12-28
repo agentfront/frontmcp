@@ -4,6 +4,8 @@ const STORE_SETTINGS: ReadonlyArray<readonly [string, string?]> = [
   ['pubsub'],
   ['sqlite'],
   ['jobs', 'store'],
+  ['idempotency', 'store'],
+  ['events', 'store'],
   ['tasks', 'redis'],
   ['tasks', 'sqlite'],
   ['transport', 'persistence'],

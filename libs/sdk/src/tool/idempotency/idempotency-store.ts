@@ -54,6 +54,9 @@ export function idempotencyStorageConfig({ idempotency, redis, sqlite }: Idempot
 export async function openIdempotencyLedger(
   sources: IdempotencyStoreSources,
 ): Promise<{ ledger: IdempotencyLedger; close: () => Promise<void> }> {
-  const storage = await createStorage(idempotencyStorageConfig(sources));
+  const config = idempotencyStorageConfig(sources);
+  const storage = await createStorage(config);
+  // Only a statement looks for a Worker's binding
+  if (config.type?.startsWith('cloudflare-')) await storage.get('start');
   return { ledger: new IdempotencyLedger(storage), close: () => storage.disconnect() };
 }

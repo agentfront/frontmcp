@@ -15,6 +15,7 @@ import {
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, IDEMPOTENCY_KEY_META, Job, JobContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
 const ALICE = 'alice-key';
 const BOB = 'bob-key';
@@ -104,22 +105,25 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('jobs.store and id
     expect(await charge(second, BOB)).toMatchObject({ structuredContent: { charge: 2, amount: 40 } });
   });
 
-  it('stops the start when the Worker has no such binding, and names it with its wrangler.toml section', async () => {
+  it.each([
+    ['jobs.store', { jobs: options.jobs }],
+    ['idempotency.store', { idempotency: options.idempotency, jobs: { enabled: false } }],
+  ])('stops the start when the Worker lacks the binding of %s, and names it', async (_option, storeOptions) => {
     setWorkerBindings({});
 
-    await expect(startServer({ jobs: options.jobs })).rejects.toThrow(
+    await expect(startServer(storeOptions)).rejects.toThrow(
       /the Worker has no binding "FRONTMCP_(DB|STORE)"\. Declare it in wrangler\.toml \(\[\[/,
     );
   });
 
-  it('runs no idempotent tool while the Worker has no such binding', async () => {
+  it('is read by a build without the binding', async () => {
     setWorkerBindings({});
-    const server = await startServer({ idempotency: options.idempotency, jobs: { enabled: false } });
+    const config = { info: { name: 'desk', version: '1.0.0' }, apps: [DeskApp], ...options } as FrontMcpConfigInput;
 
-    const answer = await callTool(server, ALICE, 'charge', { amount: 40 }, { [IDEMPOTENCY_KEY_META]: 'order-1' });
+    const server = await FrontMcpInstance.createForManifest(config);
 
-    expect(answer).toMatchObject({ isError: true });
-    expect(charges).toBe(0);
+    expect(server.getScopes()).toHaveLength(1);
+    await server.shutdown();
   });
 });
 
