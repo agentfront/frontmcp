@@ -5,6 +5,12 @@ import { App, FrontMcp, LoopbackTokenAuth, questionSubjectOf, Tool, ToolContext,
 /** The signing keys of the identity provider, which the e2e spec gives as a variable of the Worker. */
 const providerKeys = JSON.parse(process.env['FIXTURE_JWKS'] ?? '{"keys":[]}');
 
+/** Where the questions are kept: the e2e spec runs the Worker on each store. */
+const storage =
+  process.env['FIXTURE_STORE'] === 'cloudflare-durable-object'
+    ? { type: 'cloudflare-durable-object' as const }
+    : { type: 'cloudflare-d1' as const };
+
 const approval = z.object({ approve: z.boolean() });
 
 @Tool({ name: 'confirm', description: 'Ask the client', inputSchema: {} })
@@ -34,7 +40,7 @@ class ApproveDeployTool extends ToolContext {
 class InboxCodeTool extends ToolContext {
   async execute() {
     const subject = questionSubjectOf(this.tryGetContext()?.authInfo);
-    return { subject, ...this.get(LoopbackTokenAuth).createCode({ subject }) };
+    return { subject, ...(await this.get(LoopbackTokenAuth).issueCode({ subject })) };
   }
 }
 
@@ -53,7 +59,7 @@ class CfElicitationApp {}
     requireAudience: false,
     tenant: 'org_id',
   },
-  elicitation: { enabled: true, persistent: { storage: { type: 'cloudflare-d1' } } },
+  elicitation: { enabled: true, persistent: { storage } },
 })
 class CfElicitationServer {}
 

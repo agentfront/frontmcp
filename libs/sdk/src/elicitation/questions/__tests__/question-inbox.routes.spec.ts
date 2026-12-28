@@ -222,7 +222,7 @@ describe('the question inbox on a Cloudflare store, which tells no other request
       elicitation: { enabled: true, persistent: { storage } },
     });
     const scope = instance.getScopes()[0] as Scope;
-    const { code } = scope.providers.get(LoopbackTokenAuth).createCode({ subject: 'principal:alice' });
+    const { code } = await scope.providers.get(LoopbackTokenAuth).issueCode({ subject: 'principal:alice' });
     const login = await handler(
       new Request(`${ORIGIN}/_frontmcp/people/login`, {
         method: 'POST',
@@ -264,13 +264,16 @@ describe('printQuestionInboxLink', () => {
   const stderrIsTerminal = process.stderr.isTTY;
   const context = (
     authInfo: unknown,
-    options: { withPeople?: boolean; inboxLinks?: string; questions?: boolean } = {},
+    options: { withPeople?: boolean; inboxLinks?: string; questions?: boolean; cloudflareStorage?: object } = {},
   ) =>
     ({
       tryGet: () => (options.withPeople === false ? undefined : people),
       tryGetContext: () => ({ authInfo }),
       scope: {
-        persistentQuestions: options.questions === false ? undefined : { inboxLinks: options.inboxLinks ?? 'terminal' },
+        persistentQuestions:
+          options.questions === false
+            ? undefined
+            : { inboxLinks: options.inboxLinks ?? 'terminal', cloudflareStorage: options.cloudflareStorage },
       },
     }) as never;
   let printed: string[];
@@ -310,6 +313,15 @@ describe('printQuestionInboxLink', () => {
     expect(printed).toEqual([]);
     printQuestionInboxLink(context({ user: { sub: 'alice' } }, { inboxLinks: 'stderr' }));
     expect(printed.join('')).toContain('question inbox sign-in link: /_frontmcp/people/login?code=');
+  });
+
+  it('prints nothing on a Cloudflare store, whose stderr is a log, and names the code to send instead', () => {
+    const options = { inboxLinks: 'stderr', cloudflareStorage: { type: 'cloudflare-d1' } };
+
+    expect(() => printQuestionInboxLink(context({ user: { sub: 'alice' } }, options))).toThrow(
+      /LoopbackTokenAuth\.issueCode\(\{ subject/,
+    );
+    expect(printed).toEqual([]);
   });
 
   it("prints nothing with inboxLinks 'off'", () => {

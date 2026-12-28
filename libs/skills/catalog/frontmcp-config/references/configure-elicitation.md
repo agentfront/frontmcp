@@ -88,6 +88,32 @@ binding to `wrangler.toml`. Without it the Worker does not start: `the cloudflar
 name of the binding. The store takes the options of `tasks.storage`. Cloudflare KV and Upstash are refused for
 persistent questions: neither changes a value in one step, so an answer could count twice.
 
+**Signing a person in to the inbox of a Worker.** A Worker has no terminal, and its stderr is a log, so it prints no
+link and no startup token (`printQuestionInboxLink()` fails with `ElicitationNotSupportedError`). A tool sends the
+caller's person a one-time code by a channel of its own, a mail or a chat message, and never returns it to the client:
+
+```typescript
+import { LoopbackTokenAuth, questionSubjectOf, Tool, ToolContext, z } from '@frontmcp/sdk';
+
+@Tool({ name: 'send_inbox_link', inputSchema: {}, outputSchema: { expiresAt: z.number() } })
+class SendInboxLinkTool extends ToolContext {
+  async execute() {
+    const subject = questionSubjectOf(this.tryGetContext()?.authInfo);
+    const { code, expiresAt } = await this.get(LoopbackTokenAuth).issueCode({ subject });
+    const link = `https://my-worker.example.com/_frontmcp/people/login?code=${code}&next=/_frontmcp/inbox`;
+    await this.get(MAILER).sendToCaller(link);
+    return { expiresAt };
+  }
+}
+```
+
+The codes and the people's sessions are kept beside the questions, in the same D1 database or Durable Object, so a code
+made at one isolate signs the person in at another, once, and a deployment signs nobody out. Only digests of them are
+stored, and with `MCP_SESSION_SECRET` (or `MCP_ELICITATION_SECRET`) set the rows are encrypted. A code lasts a minute;
+`http: { auth: { people: { mode: 'loopback-token', codeTtlMs: 600_000 } } }` gives a mail ten, the most. `createCode()`
+fails here, since only one isolate would know its code, and so does `people: { store: false }`, at startup. On a Worker
+with no such store, `issueCode()` fails and names the setting.
+
 ## ElicitationOptionsInput
 
 ```typescript
@@ -212,13 +238,14 @@ class InboxLinkTool extends ToolContext {
   and opens no other people page. The caller gets only `{ expiresAt }`: a code in a tool result would let the agent sign
   in and approve its own question. Another subject gets an empty inbox and `404` for any question id; a person signed in
   with the startup token gets `401`. An app that reaches its people another way (email, a chat) can make the code
-  itself with `LoopbackTokenAuth.createCode({ subject })` and must send it to the person only.
+  itself with `await LoopbackTokenAuth.issueCode({ subject })` (or `createCode({ subject })`, which does not wait for a
+  store and so does not work with questions in D1 or a Durable Object) and must send it to the person only.
 - **Where the link is printed (`persistent.inboxLinks`):** whoever reads the link can answer the caller's questions,
   the agent included. `'terminal'` (default) prints it on stderr only while stderr is a terminal; with stderr going to a
   pipe or a file (a stdio MCP client's log, `frontmcp dev --stdio`'s bridge log, an agent that started the server and
   reads its output, a log collector) `printQuestionInboxLink()` fails with `ElicitationNotSupportedError` and prints
   nothing. `'stderr'` prints it there anyway (stderr only the person reads, such as `docker logs` on their machine);
-  `'off'` never prints, for apps that send `createCode({ subject })` codes themselves. An agent that runs commands as the
+  `'off'` never prints, for apps that send `issueCode({ subject })` codes themselves. An agent that runs commands as the
   OS user of the server can read its terminal, its store and its environment, and so answer its own questions whatever
   this setting: give such an agent no persistent approvals, or run the server as another user.
 - **The inbox (`auth: 'subject'` routes):** `GET /_frontmcp/inbox` (a page), `GET /_frontmcp/questions` (JSON,
@@ -366,6 +393,7 @@ frontmcp dev
 | Tool hangs indefinitely waiting for user response                         | No timeout configured and user never responds                                     | Implement a timeout or cancellation mechanism in the tool logic to handle non-responsive users                              |
 | `QuestionPendingError` from a persistent question                         | The call stopped waiting before anyone answered                                   | Answer in the inbox, then call again with the same `persist.key`: that call gets the answer                                 |
 | The inbox is empty for the person                                         | They signed in for another caller                                                 | Open the link `printQuestionInboxLink(this)` printed for a call of the caller that asked                                    |
+| `printQuestionInboxLink()`: a Worker has no terminal                      | The questions are in D1 or a Durable Object, and a Worker's stderr is its log     | Send the person a code of `await this.get(LoopbackTokenAuth).issueCode({ subject })` yourself                               |
 | `printQuestionInboxLink()`: stderr is not a terminal                      | `inboxLinks: 'terminal'` and the server's stderr is a pipe or a file              | Run the server in a terminal, or set `inboxLinks: 'stderr'` when only the person reads that output                          |
 
 ## Examples

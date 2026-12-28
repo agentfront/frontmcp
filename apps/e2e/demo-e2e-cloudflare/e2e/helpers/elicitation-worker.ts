@@ -13,6 +13,7 @@ const FRONTMCP_BIN = join(ROOT_DIR, 'libs', 'cli', 'dist', 'src', 'core', 'cli.j
 const WRANGLER_BIN = join(ROOT_DIR, 'node_modules', '.bin', 'wrangler');
 const PROVIDER = 'https://idp.example.com';
 const SESSION_CLASS = 'FrontMcpSession';
+const STORE_CLASS = 'FrontMcpStore';
 const REPLICAS = ['replica-1', 'replica-2'] as const;
 const REPLICA_HEADER = 'x-e2e-replica';
 
@@ -34,6 +35,8 @@ export const PUBLIC_ORIGIN = 'https://desk.example.com';
 export type Replica = (typeof REPLICAS)[number];
 
 export interface WorkerSettings {
+  /** The store of the persistent questions. @default 'cloudflare-d1' */
+  store?: 'cloudflare-d1' | 'cloudflare-durable-object';
   /** `false` deploys the Worker without its D1 binding. */
   hasDatabase?: boolean;
 }
@@ -79,7 +82,7 @@ export function messagesOf(response: Response): () => Promise<RpcMessage | undef
 /**
  * The elicitation fixture, built with `frontmcp build --target cloudflare`, bundled by `wrangler deploy --dry-run` as it
  * would be deployed, and run in workerd as two replicas: two isolates with memory of their own that share the D1
- * database and the session Durable Objects, as the isolates of a deployed Worker do.
+ * database and the Durable Objects, as the isolates of a deployed Worker do.
  */
 export class ElicitationWorker {
   private miniflare?: Miniflare;
@@ -127,8 +130,13 @@ export class ElicitationWorker {
   }
 
   /** Starts fresh isolates on the stored data, as a new deployment does. */
-  async boot({ hasDatabase = true }: WorkerSettings = {}): Promise<void> {
+  async boot({ store = 'cloudflare-d1', hasDatabase = true }: WorkerSettings = {}): Promise<void> {
     await this.miniflare?.dispose();
+    const durableObject = (className: string, name: Replica) => ({
+      className,
+      useSQLite: true,
+      ...(name === REPLICAS[0] ? {} : { scriptName: REPLICAS[0] }),
+    });
     const replica = (name: Replica) => ({
       name,
       modulesRoot: this.bundleDir,
@@ -137,16 +145,14 @@ export class ElicitationWorker {
       compatibilityFlags: ['nodejs_compat', 'nodejs_compat_populate_process_env'],
       d1Databases: hasDatabase ? { FRONTMCP_DB: 'questions' } : {},
       durableObjects: {
-        FRONTMCP_SESSIONS: {
-          className: SESSION_CLASS,
-          useSQLite: true,
-          ...(name === REPLICAS[0] ? {} : { scriptName: REPLICAS[0] }),
-        },
+        FRONTMCP_SESSIONS: durableObject(SESSION_CLASS, name),
+        FRONTMCP_STORE: durableObject(STORE_CLASS, name),
       },
       bindings: {
         NODE_ENV: 'production',
         MCP_SESSION_SECRET: 'elicitation-e2e-session-secret-0123456789',
         FIXTURE_JWKS: this.jwks,
+        FIXTURE_STORE: store,
       },
     });
     this.miniflare = new Miniflare(

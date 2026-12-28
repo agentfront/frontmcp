@@ -1,6 +1,6 @@
 /**
  * E2E: `elicitation` on a deployed-shape Cloudflare Worker with two isolates, sessions in a Durable Object and persistent
- * questions in D1.
+ * questions in D1, or in a Durable Object.
  *
  * A client on 2026-07-28 gets a question in the result of its call, a client on 2025-06-18 on the stream of its call,
  * and one without elicitation answers with `sendElicitationResult`. A persistent question outlives the isolates: it is
@@ -90,10 +90,14 @@ const toolCall = (name: string, args: object = {}) => ({
 const elicitIdOf = (message?: RpcMessage) =>
   (message?.result?._meta as { elicitationPending?: { elicitId: string } } | undefined)?.elicitationPending?.elicitId;
 
-/** Opens the inbox of the caller at `replica`, and answers its question `key`. */
-async function answerInInbox(replica: Replica, key: string, approve: boolean): Promise<number> {
-  const issued = await callTool(replica, 'inbox_code');
-  const cookie = await worker.signIn(replica, issued.result?.structuredContent?.['code']);
+/** Signs the caller's person in at `replica`, with a code the caller got at the other one; the browser's cookie. */
+async function signIn(replica: Replica): Promise<string> {
+  const issued = await callTool(replica === 'replica-1' ? 'replica-2' : 'replica-1', 'inbox_code');
+  return worker.signIn(replica, issued.result?.structuredContent?.['code']);
+}
+
+/** Answers the question `key` in the inbox at `replica`. */
+async function answerInInbox(replica: Replica, cookie: string, key: string, approve: boolean): Promise<number> {
   const inbox = await worker.fetch(replica, '/_frontmcp/questions', { headers: { cookie } });
   const { questions } = (await inbox.json()) as { questions: Array<{ id: string; key: string }> };
   const question = questions.find((listed) => listed.key === key);
@@ -161,35 +165,41 @@ describe('elicitation on a Cloudflare Worker (E2E)', () => {
     const waiting = callTool('replica-1', 'approve_deploy', { version: 'v1', waitMs: 20_000 });
     await new Promise((resolve) => setTimeout(resolve, 1000));
 
-    const status = await answerInInbox('replica-2', 'deploy-v1', true);
+    const status = await answerInInbox('replica-2', await signIn('replica-2'), 'deploy-v1', true);
 
     expect(status).toBe(200);
     expect((await waiting).result?.structuredContent).toEqual({ status: 'accept', approved: true });
   });
 
-  it('keeps a question and its answer over a restart, and gives the answer to one call', async () => {
-    const pending = await callTool('replica-1', 'approve_deploy', { version: 'v2' });
-    await worker.boot();
-    const status = await answerInInbox('replica-2', 'deploy-v2', false);
-    await worker.boot();
+  it.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)(
+    'keeps a question, its answer and the sign-in in %s over a restart, and gives the answer to one call',
+    async (store) => {
+      await worker.boot({ store });
+      const pending = await callTool('replica-1', 'approve_deploy', { version: 'v2' });
+      const cookie = await signIn('replica-1');
+      await worker.boot({ store });
+      const status = await answerInInbox('replica-2', cookie, 'deploy-v2', false);
+      await worker.boot({ store });
 
-    const taken = await callTool('replica-1', 'approve_deploy', { version: 'v2' });
-    const again = await callTool('replica-2', 'approve_deploy', { version: 'v2' });
+      const taken = await callTool('replica-1', 'approve_deploy', { version: 'v2' });
+      const again = await callTool('replica-2', 'approve_deploy', { version: 'v2' });
 
-    expect(pending.result?._meta).toMatchObject({ code: 'QUESTION_PENDING' });
-    expect(status).toBe(200);
-    expect(taken.result?.structuredContent).toEqual({ status: 'accept', approved: false });
-    expect(again.result?._meta).toMatchObject({ code: 'QUESTION_PENDING' });
-  });
+      expect(pending.result?._meta).toMatchObject({ code: 'QUESTION_PENDING' });
+      expect(status).toBe(200);
+      expect(taken.result?.structuredContent).toEqual({ status: 'accept', approved: false });
+      expect(again.result?._meta).toMatchObject({ code: 'QUESTION_PENDING' });
+    },
+  );
 
   it('keeps the question of a call whose request ended while it waited, for the next call', async () => {
+    await worker.boot();
     const leaving = new AbortController();
     const waiting = callTool('replica-1', 'approve_deploy', { version: 'v3', waitMs: 60_000 }, {}, leaving.signal);
     const left = waiting.catch(() => 'left');
     await new Promise((resolve) => setTimeout(resolve, 1000));
     leaving.abort();
 
-    const status = await answerInInbox('replica-2', 'deploy-v3', true);
+    const status = await answerInInbox('replica-2', await signIn('replica-2'), 'deploy-v3', true);
     const taken = await callTool('replica-2', 'approve_deploy', { version: 'v3' });
 
     expect(await left).toBe('left');
@@ -199,8 +209,7 @@ describe('elicitation on a Cloudflare Worker (E2E)', () => {
 
   it('gives an open inbox page the current questions, and tells it when to come back', async () => {
     await callTool('replica-1', 'approve_deploy', { version: 'v4' });
-    const issued = await callTool('replica-2', 'inbox_code');
-    const cookie = await worker.signIn('replica-2', issued.result?.structuredContent?.['code']);
+    const cookie = await signIn('replica-2');
 
     const page = await worker.fetch('replica-2', '/_frontmcp/inbox', { headers: { cookie } });
     const events = await worker.fetch('replica-2', '/_frontmcp/questions/events', {
@@ -210,6 +219,20 @@ describe('elicitation on a Cloudflare Worker (E2E)', () => {
     expect([page.status, events.status]).toEqual([200, 200]);
     expect(events.headers.get('content-type')).toContain('text/event-stream');
     expect(await events.text()).toMatch(/^retry: 3000\ndata: .*"key":"deploy-v4"/);
+  });
+
+  it('opens the inbox with a code made in a session, once, and never prints a code or a token', async () => {
+    const send = await openSession({ elicitation: {} });
+    const issued = await messagesOf(await send('replica-1', toolCall('inbox_code')))();
+    const code = issued?.result?.structuredContent?.['code'];
+
+    const cookie = await worker.signIn('replica-2', code);
+    const inbox = await worker.fetch('replica-1', '/_frontmcp/questions', { headers: { cookie } });
+
+    expect(inbox.status).toBe(200);
+    await expect(worker.signIn('replica-1', code)).rejects.toThrow('sign-in answered 401');
+    expect(worker.log).not.toContain(String(code));
+    expect(worker.log).not.toContain('people sign-in token');
   });
 
   it('does not start without the binding of its store, names it, and starts once it is there', async () => {

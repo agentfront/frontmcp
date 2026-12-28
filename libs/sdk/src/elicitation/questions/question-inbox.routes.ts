@@ -58,7 +58,8 @@ function stderrIsTerminal(): boolean {
  * stderr, where the person at the machine reads it, as they read the startup token. The person who opens it, in a
  * browser or with `frontmcp inbox`, sees and answers that caller's questions, and no one else's. The caller gets only
  * the link's expiry. By default (`elicitation.persistent.inboxLinks: 'terminal'`) the link is printed only while stderr
- * is a terminal: stderr that goes to a log, an MCP client or an agent would let its reader answer the questions.
+ * is a terminal: stderr that goes to a log, an MCP client or an agent would let its reader answer the questions. On a
+ * Cloudflare store it is refused, since a Worker's stderr is its log: send the person an `issueCode({ subject })` code.
  */
 export function printQuestionInboxLink(context: ExecutionContextBase): { expiresAt: number } {
   const people = context.tryGet(LoopbackTokenAuth);
@@ -68,6 +69,12 @@ export function printQuestionInboxLink(context: ExecutionContextBase): { expires
   if (questions.inboxLinks === 'off') {
     throw new ElicitationNotSupportedError(
       "Inbox links are off (elicitation.persistent.inboxLinks: 'off'): send createCode({ subject }) codes yourself",
+    );
+  }
+  if (questions.cloudflareStorage) {
+    throw new ElicitationNotSupportedError(
+      "A Worker has no terminal to print an inbox link on, and its log is no place for one: send the caller's person " +
+        'a code of await LoopbackTokenAuth.issueCode({ subject: questionSubjectOf(authInfo) }) yourself',
     );
   }
   if (questions.inboxLinks === 'terminal' && !stderrIsTerminal()) {

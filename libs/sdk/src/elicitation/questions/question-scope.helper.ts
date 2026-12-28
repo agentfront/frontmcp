@@ -111,6 +111,8 @@ export interface PersistentQuestions {
   store: QuestionStore;
   ttlMs: number;
   type: QuestionStoreResult['type'];
+  /** The Cloudflare store the questions are in, which keeps the sign-ins to their inbox too. */
+  cloudflareStorage?: PersistentQuestionsStorage;
   inboxLinks: InboxLinks;
   /** For a session held here, a check of whether it has since been ended through another instance. */
   sessionEndCheck?: (sessionId: string) => (() => Promise<boolean>) | undefined;
@@ -141,6 +143,7 @@ export async function openPersistentQuestions(options: {
   return {
     store,
     type,
+    ...(isCloudflareStorage(type) ? { cloudflareStorage: storage } : {}),
     ttlMs: settings.ttlMs ?? DEFAULT_QUESTION_TTL_MS,
     inboxLinks: settings.inboxLinks ?? 'terminal',
   };

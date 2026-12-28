@@ -1,6 +1,7 @@
 import {
   LoopbackTokenAuth,
   peopleAuthOptionsSchema,
+  StoredLoopbackTokenAuth,
   type AuthoritiesMetadata,
   type PeopleStartupToken,
 } from '@frontmcp/auth';
@@ -21,7 +22,6 @@ import {
   type HttpRouteSseOptions,
   type ProviderRegistryInterface,
 } from '../common';
-import { isCloudflareStorage } from '../elicitation/cloudflare-storage';
 import { questionInboxRoutes } from '../elicitation/questions/question-inbox.routes';
 import { InvalidHttpRouteError, InvalidPeopleAuthOptionsError } from '../errors';
 import { matchRoutePath } from '../flows/flow.http-path';
@@ -32,7 +32,7 @@ import type { Scope } from '../scope/scope.instance';
 import { assertNotReserved, computeReservedPaths } from '../server/custom-routes.helper';
 import { webhookWorkflows } from '../workflow/trigger/workflow-triggers';
 import { workflowWebhookRoutes, type WorkflowWebhookRoute } from '../workflow/trigger/workflow-webhook.routes';
-import { openPeopleSessionStore, peopleStoreBackend } from './people-session-store';
+import { openPeopleSessionStore, openPeopleSignInStore, peopleStoreBackend } from './people-session-store';
 import type { SseRouteStream } from './sse-route.stream';
 
 export interface HttpRouteEntry {
@@ -131,6 +131,19 @@ async function createPeopleAuth(
   const parsed = peopleAuthOptionsSchema().safeParse(option);
   if (!parsed.success) throw new InvalidPeopleAuthOptionsError(parsed.error.issues.map((issue) => issue.message));
   const { logger } = scope;
+  const cloudflareStorage = scope.persistentQuestions?.cloudflareStorage;
+  if (cloudflareStorage) {
+    if (parsed.data.store === false) {
+      throw new InvalidPeopleAuthOptionsError([
+        'store: false keeps sign-ins in the memory of one isolate, so nobody could answer the questions in ' +
+          `${cloudflareStorage.type}: leave store out`,
+      ]);
+    }
+    const signIns = await openPeopleSignInStore(cloudflareStorage, scope.metadata.info.name);
+    scope.onDispose(() => signIns.close());
+    // Its startup token is not printed: a Worker has no terminal, and whoever reads its log could sign in with it
+    return new StoredLoopbackTokenAuth(parsed.data, signIns.store);
+  }
   const kept = await openPeopleSessionStore(
     parsed.data,
     { redis: scope.metadata.redis, sqlite, tokenStorage: scope.auth?.tokenStorageAdapter },
@@ -231,9 +244,7 @@ export async function attachHttpRoutes(
   const builtInRoutes = [
     ...PEOPLE_SIGN_IN_ROUTES,
     ...(people ? [peopleLogoutRoute(people.options.cookiePath ?? '/')] : []),
-    ...(questions
-      ? questionInboxRoutes(questions.store, { tellsOfChanges: !isCloudflareStorage(questions.type) })
-      : []),
+    ...(questions ? questionInboxRoutes(questions.store, { tellsOfChanges: !questions.cloudflareStorage }) : []),
   ];
   const builtIn = people ? builtInRoutes.map((target) => ({ target, providers: scope.providers })) : [];
   const reserved = computeReservedPaths(scope.entryPath, scope.routeBase, servedHealthPaths(scope.metadata.health));

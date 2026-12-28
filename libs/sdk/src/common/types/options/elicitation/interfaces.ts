@@ -40,7 +40,8 @@ export interface PersistentQuestionsOptionsInterface {
    * Where `printQuestionInboxLink()` prints a sign-in link, whose reader can answer the caller's questions. `'terminal'`
    * prints it on stderr only while stderr is a terminal, so it never lands in a log, or in output an MCP client or an
    * agent captured from this server; `'stderr'` prints it there always; `'off'` never (send
-   * `LoopbackTokenAuth.createCode({ subject })` codes to the person yourself). @default 'terminal'
+   * `await LoopbackTokenAuth.issueCode({ subject })` codes to the person yourself), nor with `storage` in Cloudflare D1
+   * or a Durable Object. @default 'terminal'
    */
   inboxLinks?: InboxLinks;
 }

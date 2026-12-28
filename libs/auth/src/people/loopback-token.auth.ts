@@ -1,4 +1,11 @@
-import { base64urlEncode, randomBytes, sha256, timingSafeEqual, type StorageAdapter } from '@frontmcp/utils';
+import {
+  base64urlEncode,
+  isEdgeRuntime,
+  randomBytes,
+  sha256,
+  timingSafeEqual,
+  type StorageAdapter,
+} from '@frontmcp/utils';
 
 import type { PeopleAuthOptions } from './people-auth.options';
 
@@ -18,7 +25,13 @@ export interface PeopleSignInRefusal {
   reason: 'invalid' | 'locked';
 }
 
-export type PeopleCodeIssue = { ok: true; code: string; expiresAt: number } | PeopleSignInRefusal;
+/** A one-time sign-in code, for one person. */
+export interface PeopleSignInCode {
+  code: string;
+  expiresAt: number;
+}
+
+export type PeopleCodeIssue = ({ ok: true } & PeopleSignInCode) | PeopleSignInRefusal;
 
 export type PeopleSessionIssue = { ok: true; cookieValue: string; expiresAt: number } | PeopleSignInRefusal;
 
@@ -57,7 +70,7 @@ const INVALID: PeopleSignInRefusal = { ok: false, reason: 'invalid' };
 const LOCKED: PeopleSignInRefusal = { ok: false, reason: 'locked' };
 const MAX_TRACKED_CLIENTS = 1024;
 
-function newSecret(): string {
+export function newSecret(): string {
   return base64urlEncode(randomBytes(32));
 }
 
@@ -79,12 +92,25 @@ function isSubject(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-/** A session is kept under the digest of its cookie value, never the value itself. */
-function sessionKey(digest: Uint8Array): string {
-  return `session:${base64urlEncode(digest)}`;
+/** A session, or a code, is kept under the digest of the value its holder presents, never the value itself. */
+export function secretKey(purpose: 'code' | 'session', digest: Uint8Array): string {
+  return `${purpose}:${base64urlEncode(digest)}`;
 }
 
-function keptSession(raw: string | null): PeopleSession | undefined {
+function sessionKey(digest: Uint8Array): string {
+  return secretKey('session', digest);
+}
+
+/** A fresh code; naming a `subject` that is not a non-empty string throws, so it is never a code for none. */
+export function newCode(options: { subject?: string }, ttlMs: number): PeopleSignInCode & { subject?: string } {
+  const { subject } = options;
+  if ('subject' in options && !isSubject(subject)) {
+    throw new TypeError('createCode({ subject }) needs a non-empty string subject; leave subject out for none');
+  }
+  return { code: newSecret(), expiresAt: Date.now() + ttlMs, ...(subject === undefined ? {} : { subject }) };
+}
+
+export function keptSession(raw: string | null): PeopleSession | undefined {
   if (raw === null) return undefined;
   try {
     const { expiresAt, subject } = JSON.parse(raw) as { expiresAt?: unknown; subject?: unknown };
@@ -106,7 +132,7 @@ export class LoopbackTokenAuth {
   private readonly tokenDigest: Uint8Array;
   private codes: StoredSecret[] = [];
   private sessions: StoredSecret[] = [];
-  private readonly failures = new Map<string, ClientFailures>();
+  protected readonly failures = new Map<string, ClientFailures>();
   private readonly writes = new Set<Promise<void>>();
   /** By store key, the signed-out sessions whose removal from the store has not succeeded yet. */
   private readonly revoked = new Map<string, Revocation>();
@@ -136,16 +162,24 @@ export class LoopbackTokenAuth {
    * signs the person in for that subject only; a code without one, such as the token's, for none. Naming a `subject`
    * that is not a non-empty string throws, so a caller whose subject is missing never gets the second kind.
    */
-  createCode(options: { subject?: string } = {}): { code: string; expiresAt: number } {
-    const named = 'subject' in options;
-    const { subject } = options;
-    if (named && !isSubject(subject)) {
-      throw new TypeError('createCode({ subject }) needs a non-empty string subject; leave subject out for none');
+  createCode(options: { subject?: string } = {}): PeopleSignInCode {
+    const { code, ...kept } = newCode(options, this.options.codeTtlMs);
+    this.codes = [...unexpired(this.codes), { digest: sha256(code), ...kept }];
+    return { code, expiresAt: kept.expiresAt };
+  }
+
+  /**
+   * {@link createCode} for any server: it resolves once every instance of the server takes the code. On an edge runtime
+   * without a store for codes it rejects, since the person's browser may reach another isolate than the caller did.
+   */
+  async issueCode(options: { subject?: string } = {}): Promise<PeopleSignInCode> {
+    if (isEdgeRuntime()) {
+      throw new Error(
+        'A sign-in code would work in this isolate only: on Cloudflare Workers, set elicitation.persistent.storage to ' +
+          "{ type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }, which keeps codes and sessions too",
+      );
     }
-    const code = newSecret();
-    const expiresAt = Date.now() + this.options.codeTtlMs;
-    this.codes = [...unexpired(this.codes), { digest: sha256(code), expiresAt, ...(named ? { subject } : {}) }];
-    return { code, expiresAt };
+    return this.createCode(options);
   }
 
   /**
@@ -175,6 +209,13 @@ export class LoopbackTokenAuth {
     this.sessions = [...unexpired(this.sessions), session];
     this.keep(session);
     return { ok: true, cookieValue, expiresAt };
+  }
+
+  /** {@link exchangeCode}, resolved once the session is kept in the store, if there is one. */
+  async redeemCode(presented: string | undefined, client: string): Promise<PeopleSessionIssue> {
+    const issued = this.exchangeCode(presented, client);
+    if (issued.ok) await this.flush();
+    return issued;
   }
 
   /**
@@ -246,6 +287,12 @@ export class LoopbackTokenAuth {
       this.revoked.set(key, { expiresAt, removing: false, madeHere: known !== undefined });
     }
     this.removeKept(key);
+  }
+
+  /** {@link endSession}, resolved once the store, if there is one, was told. */
+  async signOut(presented: string | undefined): Promise<void> {
+    this.endSession(presented);
+    await this.flush();
   }
 
   /**
@@ -358,7 +405,7 @@ export class LoopbackTokenAuth {
     return (this.failures.get(client)?.lockedUntil ?? 0) > Date.now();
   }
 
-  private refuse(client: string): PeopleSignInRefusal {
+  protected refuse(client: string): PeopleSignInRefusal {
     if (this.isLocked(client)) return LOCKED;
     const now = Date.now();
     const { maxFailedAttempts, lockoutMs } = this.options;

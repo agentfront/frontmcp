@@ -1,4 +1,4 @@
-import type { PeopleAuthOptions } from '@frontmcp/auth';
+import type { PeopleAuthOptions, PeopleSignInStore } from '@frontmcp/auth';
 import {
   createNamespacedStorage,
   createStorage,
@@ -8,6 +8,12 @@ import {
 } from '@frontmcp/utils';
 
 import { isRedisConnectionOptions, redisOptionsSchema, redisStorageConfigOf, type FrontMcpLogger } from '../common';
+import { serverKeyPart } from '../common/utils/server-keys.utils';
+import {
+  deserializeAndDecrypt,
+  encryptAndSerialize,
+  getElicitationSecret,
+} from '../elicitation/store/elicitation-encryption';
 
 const DEFAULT_KEY_PREFIX = 'mcp:';
 
@@ -83,4 +89,31 @@ export async function openPeopleSessionStore(
     );
     return undefined;
   }
+}
+
+/** Encrypts each value for its key, so one that was written, changed or moved without the secret is not there. */
+function encrypted(storage: StorageAdapter, prefix: string, secret: string): PeopleSignInStore {
+  return {
+    get: async (key) => {
+      const raw = await storage.get(key);
+      return raw === null ? null : deserializeAndDecrypt<string>(raw, prefix + key, secret);
+    },
+    set: async (key, value, options) =>
+      storage.set(key, await encryptAndSerialize(value, prefix + key, secret), options),
+    delete: (key) => storage.delete(key),
+  };
+}
+
+/**
+ * Open the store of the persistent questions, a Cloudflare one, for the codes and sessions of the people who answer
+ * them: every isolate of the Worker reads it. Encrypted with the secret of the questions, if there is one.
+ */
+export async function openPeopleSignInStore(
+  storage: StorageConfig,
+  serverName: string,
+): Promise<{ store: PeopleSignInStore; close(): Promise<void> }> {
+  const prefix = `${DEFAULT_KEY_PREFIX}people:${serverKeyPart(serverName)}:`;
+  const opened = await createStorage({ ...storage, prefix, fallback: 'error' });
+  const secret = getElicitationSecret();
+  return { store: secret ? encrypted(opened, prefix, secret) : opened, close: () => opened.disconnect() };
 }

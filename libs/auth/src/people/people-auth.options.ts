@@ -22,7 +22,8 @@ export interface LoopbackTokenPeopleAuthOptions {
   cookieSecure?: boolean;
   /**
    * `false` keeps sessions in memory, so a restart signs everyone out, although the server has a store. Otherwise
-   * sessions are kept in the server's `redis`, else its `sqlite`, else a Redis or SQLite `auth.tokenStorage`.
+   * sessions are kept in the server's `redis`, else its `sqlite`, else a Redis or SQLite `auth.tokenStorage`; with
+   * persistent questions in Cloudflare D1 or a Durable Object, codes and sessions are kept there.
    */
   store?: false;
   /**
