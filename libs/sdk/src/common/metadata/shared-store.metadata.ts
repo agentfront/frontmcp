@@ -107,8 +107,15 @@ function storeConflict(option: string, store: SharedStoreBlocks): string | undef
 
 /** Why the store was refused: the field of its object that is wrong, or the values it takes. */
 function storeError(option: string, kept: string) {
-  return (issue: { code?: string; errors?: Array<Array<{ path: PropertyKey[]; message: string }>> }) => {
+  return (issue: {
+    code?: string;
+    input?: unknown;
+    errors?: Array<Array<{ path: PropertyKey[]; message: string }>>;
+  }) => {
     if (issue.code !== 'invalid_union') return undefined;
+    if ((issue.input as { type?: unknown } | null | undefined)?.type === 'memory') {
+      return `${option}.type takes no 'memory'. To keep ${kept} in memory, write store: false`;
+    }
     const nested = issue.errors?.flat().find((error) => error.path.length > 0);
     if (nested) return `${option}.${nested.path.map(String).join('.')}: ${nested.message}`;
     return (
