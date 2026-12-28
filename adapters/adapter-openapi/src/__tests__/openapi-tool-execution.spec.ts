@@ -15,8 +15,10 @@ jest.mock('../openapi.utils', () => ({
 
 // Mock the security resolver
 jest.mock('../openapi.security', () => ({
-  resolveToolSecurity: jest.fn().mockResolvedValue({ headers: {}, query: {}, cookies: {} }),
-  assertRequestHasCredential: jest.fn(),
+  ...jest.requireActual('../openapi.security'),
+  placeCredentials: jest
+    .fn()
+    .mockResolvedValue([{ credentials: { headers: {}, query: {}, cookies: {} }, needed: [[]] }]),
 }));
 
 // Mock global fetch

@@ -125,6 +125,11 @@ const adapter = new OpenapiAdapter({
 });
 ```
 
+`validate: false` makes tools from a document that fails the check (`Invalid OpenAPI document: …`); the narrower way is an
+overlay that corrects the one place, as the rest of the document is still checked, such as
+`overlays: { overlay: '1.0.0', actions: [{ target: "$.paths['/keys/{id}'].get.parameters[0]", update: { required: true } }] }`
+for a path parameter without `required: true`.
+
 ### Generate Options
 
 Control which tools are generated:
@@ -259,7 +264,7 @@ const adapter = new OpenapiAdapter({
     // Add user ID to all request bodies
     return {
       ...body,
-      userId: ctx.authInfo.user?.id,
+      userId: ctx.authInfo.user?.sub,
       createdBy: ctx.authInfo.user?.email,
     };
   },
@@ -440,11 +445,22 @@ The adapter resolves authentication in this order:
 2. **`authProviderMapper`** with `securitySchemesInInput` - Hybrid: some from input, some from context
 3. **`authProviderMapper`** - Map security schemes to auth providers
 4. **`staticAuth`** - Static credentials; with an `authProviderMapper`, fills what the operation still needs (a mapped value wins)
-5. **`passthroughCallerToken: true`** - Uses `ctx.authInfo.token` when nothing above supplied a credential (off by default: no credentials are sent). Never reached when `staticAuth` is set. It fills only HTTP bearer schemes: it also covers such a scheme when it has no `authProviderMapper` entry (otherwise refused at startup, unless `additionalHeaders` carries its credential or `headersMapper` may set it for a header or cookie scheme), never an API key, basic, OAuth2 or OpenID Connect scheme. An operation is sent only with a credential for one of its own schemes, from any of these, the tool input, `additionalHeaders` or `headersMapper`. A tool-input credential is used for a scheme only when none of the others supplies one: the model chooses it
+5. **`passthroughCallerToken: true`** - Uses `ctx.authInfo.token` when nothing above supplied a credential (off by default: no credentials are sent). Never reached when `staticAuth` is set. It fills only HTTP bearer schemes: it also covers such a scheme when it has no `authProviderMapper` entry (otherwise refused at startup, unless `additionalHeaders` carries its credential or `headersMapper` may set it for a header or cookie scheme), never an API key, basic, OAuth2 or OpenID Connect scheme. An operation is called only with every credential that it needs, or that one of its alternatives needs, from any of these, the tool input, `additionalHeaders` or `headersMapper`. A tool-input credential is used for a scheme only when none of the others supplies one: the model chooses it
 
 With `authProviderMapper`, an operation with alternatives gets the credential of one alternative. For an API that needs an
 app key with every request, set it in `additionalHeaders`. They are added after the credentials: one with the name of a
-credential's header replaces the credential. A `headersMapper` runs after both.
+credential's header replaces the credential. A `headersMapper` runs after both. Where a request lacks a credential,
+also one that the mapper took out, it runs again for the request of the next alternative. Where a function of
+`authProviderMapper` returned a credential, only the first complete alternative is tried, or a request whose credentials
+all come from the mapper. Where no alternative is complete, each one that has a credential is tried, and the mapper can
+complete it, also one with a credential of `staticAuth`. That ends where the mapper takes out a value of
+`authProviderMapper`, or replaces it with one of another form.
+A header that these two set counts as a credential only in the form its scheme names, such as `Bearer …` for a bearer
+scheme. For an API that takes `token …` there, make the scheme an API key with an overlay (`loadOptions.overlays`):
+`{ target: '$.components.securitySchemes.BearerAuth', update: { type: 'apiKey', in: 'header', name: 'Authorization' } }`.
+The credential is then the whole text, also where `authProviderMapper` returns it.
+Where an operation has alternatives, only what `staticAuth` has for the chosen one is sent, also of the cookies that the
+schemes of the operation name.
 Cookies in `staticAuth.cookies` that no security scheme of the document names go out with every request, also beside the
 credential of a caller, except one whose name a returned `Cookie` header already has. Keep the session cookie of an
 account out of them unless a cookie scheme names it.
@@ -463,7 +479,7 @@ Whose account a request uses depends on where its credential comes from:
 - `authProviderMapper`, `securityResolver`, `headersMapper`, `bodyMapper` and `inputTransforms` run for each call and get its context, so they can use the credential of `ctx.authInfo.user`.
 - `passthroughCallerToken: true` sends the token the caller signed in to your server with.
 
-When none of them has a credential for a caller, an operation that needs one fails with `Authentication required for tool '…'` and nothing is sent. An operation without a security scheme is sent for every caller.
+When one is missing for a caller, the call fails with `Authentication required for tool '…'`, which names its scheme, and nothing is sent. An operation without a security scheme is sent for every caller.
 
 ## Real-World Examples
 
@@ -1579,7 +1595,7 @@ When the adapter loads, it:
 | **HIGH** ❌   | `includeSecurityInInput` (`true` or a list)       | User provides auth - High security risk       |
 | **HIGH** ❌   | `passthroughCallerToken: true`                    | The MCP client's own token is sent to the API |
 
-`passthroughCallerToken: true` scores HIGH alongside an `authProviderMapper` too (the token is sent when no mapper function returns a credential); only a `securityResolver`, or a `staticAuth` without an `authProviderMapper`, leaves it unused.
+`passthroughCallerToken: true` scores HIGH alongside an `authProviderMapper` too (the token is sent when no mapper function returns a credential); only a `securityResolver` or a non-empty `staticAuth` leaves it unused.
 
 ### Example: Missing Auth Configuration
 
@@ -1709,6 +1725,7 @@ const adapter = new OpenapiAdapter({
 | Size of a downloaded document          | 10 MB                                      | None                                              |
 | Time for an `inputTransforms` function | 5 seconds                                  | None                                              |
 | Size of a tool's schema                | 25,000 nodes, then it is cut shallower     | `generateOptions.maxSchemaNodes`                  |
+| Size of all generated tools            | 10,000,000 nodes, then the start fails     | `generateOptions.maxTotalSchemaNodes`             |
 | Polling                                | Every 60 seconds, 10 seconds for a request | `polling.intervalMs` and `polling.fetchTimeoutMs` |
 | A poll that fails                      | 3 more tries, after 1, 2 and 4 seconds     | `polling.retry`                                   |
 
@@ -1761,7 +1778,7 @@ headersMapper: (ctx, headers) => {
 
 ### Tools not generated
 
-- Check that your OpenAPI spec is valid (`validate: true`)
+- Check that your OpenAPI spec is valid (`validate: true`). To use one that isn't, see [Load Options](#load-options)
 - Verify `filterFn` isn't excluding all operations
 - Check console for validation errors
 

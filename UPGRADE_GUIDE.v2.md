@@ -252,7 +252,7 @@ Find the entries of an area:
 | Apps, providers and names                                      | BC2-041, BC2-044, BC2-045, BC2-056, BC2-180, BC2-215, BC2-245, BC2-250, BC2-251, BC2-252, BC2-257, BC2-297, BC2-298, BC2-299                                                                                                                                                                                                                                                                                                                                                                                           |
 | Skills                                                         | BC2-008, BC2-252, BC2-263, BC2-266, BC2-272, BC2-314, BC2-315, BC2-318, BC2-319                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | UI and React                                                   | BC2-043, BC2-159, BC2-160, BC2-185, BC2-189, BC2-203, BC2-204, BC2-237, BC2-244, BC2-272, BC2-295, BC2-316                                                                                                                                                                                                                                                                                                                                                                                                             |
-| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353                                                                                           |
+| Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354                                                                                  |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -4436,7 +4436,8 @@ update from a release candidate, let the retries of `idempotent` calls end.
 **Package:** `@frontmcp/adapters, @frontmcp/plugin-skilled-openapi` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-340-a-baseurl-no-request-can-use-stops-the-server-and-an-answer-without-a-body-is-null)
 
 **Applies when:** the server uses `OpenapiAdapter` or `SkilledOpenApiPlugin`, and its `baseUrl` comes from the environment or has a
-`#`, or a client or a transform reads `data` of an answer without a body:
+`#`, its document is very large or has an API key in a header such as `Host`, or a client or a transform reads `data` of an
+answer without a body:
 
 ```bash
 rg -n "OpenapiAdapter|SkilledOpenApiPlugin|compileSkilledBundleFromOpenApi" -g '!node_modules'
@@ -4448,6 +4449,11 @@ rg -n "dataTransforms|data === ''" -g '*.ts' -g '!node_modules'
 `loadOptions.overlays`, when they made a tool in 1.x. Define a security scheme that a startup warning says is not
 defined, in the same way: until then its operations are called without a credential. Give the server of the document as
 `baseUrl` when its URL has a query, and a `baseUrl` to `compileSkilledBundleFromOpenApi()` when it refuses that server.
+Above 10,000,000 schema nodes in all tools together, choose operations or raise `generateOptions.maxTotalSchemaNodes`; give
+each option of `loadOptions` its own type; and take an API key for `Host` or an `X-Forwarded-*` header out of the document
+with an overlay, only its scheme (`$.paths['/orders'].get.security[0].proxyUser`), and set the header with
+`additionalHeaders` when its value is the same for every caller, or with `headersMapper` when it differs by caller. Both
+are set on every request of the adapter: operations that alone may get the value need an adapter of their own.
 Where `includeTags`, `excludeTags` or `excludePaths` choose the operations, compare the tools: `tags` written as a text, and
 paths with a query or a fragment, count there now.
 
@@ -4643,6 +4649,22 @@ rg -n "authProviderMapper|securityResolver|OpenapiAdapter" -g '!node_modules'
 **Change:** for an API that needs an app key with every request, set the key in `additionalHeaders`.
 
 **Verify:** one operation of each kind of `security` in the document answers as before.
+
+#### BC2-354: An OpenAPI operation is called only with every credential it needs
+
+**Package:** `@frontmcp/adapter-openapi` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-354-an-openapi-operation-is-called-only-with-every-credential-it-needs)
+
+**Applies when:** the document has operations with several credentials in one entry of `security`, or with several entries:
+
+```bash
+rg -n "OpenapiAdapter|authProviderMapper|securityResolver|headersMapper" -g '!node_modules'
+```
+
+**Change:** give each credential that the error `Authentication required for tool '…'` names, or take its scheme out of the
+document with `loadOptions.overlays` where the API does not need it. A header that `additionalHeaders` or a `headersMapper`
+sets needs the form its scheme names, such as `Bearer …`. A `headersMapper` can run several times for one call.
+
+**Verify:** one operation of each kind of `security` in the document answers.
 
 ### Removals
 

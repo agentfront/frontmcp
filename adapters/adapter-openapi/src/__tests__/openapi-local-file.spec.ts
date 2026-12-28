@@ -114,6 +114,30 @@ describe('OpenapiAdapter — a spec from a local file', () => {
     expect(JSON.stringify(adapter['generator']?.getDocument())).toContain('petName');
     expect(logger.warn.mock.calls.map(([message]) => String(message)).join('\n')).not.toContain('unresolved');
   });
+
+  it('reads a schema that contains itself in an API over several files', async () => {
+    const folder = { $ref: '#/components/schemas/Folder' };
+    const url = path.join(dir, 'folders.json');
+    const spec = {
+      ...petsSpec({ ...folder, description: 'The top folder' }),
+      components: {
+        schemas: {
+          Folder: {
+            type: 'object',
+            properties: {
+              pet: { $ref: './pet.schema.json' },
+              next: folder,
+              parent: { ...folder, properties: { note: { type: 'string' } } },
+            },
+          },
+        },
+      },
+    };
+    await writeFile(url, JSON.stringify(spec));
+
+    const { names } = await toolNames(url, { loadOptions: { refResolution: { allowedProtocols: ['file'] } } });
+    expect(names).toHaveLength(1);
+  });
 });
 
 describe('OpenapiAdapter — a YAML document from a local file', () => {
