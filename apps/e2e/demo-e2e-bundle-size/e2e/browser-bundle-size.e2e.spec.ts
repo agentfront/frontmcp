@@ -277,8 +277,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +557 and +555: the functions of a schema run as often for a large input as for a small one, 600 bytes of room
   // Then +515 and +516: the static credential of a remote app checked at the start, and the first problems of a large
   // input for schemas of Zod 4.5 and later, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_622_574 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_630_413 },
+  // Then +2,021 and +2,001: questions, jobs, idempotent results and events in the stores of a Cloudflare Worker
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_624_595 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_632_414 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
