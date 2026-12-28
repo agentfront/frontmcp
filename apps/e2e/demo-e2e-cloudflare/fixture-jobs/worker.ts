@@ -41,6 +41,41 @@ class ExportJob extends JobContext {
   }
 }
 
+const openStorage = () => createStorage({ type, fallback: 'error' });
+
+@Job({
+  name: 'transcode',
+  description: 'Keeps the id of its run, waits, and counts its cleanups',
+  inputSchema: { video: z.string(), ms: z.number() },
+  outputSchema: { video: z.string() },
+  cleanup: async (job) => {
+    await wait(300);
+    const { video } = (job as TranscodeJob).input;
+    await (await openStorage()).incr(`cleanups:${video}`);
+  },
+})
+class TranscodeJob extends JobContext {
+  async execute({ video, ms }: { video: string; ms: number }) {
+    await (await openStorage()).set(`transcoding:${video}`, this.runId ?? '');
+    await wait(ms);
+    return { video };
+  }
+}
+
+@Tool({
+  name: 'transcoding',
+  description: 'The run of a video, and how many cleanups it had',
+  inputSchema: { video: z.string() },
+  outputSchema: { runId: z.string(), cleanups: z.number() },
+})
+class TranscodingTool extends ToolContext {
+  async execute({ video }: { video: string }) {
+    const storage = await openStorage();
+    const [runId, cleanups] = await storage.mget([`transcoding:${video}`, `cleanups:${video}`]);
+    return { runId: runId ?? '', cleanups: Number(cleanups ?? 0) };
+  }
+}
+
 @Tool({
   name: 'charge',
   description: 'Counts each run in the store and answers its number',
@@ -50,14 +85,19 @@ class ExportJob extends JobContext {
 })
 class ChargeTool extends ToolContext {
   async execute({ amount, ms }: { amount: number; ms: number }) {
-    const storage = await createStorage({ type, fallback: 'error' });
+    const storage = await openStorage();
     const run = await storage.incr(`charges:${amount}`);
     await wait(ms);
     return { amount, run };
   }
 }
 
-@App({ id: 'cf-jobs-app', name: 'cf-jobs-app', jobs: [ReportJob, ExportJob], tools: [ChargeTool] })
+@App({
+  id: 'cf-jobs-app',
+  name: 'cf-jobs-app',
+  jobs: [ReportJob, ExportJob, TranscodeJob],
+  tools: [ChargeTool, TranscodingTool],
+})
 class CfJobsApp {}
 
 const mcp = createEdgeMcp({

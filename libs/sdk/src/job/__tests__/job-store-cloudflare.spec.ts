@@ -16,6 +16,7 @@ import {
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
 import { App, IDEMPOTENCY_KEY_META, Job, JobContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { createJobStateStore, type JobStateStoreOptions } from '../store/job-state-store.factory';
 import { StorageJobStateStore } from '../store/storage-job-state.store';
 
 const ALICE = 'alice-key';
@@ -101,6 +102,23 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('jobs.store and id
       isError: true,
       _meta: { code: 'JOB_RUN_NOT_FOUND' },
     });
+  });
+
+  it('ends a run whose isolate stopped for who reads it, and leaves the runs of a server of another name', async () => {
+    const own = await startServer(options);
+    const other = await startServer({ ...options, info: { name: 'front-desk', version: '1.0.0' } });
+    const started = await callTool(own, ALICE, 'execute_job', { name: 'report', input: { month: 'May' } });
+    const { runId } = started?.['structuredContent'] as { runId: string };
+    const { store } = await createJobStateStore({ type } as JobStateStoreOptions);
+    await store.updateRun(runId, { state: 'running', runner: { kind: 'inline', id: 'stopped', pid: 200 } });
+
+    await callTool(other, ALICE, 'execute_job', { name: 'report', input: { month: 'June' } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await store.getRun(runId)).toMatchObject({ state: 'running' });
+    expect(await callTool(own, ALICE, 'get_job_status', { runId })).toMatchObject({
+      structuredContent: { state: 'interrupted', error: { name: 'JobInterruptedError' } },
+    });
+    await store.dispose();
   });
 
   it("replays the result of a call another server ran, and runs another caller's", async () => {

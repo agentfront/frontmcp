@@ -2,7 +2,8 @@
  * E2E: `jobs.store` and `idempotency.store` on a Worker's D1 database and Durable Object.
  *
  * Two isolates of one bundle run in workerd on the same stores. They share the runs, the results of idempotent calls
- * and the leases of `jobs.admission`, and both are stopped and started again between the writes and the reads.
+ * and the leases of `jobs.admission`, and both are stopped and started again between the writes and the reads. A run
+ * whose isolate stopped is ended by another one, which runs the cleanup of its job.
  */
 import { rm } from '@frontmcp/utils';
 
@@ -101,6 +102,76 @@ describe.each<JobsStoreType>(['cloudflare-d1', 'cloudflare-durable-object'])(
     }, 60_000);
   },
 );
+
+describe.each<JobsStoreType>(['cloudflare-d1', 'cloudflare-durable-object'])('runs that stopped, on %s', (type) => {
+  const HEARTBEAT_ENDS_AFTER_MS = 31_000;
+  let worker: JobsWorker;
+
+  beforeAll(async () => {
+    worker = await JobsWorker.start(bundleDir, type, { concurrency: 8 });
+  }, 60_000);
+
+  afterAll(async () => {
+    await worker?.dispose();
+  });
+
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const transcode = (video: string, ms: number, options: { isolate?: Isolate } = {}) =>
+    worker.callTool('execute_job', { name: 'transcode', input: { video, ms } }, options);
+
+  const transcoding = async (video: string) => {
+    const { structuredContent } = await worker.callTool('transcoding', { video });
+    return structuredContent as unknown as { runId: string; cleanups: number };
+  };
+
+  /** The run of a video once its job runs. */
+  async function runOf(video: string): Promise<string> {
+    for (;;) {
+      const { runId } = await transcoding(video);
+      if (runId) return runId;
+      await wait(50);
+    }
+  }
+
+  async function statusOf(runId: string, isolate: Isolate = 'isolate-1') {
+    return (await worker.callTool('get_job_status', { runId }, { isolate })).structuredContent;
+  }
+
+  async function cleanupsOf(video: string): Promise<number> {
+    await wait(1_000);
+    return (await transcoding(video)).cleanups;
+  }
+
+  it('end as interrupted with one cleanup, when they are read or another run starts, and a long run goes on', async () => {
+    const stopped = ['read', 'unread'].map((video) => transcode(video, 60_000).catch(() => undefined));
+    const [read, unread] = [await runOf('read'), await runOf('unread')];
+    await worker.restart();
+    await Promise.all(stopped);
+
+    // The first run of the isolate ends early, and its request with it
+    const early = transcode('early', 1_000);
+    await runOf('early');
+    const long = transcode('long', HEARTBEAT_ENDS_AFTER_MS + 6_000);
+    const longRun = await runOf('long');
+    await early;
+    expect(await statusOf(read)).toMatchObject({ state: 'running' });
+
+    await wait(HEARTBEAT_ENDS_AFTER_MS);
+
+    await Promise.all([...ISOLATES, ...ISOLATES].map((isolate) => statusOf(read, isolate)));
+    expect(await statusOf(read)).toMatchObject({ state: 'interrupted', error: { name: 'JobInterruptedError' } });
+    expect(await cleanupsOf('read')).toBe(1);
+    expect(await statusOf(longRun, 'isolate-2')).toMatchObject({ state: 'running' });
+
+    await transcode('next', 100, { isolate: 'isolate-2' });
+    expect(await cleanupsOf('unread')).toBe(1);
+    expect(await statusOf(unread)).toMatchObject({ state: 'interrupted' });
+
+    expect((await long).structuredContent).toMatchObject({ state: 'completed' });
+    expect(await cleanupsOf('long')).toBe(0);
+  }, 90_000);
+});
 
 describe('jobs.admission on a Worker', () => {
   it.each([

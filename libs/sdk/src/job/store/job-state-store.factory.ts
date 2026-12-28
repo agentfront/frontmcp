@@ -16,6 +16,7 @@ import { type JobStateStore } from './job-state.interface';
 import { MemoryJobStateStore } from './memory-job-state.store';
 import { RedisJobStateStore, type RedisStateStoreLike } from './redis-job-state.store';
 import { StorageJobStateStore } from './storage-job-state.store';
+import { WorkerJobStateStore } from './worker-job-state.store';
 
 export interface JobStateStoreOptions extends CloudflareStoreOptions {
   redis?: {
@@ -40,6 +41,11 @@ export interface JobStateStoreOptions extends CloudflareStoreOptions {
 export interface JobStateStoreResult {
   store: JobStateStore;
   type: 'memory' | NonNullable<CloudflareStoreOptions['type']>;
+}
+
+/** Whether the isolates of a Cloudflare Worker share this job store. */
+export function isWorkerJobStore(type: JobStateStoreResult['type']): boolean {
+  return type === 'cloudflare-d1' || type === 'cloudflare-durable-object';
 }
 
 /** The job stores connect to `jobs.store.redis` over the Redis protocol, which Upstash's REST API does not serve. */
@@ -67,7 +73,8 @@ export async function createJobStateStore(
   const sharedStorage = options && sharedStorageOf(options);
   if (sharedStorage) {
     const storage = await createStorage({ ...sharedStorage, prefix: keyPrefix, fallback: 'error' });
-    return { store: new StorageJobStateStore(storage, ttlSeconds), type: sharedStorage.type };
+    const Store = isWorkerJobStore(sharedStorage.type) ? WorkerJobStateStore : StorageJobStateStore;
+    return { store: new Store(storage, ttlSeconds), type: sharedStorage.type };
   }
 
   if (options?.redis) {

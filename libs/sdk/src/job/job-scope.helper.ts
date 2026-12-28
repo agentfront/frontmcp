@@ -40,7 +40,7 @@ import { JobRunResource } from './resources/job-run.resource';
 import { assertRunnersAvailable, assertWorkflowRunnersAvailable } from './runner/job-runner';
 import { createJobDefinitionStore } from './store/job-definition-store.factory';
 import { type JobDefinitionStore } from './store/job-definition.interface';
-import { createJobStateStore, type JobStateStoreResult } from './store/job-state-store.factory';
+import { createJobStateStore, isWorkerJobStore, type JobStateStoreResult } from './store/job-state-store.factory';
 import { type JobRunRecord, type JobStateStore, type WorkflowRunRecord } from './store/job-state.interface';
 import CancelJobTool from './tools/cancel-job.tool';
 import ExecuteJobTool from './tools/execute-job.tool';
@@ -290,6 +290,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
       workflows: { find: (name) => workflowRegistry.findByName(name), jobs: jobRegistry },
       detachedUnavailable: detachedUnavailable(stateStoreType, !entryServer && !jobWorker),
       detachedLimits: detachedRunLimitsOf(jobsConfig.detached, jobsConfig.admission),
+      inWorkerIsolates: isWorkerJobStore(stateStoreType),
     },
   );
   // At shutdown the runs left are interrupted (their cleanup runs) before the stores close
@@ -305,7 +306,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     : listenToEvents(scope, workflowRegistry, executionManager, jobRegistry, logger);
   if (workflowEvents) scope.onDispose(() => workflowEvents.stop());
   if (!jobWorker) await startSchedulesWhenServing(scope, providers, workflowRegistry, executionManager, jobRegistry);
-  // Runs a dead runner left are settled in the background; the isolates of a Worker can't tell a dead runner
+  // Runs a dead runner left are settled in the background; on a Worker whoever reads or starts a run does it
   if ((stateStoreType === 'redis' || stateStoreType === 'sqlite') && !jobWorker) {
     void executionManager
       .reconcile()
