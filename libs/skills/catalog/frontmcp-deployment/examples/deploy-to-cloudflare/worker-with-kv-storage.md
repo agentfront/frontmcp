@@ -17,7 +17,7 @@ Deploy a FrontMCP server to Cloudflare Workers that caches in KV, remembers in D
 ## Code
 
 ```typescript
-// src/server.ts
+// src/main.ts
 import CachePlugin from '@frontmcp/plugin-cache';
 import RememberPlugin from '@frontmcp/plugin-remember';
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
@@ -50,6 +50,13 @@ class RatesApp {}
 @FrontMcp({
   info: { name: 'rates-worker', version: '1.0.0' },
   apps: [RatesApp],
+  http: { entryPath: '/mcp' },
+  // Remember's 'user' scope needs a signed-in caller
+  auth: {
+    mode: 'transparent',
+    provider: 'https://auth.example.com',
+    expectedAudience: 'https://rates.example.com/mcp',
+  },
   throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
   plugins: [
     CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),
@@ -64,6 +71,7 @@ export default RatesServer;
 ```ts
 // frontmcp.config.ts
 export default {
+  name: 'rates-worker',
   deployments: [
     {
       target: 'cloudflare',
@@ -112,11 +120,13 @@ npm install @frontmcp/edge
 npx wrangler kv namespace create FRONTMCP_KV
 npx wrangler d1 create rates
 
-# Store secrets securely (not in [vars])
-npx wrangler secret put REMEMBER_SECRET
-
-# Build and deploy
+# Build: this writes wrangler.toml, which the next commands read
 npx frontmcp build --target cloudflare
+
+# Store secrets securely (not in [vars]); MCP_SESSION_SECRET is for clients on a protocol version before 2026-07-28
+npx wrangler secret put REMEMBER_SECRET
+npx wrangler secret put MCP_SESSION_SECRET
+
 npx wrangler deploy
 ```
 

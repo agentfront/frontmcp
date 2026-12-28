@@ -47,6 +47,44 @@ describe('detectProvider (issue #417)', () => {
     expect(detectProvider()).toBe(expected);
   });
 
+  describe('in a runtime that names itself in navigator.userAgent', () => {
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+    function setNavigator(value: unknown): void {
+      Object.defineProperty(globalThis, 'navigator', { value, configurable: true });
+    }
+
+    afterEach(() => {
+      if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+      else Reflect.deleteProperty(globalThis, 'navigator');
+    });
+
+    it("returns 'cloudflare' in a Worker, which sets no variable of its own", () => {
+      setNavigator({ userAgent: 'Cloudflare-Workers' });
+      expect(detectProvider()).toBe('cloudflare');
+    });
+
+    it.each([
+      ['Node.js', { userAgent: 'Node.js/24' }],
+      ['Deno', { userAgent: 'Deno/2.1.4' }],
+      ['Bun', { userAgent: 'Bun/1.2.0' }],
+      ['a browser', { userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36' }],
+      ['a runtime without navigator', undefined],
+    ])("does not return 'cloudflare' in %s", (_runtime, navigatorValue) => {
+      setNavigator(navigatorValue);
+      expect(['bare', 'docker']).toContain(detectProvider());
+    });
+
+    it.each([
+      ['FRONTMCP_PROVIDER', 'bare', 'bare'],
+      ['VERCEL', '1', 'vercel'],
+    ])('%s=%s in a Worker gives %s', (envKey, envValue, expected) => {
+      setNavigator({ userAgent: 'Cloudflare-Workers' });
+      process.env[envKey] = envValue;
+      expect(detectProvider()).toBe(expected);
+    });
+  });
+
   it('FRONTMCP_PROVIDER override beats every other env var', () => {
     process.env['FRONTMCP_PROVIDER'] = 'docker';
     process.env['VERCEL'] = '1';

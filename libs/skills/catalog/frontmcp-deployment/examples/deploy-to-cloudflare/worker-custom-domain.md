@@ -23,7 +23,7 @@ cd my-app
 ```
 
 ```typescript
-// src/server.ts
+// src/main.ts
 import { App, FrontMcp, Tool, ToolContext, z } from '@frontmcp/sdk';
 
 @Tool({
@@ -45,6 +45,8 @@ class TranslateApp {}
 @FrontMcp({
   info: { name: 'translate-worker', version: '1.0.0' },
   apps: [TranslateApp],
+  http: { entryPath: '/mcp' },
+  auth: { mode: 'public' }, // open to anyone; see configure-auth-modes for the others
   transport: {
     protocol: 'modern',
   },
@@ -55,15 +57,14 @@ export default TranslateServer;
 ```
 
 ```toml
-# wrangler.toml — name/compatibility_date/compatibility_flags are managed by
-# frontmcp.config; bindings appended below are re-applied after each build (the
-# adapter overwrites the top-level keys on every `frontmcp build --target
-# cloudflare`). nodejs_compat is always emitted — the worker entry needs Node
-# builtins or it won't boot.
+# wrangler.toml — a build rewrites main and adds missing compatibility_flags;
+# name, compatibility_date, [vars] and the bindings you add stay as they are.
+# nodejs_compat is always there — the worker entry needs Node builtins or it
+# won't boot.
 name = "translate-worker"
 main = "dist/cloudflare/index.js"
 compatibility_date = "2024-11-11"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 
 [[kv_namespaces]]
 binding = "FRONTMCP_KV"
@@ -74,8 +75,13 @@ NODE_ENV = "production"
 ```
 
 ```bash
-# Build and deploy to a custom domain
+# Build
 frontmcp build --target cloudflare
+
+# Clients on a protocol version before 2026-07-28 need the secret
+npx wrangler secret put MCP_SESSION_SECRET
+
+# Deploy to a custom domain
 npx wrangler deploy --domain mcp.example.com
 
 # Verify health endpoint (FrontMCP serves /healthz by default)
