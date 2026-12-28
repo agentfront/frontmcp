@@ -69,19 +69,52 @@ describe('listServerFiles', () => {
 
     const { widgets } = await listServerFiles(serverOf([SalesApp, SupportApp]), ROOT);
 
-    const cdn = { inlineReact: false, hydrate: false };
-    const inline = { inlineReact: true, hydrate: false };
+    const cdn = { inlineReact: false, hydrate: false, transformOnly: false };
+    const inline = { ...cdn, inlineReact: true };
     const widgetOf = (tool: string, source: { file: string; exportName?: string }, builds: Array<typeof cdn>) => ({
-      tool,
+      namedBy: `tool "${tool}"`,
       source,
       builds: builds.map((build) => ({ ...build, key: bundledWidgetKey(ROOT, source, build) })),
     });
     expect(widgets).toEqual([
       widgetOf('sales.chart', template, [cdn, inline]),
       widgetOf('sales.chart_cdn', template, [cdn]),
-      widgetOf('sales.chart_page', { ...template, exportName: 'Page' }, [{ inlineReact: false, hydrate: true }]),
+      widgetOf('sales.chart_page', { ...template, exportName: 'Page' }, [{ ...cdn, hydrate: true }]),
       widgetOf('support.chart', { file: './other.widget.jsx' }, [cdn, inline]),
     ]);
+  });
+
+  it('names each auth.ui page, from the folder of the @FrontMcp() or @App() that declares it', async () => {
+    const page = { inlineReact: false, hydrate: false, transformOnly: true };
+    const pageOf = (slot: string, file: string) => ({
+      namedBy: `auth.ui page "${slot}"`,
+      source: { file },
+      builds: [{ ...page, key: bundledWidgetKey(ROOT, { file }, page) }],
+    });
+    const local = { mode: 'local' as const };
+    @(declaredIn(`${ROOT}/src/desk`, App)({ id: 'desk', name: 'desk', auth: { ...local, ui: { login: './in.tsx' } } }))
+    class DeskApp {}
+    @(declaredIn(
+      `${ROOT}/src`,
+      FrontMcp,
+    )({
+      info: { name: 'files', version: '1.0.0' },
+      apps: [DeskApp],
+      auth: { ...local, ui: { login: './auth/login.tsx', consent: '/elsewhere/consent.tsx' } },
+      serve: false,
+    }))
+    class Server {}
+    @(declaredIn(
+      `${ROOT}/src`,
+      FrontMcp,
+    )({ info: { name: 'split', version: '1.0.0' }, apps: [DeskApp], splitByApp: true, serve: false }))
+    class SplitServer {}
+
+    expect((await listServerFiles(Server, ROOT)).widgets).toEqual([
+      pageOf('login', `${ROOT}/src/auth/login.tsx`),
+      pageOf('consent', '/elsewhere/consent.tsx'),
+    ]);
+    expect((await listServerFiles(SplitServer, ROOT)).widgets).toEqual([pageOf('login', `${ROOT}/src/desk/in.tsx`)]);
   });
 
   it('reads each skill whole, and says what it does not serve and why one does not load', async () => {

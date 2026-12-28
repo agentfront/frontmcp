@@ -13,8 +13,9 @@ import { extractSchemas, type ExtractedSchema } from '../exec/cli-runtime/schema
 import { writeModuleLocation, type EmittedPathLookup } from './module-locations';
 import { BUNDLED_PROJECT_ROOT } from './project-files';
 
-/** What a module that names a widget or skill file holds: `file:`, a resource folder, or a skill folder's loader. */
-const NAMES_FILES = /\b(file|references|examples|scripts|assets)['"]?\s*[:,}]|\b(skillDir|loadSkillDirectory)\b/;
+/** What a module that names such a file holds: `file:`, a resource folder, a skill folder's loader, or a `.tsx` path. */
+const NAMES_FILES =
+  /\b(file|references|examples|scripts|assets)['"]?\s*[:,}]|\b(skillDir|loadSkillDirectory)\b|\.[jt]sx['"`]/;
 
 export interface EmittedServer {
   cwd: string;

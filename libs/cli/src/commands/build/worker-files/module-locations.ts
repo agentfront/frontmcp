@@ -13,7 +13,10 @@ import {
 const SDK = '@frontmcp/sdk';
 
 /** The declarations whose relative paths start from the calling module's folder, which the SDK reads from the stack. */
-const SKILL_DECLARATIONS = ['Skill', 'FrontMcpSkill', 'skill', 'frontMcpSkill', 'skillDir', 'loadSkillDirectory'];
+const DECLARATIONS = [
+  ...['Skill', 'FrontMcpSkill', 'skill', 'frontMcpSkill', 'skillDir', 'loadSkillDirectory'],
+  ...['FrontMcp', 'App', 'FrontMcpApp', 'app', 'frontMcpApp'],
+];
 
 const DECLARED_IN = '__frontmcpDeclaredIn';
 
@@ -54,7 +57,7 @@ function locationEdits(ts: TypeScript, parsed: ParsedSource, modulePath: string)
 function declarationEdits(ts: TypeScript, parsed: ParsedSource, modulePath: string): TextEdit[] {
   const { sourceFile } = parsed;
   const folder = JSON.stringify(modulePath.slice(0, modulePath.lastIndexOf('/')));
-  return SKILL_DECLARATIONS.flatMap((name) => importedBindings(ts, sourceFile, [SDK], name))
+  return DECLARATIONS.flatMap((name) => importedBindings(ts, sourceFile, [SDK], name))
     .flatMap((binding) => referencesTo(ts, parsed, binding))
     .filter(({ parent, ...node }) => ts.isCallExpression(parent) && parent.expression.end === node.end)
     .map((callee) => ({
@@ -96,11 +99,11 @@ export function writeModuleLocation(
   modulePath: string,
   emittedPathOf?: EmittedPathLookup,
 ): string {
-  const declaresSkills = code.includes(SDK) && SKILL_DECLARATIONS.some((name) => code.includes(name));
-  if (!declaresSkills && !emittedPathOf && !READS_ITS_LOCATION.test(code)) return code;
+  const declares = code.includes(SDK) && DECLARATIONS.some((name) => code.includes(name));
+  if (!declares && !emittedPathOf && !READS_ITS_LOCATION.test(code)) return code;
 
   const parsed = parseSource(ts, modulePath, code);
-  const declarations = declaresSkills ? declarationEdits(ts, parsed, modulePath) : [];
+  const declarations = declares ? declarationEdits(ts, parsed, modulePath) : [];
   const aliases = emittedPathOf ? aliasEdits(ts, parsed, emittedPathOf) : [];
   const located = applyEdits(code, [...locationEdits(ts, parsed, modulePath), ...declarations, ...aliases]);
   return declarations.length > 0 ? withLastLine(located, importOfDeclaredIn()) : located;

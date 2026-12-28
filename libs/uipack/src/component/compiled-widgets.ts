@@ -1,9 +1,10 @@
 import type { FileSource, ResolvedComponent } from './types';
 
-/** How a `.tsx` / `.jsx` FileSource widget is built: with React in the page, and hydrated from server markup. */
+/** How a `.tsx` / `.jsx` FileSource is built: with React in the page, hydrated from server markup, or not bundled. */
 export interface FileSourceBuild {
   inlineReact: boolean;
   hydrate: boolean;
+  transformOnly: boolean;
 }
 
 /** A FileSource widget built before the server runs. */

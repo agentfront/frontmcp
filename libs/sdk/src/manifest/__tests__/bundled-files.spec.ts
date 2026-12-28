@@ -95,7 +95,7 @@ describe('the paths and keys of a bundle', () => {
   });
 
   it('gives one widget one key, however its path is written, and each export and build its own', () => {
-    const build = { inlineReact: false, hydrate: false };
+    const build = { inlineReact: false, hydrate: false, transformOnly: false };
     const keyOf = (source: { file: string; exportName?: string }, changes = {}) =>
       bundledWidgetKey(ROOT, source, { ...build, ...changes });
     const key = keyOf({ file: './src/a.widget.tsx' });
@@ -108,14 +108,15 @@ describe('the paths and keys of a bundle', () => {
         keyOf({ file: 'src/a.widget.tsx', exportName: 'Named' }),
         keyOf({ file: 'src/a.widget.tsx' }, { inlineReact: true }),
         keyOf({ file: 'src/a.widget.tsx' }, { hydrate: true }),
+        keyOf({ file: 'src/a.widget.tsx' }, { transformOnly: true }),
       ]).size,
-    ).toBe(5);
+    ).toBe(6);
   });
 });
 
 describe('the widgets of a bundle', () => {
   const component = { mode: 'module' as const, code: 'export {}', exportName: 'A', meta: {}, peerDependencies: [] };
-  const build = { inlineReact: true, hydrate: false };
+  const build = { inlineReact: true, hydrate: false, transformOnly: false };
 
   function lookup() {
     const widget = { component: component as never };
@@ -137,10 +138,11 @@ describe('the widgets of a bundle', () => {
   it.each([
     ['another folder', { file: '/frontmcp-project/a.widget.tsx' }, build],
     ['another export', { file: 'src/a.widget.tsx', exportName: 'B' }, build],
-    ['a build it does not hold', { file: 'src/a.widget.tsx' }, { inlineReact: false, hydrate: false }],
+    ['a build it does not hold', { file: 'src/a.widget.tsx' }, { ...build, inlineReact: false }],
+    ['the page of a widget it holds', { file: 'src/a.widget.tsx' }, { ...build, transformOnly: true }],
   ])('names the widget it does not hold: %s', (_case, source, asked) => {
     expect(() => lookup().find(source, asked)).toThrow(
-      `The FileSource widget "${source.file}" is not in this bundle. \`frontmcp build\` compiles the widgets`,
+      `The FileSource "${source.file}" is not in this bundle. \`frontmcp build\` compiles the widgets`,
     );
   });
 });

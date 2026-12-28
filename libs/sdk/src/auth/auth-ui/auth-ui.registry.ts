@@ -170,6 +170,11 @@ export class AuthUiRegistry {
     return { file: entry.file };
   }
 
+  /** The source of each registered slot, for a build that bundles them. */
+  slotSources(): Array<{ slot: AuthSlot; source: AuthUiFileSource }> {
+    return [...this.slots].map(([slot, { file }]) => ({ slot, source: { file } }));
+  }
+
   /**
    * Whether a slot can be rendered — i.e. a file is registered for it (and it
    * hasn't recorded a build error). Used by the page assembler to decide between

@@ -57,7 +57,7 @@ This produces:
 dist/cloudflare/
   index.js       # Cloudflare Workers entry (ES Module / Module Worker) — wraps your @FrontMcp server
   main.js        # Your compiled server module (ES Module)
-  frontmcp-files.js  # The widget and skill files your server names, if any
+  frontmcp-files.js  # The widget, page and skill files your server names, if any
 wrangler.toml    # Wrangler configuration (managed keys reconciled on every build)
 ```
 
@@ -70,18 +70,19 @@ wrangler and `@cloudflare/vite-plugin` bundle with the `workerd`, `worker` and `
 
 > **Important:** The Cloudflare adapter sets `alwaysWriteConfig: true`, but it rewrites only the keys it manages. `main` is always overwritten (it has to track the build output); `name` and `compatibility_date` are written only when the file does not already declare them; `compatibility_flags` is merged. Hand-edited `[vars]`, `[[kv_namespaces]]`, `[[d1_databases]]`, `[triggers]` and comments survive every build. If `wrangler.toml` and `frontmcp.config` disagree on the worker name, the build keeps the file's value and warns instead of renaming your worker.
 
-### Widget and skill files
+### Widget, page and skill files
 
 A Worker has no file system and can't run esbuild. The build therefore puts into the Worker what your server reads from files on Node.js:
 
 - the `.tsx` / `.jsx` widget of each tool with `ui.template: { file }`, compiled, with the local files it imports
+- the `.tsx` / `.jsx` page of each `auth.ui` slot, compiled. The browser loads what a page imports, as on Node.js, so none of it is in the Worker
 - the files of each skill: its `SKILL.md` or instructions file, and its references, examples, scripts and assets
 
 Write the paths as for Node.js: `fileURLToPath(new URL('./chart.widget.tsx', import.meta.url))`, or a path from the project folder. This works with every `compatibility_date`. A path made with `process.cwd()` doesn't. For a server that names files, the build writes each module's path below `/frontmcp-project` in place of `import.meta.url`, `__dirname` and `__filename`, in your own modules only.
 
 To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`. That start runs your modules and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. If the server can't start, for example without an environment variable it needs, the build warns, bundles no files and goes on.
 
-The output lists each bundled file with its size. For each file it leaves out, it names the tool or skill and the reason:
+The output lists each bundled file with its size. For each file it leaves out, it names the tool, page or skill and the reason:
 
 ```text
 [build] not bundled for skill "main:review": src/skills/review/.env is named like a secret.
@@ -92,7 +93,7 @@ The output lists each bundled file with its size. For each file it leaves out, i
 ```
 
 - **Left out**: files outside the project folder, files behind a link that leaves it, and files or folders named like a secret (`.env`, `*.pem`, `*.key`, `.npmrc`, `credentials.json`, `secrets/`). A widget whose own code imports such a file is left out too.
-- **Not covered**: tools registered while the server runs, tools and skills of an installed package that name files, and `auth.ui` pages. A call of a tool whose widget is missing succeeds without the page, and the log names the widget.
+- **Not covered**: tools registered while the server runs, and files that the tools, skills and pages of an installed package name. A call of a tool whose widget is missing succeeds without the page, and the log names the widget. A missing `auth.ui` page leaves the built-in page in its place.
 - **Two copies**: a widget without `ui.resourceMode` is bundled with React in the page (for Claude) and with React from the CDN. Set `resourceMode` to bundle one.
 
 ## Step 3: Configure wrangler.toml
@@ -453,7 +454,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 | KV binding errors                         | Namespace not created or binding name mismatch    | Run `npx wrangler kv:namespace create` and copy the `id` into `wrangler.toml`                                                                  |
 | `the Worker has no binding "FRONTMCP_DB"` | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
 | `not available in browser`                | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
-| `is not in this bundle` in the log        | The build left out a widget or skill file         | Read the `not bundled` lines of the build output, which name the file and the reason                                                           |
+| `is not in this bundle` in the log        | The build left out a widget, page or skill file   | Read the `not bundled` lines of the build output, which name the file and the reason                                                           |
 | Timeout errors                            | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
 | CORS failures on MCP endpoint             | Missing CORS headers in Worker response           | `@frontmcp/edge`: pass `cors: { origin: true }` to `createEdgeMcp({...})` (transport-level CORS)                                               |
 

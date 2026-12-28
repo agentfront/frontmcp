@@ -30,7 +30,12 @@ class SupportApp {}
 @FrontMcp({
   info: { name: 'cf-worker-files-fixture', version: '1.0.0' },
   apps: [SalesApp, SupportApp],
-  auth: { mode: 'public' },
+  auth: {
+    mode: 'local',
+    requireRegisteredClients: false,
+    requireEmail: false,
+    ui: { login: './auth/sign-in.tsx' },
+  },
   http: { entryPath: '/mcp' },
   tasks: { enabled: false },
 })

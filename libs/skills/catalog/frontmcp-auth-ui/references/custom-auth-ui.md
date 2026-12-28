@@ -155,6 +155,10 @@ There is **no `/oauth/ui/:slot.js` route** — the component is transpiled serve
 - **No PII**: the injected state carries OAuth client identifiers + control fields only.
 - **Fail-safe**: a custom page that cannot be built (missing / invalid `.tsx`) leaves the **built-in page** in its place, with the checks the built-in page always has. The error is logged once and the file isn't retried. A page that builds but can't be rendered for one request answers that request with an error, never with the built-in page.
 
+## Cloudflare Workers
+
+`frontmcp build --target cloudflare` compiles each `auth.ui` page and puts it into the Worker, which serves it with the same policy, headers and CSRF token as Node.js does. Write the paths as above. The build output lists each page it bundled and each one it left out, with the reason; a page that was left out leaves the built-in page in its place. See `deploy-to-cloudflare`, "Widget, page and skill files", for which files are left out.
+
 ## Local dev / offline (esm.sh caveat)
 
 The browser loads `react`, `react-dom`, and `@frontmcp/ui/auth` from **esm.sh**. `react`/`react-dom` are always there, but `@frontmcp/ui/auth` resolves only once **published to npm**. In an unpublished monorepo, an in-browser render can't fetch it — though the SERVER still emits the full page (import-map + injected state + inline transpiled module), so HTTP-level checks pass; only the browser DOM render is affected. To render before publishing, map the specifier to a locally-served ESM URL via `@FrontMcp({ ui: { cdnOverrides } })`:

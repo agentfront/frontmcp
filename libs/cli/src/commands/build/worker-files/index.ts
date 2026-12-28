@@ -66,12 +66,14 @@ function projectPath(file: string): string {
   return file.startsWith(`${BUNDLED_PROJECT_ROOT}/`) ? file.slice(BUNDLED_PROJECT_ROOT.length + 1) : file;
 }
 
+function kindOf({ build }: CompiledWidget): string {
+  if (build.transformOnly) return 'auth.ui page';
+  return `widget, React ${build.inlineReact ? 'in the page' : 'from the CDN'}${build.hydrate ? ', hydrated' : ''}`;
+}
+
 function reportBundled(widgets: ReadonlyMap<string, CompiledWidget>, skillFiles: ProjectFiles['skillFiles']): void {
   const bundled = [...widgets.values()].map((widget) => {
-    const { file, build } = widget;
-    const react = build.inlineReact ? 'React in the page' : 'React from the CDN';
-    const label = `${projectPath(file)} (widget, ${react}${build.hydrate ? ', hydrated' : ''})`;
-    return { label, bytes: bytesOfWidget(widget) };
+    return { label: `${projectPath(widget.file)} (${kindOf(widget)})`, bytes: bytesOfWidget(widget) };
   });
   for (const [file, content] of Object.entries(skillFiles)) {
     bundled.push({ label: `${projectPath(file)} (skill)`, bytes: bytesOfSkillFile(content) });
@@ -99,7 +101,7 @@ function reportLeftOut(leftOut: readonly LeftOutFile[], skills: readonly NamedSk
   }
 }
 
-/** Bundles the widget and skill files a compiled server names; undefined where its code names none or it did not boot. */
+/** Bundles the widget, page and skill files a compiled server names; undefined where its code names none or it did not boot. */
 export async function bundleServerFiles(server: EmittedServer): Promise<BundledServerFiles | undefined> {
   let packages: ReturnType<typeof loadProjectPackages> | undefined;
   try {
@@ -127,9 +129,9 @@ export async function bundleServerFiles(server: EmittedServer): Promise<BundledS
     return { schema, isBundled };
   } catch (error) {
     warn(
-      `could not read which widget and skill files the server names (${error instanceof Error ? error.message : error}), ` +
-        'so none is bundled: a widget or skill read from a file fails in this Worker. Build with what the server ' +
-        'needs to boot.',
+      `could not read which widget, page and skill files the server names (${error instanceof Error ? error.message : error}), ` +
+        'so none is bundled: a widget or skill read from a file fails in this Worker, and a built-in page stands in ' +
+        'for each `auth.ui` page. Build with what the server needs to boot.',
     );
     return undefined;
   } finally {

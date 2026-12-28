@@ -309,7 +309,7 @@ Follow these standards when writing code for this project...
 
 Files in `scripts/`, `references/`, and `assets/` are automatically bundled with the skill and available in the skill content.
 
-A Cloudflare Worker has no file system, so `frontmcp build --target cloudflare` puts the files of each skill into the Worker, with the same bytes and digests as on Node.js. It leaves out files outside the project and files named like a secret, and says so. See "Widget and skill files" in `deploy-to-cloudflare`.
+A Cloudflare Worker has no file system, so `frontmcp build --target cloudflare` puts the files of each skill into the Worker, with the same bytes and digests as on Node.js. It leaves out files outside the project and files named like a secret, and says so. See "Widget, page and skill files" in `deploy-to-cloudflare`.
 
 ## Parameters
 

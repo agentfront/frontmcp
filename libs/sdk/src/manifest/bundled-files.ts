@@ -26,9 +26,11 @@ export function bundledPath(root: string, path: string): string {
   return `/${segments.join('/')}`;
 }
 
-/** The one key of a widget's build, for the build that compiles it and the runtime that looks it up. */
-export function bundledWidgetKey(root: string, source: FileSource, { inlineReact, hydrate }: FileSourceBuild): string {
-  return JSON.stringify([bundledPath(root, source.file), source.exportName ?? 'default', inlineReact, hydrate]);
+/** The one key of a widget's or page's build, for the build that compiles it and the runtime that looks it up. */
+export function bundledWidgetKey(root: string, source: FileSource, build: FileSourceBuild): string {
+  const { inlineReact, hydrate, transformOnly } = build;
+  const exportName = source.exportName ?? 'default';
+  return JSON.stringify([bundledPath(root, source.file), exportName, inlineReact, hydrate, transformOnly]);
 }
 
 function widgetLookup({ root, widgets }: BundledFiles): CompiledWidgetLookup {
@@ -37,8 +39,8 @@ function widgetLookup({ root, widgets }: BundledFiles): CompiledWidgetLookup {
     const widget = compiled.get(bundledWidgetKey(root, source, build));
     if (widget) return widget;
     throw new Error(
-      `The FileSource widget "${source.file}" is not in this bundle. \`frontmcp build\` compiles the widgets of the ` +
-        'tools the server registers while it builds, and its output names each one it left out and why.',
+      `The FileSource "${source.file}" is not in this bundle. \`frontmcp build\` compiles the widgets and the ` +
+        '`auth.ui` pages the server names while it builds, and its output names each one it left out and why.',
     );
   };
 }

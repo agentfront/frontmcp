@@ -1,7 +1,7 @@
 /**
- * E2E: what a server built with `frontmcp build --target cloudflare` reads from files on Node, its `{ file }` widgets
- * and the files of its skills, is in its Worker: on the default compatibility date and a current one, with workerd's
- * file system and without it.
+ * E2E: what a server built with `frontmcp build --target cloudflare` reads from files on Node, its `{ file }` widgets,
+ * its `auth.ui` pages and the files of its skills, is in its Worker: on the default compatibility date and a current one,
+ * with workerd's file system and without it.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,6 +22,22 @@ const RUNTIMES = [
   { runtime: 'a current date', date: '2026-12-01', flags: [] },
   { runtime: 'a current date without a file system', date: '2026-12-01', flags: ['disable_nodejs_fs_module'] },
 ];
+
+/** A `client_id` that would end the script of a page that does not escape it. */
+const CLIENT_ID = 'shop</script><script>alert(1)</script>';
+const REDIRECT_URI = 'http://127.0.0.1:9/callback';
+// The example pair of RFC 7636
+const CODE_VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+const CODE_CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+
+/** The page of a sign-in, and the browser it was opened in. */
+interface SignInPage {
+  html: string;
+  policy: string;
+  cookie: string;
+  /** What the server gives a page of the project; undefined on a built-in page. */
+  state?: Record<string, string>;
+}
 
 interface Reply {
   result?: {
@@ -56,6 +72,8 @@ function digestOf(bytes: Buffer): { digest: string; size: number } {
 }
 
 class LocalWorker {
+  private accessToken?: Promise<string>;
+
   private constructor(
     private readonly miniflare: Miniflare,
     readonly log: string[],
@@ -69,7 +87,10 @@ class LocalWorker {
         modules: [{ type: 'ESModule', path: path.join(bundleDir, 'index.js') }],
         compatibilityDate: date,
         compatibilityFlags: ['nodejs_compat', 'nodejs_compat_populate_process_env', ...flags],
-        bindings: { MCP_SESSION_SECRET: 'cf-worker-files-e2e-session-secret-0123456789' },
+        bindings: {
+          MCP_SESSION_SECRET: 'cf-worker-files-e2e-session-secret-0123456789',
+          JWT_SECRET: 'cf-worker-files-e2e-signing-secret-0123456789',
+        },
         handleStructuredLogs: ({ message }) => log.push(message),
       }),
     );
@@ -79,9 +100,11 @@ class LocalWorker {
 
   async rpc(method: string, params: Record<string, unknown>, clientName = 'e2e'): Promise<Reply> {
     const target = params['name'] ?? params['uri'];
+    this.accessToken ??= this.signIn();
     const response = await this.miniflare.dispatchFetch('http://localhost/mcp', {
       method: 'POST',
       headers: {
+        authorization: `Bearer ${await this.accessToken}`,
         'content-type': 'application/json',
         accept: 'application/json, text/event-stream',
         'mcp-protocol-version': '2026-07-28',
@@ -120,6 +143,59 @@ class LocalWorker {
     return content?.text ?? error?.message;
   }
 
+  async openSignIn(): Promise<SignInPage> {
+    const query = new URLSearchParams({
+      response_type: 'code',
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT_URI,
+      code_challenge: CODE_CHALLENGE,
+      code_challenge_method: 'S256',
+      state: 'the-state',
+    });
+    const response = await this.miniflare.dispatchFetch(`http://localhost/oauth/authorize?${query}`);
+    const cookies = response.headers.getSetCookie().map((cookie) => cookie.split(';')[0]);
+    const html = await response.text();
+    const [, state] = /window\["__FRONTMCP_AUTH__"\] = (.*);<\/script>/.exec(html) ?? [];
+    return {
+      html,
+      state: state === undefined ? undefined : (JSON.parse(state) as Record<string, string>),
+      policy: response.headers.get('content-security-policy') ?? '',
+      cookie: cookies.join('; '),
+    };
+  }
+
+  /** Answers a sign-in page, and gives the status and where the browser is sent. */
+  async answerSignIn(cookie: string, fields: Record<string, string>): Promise<{ status: number; location: string }> {
+    const response = await this.miniflare.dispatchFetch('http://localhost/oauth/callback', {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'http://localhost', cookie },
+      body: new URLSearchParams(fields).toString(),
+    });
+    return { status: response.status, location: response.headers.get('location') ?? '' };
+  }
+
+  /** Signs a user in with the page the server serves, and gives the access token. */
+  private async signIn(): Promise<string> {
+    const { html, state, cookie } = await this.openSignIn();
+    const fields: Record<string, string> = state
+      ? { pending_auth_id: state['pendingAuthId'], csrf: state['csrfToken'] }
+      : { pending_auth_id: /name="pending_auth_id" value="([^"]+)"/.exec(html)?.[1] ?? '' };
+    const { location } = await this.answerSignIn(cookie, fields);
+    const response = await this.miniflare.dispatchFetch('http://localhost/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: CLIENT_ID,
+        redirect_uri: REDIRECT_URI,
+        code: new URL(location).searchParams.get('code') ?? '',
+        code_verifier: CODE_VERIFIER,
+      }).toString(),
+    });
+    return ((await response.json()) as { access_token: string }).access_token;
+  }
+
   stop(): Promise<void> {
     return this.miniflare.dispose();
   }
@@ -144,6 +220,7 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
       /src\/sales\/report\.widget\.tsx \(widget, React in the page\): [\d.]+ kB/,
       /src\/support\/welcome\.widget\.tsx \(widget, React from the CDN, hydrated\): [\d.]+ kB/,
       /src\/skills\/handbook\/assets\/logo\.png \(skill\): [\d.]+ kB/,
+      /src\/auth\/sign-in\.tsx \(auth\.ui page\): [\d.]+ kB/,
     ]) {
       expect(buildOutput).toMatch(line);
     }
@@ -247,6 +324,27 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
       );
     });
 
+    it('serves the sign-in page of the server, with what it injects escaped and a policy of its own', async () => {
+      const { html, state, policy } = await worker.openSignIn();
+
+      expect(html).toContain(' in to the shop');
+      expect(html).toContain('https://esm.sh/');
+      expect(html).not.toContain('</script><script>alert(1)');
+      expect(state).toMatchObject({ slot: 'login', clientName: CLIENT_ID });
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(policy).toContain('https://esm.sh');
+    });
+
+    it('signs a user in with that page, and refuses an answer without its token', async () => {
+      const { state, cookie } = await worker.openSignIn();
+      const fields = { pending_auth_id: state?.['pendingAuthId'] ?? '' };
+
+      expect((await worker.answerSignIn(cookie, fields)).status).toBe(400);
+      const { status, location } = await worker.answerSignIn(cookie, { ...fields, csrf: state?.['csrfToken'] ?? '' });
+      expect(status).toBe(302);
+      expect(location).toMatch(/^http:\/\/127\.0\.0\.1:9\/callback\?.*code=/);
+    });
+
     it('answers for a file a skill does not have as Node does', async () => {
       expect(await worker.read('skill://handbook/references/missing.md')).toBe(
         'Resource not found: skill://handbook/references/missing.md',
@@ -271,6 +369,7 @@ describe('a server that names files the build cannot bundle', () => {
     const code = fs.readFileSync(main, 'utf8');
     const withMissingWidget = code.replace('./src/shared/counter.widget.tsx', './src/shared/missing.widget.tsx');
     fs.writeFileSync(main, `${withMissingWidget}\nconsole.log('the server was loaded');\n`);
+    fs.rmSync(path.join(projectDir, 'src', 'auth', 'sign-in.tsx'));
     const handbook = path.join(projectDir, 'src', 'skills', 'handbook');
     fs.writeFileSync(path.join(handbook, '.env.local'), 'NAME=value\n');
     fs.symlinkSync(path.join(FIXTURE_DIR, 'package.json'), path.join(handbook, 'package.json'));
@@ -289,6 +388,7 @@ describe('a server that names files the build cannot bundle', () => {
   it('says which it left out, for which tool or skill, and why', () => {
     for (const line of [
       'not bundled for tool "sales.count_orders": src/shared/missing.widget.tsx does not exist.',
+      'not bundled for auth.ui page "login": src/auth/sign-in.tsx does not exist.',
       'not bundled for skill "sales:handbook": src/skills/handbook/.env.local is named like a secret.',
       'not bundled for skill "sales:handbook": src/skills/handbook/package.json is behind a link that leaves the project folder.',
       `skill "sales:handbook" does not serve its file neighbour.md, as on Node: a link in it leaves the skill's folder.`,
@@ -305,9 +405,7 @@ describe('a server that names files the build cannot bundle', () => {
   it('serves the rest, and the log of the Worker names the missing widget', async () => {
     expect(await worker.pageOf('support.report')).toContain('widget of support');
     expect(await worker.pageOf('count_orders')).toContain('no page');
-    expect(worker.log.join('\n')).toContain(
-      'The FileSource widget "./src/shared/missing.widget.tsx" is not in this bundle.',
-    );
+    expect(worker.log.join('\n')).toContain('The FileSource "./src/shared/missing.widget.tsx" is not in this bundle.');
     const { result } = await worker.rpc('skills/list', {});
     const handbook = result?.skills?.find(({ uri }) => uri === 'skill://handbook/SKILL.md');
     expect(handbook?.resources.map(({ uri }) => uri)).toEqual([
@@ -316,5 +414,20 @@ describe('a server that names files the build cannot bundle', () => {
       'skill://handbook/assets/logo.png',
       'skill://handbook/references/style.md',
     ]);
+  });
+
+  it('serves the built-in sign-in page in place of the missing one, and signs a user in with it', async () => {
+    const { html, policy, cookie } = await worker.openSignIn();
+    const [, pendingAuthId] = /name="pending_auth_id" value="([^"]+)"/.exec(html) ?? [];
+
+    expect(html).not.toContain('__FRONTMCP_AUTH__');
+    expect(html).not.toContain('<script>alert(1)');
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(worker.log.join('\n')).toContain('The FileSource "/frontmcp-project/src/auth/sign-in.tsx" is not in');
+
+    expect((await worker.answerSignIn('', { pending_auth_id: pendingAuthId })).status).toBe(400);
+    const { status, location } = await worker.answerSignIn(cookie, { pending_auth_id: pendingAuthId });
+    expect(status).toBe(302);
+    expect(location).toMatch(/^http:\/\/127\.0\.0\.1:9\/callback\?.*code=/);
   });
 });

@@ -8,11 +8,13 @@ interface FileSource {
 interface WidgetBuild {
   inlineReact: boolean;
   hydrate: boolean;
+  transformOnly: boolean;
 }
 
-/** A tool's `{ file }` widget, and each way its page is built, as `listServerFiles()` of `@frontmcp/sdk` names them. */
+/** A `{ file }` widget or `auth.ui` page, and each way it is built, as `listServerFiles()` of `@frontmcp/sdk` does. */
 export interface NamedWidget {
-  tool: string;
+  /** The tool or page that names it. */
+  namedBy: string;
   source: FileSource;
   builds: Array<WidgetBuild & { key: string }>;
 }
@@ -51,15 +53,15 @@ function refusedImportOf(sources: WidgetSources, files: ProjectFiles): string | 
   return undefined;
 }
 
-/** Each widget once per way its page is built, by the key the runtime looks it up with. */
+/** Each widget or page once per way it is built, by the key the runtime looks it up with. */
 export async function compileWidgets(
   widgets: readonly NamedWidget[],
   files: ProjectFiles,
   compiler: WidgetCompiler,
 ): Promise<Map<string, CompiledWidget>> {
   const compiled = new Map<string, CompiledWidget>();
-  for (const { tool, source, builds } of widgets) {
-    files.askedBy = `tool "${tool}"`;
+  for (const { namedBy, source, builds } of widgets) {
+    files.askedBy = namedBy;
     const file = bundledPathOf(source.file);
     try {
       const diskPath = await files.diskPathOf(source.file);

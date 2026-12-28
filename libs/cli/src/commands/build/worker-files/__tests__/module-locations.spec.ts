@@ -55,6 +55,21 @@ describe('writeModuleLocation', () => {
     ]);
   });
 
+  it('names the module folder to the @App() and @FrontMcp() the module declares', () => {
+    const code = [
+      `import { App, FrontMcp, app } from '@frontmcp/sdk';`,
+      `Desk = __decorate([App({ name: 'desk' })], Desk);`,
+      `Server = __decorate([FrontMcp({ apps: [Desk, app({ name: 'b' }), App.remote('https://example.com')] })], Server);`,
+      ``,
+    ].join('\n');
+    const declared = (name: string) => `__frontmcpDeclaredIn("/frontmcp-project/src/my tools", ${name})`;
+
+    expect(located(code).split('\n').slice(1, 3)).toEqual([
+      `Desk = __decorate([${declared('App')}({ name: 'desk' })], Desk);`,
+      `Server = __decorate([${declared('FrontMcp')}({ apps: [Desk, ${declared('app')}({ name: 'b' }), App.remote('https://example.com')] })], Server);`,
+    ]);
+  });
+
   it('keeps the comment that names the source map last', () => {
     const code = `import { skill } from '@frontmcp/sdk';\nexport const a = skill({});\n//# sourceMappingURL=a.js.map`;
 

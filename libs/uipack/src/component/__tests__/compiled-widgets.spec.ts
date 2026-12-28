@@ -44,7 +44,10 @@ describe('compiled widgets', () => {
 
   it.each([true, false])('compiles the page a call builds, minified (React in the page: %s)', (inlineReact) => {
     const forACall = resolveUISource({ file }, { inlineReact });
-    const { component, serverCode, sources } = compileFileSource({ file }, { inlineReact, hydrate: false });
+    const { component, serverCode, sources } = compileFileSource(
+      { file },
+      { inlineReact, hydrate: false, transformOnly: false },
+    );
 
     expect({ ...component, code: '' }).toEqual({ ...forACall, code: '', serverHtml: undefined });
     expect(component.code).toContain('Hello');
@@ -55,7 +58,10 @@ describe('compiled widgets', () => {
   });
 
   it('names no folder of the machine in the page or in the server code', () => {
-    const { component, serverCode } = compileFileSource({ file }, { inlineReact: false, hydrate: true });
+    const { component, serverCode } = compileFileSource(
+      { file },
+      { inlineReact: false, hydrate: true, transformOnly: false },
+    );
 
     expect(serverCode).toContain('Hello');
     expect(`${component.code}${serverCode}`).not.toContain('compiled-widget-');
@@ -88,7 +94,7 @@ describe('compiled widgets', () => {
       csp: { connectDomains: ['https://api.example.com'] },
     });
 
-    expect(asked).toEqual([{ source: template, build: { inlineReact: true, hydrate: true } }]);
+    expect(asked).toEqual([{ source: template, build: { inlineReact: true, hydrate: true, transformOnly: false } }]);
     expect(html).toContain(`console.log('compiled');`);
     expect(html).toContain(
       '<div id="root"><p>{"input":{"polite":true},"output":{"name":"Ada"},"loading":false}</p></div>',
@@ -121,12 +127,28 @@ describe('compiled widgets', () => {
     expect(() => resolveUISource({ file })).toThrow('not in this bundle');
   });
 
-  it('leaves a page that is only transformed, such as a sign-in page, to its file', () => {
-    holdWidgets(() => {
+  it('compiles a page that is only transformed, such as a sign-in page, to the code a request gets', () => {
+    const forARequest = resolveUISource({ file }, { transformOnly: true });
+    const { component, serverCode, sources } = compileFileSource(
+      { file },
+      { inlineReact: false, hydrate: false, transformOnly: true },
+    );
+
+    expect(component).toEqual(forARequest);
+    expect(component.code).toContain(`from "./label"`);
+    expect(component.code).not.toContain('Hello');
+    expect([serverCode, sources]).toEqual([undefined, undefined]);
+  });
+
+  it('asks the bundle for a page that is only transformed', () => {
+    const asked: unknown[] = [];
+    holdWidgets((source, build) => {
+      asked.push(build);
       throw new Error('not in this bundle');
     });
 
-    expect(resolveUISource({ file }, { transformOnly: true }).code).toContain('React.createElement');
+    expect(() => resolveUISource({ file }, { transformOnly: true })).toThrow('not in this bundle');
+    expect(asked).toEqual([{ inlineReact: false, hydrate: false, transformOnly: true }]);
   });
 
   it("does not load React's packages for a hydrated widget the bundle holds", async () => {

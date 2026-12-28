@@ -74,8 +74,9 @@ export class ProjectFiles {
       throw this.leaveOut(
         file,
         'is not below the project folder: it is outside it, in a package, or made with process.cwd(). Write a path from ' +
-          'the project folder, or from the module with new URL(..., import.meta.url); the files of a skill are found ' +
-          'when a module of the project itself calls skill(), @Skill() or skillDir() of @frontmcp/sdk',
+          'the project folder, or from the module with new URL(..., import.meta.url); the files of a skill, and ' +
+          'the pages of auth.ui, are found when a module of the project itself calls skill(), @Skill(), skillDir(), ' +
+          '@App() or @FrontMcp() of @frontmcp/sdk',
       );
     }
     const names = asked.slice(BUNDLED_PROJECT_ROOT.length).split('/').filter(Boolean);

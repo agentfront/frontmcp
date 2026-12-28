@@ -1,3 +1,4 @@
+import { type AuthUiMap } from '@frontmcp/auth';
 import type { FileSource, FileSourceBuild } from '@frontmcp/uipack';
 
 import { type FrontMcpConfigInput } from '../common';
@@ -12,9 +13,10 @@ import { BUILT_ONCE_SERVING_MODES, toolServingMode } from '../tool/ui/serving-mo
 import { entriesOf } from './build-server-manifest';
 import { bundledWidgetKey } from './bundled-files';
 
-/** A tool's `{ file }` widget, and each way its page is built, with the key a bundle holds that build under. */
+/** A `{ file }` widget or `auth.ui` page, and each way it is built, with the key a bundle holds that build under. */
 export interface ServerWidget {
-  tool: string;
+  /** The tool or page that names it. */
+  namedBy: string;
   source: FileSource;
   builds: Array<FileSourceBuild & { key: string }>;
 }
@@ -49,12 +51,26 @@ function widgetsOf(scope: Scope, root: string): ServerWidget[] {
     const hydrate = ui?.hydrate ?? ui?.runtimeOptions?.hydrate ?? false;
     const unsetModes = BUILT_ONCE_SERVING_MODES.includes(servingMode) ? ['cdn'] : ['cdn', 'inline'];
     const builds = (ui?.resourceMode ? [ui.resourceMode] : unsetModes).map((resourceMode) => {
-      const build = { inlineReact: resourceMode === 'inline', hydrate };
+      const build = { inlineReact: resourceMode === 'inline', hydrate, transformOnly: false };
       return { ...build, key: bundledWidgetKey(root, source, build) };
     });
-    widgets.push({ tool: tool.fullName, source, builds });
+    widgets.push({ namedBy: `tool "${tool.fullName}"`, source, builds });
   }
   return widgets;
+}
+
+/** A server that boots only to be read serves no sign-in, so its pages come from its settings. */
+async function authPagesOf(scope: Scope, root: string): Promise<ServerWidget[]> {
+  const { auth, __sourceDir: sourceDir = process.cwd() } = scope.metadata;
+  const { AuthUiRegistry } = await import('../auth/auth-ui/index.js');
+  const registry = new AuthUiRegistry();
+  registry.registerAuthUiMap((auth as { ui?: AuthUiMap } | undefined)?.ui, sourceDir);
+  const build = { inlineReact: false, hydrate: false, transformOnly: true };
+  return registry.slotSources().map(({ slot, source }) => ({
+    namedBy: `auth.ui page "${slot}"`,
+    source,
+    builds: [{ ...build, key: bundledWidgetKey(root, source, build) }],
+  }));
 }
 
 /** Reads every file `resources/read` serves of a skill, with the code that serves it. */
@@ -94,7 +110,9 @@ export async function listServerFiles(
         skills.push(await readSkill(scope, skill));
       }
     }
-    return { widgets: scopes.flatMap((scope) => widgetsOf(scope, root)), skills };
+    const widgets: ServerWidget[] = [];
+    for (const scope of scopes) widgets.push(...widgetsOf(scope, root), ...(await authPagesOf(scope, root)));
+    return { widgets, skills };
   } finally {
     await release().catch(() => undefined);
   }
