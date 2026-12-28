@@ -10,7 +10,7 @@ The dependency injection container behind FrontMCP. This is an internal package:
 npm install @frontmcp/di @frontmcp/lazy-zod zod reflect-metadata
 ```
 
-`@frontmcp/lazy-zod` (which needs `zod` 4) and `reflect-metadata` are peer dependencies. Import `reflect-metadata` once, before anything else. It needs Node.js 24 or later.
+`@frontmcp/lazy-zod` (which needs `zod` 4.6.1 or later) and `reflect-metadata` are peer dependencies. Import `reflect-metadata` once, before anything else. It needs Node.js 24 or later.
 
 ## Usage
 

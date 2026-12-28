@@ -241,9 +241,9 @@ const adapter = new OpenapiAdapter({
 
   headersMapper: (ctx, headers) => {
     // Add tenant ID from session to header
-    const tenantId = ctx.authInfo.user?.tenantId;
-    if (tenantId) {
-      headers.set('X-Tenant-ID', tenantId);
+    const user = ctx.authInfo.user as { tenantId?: string } | undefined;
+    if (user?.tenantId) {
+      headers.set('X-Tenant-ID', user.tenantId);
     }
     return headers;
   },
@@ -288,6 +288,8 @@ When you have multiple OAuth providers or different tools need different authent
 Map OpenAPI security scheme names to auth provider extractors:
 
 ```typescript
+type Claims = { githubToken?: string; googleToken?: string; apiKey?: string; slackToken?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'multi-api',
   url: 'https://api.example.com/openapi.json',
@@ -296,16 +298,16 @@ const adapter = new OpenapiAdapter({
   // Map security schemes to auth extractors
   authProviderMapper: {
     // GitHub OAuth security scheme
-    GitHubAuth: (ctx) => ctx.authInfo.user?.githubToken,
+    GitHubAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.githubToken,
 
     // Google OAuth security scheme
-    GoogleAuth: (ctx) => ctx.authInfo.user?.googleToken,
+    GoogleAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.googleToken,
 
     // API Key security scheme
-    ApiKeyAuth: (ctx) => ctx.authInfo.user?.apiKey,
+    ApiKeyAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.apiKey,
 
     // Slack OAuth security scheme
-    SlackAuth: (ctx) => ctx.authInfo.user?.slackToken,
+    SlackAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.slackToken,
   },
 });
 ```
@@ -323,28 +325,32 @@ const adapter = new OpenapiAdapter({
 For complex logic, provide a custom resolver per tool:
 
 ```typescript
+type Claims = { githubToken?: string; googleToken?: string; stripeApiKey?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'multi-api',
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
   securityResolver: (tool, ctx) => {
+    const user = ctx.authInfo.user as Claims | undefined;
+
     // Route by tool name prefix
     if (tool.name.startsWith('github_')) {
       return {
-        jwt: ctx.authInfo.user?.githubToken,
+        jwt: user?.githubToken,
       };
     }
 
     if (tool.name.startsWith('google_')) {
       return {
-        jwt: ctx.authInfo.user?.googleToken,
+        jwt: user?.googleToken,
       };
     }
 
     if (tool.name.startsWith('stripe_')) {
       return {
-        apiKey: ctx.authInfo.user?.stripeApiKey,
+        apiKey: user?.stripeApiKey,
       };
     }
 
@@ -372,6 +378,8 @@ const adapter = new OpenapiAdapter({
   },
 });
 ```
+
+`apiKey` fills an operation with one API key scheme. Where an operation has several, also in different alternatives, give each key under the header, query parameter or cookie it is sent in, as the document writes it: `apiKeys: { 'X-App-Key': appKey, 'X-Org-Key': orgKey }`.
 
 #### Approach 4: Hybrid Authentication (Per-Scheme Control)
 
@@ -407,6 +415,8 @@ When you need some security schemes to be provided by the user in tool inputs wh
 }
 
 // Adapter configuration
+type Claims = { apiKey?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'hybrid-api',
   url: 'https://api.example.com/openapi.json',
@@ -417,7 +427,7 @@ const adapter = new OpenapiAdapter({
 
   // Other schemes (ApiKeyAuth) resolved from context
   authProviderMapper: {
-    ApiKeyAuth: (ctx) => ctx.authInfo.user?.apiKey,
+    ApiKeyAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.apiKey,
   },
 });
 ```
@@ -493,9 +503,9 @@ const adapter = new OpenapiAdapter({
 
   // Inject tenant context
   headersMapper: (ctx, headers) => {
-    const tenantId = ctx.authInfo.user?.organizationId;
-    if (tenantId) {
-      headers.set('X-Organization-ID', tenantId);
+    const user = ctx.authInfo.user as { organizationId?: string } | undefined;
+    if (user?.organizationId) {
+      headers.set('X-Organization-ID', user.organizationId);
     }
     return headers;
   },
@@ -523,9 +533,9 @@ const adapter = new OpenapiAdapter({
   },
 
   headersMapper: (ctx, headers) => {
-    const githubToken = ctx.authInfo.user?.githubToken;
-    if (githubToken) {
-      headers.set('Authorization', `Bearer ${githubToken}`);
+    const user = ctx.authInfo.user as { githubToken?: string } | undefined;
+    if (user?.githubToken) {
+      headers.set('Authorization', `Bearer ${user.githubToken}`);
     }
     return headers;
   },
@@ -579,6 +589,10 @@ When building a platform that integrates multiple third-party APIs:
 }
 
 // Adapter configuration
+type Claims = {
+  integrations?: { github?: { token?: string }; slack?: { token?: string }; stripe?: { apiKey?: string } };
+};
+
 const adapter = new OpenapiAdapter({
   name: 'integration-platform',
   url: 'https://platform.example.com/openapi.json',
@@ -587,13 +601,13 @@ const adapter = new OpenapiAdapter({
   // Map each security scheme to the right auth provider
   authProviderMapper: {
     // GitHub tools use GitHub OAuth token
-    'GitHubOAuth': (ctx) => ctx.authInfo.user?.integrations?.github?.token,
+    'GitHubOAuth': (ctx) => (ctx.authInfo.user as Claims | undefined)?.integrations?.github?.token,
 
     // Slack tools use Slack OAuth token
-    'SlackOAuth': (ctx) => ctx.authInfo.user?.integrations?.slack?.token,
+    'SlackOAuth': (ctx) => (ctx.authInfo.user as Claims | undefined)?.integrations?.slack?.token,
 
     // Stripe tools use Stripe API key
-    'StripeAuth': (ctx) => ctx.authInfo.user?.integrations?.stripe?.apiKey,
+    'StripeAuth': (ctx) => (ctx.authInfo.user as Claims | undefined)?.integrations?.stripe?.apiKey,
   },
 });
 ```
@@ -700,7 +714,10 @@ const adapter = new OpenapiAdapter({
   inputTransforms: {
     // Global transforms applied to ALL tools
     global: [
-      { inputKey: 'X-Tenant-Id', inject: ({ ctx }) => ctx.authInfo.user?.tenantId },
+      {
+        inputKey: 'X-Tenant-Id',
+        inject: ({ ctx }) => (ctx.authInfo.user as { tenantId?: string } | undefined)?.tenantId,
+      },
       { inputKey: 'X-Correlation-Id', inject: () => crypto.randomUUID() },
     ],
   },
@@ -1651,14 +1668,16 @@ Add one of the following to your adapter configuration:
 
 ```typescript
 // ✅ This will SUCCEED with security risk score: LOW
+type Claims = { githubToken?: string; slackToken?: string };
+
 const adapter = new OpenapiAdapter({
   name: 'my-api',
   url: 'https://api.example.com/openapi.json',
   baseUrl: 'https://api.example.com',
 
   authProviderMapper: {
-    GitHubAuth: (ctx) => ctx.authInfo.user?.githubToken,
-    SlackAuth: (ctx) => ctx.authInfo.user?.slackToken,
+    GitHubAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.githubToken,
+    SlackAuth: (ctx) => (ctx.authInfo.user as Claims | undefined)?.slackToken,
   },
 });
 ```
@@ -1765,11 +1784,11 @@ generateOptions: {
 
 ```typescript
 headersMapper: (ctx, headers) => {
-  const tenantId = ctx.authInfo.user?.organizationId;
-  if (!tenantId) {
+  const user = ctx.authInfo.user as { organizationId?: string } | undefined;
+  if (!user?.organizationId) {
     throw new Error('Tenant ID required');
   }
-  headers.set('X-Tenant-ID', tenantId);
+  headers.set('X-Tenant-ID', user.organizationId);
   return headers;
 },
 ```

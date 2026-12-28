@@ -335,6 +335,12 @@ function credentialFieldOf(security: Pick<SecurityParameterInfo, 'type' | 'httpS
   return 'jwt';
 }
 
+/** The entry of a `SecurityContext` for a scheme, for examples in messages: an API key by its header or parameter. */
+function credentialExampleOf(security: SecurityParameterInfo | undefined, value: string): string {
+  if (security?.type === 'apiKey' && security.apiKeyName) return `apiKeys: { '${security.apiKeyName}': ${value} }`;
+  return `${credentialFieldOf(security)}: ${value}`;
+}
+
 /**
  * The startup error for security schemes that no credential option covers, with a suggestion for
  * each: an `authProviderMapper` function (it receives the request context), `securityResolver`,
@@ -347,7 +353,7 @@ export function formatMissingSecurityMappingsError(
 ): string {
   const schemes = describeSecuritySchemes(tools);
   const fieldOf = (scheme: string) => credentialFieldOf(schemes.get(scheme));
-  const firstField = fieldOf(missingMappings[0] ?? '');
+  const first = schemes.get(missingMappings[0] ?? '');
   const bearerSchemes = missingMappings.filter((scheme) => isBearerScheme(schemes.get(scheme)));
   const lines = [
     `[OpenAPI Adapter: ${adapterName}] Invalid security configuration.`,
@@ -363,10 +369,10 @@ export function formatMissingSecurityMappingsError(
     '   }',
     '',
     '2. securityResolver:',
-    `   securityResolver: async (tool, ctx) => ({ ${firstField}: await getApiCredential(ctx) })`,
+    `   securityResolver: async (tool, ctx) => ({ ${credentialExampleOf(first, 'await getApiCredential(ctx)')} })`,
     '',
     '3. staticAuth (one credential for every caller):',
-    `   staticAuth: { ${firstField}: process.env.API_CREDENTIAL }`,
+    `   staticAuth: { ${credentialExampleOf(first, 'process.env.API_CREDENTIAL')} }`,
   ];
   if (bearerSchemes.length > 0) {
     lines.push(
@@ -389,13 +395,12 @@ function authenticationRequiredError(
   const schemes = [...new Map(required.map((security) => [security.scheme, security])).values()];
   const schemesStr = schemes.map((security) => `${security.scheme} (${security.type})`).join(', ') || 'unknown';
   const first = schemes.find((security) => security.type !== 'mutualTLS');
-  const field = credentialFieldOf(first);
   const bearerSchemes = schemes.filter(isBearerScheme).map((security) => security.scheme);
   const solutions = first
     ? [
-        `  1. Add authProviderMapper: { '${first.scheme}': (ctx) => getApiCredential(ctx) }, returning the ${field} issued for the API`,
-        `  2. Add securityResolver: async (tool, ctx) => ({ ${field}: await getApiCredential(ctx) })`,
-        `  3. Add staticAuth: { ${field}: process.env.API_CREDENTIAL }`,
+        `  1. Add authProviderMapper: { '${first.scheme}': (ctx) => getApiCredential(ctx) }, returning the ${credentialFieldOf(first)} issued for the API`,
+        `  2. Add securityResolver: async (tool, ctx) => ({ ${credentialExampleOf(first, 'await getApiCredential(ctx)')} })`,
+        `  3. Add staticAuth: { ${credentialExampleOf(first, 'process.env.API_CREDENTIAL')} }`,
       ]
     : [
         '  1. Set clientCertificate in staticAuth or securityResolver, for a certificate that your HTTP client presents (either one turns passthroughCallerToken off)',
@@ -473,10 +478,10 @@ export async function firstCompleteRequest<T extends { url: string; headers: Hea
       if (!missing) throw error;
       continue;
     }
-    const missingOf = needed.map((entries) => missingIn(entries, request, isComplete));
+    const missingOf = needed.map((entries) => missingIn(entries, request, isComplete, credentials));
     if (missingOf.some((entries) => entries.length === 0)) return request;
     missing ??= missingOf.flat();
-    isReturnedGone ||= missingIn(returned ?? [], request, true).length > 0;
+    isReturnedGone ||= missingIn(returned ?? [], request, true, credentials).length > 0;
   }
   throw authenticationRequiredError(tool, missing ?? tool.mapper, options);
 }
@@ -486,6 +491,7 @@ function missingIn(
   entries: ParameterMapper[],
   { url, headers }: { url: string; headers: Headers },
   isComplete: boolean,
+  credentials: ResolvedSecurity,
 ): ParameterMapper[] {
   const parsedUrl = new URL(url);
   const cookieKeys = entries.flatMap(({ type, key }) => (type === 'cookie' ? [key] : []));
@@ -496,7 +502,11 @@ function missingIn(
   const missing = entries.filter((entry) => !carriesSchemeParameter(entry, parsedUrl, headers) || isOfOthers(entry));
   // Only header names have no case: `sid` and `SID` are two cookies
   const placeOf = ({ type, key }: ParameterMapper) => `${type} ${type === 'header' ? key.toLowerCase() : key}`;
-  const carried = new Set(entries.filter((entry) => !missing.includes(entry)).map(placeOf));
+  const placed = new Headers(credentials.headers);
+  // A text of any form is an API key, so in a header that was replaced, one counts for no other scheme
+  const counts = ({ type, key, security }: ParameterMapper) =>
+    type !== 'header' || security?.type !== 'apiKey' || headers.get(key) === placed.get(key);
+  const carried = new Set(entries.filter((entry) => !missing.includes(entry) && counts(entry)).map(placeOf));
   return isComplete ? missing.filter((entry) => !carried.has(placeOf(entry))) : missing;
 }
 
@@ -746,6 +756,10 @@ type CredentialOptions = Pick<
 /**
  * Resolve security for an OpenAPI tool with validation
  *
+ * A credential in `additionalHeaders` counts, but is not returned, and headers can still replace a returned one. So a
+ * request builder of your own has to check its finished request for the credentials the operation needs, after
+ * `additionalHeaders` and its own headers.
+ *
  * @param tool - OpenAPI tool with mapper
  * @param ctx - FrontMCP request context with authInfo, sessionId, traceId, etc.
  * @param options - Adapter options with auth configuration
@@ -759,12 +773,24 @@ export async function resolveToolSecurity(
   options: CredentialOptions,
   request: ResolveToolSecurityRequest = {},
 ): Promise<ResolvedSecurity> {
-  const missing: ParameterMapper[] = [];
+  let missing: ParameterMapper[] | undefined;
   for await (const { credentials, needed, isComplete } of await placeCredentials(tool, ctx, options, request)) {
     if (isComplete) return credentials;
-    missing.push(...needed.flat());
+    const placed = requestWithCredentials(credentials, options);
+    missing ??= needed.flatMap((entries) => missingIn(entries, placed, false, credentials));
   }
-  throw authenticationRequiredError(tool, missing, options);
+  throw authenticationRequiredError(tool, missing ?? tool.mapper, options);
+}
+
+/** A request with the credentials and `additionalHeaders` alone, to name what it lacks. */
+function requestWithCredentials(
+  { headers, query, cookies }: ResolvedSecurity,
+  { additionalHeaders }: Pick<OpenApiAdapterOptions, 'additionalHeaders'>,
+): { url: string; headers: Headers } {
+  const placed = new Headers(headers);
+  for (const [name, value] of Object.entries(cookies)) placed.append('Cookie', `${name}=${value}`);
+  for (const [name, value] of Object.entries(additionalHeaders ?? {})) placed.set(name, value);
+  return { url: `http://placed.invalid/?${new URLSearchParams(query)}`, headers: placed };
 }
 
 /** The credentials to build the request of a call with, in this order, for `firstCompleteRequest`. */

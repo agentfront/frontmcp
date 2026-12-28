@@ -2142,3 +2142,192 @@ this.scope.channelEventBus?.emit('order.paid', { orderId, paidBy: this.auth.user
 ```
 
 **Automatic fix:** no
+
+## BC-096: 1.15.10: an injected value fills every parameter and body field of its name
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** medium
+
+An `inputTransforms` entry of the OpenAPI adapter names a parameter or a top-level body field of the operation; up to 1.15.9 it named one input of a tool. Where a document has the name in more than one place, or in a body that is one `body` input, the value now fills each of them. A line at startup (`inputTransforms: an injected value fills every parameter and top-level body field of its name`) names the tools and the places. What changes for these tools:
+
+- **Schema:** the tool doesn't list the places the value fills, and drops what a call sends there. Two exceptions: a part of a body's schema (`oneOf`, `anyOf`, `allOf`) that names the field stays listed, and what a call sends there is replaced; where only some variants name it, the value is sent only when the call has the name, and a line at startup says so.
+- **Bodies that are sent now:** when a call leaves out an optional body that is one input, a body with the value alone is sent if the document requires no other property in it, also with PATCH and DELETE, and `bodyMapper` runs for it. An optional object in the query is sent the same way. In an optional body whose fields are inputs, a field that shares its name with a parameter is filled only when the call gives another field of the body, or the server has a value for each; a field that has the name alone is filled in any case, as before. GET and HEAD send no body.
+- **Objects that take any name:** in a body or query object whose schema doesn't name the field but takes any, what a call sends under the name is dropped, or replaced where the operation has the name in another place. A line at startup names these objects. Nested objects don't change.
+- **Values a place can't carry:** a list or an object is left out of an optional header or cookie parameter that shares the name, and of an object whose properties are sent as query parameters; a text with a line break is left out of such a header. What a call sends under the name is dropped there too. The log has a warning the first time a value is left out of an input. A required parameter is not listed either: where the server has no value it can carry, its default is sent, and without a default every call fails. Give that tool an entry for the one input the value is for, and the required one stays an argument of the call.
+- **Credentials:** a value for the input of a security scheme (`securitySchemesInInput`) goes to that credential alone, and the tool neither lists nor sends an optional parameter or body field of the same name. One the document requires stays an argument of the call, as before, and so does a field of an optional body whose fields are inputs; lines at startup name both kinds. In the adapter's other tools a `global` value fills the input of that very name, as before; other places of the name stay arguments of the call, and a line at startup names them.
+
+To change: read the lines at startup. Where one of the places is not for the value, no entry for the name itself may apply to that tool: use `perTool` or `generator` for it instead of `global`, and name the one input. Otherwise every place of the name gets the value. A body that is one input has no such choice: an entry for the name always fills its property. A `schemaTransforms` or `bodyMapper` that hides or sets the field can stay: `bodyMapper` still runs last.
+
+**Before:**
+
+```typescript
+inputTransforms: {
+  // addMember has `userId` in the query and in the body, as the inputs `queryUserId` and `bodyUserId`
+  global: [
+    { inputKey: 'userId', inject: callerId },
+    { inputKey: 'queryUserId', inject: callerId },
+  ],
+}
+```
+
+**After:**
+
+```typescript
+inputTransforms: {
+  generator: (tool) => {
+    // an entry for `userId` fills both places of addMember, so that tool gets one for the query alone
+    if (tool.name === 'addMember') return [{ inputKey: 'queryUserId', inject: callerId }];
+    // no entry for a tool without the input: a line at startup would warn of it
+    if (tool.name === 'ping') return [];
+    return [{ inputKey: 'userId', inject: callerId }];
+  },
+}
+```
+
+**Automatic fix:** no
+
+## BC-097: 1.15.10: a call sets no query parameter that an injected object or a credential has the name of
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+An object in the query is sent with one name for each property (`style: form` with `explode: true`, the default, and `deepObject`). Two kinds of names in the query are the server's own, and an OpenAPI adapter tool refuses a call that sets one of them.
+
+- **The names of an object that an `inputTransforms` entry injects for a whole parameter:** the object is sent as it is. A call that sets a query parameter of such a name, or a property of another object, fails with `INVALID_QUERY_PARAMETER` (400).
+- **The names of the operation's query credentials:** a call that gives one to a property of an object fails, and the error begins with `Query parameter collision`. When the server has no value for the credential, this goes only for the name itself, in a property the object's schema does not declare.
+
+Where the document requires the parameter or property, or has the value as its default, the call does not fail: that value is left out, and so is a property of an injected object that has the name of a credential the server sends. The log has a warning the first time this happens. A Skilled OpenAPI operation has the same rule for credentials: its failed result has an `error` that begins with `request build failed:`.
+
+Every other name is unchanged. When an injected object has the name of a parameter, give that parameter an entry too: then the tool does not list it.
+
+**Before:**
+
+```typescript
+// GET /orders has the query parameters `filter` (an object of any properties) and `status`
+inputTransforms: {
+  global: [{ inputKey: 'filter', inject: () => ({ status: 'open' }) }],
+}
+```
+
+**After:**
+
+```typescript
+inputTransforms: {
+  global: [
+    { inputKey: 'filter', inject: () => ({ status: 'open' }) },
+    // the tool does not list `status`, and `filter` alone sends it
+    { inputKey: 'status', inject: () => undefined },
+  ],
+}
+```
+
+**Automatic fix:** no
+
+## BC-098: 1.15.10: a field a body only lists in `required` is an input
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+1.15.10 reads OpenAPI documents with mcp-from-openapi 2.12, which reads these parts of a document another way:
+
+- **A field that a body lists in `required` and does not describe in `properties`** is an input of the tool, which takes any value but `null`. It is required where the body is, so a call without it fails with `Invalid arguments for tool '…'` before anything is sent; up to 1.15.9 the tool had no such input, and the request went out without the field. Where a parameter has the same name, the two inputs are `queryId` and `bodyId` for `id` (`pathId` or `headerId` for a parameter in the path or a header), and there is no input `id` any more. An `inputTransforms` entry for `id` fills both.
+- **An operation whose security requirement names scopes that are no list** (`{ login: { read: true } }`) makes no tool. A warning at startup names its place in the document, and another one names operations that make no tool for other reasons.
+- **`tags` written as a text** (`tags: public, beta`) count as a list: `includeTags: ['public']` offers a tool for the operation now, and `excludeTags: ['public']` leaves it out.
+- **A path with a query or a fragment** (`/feed?format=json`, `/feed#top`) is left out by `excludePaths: ['/feed']` too.
+- **A `title` or `description` beside a `$ref`**, in a document of OpenAPI 3.1 or later, is the text of that input or output. Up to 1.15.9 the tool had the text of what the `$ref` names, as it still has for OpenAPI 3.0 and Swagger 2.0.
+- **A merge key in a YAML document** (`<<: *audit`) adds the fields of the map it names, where up to 1.15.9 the tool had an input `<<`. A `<<` that is neither a map nor a list of maps stops the server at startup (`Merge sources must be maps or map aliases`), also inside an example: where it is the name of a field, put it in quotes (`'<<'`).
+- **A `$ref` that leads to a list, a number or a text** (`enum: { $ref: '#/x-sizes' }`) is that value. A call the `enum` doesn't allow fails with `Invalid arguments for tool '…'` before anything is sent.
+- **A `$ref` that points through another one** (`#/components/schemas/Alias/properties/id`, where `Alias` is a `$ref` itself) leads to the schema behind it, so the tool lists its type and checks it.
+- **A document that takes far more work to read than its size tells** stops the server at startup, with the reason: a YAML document nested more than 500 levels deep, operations that share parts with more than 500,000 values, counted again for each operation and without schemas (a path item, a body, a response, the servers), `$ref`s to lists, maps and texts that repeat more than 500,000 entries (ten characters of a text count as one), `$ref`s that point through more than 1,000,000 others, or a `$ref` to another document whose references copy more than 1,000,000 values or take as much work. The limits from 1.15.12 on are in BC-100.
+- **A schema that refers to itself, in a document with a `$ref` to another one:** where it does so both with a plain `$ref` and with one that has `properties` beside it, the server can stop at startup (`Maximum dereference depth (500) exceeded at #/…`), when a `$ref` with another key beside it leads there. Where it starts and a line at startup names a `$ref` that is not resolved, what that `$ref` describes is not checked, only by the API. Update to 1.15.12, or put the whole API in one document. With `loadOptions: { dereference: false }` the server starts too, but a body described by a `$ref` is one `body` input that is not checked, and a value injected for a field of that body is not sent.
+- **An operation that isn't valid**, read with `loadOptions: { validate: false }`, makes a tool now also when its `operationId` is a number, a response is `null` or `parameters` is `{}`. It can take the name the tool of another operation had, also one that is its `operationId`. Of operations that share a name, the first by path and method has it, wherever it stands in the document. What a per-tool option (such as `inputTransforms.perTool`) sets for the name applies to that one only, and a line at startup names the others: give such operations an `operationId` of their own, and use the name the tool gets from it as the key.
+
+Two changes are FrontMCP's own:
+
+- **A tool of the OpenAPI adapter with a `$ref` that stays unresolved** (one to another document without `loadOptions.refResolution`, or any with `loadOptions: { dereference: false }`): a call is checked against the rest of the tool's input schema. One that leaves out a required argument, sends an argument the tool doesn't have or gives another one a value its schema doesn't take fails with `Invalid arguments for tool '…'` before anything is sent. A line at startup names what is not checked, up to ten places: `Arguments are not checked against /properties/…/$ref of the input schema, only by the API`.
+- **An operation of a Skilled OpenAPI bundle whose `inputSchema` has a `$ref` that leads outside it:** the input is checked against the rest of the schema, with its formats (`email`, `uri`, `date-time`), and filled in with its defaults. One that doesn't match fails with `input validation failed: …`. When the bundle is applied, a line names what is not checked: up to ten places, or the whole `inputSchema` when it has a keyword the plugin can't check, such as `if`.
+
+To change: compare `tools/list` before and after the update. Use the new names where code, a prompt or the instructions of a skill names the old input. Describe the field in `properties` to give its input a type, or take it out of `required`, in the document or in an overlay (`loadOptions.overlays`): without it in `required` the tool is the one of 1.15.9. Write the scopes as a list (`{ login: ['read'] }`). `compileSkilledBundleFromOpenApi()` gives the new inputs to the operations of a bundle when it is compiled again, and throws for an operation a skill names that makes no tool.
+
+**Before:**
+
+```typescript
+// POST /notes has the query parameter `id` and the body { required: ['id', 'title'], properties: { title: { type: 'string' } } }
+await callTool('addNote', { id: '7', title: 'a' }); // POST /notes?id=7 with the body {"title":"a"}, without the `id` it requires
+```
+
+**After:**
+
+```typescript
+await callTool('addNote', { queryId: '7', bodyId: '7', title: 'a' }); // POST /notes?id=7 with the body {"id":"7","title":"a"}
+```
+
+**Automatic fix:** no
+
+## BC-099: 1.15.10: large inputs name their first problems only
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+With Zod 4.6.1 or later, large inputs, and smaller ones with many levels, name their first problems only, and the last entry of the refusal says that there can be more. This holds for the input of a tool, an agent, a job, a workflow and an event, for the answer to an elicitation, for the arguments of a tool made from an OpenAPI document and of an operation of a skill, and for the requests that FrontMCP adds to MCP, such as `skills/search`. All others name every problem, as before, and so do some schemas, such as compiled ones. A function given to `.superRefine()` or `.check()`, or a transform with a second parameter, is not called for a value with more than 4,000 problems, or fewer in a value with many levels: the value is refused. In an option of a union, or before a `catch()`, it is called and gets them all; with far more problems at the same time, the value is refused then too. If the items of a list have an async check in an option of a union, or before a `catch()`, the problems of all items count together. An async check behind the union or the `catch()` has no such limit. A function given to `.catch()` is called, but gets the first 4,000 problems only, or fewer in a value with many levels, so what it returns can differ from what Zod alone gives. Problems that a function of your own adds to the items or fields of that value count too. A recursive schema, where a part leads back to the whole, reads about 160 to 250 levels of a value, or fewer, large or small. The number depends on the schema, as it counts schemas that run inside of each other, and is lower where the call stack is small, as in a web worker. A deeper value is refused with "the value has too many levels". A part that takes any value, such as `z.any()`, has no such limit. Otherwise, which inputs are accepted, and the data a tool gets, is as before.
+
+To change: nothing, unless a tool takes a value with more levels: send it flat, such as a list whose entries name their parent, or take that part with `z.any()` and check it in the tool's own code. A client that corrects a large input by the problems it names sends it again to get the next ones. We recommend Zod 4.6.1 or later.
+
+**Before:**
+
+```typescript
+// `items` is a large list: the refusal names its problems
+await callTool('addItems', { items });
+```
+
+**After:**
+
+```typescript
+// `items` is a large list: the refusal names the first problems, and "the value is large: there can be more problems than the ones named"
+await callTool('addItems', { items });
+```
+
+**Automatic fix:** no
+
+## BC-100: 1.15.12: all tools of an OpenAPI document share a size limit, and some API keys make no tool
+
+**Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
+
+1.15.12 reads OpenAPI documents with mcp-from-openapi 2.13.0, which refuses more:
+
+- **Tools that are very large together:** all generated tools of a document may hold 10,000,000 schema nodes (more for a document of over 1.7 million characters). Above it the server stops at startup. `compileSkilledBundleFromOpenApi()` throws above the same limit, counted for the operations that its skills name.
+- **An API key in a header that the HTTP client or a proxy sets** (`Host`, `X-Forwarded-User`): an operation that needs it makes no tool, and the console names the operation at startup. Where the `security` of the operation has another alternative, that one is used. In a Skilled OpenAPI bundle, an operation whose auth binding has such a header fails each call (`security resolve failed: …`).
+- **An option of `loadOptions` of another type than its own** (`allowedHosts: 'example.com'` is no list) stops the server at startup.
+- **An object as a credential**, such as a `Buffer`: each call that needs it fails.
+
+In a document with a `$ref` to another one, a schema that refers to itself no longer stops the server, and only the `$ref`s with other keys beside them count toward the limit of 1,000,000 copied values.
+
+To change: above the size limit, choose the operations with `includeTags` or `includePaths` of `generateOptions`, or raise `maxTotalSchemaNodes` there; `compileSkilledBundleFromOpenApi()` has no option for it, so split the bundle. Take an API key in such a header out of the document with an overlay: only its scheme, as below, since the operation can need another credential too, and also from the requirement of the whole document (`$.security[0].proxyUser`) where that names it. Then set the header: a value that is the same for every caller goes into `additionalHeaders`, and one that differs by caller is set with `headersMapper`. Both are set on every request of the adapter, so where only some operations may get the value, give these an adapter of their own, with `includePaths` there and `excludePaths` in the other one. An operation of a bundle needs the key in another header. Give a credential as a text (`buffer.toString()`).
+
+**Before:**
+
+```typescript
+// GET /orders has `security: [{ token: [], proxyUser: [] }]`: a token, and an API key in the header `X-Forwarded-User`
+OpenapiAdapter.init({
+  name: 'shop',
+  url,
+  baseUrl,
+  staticAuth: { jwt: token, apiKey: 'reporting' },
+});
+```
+
+**After:**
+
+```typescript
+OpenapiAdapter.init({
+  name: 'shop',
+  url,
+  baseUrl,
+  loadOptions: {
+    overlays: {
+      overlay: '1.0.0',
+      actions: [{ target: "$.paths['/orders'].get.security[0].proxyUser", remove: true }],
+    },
+  },
+  staticAuth: { jwt: token },
+  additionalHeaders: { 'X-Forwarded-User': 'reporting' }, // the same for every caller, sent with every operation
+});
+```
+
+**Automatic fix:** no

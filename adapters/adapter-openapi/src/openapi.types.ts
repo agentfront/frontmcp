@@ -769,8 +769,12 @@ interface BaseOptions {
    * Static authentication configuration when not using dynamic auth from context.
    * Useful for server-to-server APIs with static credentials.
    *
-   * With an `authProviderMapper`, it fills every credential no mapper function returned (a mapped
-   * value wins), so the caller's token (`passthroughCallerToken`) is never used alongside it.
+   * With an `authProviderMapper`, it fills what the operation still needs (a mapped value wins), so the
+   * caller's token (`passthroughCallerToken`) is never used alongside it.
+   *
+   * `apiKey` fills an operation with one API key scheme. For one with several, also in different
+   * alternatives, `apiKeys` has each key under the header, query parameter or cookie it is sent in, as
+   * the document writes it: `{ 'X-App-Key': appKey, 'X-Org-Key': orgKey }`.
    *
    * @example
    * ```typescript

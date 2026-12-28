@@ -37,6 +37,7 @@ import {
 import {
   grantFieldsOf,
   inputFieldsOf,
+  isPlainObject,
   isStringArray,
   wagRegistryAddInput,
   wagRegistryPatchedInput,
@@ -341,16 +342,29 @@ export class WagRegistry {
     );
   }
 
-  /** Make a pending or disabled entry active; registry admins only. */
-  async approve(actor: WagRegistryActor, id: string): Promise<WagStoredEntry> {
+  /** Make a pending or disabled entry active, only at `version` when it is given; registry admins only. */
+  async approve(actor: WagRegistryActor, id: string, options: { version?: number } = {}): Promise<WagStoredEntry> {
     this.assertWriter(actor);
     if (!actor.registryAdmin) throw new RegistryForbiddenError('Only a registry administrator approves an entry');
+    if (!isPlainObject(options)) throw new RegistryValidationError(['the options must be an object']);
+    const { version } = options;
+    if (version !== undefined && !Number.isInteger(version)) {
+      throw new RegistryValidationError(['version must be an integer']);
+    }
     const issuer = await this.issuerOf(id);
+    let expectedVersion = version;
     return this.mutate(
       issuer,
       (record) => {
         const current = this.entryForWrite(actor, record, id);
         if (current.status === 'active') throw new RegistryConflictError(`registry entry '${id}' is already active`);
+        // The one the caller named, or the one the prompt named when the entry changed while it was confirmed
+        expectedVersion ??= current.version;
+        if (expectedVersion !== current.version) {
+          throw new RegistryConflictError(
+            `registry entry '${id}' is at version ${current.version}, not ${expectedVersion}; read the entry and try again`,
+          );
+        }
         const after: WagStoredEntry = {
           ...current,
           status: 'active',
@@ -366,7 +380,12 @@ export class WagRegistry {
           writeKey: writeKeyOf('approve', id, current.version),
         };
       },
-      (writeKey) => this.confirm(actor, `Approve registry entry '${id}', so it issues tokens?`, writeKey),
+      (writeKey) =>
+        this.confirm(
+          actor,
+          `Approve version ${expectedVersion} of registry entry '${id}', so it issues tokens?`,
+          writeKey,
+        ),
     );
   }
 

@@ -192,7 +192,7 @@ Each remote tool, resource, resource template and prompt is listed once; when `c
 
 `RemoteAuthConfig` modes:
 
-- `{ mode: 'static', credentials: { type: 'bearer' | 'basic' | 'apiKey', value: string } }` -- static credentials for trusted internal services, sent on every request (discovery included)
+- `{ mode: 'static', credentials: { type: 'bearer' | 'basic' | 'apiKey', value: string } }` -- static credentials for trusted internal services, sent on every request (discovery included); the server does not start while `value` is empty or blank, and the error names the app
 - `{ mode: 'forward', tokenClaim?: string, headerName?: string, maxSessions?: number }` -- forward the calling user's token (or one claim of it with `tokenClaim`) as `Bearer <token>` in `headerName` (default `Authorization`) on that user's calls; a call without a token to forward fails with `RemoteAuthError`; discovery runs outside any request and carries only `transportOptions.headers`
 - `{ mode: 'mapped', mapper: (authInfo) => credentials, maxSessions?: number }` -- credentials (as in `static`) computed from each caller's auth info, on that caller's calls; a mapper that throws, or gives no credentials, fails the call with `RemoteAuthError`
 
