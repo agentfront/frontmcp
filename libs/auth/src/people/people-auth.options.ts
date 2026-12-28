@@ -29,7 +29,8 @@ export interface LoopbackTokenPeopleAuthOptions {
   /**
    * Where the sign-in token goes at startup: `'terminal'` prints it on stderr only while stderr is a terminal, since a
    * log or the pipe of an MCP client would hand it to its reader; `'stderr'` prints it anyway; `'off'` never prints it,
-   * and sign-in codes come from `createCode()` only. An edge runtime, whose stderr is a log, never prints it.
+   * and sign-in codes come from `createCode()` only, or from `await issueCode()` with persistent questions in Cloudflare
+   * D1 or a Durable Object. An edge runtime, whose stderr is a log, never prints it.
    * @default 'terminal'
    */
   startupToken?: PeopleStartupToken;

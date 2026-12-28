@@ -45,6 +45,7 @@ export class StoredLoopbackTokenAuth extends LoopbackTokenAuth {
     throw keptInStore('signOut(cookieValue)');
   }
 
+  /** Resolves once the code is in the store, so every instance that shares the store takes it. */
   override async issueCode(options: { subject?: string } = {}): Promise<PeopleSignInCode> {
     const { code, ...kept } = newCode(options, this.options.codeTtlMs);
     await this.write('code', code, kept);

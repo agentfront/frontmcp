@@ -170,7 +170,10 @@ export class LoopbackTokenAuth {
     return { code, expiresAt: kept.expiresAt };
   }
 
-  /** {@link createCode} for any server: resolves once every instance takes the code, and rejects where none but this could. */
+  /**
+   * {@link createCode} as a promise. The code stays in this instance's memory, so no other instance takes it. Rejects on
+   * an edge runtime, where it would work in one isolate only.
+   */
   async issueCode(options: { subject?: string } = {}): Promise<PeopleSignInCode> {
     if (isEdgeRuntime()) {
       throw new Error(
