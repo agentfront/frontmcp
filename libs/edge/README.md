@@ -53,7 +53,7 @@ What the handler does:
 - **It builds the server on the first request**, not when the module loads, since a Worker can't do I/O then, and reuses it afterwards. A failed build answers `500` (a configuration fault) or `503` with `Retry-After`, and is tried again after a delay that doubles from 1 second up to 60.
 - **It copies string bindings to `process.env`** on the first request (your `[vars]` and secrets), without replacing values already there. Other bindings, such as a KV namespace, reach tools as `this.workerEnv`.
 - **It serves** MCP at `http.entryPath` (`/` by default) and `/healthz`, and `/readyz` with `health: { readyz: { enabled: true } }`.
-- **Background tasks are off** on the edge; the server logs that and starts without them.
+- **Background tasks are off** on the edge; the server logs that and starts without them. Leave them off: the platform stops a Worker after the response, so a task of a client on protocol 2026-07-28 would stay `working`. Do the work in the call, send it to a Cloudflare Queue, or run the server on Node.
 - **On Deno and Bun**, which pass `fetch` a second argument of their own, the handler reads the client IP from it.
 
 ## Sessions in a Durable Object
@@ -112,7 +112,6 @@ Which store suits which use:
 | Sessions                                | `sessions: {}` (the session Durable Object, above)                              | Yes                | No  | No                                                    |
 | Pending sign-ins, codes, refresh tokens | `auth.tokenStorage: { adapter }`, or the auth store (`deployments[].authStore`) | Yes                | Yes | No: a code is redeemed once with a compare-and-delete |
 | Rate-limit counts and concurrency slots | `throttle.storage`                                                              | Yes (the best fit) | Yes | No: no atomic counter                                 |
-| Background tasks                        | `tasks.storage`                                                                 | Yes                | Yes | No: a status change is a compare-and-set              |
 | `authProviders` credentials             | `authProvidersVault.storage: { adapter }`                                       | Yes                | Yes | No: a refresh takes a lock                            |
 | Remember                                | `RememberPlugin.init({ type: 'storage', storage })`                             | Yes                | Yes | Yes, when a stale read is acceptable                  |
 | Cached tool results                     | `CachePlugin.init({ type: 'storage', storage })`                                | Yes                | Yes | Yes (the best fit)                                    |
@@ -130,7 +129,6 @@ import { FrontMcp } from '@frontmcp/sdk';
   auth: { mode: 'local', tokenStorage: { adapter: new CloudflareDurableObjectStorageAdapter() } },
   authProvidersVault: { providers: [github], storage: { adapter: new CloudflareD1StorageAdapter() } },
   throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
-  tasks: { enabled: true, storage: { type: 'cloudflare-d1' } },
   plugins: [
     RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } }),
     CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),

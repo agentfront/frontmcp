@@ -94,13 +94,15 @@ describe('cloudflare validate with Cloudflare stores', () => {
         { tasks: { enabled: true, storage: { type: 'cloudflare-kv' } } },
         { keysSeenInSource: [], deployment: withAllStores, cwd: repoRoot },
       ),
-    ).toThrow("can't keep tasks: KV is eventually consistent and has no compare-and-set");
+    ).toThrow(
+      /can't keep tasks: KV is eventually consistent and has no compare-and-set\. Leave `tasks` out of the config/,
+    );
   });
 
-  it('still refuses enabled tasks with no shared store, and names the Cloudflare stores', () => {
+  it('refuses enabled tasks with no shared store, and says what to do instead', () => {
     expect(() =>
       cloudflareAdapter.validate?.({ tasks: { enabled: true } }, { keysSeenInSource: [], cwd: repoRoot }),
-    ).toThrow("tasks.storage: { type: 'cloudflare-d1' }");
+    ).toThrow(/do the work in the call, send it to a Cloudflare Queue, or deploy .* with --target node/);
   });
 
   it('asks for @frontmcp/edge when it is not installed', () => {

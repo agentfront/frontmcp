@@ -20,7 +20,7 @@ Target-specific checklist for deploying FrontMCP to Cloudflare Workers.
 
 - [ ] No Node.js-only APIs used (Workers use V8 isolates, not Node)
 - [ ] No `node:crypto` or `node:fs` — use `@frontmcp/utils` or Web APIs
-- [ ] Bundle size is within Workers limits (< 10MB compressed)
+- [ ] Worker size is within Workers limits (< 64 MiB uncompressed)
 - [ ] No `eval()` or dynamic `Function()` (prohibited in Workers)
 - [ ] Async I/O only — no synchronous blocking operations
 

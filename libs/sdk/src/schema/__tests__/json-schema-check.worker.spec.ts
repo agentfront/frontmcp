@@ -116,21 +116,46 @@ describe('compileJsonSchemaCheck with the validator of a browser or a Worker', (
       'A JSON Schema with the $dynamicRef "#node" cannot be checked in a Worker or a browser. Refer to the schema with $ref.',
     );
     expect(compileJsonSchemaCheck({ properties: { $dynamicRef: { const: { $dynamicRef: 1 } } } })({})).toBeUndefined();
-    expect(() =>
-      answerValidatorOf('A tool', { debug: jest.fn() }).getValidator({ items: { $dynamicRef: '#a' } }),
-    ).toThrow('A JSON Schema with the $dynamicRef "#a" cannot be checked in a Worker or a browser.');
   });
 
   it('reads the outputSchema of an answer in the same way', () => {
-    const { getValidator } = answerValidatorOf('The remote app "crm"', { debug: jest.fn() });
-    const $defs = { item: { $dynamicAnchor: 'item', type: 'string' } };
+    const { getValidator } = answerValidatorOf('The remote app "crm"', { debug: jest.fn(), warn: jest.fn() });
     const list = { type: 'object', properties: { list: { contains: { type: 'number' }, maxContains: 2 } } };
 
-    expect(() => getValidator({ $defs, type: 'object', properties: { value: { $dynamicRef: '#item' } } })).toThrow(
-      'A JSON Schema with the $dynamicRef "#item" cannot be checked in a Worker or a browser.',
-    );
     expect(getValidator(list)({ list: [1] })).toMatchObject({ valid: true });
     expect(getValidator(list)({ list: [] })).toMatchObject({ valid: false });
+  });
+
+  it('refuses a schema with a $dynamicRef that is no text, also for the answers of a remote tool', () => {
+    const warn = jest.fn();
+    const { getValidator } = answerValidatorOf('The remote app "crm"', { debug: jest.fn(), warn });
+    const refusal = expect.objectContaining({
+      code: 'ENTRY_SCHEMA_INVALID',
+      message: 'The $dynamicRef of a JSON Schema must be a text.',
+    });
+
+    for (const $dynamicRef of [5, null, ['cannot be checked']]) {
+      const schema = { type: 'object', properties: { value: { $dynamicRef } } };
+      expect(() => compileJsonSchemaCheck(schema)).toThrow(refusal);
+      expect(() => getValidator(schema)).toThrow(refusal);
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a $dynamicRef', { $dynamicRef: '#item' }, 'A JSON Schema with the $dynamicRef "#item" cannot be checked'],
+    ['a $ref that leads nowhere', { $ref: '#/$defs/missing' }, 'Unresolved $ref "#/$defs/missing"'],
+  ])('gives on an answer for an outputSchema with %s, with one warning', (_name, value, reason) => {
+    const warn = jest.fn();
+    const { getValidator } = answerValidatorOf('The remote app "crm"', { debug: jest.fn(), warn });
+    const $defs = { item: { $dynamicAnchor: 'item', type: 'string' } };
+    const check = getValidator({ $defs, type: 'object', properties: { value } });
+
+    expect([check({ value: 1 }), check({ value: 2 })]).toEqual([
+      { valid: true, data: { value: 1 } },
+      { valid: true, data: { value: 2 } },
+    ]);
+    expect(warn.mock.calls).toEqual([[expect.stringContaining(`are not checked with its output schema: ${reason}`)]]);
   });
 
   it.each(['example', 'default', 'x-form'])(

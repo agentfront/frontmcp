@@ -888,37 +888,63 @@ sequenceDiagram
 ```
 
 ```typescript
-const auth: AuthOptionsInput = {
-  mode: 'local',
-  local: { issuer: 'https://mcp.example.com' },
-  allowedScopes: ['crm.read'],
-  tenant: 'tenant',
-  assertionGrants: {
-    issuers: [
-      // ChatGPT: the issuer URL of the customer's workspace, copied from ChatGPT
-      {
-        profile: 'id-jag',
-        id: 'acme-chatgpt',
-        issuer: 'https://auth.openai.com/issuers/ws_example',
-        discovery: true,
-        subjectPrefix: 'acme-chatgpt:',
-        tenant: 'acme',
-        organization: 'acme',
-      },
-      // Claude: the issuer URL of the same customer's organization, copied from Claude
-      {
-        profile: 'id-jag',
-        id: 'acme-claude',
-        issuer: 'https://identity.anthropic.com/issuers/<issuer-id>',
-        discovery: true,
-        subjectPrefix: 'acme-claude:',
-        tenant: 'acme',
-        organization: 'acme',
-      },
-    ],
+import 'reflect-metadata';
+
+import { App, FrontMcp, Tool, ToolContext } from '@frontmcp/sdk';
+
+@Tool({ name: 'list_accounts', description: 'List the accounts of the customer', inputSchema: {} })
+class ListAccounts extends ToolContext {
+  async execute() {
+    return { accounts: ['Acme'] };
+  }
+}
+
+@App({ id: 'crm', name: 'CRM', tools: [ListAccounts] })
+class CrmApp {}
+
+@FrontMcp({
+  info: { name: 'crm', version: '1.0.0' },
+  apps: [CrmApp],
+  // The host names this server answers
+  http: { security: { dnsRebindingProtection: { allowedHosts: ['mcp.example.com'] } } },
+  auth: {
+    mode: 'local',
+    local: { issuer: 'https://mcp.example.com' },
+    allowedScopes: ['crm.read'],
+    tenant: 'tenant',
+    // The sign-in page: everybody comes through their administrator, so it signs nobody in
+    authenticate: async () => ({ ok: false, message: 'Your administrator connects this server for you.' }),
+    assertionGrants: {
+      issuers: [
+        // ChatGPT: the issuer URL of the customer's workspace, copied from ChatGPT
+        {
+          profile: 'id-jag',
+          id: 'acme-chatgpt',
+          issuer: 'https://auth.openai.com/issuers/ws_example',
+          discovery: true,
+          subjectPrefix: 'acme-chatgpt:',
+          tenant: 'acme',
+          organization: 'acme',
+        },
+        // Claude: the issuer URL of the same customer's organization, copied from Claude
+        {
+          profile: 'id-jag',
+          id: 'acme-claude',
+          issuer: 'https://identity.anthropic.com/issuers/org_example',
+          discovery: true,
+          subjectPrefix: 'acme-claude:',
+          tenant: 'acme',
+          organization: 'acme',
+        },
+      ],
+    },
   },
-};
+})
+export default class Server {}
 ```
+
+A production server in local mode needs `authenticate`, `JWT_SECRET` and `MCP_SESSION_SECRET` to start. Behind a proxy
+that ends TLS, set `FRONTMCP_PUBLIC_URL` to `https://mcp.example.com`, so that the metadata names `https` endpoints.
 
 | Setting                        | Default      | Meaning                                                                                                    |
 | ------------------------------ | ------------ | ---------------------------------------------------------------------------------------------------------- |
@@ -1197,6 +1223,7 @@ const auth: AuthOptionsInput = {
   mode: 'local',
   local: { issuer: 'https://mcp.example.com' },
   tenant: 'org_id',
+  authenticate: async () => ({ ok: false, message: 'This server is for agents.' }),
   assertionGrants: {
     issuers: [
       {
