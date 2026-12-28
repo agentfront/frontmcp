@@ -2,7 +2,14 @@ import { type McpOpenAPITool } from 'mcp-from-openapi';
 
 import { safeParseInput, z, type JSONSchema } from '@frontmcp/lazy-zod';
 import { InvalidInputError, tool, type FrontMcpLogger } from '@frontmcp/sdk';
-import { escapeControlCharacters, isPatternSafe, isRedirectResponse } from '@frontmcp/utils';
+import {
+  escapeControlCharacters,
+  isPatternSafe,
+  isRedirectResponse,
+  matchLimitCheck,
+  partsWithLimit,
+  type MatchLimitCheck,
+} from '@frontmcp/utils';
 
 import { validateFrontMcpExtension, type ValidatedFrontMcpExtension } from './openapi.frontmcp-schema';
 import {
@@ -15,7 +22,7 @@ import {
   type TakenNames,
 } from './openapi.injected-inputs';
 import { placesOfTransform, type OnLeftOut } from './openapi.injected-places';
-import { shortened } from './openapi.names';
+import { isJsonObject, shortened } from './openapi.names';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -26,6 +33,7 @@ import type {
 } from './openapi.types';
 import {
   openOneOf,
+  referredBy,
   SUBSCHEMA_KEYWORDS,
   SUBSCHEMA_LIST_KEYWORDS,
   SUBSCHEMA_MAP_KEYWORDS,
@@ -100,9 +108,19 @@ export function createOpenApiTool(
   const { schema: checkedSchema, unchecked } = withoutUnresolvedRefs(openapiTool.inputSchema, isWhole);
   if (unchecked.length > 0) warnOfUnchecked(openapiTool.name, unchecked, logger);
   const schemaResult = getZodSchemaFromJsonSchema(checkedSchema as JsonSchema, openapiTool.name, logger);
-  const argumentCheck = schemaResult.conversionFailed
+  const compile = (jsonSchema: unknown) =>
+    getZodSchemaFromJsonSchema(jsonSchema as JsonSchema, openapiTool.name, logger);
+  const argumentJsonSchema = schemaResult.conversionFailed
     ? undefined
-    : getZodSchemaFromJsonSchema(toArgumentJsonSchema(checkedSchema, openapiTool.mapper), openapiTool.name, logger);
+    : toArgumentJsonSchema(checkedSchema, openapiTool.mapper);
+  const argumentCheck = argumentJsonSchema && compile(argumentJsonSchema);
+  const argumentSchemaFor =
+    argumentCheck &&
+    !argumentCheck.conversionFailed &&
+    schemaPicker(argumentJsonSchema, argumentCheck.schema, {
+      compile: (rest) => compile(rest).schema,
+      undecided: z.never(STEP_LIMIT_REACHED),
+    });
 
   // Build output schema from OpenAPI response definitions
   // mcp-from-openapi generates outputSchema from response definitions
@@ -202,11 +220,11 @@ export function createOpenApiTool(
     const taken = takenNames(openapiTool, input, injectedPlaces);
 
     // The SDK passes a raw-schema tool's arguments through, so check them against the spec here
-    if (argumentCheck && !argumentCheck.conversionFailed) {
+    if (argumentSchemaFor) {
       // What the server fills is no argument, except where the schema still asks for it
       const hiddenPlaces = injectedPlaces.filter(({ isListed }) => !isListed);
       const checkedInput = withoutInjected(input, hiddenPlaces, taken);
-      const validation = safeParseInput(argumentCheck.schema, checkedInput);
+      const validation = safeParseInput(argumentSchemaFor(checkedInput), checkedInput);
       if (!validation.success) {
         const problems = validation.error.issues.map((issue) => `${issue.path.join('.') || 'input'}: ${issue.message}`);
         throw new InvalidInputError(`Invalid arguments for tool '${openapiTool.name}': ${problems.join('; ')}`);
@@ -538,11 +556,142 @@ function toArgumentJsonSchema(inputSchema: unknown, mapper: McpOpenAPITool['mapp
   return argumentSchema as JsonSchema;
 }
 
+/** A copy of a schema with what `read` makes of each schema in it, except of the branches of its `oneOf`. */
+function withSubschemas(
+  schema: Record<string, unknown>,
+  read: (subschema: unknown) => unknown,
+): Record<string, unknown> {
+  const copy = { ...schema };
+  for (const keyword of SUBSCHEMA_KEYWORDS) {
+    if (keyword in copy) copy[keyword] = read(copy[keyword]);
+  }
+  for (const keyword of SUBSCHEMA_LIST_KEYWORDS) {
+    const subschemas = copy[keyword];
+    if (Array.isArray(subschemas)) copy[keyword] = subschemas.map(read);
+  }
+  for (const keyword of SUBSCHEMA_MAP_KEYWORDS) {
+    const subschemasByName = copy[keyword];
+    if (typeof subschemasByName === 'object' && subschemasByName !== null) {
+      copy[keyword] = Object.fromEntries(
+        Object.entries(subschemasByName).map(([name, subschema]) => [name, read(subschema)]),
+      );
+    }
+  }
+  return copy;
+}
+
+/** What is said of a value where the step limit leaves open whether it keeps to its schema. */
+export const STEP_LIMIT_REACHED = 'a text reaches the step limit of the patterns';
+
+/** How {@link schemaPicker} makes the schema for a value with a text that reaches the step limit. */
+interface PickedSchemas {
+  compile: (jsonSchema: unknown) => z.ZodTypeAny;
+  /**
+   * For a value where the text is the name of a property, or stands in a `oneOf`: its patterns decide more there. Without
+   * it, such a value is checked with a schema that takes more, in which no pattern decides.
+   */
+  undecided?: z.ZodTypeAny;
+}
+
+/**
+ * Picks the Zod schema to check a value with: `schema`, which is compiled from `jsonSchema`, or, where a text of the
+ * value reaches the limit of `matchLimitCheck`, the same one without the patterns that have the limit.
+ */
+export function schemaPicker(
+  jsonSchema: unknown,
+  schema: z.ZodTypeAny,
+  { compile, undecided }: PickedSchemas,
+): (value: unknown) => z.ZodTypeAny {
+  let limit: { unmatchedIn?: MatchLimitCheck } | undefined;
+  let rest: { schema: z.ZodTypeAny; unmatchedIn?: MatchLimitCheck } | undefined;
+  let open: typeof rest;
+  const compileRest = (restSchema: unknown) => ({
+    schema: compile(restSchema),
+    unmatchedIn: matchLimitCheck(restSchema, 'zod'),
+  });
+  return (value) => {
+    limit ??= { unmatchedIn: matchLimitCheck(jsonSchema, 'zod') };
+    if (!limit.unmatchedIn?.(value)) return schema;
+    rest ??= compileRest(withoutLimitedPatterns(jsonSchema));
+    if (rest.unmatchedIn?.uncounted) return z.unknown();
+    if (!rest.unmatchedIn?.(value)) return rest.schema;
+    if (undecided) return undecided;
+    open ??= compileRest(withoutLimitedPatterns(jsonSchema, true));
+    return open.unmatchedIn?.(value) ? z.unknown() : open.schema;
+  };
+}
+
+/** Where a value can keep to its schema because of a text that does not match. */
+const DECIDING_KEYWORDS = ['oneOf', 'contains', 'not', 'if'];
+
+/**
+ * A copy of a schema without the patterns that have a limit. Those in `patternProperties` stay, and so do those below a
+ * keyword of {@link DECIDING_KEYWORDS} and in the definitions it refers to. With `isOpen`, none stays, and a schema that
+ * had one takes more: a value may match several branches of its `oneOf`, and any number of items its `contains`.
+ */
+function withoutLimitedPatterns(root: unknown, isOpen = false): unknown {
+  const kept = isOpen ? new Set() : definitionsThatDecide(root);
+  const limited = partsWithLimit(root, 'zod');
+  const read = (schema: unknown): unknown => {
+    if (Array.isArray(schema)) return schema.map(read);
+    if (!isJsonObject(schema) || kept.has(schema)) return schema;
+
+    const rest = withSubschemas(schema, read);
+    if (!isOpen) {
+      for (const keyword of DECIDING_KEYWORDS) if (keyword in schema) rest[keyword] = schema[keyword];
+    } else {
+      if (limited.has(schema['contains'])) delete rest['maxContains'];
+      leaveOutLimitedNames(rest);
+      if (Array.isArray(schema['oneOf']) && limited.has(schema['oneOf'])) {
+        rest['oneOf'] = schema['oneOf'].map(read);
+        openOneOf(rest);
+      }
+    }
+    if (typeof rest['pattern'] === 'string' && hasLimit(rest['pattern'])) delete rest['pattern'];
+    return rest;
+  };
+  return read(root);
+}
+
+const hasLimit = (pattern: string): boolean => matchLimitCheck({ pattern }) !== undefined;
+
+/** Leaves out the patterns for names that have a limit. A name that one of them takes is no additional one then. */
+function leaveOutLimitedNames(schema: Record<string, unknown>): void {
+  const names = isJsonObject(schema['patternProperties']) ? Object.entries(schema['patternProperties']) : [];
+  const others = names.filter(([pattern]) => !hasLimit(pattern));
+  if (others.length === names.length) return;
+  schema['patternProperties'] = Object.fromEntries(others);
+  delete schema['additionalProperties'];
+}
+
+/** The definitions of a schema that a keyword of {@link DECIDING_KEYWORDS} refers to, also through others. */
+function definitionsThatDecide(root: unknown): Set<unknown> {
+  const definitions = new Set<unknown>();
+  const followed = new Set<unknown>();
+  const follow = (part: unknown): void => {
+    if (typeof part !== 'object' || part === null || followed.has(part)) return;
+    followed.add(part);
+    Object.values(part).forEach(follow);
+    const definition = isJsonObject(part) ? referredBy(root, part['$ref']) : undefined;
+    if (definition === undefined) return;
+    definitions.add(definition);
+    follow(definition);
+  };
+  const find = (schema: unknown): unknown => {
+    if (Array.isArray(schema)) schema.forEach(find);
+    if (!isJsonObject(schema)) return schema;
+    for (const keyword of DECIDING_KEYWORDS) follow(schema[keyword]);
+    return withSubschemas(schema, find);
+  };
+  find(root);
+  return definitions;
+}
+
 function relaxSchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(relaxSchema);
   if (typeof schema !== 'object' || schema === null) return schema;
 
-  const relaxed: Record<string, unknown> = { ...(schema as Record<string, unknown>) };
+  const relaxed = withSubschemas(schema as Record<string, unknown>, relaxSchema);
   delete relaxed['format'];
   if (typeof relaxed['pattern'] === 'string' && !isPatternSafe(relaxed['pattern'])) delete relaxed['pattern'];
   const propertyPatterns = relaxed['patternProperties'];
@@ -552,22 +701,6 @@ function relaxSchema(schema: unknown): unknown {
       delete relaxed['additionalProperties'];
     }
   }
-  for (const keyword of SUBSCHEMA_KEYWORDS) {
-    if (keyword in relaxed) relaxed[keyword] = relaxSchema(relaxed[keyword]);
-  }
-  for (const keyword of SUBSCHEMA_LIST_KEYWORDS) {
-    const subschemas = relaxed[keyword];
-    if (Array.isArray(subschemas)) relaxed[keyword] = subschemas.map(relaxSchema);
-  }
-  for (const keyword of SUBSCHEMA_MAP_KEYWORDS) {
-    const subschemasByName = relaxed[keyword];
-    if (typeof subschemasByName === 'object' && subschemasByName !== null) {
-      relaxed[keyword] = Object.fromEntries(
-        Object.entries(subschemasByName).map(([name, subschema]) => [name, relaxSchema(subschema)]),
-      );
-    }
-  }
-
   if (Array.isArray(relaxed['oneOf'])) {
     relaxed['oneOf'] = relaxed['oneOf'].map(relaxSchema);
     openOneOf(relaxed);

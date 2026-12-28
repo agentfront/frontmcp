@@ -237,19 +237,19 @@ describe('answer budget', () => {
       additionalProperties: false,
     };
 
-    it('accepts a cut that keeps the schema, with keys the answer keeps', () => {
-      expect(outputSchemaMismatch(schema, { items: [{}, {}, {}], point: [1, 2], kept: true })).toBeUndefined();
+    it('accepts a cut that keeps the schema, with keys the answer keeps', async () => {
+      expect(await outputSchemaMismatch(schema, { items: [{}, {}, {}], point: [1, 2], kept: true })).toBeUndefined();
     });
 
-    it('names the path a cut breaks: fewer items than minItems, or a shortened tuple', () => {
-      expect(outputSchemaMismatch(schema, { items: [{}] })).toMatch(/^\$\.items: /);
-      expect(outputSchemaMismatch(schema, { items: [{}, {}, {}], point: [1] })).toMatch(/^\$\.point\b/);
+    it('names the path a cut breaks: fewer items than minItems, or a shortened tuple', async () => {
+      expect(await outputSchemaMismatch(schema, { items: [{}] })).toMatch(/^\$\.items: /);
+      expect(await outputSchemaMismatch(schema, { items: [{}, {}, {}], point: [1] })).toMatch(/^\$\.point\b/);
     });
 
-    it('reports a schema it cannot check', () => {
-      expect(outputSchemaMismatch({ type: 'object', properties: { a: { $ref: '#/$defs/missing' } } }, {})).toMatch(
-        /^the schema could not be checked: /,
-      );
+    it('reports a schema it cannot check', async () => {
+      expect(
+        await outputSchemaMismatch({ type: 'object', properties: { a: { $ref: '#/$defs/missing' } } }, {}),
+      ).toMatch(/^the schema could not be checked: /);
     });
   });
 });

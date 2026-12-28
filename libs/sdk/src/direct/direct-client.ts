@@ -231,7 +231,7 @@ export class DirectClientImpl implements DirectClient {
           ...(options?.onElicitation && { elicitation: { form: {}, url: {} } }),
           ...options?.capabilities,
         },
-        jsonSchemaValidator: answerValidator('The server', scope.logger),
+        jsonSchemaValidator: await answerValidator('The server', scope.logger),
       };
 
       const { Client } = await loadProtocolClient();

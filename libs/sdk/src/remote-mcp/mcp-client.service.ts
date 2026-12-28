@@ -246,7 +246,7 @@ export class McpClientService {
           capabilities: {
             // We support receiving notifications
           },
-          jsonSchemaValidator: answerValidator(`The remote app "${appId}"`, this.logger),
+          jsonSchemaValidator: await answerValidator(`The remote app "${appId}"`, this.logger),
         },
       );
 

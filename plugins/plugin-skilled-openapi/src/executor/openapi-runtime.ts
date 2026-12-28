@@ -26,7 +26,14 @@ import {
 } from '@frontmcp/adapters/openapi';
 import type { AuthBinding } from '@frontmcp/adapters/skills';
 import { ToolCredentialsRequiredError, type FrontMcpLogger } from '@frontmcp/sdk';
-import { classifyIpAddress, isEdgeRuntime, isRedirectResponse, pinnedFetch, type PinnedFetch } from '@frontmcp/utils';
+import {
+  classifyIpAddress,
+  isEdgeRuntime,
+  isRedirectResponse,
+  pinnedFetch,
+  ReceivedBytes,
+  type PinnedFetch,
+} from '@frontmcp/utils';
 
 import type { HiddenOpEntry } from '../registry/hidden-op.registry';
 import type { OutboundOptions } from '../skilled-openapi.types';
@@ -338,7 +345,7 @@ export async function executeOperation(args: {
       }
       const reader = response.body?.getReader();
       let received = 0;
-      const chunks: Uint8Array[] = [];
+      const receivedBytes = new ReceivedBytes(maxBytes);
       if (reader) {
         for (;;) {
           const { value, done } = await reader.read();
@@ -349,12 +356,12 @@ export async function executeOperation(args: {
               await reader.cancel();
               return failure(response.status, `response exceeded maxResponseBytes (${maxBytes})`);
             }
-            chunks.push(value);
+            receivedBytes.add(value);
           }
         }
       }
       // Re-create Response so parseResponse can do its own content-type handling.
-      const synthetic = new Response(concatChunks(chunks, received), {
+      const synthetic = new Response(receivedBytes.take(), {
         status: response.status,
         headers: response.headers,
       });
@@ -406,17 +413,6 @@ async function outboundFetch(outbound: OutboundOptions, ssrf: SsrfCheckResult): 
   }
   if (ssrf.addresses?.length && !isEdgeRuntime()) return pinnedFetch(ssrf.addresses);
   return fetch;
-}
-
-/** The body read in chunks, as one array of bytes: a browser has no `Buffer`. */
-function concatChunks(chunks: readonly Uint8Array[], byteLength: number): Uint8Array<ArrayBuffer> {
-  const body = new Uint8Array(byteLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
 }
 
 function failure(status: number, error: string): ExecutionResult {

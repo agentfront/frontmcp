@@ -14,7 +14,7 @@
 // Cache invalidation: entries are keyed by the operation object, so a swapped
 // bundle's operations compile afresh and the old entries are garbage collected.
 
-import { withoutUnresolvedRefs } from '@frontmcp/adapters/openapi';
+import { schemaPicker, STEP_LIMIT_REACHED, withoutUnresolvedRefs } from '@frontmcp/adapters/openapi';
 import { z } from '@frontmcp/lazy-zod';
 
 export type CompiledSchema = z.ZodTypeAny;
@@ -22,6 +22,9 @@ export type CompiledSchema = z.ZodTypeAny;
 export interface CompiledOpSchemas {
   input: CompiledSchema;
   output: CompiledSchema;
+  /** The schema to check a value with: see `schemaPicker` of the OpenAPI adapter. */
+  inputFor(value: unknown): CompiledSchema;
+  outputFor(value: unknown): CompiledSchema;
   /** True when the JSON Schema couldn't be converted (we fall back to a permissive schema). */
   inputConversionFailed: boolean;
   outputConversionFailed: boolean;
@@ -73,6 +76,13 @@ export function uncheckedInputsOf({ inputSchema }: OperationSchemas): { all: boo
   return { all: compileOne(schema as OperationSchemas['inputSchema']).failed, places: unchecked };
 }
 
+function compilePicker(jsonSchema: Record<string, unknown>, undecided?: CompiledSchema) {
+  const { schema, failed } = compileOne(jsonSchema);
+  if (failed) return { schema, failed, schemaFor: () => schema };
+  const compile = (rest: unknown) => compileOne(rest as Record<string, unknown>).schema;
+  return { schema, failed, schemaFor: schemaPicker(jsonSchema, schema, { compile, undecided }) };
+}
+
 /**
  * Compiled input/output schemas of one operation, built on first access. The cache is keyed by the operation
  * object: an applied bundle brings new operation objects, so a bundle changed without a new version never
@@ -82,11 +92,14 @@ export function getCompiledOpSchemas(operation: OperationSchemas): CompiledOpSch
   const hit = compiled.get(operation);
   if (hit) return hit;
 
-  const input = compileOne(withoutUnresolvedRefs(operation.inputSchema).schema as OperationSchemas['inputSchema']);
-  const output = compileOne(operation.outputSchema);
+  const inputSchema = withoutUnresolvedRefs(operation.inputSchema).schema as OperationSchemas['inputSchema'];
+  const input = compilePicker(inputSchema, z.never(STEP_LIMIT_REACHED));
+  const output = compilePicker(operation.outputSchema);
   const value: CompiledOpSchemas = {
     input: input.schema,
     output: output.schema,
+    inputFor: input.schemaFor,
+    outputFor: output.schemaFor,
     inputConversionFailed: input.failed,
     outputConversionFailed: output.failed,
   };

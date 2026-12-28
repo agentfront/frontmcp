@@ -1967,7 +1967,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     if (!fitted) return;
     const mismatch =
       fitted.structuredContent !== output.structuredContent && this.clientValidatesStructuredContent(tool)
-        ? outputSchemaMismatch(tool.getRawOutputSchema() as Record<string, unknown>, fitted.structuredContent)
+        ? await outputSchemaMismatch(tool.getRawOutputSchema() as Record<string, unknown>, fitted.structuredContent)
         : undefined;
     if (mismatch === undefined) {
       this.answer(fitted);

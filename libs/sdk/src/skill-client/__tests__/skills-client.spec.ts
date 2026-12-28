@@ -194,6 +194,21 @@ describe('SkillsExtensionClient checks', () => {
     });
   });
 
+  it('names each difference by its place in the frontmatter', async () => {
+    const markdown = SKILL_MD.replace('---\n\n', 'tags: [a, b]\nowner: {team: desk}\n---\n\n');
+    const { client, skill } = clientServing(markdown, {
+      frontmatter: { name: 'notes', description: 'Notes', tags: ['a', 'c'], owner: { team: 'lab' }, level: 2 },
+    });
+
+    await expect(client.read(skill)).rejects.toMatchObject({
+      problems: [
+        'level: the entry has 2, SKILL.md has undefined',
+        'owner.team: the entry has "lab", SKILL.md has "desk"',
+        'tags[1]: the entry has "c", SKILL.md has "b"',
+      ],
+    });
+  });
+
   it('reads a dynamic skill unverified', async () => {
     const { client, skill } = clientServing(SKILL_MD);
 

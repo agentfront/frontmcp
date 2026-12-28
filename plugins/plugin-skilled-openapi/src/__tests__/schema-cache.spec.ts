@@ -19,6 +19,58 @@ describe('schema-cache', () => {
     expect(getCompiledOpSchemas(before).input.safeParse({ id: 'INV-1' }).success).toBe(true);
   });
 
+  it('checks a text with the pattern of its schema, in an input and in an answer', () => {
+    const schema = { type: 'object', properties: { name: { type: 'string', pattern: '^[a-z]+ [a-z]+$' } } };
+    const { inputFor, outputFor } = getCompiledOpSchemas({ inputSchema: schema, outputSchema: schema });
+
+    for (const schemaFor of [inputFor, outputFor]) {
+      const [matching, other] = [{ name: 'first note' }, { name: 'note 1' }];
+      expect(schemaFor(matching).safeParse(matching).success).toBe(true);
+      expect(schemaFor(other).safeParse(other).success).toBe(false);
+    }
+  });
+
+  it('checks the rest of an answer where a definition with a pattern stands in a oneOf too', () => {
+    const word = { $ref: '#/$defs/word' };
+    const outputSchema = {
+      $defs: { word: { type: 'string', pattern: '[a-z]+@' } },
+      type: 'object',
+      properties: { word, other: { oneOf: [word, { type: 'integer' }] }, size: { type: 'integer' } },
+    };
+    const { outputFor } = getCompiledOpSchemas({ inputSchema: {}, outputSchema });
+    const isTaken = (answer: Record<string, unknown>) => outputFor(answer).safeParse(answer).success;
+    const text = 'a'.repeat(40_000);
+
+    expect(isTaken({ word: text, other: text, size: 1 })).toBe(true);
+    expect(isTaken({ word: text, size: 'big' })).toBe(false);
+    expect(isTaken({ word: text, other: true })).toBe(false);
+    expect(isTaken({ word: 'a', size: 1 })).toBe(false);
+  });
+
+  it('keeps what no pattern with a limit decides in the check of such an answer', () => {
+    const word = { type: 'string', pattern: '[a-z]+@' };
+    const strings = { type: 'array', contains: { oneOf: [word, { type: 'null' }] }, maxContains: 1 };
+    const outputSchema = {
+      type: 'object',
+      properties: {
+        slow: { oneOf: [word, { type: 'integer' }] },
+        count: { oneOf: [{ type: 'number' }, { type: 'integer' }] },
+        values: { type: 'array', contains: { type: 'integer' }, maxContains: 1 },
+        strings,
+        labels: { type: 'object', patternProperties: { '[a-z]+@': {}, '^x-': { type: 'integer' } } },
+      },
+    };
+    const { outputFor } = getCompiledOpSchemas({ inputSchema: {}, outputSchema });
+    const slow = 'a'.repeat(40_000);
+    const isTaken = (answer: Record<string, unknown>) =>
+      outputFor({ slow, ...answer }).safeParse({ slow, ...answer }).success;
+
+    expect(isTaken({ count: 1.5, values: [1, 'a'], strings: ['a@', 'a'], labels: { 'x-a': 1 } })).toBe(true);
+    expect(isTaken({ count: 1 })).toBe(false);
+    expect(isTaken({ values: [1, 2] })).toBe(false);
+    expect(isTaken({ labels: { 'x-a': 'one' } })).toBe(false);
+  });
+
   it('rejects missing required fields on the input schema', () => {
     const { input } = getCompiledOpSchemas({
       inputSchema: {

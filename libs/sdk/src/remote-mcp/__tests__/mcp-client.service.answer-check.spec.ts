@@ -92,6 +92,59 @@ describe('the check of what a remote tool answers', () => {
     }
   });
 
+  it('checks a text with the pattern of its schema', async () => {
+    const outputSchema = { type: 'object', properties: { total: { type: 'string', pattern: '^[a-z]+ [a-z]+$' } } };
+    secondPage = [{ name: 'quote', inputSchema: { type: 'object' }, outputSchema }];
+    await service.discoverCapabilities('shop');
+
+    const { structuredContent } = await service.callTool('shop', 'quote', { total: 'three euros' });
+    expect(structuredContent).toEqual({ total: 'three euros' });
+    await expect(service.callTool('shop', 'quote', { total: '3 euros' })).rejects.toThrow('must match pattern');
+  });
+
+  it('checks the types of an answer beside a pattern that it leaves out for a $dynamicRef', async () => {
+    const properties = { total: { type: 'integer' }, unit: { type: 'string', pattern: '[a-z]+@' } };
+    const outputSchema = { type: 'object', properties, items: { $dynamicRef: '#a' }, required: ['total'] };
+    secondPage = [{ name: 'quote', inputSchema: { type: 'object' }, outputSchema }];
+    await service.discoverCapabilities('shop');
+
+    const { structuredContent } = await service.callTool('shop', 'quote', { total: 3 });
+    expect(structuredContent).toEqual({ total: 3 });
+    await expect(service.callTool('shop', 'quote', { total: 'three' })).rejects.toThrow('data/total must be integer');
+    await expect(service.callTool('shop', 'quote', {})).rejects.toThrow("must have required property 'total'");
+    const warnings = jest.mocked(logger.warn).mock.calls.map(([line]) => line);
+    expect(warnings.filter((line) => line.includes('its output schema'))).toEqual([
+      expect.stringMatching(
+        /are checked without the limited patterns of its output schema: .* \$dynamicRef at \/items$/,
+      ),
+    ]);
+  });
+
+  it('checks the types of an answer beside a text that reaches the step limit of its pattern', async () => {
+    const address = { type: 'object', properties: { code: { type: 'string', pattern: '^[0-9]+$' } } };
+    const properties = {
+      text: { type: 'string', pattern: '[a-z]+@' },
+      size: { type: 'integer' },
+      address: { oneOf: [{ $ref: '#/$defs/address' }, { type: 'null' }] },
+    };
+    const outputSchema = { type: 'object', properties: { total: { type: 'object', properties } }, $defs: { address } };
+    secondPage = [{ name: 'quote', inputSchema: { type: 'object' }, outputSchema }];
+    await service.discoverCapabilities('shop');
+    const text = 'a'.repeat(40_000);
+    const quote = (total: unknown) => service.callTool('shop', 'quote', { total });
+
+    const { structuredContent } = await quote({ text, size: 3, address: null });
+    expect(structuredContent).toEqual({ total: { text, size: 3, address: null } });
+    await expect(quote({ text, size: 'three' })).rejects.toThrow('data/total/size must be integer');
+    await expect(quote({ text, address: { code: 'a' } })).rejects.toThrow('must match pattern "^[0-9]+$"');
+    await expect(quote({ text: 'a', size: 3 })).rejects.toThrow('must match pattern');
+    const warnings = jest.mocked(logger.warn).mock.calls.map(([line]) => line);
+    expect(warnings.filter((line) => line.includes('its output schema'))).toEqual([
+      'The remote app "shop" has a tool whose answers are checked without the limited patterns of its output schema: ' +
+        'those with a text that reaches the step limit of a pattern',
+    ]);
+  });
+
   it('leaves out a tool whose output schema refers to one of another page, and that tool only', async () => {
     const inputSchema = { type: 'object' };
     secondPage = [
