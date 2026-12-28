@@ -430,8 +430,9 @@ credential's header replaces the credential. A `headersMapper` runs after both.
 A call is refused where the caller's credential for its operation is missing, also when `additionalHeaders` or
 `staticAuth` fill another scheme of it: `Authentication required for tool '…'` names the missing scheme. The caller's
 credential is what `securityResolver`, `authProviderMapper`, `passthroughCallerToken` or the tool input gives. Where only
-a `headersMapper` gives it, throw in that function when there is none. Where the API does not need it for an operation,
-take the scheme out with an overlay (`loadOptions.overlays`):
+a `headersMapper` gives it, map its scheme in `authProviderMapper` too (`userToken: () => undefined`): the call is then
+refused unless the `headersMapper` sets the credential. Where the API does not need it for an operation, take the scheme
+out with an overlay (`loadOptions.overlays`):
 `{ target: "$.paths['/reports'].get.security[0].userToken", remove: true }`.
 
 Cookies in `staticAuth.cookies` that no security scheme of the document names go out with every request, also beside the
