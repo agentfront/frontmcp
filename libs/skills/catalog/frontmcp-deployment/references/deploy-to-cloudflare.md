@@ -58,6 +58,7 @@ dist/cloudflare/
   index.js       # Cloudflare Workers entry (ES Module / Module Worker) — wraps your @FrontMcp server
   main.js        # Your compiled server module (ES Module)
   serverless-setup.js  # Settings the entry applies before your module loads
+  frontmcp-files.js    # The widget, page and skill files your server names, if any
 wrangler.toml    # Wrangler configuration (managed keys reconciled on every build)
 ```
 
@@ -69,6 +70,36 @@ Node builtins and the deploy fails — do not force CommonJS for this target.
 wrangler and `@cloudflare/vite-plugin` bundle with the `workerd`, `worker` and `browser` conditions, and `workerd` gives the Worker the Node builds of `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/protocol`, which `nodejs_compat` serves. A Worker you bundle yourself (esbuild, Rollup, webpack) must pass `workerd` too: with only `worker` and `browser` it gets the browser builds, which read no environment variables and have no Web-standard MCP transport. Up to 1.10 the `worker` condition selected the Node builds, which also broke browser Web Workers (see `build-for-browser`).
 
 > **Important:** The Cloudflare adapter sets `alwaysWriteConfig: true`, but it rewrites only the keys it manages. `main` is always overwritten (it has to track the build output); `name` and `compatibility_date` are written only when the file does not already declare them; `compatibility_flags` is merged. Hand-edited `[vars]`, `[[kv_namespaces]]`, `[[d1_databases]]`, `[triggers]` and comments survive every build. If `wrangler.toml` and `frontmcp.config` disagree on the worker name, the build keeps the file's value and warns instead of renaming your worker.
+
+### Widget, page and skill files
+
+A Worker has no file system and can't run esbuild. The build therefore puts into the Worker what your server reads from files on Node.js:
+
+- the `.tsx` / `.jsx` widget of each tool with `ui.template: { file }`, compiled, with the files it imports
+- the `.tsx` / `.jsx` page of each `auth.ui` slot, compiled. The browser loads what a page imports, as on Node.js, so none of it is in the Worker
+- the files of each skill: its `SKILL.md` or instructions file, and its references, examples, scripts and assets
+
+Write the paths as for Node.js: `fileURLToPath(new URL('./chart.widget.tsx', import.meta.url))`, or a path from the project folder. This works with every `compatibility_date`. A path made with `process.cwd()` doesn't. For a server that names files, the build writes each module's path below `/frontmcp-project` in place of `import.meta.url`, `__dirname` and `__filename`, in your own modules only.
+
+To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`, and with `--no-manifest` too when your own code names files. That start runs your modules, your providers and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. It asks remote apps and URLs for what they serve, such as the tools of a remote app or an OpenAPI document, so the build needs the network for them (see `build-manifest`). It needs no `JWT_SECRET`: without one, the build starts the server with a random stand-in, so `onBootstrap()` must not write anything signed. If the server can't start, for example without another environment variable it needs, the build warns, bundles no files and goes on.
+
+The output lists each bundled file with its size. For each file it leaves out, it names the tool, page or skill and the reason:
+
+```text
+[build] not bundled for skill "main:review": src/skills/review/.env is named like a secret.
+[build] bundled the files the server names, 241.5 kB:
+  src/chart.widget.tsx (widget, React from the CDN): 9.0 kB
+  src/chart.widget.tsx (widget, React in the page): 232.3 kB
+  src/skills/review/SKILL.md (skill): 0.2 kB
+```
+
+- **Left out**: files outside the project folder, files behind a link that leaves it, and files or folders named like a secret (`.env`, `.envrc`, `*.pem`, `*.key`, `*.tfstate`, `.npmrc`, `credentials.json`, `secrets/`).
+- **What a widget may import**: files of the project, and files of a package, either installed in `node_modules` or a workspace package of the same monorepo that the project's `package.json` names. A widget that takes in any other file is left out, and so is one that takes in a file named like a secret. Where the file is decides, not how the import is written: a path alias of `tsconfig.json` that leads to a workspace package needs that package in `dependencies`.
+- **Missing in the Worker**: a call of a tool whose widget was left out succeeds without the page, and the log names the widget. An `auth.ui` page that was left out leaves the built-in page in its place.
+- **Packages that name files**: the tools, skills and pages of an installed package bring no files of their own. The output names the package and each file. Copy the file into your project and name it in your own code. With `--no-manifest`, the build looks for them only when your own code names files too.
+- **Text from a URL**: the build reads a skill with `instructions: { url }` to find its files. If the URL doesn't answer, the output says that the skill was not checked, and none of its files is bundled.
+- **Not covered**: tools registered while the server runs, and relative paths in a declaration called under another name. Call `skill()`, `skillDir()`, `@Skill`, `@App` and `@FrontMcp` by these names. They may come from `@frontmcp/sdk`, from `import * as frontmcp`, or from a module of yours that exports them again, but `export { skill as makeSkill }` hides one from the build.
+- **Two copies**: a widget without `ui.resourceMode` is bundled with React in the page (for Claude) and with React from the CDN. Set `resourceMode` to bundle one.
 
 ## Step 3: Configure wrangler.toml
 
@@ -359,7 +390,17 @@ An `initialize` that the Worker's own `http:request` flow admits (its limits, IP
 
 One DO per session holds a persistent transport so the `GET` notification stream stays open and `tools/call` notifications reach it. It runs the **same `http:request` flow** (auth/session:verify/router/audit/metrics + hooks) as the stateless path — so transparent auth returns `401` + `WWW-Authenticate` on the worker too.
 
-A session belongs to the caller that opened it: the `Mcp-Session-Id` only addresses the DO, so the flow's `checkPersistentSessionOwner` stage binds the session to the caller of its first request (verified issuer + subject, plus its tenant when `auth.tenant` is set, else its token) and answers anyone else with `404` and the JSON-RPC error `-32600` `Session not found` (`data.code: SESSION_NOT_FOUND`) on `POST`, `GET` and `DELETE`, before every protocol handler (2026-07-28 included). The owner is kept in the DO's `state.storage`, so a DO rebuilt after eviction still refuses strangers. On a public server (anonymous callers, no token) the unguessable session id is the only credential. The owner ends its session with `DELETE`.
+A session belongs to the caller that opened it: the `Mcp-Session-Id` only addresses the DO, so the flow's `checkPersistentSessionOwner` stage binds the session to the caller of its first request (verified issuer + subject, plus its tenant when `auth.tenant` is set, else its token) and answers anyone else with `404` and the JSON-RPC error `-32600` `Session not found` (`data.code: SESSION_NOT_FOUND`) on `POST`, `GET` and `DELETE`, before every protocol handler (2026-07-28 included). On a public server (anonymous callers, no token) the unguessable session id is the only credential. The owner ends its session with `DELETE`.
+
+Cloudflare evicts an idle DO after a minute or two and restarts it on every deploy, and the session goes on. The DO keeps in its `state.storage` who owns the session, the protocol version, client info and capabilities of its `initialize`, its resource subscriptions, its log level and the skills its client activated, but no token, and restores them on the owner's next request. What to expect:
+
+- **Streams end with the DO.** The client opens its `GET` stream again and gets its notifications there; one sent in between is lost. What a tool kept in memory, and a task that was running, are gone too.
+- **`404` means open a new session.** A session that ended, expired or can't be restored answers every request with it. One opened on a version before 2.0.0-rc.4 does so once its DO restarted, but for an `initialize` of its owner, which opens it again.
+- **Idle sessions are deleted.** The DO's alarm deletes a session without a request or an open stream for `transport.sessions.idleTimeoutMs` (30 minutes by default), at the latest after one and a half times that. `false` keeps it until its owner sends `DELETE`, which deletes it at once. While the DO's storage can't be deleted, the `DELETE` is answered `503` (`SESSION_STORAGE_UNAVAILABLE`) and can be sent again; until then the session may go on after a restart.
+- **A session keeps up to 64,000 characters** (as JSON) of client info, capabilities and subscribed URIs. An `initialize` or `resources/subscribe` that goes past it is answered `400` (`SESSION_DATA_TOO_LARGE`). A DO with key-value storage takes values of up to 128 KiB.
+- **`wrangler dev`** keeps sessions over its own restart only with `MCP_SESSION_SECRET` set; without it the session ids are sealed with a value of the process.
+
+A request is known by its session, as on Node: `this.context.verifiedSessionId` is its id, and session memory, session approvals, session-scoped credentials, `CONTEXT` providers and limits with `partitionBy: 'session'` belong to that one session. `throttle.global` is counted before the session is known, so there `'session'` counts per signed-in user. `DELETE` runs the providers' `onSessionEnd()`, which erases the session's memory in Remember; a session that expires runs it only if its DO is still in memory, so give what you keep per session a TTL (`retention` in Remember). **Since 2.0** (BC2-361).
 
 OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/callback` (a federated provider's redirect and the federated consent submission): path parameters are matched like Express.
 
@@ -434,15 +475,16 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 
 ## Troubleshooting
 
-| Problem                                   | Cause                                             | Solution                                                                                                                                       |
-| ----------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker exceeds size limit                 | Too many bundled dependencies                     | Review dependencies and remove unused packages to reduce bundle size                                                                           |
-| Module format errors                      | Worker bundled as a Service Worker                | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
-| KV binding errors                         | Namespace not created or binding name mismatch    | Run `npx wrangler kv namespace create` and copy the `id` into `wrangler.toml`                                                                  |
-| `the Worker has no binding "FRONTMCP_DB"` | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
-| `not available in browser`                | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
-| Timeout errors                            | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
-| CORS failures on MCP endpoint             | Missing CORS headers in Worker response           | Set `http: { cors: { origin: true } }` in `@FrontMcp({...})` or `createEdgeMcp({...})`                                                         |
+| Problem                                                             | Cause                                             | Solution                                                                                                                                       |
+| ------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker exceeds size limit                                           | Too many bundled dependencies                     | Review dependencies and remove unused packages to reduce bundle size                                                                           |
+| Module format errors                                                | Worker bundled as a Service Worker                | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
+| KV binding errors                                                   | Namespace not created or binding name mismatch    | Run `npx wrangler kv namespace create` and copy the `id` into `wrangler.toml`                                                                  |
+| `the Worker has no binding "FRONTMCP_DB"`                           | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
+| `not available in browser`                                          | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
+| `is not in this bundle` or `no such file in this bundle` in the log | The build left out a widget, page or skill file   | Read the `not bundled` lines of the build output, which name the file and the reason                                                           |
+| Timeout errors                                                      | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
+| CORS failures on MCP endpoint                                       | Missing CORS headers in Worker response           | Set `http: { cors: { origin: true } }` in `@FrontMcp({...})` or `createEdgeMcp({...})`                                                         |
 
 ## Common Patterns
 
@@ -460,6 +502,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 **Build**
 
 - [ ] `frontmcp build --target cloudflare` completes without errors
+- [ ] The build output lists every widget and skill file the server needs, and has no `not bundled` line
 - [ ] `Total Upload` of `npx wrangler deploy --dry-run --outdir bundled/` is below 64 MiB
 
 **Configuration**

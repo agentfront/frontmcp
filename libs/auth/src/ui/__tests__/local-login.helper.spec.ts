@@ -76,6 +76,16 @@ describe('renderLocalLoginPage', () => {
     expect(html).toContain('value="alice"');
   });
 
+  it('carries the token a sign-in asks for on the built-in page, and shows that page in place of login.render', () => {
+    const login: LoginConfig = { render: () => 'own markup', fields: { username: { type: 'text' } } };
+
+    const html = renderLocalLoginPage(login, baseCtx, { username: 'alice' }, 'to"ken');
+
+    expect(html).toContain('<input type="hidden" name="csrf" value="to&quot;ken">');
+    expect(html).toContain('value="alice"');
+    expect(renderLocalLoginPage(undefined, baseCtx)).not.toContain('name="csrf"');
+  });
+
   it('falls back to ctx.logoUri when login.logoUri is not set', () => {
     const html = renderLocalLoginPage({ fields: {} }, { ...baseCtx, logoUri: 'https://cdn/logo.png' });
     expect(html).toContain('https://cdn/logo.png');

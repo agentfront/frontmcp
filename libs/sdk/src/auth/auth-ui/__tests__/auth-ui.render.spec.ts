@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { mkdtemp, rm, writeFile } from '@frontmcp/utils';
 
 import { AUTH_FLOW_GLOBAL_KEY, type AuthFlowState, type AuthUiFileSource } from '../auth-ui.contract';
-import { type AuthUiRegistry } from '../auth-ui.registry';
+import { AuthUiRegistry } from '../auth-ui.registry';
 import {
   AUTH_MOUNT_ID,
   authUiCsp,
@@ -62,7 +62,10 @@ function stubRegistry(opts: {
   return {
     getSlotSource: () => opts.source,
     getResolverOverrides: () => opts.overrides,
-    recordSlotError: () => undefined,
+    canBuildSlot: (_slot: unknown, build: () => void) => {
+      build();
+      return true;
+    },
   } as unknown as AuthUiRegistry;
 }
 
@@ -192,18 +195,30 @@ describe('buildAuthUiPage', () => {
   });
 
   it('records the slot error + falls back when the source file is missing', () => {
-    const recorded: string[] = [];
-    const reg = {
-      getSlotSource: () => ({ file: join(dir, 'does-not-exist.tsx') }) as AuthUiFileSource,
-      getResolverOverrides: () => undefined,
-      recordSlotError: (_slot: unknown, msg: string) => recorded.push(msg),
-    } as unknown as AuthUiRegistry;
-    const page = buildAuthUiPage({ registry: reg, slot: 'login', state: baseState, fullPath: '/mcp' });
-    expect(page).toBeUndefined();
-    expect(recorded.length).toBe(1);
+    const reg = new AuthUiRegistry();
+    reg.registerAuthUiMap({ login: './does-not-exist.tsx' }, dir);
+    const recordSlotError = jest.spyOn(reg, 'recordSlotError');
+
+    expect(buildAuthUiPage({ registry: reg, slot: 'login', state: baseState, fullPath: '/mcp' })).toBeUndefined();
+    expect(buildAuthUiPage({ registry: reg, slot: 'login', state: baseState, fullPath: '/mcp' })).toBeUndefined();
+
     // uipack surfaces a raw ENOENT for an absolute missing path; the slot is
     // recorded as errored so it falls back to the built-in page.
-    expect(recorded[0]).toMatch(/ENOENT|not found/i);
+    expect(recordSlotError.mock.calls).toEqual([['login', expect.stringMatching(/ENOENT|not found/i)]]);
+  });
+
+  it('throws for a request whose page cannot be rendered, and keeps the page for the next one', () => {
+    const reg = new AuthUiRegistry();
+    reg.registerAuthUiMap({ login: file }, dir);
+    const build = () => buildAuthUiPage({ registry: reg, slot: 'login', state: baseState, fullPath: '/mcp' });
+    expect(build()).toBeDefined();
+
+    jest.spyOn(reg, 'getResolverOverrides').mockImplementationOnce(() => {
+      throw new Error('for this request only');
+    });
+
+    expect(build).toThrow('for this request only');
+    expect(build()?.html).toContain('__FRONTMCP_AUTH__');
   });
 
   it('escapes a script-close sequence in the injected state (no </script> breakout)', () => {

@@ -8,7 +8,7 @@
  * @packageDocumentation
  */
 
-import type { BuildOptions, TransformOptions } from 'esbuild';
+import type { BuildOptions, BuildResult, TransformOptions } from 'esbuild';
 
 import { isFrontmcpUiResolvable } from './ui-availability';
 
@@ -109,6 +109,31 @@ function hydrateFirstRender(componentName: string): string {
 `;
 }
 
+/** esbuild options for a build that ships its bundle inside another one, and says which files it took in. */
+function shippedBuildOptions(resolveDir: string) {
+  return { minify: true, metafile: true, absWorkingDir: resolveDir };
+}
+
+const SERVER_ENTRY = 'widget-server-entry.jsx';
+
+/** The files `input` can mean: esbuild keeps the suffix of an import such as `./notes.txt?raw` in the name. */
+function filesNamedBy(input: string, resolveDir: string): string[] {
+  const fs = require('fs') as typeof import('fs');
+  const path = require('path') as typeof import('path');
+  const withoutSuffix = [...input.matchAll(/[?#]/g)].map(({ index }) => input.slice(0, index));
+  const paths = [input, ...withoutSuffix].map((name) => path.resolve(resolveDir, name));
+  const files = paths.filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+  return files.length > 0 ? files : [paths[0]];
+}
+
+/** The absolute paths of the files such a build took in. */
+function sourcesOf(result: BuildResult, resolveDir: string): string[] | undefined {
+  if (!result.metafile) return undefined;
+  return Object.keys(result.metafile.inputs)
+    .filter((input) => input !== SERVER_ENTRY && !input.startsWith('(disabled):'))
+    .flatMap((input) => filesNamedBy(input, resolveDir));
+}
+
 /**
  * Options for `bundleFileSource`.
  */
@@ -128,6 +153,8 @@ export interface BundleFileSourceOptions {
    * it with `hydrateRoot` and the data the page carries, instead of rendering into an empty root.
    */
   hydrate?: boolean;
+  /** For a build that ships the bundle inside another one: minify it, and say in `sources` which files it is from. */
+  shipped?: boolean;
 }
 
 export function bundleFileSource(
@@ -136,7 +163,7 @@ export function bundleFileSource(
   resolveDir: string,
   componentName: string,
   options: BundleFileSourceOptions = {},
-): { code: string } {
+): { code: string; sources?: string[] } {
   // Preflight: @frontmcp/ui must be installed in the consuming project, because the
   // auto-generated mount below imports `McpBridgeProvider` from `@frontmcp/ui/react`
   // and esbuild leaves that import unresolved otherwise. Surface a specific error
@@ -246,11 +273,12 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
       define: { 'process.env.NODE_ENV': '"production"' },
       platform: 'browser',
       treeShaking: true,
+      ...(options.shipped ? shippedBuildOptions(resolveDir) : {}),
       logLevel: 'warning',
       loader,
     });
 
-    return { code: result.outputFiles[0].text };
+    return { code: result.outputFiles[0].text, sources: sourcesOf(result, resolveDir) };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -269,8 +297,13 @@ ${hydrate ? '' : INJECTED_DATA_RENDER}  // 3. Listen for bridge tool-result (ext
  *
  * @param filePath - The widget's absolute path
  * @param exportName - The component's export, `default` when unset
+ * @param shipped - For a build that ships the module inside another bundle: minify it, and say in `sources` its files
  */
-export function bundleFileSourceForServer(filePath: string, exportName: string | undefined): { code: string } {
+export function bundleFileSourceForServer(
+  filePath: string,
+  exportName: string | undefined,
+  shipped = false,
+): { code: string; sources?: string[] } {
   const path = require('path') as typeof import('path');
   const resolveDir = path.dirname(filePath);
   if (!isFrontmcpUiResolvable(resolveDir, process.cwd())) {
@@ -292,7 +325,7 @@ export function render(props) {
 
   try {
     const result = esbuild.buildSync({
-      stdin: { contents: entry, loader: 'jsx', resolveDir, sourcefile: 'widget-server-entry.jsx' },
+      stdin: { contents: entry, loader: 'jsx', resolveDir, sourcefile: SERVER_ENTRY },
       bundle: true,
       write: false,
       format: 'cjs',
@@ -300,11 +333,12 @@ export function render(props) {
       target: 'node20',
       jsx: 'automatic',
       external: ['react', 'react-dom', 'react/*', 'react-dom/*'],
+      ...(shipped ? shippedBuildOptions(resolveDir) : {}),
       define: { 'process.env.NODE_ENV': '"production"' },
       logLevel: 'silent',
       loader: { '.tsx': 'tsx', '.jsx': 'jsx' },
     });
-    return { code: result.outputFiles[0].text };
+    return { code: result.outputFiles[0].text, sources: sourcesOf(result, resolveDir) };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`Failed to bundle FileSource "${filePath}" for the server: ${message}`, { cause: err });
