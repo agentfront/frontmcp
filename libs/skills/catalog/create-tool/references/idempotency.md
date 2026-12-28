@@ -131,8 +131,8 @@ server's start with an error that names it (BC2-357).
 
 The keys start with `mcp:idempotency:<hash of info.name>:`, so servers of different names on one store keep their results
 apart, and all instances of a deployment need the same `info.name`. A `store.keyPrefix` you set is used as it is: servers
-with the same one replay each other's results. `mcp:idempotency:` is the default from before 2.0: a server with it finds the
-results kept then (BC2-365).
+with the same one replay each other's results. `mcp:idempotency:` is the default of the 2.0 release candidates: a server
+with it finds the results they kept (BC2-365).
 
 On Cloudflare Workers, keep the results in D1 or a Durable Object, which every isolate reads:
 

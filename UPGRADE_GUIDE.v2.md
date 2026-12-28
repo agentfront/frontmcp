@@ -4802,16 +4802,17 @@ and the callback gets no further event.
 
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-365-idempotent-results-and-waiting-elicitations-are-kept-per-server-name)
 
-**Applies when:** a server has `idempotent` tools or `elicitation`, and keeps their state in Redis, Upstash or SQLite under
-the default prefix:
+**Applies when:** a server with `elicitation`, or one with `idempotent` tools that ran a release candidate of 2.0, keeps
+their state in Redis, Upstash or SQLite under the default prefix:
 
 ```bash
 rg -n "idempotent:|idempotency:|elicitation:|mcp:(idempotency|elicit|fallback|pending)" -g '!node_modules'
 ```
 
-**Change:** replace all instances at once, with one `info.name` for all of a deployment. A call that is repeated with the
-idempotency key of a call before the update runs again, for as long as results are kept (24 hours, or the `ttl` you set).
-Where that must not happen, give one server of the store the old prefix, and leave it there:
+**Change:** replace all instances at once, with one `info.name` for all of a deployment. After a release candidate, a call
+that is repeated with the idempotency key of a call before the update runs again, for as long as results are kept (24
+hours, or the `ttl` you set); 1.x kept none. Where that must not happen, give one server of the store the old prefix, and
+leave it there:
 
 ```ts
 idempotency: { store: { keyPrefix: 'mcp:idempotency:' } },
