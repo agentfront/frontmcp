@@ -217,8 +217,8 @@ async function enableWebhookDelivery(
     durable,
     settings: webhook.delivery,
     // Whichever request queued, retries or finds a delivery, the attempt names no caller; it keeps the trace
-    attempt: (delivery, signal, freeSlot) =>
-      ownRequest(scope, {}).run(() => scope.runFlowForOutput('events:deliver', { delivery, signal, freeSlot })),
+    attempt: (delivery, signal) =>
+      ownRequest(scope, {}).run(() => scope.runFlowForOutput('events:deliver', { delivery, signal })),
     isSuspended: async ({ subscriptionId, subscriptionCreatedAt }) => {
       const stored = await store.get(subscriptionId);
       // The deliveries of an ended subscription do not wait for a newer one with its id

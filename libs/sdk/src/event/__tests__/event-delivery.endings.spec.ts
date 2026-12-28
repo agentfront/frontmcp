@@ -1,6 +1,6 @@
 /**
- * Subscriptions that end during the attempts of their deliveries, on a runtime without timers: each attempt waits for
- * the `terminated` envelope and for what the event's `onUnsubscribe` publishes, which need slots of the same owner.
+ * What the code of a delivery's attempt queues on a runtime without timers: the `terminated` envelope of a subscription
+ * that ends there, and what `authorize()`, `onUnsubscribe()` or a hook publishes. It needs slots of the same owner.
  */
 import 'reflect-metadata';
 
@@ -11,32 +11,56 @@ import { z } from '@frontmcp/lazy-zod';
 import { generateStandardWebhookSecret } from '@frontmcp/utils';
 
 import { createTestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
-import { App, event, type FrontMcpConfigInput } from '../../common';
+import { App, event, Plugin, type FlowCtxOf, type FrontMcpConfigInput } from '../../common';
 import { PublicMcpError } from '../../errors';
+import { EventDeliverHook, EventEndedHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import type EventRegistry from '../event.registry';
 import { type EventSubscriptionRecord } from '../subscription/event-subscription.store';
 
+let mockIsEdge = false;
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
-  return { ...actual, getRuntimeContext: () => ({ ...actual.getRuntimeContext(), deployment: 'serverless' }) };
+  const runtimeOf = (isEdge: boolean) => ({ runtime: isEdge ? 'edge' : 'node', deployment: 'serverless' });
+  const getRuntimeContext = () => ({ ...actual.getRuntimeContext(), ...runtimeOf(mockIsEdge) });
+  return { ...actual, getRuntimeContext, isEdgeRuntime: () => mockIsEdge };
 });
 
 const RETRY_DUE_MS = 60_000;
 const CALLBACK_MS = 20;
 
+type PublishingCode = 'authorize()' | 'onUnsubscribe()' | 'a hook of events:ended' | 'a hook of events:deliver';
+
 let mayRead = true;
-const accountClosed = event({ name: 'account.closed', payloadSchema: { subscriptionId: z.string() } });
+let publishing: PublishingCode | undefined;
+/** Publishes to the owner of the reviews, and waits for it. */
+async function publishFrom(code: PublishingCode): Promise<void> {
+  if (publishing === code) await registry().publisher.publish(accountClosed, { from: code });
+}
+
+const accountClosed = event({ name: 'account.closed', payloadSchema: { from: z.string() } });
 const reviewPosted = event({
   name: 'review.posted',
   payloadSchema: { text: z.string() },
   async authorize() {
+    await publishFrom('authorize()');
     if (!mayRead) throw new PublicMcpError('left the team', 'REVIEW_ACCESS_REVOKED', 403);
   },
-  async onUnsubscribe(_args, { id }) {
-    await registry().publisher.publish(accountClosed, { subscriptionId: id });
-  },
+  onUnsubscribe: () => publishFrom('onUnsubscribe()'),
 });
+
+@Plugin({ name: 'review-audit' })
+class ReviewAuditPlugin {
+  @EventEndedHook.Did('notifyEnded')
+  ended() {
+    return publishFrom('a hook of events:ended');
+  }
+
+  @EventDeliverHook.Did('loadSubscription')
+  async loaded({ state }: FlowCtxOf<'events:deliver'>) {
+    if (state.subscription?.eventName === 'review.posted') await publishFrom('a hook of events:deliver');
+  }
+}
 
 @App({ id: 'reviews', name: 'Reviews', events: [reviewPosted, accountClosed] })
 class ReviewsApp {}
@@ -44,13 +68,21 @@ class ReviewsApp {}
 let scope: Scope;
 const registry = () => scope.events as EventRegistry & Required<Pick<EventRegistry, 'publisher' | 'subscriptions'>>;
 
-describe('subscriptions that end during the attempts of their deliveries', () => {
+describe.each([
+  ['a serverless Node runtime', false],
+  ['an edge runtime', true],
+])('what an attempt queues on %s', (_runtime, isEdge) => {
   const received: string[] = [];
   let receiver: http.Server;
   let callback: string;
   let statusOf: (name: string) => number;
   let open = 0;
   let mostOpen = 0;
+
+  beforeEach(() => {
+    mockIsEdge = isEdge;
+    publishing = undefined;
+  });
 
   beforeAll(async () => {
     receiver = http.createServer((request, response) => {
@@ -85,6 +117,7 @@ describe('subscriptions that end during the attempts of their deliveries', () =>
     const { instance } = await createTestFetchServer({
       info: { name: 'reviews', version: '1.0.0' },
       apps: [ReviewsApp],
+      plugins: [ReviewAuditPlugin],
       auth: { mode: 'local' },
       events: { webhook: { unsafeAllowLocalCallbacks: true, delivery } },
     } as unknown as FrontMcpConfigInput);
@@ -146,6 +179,7 @@ describe('subscriptions that end during the attempts of their deliveries', () =>
       await startServer(delivery);
       await failedDeliveries(count);
       endAll();
+      publishing = 'onUnsubscribe()';
 
       for (let look = 0; look < count; look++) await registry().outbox?.sweep();
 
@@ -157,10 +191,29 @@ describe('subscriptions that end during the attempts of their deliveries', () =>
     });
   });
 
+  it.each<[PublishingCode, string[]]>([
+    ['authorize()', ['account.closed', 'review.posted']],
+    ['a hook of events:deliver', ['account.closed', 'review.posted']],
+    ['onUnsubscribe()', ['account.closed', 'terminated']],
+    ['a hook of events:ended', ['account.closed', 'terminated']],
+  ])('is delivered after the attempt when %s publishes to the same owner', async (code, sent) => {
+    await startServer({ concurrencyPerSubscriber: 1 });
+    await failedDeliveries(1);
+    mayRead = sent.includes('review.posted');
+    publishing = code;
+
+    await registry().outbox?.sweep();
+
+    expect([...received].sort()).toEqual(sent);
+    expect(mostOpen).toBe(1);
+    await expect(registry().outbox?.depth()).resolves.toBe(0);
+  });
+
   it('makes an envelope that failed again in a later look, beside the deliveries of the owner', async () => {
     await startServer({ concurrencyPerSubscriber: 1 });
     await failedDeliveries(1);
     refuse();
+    publishing = 'onUnsubscribe()';
     statusOf = (sent) => (sent === 'terminated' ? 503 : 200);
 
     await registry().outbox?.sweep();
@@ -172,7 +225,7 @@ describe('subscriptions that end during the attempts of their deliveries', () =>
     await registry().outbox?.sweep();
     expect(received).toHaveLength(3);
     statusOf = () => 200;
-    await registry().publisher.publish(accountClosed, { subscriptionId: 'sub_other' });
+    await registry().publisher.publish(accountClosed, { from: 'elsewhere' });
     expect(received.slice(3)).toEqual(['account.closed']);
   });
 });

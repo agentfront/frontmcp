@@ -23,7 +23,6 @@ import {
   accessRevokedError,
   refusedAccessError,
   terminateEventSubscription,
-  type EventTerminationError,
 } from '../subscription/event-subscription-termination';
 import {
   isRevision,
@@ -36,8 +35,6 @@ const inputSchema = z.object({
   delivery: z.any() as z.ZodType<EventDeliveryRecord>,
   /** Ends the attempt when the process stops. */
   signal: (z.any() as z.ZodType<AbortSignal>).optional(),
-  /** Gives the slot of the attempt back early; set where an attempt waits for the deliveries it queues. */
-  freeSlot: (z.any() as z.ZodType<() => void>).optional(),
 });
 
 const outputSchema = z.discriminatedUnion('result', [
@@ -156,7 +153,10 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     }
     if (isEnded) {
       // Stored before owner keys had the tenant (`auth.tenant`): ended, and nothing more is sent to it
-      await this.terminate(subscription, accessRevokedError(subscription.dialect));
+      const { outbox, metrics } = this.events;
+      const error = accessRevokedError(subscription.dialect);
+      const ending = { subscriptions: this.subscriptions, outbox, metrics, logger: this.logger, subscription, error };
+      await terminateEventSubscription(ending);
       const isReplaced = await this.isSubscribedAgain(subscription.id);
       this.state.set('outcome', { result: 'dropped', reason: isReplaced ? 'replaced' : 'gone' });
       return;
@@ -166,14 +166,6 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       return;
     }
     this.state.set({ subscription, target: subscription.delivery });
-  }
-
-  /** End a subscription the server no longer serves; the attempt sends nothing after that. */
-  private async terminate(subscription: EventSubscriptionRecord, error: EventTerminationError): Promise<void> {
-    const { subscriptions, outbox, metrics } = this.events;
-    const onRemoved = this.input.freeSlot;
-    const ending = { subscriptions, outbox, metrics, logger: this.logger, subscription, error, onRemoved };
-    await terminateEventSubscription(ending);
   }
 
   /** Whether a subscription holds an ended one's id; a store that cannot be read counts as none. */
@@ -211,7 +203,9 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
       return;
     }
     if (check.outcome === 'refused') {
-      await this.terminate(subscription, refusedAccessError(subscription.dialect, check.reason));
+      const { subscriptions, outbox, metrics } = this.events;
+      const error = refusedAccessError(subscription.dialect, check.reason);
+      await terminateEventSubscription({ subscriptions, outbox, metrics, logger: this.logger, subscription, error });
     }
     const current = await this.subscriptions.store.get(subscription.id);
     if (current?.createdAt !== subscription.createdAt) {

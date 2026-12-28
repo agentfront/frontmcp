@@ -1,5 +1,12 @@
 import type { EventDeliveryErrorCategory } from '@frontmcp/protocol';
-import { getMachineId, getRuntimeContext, randomUUID, runEach, type NamespacedStorage } from '@frontmcp/utils';
+import {
+  AsyncLocalStorage,
+  getMachineId,
+  getRuntimeContext,
+  randomUUID,
+  runEach,
+  type NamespacedStorage,
+} from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
 import { type EventPriority, type EventsConfig } from '../../common/metadata/event.metadata';
@@ -88,16 +95,8 @@ export interface EventOutboxOptions {
   /** Whether the storage outlives the process: only then can another process finish a delivery. */
   durable: boolean;
   settings: EventsConfig['webhook']['delivery'];
-  /**
-   * Makes one attempt of a delivery; `signal` ends one to a failing callback when the process stops. `freeSlot` gives
-   * the slot back before the attempt ends. It is set where no timer runs: an attempt that ends its subscription waits
-   * there for the deliveries this queues, and sends nothing itself any more.
-   */
-  attempt: (
-    delivery: EventDeliveryRecord,
-    signal?: AbortSignal,
-    freeSlot?: () => void,
-  ) => Promise<EventDeliveryOutcome>;
+  /** Makes one attempt of a delivery; `signal` ends one to a failing callback when the process stops. */
+  attempt: (delivery: EventDeliveryRecord, signal?: AbortSignal) => Promise<EventDeliveryOutcome>;
   /** Whether a subscription is still suspended: its deliveries wait until it is not. @default each sweep tries them */
   isSuspended?: (subscription: DeliverySubscription) => Promise<boolean>;
   /**
@@ -245,6 +244,15 @@ function inTurnsOfOwners<Request extends SlotRequest>(requests: Request[], limit
   return turns.flat().slice(0, limit);
 }
 
+/** An attempt of an outbox, and the attempts it queued where no timer runs; none any more once it ended. */
+interface RunningAttempt {
+  outbox: EventOutbox;
+  queued?: Array<() => Promise<void>>;
+}
+
+/** The attempt the running code is part of. No request store, as an attempt enters requests of the owner and of nobody. */
+const runningAttempts = new AsyncLocalStorage<RunningAttempt>();
+
 /**
  * The handoff from publishing to delivery, at least once: each pending delivery is a stored record that the process
  * holding its lease attempts until it completes or is abandoned, and that another process takes over when the lease
@@ -287,11 +295,14 @@ export class EventOutbox {
 
   /**
    * The outbox the running request queues to: this one, but on an edge runtime one of the request's own. A request the
-   * platform ended there never gives its slots back, so another one must not wait for them.
+   * platform ended there never gives its slots back, so another one must not wait for them. What an attempt does in a
+   * request of its own, or of the owner, belongs to the request that makes the attempt.
    */
   forRequest(): EventOutbox {
     const { runningRequest } = this.options;
     if (!runningRequest) return this;
+    const running = runningAttempts.getStore();
+    if (running?.queued && running.outbox.options === this.options) return running.outbox;
     const request = runningRequest();
     const known = request && this.ofRequests.get(request);
     if (known) return known;
@@ -300,7 +311,10 @@ export class EventOutbox {
     return own;
   }
 
-  /** Store a delivery and attempt it: on a timer in a long-lived process, before returning elsewhere. Gives its id. */
+  /**
+   * Store a delivery and attempt it: on a timer in a long-lived process, before returning elsewhere, or after the attempt
+   * whose code queued it. Gives its id.
+   */
   async enqueue(delivery: NewEventDelivery): Promise<string> {
     const now = Date.now();
     const record: EventDeliveryRecord = {
@@ -313,8 +327,11 @@ export class EventOutbox {
       leaseUntil: this.leaseEnd(now),
     };
     await this.options.storage.set(RECORD_PREFIX + record.id, await this.encode(record));
+    const queued = runningAttempts.getStore()?.queued;
     if (this.usesTimers) {
       this.schedule(record.id, 0);
+    } else if (queued) {
+      queued.push(() => this.run(record.id));
     } else {
       await this.run(record.id);
     }
@@ -336,10 +353,10 @@ export class EventOutbox {
 
   /**
    * Sweep when the last sweep is old enough: how retries and left-behind deliveries run without timers. A sweep that
-   * fails is logged.
+   * fails is logged. None is made inside an attempt, which would wait for it while it holds a slot.
    */
   async sweepIfDue(now = Date.now()): Promise<void> {
-    if (now - this.sweeps.lastAt < OUTBOX_SWEEP_INTERVAL_MS) return;
+    if (now - this.sweeps.lastAt < OUTBOX_SWEEP_INTERVAL_MS || runningAttempts.getStore()?.queued) return;
     await this.sweep(now).catch((error: unknown) => this.logger.warn('The outbox sweep failed', error));
   }
 
@@ -595,7 +612,8 @@ export class EventOutbox {
    * Take a slot or wait to be handed one, make the attempt, then hand the slot on. One owner's deliveries hold at most
    * `concurrencyPerSubscriber` slots, so a waiter of another owner is started before more of theirs; the deliveries of
    * all failing subscriptions hold no more than that together, nor more than a quarter of the slots. A request already
-   * known is made at once, so several made in a row keep their order.
+   * known is made at once, so several made in a row keep their order. Without timers, what an attempt queues is
+   * attempted once its slot is free, so that none waits for a slot while it holds one.
    */
   private async attemptWithinLimit(id: string, known?: SlotRequest): Promise<void> {
     const request = known ?? (await this.readSlotRequest(id));
@@ -607,27 +625,23 @@ export class EventOutbox {
       holder = await new Promise<SlotHolder>((start) => this.wait({ ...request, start }));
     }
     const isFailing = holder === this.failingHolder;
-    let hasSlot = true;
-    const freeSlot = () => {
-      if (hasSlot) this.freeSlot(holder, request);
-      hasSlot = false;
-    };
+    const running: RunningAttempt = { outbox: this, queued: this.usesTimers ? undefined : [] };
+    const attempt = () => this.attemptInSlot(id, isFailing ? this.failingEnded.signal : undefined);
     try {
       // The queue of the failing is left to the next process, if there is one, as a stop cannot wait for it
-      if (!this.stopped || !isFailing) {
-        const signal = isFailing ? this.failingEnded.signal : undefined;
-        await this.attemptInSlot(id, signal, this.usesTimers ? undefined : freeSlot);
-      }
+      if (!this.stopped || !isFailing) await runningAttempts.run(running, attempt);
     } finally {
-      freeSlot();
+      this.freeSlot(holder, request);
+      const { queued = [] } = running;
+      running.queued = undefined;
+      await runEach(queued, (start) => start());
     }
   }
 
   /** Make an attempt; on an edge runtime it holds its slot no longer than its lease, as another request may make it then. */
-  private async attemptInSlot(id: string, signal?: AbortSignal, freeSlot?: () => void): Promise<void> {
-    const attempt = () => this.attemptOnce(id, signal, freeSlot);
-    if (!this.options.runningRequest) return attempt();
-    if (await outlasts(attempt, this.options.settings.timeoutMs + LEASE_MARGIN_MS)) {
+  private async attemptInSlot(id: string, signal?: AbortSignal): Promise<void> {
+    if (!this.options.runningRequest) return this.attemptOnce(id, signal);
+    if (await outlasts(() => this.attemptOnce(id, signal), this.options.settings.timeoutMs + LEASE_MARGIN_MS)) {
       this.logger.warn(`The attempt of delivery ${id} did not end within its lease; a later publish makes it again`);
     }
   }
@@ -775,14 +789,14 @@ export class EventOutbox {
   }
 
   /** Renew the lease, attempt the delivery and act on its outcome. */
-  private async attemptOnce(id: string, signal?: AbortSignal, freeSlot?: () => void): Promise<void> {
+  private async attemptOnce(id: string, signal?: AbortSignal): Promise<void> {
     const stored = await this.read(id);
     if (!stored || stored.record.leaseOwner !== this.ownerId) return;
     const startedAt = Date.now();
     const held = await this.replace(stored, { ...stored.record, leaseUntil: this.leaseEnd(startedAt) });
     if (!held) return;
 
-    const outcome = await this.outcomeOf(held.record, signal, freeSlot);
+    const outcome = await this.outcomeOf(held.record, signal);
     // Kept as it is, so the next process makes the attempt at once. Not when the owner could not be checked: that is
     // stored also on a stop, as the check the next process makes depends on it
     if (signal?.aborted && outcome.result === 'waiting' && !outcome.reason) return;
@@ -799,10 +813,9 @@ export class EventOutbox {
   private async outcomeOf(
     record: EventDeliveryRecord,
     signal?: AbortSignal,
-    freeSlot?: () => void,
   ): Promise<EventDeliveryOutcome | AttemptError> {
     try {
-      return await this.options.attempt(record, signal, freeSlot);
+      return await this.options.attempt(record, signal);
     } catch (error) {
       this.logger.warn(`The attempt of delivery ${record.id} threw`, error);
       return { result: 'error' };
