@@ -21,7 +21,7 @@ import {
   type TakenNames,
 } from './openapi.injected-inputs';
 import { placesOfTransform, type OnLeftOut } from './openapi.injected-places';
-import { shortened } from './openapi.names';
+import { isJsonObject, shortened } from './openapi.names';
 import { assertRequestHasCredential, resolveToolSecurity } from './openapi.security';
 import type {
   ExtendedToolMetadata,
@@ -32,6 +32,7 @@ import type {
 } from './openapi.types';
 import {
   openOneOf,
+  referredBy,
   SUBSCHEMA_KEYWORDS,
   SUBSCHEMA_LIST_KEYWORDS,
   SUBSCHEMA_MAP_KEYWORDS,
@@ -611,14 +612,48 @@ export function schemaPicker(
   };
 }
 
-/** A copy of a schema without the patterns that have a limit. Those in `patternProperties` or a `oneOf` stay. */
-function withoutLimitedPatterns(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(withoutLimitedPatterns);
-  if (typeof schema !== 'object' || schema === null) return schema;
+/** Where a value can keep to its schema because of a text that does not match. */
+const DECIDING_KEYWORDS = ['oneOf', 'contains', 'not', 'if'];
 
-  const rest = withSubschemas(schema as Record<string, unknown>, withoutLimitedPatterns);
-  if (typeof rest['pattern'] === 'string' && matchLimitCheck({ pattern: rest['pattern'] })) delete rest['pattern'];
-  return rest;
+/**
+ * A copy of a schema without the patterns that have a limit. Those in `patternProperties` stay, and so do those below a
+ * keyword of {@link DECIDING_KEYWORDS} and in the definitions it refers to.
+ */
+function withoutLimitedPatterns(root: unknown): unknown {
+  const kept = definitionsThatDecide(root);
+  const read = (schema: unknown): unknown => {
+    if (Array.isArray(schema)) return schema.map(read);
+    if (!isJsonObject(schema) || kept.has(schema)) return schema;
+
+    const rest = withSubschemas(schema, read);
+    for (const keyword of DECIDING_KEYWORDS) if (keyword in schema) rest[keyword] = schema[keyword];
+    if (typeof rest['pattern'] === 'string' && matchLimitCheck({ pattern: rest['pattern'] })) delete rest['pattern'];
+    return rest;
+  };
+  return read(root);
+}
+
+/** The definitions of a schema that a keyword of {@link DECIDING_KEYWORDS} refers to, also through others. */
+function definitionsThatDecide(root: unknown): Set<unknown> {
+  const definitions = new Set<unknown>();
+  const followed = new Set<unknown>();
+  const follow = (part: unknown): void => {
+    if (typeof part !== 'object' || part === null || followed.has(part)) return;
+    followed.add(part);
+    Object.values(part).forEach(follow);
+    const definition = isJsonObject(part) ? referredBy(root, part['$ref']) : undefined;
+    if (definition === undefined) return;
+    definitions.add(definition);
+    follow(definition);
+  };
+  const find = (schema: unknown): unknown => {
+    if (Array.isArray(schema)) schema.forEach(find);
+    if (!isJsonObject(schema)) return schema;
+    for (const keyword of DECIDING_KEYWORDS) follow(schema[keyword]);
+    return withSubschemas(schema, find);
+  };
+  find(root);
+  return definitions;
 }
 
 function relaxSchema(schema: unknown): unknown {

@@ -102,6 +102,22 @@ describe('the check of what a remote tool answers', () => {
     await expect(service.callTool('shop', 'quote', { total: '3 euros' })).rejects.toThrow('must match pattern');
   });
 
+  it('checks the types of an answer beside a pattern that it leaves out for a $dynamicRef', async () => {
+    const properties = { total: { type: 'integer' }, unit: { type: 'string', pattern: '[a-z]+@' } };
+    const outputSchema = { type: 'object', properties, items: { $dynamicRef: '#a' }, required: ['total'] };
+    secondPage = [{ name: 'quote', inputSchema: { type: 'object' }, outputSchema }];
+    await service.discoverCapabilities('shop');
+
+    const { structuredContent } = await service.callTool('shop', 'quote', { total: 3 });
+    expect(structuredContent).toEqual({ total: 3 });
+    await expect(service.callTool('shop', 'quote', { total: 'three' })).rejects.toThrow('data/total must be integer');
+    await expect(service.callTool('shop', 'quote', {})).rejects.toThrow("must have required property 'total'");
+    const warnings = jest.mocked(logger.warn).mock.calls.map(([line]) => line);
+    expect(warnings.filter((line) => line.includes('its output schema'))).toEqual([
+      expect.stringMatching(/are checked without the patterns of its output schema: .* \$dynamicRef at \/items$/),
+    ]);
+  });
+
   it('leaves out a tool whose output schema refers to one of another page, and that tool only', async () => {
     const inputSchema = { type: 'object' };
     secondPage = [

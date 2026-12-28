@@ -371,6 +371,25 @@ describe('executeSkillAction: an action the confirm option names', () => {
     expect(mockExecuteOperation).toHaveBeenCalledTimes(1);
   });
 
+  it('fills in the defaults of an object that is itself a default for the confirmation, the audit log and the request', async () => {
+    const filter = { type: 'object', properties: { page: { type: 'integer', default: 1 } }, default: {} };
+    const entry = makeEntry({ inputSchema: { type: 'object', properties: { filter } }, mapper: [] });
+    const writer = {
+      writeAuthorityPass: jest.fn(async () => undefined),
+      writeHttpCallSuccess: jest.fn(async () => undefined),
+    };
+    const confirmAction = jest.fn(async () => ({ confirmation: 'confirmed' as const }));
+    const audit = { writer: writer as never, subject: 'u' };
+    const deps = makeDeps({ confirm: { operations: ['getThing'] } as never, confirmAction, audit });
+
+    await executeSkillAction({ listings: [entry], input: {}, authInfo: {}, deps });
+
+    const input = { filter: { page: 1 } };
+    expect(confirmAction).toHaveBeenCalledWith({ entry, input });
+    expect(writer.writeHttpCallSuccess).toHaveBeenCalledWith(expect.objectContaining({ input }), expect.anything());
+    expect(mockExecuteOperation).toHaveBeenCalledWith(expect.objectContaining({ input }));
+  });
+
   it('fails a refused call with the reason, sending nothing, and audits it as a failed call', async () => {
     const writer = {
       writeAuthorityPass: jest.fn(async () => undefined),

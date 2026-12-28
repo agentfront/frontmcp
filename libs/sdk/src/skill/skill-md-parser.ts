@@ -295,10 +295,12 @@ export function frontmatterSizeProblem(frontmatter: Record<string, unknown>): st
     const uncounted = [fieldValue];
     while (uncounted.length > 0) {
       const value = uncounted.pop();
-      length += typeof value === 'string' ? value.length : 8;
+      if (typeof value === 'string') length += value.length;
+      else length += typeof value === 'number' ? String(value).length : 8;
       if (typeof value === 'object' && value !== null) {
+        const isList = Array.isArray(value);
         for (const [key, item] of Object.entries(value)) {
-          length += key.length;
+          length += isList ? 1 : key.length;
           uncounted.push(item);
         }
       }

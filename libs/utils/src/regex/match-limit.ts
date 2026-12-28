@@ -60,6 +60,23 @@ export function uncountedKeywordIn(schema: unknown, reader?: SchemaReader): Keyw
   return matchLimitCheck(schema, reader)?.uncounted;
 }
 
+/** The keywords below which a pattern decides more than its own text. */
+const DECIDED_BY_PATTERNS = /"(?:oneOf|contains|not|if|patternProperties|dependentSchemas|unevaluated\w+)":/;
+
+/** A copy of a schema without its patterns, for its other checks; undefined where a pattern can decide those too. */
+export function schemaWithoutPatterns(schema: unknown): unknown {
+  const compared = new Set<unknown>();
+  let isValueChanged = false;
+  const json = JSON.stringify(schema, function (this: unknown, key: string, value: unknown) {
+    const isCompared = compared.has(this);
+    if (isCompared || key === 'const' || key === 'enum') compared.add(value);
+    if (key !== 'pattern' || typeof value !== 'string') return value;
+    isValueChanged ||= isCompared;
+    return undefined;
+  });
+  return isValueChanged || DECIDED_BY_PATTERNS.test(json) ? undefined : JSON.parse(json);
+}
+
 /** The keywords with a value, not a schema, and those with a schema for each name. */
 const DATA = new Set(['const', 'enum', 'default', 'examples', 'example', 'dependentRequired']);
 const NAMED_SCHEMAS = new Set([
@@ -297,8 +314,14 @@ class ValueReader {
     return schemas;
   }
 
-  /** Counts a text that a validator matches with a pattern of `schema` so many times. */
-  private count(schema: Json, pattern: string, place: TextPlace, times: number): UnmatchedText | undefined {
+  /** Counts a text that a validator matches with a pattern of `schema` so many times. A name has no `maxLength` there. */
+  private count(
+    schema: Json,
+    pattern: string,
+    place: TextPlace,
+    times: number,
+    maxLength?: unknown,
+  ): UnmatchedText | undefined {
     if (!this.limits.counted.has(pattern)) return undefined;
     const before = this.slowest.get(pattern) ?? 0;
     for (const reading of this.limits.readingsFor(pattern, place.value)) {
@@ -306,11 +329,9 @@ class ValueReader {
       const matching = { times, slowest: before };
       const { cost, slowest } = matchStepsOf(reading, place.value, MAX_MATCH_STEPS - this.steps, matching);
       this.steps += cost;
-      if (slowest > before) this.slowest.set(pattern, slowest);
+      this.slowest.set(pattern, Math.max(slowest, this.slowest.get(pattern) ?? 0));
     }
     if (this.steps <= MAX_MATCH_STEPS) return undefined;
-    // The length that a schema gives a text says nothing of a name with its pattern
-    const maxLength = schema['pattern'] === pattern ? schema['maxLength'] : undefined;
     const message = messageOf(place, pattern, maxLength);
     return { path: pathOf(place), message, pattern: this.limits.placeOf(pattern, schema) };
   }
@@ -320,8 +341,8 @@ class ValueReader {
     if (isObject(place.value) && schemas.size > 0) this.open.push({ place, schemas });
     if (!isText(place)) return undefined;
     for (const [schema, times] of schemas) {
-      const { pattern } = schema;
-      const found = typeof pattern === 'string' ? this.count(schema, pattern, place, times) : undefined;
+      const { pattern, maxLength } = schema;
+      const found = typeof pattern === 'string' ? this.count(schema, pattern, place, times, maxLength) : undefined;
       if (found) return found;
     }
     return undefined;

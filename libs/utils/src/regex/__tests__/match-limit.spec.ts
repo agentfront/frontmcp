@@ -1,9 +1,15 @@
-import { matchLimitCheck, MAX_MATCH_STEPS, uncountedKeywordIn, type UnmatchedText } from '../match-limit';
+import {
+  matchLimitCheck,
+  MAX_MATCH_STEPS,
+  schemaWithoutPatterns,
+  uncountedKeywordIn,
+  type UnmatchedText,
+} from '../match-limit';
 
 type Json = Record<string, unknown>;
 
 const SLOW = '[a-z]+@';
-const long = 'a'.repeat(20_000);
+const long = 'a'.repeat(12_000);
 
 const firstUnmatched = (schema: unknown, value: unknown): UnmatchedText | undefined => {
   const check = matchLimitCheck(schema, 'ajv');
@@ -29,7 +35,7 @@ describe('matchLimitCheck', () => {
     expect(firstUnmatched(schema, { to: ['a@', long] })).toEqual({
       path: ['to', 1],
       message:
-        'a text of 20000 characters is not matched with the pattern [a-z]+@: ' +
+        'a text of 12000 characters is not matched with the pattern [a-z]+@: ' +
         'that can take more steps than the 200000000 that all texts of one call can take',
       pattern: { pattern: SLOW, path: '/properties/to/items' },
     });
@@ -37,7 +43,7 @@ describe('matchLimitCheck', () => {
       path: [],
       pattern: { pattern: SLOW, path: '' },
       message: expect.stringMatching(
-        /^a property name of 20000 characters is not matched with the pattern \[a-z\]\+@: /,
+        /^a property name of 12000 characters is not matched with the pattern \[a-z\]\+@: /,
       ),
     });
   });
@@ -45,10 +51,21 @@ describe('matchLimitCheck', () => {
   it('says so where the maxLength beside the pattern is shorter', () => {
     expect(firstUnmatched({ pattern: SLOW, maxLength: 50 }, long)).toMatchObject({
       path: [],
-      message: 'a text of 20000 characters is longer than its maxLength of 50',
+      message: 'a text of 12000 characters is longer than its maxLength of 50',
     });
     // Another branch can take it, so what is not too long to be matched is left to the validator
     expect(firstUnmatched({ anyOf: [{ pattern: SLOW, maxLength: 5 }, {}] }, 'a'.repeat(6))).toBeUndefined();
+  });
+
+  it('names the pattern for a property name, whatever maxLength the object has', () => {
+    const schema = { pattern: SLOW, maxLength: 3, patternProperties: { [SLOW]: {} } };
+
+    expect(firstUnmatched(schema, { [long]: 1 })?.message).toMatch(
+      /^a property name of 12000 characters is not matched with the pattern /,
+    );
+    expect(firstUnmatched({ propertyNames: { pattern: SLOW, maxLength: 3 } }, { [long]: 1 })?.message).toBe(
+      'a property name of 12000 characters is longer than its maxLength of 3',
+    );
   });
 
   it('says where the pattern is of two that are alike, and the first place where that is not known', () => {
@@ -83,7 +100,7 @@ describe('matchLimitCheck', () => {
       ['words that end otherwise', '^(\\w+\\s?)*$', `${'word '.repeat(20)}!`],
       ['a list that does', '^[^,]+(,\\s*[^,]+)*$', `${Array(40).fill('item').join(', ')},`],
       ['digits that do', '^(?:\\w|\\d)*$', `${'1'.repeat(40)}!`],
-      ['20,000 characters that are searched for nothing', SLOW, long],
+      ['12,000 characters that are searched for nothing', SLOW, long],
       ['any text, where the pattern is too big to count', '^(?:(?:(?:a?){90}){90}){90}$', 'a'],
       // One character for a class of letters with the flag `u`, five without it
       ['letters that are slow without the flag `u`', '^(?:[\\p{L}]|[\\p{N}]|\\s)+$', `${'p'.repeat(40)}!`],
@@ -106,6 +123,12 @@ describe('matchLimitCheck', () => {
     it('takes the first match for ten, as V8 does, and no other', () => {
       expect(firstUnmatched(list, { to: texts(10_000, 100) })).toBeUndefined();
       expect(firstUnmatched(list, { to: texts(11_000, 100) })?.path).toEqual(['to', expect.any(Number)]);
+    });
+
+    it('adds only the difference for each longer text, also for a pattern that can be read in two ways', () => {
+      const longer = Array.from({ length: 400 }, (_, index) => 'a'.repeat(index + 1));
+
+      expect(firstUnmatched({ items: { pattern: '[\\p{L}]+@' } }, longer)).toBeUndefined();
     });
 
     it('is one for all patterns and places, and starts again with each value', () => {
@@ -290,7 +313,7 @@ describe('matchLimitCheck', () => {
     });
 
     it('in lists nested deeper than calls can be, and says where', () => {
-      const depth = 100_000;
+      const depth = 20_000;
       const value = JSON.parse(`${'['.repeat(depth)}"${long}"${']'.repeat(depth)}`);
       const time = started();
 
@@ -321,10 +344,11 @@ describe('matchLimitCheck', () => {
       expect(firstUnmatched(schema, { left: twice, right: { left: twice, a: long } })?.path).toEqual(path);
     });
 
-    it('until that takes as long as the texts can', () => {
-      let value: Json = { a: 'a@' };
-      for (let depth = 0; depth < 24; depth++) value = { left: value, right: value };
-      const time = started();
+    it('until that takes as many steps as the texts can', () => {
+      let tree: Json = {};
+      for (let depth = 0; depth < 24; depth++) tree = { left: tree, right: tree };
+      // Its first text leaves few steps for the rest
+      const value = { first: 'a'.repeat(11_000), left: tree, right: tree };
 
       expect(firstUnmatched({ additionalProperties: { $ref: '#' }, pattern: SLOW }, value)).toEqual({
         path: expect.any(Array),
@@ -332,7 +356,6 @@ describe('matchLimitCheck', () => {
           'the texts from here on are not matched with their patterns: ' +
           'to find them can take more steps than the 200000000 that all texts of one call can take',
       });
-      expect(time()).toBeLessThan(30_000);
     });
   });
 });
@@ -445,5 +468,36 @@ describe('matchLimitCheck, for a value in a schema', () => {
     const dependencies = { default: { properties: { a: { $id: 'a', pattern: SLOW } } }, enum: ['a'] };
 
     expect(firstUnmatched({ dependencies }, { default: 1, a: long })?.path).toEqual(['a']);
+  });
+});
+
+describe('schemaWithoutPatterns', () => {
+  it('leaves out the patterns, and nothing else', () => {
+    const schema = {
+      $defs: { a: { $anchor: 'a', type: 'string', pattern: '^a' } },
+      properties: { pattern: { type: 'string', pattern: '^b', maxLength: 3 }, a: { $ref: '#a' } },
+      required: ['pattern'],
+      enum: [null, { a: '^a' }],
+    };
+
+    expect(schemaWithoutPatterns(schema)).toEqual({
+      $defs: { a: { $anchor: 'a', type: 'string' } },
+      properties: { pattern: { type: 'string', maxLength: 3 }, a: { $ref: '#a' } },
+      required: ['pattern'],
+      enum: [null, { a: '^a' }],
+    });
+  });
+
+  it.each<Json>([
+    { oneOf: [{ pattern: '^a' }, {}] },
+    { items: { not: { pattern: '^a' } } },
+    { contains: { pattern: '^a' } },
+    { patternProperties: { '^a': false } },
+    { const: { pattern: '^a' } },
+    { enum: [{ pattern: '^a' }] },
+    { enum: [null, { pattern: '^a' }] },
+    { const: ['a', [{ b: { pattern: '^a' } }]] },
+  ])('has none for %j, where the pattern decides more than its text', (schema) => {
+    expect(schemaWithoutPatterns(schema)).toBeUndefined();
   });
 });

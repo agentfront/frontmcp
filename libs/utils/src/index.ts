@@ -387,7 +387,7 @@ export {
   // Core safe regex functions
   analyzePattern,
   isPatternSafe,
-  loadMatchLimitCheck,
+  loadMatchLimit,
   matchLimitCheck,
   type MatchLimitCheck,
   type UnmatchedText,

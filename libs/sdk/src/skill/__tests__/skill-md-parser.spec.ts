@@ -665,6 +665,16 @@ describe('skillMdFrontmatterToMetadata with YAML aliases', () => {
     expect(() => skillMdFrontmatterToMetadata(frontmatter, body)).toThrow(InvalidSkillError);
   });
 
+  it('takes a list of 100,000 numbers', () => {
+    const { frontmatter, body } = parseSkillMdFrontmatter(
+      `---\nname: demo\ndescription: Demo\nmetadata:\n  sizes: [${'0, '.repeat(100_000)}]\n---\nBody`,
+    );
+
+    expect(skillMdFrontmatterToMetadata(frontmatter, body).specMetadata).toEqual({
+      sizes: JSON.stringify(Array(100_000).fill(0)),
+    });
+  });
+
   it('refuses an unknown field that aliases repeat past the limit', () => {
     const { frontmatter, body } = parseSkillMdFrontmatter(aliasedFrontmatter('custom-field', 6));
     expect(() => skillMdFrontmatterToMetadata(frontmatter, body)).toThrow(/custom-field/);

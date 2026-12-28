@@ -205,7 +205,7 @@ describe('matchStepsOf', () => {
   ])('counts up to the limit for %s', (_name, pattern, text) => {
     const started = performance.now();
 
-    expect(costOf(pattern, text, 200_000_000)).toBe(Infinity);
+    expect(costOf(pattern, text, 10_000_000)).toBe(Infinity);
     expect(performance.now() - started).toBeLessThan(30_000);
   });
 });

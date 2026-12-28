@@ -2,7 +2,7 @@
 
 import { z } from '@frontmcp/lazy-zod';
 import type { CallToolResult, ReadResourceResult } from '@frontmcp/protocol';
-import { loadMatchLimitCheck, type MatchLimitCheck } from '@frontmcp/utils';
+import { loadMatchLimit, type MatchLimitCheck } from '@frontmcp/utils';
 
 import { withUndeclaredKeysAllowed, type BudgetListPolicy, type OutputBudget } from '../common/metadata/output-policy';
 
@@ -333,7 +333,7 @@ async function readerOf(outputSchema: Record<string, unknown>): Promise<ListedSc
   } catch (error) {
     parser = error instanceof Error ? error : new Error(String(error));
   }
-  const matchLimitCheck = await loadMatchLimitCheck();
+  const { matchLimitCheck } = await loadMatchLimit();
   const reader = { parser, unmatchedIn: matchLimitCheck(outputSchema, 'zod') };
   listedSchemaReaders.set(outputSchema, reader);
   return reader;

@@ -89,6 +89,18 @@ export function openOneOf(schema: Json): void {
   else schema['anyOf'] = branches;
 }
 
+/** What `z.fromJSONSchema` reads for a `$ref`: the schema itself for `#`, or one of its definitions. */
+export function referredBy(root: unknown, ref: unknown): unknown {
+  if (!isJsonObject(root) || typeof ref !== 'string') return undefined;
+  if (ref === '#') return root;
+  const holder = OTHER_VERSION.test(String(root['$schema'])) ? '#/definitions/' : '#/$defs/';
+  const segment = ref.startsWith(holder) ? ref.slice(holder.length) : '/';
+  const name = segment.replace(/~1/g, '/').replace(/~0/g, '~');
+  const definitions = root['$defs'] ?? root['definitions'];
+  if (segment.includes('/') || !isJsonObject(definitions) || !Object.hasOwn(definitions, name)) return undefined;
+  return definitions[name];
+}
+
 /** The `$ref`s of a schema: where each one leads, and whether `z.fromJSONSchema` can follow it. */
 class References {
   /** The schemas that lead back to each other for the same value have the same number. */
@@ -140,17 +152,8 @@ class References {
     return [this.targetOf(part['$ref']), ...parts, ...named].filter((inner) => typeof inner === 'object');
   }
 
-  /** What `z.fromJSONSchema` reads for a `$ref`: the schema itself for `#`, or one of its definitions. */
   private targetOf(ref: unknown): unknown {
-    const root = this.root;
-    if (!isJsonObject(root) || typeof ref !== 'string') return undefined;
-    if (ref === '#') return this.isWhole ? root : undefined;
-    const holder = OTHER_VERSION.test(String(root['$schema'])) ? '#/definitions/' : '#/$defs/';
-    const segment = ref.startsWith(holder) ? ref.slice(holder.length) : '/';
-    const name = segment.replace(/~1/g, '/').replace(/~0/g, '~');
-    const definitions = root['$defs'] ?? root['definitions'];
-    if (segment.includes('/') || !isJsonObject(definitions) || !Object.hasOwn(definitions, name)) return undefined;
-    return definitions[name];
+    return ref === '#' && !this.isWhole ? undefined : referredBy(this.root, ref);
   }
 
   private loopOf(schema: Json): number | undefined {
