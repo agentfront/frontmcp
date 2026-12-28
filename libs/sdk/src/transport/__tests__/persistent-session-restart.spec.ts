@@ -45,7 +45,9 @@ let issuer: TestJwtIssuer;
 
 beforeAll(async () => {
   issuer = await createTestJwtIssuer();
-});
+  // The first server loads what every later one uses
+  await openedSession();
+}, 30_000);
 
 afterEach(() => {
   onSessionEnd = undefined;
