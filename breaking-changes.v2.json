@@ -2785,5 +2785,16 @@
     "old": "// 1.x: a Cloudflare Worker offers it\n@Tool({ name: 'export_report', inputSchema: {}, availableWhen: { provider: ['bare'] } })",
     "new": "// 2.0\n@Tool({ name: 'export_report', inputSchema: {}, availableWhen: { provider: ['bare', 'cloudflare'] } })",
     "migration": "In a Cloudflare Worker, local (`wrangler dev`) and deployed, `this.runtimeContext.provider` is `'cloudflare'`; in 1.x it is `'bare'`. `availableWhen.provider` matches that value, so a Worker offers the tools, resources, prompts, skills, agents, channels and events limited to `['cloudflare']`, and no longer those limited to `['bare']`.\n\nTo change: add `'cloudflare'` to the `provider` list of each entry a Worker should keep. Two tools, prompts, channels or events that share a name, and are now both available in a Worker, fail startup; tools and prompts only when one app, or the server, declares both (BC2-015). `FRONTMCP_PROVIDER` still wins over the detection: `FRONTMCP_PROVIDER = \"bare\"` in the `[vars]` of `wrangler.toml`, which reach `process.env` by default, keeps the 1.x value."
+  },
+  {
+    "id": "BC2-362",
+    "title": "An edge runtime prints no sign-in token and no inbox link",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "printQuestionInboxLink(this); // inboxLinks: 'stderr'",
+    "new": "const subject = questionSubjectOf(this.context.authInfo);\nconst { code } = await this.get(LoopbackTokenAuth).issueCode({ subject }); // questions in D1 or a Durable Object store\nawait sendToPerson(subject, code); // your own mail or chat",
+    "migration": "On an edge runtime, such as a Cloudflare Worker or its Durable Objects, stderr is a log that others read. A server there never prints the startup token of people sign-in (`http.auth.people`) nor the link to the question inbox, also with `startupToken: 'stderr'` and `inboxLinks: 'stderr'`:\n\n- The start logs that the token is not printed, and names the method that makes sign-in codes: a warning with `startupToken: 'stderr'`, else at level `info`.\n- `printQuestionInboxLink()` fails with `ElicitationNotSupportedError`, which names the same method.\n\nMake a code in a tool or a route of your own, and send it to the person yourself, such as by email or chat. The person enters it at `/_frontmcp/people/login`. With persistent questions in Cloudflare D1 or a Durable Object store, use `await this.get(LoopbackTokenAuth).issueCode({ subject })`; with another store, such as the SQLite of a Durable Object, `this.get(LoopbackTokenAuth).createCode({ subject })`. That code works only where one Durable Object serves every request; otherwise keep the questions in D1 or a Durable Object store. On Node.js both options work as documented."
   }
 ]

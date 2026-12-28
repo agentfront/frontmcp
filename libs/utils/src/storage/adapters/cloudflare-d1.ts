@@ -27,6 +27,19 @@ const KEYS_PER_STATEMENT = 50;
 
 const LIVE = '(expires_at IS NULL OR expires_at > ?)';
 
+const LAST_CODE_POINT = 0x10ffff;
+const LAST_BEFORE_SURROGATES = 0xd7ff;
+const FIRST_AFTER_SURROGATES = 0xe000;
+
+/** The first text after all that start with `prefix`, in D1's order, UTF-8 bytes; undefined if they are the last. */
+function afterPrefix(prefix: string): string | undefined {
+  const codePoints = [...prefix].map((character) => character.codePointAt(0) ?? 0);
+  while (codePoints.at(-1) === LAST_CODE_POINT) codePoints.pop();
+  const last = codePoints.pop();
+  if (last === undefined) return undefined;
+  return String.fromCodePoint(...codePoints, last === LAST_BEFORE_SURROGATES ? FIRST_AFTER_SURROGATES : last + 1);
+}
+
 function isD1Database(value: unknown): value is CloudflareD1Database {
   const candidate = value as Partial<CloudflareD1Database> | undefined;
   return typeof candidate?.prepare === 'function' && typeof candidate.batch === 'function';
@@ -250,13 +263,11 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     const prefixedPattern = this.prefixKey(pattern);
     const listPrefix = literalPrefixOf(prefixedPattern);
     const matches = createGlobMatcher(prefixedPattern);
+    const end = afterPrefix(listPrefix);
+    const [range, bounds] =
+      end === undefined ? ['key >= ?', [listPrefix]] : ['key >= ? AND key < ?', [listPrefix, end]];
     const { results } = await (
-      await this.statement(
-        `SELECT key FROM ${this.table} WHERE substr(key, 1, ?) = ? AND ${LIVE}`,
-        [...listPrefix].length,
-        listPrefix,
-        Date.now(),
-      )
+      await this.statement(`SELECT key FROM ${this.table} WHERE ${range} AND ${LIVE}`, ...bounds, Date.now())
     ).all<{ key: string }>();
     return results.filter(({ key }) => matches(key)).map(({ key }) => key.slice(this.keyPrefix.length));
   }

@@ -4,8 +4,11 @@
  * Factory functions for creating elicitation stores using @frontmcp/utils storage.
  * Supports Memory, Redis, and Upstash backends with automatic detection.
  *
- * Note: the `redis` option's Upstash store is NOT supported for elicitation: it runs without pub/sub, which
+ * Note: on Node.js the `redis` option's Upstash store is NOT supported for elicitation: it runs without pub/sub, which
  * cross-node result routing requires. `storage: { type: 'upstash', upstash: { enablePubSub: true } }` is.
+ *
+ * An edge runtime needs no pub/sub: a call waits for its answer only in the Durable Object of its session, where the
+ * answer arrives too. Without a store, that object's memory keeps the question.
  *
  * @module elicitation/store/elicitation-store.factory
  */
@@ -23,9 +26,11 @@ import { normalizeRedisOptions } from '../../common/types/options/redis/schema';
 import { ElicitationNotSupportedError } from '../../errors/elicitation.error';
 import { requireOptionalModule } from '../../scope/optional-dependency.util';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
+import { isCloudflareStorage, type CloudflareStorageType } from '../cloudflare-storage';
 import { isElicitationEncryptionAvailable } from './elicitation-encryption';
 import { type ElicitationStore } from './elicitation.store';
 import { EncryptedElicitationStore } from './encrypted-elicitation.store';
+import { IsolateElicitationStore } from './isolate-elicitation.store';
 import { StorageElicitationStore } from './storage-elicitation.store';
 
 /**
@@ -86,14 +91,15 @@ export interface ElicitationStoreOptions {
   logger?: FrontMcpLogger;
 
   /**
-   * Whether running in Edge runtime (requires distributed storage).
+   * Whether running in Edge runtime: pub/sub is not required there, and memory keeps no question that is answered
+   * outside a session.
    * @default false
    */
   isEdgeRuntime?: boolean;
 
   /**
    * Whether to require pub/sub support.
-   * If true, will throw if the storage backend doesn't support pub/sub.
+   * If true, will throw if the storage backend doesn't support pub/sub, except on an Edge runtime.
    * @default true
    */
   requiresPubSub?: boolean;
@@ -144,7 +150,7 @@ export interface ElicitationStoreResult {
   /**
    * The type of storage backend used.
    */
-  type: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
+  type: 'memory' | 'redis' | 'upstash' | 'sqlite' | CloudflareStorageType | 'auto';
 
   /**
    * The underlying storage instance.
@@ -171,11 +177,12 @@ export interface ElicitationStoreResult {
 function detectStorageType(
   storage: RootStorage,
   configuredType?: StorageConfig['type'],
-): 'memory' | 'redis' | 'upstash' | 'auto' {
+): 'memory' | 'redis' | 'upstash' | CloudflareStorageType | 'auto' {
   // The resolved config wins; env probing is only a last-ditch guess.
   if (configuredType === 'redis' || configuredType === 'upstash' || configuredType === 'memory') {
     return configuredType;
   }
+  if (isCloudflareStorage(configuredType)) return configuredType;
   const backend =
     (storage as unknown as { type?: string; backendName?: string }).type ??
     (storage as unknown as { backendName?: string }).backendName;
@@ -226,9 +233,8 @@ function detectStorageType(
  * });
  * ```
  *
- * @throws {ElicitationNotSupportedError} If the redis option names Upstash (no pub/sub there)
- * @throws {ElicitationNotSupportedError} If running on Edge runtime without distributed storage
- * @throws {ElicitationNotSupportedError} If pub/sub is required but not supported
+ * @throws {ElicitationNotSupportedError} If the redis option names Upstash (no pub/sub there), except on an Edge runtime
+ * @throws {ElicitationNotSupportedError} If pub/sub is required but not supported, except on an Edge runtime
  */
 export async function createElicitationStore(options: ElicitationStoreOptions = {}): Promise<ElicitationStoreResult> {
   const {
@@ -283,22 +289,24 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     return { store: sqliteStore, type: 'sqlite', encrypted };
   }
 
-  // Build final storage config, merging redis option if provided
-  let finalStorageConfig: StorageConfig | undefined = storageConfig;
+  // Build final storage config, merging redis option if provided. An edge runtime reads no store from the environment
+  let finalStorageConfig: StorageConfig | undefined = storageConfig ?? (isEdgeRuntime ? { type: 'memory' } : undefined);
 
   if (redis && !storageConfig) {
     const redisOptions = normalizeRedisOptions(redis);
     if (typeof redisOptions === 'string') {
       throw new ElicitationNotSupportedError(`Invalid Redis configuration: ${redisOptions}`);
     }
-    if (isUpstashProvider(redisOptions)) {
+    if (isUpstashProvider(redisOptions) && !isEdgeRuntime) {
       throw new ElicitationNotSupportedError(
         "The redis option's Upstash store is not supported for elicitation stores: it runs without pub/sub, which " +
           'cross-node result routing requires. Use Redis, or ' +
           "storage: { type: 'upstash', upstash: { enablePubSub: true } }.",
       );
     }
-    finalStorageConfig = redisStorageConfigOf(redisOptions);
+    finalStorageConfig = isUpstashProvider(redisOptions)
+      ? { type: 'upstash', upstash: { url: redisOptions.url, token: redisOptions.token } }
+      : redisStorageConfigOf(redisOptions);
     const { host, port, client } = redisOptions as { host?: string; port?: number; client?: unknown };
     logger?.debug('[ElicitationStoreFactory] Converted redis option to storage config', {
       host,
@@ -307,12 +315,10 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     });
   }
 
-  // Edge runtime requires distributed storage
-  if (isEdgeRuntime && (!finalStorageConfig || finalStorageConfig.type === 'memory')) {
+  if (isEdgeRuntime && finalStorageConfig?.type === 'cloudflare-kv') {
     throw new ElicitationNotSupportedError(
-      'Elicitation requires distributed storage when running on Edge runtime. ' +
-        'Edge functions are stateless and cannot use in-memory elicitation. ' +
-        'Configure Redis or Upstash storage.',
+      'Cloudflare KV is not supported for elicitation stores: it is eventually consistent, so an answer could be ' +
+        "missed or count twice. Use type 'cloudflare-d1' or 'cloudflare-durable-object'.",
     );
   }
 
@@ -324,7 +330,7 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
   });
 
   // Verify pub/sub support if required
-  if (requiresPubSub && !storage.supportsPubSub()) {
+  if (requiresPubSub && !isEdgeRuntime && !storage.supportsPubSub()) {
     throw new ElicitationNotSupportedError(
       'Elicitation requires pub/sub support for cross-node result routing. ' +
         'The configured storage backend does not support pub/sub. ' +
@@ -333,8 +339,11 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
   }
 
   // Create the base store
-  let store: ElicitationStore = new StorageElicitationStore(storage, logger);
   const type = detectStorageType(storage, finalStorageConfig?.type);
+  let store: ElicitationStore =
+    isEdgeRuntime && type === 'memory'
+      ? new IsolateElicitationStore(storage, logger)
+      : new StorageElicitationStore(storage, logger);
 
   // Determine if encryption should be enabled
   const encryptionEnabled = encryption?.enabled ?? 'auto';

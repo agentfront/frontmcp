@@ -1,7 +1,8 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { type SqliteAdapterOptions } from '@frontmcp/utils';
+import { isProduction, type SqliteAdapterOptions } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
+import { sharedStoreSchema } from '../../common/metadata/shared-store.metadata';
 import { type RawZodShape } from '../../common/types/common.types';
 import {
   type InboxLinks,
@@ -10,12 +11,42 @@ import {
 } from '../../common/types/options/elicitation';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
+import { CLOUDFLARE_STORAGE, isCloudflareStorage, type CloudflareStorageType } from '../cloudflare-storage';
+import { isElicitationEncryptionAvailable } from '../store/elicitation-encryption';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
 import { type QuestionStore } from './question.store';
 
 /** @default 24 hours */
 export const DEFAULT_QUESTION_TTL_MS = 86_400_000;
+
+const cloudflareStorageSchema = sharedStoreSchema('storage');
+
+/** What keeps two servers of one name apart in a Cloudflare store, where the `keyPrefix` beside `type` is not read. */
+const KEY_SPACE_OPTION = {
+  'cloudflare-d1': 'storage.cloudflareD1.keyPrefix',
+  'cloudflare-durable-object': 'storage.cloudflareDurableObject.name',
+};
+
+/** What `createStorage()` takes for a question's store; a Cloudflare store has the options every shared store has. */
+const questionsStorageSchema = z
+  .object({
+    type: z.enum(['memory', 'redis', 'sqlite', ...CLOUDFLARE_STORAGE], {
+      message: "storage.type must be 'memory', 'redis', 'sqlite', 'cloudflare-d1' or 'cloudflare-durable-object'",
+    }),
+  })
+  .passthrough()
+  .superRefine((storage, context) => {
+    if (!isCloudflareStorage(storage.type)) return;
+    if (storage['keyPrefix'] !== undefined) {
+      const message = `storage.keyPrefix is not read with type '${storage.type}': set ${KEY_SPACE_OPTION[storage.type]}`;
+      context.addIssue({ code: 'custom', path: ['keyPrefix'], message });
+    }
+    for (const { path, message } of cloudflareStorageSchema.safeParse(storage).error?.issues ?? []) {
+      const text = path.length > 0 ? `storage.${path.join('.')}: ${message}` : message.replace(', keyPrefix', '');
+      context.addIssue({ code: 'custom', path, message: text });
+    }
+  });
 
 const persistentQuestionsOptionsSchema = z
   .object(
@@ -25,14 +56,7 @@ const persistentQuestionsOptionsSchema = z
         .int('ttlMs must be a whole number of milliseconds')
         .positive('ttlMs must be greater than 0')
         .optional(),
-      storage: z
-        .object({
-          type: z.enum(['memory', 'redis', 'sqlite'], {
-            message: "storage.type must be 'memory', 'redis' or 'sqlite'",
-          }),
-        })
-        .passthrough()
-        .optional(),
+      storage: questionsStorageSchema.optional(),
       inboxLinks: z
         .enum(['terminal', 'stderr', 'off'], { message: "inboxLinks must be 'terminal', 'stderr' or 'off'" })
         .optional(),
@@ -53,25 +77,27 @@ export function parsePersistentQuestionsOptions(persistent: unknown): Persistent
 }
 
 /**
- * Why an edge runtime cannot keep questions. `upstash` would reach it over HTTP, but it has no atomic
- * compare-and-set (`setIfEquals`), which answering and handing over a question needs.
+ * Why an edge runtime does not keep questions in the store they have. `upstash` and `cloudflare-kv` are no way out: they
+ * have no atomic compare-and-set (`setIfEquals`), which answering and handing over a question needs.
  */
 const NOT_ON_EDGE_RUNTIME =
-  'it is not available on an edge runtime: a question must outlive the isolate that asked it, and none of its stores ' +
-  "runs there ('redis' needs a TCP connection, 'sqlite' a local file, and 'memory' ends with the isolate). Run the " +
-  "server on Node.js to keep questions, turn elicitation.persistent off, or name a 'sqlite' store in " +
-  `elicitation.persistent.storage and give it a SQLite driver: ${SQLITE_ON_EDGE_REMEDY}`;
+  'it is not available on an edge runtime without a store that outlives the isolate that asked: ' +
+  "'redis' needs a TCP connection, 'sqlite' a local file, and 'memory' ends with the isolate. On Cloudflare Workers, set " +
+  "elicitation.persistent.storage to { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }. A 'sqlite' " +
+  `store works with a SQLite driver: ${SQLITE_ON_EDGE_REMEDY} Otherwise run the server on Node.js, or turn ` +
+  'elicitation.persistent off';
 
 /**
  * `elicitation.persistent`, checked for where the server runs: a mistake fails the boot, and so does an edge runtime,
- * unless the questions name a SQLite store and a driver set with `useSqliteDriver()` can open it.
+ * unless the questions name a Cloudflare store, or a SQLite store that a driver set with `useSqliteDriver()` can open.
  */
 export function persistentQuestionsSettings(
   persistent: unknown,
   onEdgeRuntime: boolean,
 ): PersistentQuestionsOptionsInterface {
   const settings = parsePersistentQuestionsOptions(persistent);
-  const opensOnEdge = settings.storage?.type === 'sqlite' && hasSqliteDriver();
+  const type = settings.storage?.type;
+  const opensOnEdge = isCloudflareStorage(type) || (type === 'sqlite' && hasSqliteDriver());
   if (onEdgeRuntime && !opensOnEdge) throw new InvalidQuestionStoreError(NOT_ON_EDGE_RUNTIME);
   return settings;
 }
@@ -96,9 +122,27 @@ export interface PersistentQuestions {
   store: QuestionStore;
   ttlMs: number;
   type: QuestionStoreResult['type'];
+  /** The Cloudflare store the questions are in, which keeps the sign-ins to their inbox too. */
+  cloudflareStorage?: PersistentQuestionsStorage;
   inboxLinks: InboxLinks;
   /** For a session held here, a check of whether it has since been ended through another instance. */
   sessionEndCheck?: (sessionId: string) => (() => Promise<boolean>) | undefined;
+}
+
+/** In production a Cloudflare store needs a secret: who can write to it could else answer, or sign in, as anyone. */
+function checkStoreSecret(type: CloudflareStorageType, logger: FrontMcpLogger): void {
+  if (isElicitationEncryptionAvailable()) return;
+  const remedy =
+    'set the secret MCP_SESSION_SECRET (or MCP_ELICITATION_SECRET), such as with wrangler secret put MCP_SESSION_SECRET';
+  if (isProduction()) {
+    throw new InvalidQuestionStoreError(
+      `the ${type} store needs a secret in production, which encrypts the questions, answers and sign-ins in it: ${remedy}`,
+    );
+  }
+  logger.warn(
+    `elicitation.persistent: the ${type} store keeps questions, answers and sign-ins unencrypted, and without a secret ` +
+      `the server does not start in production: ${remedy}`,
+  );
 }
 
 /** Open the store `elicitation.persistent` asks for, keyed apart from other servers on it; undefined while it is off. */
@@ -108,7 +152,7 @@ export async function openPersistentQuestions(options: {
   serverName?: string;
   redis?: unknown;
   sqlite?: SqliteAdapterOptions;
-  /** Whether the server runs on an edge runtime, where no store of a question runs. */
+  /** Whether the server runs on an edge runtime, where only some stores of a question run. */
   onEdgeRuntime?: boolean;
   logger: FrontMcpLogger;
 }): Promise<PersistentQuestions | undefined> {
@@ -120,12 +164,14 @@ export async function openPersistentQuestions(options: {
     redis: options.redis,
     sqlite: options.sqlite,
   });
+  if (isCloudflareStorage(storage.type)) checkStoreSecret(storage.type, logger);
   const keyPrefix = `mcp:questions:${serverKeyPart(serverName)}:`;
   const { store, type, encrypted } = await createQuestionStore({ storage, keyPrefix, logger });
   logger.info('Persistent questions are on', { type, encrypted });
   return {
     store,
     type,
+    ...(isCloudflareStorage(type) ? { cloudflareStorage: storage } : {}),
     ttlMs: settings.ttlMs ?? DEFAULT_QUESTION_TTL_MS,
     inboxLinks: settings.inboxLinks ?? 'terminal',
   };

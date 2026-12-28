@@ -17,7 +17,7 @@ import type {
   StorageAdapter,
   Unsubscribe,
 } from '../types';
-import { createGlobMatcher } from '../utils/pattern';
+import { createGlobMatcher, literalPrefixOf } from '../utils/pattern';
 import { BaseStorageAdapter } from './base';
 import { checkedBinding, DEFAULT_DURABLE_OBJECT_STORE_BINDING, workerBinding } from './cloudflare-bindings';
 
@@ -196,8 +196,9 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
   async keys(pattern = '*'): Promise<string[]> {
     this.ensureConnected();
     const matches = createGlobMatcher(pattern);
+    const prefix = literalPrefixOf(pattern);
     const result: string[] = [];
-    for (const [key, stored] of await this.storage.list()) {
+    for (const [key, stored] of await this.storage.list(prefix ? { prefix } : undefined)) {
       if (!isStoredEntry(stored)) continue;
       if (!isLive(stored)) {
         await this.storage.delete(key);

@@ -94,7 +94,7 @@ describe('a SQLite store on an edge runtime', () => {
       const opening = openPersistentQuestions({ persistent: QUESTIONS_IN_SQLITE, onEdgeRuntime: true, logger });
 
       await expect(opening).rejects.toBeInstanceOf(InvalidQuestionStoreError);
-      await expect(opening).rejects.toThrow(/not available on an edge runtime.*one instance.*useSqliteDriver\(/);
+      await expect(opening).rejects.toThrow(/not available on an edge runtime.*useSqliteDriver\(/);
     });
   });
 });
