@@ -18,7 +18,9 @@ import { serverKeyPart } from '../common/utils/server-keys.utils';
 import { contextStorageOf } from '../context/frontmcp-context-storage';
 import { ownRequest } from '../context/request-owner';
 import { isLongLivedProcess } from '../duty/lease-store';
+import { EventSubscriptionStoreError } from '../errors';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
+import { isManifestMode } from '../front-mcp/manifest-mode.flag';
 import type ProviderRegistry from '../provider/provider.registry';
 import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
@@ -177,6 +179,13 @@ async function enableWebhookDelivery(
     keyPrefix: storeKeyPrefixOf(scope, eventsConfig),
     logger,
   });
+  // A build reads the server without its stores
+  if (eventsConfig.subscriptions.allowNoExpiry && !durable && !isManifestMode(scope.metadata)) {
+    throw new EventSubscriptionStoreError(
+      'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite, or on Cloudflare Workers ' +
+        "events.store.type: 'cloudflare-d1' or 'cloudflare-durable-object'.",
+    );
+  }
   const verifier = new EventCallbackVerifier({
     allowedCallbacks: webhook.allowedCallbacks,
     allowLocal: webhook.unsafeAllowLocalCallbacks,

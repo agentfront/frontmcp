@@ -8,7 +8,7 @@ import { type RedisOptionsInput } from '../types/options/redis';
 import { type SqliteOptionsInput } from '../types/options/sqlite';
 import { deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
 import { DEFAULT_MAX_BACKOFF_MS } from '../utils/event-delivery-waits.utils';
-import { sharedStorageOf, sharedStoreSchema, type CloudflareStoreOptions } from './shared-store.metadata';
+import { sharedStoreSchema, type CloudflareStoreOptions } from './shared-store.metadata';
 
 declare global {
   /** Declarative metadata extends for the Event decorator. */
@@ -468,16 +468,7 @@ export const eventsConfigSchema = z
     push: eventsPushSchema.optional().transform((push) => push ?? eventsPushSchema.parse({})),
     bridge: z.boolean().optional().default(true),
   } satisfies RawZodShape<EventsConfigOptions>)
-  .strict()
-  .refine(
-    ({ subscriptions, store }) =>
-      !subscriptions.allowNoExpiry || Boolean(store && (store.redis ?? sharedStorageOf(store))),
-    {
-      message:
-        'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite, or on Cloudflare Workers ' +
-        "events.store.type: 'cloudflare-d1' or 'cloudflare-durable-object'",
-    },
-  );
+  .strict();
 
 /** The events configuration with its defaults applied. */
 export type EventsConfig = z.infer<typeof eventsConfigSchema>;

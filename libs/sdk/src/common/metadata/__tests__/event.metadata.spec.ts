@@ -343,27 +343,6 @@ describe('events configuration', () => {
     ])('refuses %s', (_label, value) => {
       expect(eventsConfigSchema.safeParse({ subscriptions: value }).success).toBe(false);
     });
-
-    it('allows subscriptions without expiry only with a store that outlives the process', () => {
-      const allowNoExpiry = { subscriptions: { allowNoExpiry: true } };
-      const refused = eventsConfigSchema.safeParse(allowNoExpiry);
-
-      expect(refused.success).toBe(false);
-      expect(refused.error?.issues[0].message).toBe(
-        'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite, or on Cloudflare Workers ' +
-          "events.store.type: 'cloudflare-d1' or 'cloudflare-durable-object'",
-      );
-      expect(
-        eventsConfigSchema.safeParse({ ...allowNoExpiry, store: { sqlite: { path: 'events.sqlite' } } }).success,
-      ).toBe(true);
-      expect(eventsConfigSchema.safeParse({ ...allowNoExpiry, store: { redis: { host: 'localhost' } } }).success).toBe(
-        true,
-      );
-      for (const type of ['cloudflare-d1', 'cloudflare-durable-object']) {
-        expect(eventsConfigSchema.safeParse({ ...allowNoExpiry, store: { type } }).success).toBe(true);
-      }
-      expect(eventsConfigSchema.safeParse({ ...allowNoExpiry, store: { keyPrefix: 'app:' } }).success).toBe(false);
-    });
   });
 
   describe('buffer and poll', () => {
