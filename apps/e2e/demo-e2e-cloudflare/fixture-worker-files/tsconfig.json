@@ -12,5 +12,6 @@
     "rootDir": "src",
     "paths": { "@support/*": ["./src/support/*"] }
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "nx": { "addTypecheckTarget": false }
 }
