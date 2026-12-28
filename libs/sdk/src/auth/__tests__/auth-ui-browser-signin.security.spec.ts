@@ -322,6 +322,40 @@ describe('an auth.ui provider-selection page', () => {
   });
 });
 
+describe('a built-in page in place of an auth.ui page that cannot be built', () => {
+  const providers = [
+    {
+      id: 'github',
+      authorizeUrl: `${GITHUB}/authorize`,
+      tokenUrl: `${GITHUB}/token`,
+      userInfoEndpoint: `${GITHUB}/userinfo`,
+      clientId: 'gh-client',
+    },
+  ];
+
+  it.each([
+    ['login', {}, {}, REDIRECT_URI],
+    ['federated', { providers }, { federated: 'true', providers: 'github' }, `${GITHUB}/authorize`],
+  ])('completes the sign-in: %s', async (slot, auth, fields, target) => {
+    const server = await serverWith(`desk-unbuilt-${slot}`, { ...auth, ui: { [slot]: join(dir, 'missing.tsx') } });
+    const loaded = await open(
+      server.handler,
+      authorizePath({ client_id: CLIENT_ID, redirect_uri: REDIRECT_URI, scope: 'openid', state: 's' }),
+    );
+    expect(loaded.html).not.toContain('__FRONTMCP_AUTH__');
+
+    const response = await submitForm(server.handler, loaded, '/oauth/callback', 'POST', {
+      pending_auth_id: inputValue(loaded.html, 'pending_auth_id') ?? '',
+      email: 'n@example.com',
+      ...fields,
+    });
+    const { location, followed } = followRedirect(loaded, response);
+
+    expect(`${location.origin}${location.pathname}`).toBe(target);
+    expect(followed).toBe(true);
+  });
+});
+
 describe('a built-in sign-in page', () => {
   it('completes a POSTed sign-in, and sets no form-action that would stop the redirect', async () => {
     const server = await serverWith('desk-built-in', {});

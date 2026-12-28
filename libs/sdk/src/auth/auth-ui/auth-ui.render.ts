@@ -173,10 +173,11 @@ function authMountDescriptor(): ShellMountDescriptor {
 /**
  * Build the complete auth-UI HTML page for a slot.
  *
- * Returns `undefined` when the registry has no file for the slot — the caller
- * then renders the built-in page (defaults preserved). On a transform/read
- * failure the error is cached on the registry (so a broken file isn't
- * re-transpiled every request) and `undefined` is returned (fallback).
+ * Returns `undefined` when the registry has no file for the slot, or one that
+ * doesn't build — the caller then renders the built-in page. The registry finds
+ * that out once, without a request's data, and caches the error (so a broken
+ * file isn't re-transpiled every request). A page that builds and can't be
+ * rendered for this one request throws: a request never picks the page it gets.
  */
 export function buildAuthUiPage(options: {
   registry: AuthUiRegistry;
@@ -196,7 +197,7 @@ export function buildAuthUiPage(options: {
   const source = registry.getSlotSource(slot);
   if (!source) return undefined; // no file registered → fall back to built-in
 
-  try {
+  const render = (value: Partial<AuthFlowState>): string => {
     const overrides = registry.getResolverOverrides();
     const shellConfig: ShellConfig = {
       // `toolName` is only used by the default widget data-injection, which we
@@ -214,23 +215,18 @@ export function buildAuthUiPage(options: {
       // #frontmcp-auth-root mount node.
       mount: authMountDescriptor(),
       // Inject the flow state under window.__FRONTMCP_AUTH__ (XSS-escaped by uipack).
-      dataInjection: { globalKey: AUTH_FLOW_GLOBAL_KEY, value: state },
+      dataInjection: { globalKey: AUTH_FLOW_GLOBAL_KEY, value },
       // Local-dev / offline: map @frontmcp/ui/auth (not on esm.sh in a monorepo)
       // to a served URL when configured.
       ...(overrides ? { resolver: createResolverWithOverrides(overrides) } : {}),
     };
 
-    const result = renderComponent(
-      // TRANSFORM-ONLY: single-file transpile, deps external, no widget mount.
-      { source: { file: source.file }, transformOnly: true },
-      shellConfig,
-    );
+    // TRANSFORM-ONLY: single-file transpile, deps external, no widget mount.
+    return renderComponent({ source: { file: source.file }, transformOnly: true }, shellConfig).html;
+  };
 
-    return { html: result.html, headers: authUiPageHeaders(authUiCsp(options.formTargets)) };
-  } catch (err) {
-    registry.recordSlotError(slot, err instanceof Error ? err.message : String(err));
-    return undefined;
-  }
+  if (!registry.canBuildSlot(slot, () => render({ slot }))) return undefined;
+  return { html: render(state), headers: authUiPageHeaders(authUiCsp(options.formTargets)) };
 }
 
 function defaultTitle(slot: AuthSlot): string {

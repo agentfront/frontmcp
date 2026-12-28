@@ -54,6 +54,8 @@ interface SlotEntry {
   file: string;
   /** A transform/build error, cached so a broken file isn't retried each request. */
   error?: string;
+  /** Set once the page was built without a request's data. */
+  isBuilt?: boolean;
 }
 
 /** Per-pending-auth CSRF + accumulator state. */
@@ -175,6 +177,21 @@ export class AuthUiRegistry {
    */
   canRenderSlot(slot: AuthSlot): boolean {
     return this.getSlotSource(slot) !== undefined;
+  }
+
+  /** Whether the slot's page builds. `build` tells once, without a request's data, so no request decides it. */
+  canBuildSlot(slot: AuthSlot, build: () => void): boolean {
+    const entry = this.slots.get(slot);
+    if (!entry || entry.error) return false;
+    if (entry.isBuilt) return true;
+    try {
+      build();
+      entry.isBuilt = true;
+      return true;
+    } catch (err) {
+      this.recordSlotError(slot, err instanceof Error ? err.message : String(err));
+      return false;
+    }
   }
 
   /**
