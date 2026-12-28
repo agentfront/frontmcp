@@ -21,13 +21,17 @@ import { type JobRunRecord, type JobStateStore, type WorkflowRunRecord } from '.
 import { type WorkerJobStateStore } from '../store/worker-job-state.store';
 
 const cleanups: string[] = [];
+let cleaning: (job: JobContext) => Promise<void> = async () => undefined;
 let hold: () => Promise<void> = async () => undefined;
 
 @Job({
   name: 'transcode',
   inputSchema: { video: z.string() },
   outputSchema: {},
-  cleanup: (job, reason) => void cleanups.push(`${(job.input as { video: string }).video}:${reason}`),
+  cleanup: async (job, reason) => {
+    cleanups.push(`${(job.input as { video: string }).video}:${reason}`);
+    await cleaning(job as JobContext);
+  },
 })
 class TranscodeJob extends JobContext {
   async execute(_input: { video: string }) {
@@ -68,6 +72,7 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
     const manager = new JobExecutionManager(store, scope.logger, undefined, undefined, {
       findJob: (name) => scope.jobs?.findByName(name),
       inWorkerIsolates: true,
+      cancelPollMs: 10,
     });
     managers.push(manager);
     return manager;
@@ -92,6 +97,7 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
 
   beforeEach(async () => {
     cleanups.length = 0;
+    cleaning = async () => undefined;
     hold = async () => undefined;
     setWorkerBindings(createTestWorkerBindings());
     store = (await createJobStateStore({ type })).store;
@@ -219,6 +225,106 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
 
     await store.updateUnfinishedRun?.('r8', { state: 'completed' });
     expect(await storage.keys('open:*')).toEqual([]);
+  });
+
+  it("has its cleanup run in a context of its own, with the platform's bindings and nothing of the caller", async () => {
+    const contexts = scopeOf().providers.get(FrontMcpContextStorage);
+    const seen: unknown[] = [];
+    cleaning = async (job) => {
+      const { authInfo, sessionId } = contexts.getStoreOrThrow();
+      seen.push({
+        authInfo,
+        isSessionOfCaller: sessionId === 'eve-session',
+        auth: job.auth.user.sub,
+        env: job.workerEnv,
+      });
+    };
+    const eve = { sessionId: 'eve-session', scopeId: 'studio', authInfo: { token: 'eve-token', user: { sub: 'eve' } } };
+    const asEve = <T>(work: () => Promise<T>) =>
+      contexts.run({ ...eve, platformEnv: { BUCKET: 'videos' } } as never, work);
+
+    await store.createRun(abandoned('r9'));
+    await asEve(() => isolate().getStatus('r9'));
+    await store.createRun(abandoned('r10'));
+    await asEve(() => transcode(isolate(), 'next'));
+    while (seen.length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    const nobody = { authInfo: {}, isSessionOfCaller: false, auth: '', env: { BUCKET: 'videos' } };
+    expect(seen).toEqual([nobody, nobody]);
+  });
+
+  it('has its cleanup given up after three isolates that took it over stopped too', async () => {
+    await store.createRun(abandoned('r11'));
+    let end: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => (end = resolve));
+    cleaning = () => ended;
+    const warnings = jest.spyOn(scopeOf().logger, 'warn');
+
+    for (let look = 0; look < 7; look++) {
+      await inRequest(() => isolate().getStatus('r11'));
+      afterMs(61_000);
+    }
+
+    expect(cleanups).toHaveLength(4);
+    expect(await store.getRun('r11')).toMatchObject({ state: 'interrupted' });
+    expect((await store.getRun('r11'))?.cleanupPending).toBeUndefined();
+    const givenUp = warnings.mock.calls.filter(([message]) => String(message).includes('is given up'));
+    expect(givenUp).toEqual([['The cleanup of run r11 is given up: 4 isolates stopped before it ended']]);
+    end();
+  });
+
+  it('gets its cleanup after a cancel that came before its heartbeat ended', async () => {
+    await store.createRun(abandoned('r12'));
+    await store.touchRunner?.('stopped-r12', RUNNER_HEARTBEAT_TTL_SECONDS);
+
+    await isolate().cancel('r12');
+    expect(await isolate().getStatus('r12')).toMatchObject({ state: 'cancelled' });
+    expect(cleanups).toEqual([]);
+
+    afterMs(RUNNER_HEARTBEAT_TTL_SECONDS * 1_000 + 1);
+    await isolate().getStatus('r12');
+    expect(await isolate().getStatus('r12')).toMatchObject({ state: 'cancelled' });
+    expect((await store.getRun('r12'))?.cleanupPending).toBeUndefined();
+    expect(cleanups).toEqual(['r12:cancel']);
+  });
+
+  it('is cancelled from another isolate with one cleanup, in the isolate that runs it', async () => {
+    let started: () => void = () => undefined;
+    const isStarted = new Promise<void>((resolve) => (started = resolve));
+    hold = async () => {
+      started();
+      await new Promise(() => undefined);
+    };
+    const run = transcode(isolate(), 'live');
+    const outcome = expect(run).rejects.toThrow('was cancelled');
+    await isStarted;
+    const [{ runId }] = await store.listRuns({ state: 'running' });
+
+    await isolate().cancel(runId);
+    expect((await store.getRun(runId))?.cleanupPending).toBeDefined();
+    await outcome;
+
+    expect((await store.getRun(runId))?.cleanupPending).toBeUndefined();
+    afterMs(61_000);
+    await isolate().getStatus(runId);
+    expect(cleanups).toEqual(['live:cancel']);
+  });
+
+  it('gets no second cleanup when the store fails the first write of its end', async () => {
+    await store.createRun(abandoned('r13'));
+    const updateRun = store.updateRun.bind(store);
+    let failures = 0;
+    jest.spyOn(store, 'updateRun').mockImplementation(async (runId, updates) => {
+      if ('cleanupPending' in updates && failures++ === 0) throw new Error('connection lost');
+      await updateRun(runId, updates);
+    });
+
+    await isolate().getStatus('r13');
+    afterMs(61_000);
+    await isolate().getStatus('r13');
+
+    expect(failures).toBe(2);
+    expect(cleanups).toEqual(['r13:interrupt']);
   });
 
   it('counts by a heartbeat of its own, which ends with the run and not with an earlier one of the isolate', async () => {

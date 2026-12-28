@@ -97,6 +97,9 @@ const BOOTING_PID = 0;
 /** How often a server reads a detached run it watches. */
 const DETACHED_WATCH_MS = 1_000;
 
+/** How often a cleanup is taken over from an isolate that stopped during it, which the cleanup itself may cause. */
+const MAX_CLEANUP_TAKEOVERS = 3;
+
 /** How many abandoned runs an isolate of a Worker settles beside a run it starts, each with queries of that request. */
 const ABANDONED_RUNS_AT_ONCE = 10;
 
@@ -528,11 +531,11 @@ export class JobExecutionManager {
    * All of it runs in `request`, the run's copy of the caller's, so that a channel handles its end as the caller's too.
    * A run started without a caller's context, such as one the server starts itself, has none and enters no request.
    */
-  private startBackground(
+  private startBackground<Result>(
     entry: JobEntry | WorkflowEntry,
     request: FrontMcpContext | undefined,
-    run: () => Promise<void>,
-  ): Promise<void> {
+    run: () => Promise<Result>,
+  ): Promise<Result> {
     const storage = request && contextStorageOf(this.scopeOf(entry));
     return runRequestExclusive(() => (storage ? storage.runWithContext(request, run) : run()));
   }
@@ -604,7 +607,7 @@ export class JobExecutionManager {
       if (!record) throw new JobRunNotFoundError(runId);
       if (FINISHED_JOB_STATES.has(record.state)) throw new JobRunFinishedError(runId, record.state);
       await this.stateStore.requestCancel?.(runId);
-      if (!(await this.write(runId, cancelledUpdate(reason)))) {
+      if (!(await this.write(runId, { ...cancelledUpdate(reason), ...this.cleanupOwedBy(record) }))) {
         // The runner may have read this cancel and written `cancelled` itself first
         const ended = await this.stateStore.getRun(runId);
         if (ended?.state !== 'cancelled') throw new JobRunFinishedError(runId, ended?.state ?? 'completed');
@@ -1025,14 +1028,20 @@ export class JobExecutionManager {
     const { runId } = record;
     if (!(await this.runnerGone(pending.runner, pending.since))) return;
     const job = this.cleanupJobOf(record);
-    if (!job) {
-      await this.swapCleanupPending(runId, pending, undefined);
+    const takeovers = (pending.takeovers ?? 0) + 1;
+    const isGivenUp = this.options.inWorkerIsolates && takeovers > MAX_CLEANUP_TAKEOVERS;
+    if (!job || isGivenUp) {
+      const isRemoved = await this.swapCleanupPending(runId, pending, undefined);
+      if (isRemoved && isGivenUp) {
+        this.logger.warn(`The cleanup of run ${runId} is given up: ${takeovers} isolates stopped before it ended`);
+      }
       return;
     }
     const heartbeat = this.heartbeatOfRun();
     const release = await heartbeat.hold();
     try {
-      if (!(await this.swapCleanupPending(runId, pending, this.cleanupMark(heartbeat)))) return release();
+      const mark = { ...this.cleanupMark(heartbeat), ...(this.options.inWorkerIsolates ? { takeovers } : {}) };
+      if (!(await this.swapCleanupPending(runId, pending, mark))) return release();
       this.logger.warn(`Run ${runId} still owes its job's cleanup, which a stopped process began: it runs now`);
       const reason = record.state === 'cancelled' ? 'cancel' : 'interrupt';
       await this.afterAnswer(this.cleanupOrphan(job, record, reason, release));
@@ -1040,6 +1049,16 @@ export class JobExecutionManager {
       release();
       throw error;
     }
+  }
+
+  /**
+   * With a cancel on a Worker: the cleanup the run owes, marked for its runner, which removes the mark once it ran it.
+   * When that isolate has stopped already, whoever settles the run next takes the cleanup over.
+   */
+  private cleanupOwedBy(record: JobRunRecord | WorkflowRunRecord): Partial<JobRunRecord> {
+    const { runner, state } = record;
+    if (!this.options.inWorkerIsolates || !runner || state !== 'running' || 'workflowName' in record) return {};
+    return this.cleanupJobOf(record) ? { cleanupPending: { runner, since: Date.now() } } : {};
   }
 
   /** Wait for `cleanup`, unless the request that found it is kept alive for it after its answer (`waitUntil`). */
@@ -1071,7 +1090,9 @@ export class JobExecutionManager {
 
   private async clearCleanupPending(runId: string): Promise<void> {
     try {
-      await this.stateStore.updateRun(runId, { cleanupPending: undefined });
+      await this.writeTwice(`that the cleanup of run ${runId} ended`, () =>
+        this.stateStore.updateRun(runId, { cleanupPending: undefined }),
+      );
     } catch (error) {
       this.logger.warn(`Could not record that the cleanup of run ${runId} ended: ${toJobError(error).message}`);
     }
@@ -1101,7 +1122,8 @@ export class JobExecutionManager {
   }
 
   /**
-   * Run the job's cleanup for a run whose runner is gone, on an instance built here for the run's input, then remove
+   * Run the job's cleanup for a run whose runner is gone, on an instance built here for the run's input and in a context
+   * of its own, which is nobody's and not that of the request which found the run, then remove
    * the run's `cleanupPending` mark and `release` this process's heartbeat. Reconciliation waits for the input's
    * validation as long as the cleanup may take; a validation still going on then is not waited for, and the cleanup
    * runs once it ends, which the manager's shutdown waits for.
@@ -1115,9 +1137,13 @@ export class JobExecutionManager {
     const { runId } = record;
     const couldNotRun = (error: unknown) =>
       this.logger.warn(`The ${reason} cleanup of run ${runId} could not run: ${toJobError(error).message}`);
-    const building = this.orphanInstance(job, record);
+    const context = this.cleanupContext(record, this.scopeOf(job));
+    const building = this.startBackground(job, context, () => this.orphanInstance(job, record, context));
     const cleanup = building
-      .then((built) => runJobCleanup(job, built, reason, this.logger), couldNotRun)
+      .then(
+        (built) => this.startBackground(job, context, () => runJobCleanup(job, built, reason, this.logger)),
+        couldNotRun,
+      )
       .then(() => this.clearCleanupPending(runId))
       .finally(() => {
         release();
@@ -1139,14 +1165,21 @@ export class JobExecutionManager {
   }
 
   /** The job's instance for an orphaned run, built on the run's input as the job's `inputSchema` parses it. */
-  private async orphanInstance(job: JobEntry, record: JobRunRecord) {
-    const { context } = withBackgroundContext<ExecuteJobOptions>(
-      { sessionId: record.sessionId, authInfo: {} },
-      this.scope ?? job.providers.getActiveScope(),
-    );
-    const contextProviders = context ? await jobContextProviders(job, context) : undefined;
+  private async orphanInstance(job: JobEntry, record: JobRunRecord, context: FrontMcpContext) {
+    const contextProviders = await jobContextProviders(job, context);
     const input = await job.parseInput(record.input);
     return job.create(input, { authInfo: {}, contextProviders, attempt: record.attempt, runId: record.runId });
+  }
+
+  /** The context of an orphaned run's cleanup: the run's session, nobody's auth, and the platform's bindings. */
+  private cleanupContext(record: JobRunRecord, scope: ScopeEntry): FrontMcpContext {
+    return new FrontMcpContext({
+      sessionId: record.sessionId ?? `anon:${randomUUID()}`,
+      scopeId: scope.id,
+      authInfo: {},
+      config: scope.metadata.fetch,
+      platformEnv: contextStorageOf(scope)?.getStore()?.platformEnv,
+    });
   }
 
   /**
@@ -1283,6 +1316,10 @@ export class JobExecutionManager {
     try {
       return await this.runAttempts(job, input, runId, opts, signal, run);
     } finally {
+      // The attempt ran the cleanup itself, which a cancel from another isolate marked as owed
+      if (run.endedAs === 'cancelled' && this.options.inWorkerIsolates && job.metadata.cleanup) {
+        await this.clearCleanupPending(runId);
+      }
       logFlusher.stop();
       this.logFlushers.delete(runId);
     }
@@ -1367,16 +1404,12 @@ export class JobExecutionManager {
     }
   }
 
-  /** Write how a run ended; a store that fails the write gets it once more. */
-  private async writeTwice<Written>(
-    runId: string,
-    state: JobExecutionState,
-    write: () => Promise<Written>,
-  ): Promise<Written> {
+  /** Write `what` ended, or how; a store that fails the write gets it once more. */
+  private async writeTwice<Written>(what: string, write: () => Promise<Written>): Promise<Written> {
     try {
       return await write();
     } catch (error) {
-      this.logger.warn(`Could not record run ${runId} as ${state}, writing it once more: ${toJobError(error).message}`);
+      this.logger.warn(`Could not record ${what}, writing it once more: ${toJobError(error).message}`);
       return write();
     }
   }
@@ -1391,7 +1424,7 @@ export class JobExecutionManager {
   ): Promise<JobResultNotKeptError | undefined> {
     const { runId } = run;
     try {
-      await this.writeTwice(runId, 'completed', () => run.ensureRecorded(completed));
+      await this.writeTwice(`run ${runId} as completed`, () => run.ensureRecorded(completed));
       return undefined;
     } catch (error) {
       this.logger.error(`Could not keep the result of run ${runId}: ${toJobError(error).message}`);
@@ -1595,7 +1628,7 @@ export class JobExecutionManager {
   ): Promise<{ state?: JobExecutionState; notKept?: JobResultNotKeptError }> {
     const write = (end: WorkflowRunEnd) => this.withRunLock(runId, () => this.writeWorkflowEnd(runId, end));
     try {
-      return { state: await this.writeTwice(runId, outcome.state, () => write(outcome)) };
+      return { state: await this.writeTwice(`run ${runId} as ${outcome.state}`, () => write(outcome)) };
     } catch (error) {
       this.logger.error(`Could not keep the result of run ${runId}: ${toJobError(error).message}`);
     }
