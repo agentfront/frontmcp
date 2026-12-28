@@ -426,6 +426,13 @@ describe('job store factories with SQLite', () => {
     await expect(createJobStateStore({ sqlite: { path: '' } })).rejects.toThrow(/sqlite\.path/);
     await expect(createJobDefinitionStore({ sqlite: { path: '' } })).rejects.toThrow(/sqlite\.path/);
   });
+
+  it('fails instead of falling back to memory when the sqlite file cannot be opened', async () => {
+    const folder = { sqlite: { path: dir } };
+
+    await expect(createJobStateStore(folder)).rejects.toThrow();
+    await expect(createJobDefinitionStore(folder)).rejects.toThrow();
+  });
 });
 
 describe.each(cloudflareStores)('%s job stores across isolates', (type, options) => {
