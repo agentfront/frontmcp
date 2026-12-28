@@ -2,7 +2,11 @@
 import { canonicalJson } from '@frontmcp/utils';
 
 import { wagEntryProblems, wagMatchClaimProblem, wagScopeProblem } from './wag.config';
-import { WAG_DEFAULT_ALGORITHMS, WAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './wag.constants';
+import {
+  WAG_DEFAULT_ALGORITHMS,
+  WAG_DEFAULT_RATE_LIMIT_WINDOW_MS,
+  WAG_MAX_ACCESS_TOKEN_TTL_SECONDS,
+} from './wag.constants';
 import { intersectWagScopes } from './wag.policy';
 import type {
   WagRegistryActor,
@@ -171,8 +175,12 @@ const APPROVED_FIELDS = {
   maxAgents: ({ maxAgents: approved = Infinity }, { maxAgents: changed = Infinity }) => changed <= approved,
   rateLimit: ({ rateLimit: approved }, { rateLimit: changed }) =>
     approved === undefined ||
-    (changed !== undefined && changed.windowMs === approved.windowMs && changed.maxRequests <= approved.maxRequests),
+    (changed !== undefined && windowOf(changed) === windowOf(approved) && changed.maxRequests <= approved.maxRequests),
 } satisfies Partial<Record<keyof WagRegistryEntryInput, StaysWithinApproval>>;
+
+function windowOf({ windowMs = WAG_DEFAULT_RATE_LIMIT_WINDOW_MS }: { windowMs?: number }): number {
+  return windowMs;
+}
 
 /** Only a registry administrator takes an active entry beyond its approval. */
 function beyondApprovalProblems(

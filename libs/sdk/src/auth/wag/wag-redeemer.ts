@@ -6,6 +6,7 @@ import {
   runWagPolicy,
   WAG_CLOCK_TOLERANCE_SECONDS,
   WAG_DEFAULT_ACCESS_TOKEN_TTL_SECONDS,
+  WAG_DEFAULT_RATE_LIMIT_WINDOW_MS,
   wagAccessTokenClaims,
   WagError,
   wagErrorResponse,
@@ -264,7 +265,11 @@ export class WagRedeemer {
       const limiter = await this.deps.limiter();
       result = await limiter.checkRateLimit(
         `oauth:wag:${entry.id}`,
-        { maxRequests: limit.maxRequests, windowMs: limit.windowMs ?? 60_000, partitionBy: 'global' },
+        {
+          maxRequests: limit.maxRequests,
+          windowMs: limit.windowMs ?? WAG_DEFAULT_RATE_LIMIT_WINDOW_MS,
+          partitionBy: 'global',
+        },
         { sessionId: 'anonymous' },
       );
     } catch (error) {

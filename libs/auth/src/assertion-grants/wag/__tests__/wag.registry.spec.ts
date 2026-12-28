@@ -532,7 +532,6 @@ describe('WagRegistry write rules', () => {
       ['more requests', { rateLimit: { maxRequests: 11, windowMs: 60_000 } }],
       ['a shorter window', { rateLimit: { maxRequests: 10, windowMs: 1_000 } }],
       ['a longer window', { rateLimit: { maxRequests: 10, windowMs: 120_000 } }],
-      ['no window', { rateLimit: { maxRequests: 10 } }],
       ['no rateLimit', { rateLimit: undefined }],
       ['another algorithm', { algorithms: ['ES256', 'PS256'] }],
       ['the default algorithms', { algorithms: undefined }],
@@ -551,6 +550,12 @@ describe('WagRegistry write rules', () => {
       ['an empty list of resources', limited, { resources: [] }],
       ['fewer agents', limited, { maxAgents: 4 }],
       ['fewer requests in the same window', limited, { rateLimit: { maxRequests: 9, windowMs: 60_000 } }],
+      ['the default window left out', limited, { rateLimit: { maxRequests: 10 } }],
+      [
+        'the default window written out',
+        { rateLimit: { maxRequests: 10 } },
+        { rateLimit: { maxRequests: 9, windowMs: 60_000 } },
+      ],
       ['fewer algorithms', limited, { algorithms: ['ES384'] }],
       ['fewer than the default algorithms', {}, { algorithms: ['ES256'] }],
       [
