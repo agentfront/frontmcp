@@ -8,6 +8,7 @@ import {
   type IdempotencyOptions,
   type SqliteOptionsInput,
 } from '../../common';
+import { sharedStorageOf } from '../../common/metadata/shared-store.metadata';
 import { IdempotencyLedger } from './idempotency-ledger';
 
 const DEFAULT_KEY_PREFIX = 'mcp:idempotency:';
@@ -43,8 +44,8 @@ export function idempotencyStorageConfig({ idempotency, redis, sqlite }: Idempot
   const backend =
     store === false
       ? undefined
-      : store && (store.redis || store.sqlite)
-        ? (redisStorageOf(store.redis) ?? sqliteStorageOf(store.sqlite))
+      : store && (store.type || store.redis || store.sqlite)
+        ? (sharedStorageOf(store) ?? redisStorageOf(store.redis))
         : (redisStorageOf(redis) ?? sqliteStorageOf(sqlite));
   return { ...(backend ?? { type: 'memory' }), prefix, fallback: 'error' };
 }

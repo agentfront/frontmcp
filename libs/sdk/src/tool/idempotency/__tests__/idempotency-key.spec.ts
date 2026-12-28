@@ -144,6 +144,21 @@ describe('idempotencyStorageConfig', () => {
     ).toMatchObject({ type: 'sqlite', sqlite: { path: '/tmp/idem.sqlite' }, prefix: 'pay:' });
   });
 
+  it('keeps results in D1 or a Durable Object when idempotency.store names it', () => {
+    const redis = { provider: 'redis', host: 'localhost' };
+    const cloudflareD1 = { binding: 'RESULTS_DB' };
+
+    expect(
+      idempotencyStorageConfig({ idempotency: { store: { type: 'cloudflare-d1', cloudflareD1 } }, redis }),
+    ).toEqual({ type: 'cloudflare-d1', cloudflareD1, prefix: 'mcp:idempotency:', fallback: 'error' });
+    expect(
+      idempotencyStorageConfig({
+        idempotency: { store: { type: 'cloudflare-durable-object', keyPrefix: 'pay:' } },
+        redis,
+      }),
+    ).toEqual({ type: 'cloudflare-durable-object', prefix: 'pay:', fallback: 'error' });
+  });
+
   it("falls back to the server's redis, then its sqlite, then memory", () => {
     expect(idempotencyStorageConfig({ redis: { provider: 'redis', host: 'localhost' } })).toMatchObject({
       type: 'redis',

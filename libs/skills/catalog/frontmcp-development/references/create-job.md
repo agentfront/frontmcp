@@ -593,7 +593,7 @@ class DataApp {}
 
 **Auto-enable (issue #408):** declaring any `@App({ jobs: [...] })` (or `workflows: [...]`) is enough — the jobs subsystem comes up and the management tools (`execute_job`, `list_jobs`, `get_job_status`, `cancel_job`, `remove_job`) are registered automatically so agents can invoke them. Runs are kept in `jobs.store`, else the server's top-level `redis` (unless it is Upstash), else its top-level `sqlite`, else in memory; `jobs.store: false` keeps them in memory whatever the top-level options say. `register_job` is added only when `jobs.allowDynamicRegistration` is `true`. No `@FrontMcp({ jobs: { enabled: true } })` is required for the happy path.
 
-**When to configure `@FrontMcp({ jobs })` explicitly:** pick the store (Redis for multi-replica HA, or a SQLite file the processes on one machine share) so job state, progress, logs, and outputs survive retries and server restarts, and set `defaultTimeoutMs` and `admission`.
+**When to configure `@FrontMcp({ jobs })` explicitly:** pick the store (Redis for multi-replica HA, a SQLite file the processes on one machine share, or D1 or a Durable Object on Cloudflare Workers) so job state, progress, logs, and outputs survive retries and server restarts, and set `defaultTimeoutMs` and `admission`.
 
 ```typescript
 import { FrontMcp } from '@frontmcp/sdk';
@@ -632,9 +632,36 @@ For one machine, keep runs in a SQLite file (needs `@frontmcp/storage-sqlite`); 
 class MyLocalServer {}
 ```
 
-A server with a top-level `sqlite` (or `redis`) and no `jobs.store` keeps its runs there too. Up to 1.10 jobs ignored both and stayed in memory. On the top-level `redis`, the jobs' keys start with its `keyPrefix` followed by `jobs:` (`mcp:jobs:` by default; `jobs.store.keyPrefix` overrides it), so servers that share one Redis keep their runs and dynamic job definitions apart once each sets its own `redis.keyPrefix`. In Redis and SQLite a run record expires 24 hours after the run's last write. In memory a finished run is removed 24 hours after its last write too, and at most 1000 finished runs are kept, the oldest removed first; an unfinished run is kept until it ends. Up to 1.13 the memory store kept every run until the process ended.
+On Cloudflare Workers, keep runs in the Worker's D1 database or Durable Object, which every isolate reads:
 
-`jobs: { enabled: true, store: false }` keeps runs and dynamic definitions in this process memory although the server has a top-level `redis` or `sqlite`, which its other subsystems (sessions, tasks) keep using. `store` takes `false` or an object; any other value stops startup with `jobs.store must be false (runs kept in memory) or an object with redis or sqlite`. A `runner: 'detached'` job needs a store other processes share, so it cannot use `false`. The generated CLI (`frontmcp build --target cli`, `connect(config, { mode: 'cli' })`) validates `jobs` the same way; up to 1.10 it took an invalid `jobs.store` in a config object for unset and kept the runs in the top-level `redis` or `sqlite`, and accepted a `jobs` block without `enabled`.
+```typescript
+@FrontMcp({
+  info: { name: 'my-server', version: '1.0.0' },
+  apps: [DataApp],
+  jobs: {
+    enabled: true,
+    store: { type: 'cloudflare-d1' }, // or { type: 'cloudflare-durable-object' }
+  },
+})
+class MyWorkerServer {}
+```
+
+| `type`                      | Options, all optional                                   | Binding by default |
+| --------------------------- | ------------------------------------------------------- | ------------------ |
+| `cloudflare-d1`             | `cloudflareD1: { binding, table, keyPrefix, database }` | `FRONTMCP_DB`      |
+| `cloudflare-durable-object` | `cloudflareDurableObject: { binding, name, namespace }` | `FRONTMCP_STORE`   |
+
+`deployments[].storage: { d1: {} }` or `{ durableObject: {} }` in `frontmcp.config` writes the binding to `wrangler.toml`. Without it the server does not start, and the error names the binding. Cloudflare KV is refused: it has no compare-and-set. A caller reads and cancels their runs from any isolate, and `jobs.admission` with `scope: 'machine'` counts the attempts of all isolates on the store.
+
+A job on a Worker lives as long as the request that runs it:
+
+- When the platform ends that request or its isolate before the job is done, the run stops without its `cleanup`. Its record stays `running` until `cancel_job` ends it, or until it expires 24 hours after its last write. Its admission slot is free after 30 seconds at most.
+- With `background: true` the job does not run: nothing goes on after the answer, and the run stays `pending` until `cancel_job` ends it or it expires. Run jobs without it there, and give longer work to a Cloudflare Queue (see `deploy-to-cloudflare`).
+- A running job reads and writes its store about three times a second, for its heartbeat and a cancel. These calls count towards the limits of the request on subrequests.
+
+A server with a top-level `sqlite` (or `redis`) and no `jobs.store` keeps its runs there too. Up to 1.10 jobs ignored both and stayed in memory. On the top-level `redis`, the jobs' keys start with its `keyPrefix` followed by `jobs:` (`mcp:jobs:` by default; `jobs.store.keyPrefix` overrides it), so servers that share one Redis keep their runs and dynamic job definitions apart once each sets its own `redis.keyPrefix`. In Redis, SQLite, D1 and a Durable Object a run record expires 24 hours after the run's last write. In memory a finished run is removed 24 hours after its last write too, and at most 1000 finished runs are kept, the oldest removed first; an unfinished run is kept until it ends. Up to 1.13 the memory store kept every run until the process ended.
+
+`jobs: { enabled: true, store: false }` keeps runs and dynamic definitions in this process memory although the server has a top-level `redis` or `sqlite`, which its other subsystems (sessions, tasks) keep using. `store` takes `false` or an object with `type`, `redis`, `sqlite`, `cloudflareD1`, `cloudflareDurableObject` and `keyPrefix`. Any other value or key stops startup, with an error that names it: `jobs.store has no key "prefix". Its keys are …` (BC2-357). `type: 'redis'` beside `redis`, and `'sqlite'` beside `sqlite`, is accepted. A `runner: 'detached'` job needs a store other processes share, so it cannot use `false`. The generated CLI (`frontmcp build --target cli`, `connect(config, { mode: 'cli' })`) validates `jobs` the same way; up to 1.10 it took an invalid `jobs.store` in a config object for unset and kept the runs in the top-level `redis` or `sqlite`, and accepted a `jobs` block without `enabled`.
 
 `jobs.store.redis` takes a Redis server: an Upstash one (`provider: 'upstash'`) stops startup with `JobStoreNotSupportedError` (`JOB_STORE_NOT_SUPPORTED`), since the job stores connect over the Redis protocol; up to 1.10 they connected to a Redis on localhost instead. A top-level Upstash `redis` is passed over, as above.
 
@@ -893,6 +920,7 @@ class DataServer {}
 | Job fails without retrying                              | No `retry` policy configured, or it failed with a `PublicMcpError` (bad input included), never retried  | Add `retry: { maxAttempts: 3, backoffMs: 2000 }` to `@Job` options; throw a plain `Error` for a failure worth retrying      |
 | Progress not visible                                    | Not calling `this.progress()` during execution                                                          | Add `this.progress(pct, total, message)` calls at each stage                                                                |
 | Job times out unexpectedly                              | Default 5-minute timeout too short (it applies to `execute_job` since 1.11)                             | Set `timeout` in `@Job` (e.g., `600000`), `jobs.defaultTimeoutMs`, or `0` for no limit                                      |
+| Run stays `running` or `pending` on Cloudflare Workers  | The platform ended its request (`running`), or it was started with `background: true` (`pending`)       | Run the job without `background`, within one request; end the run with `cancel_job`                                         |
 | `JOB_ADMISSION_TIMEOUT`                                 | `jobs.admission` had no slot (or not enough free memory) within `maxWaitMs`                             | Retry later, run in the background, or raise `concurrency` / `maxWaitMs`                                                    |
 | `JOB_RUN_FINISHED`                                      | `cancel_job` on a run that already ended                                                                | Read its outcome with `get_job_status`                                                                                      |
 | Run stays `running` after a cancel from another process | That process has no shared store, so it never sees the cancel                                           | Use a shared `jobs.store` (`sqlite` on one machine, `redis` across machines)                                                |

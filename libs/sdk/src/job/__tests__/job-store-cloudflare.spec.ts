@@ -1,0 +1,144 @@
+/**
+ * Two servers on one D1 database or Durable Object, as two isolates of a Worker are: `jobs.store` and
+ * `idempotency.store` keep there what the next isolate reads.
+ */
+import 'reflect-metadata';
+
+import { z } from '@frontmcp/lazy-zod';
+import { setWorkerBindings } from '@frontmcp/utils';
+
+import { createTestD1Database, createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
+import {
+  createTestFetchServer,
+  rpc20260728,
+  type TestFetchServer,
+} from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
+import { App, IDEMPOTENCY_KEY_META, Job, JobContext, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+
+const ALICE = 'alice-key';
+const BOB = 'bob-key';
+
+let charges = 0;
+
+@Job({ name: 'report', inputSchema: { month: z.string() }, outputSchema: { rows: z.number() } })
+class ReportJob extends JobContext {
+  async execute({ month }: { month: string }) {
+    return { rows: month.length };
+  }
+}
+
+@Tool({ name: 'charge', inputSchema: { amount: z.number() }, idempotent: true })
+class ChargeTool extends ToolContext {
+  async execute({ amount }: { amount: number }) {
+    charges += 1;
+    return { charge: charges, amount };
+  }
+}
+
+@App({ id: 'desk', name: 'Desk', jobs: [ReportJob], tools: [ChargeTool] })
+class DeskApp {}
+
+const servers: TestFetchServer[] = [];
+
+async function startServer(options: Record<string, unknown>): Promise<TestFetchServer> {
+  const server = await createTestFetchServer({
+    info: { name: 'desk', version: '1.0.0' },
+    apps: [DeskApp],
+    auth: { mode: 'static', tokens: [ALICE, BOB] },
+    ...options,
+  } as FrontMcpConfigInput);
+  servers.push(server);
+  return server;
+}
+
+async function callTool(
+  server: TestFetchServer,
+  token: string,
+  name: string,
+  args: Record<string, unknown>,
+  meta: Record<string, unknown> = {},
+) {
+  const headers = { authorization: `Bearer ${token}` };
+  const { message } = await rpc20260728(server.handler, 'tools/call', { name, arguments: args }, { headers, meta });
+  return message.result;
+}
+
+beforeEach(() => {
+  charges = 0;
+  setWorkerBindings(createTestWorkerBindings());
+});
+
+afterEach(async () => {
+  await disposeServers(servers);
+  setWorkerBindings({});
+});
+
+describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('jobs.store and idempotency.store on %s', (type) => {
+  const options = { jobs: { enabled: true, store: { type } }, idempotency: { store: { type } } };
+
+  it('answers the status of a run another server ran, to the caller who started it', async () => {
+    const [first, second] = [await startServer(options), await startServer(options)];
+    const started = await callTool(first, ALICE, 'execute_job', { name: 'report', input: { month: 'May' } });
+    const { runId } = started?.['structuredContent'] as { runId: string };
+
+    expect(await callTool(second, ALICE, 'get_job_status', { runId })).toMatchObject({
+      structuredContent: { runId, state: 'completed', result: { rows: 3 } },
+    });
+    expect(await callTool(second, BOB, 'get_job_status', { runId })).toMatchObject({
+      isError: true,
+      _meta: { code: 'JOB_RUN_NOT_FOUND' },
+    });
+  });
+
+  it("replays the result of a call another server ran, and runs another caller's", async () => {
+    const [first, second] = [await startServer(options), await startServer(options)];
+    const charge = (server: TestFetchServer, token: string) =>
+      callTool(server, token, 'charge', { amount: 40 }, { [IDEMPOTENCY_KEY_META]: 'order-1' });
+
+    expect(await charge(first, ALICE)).toMatchObject({ structuredContent: { charge: 1, amount: 40 } });
+    expect(await charge(second, ALICE)).toMatchObject({
+      structuredContent: { charge: 1, amount: 40 },
+      _meta: { 'frontmcp/idempotency': { replayed: true } },
+    });
+    expect(await charge(second, BOB)).toMatchObject({ structuredContent: { charge: 2, amount: 40 } });
+  });
+
+  it('stops the start when the Worker has no such binding, and names it with its wrangler.toml section', async () => {
+    setWorkerBindings({});
+
+    await expect(startServer({ jobs: options.jobs })).rejects.toThrow(
+      /the Worker has no binding "FRONTMCP_(DB|STORE)"\. Declare it in wrangler\.toml \(\[\[/,
+    );
+  });
+
+  it('runs no idempotent tool while the Worker has no such binding', async () => {
+    setWorkerBindings({});
+    const server = await startServer({ idempotency: options.idempotency, jobs: { enabled: false } });
+
+    const answer = await callTool(server, ALICE, 'charge', { amount: 40 }, { [IDEMPOTENCY_KEY_META]: 'order-1' });
+
+    expect(answer).toMatchObject({ isError: true });
+    expect(charges).toBe(0);
+  });
+});
+
+it('does not read the stored runs when a server starts on D1', async () => {
+  const database = createTestD1Database();
+  const store = { type: 'cloudflare-d1', cloudflareD1: { database } };
+  const jobs = { enabled: true, store };
+  await callTool(await startServer({ jobs }), ALICE, 'execute_job', { name: 'report', input: { month: 'May' } });
+  const prepare = jest.spyOn(database, 'prepare');
+
+  await startServer({ jobs });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  expect(prepare.mock.calls.filter(([sql]) => sql.startsWith('SELECT key, value'))).toEqual([]);
+});
+
+it.each([
+  ['jobs.store', { jobs: { enabled: true, store: { type: 'cloudflare-kv' } } }],
+  ['idempotency.store', { idempotency: { store: { type: 'cloudflare-kv' } } }],
+])('stops the start on %s in Cloudflare KV', async (option, options) => {
+  await expect(startServer(options)).rejects.toThrow(`${option}.type: Cloudflare KV has no compare-and-set`);
+});

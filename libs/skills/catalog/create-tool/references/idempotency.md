@@ -118,7 +118,7 @@ For a call with a key, the first call claims it and runs. Then:
 ```typescript
 @FrontMcp({
   idempotency: {
-    store: { redis: { provider: 'redis', host: 'localhost' } }, // or { sqlite: { path } }, or false for memory
+    store: { redis: { provider: 'redis', host: 'localhost' } }, // or { sqlite: { path } }, a Worker's store, or false
     ttl: 3600, // default for tools that set `idempotent: true`
   },
 })
@@ -126,7 +126,22 @@ For a call with a key, the first call claims it and runs. Then:
 
 Without `idempotency.store`, the server's `redis` is used, then its `sqlite`, then memory. Memory serves one process
 only: run more than one instance with Redis (or SQLite on one machine) so a repeat sent to another instance is
-replayed too. The store opens on the first call that needs it.
+replayed too. The store opens on the first call that needs it. A key that `store` does not know stops the server's start
+with an error that names it (BC2-357).
+
+On Cloudflare Workers, keep the results in D1 or a Durable Object, which every isolate reads:
+
+```typescript
+idempotency: {
+  store: { type: 'cloudflare-d1' }, // or { type: 'cloudflare-durable-object' }
+}
+```
+
+`cloudflareD1: { binding, table }` and `cloudflareDurableObject: { binding, name }` name another binding than
+`FRONTMCP_DB` and `FRONTMCP_STORE`; `deployments[].storage` in `frontmcp.config` writes them to `wrangler.toml`. While
+the binding is missing, a call to an `idempotent` tool with a key fails before the tool runs. Cloudflare KV is refused:
+it has no compare-and-set, so two isolates could run one call twice. When the platform ends the request of a running
+call, a repeat gets `IDEMPOTENCY_KEY_IN_PROGRESS` until the lease ends, then `IDEMPOTENCY_OUTCOME_UNKNOWN`.
 
 ## With the approval plugin
 
