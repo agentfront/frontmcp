@@ -473,14 +473,16 @@ describe('WagRegistry write rules', () => {
       expect(await problemsOf(registry.update(admin(), 'acme', { rules: changed }))).toBe('accepted');
     });
 
-    it('takes the first rules of an entry without any from a registry admin only', async () => {
+    it.each([
+      ['rules', rules],
+      ['an empty list', []],
+    ])('takes %s from a tenant admin where the entry has no rules, and then keeps them', async (_first, first) => {
       const registry = await activeEntry({});
 
-      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules }))).toEqual([
+      expect(await registry.update(tenantAdmin('A'), 'acme', { rules: first })).toMatchObject({ rules: first });
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules: undefined }))).toEqual([
         forAdministratorsOnly('rules'),
       ]);
-      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { maxAgents: 5 }))).toBe('accepted');
-      expect(await problemsOf(registry.update(admin(), 'acme', { rules }))).toBe('accepted');
     });
 
     it('lets a tenant admin take a scope out of them, and send them unchanged with another field', async () => {
@@ -506,10 +508,11 @@ describe('WagRegistry write rules', () => {
     });
   });
 
-  describe('for the keys, resources and limits of an active entry', () => {
+  describe('for the keys, algorithms, resources and limits of an active entry', () => {
     const DOCS = `${AS}/docs`;
     const TICKETS = `${AS}/tickets`;
     const limited = {
+      algorithms: ['ES256', 'ES384'],
       resources: [DOCS, TICKETS],
       maxAgents: 5,
       rateLimit: { maxRequests: 10, windowMs: 60_000 },
@@ -531,6 +534,8 @@ describe('WagRegistry write rules', () => {
       ['a longer window', { rateLimit: { maxRequests: 10, windowMs: 120_000 } }],
       ['no window', { rateLimit: { maxRequests: 10 } }],
       ['no rateLimit', { rateLimit: undefined }],
+      ['another algorithm', { algorithms: ['ES256', 'PS256'] }],
+      ['the default algorithms', { algorithms: undefined }],
     ])('takes %s from a registry admin only', async (_change, patch) => {
       const registry = await activeEntry(limited);
 
@@ -546,17 +551,23 @@ describe('WagRegistry write rules', () => {
       ['an empty list of resources', limited, { resources: [] }],
       ['fewer agents', limited, { maxAgents: 4 }],
       ['fewer requests in the same window', limited, { rateLimit: { maxRequests: 9, windowMs: 60_000 } }],
-      ['the first resources and limits', {}, limited],
-      ['the same values', limited, { ...limited, discovery: true }],
+      ['fewer algorithms', limited, { algorithms: ['ES384'] }],
+      ['fewer than the default algorithms', {}, { algorithms: ['ES256'] }],
       [
-        'the algorithms and lifetimes',
-        limited,
-        { algorithms: ['ES384'], accessTokenTtlSeconds: 3600, maxAssertionLifetimeSeconds: 300 },
+        'the default algorithms, where they are fewer',
+        { algorithms: ['ES256', 'RS256', 'PS256'] },
+        { algorithms: undefined },
       ],
+      ['the first resources and limits', {}, { ...limited, algorithms: undefined }],
+      ['the same values', limited, { ...limited, discovery: true }],
+      ['longer lifetimes', limited, { accessTokenTtlSeconds: 3600, maxAssertionLifetimeSeconds: 300 }],
     ])('takes %s from a tenant admin', async (_change, fields, patch) => {
       const registry = await activeEntry(fields);
+      const before = await registry.get(admin(), 'acme');
 
-      expect(await registry.update(tenantAdmin('A'), 'acme', patch)).toMatchObject({ ...patch, status: 'active' });
+      const updated = await registry.update(tenantAdmin('A'), 'acme', patch);
+
+      expect(updated).toEqual({ ...before, ...patch, version: 2, updatedAt: expect.any(String) });
     });
 
     it.each([
@@ -575,6 +586,14 @@ describe('WagRegistry write rules', () => {
       ]);
       expect(await registry.get(admin(), 'acme')).toMatchObject({ ...pinned, status: 'active', version: 1 });
       expect(await problemsOf(registry.update(admin(), 'acme', byDiscovery))).toBe('accepted');
+    });
+
+    it('takes no algorithm beyond the default ones from a tenant admin where the entry names none', async () => {
+      const registry = await activeEntry({});
+
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { algorithms: ['ES256', 'ES384'] }))).toEqual([
+        forAdministratorsOnly('algorithms'),
+      ]);
     });
 
     it('takes wider limits and discovery from a tenant admin while the entry is disabled, for a new approval', async () => {
@@ -683,6 +702,23 @@ describe('WagRegistry confirmations', () => {
     await expect(registry.approve(racingScopes, 'acme')).rejects.toThrow('changed while the write was confirmed');
     expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'disabled', scopes: ['tickets:read'] });
     expect(await registry.get(admin(), 'acme')).not.toHaveProperty('maxAgents');
+  });
+
+  it('holds a change confirmed while the entry was disabled to an approval given meanwhile', async () => {
+    const { registry } = await harness();
+    await registry.add(admin(), tenantEntry({ tenant: 'A', maxAgents: 5 }));
+    await registry.disable(tenantAdmin('A'), 'acme');
+    const approvedMeanwhile = tenantAdmin('A', {
+      confirm: async () => {
+        await registry.approve(admin(), 'acme');
+        return true;
+      },
+    });
+
+    expect(await problemsOf(registry.update(approvedMeanwhile, 'acme', { maxAgents: 50 }))).toEqual([
+      forAdministratorsOnly('maxAgents'),
+    ]);
+    expect(await registry.get(admin(), 'acme')).toMatchObject({ status: 'active', maxAgents: 5 });
   });
 
   it('carries out a confirmed disable, and a change of other fields, when a status change raced it', async () => {

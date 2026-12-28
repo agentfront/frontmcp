@@ -94,8 +94,8 @@ export interface WagRegistryEntryInput {
 
 /**
  * The fields `update` may change: every input field but `id`, `issuer`, `match` and `tenant`. In an active entry, a
- * caller who is no registry administrator only narrows `scopes`, `rules`, `resources`, `maxAgents` and `rateLimit`, and
- * keeps the keys (`jwks`, `jwksUri`, `discovery`).
+ * caller who is no registry administrator only narrows `scopes`, `rules`, `algorithms`, `resources`, `maxAgents` and
+ * `rateLimit`, and keeps the keys (`jwks`, `jwksUri`, `discovery`); the other fields stay theirs to change.
  * @experimental
  */
 export type WagRegistryEntryPatch = Partial<Omit<WagRegistryEntryInput, 'id' | 'issuer' | 'match' | 'tenant'>>;

@@ -2,7 +2,7 @@
 import { canonicalJson } from '@frontmcp/utils';
 
 import { wagEntryProblems, wagMatchClaimProblem, wagScopeProblem } from './wag.config';
-import { WAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './wag.constants';
+import { WAG_DEFAULT_ALGORITHMS, WAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './wag.constants';
 import { intersectWagScopes } from './wag.policy';
 import type {
   WagRegistryActor,
@@ -164,6 +164,8 @@ const APPROVED_FIELDS = {
   jwks: (approved, changed) => canonicalJson(approved.jwks ?? null) === canonicalJson(changed.jwks ?? null),
   jwksUri: (approved, changed) => approved.jwksUri === changed.jwksUri,
   discovery: (approved, changed) => approved.discovery === changed.discovery,
+  algorithms: ({ algorithms: approved = WAG_DEFAULT_ALGORITHMS }, { algorithms: changed = WAG_DEFAULT_ALGORITHMS }) =>
+    holdsAll(approved, changed),
   resources: ({ resources: approved }, { resources: changed }) =>
     approved === undefined || (changed !== undefined && holdsAll(approved, changed)),
   maxAgents: ({ maxAgents: approved = Infinity }, { maxAgents: changed = Infinity }) => changed <= approved,
@@ -188,13 +190,13 @@ function beyondApprovalProblems(
     );
 }
 
-/** Whether every grant selects the same rule as before, and that rule gives no scope it did not give. */
+/** Whether every grant selects the same rule as before, if there was any, and gets no scope it did not get. */
 function sameRulesWithinScopes(
   before: readonly WagRegistryRule[] | undefined,
   after: readonly WagRegistryRule[] | undefined,
 ): boolean {
-  if (before === undefined || after === undefined) return before === after;
-  if (before.length !== after.length) return false;
+  if (before === undefined) return true;
+  if (before.length !== after?.length) return false;
   return before.every((rule, index) => {
     const changed = after[index];
     const sameCondition = changed.claim === rule.claim && canonicalJson(changed.in) === canonicalJson(rule.in);
