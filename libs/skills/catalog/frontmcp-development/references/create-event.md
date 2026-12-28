@@ -238,8 +238,9 @@ The first that does not allow the owner decides:
 `authorities` and `authorize()` run again before each retry of a delivery too, on every runtime and however new the last
 check is. A right that was withdrawn after the publish therefore ends the subscription at the next retry, and the
 delivery is dropped. A first attempt is checked only when it comes later than `subscriptions.reauthorizeEveryMs` after
-the last check. Where the check of a retry cannot be made, the last one holds until it is older than that; then the
-delivery is kept and waits 30 seconds for the next check.
+the last check. The two have `webhook.delivery.timeoutMs` (10 seconds) together to answer. Where the check of a retry
+cannot be made, or is not answered in time, the last one holds until it is older than that; then the delivery is kept
+and waits 30 seconds for the next check.
 
 The loop that reads an event with `check()` for its webhook subscriptions checks each owner the same way, before it
 calls `check()` for that subscription (see [Events with `check()` over webhook](#events-with-check-over-webhook)).
@@ -1123,7 +1124,10 @@ A delivery whose owner's WAG entry cannot be checked (the registry cannot be rea
 seconds, without using an attempt; it is kept past its window, and the time it waited does not count against it. A
 delivery whose subscription is gone is dropped, also when one with the same id was created again after it was queued.
 
-Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects only to a public address over `https`.
+Each attempt has `timeoutMs` (10 seconds), follows no redirect, and connects only to a public address over `https`. With
+all that your own code does in it (the hooks of `events:deliver` and `events:ended`, and `onUnsubscribe()`), it has 30
+seconds more. After that it counts as a failed one, on an edge runtime as not made. A browser build without
+`AsyncContext` has no such limit.
 At most `concurrency` (16, on a Cloudflare Worker 6) deliveries are in flight in one process, and at most
 `concurrencyPerSubscriber` (a quarter of `concurrency`, at least 1) of them go to the subscriptions of one owner, so the
 deliveries of a subscriber whose callbacks are slow wait for each other, not the deliveries of the others. Deliveries to
@@ -1818,7 +1822,7 @@ The three lifetimes must satisfy `minTtlMs <= defaultTtlMs <= maxTtlMs` after de
 
 | Field                       | Type     | Default                                 | Notes                                                                                                          |
 | --------------------------- | -------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `timeoutMs?`                | `number` | `10000`                                 | How long a callback has to answer one delivery                                                                 |
+| `timeoutMs?`                | `number` | `10000`                                 | How long a callback has to answer one delivery, and the event's checks before a retry                          |
 | `maxAttempts?`              | `number` | `5`                                     | How many times one delivery is attempted                                                                       |
 | `retryWindowMs?`            | `number` | `900000` (15 minutes)                   | How long after its first attempt a delivery is still retried, not counting while its subscription is suspended |
 | `backoffMs?`                | `number` | waits of 5 s, 20 s, 80 s and 5 minutes  | The wait before the second attempt, doubled with each further one; must not exceed `maxBackoffMs`              |

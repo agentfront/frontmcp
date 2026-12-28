@@ -203,7 +203,10 @@ export interface EventsWebhookVerificationOptions {
 }
 
 export interface EventsWebhookDeliveryOptions {
-  /** How long a callback has to answer one delivery. @default 10_000 */
+  /**
+   * How long a callback has to answer one delivery, and the event's `authorities` and `authorize()` to answer before a
+   * retry. @default 10_000
+   */
   timeoutMs?: number;
   /** How many times one delivery is attempted. @default 5 */
   maxAttempts?: number;

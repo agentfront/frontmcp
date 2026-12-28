@@ -1584,6 +1584,7 @@ describe('EventOutbox', () => {
       dead.attempt.mockImplementation(() => new Promise(() => undefined));
       await dead.outbox.enqueue(delivery());
       await advance(0);
+      jest.clearAllTimers();
       const survivor = await outboxOver(storage);
 
       survivor.outbox.start();

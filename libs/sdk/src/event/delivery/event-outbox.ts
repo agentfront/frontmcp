@@ -1,6 +1,7 @@
 import type { EventDeliveryErrorCategory } from '@frontmcp/protocol';
 import {
   AsyncLocalStorage,
+  getAsyncContextMode,
   getMachineId,
   getRuntimeContext,
   randomUUID,
@@ -809,17 +810,30 @@ export class EventOutbox {
     await this.retryOrAbandon(held, outcome, startedAt);
   }
 
-  /** The outcome of one attempt; an attempt that throws counts as a failed one, so the delivery is not left behind. */
+  /**
+   * The outcome of one attempt; one that throws counts as a failed one, so the delivery is not left behind. So does one
+   * that the server's own code, such as a hook or `onUnsubscribe`, holds up beyond its lease. Without an async context
+   * there is no such limit: what goes on after it would mix up the requests.
+   */
   private async outcomeOf(
     record: EventDeliveryRecord,
     signal?: AbortSignal,
   ): Promise<EventDeliveryOutcome | AttemptError> {
+    let outcome: EventDeliveryOutcome | AttemptError = { result: 'error' };
+    const attempt = async () => {
+      outcome = await this.options.attempt(record, signal);
+    };
     try {
-      return await this.options.attempt(record, signal);
+      if (this.options.runningRequest || getAsyncContextMode() !== 'native') await attempt();
+      else if (await outlasts(attempt, record.leaseUntil - Date.now())) {
+        this.logger.warn(
+          `The attempt of delivery ${record.id} did not end within its lease and counts as a failed one`,
+        );
+      }
     } catch (error) {
       this.logger.warn(`The attempt of delivery ${record.id} threw`, error);
-      return { result: 'error' };
     }
+    return outcome;
   }
 
   /**
