@@ -214,7 +214,7 @@ export function createOpenApiTool(
 
     // 5b. An operation that requires authentication is sent only with every credential of one of its
     // alternatives, from any source (a key `additionalHeaders` or `headersMapper` sets counts).
-    const { rawBody, ...request } = firstCompleteRequest(openapiTool, placed, requestWith, options);
+    const { rawBody, ...request } = await firstCompleteRequest(openapiTool, placed, requestWith, options);
     const { url, method, headers } = request;
 
     // 6. Apply custom body mapper with error handling

@@ -19,13 +19,13 @@ function toolWith(security: Security, key = 'Authorization'): McpOpenAPITool {
 }
 
 const URL_ = 'https://api.example.com/op';
-function assertRequestHasCredential(tool: McpOpenAPITool, url: string, headers: Headers): void {
+async function assertRequestHasCredential(tool: McpOpenAPITool, url: string, headers: Headers): Promise<void> {
   const placed = {
     credentials: { headers: {}, query: {}, cookies: {} },
     needed: [tool.mapper as never],
     isComplete: false,
   };
-  firstCompleteRequest(tool, [placed], () => ({ url, headers }), {});
+  await firstCompleteRequest(tool, [placed], () => ({ url, headers }), {});
 }
 const withAuthorization = (value: string) => new Headers({ Authorization: value });
 
@@ -42,8 +42,8 @@ describe('firstCompleteRequest: the Authorization header must fit the scheme', (
     ['an OpenID Connect scheme given a raw token', oidc, 'raw-token'],
     ['an HTTP bearer scheme given the scheme word alone', bearer, 'Bearer'],
     ['an HTTP bearer scheme given the scheme word and blanks', bearer, 'Bearer   '],
-  ])('refuses %s', (_label, tool, value) => {
-    expect(() => assertRequestHasCredential(tool, URL_, withAuthorization(value))).toThrow(
+  ])('refuses %s', async (_label, tool, value) => {
+    await expect(assertRequestHasCredential(tool, URL_, withAuthorization(value))).rejects.toThrow(
       /Authentication required for tool 'op'/,
     );
   });
@@ -54,22 +54,40 @@ describe('firstCompleteRequest: the Authorization header must fit the scheme', (
     ['an HTTP bearer scheme, in any case', bearer, 'bearer token-1'],
     ['an OAuth2 scheme', oauth2, 'Bearer token-1'],
     ['an OpenID Connect scheme', oidc, 'Bearer token-1'],
-  ])('accepts %s with its own credential', (_label, tool, value) => {
-    expect(() => assertRequestHasCredential(tool, URL_, withAuthorization(value))).not.toThrow();
+  ])('accepts %s with its own credential', async (_label, tool, value) => {
+    await expect(assertRequestHasCredential(tool, URL_, withAuthorization(value))).resolves.toBeUndefined();
   });
 
-  it('treats an HTTP scheme without a named scheme as bearer', () => {
+  it('counts one of two that share a header for both, and not one of two cookies whose names differ in case', async () => {
+    const cookie = (key: string) => ({ ...toolWith({ scheme: key, type: 'apiKey' }, key).mapper[0], type: 'cookie' });
+    const checked = (needed: object[], headers: Headers) => {
+      const credentials = { headers: {}, query: {}, cookies: {} };
+      const placed = { credentials, needed: [needed as never], isComplete: true };
+      return firstCompleteRequest(bearer, [placed], () => ({ url: URL_, headers }), {});
+    };
+
+    await expect(checked([...bearer.mapper, ...basic.mapper], withAuthorization('Bearer t'))).resolves.toBeDefined();
+    await expect(checked([cookie('sid'), cookie('SID')], new Headers({ Cookie: 'sid=1' }))).rejects.toThrow(
+      /Required security schemes: SID \(apiKey\)/,
+    );
+  });
+
+  it('treats an HTTP scheme without a named scheme as bearer', async () => {
     const unnamed = toolWith({ scheme: 'Token', type: 'http' });
-    expect(() => assertRequestHasCredential(unnamed, URL_, withAuthorization('Bearer t'))).not.toThrow();
-    expect(() => assertRequestHasCredential(unnamed, URL_, withAuthorization('Basic dXNlcjpwYXNz'))).toThrow();
+    await expect(assertRequestHasCredential(unnamed, URL_, withAuthorization('Bearer t'))).resolves.toBeUndefined();
+    await expect(assertRequestHasCredential(unnamed, URL_, withAuthorization('Basic dXNlcjpwYXNz'))).rejects.toThrow();
   });
 
-  it('accepts any non-empty value for an API key, even one sent as Authorization', () => {
+  it('accepts any non-empty value for an API key, even one sent as Authorization', async () => {
     const apiKeyInAuthorization = toolWith({ scheme: 'Key', type: 'apiKey' });
     const apiKeyHeader = toolWith({ scheme: 'Key', type: 'apiKey' }, 'X-Api-Key');
 
-    expect(() => assertRequestHasCredential(apiKeyInAuthorization, URL_, withAuthorization('raw-key'))).not.toThrow();
-    expect(() => assertRequestHasCredential(apiKeyHeader, URL_, new Headers({ 'X-Api-Key': 'k' }))).not.toThrow();
-    expect(() => assertRequestHasCredential(apiKeyHeader, URL_, new Headers())).toThrow();
+    await expect(
+      assertRequestHasCredential(apiKeyInAuthorization, URL_, withAuthorization('raw-key')),
+    ).resolves.toBeUndefined();
+    await expect(
+      assertRequestHasCredential(apiKeyHeader, URL_, new Headers({ 'X-Api-Key': 'k' })),
+    ).resolves.toBeUndefined();
+    await expect(assertRequestHasCredential(apiKeyHeader, URL_, new Headers())).rejects.toThrow();
   });
 });

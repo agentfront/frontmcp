@@ -303,6 +303,29 @@ describe('OpenAPI adapter - a credential for the operation’s own scheme (regre
       await expect(tool('hybridReport')({}, callerContext)).rejects.toThrow(namesReportsKey);
     });
 
+    describe('where a headersMapper takes a credential out', () => {
+      const withoutKey = () =>
+        jest.fn((_ctx: unknown, headers: Headers) => {
+          headers.delete('X-Reports-Key');
+          return headers;
+        });
+      const eitherOne: Record<string, string[]>[] = [{ ReportsKey: [] }, { DeskToken: [] }];
+      const bothInInput: Partial<OpenApiAdapterOptions> = { securitySchemesInInput: ['ReportsKey', 'DeskToken'] };
+
+      it.each<[string, Partial<OpenApiAdapterOptions>, Record<string, string>]>([
+        ['the tool input', bothInInput, { ReportsKey: 'input-key', DeskToken: 'desk-token' }],
+        ['authProviderMapper', { authProviderMapper: { ReportsKey: () => 'key', DeskToken: () => 'desk-token' } }, {}],
+        ['staticAuth', { staticAuth: { apiKeys: reportsKeyHeader, jwt: 'desk-token' } }, {}],
+      ])('sends that of the next alternative from %s', async (_source, options, input) => {
+        const headersMapper = withoutKey();
+        const { tool } = await startAdapter({ ...options, headersMapper }, specWith(eitherOne));
+
+        await tool('hybridReport')(input, callerContext);
+        expect(received).toMatchObject([{ authorization: 'Bearer desk-token', reportsKey: undefined }]);
+        expect(headersMapper).toHaveBeenCalledTimes(2);
+      });
+    });
+
     it('counts a header that is no bearer token once an overlay makes its scheme an API key', async () => {
       const options = {
         staticAuth: { apiKeys: reportsKeyHeader },

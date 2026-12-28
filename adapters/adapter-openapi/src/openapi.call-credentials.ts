@@ -26,6 +26,8 @@ export interface CallerCredentials {
   fromInput: ReadonlyMap<string, ResolvedSecurity>;
   /** Whether `additionalHeaders` have the credential of an entry; `false` only if they replace it with none. */
   isInHeaders: (entry: ParameterMapper) => boolean | undefined;
+  /** Whether `additionalHeaders` replace the header an entry goes in, with a credential or not. */
+  isReplaced: (entry: ParameterMapper) => boolean;
   /** The cookie names of the API key schemes in the document, none of which is sent beside a returned credential. */
   documentCookies: ReadonlySet<string>;
 }
@@ -36,27 +38,31 @@ export interface PlacedCredentials {
   needed: CredentialEntry[][];
   /** Whether there is a credential for every entry, with what `additionalHeaders` have. */
   isComplete: boolean;
+  /** The entries of an incomplete alternative that a returned credential is sent for. */
+  returned?: CredentialEntry[];
 }
 
 /**
- * The credentials of a call: those of one alternative of the operation, the first of these that is complete.
+ * The credentials of a call, in the order they are tried: those of each alternative of the operation that is complete, so
+ * that another one is there where a `headersMapper` takes a credential of the first one out.
  *
  * 1. One that the returned credentials fill alone.
  * 2. One with a returned credential, where the fallback, `additionalHeaders` and the tool input have the others.
  * 3. One that these fill without a returned one, if possible without the tool input: the model chooses that.
  *
- * Where none is complete, a `headersMapper` can still add what is missing: the result has each alternative that something
- * is there for. One without its client certificate is only there for the error to name it. The last item has no
- * credentials, for a request that gets them all from headers, or needs none. So what is placed for one alternative counts
- * for no other.
+ * Where none is complete, a `headersMapper` can still add what is missing: each alternative that something is there for is
+ * tried. One without its client certificate is only there for the error to name it. The last item has no credentials, for
+ * a request that gets them all from headers, or needs none. So what is placed for one alternative counts for no other.
+ *
+ * After a complete alternative with a returned credential, only others that send one are tried.
  *
  * A returned credential is sent for its own scheme only. Where one can't be sent, as for digest, the fallback fills only
  * an alternative with another returned one. The tool input is used for a scheme that nothing else has a value for.
  */
-export async function resolveCallerCredentials(
+export async function* resolveCallerCredentials(
   mapper: ParameterMapper[],
   caller: CallerCredentials,
-): Promise<PlacedCredentials[]> {
+): AsyncGenerator<PlacedCredentials> {
   const { returned, fallback } = caller;
   const fromInput = new Map([...caller.fromInput].filter(([scheme]) => !returned.has(scheme)));
   const resolver = new SecurityResolver();
@@ -116,24 +122,45 @@ export async function resolveCallerCredentials(
   const documented = alternativesOf(entries, Boolean(fallback.clientCertificate));
   const alternatives = documented.filter((needed) => !needed.some(isMissingCertificate));
   const withReturned = alternatives.filter((needed) => needed.some(isUsable));
-  const complete =
-    (await firstOf(withReturned, (needed) => every(needed, isFilledIn(own)))) ??
-    (await firstOf(alternatives, isEnough)) ??
-    (await firstOf(withReturned, (needed) => every(needed, isThere(needed)))) ??
-    (await firstOf(alternatives, (needed) => every(needed, isThere(needed, new Map())))) ??
-    (await firstOf(alternatives, (needed) => every(needed, isThere(needed))));
+  const tried: CredentialEntry[][] = [];
+  const hasTried = (isKind: (entry: CredentialEntry) => boolean) => tried.flat().some(isKind);
+  const isSent = (entry: CredentialEntry) => isUsable(entry) && !caller.isReplaced(entry);
+  const isNext = (needed: CredentialEntry[]) => !tried.includes(needed) && (needed.some(isSent) || !hasTried(isUsable));
+
+  const preferences: [CredentialEntry[][], (needed: CredentialEntry[]) => Promise<boolean>][] = [
+    [withReturned, (needed) => every(needed, isFilledIn(own))],
+    [alternatives, isEnough],
+    [withReturned, (needed) => every(needed, isThere(needed))],
+    [alternatives, (needed) => every(needed, isThere(needed, new Map()))],
+    [alternatives, (needed) => every(needed, isThere(needed))],
+  ];
+  for (const [candidates, hasAll] of preferences) {
+    for (const needed of candidates) {
+      if (hasTried(isUnusable) || !isNext(needed) || !(await hasAll(needed))) continue;
+      tried.push(needed);
+      yield { credentials: await place(needed), needed: [needed], isComplete: true };
+    }
+  }
+  if (tried.length === 0) {
+    for (const needed of new Set([...withReturned, ...alternatives, ...documented])) {
+      const chosen = needed.filter((entry) => !isMissingCertificate(entry));
+      if (!(await some(chosen, isThere(chosen)))) continue;
+      yield {
+        credentials: await place(chosen),
+        needed: [needed],
+        isComplete: false,
+        returned: chosen.filter(isSent),
+      };
+    }
+  }
+
   const isNeeded = ({ required, security }: CredentialEntry) => !!(required || security.alternatives);
   const isOptional = entries.some(({ security }) => security.optional) || !entries.some(isNeeded);
-  const nothing = { credentials: await place([]), needed: isOptional ? [[]] : documented, isComplete: isOptional };
-  if (complete) return [{ credentials: await place(complete), needed: [complete], isComplete: true }, nothing];
-
-  const started: PlacedCredentials[] = [];
-  for (const needed of new Set([...withReturned, ...alternatives, ...documented])) {
-    const chosen = needed.filter((entry) => !isMissingCertificate(entry));
-    if (!(await firstOf(chosen, isThere(chosen)))) continue;
-    started.push({ credentials: await place(chosen), needed: [needed], isComplete: false });
-  }
-  return [...started, nothing];
+  const isInHeadersAlone = (needed: CredentialEntry[]) =>
+    needed.every((entry) => !isMissingCertificate(entry) && caller.isInHeaders(entry));
+  const others = hasTried(isSent) ? documented.filter((needed) => !isInHeadersAlone(needed)) : documented;
+  const isWithout = isOptional && others.length === documented.length;
+  yield { credentials: await place([]), needed: isWithout ? [[]] : others, isComplete: isWithout };
 }
 
 /** Whether an entry stands for a client certificate that is not set: no request carries it. */
@@ -141,13 +168,14 @@ function isMissingCertificate({ security }: CredentialEntry): boolean {
   return security.type === 'mutualTLS';
 }
 
-function isCookieHeader({ type, key }: ParameterMapper): boolean {
+/** Whether an entry is a scheme that is the `Cookie` header itself. */
+export function isCookieHeader({ type, key }: ParameterMapper): boolean {
   return type === 'header' && key.toLowerCase() === 'cookie';
 }
 
-async function firstOf<T>(items: T[], fits: (item: T) => Promise<boolean>): Promise<T | undefined> {
-  for (const item of items) if (await fits(item)) return item;
-  return undefined;
+async function some<T>(items: T[], fits: (item: T) => Promise<boolean>): Promise<boolean> {
+  for (const item of items) if (await fits(item)) return true;
+  return false;
 }
 
 async function every<T>(items: T[], fits: (item: T) => Promise<boolean>): Promise<boolean> {

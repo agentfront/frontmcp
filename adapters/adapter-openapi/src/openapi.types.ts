@@ -691,7 +691,8 @@ interface BaseOptions {
    * For example, mapping tenantId from authenticated session payload to
    * a specific header, this key will be hidden to mcp clients
    * and filled by the adapter before sending the request to the API.
-   * Where credentials are missing, it can run several times for one call.
+   * Where a request lacks a credential, also one that this took out, it runs again for the next alternative of the
+   * operation.
    * @param ctx - FrontMCP request context with authInfo, sessionId, traceId, etc.
    * @param headers
    */

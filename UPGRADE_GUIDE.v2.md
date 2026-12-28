@@ -4452,7 +4452,8 @@ defined, in the same way: until then its operations are called without a credent
 Above 10,000,000 schema nodes in all tools together, choose operations or raise `generateOptions.maxTotalSchemaNodes`; give
 each option of `loadOptions` its own type; and take an API key for `Host` or an `X-Forwarded-*` header out of the document
 with an overlay, only its scheme (`$.paths['/orders'].get.security[0].proxyUser`), and set the header with
-`additionalHeaders` when its value is the same for every caller, or with `headersMapper` when it differs by caller.
+`additionalHeaders` when its value is the same for every caller, or with `headersMapper` when it differs by caller. Both
+are set on every request of the adapter: operations that alone may get the value need an adapter of their own.
 Where `includeTags`, `excludeTags` or `excludePaths` choose the operations, compare the tools: `tags` written as a text, and
 paths with a query or a fragment, count there now.
 

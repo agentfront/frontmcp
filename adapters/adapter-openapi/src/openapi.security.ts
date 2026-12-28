@@ -13,6 +13,7 @@ import { PublicMcpError, type FrontMcpContext } from '@frontmcp/sdk';
 
 import {
   holdsCredential,
+  isCookieHeader,
   NO_CHOICE,
   resolveCallerCredentials,
   type PlacedCredentials,
@@ -309,11 +310,20 @@ function isInAdditionalHeaders(
   entry: ParameterMapper,
   options: Pick<OpenApiAdapterOptions, 'additionalHeaders'>,
 ): boolean | undefined {
-  const headers = new Headers(options.additionalHeaders ?? {});
-  const value = entry.type === 'query' ? null : headers.get(entry.type === 'cookie' ? 'cookie' : entry.key);
+  const value = additionalValueOf(entry, options);
   if (value === null) return undefined;
+  const headers = new Headers(options.additionalHeaders);
   if (carriesSchemeParameter(entry, new URL('http://startup.invalid/'), headers)) return true;
   return entry.type === 'cookie' || !holdsCredential(value) ? false : undefined;
+}
+
+/** What `additionalHeaders` have for the header an entry goes in. */
+function additionalValueOf(
+  entry: ParameterMapper,
+  { additionalHeaders }: Pick<OpenApiAdapterOptions, 'additionalHeaders'>,
+): string | null {
+  if (entry.type === 'query') return null;
+  return new Headers(additionalHeaders).get(entry.type === 'cookie' ? 'cookie' : entry.key);
 }
 
 /**
@@ -453,14 +463,17 @@ function carriesSchemeParameter(mapper: ParameterMapper, url: URL, headers: Head
  *
  * @throws Error `Authentication required for tool '…'` when there is none, before anything is sent
  */
-export function firstCompleteRequest<T extends { url: string; headers: Headers }>(
+export async function firstCompleteRequest<T extends { url: string; headers: Headers }>(
   tool: McpOpenAPITool,
-  placed: PlacedCredentials[],
+  placed: AsyncIterable<PlacedCredentials> | Iterable<PlacedCredentials>,
   requestWith: (credentials: ResolvedSecurity) => T,
   options: Pick<OpenApiAdapterOptions, 'passthroughCallerToken'>,
-): T {
+): Promise<T> {
   let missing: ParameterMapper[] | undefined;
-  for (const { credentials, needed, isComplete } of placed) {
+  let isReturnedGone = false;
+  for await (const { credentials, needed, isComplete, returned } of placed) {
+    // After a returned credential that a `headersMapper` took out, only alternatives that send another are tried
+    if (isReturnedGone && returned?.length === 0) continue;
     let request: T;
     try {
       request = requestWith(credentials);
@@ -472,6 +485,7 @@ export function firstCompleteRequest<T extends { url: string; headers: Headers }
     const missingOf = needed.map((entries) => missingIn(entries, request, isComplete));
     if (missingOf.some((entries) => entries.length === 0)) return request;
     missing ??= missingOf.flat();
+    isReturnedGone ||= missingIn(returned ?? [], request, true).length > 0;
   }
   throw authenticationRequiredError(tool, missing ?? tool.mapper, options);
 }
@@ -483,8 +497,14 @@ function missingIn(
   isComplete: boolean,
 ): ParameterMapper[] {
   const parsedUrl = new URL(url);
-  const missing = entries.filter((entry) => !carriesSchemeParameter(entry, parsedUrl, headers));
-  const placeOf = ({ type, key }: ParameterMapper) => `${type} ${key.toLowerCase()}`;
+  const cookieKeys = entries.flatMap(({ type, key }) => (type === 'cookie' ? [key] : []));
+  const sentCookies = (headers.get('cookie') ?? '').split(';').map((pair) => pair.split('=')[0].trim());
+  // The cookies of other schemes are no credential of one that is the `Cookie` header itself
+  const isOfOthers = (entry: ParameterMapper) =>
+    !isComplete && isCookieHeader(entry) && sentCookies.every((name) => cookieKeys.includes(name));
+  const missing = entries.filter((entry) => !carriesSchemeParameter(entry, parsedUrl, headers) || isOfOthers(entry));
+  // Only header names have no case: `sid` and `SID` are two cookies
+  const placeOf = ({ type, key }: ParameterMapper) => `${type} ${type === 'header' ? key.toLowerCase() : key}`;
   const carried = new Set(entries.filter((entry) => !missing.includes(entry)).map(placeOf));
   return isComplete ? missing.filter((entry) => !carried.has(placeOf(entry))) : missing;
 }
@@ -748,11 +768,12 @@ export async function resolveToolSecurity(
   options: CredentialOptions,
   request: ResolveToolSecurityRequest = {},
 ): Promise<ResolvedSecurity> {
-  const placed = await placeCredentials(tool, ctx, options, request);
-  const complete = placed.find(({ isComplete }) => isComplete);
-  if (complete) return complete.credentials;
-  const needed = placed.flatMap((credentials) => credentials.needed.flat());
-  throw authenticationRequiredError(tool, needed, options);
+  const missing: ParameterMapper[] = [];
+  for await (const { credentials, needed, isComplete } of await placeCredentials(tool, ctx, options, request)) {
+    if (isComplete) return credentials;
+    missing.push(...needed.flat());
+  }
+  throw authenticationRequiredError(tool, missing, options);
 }
 
 /** The credentials to build the request of a call with, in this order, for `firstCompleteRequest`. */
@@ -761,7 +782,7 @@ export async function placeCredentials(
   ctx: FrontMcpContext,
   options: CredentialOptions,
   request: ResolveToolSecurityRequest,
-): Promise<PlacedCredentials[]> {
+): Promise<AsyncIterable<PlacedCredentials>> {
   const returned = new Map<string, string>();
   const securityContext = await securityContextOf(tool, ctx, options, returned);
   const hasReturned = returned.size > 0;
@@ -770,6 +791,7 @@ export async function placeCredentials(
     fallback: hasReturned ? (options.staticAuth ?? {}) : securityContext,
     fromInput: await resolveInputSecurity(tool, request.input ?? {}, options, new SecurityResolver()),
     isInHeaders: (entry) => isInAdditionalHeaders(entry, options),
+    isReplaced: (entry) => additionalValueOf(entry, options) !== null,
     documentCookies: (hasReturned && request.documentCookies) || new Set(),
   });
 }
