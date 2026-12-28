@@ -2298,7 +2298,7 @@ await callTool('addItems', { items });
 
 In a document with a `$ref` to another one, a schema that refers to itself no longer stops the server, and only the `$ref`s with other keys beside them count toward the limit of 1,000,000 copied values.
 
-To change: above the size limit, choose the operations with `includeTags` or `includePaths` of `generateOptions`, or raise `maxTotalSchemaNodes` there; `compileSkilledBundleFromOpenApi()` has no option for it, so split the bundle. Take an API key in such a header out of the document with an overlay: only its scheme, as below, since the operation can need another credential too, and also from the requirement of the whole document (`$.security[0].proxyUser`) where that names it. Then set the header: a value that is the same for every caller goes into `additionalHeaders`, and one that differs by caller is set with `headersMapper`. An operation of a bundle needs the key in another header. Give a credential as a text (`buffer.toString()`).
+To change: above the size limit, choose the operations with `includeTags` or `includePaths` of `generateOptions`, or raise `maxTotalSchemaNodes` there; `compileSkilledBundleFromOpenApi()` has no option for it, so split the bundle. Take an API key in such a header out of the document with an overlay: only its scheme, as below, since the operation can need another credential too, and also from the requirement of the whole document (`$.security[0].proxyUser`) where that names it. Then set the header: a value that is the same for every caller goes into `additionalHeaders`, and one that differs by caller is set with `headersMapper`. Both are set on every request of the adapter, so where only some operations may get the value, give these an adapter of their own, with `includePaths` there and `excludePaths` in the other one. An operation of a bundle needs the key in another header. Give a credential as a text (`buffer.toString()`).
 
 **Before:**
 
@@ -2326,7 +2326,7 @@ OpenapiAdapter.init({
     },
   },
   staticAuth: { jwt: token },
-  additionalHeaders: { 'X-Forwarded-User': 'reporting' }, // the same for every caller
+  additionalHeaders: { 'X-Forwarded-User': 'reporting' }, // the same for every caller, sent with every operation
 });
 ```
 

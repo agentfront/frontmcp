@@ -644,7 +644,10 @@ const adapter = new OpenapiAdapter({
   inputTransforms: {
     // Global transforms applied to ALL tools
     global: [
-      { inputKey: 'X-Tenant-Id', inject: (ctx) => ctx.authInfo.user?.tenantId },
+      {
+        inputKey: 'X-Tenant-Id',
+        inject: ({ ctx }) => (ctx.authInfo.user as { tenantId?: string } | undefined)?.tenantId,
+      },
       { inputKey: 'X-Correlation-Id', inject: () => crypto.randomUUID() },
     ],
   },
@@ -660,8 +663,8 @@ const adapter = new OpenapiAdapter({
   spec: mySpec,
   inputTransforms: {
     perTool: {
-      createUser: [{ inputKey: 'createdBy', inject: (ctx) => ctx.authInfo.user?.email }],
-      updateUser: [{ inputKey: 'modifiedBy', inject: (ctx) => ctx.authInfo.user?.email }],
+      createUser: [{ inputKey: 'createdBy', inject: ({ ctx }) => ctx.authInfo.user?.email }],
+      updateUser: [{ inputKey: 'modifiedBy', inject: ({ ctx }) => ctx.authInfo.user?.email }],
     },
   },
 });
@@ -690,7 +693,7 @@ const adapter = new OpenapiAdapter({
 
 The `inject` function receives a context object with:
 
-- `authInfo` - Authentication info from the MCP session
+- `ctx` - The context of the call: `ctx.authInfo`, `ctx.sessionId`, `ctx.traceId`
 - `env` - Environment variables (`process.env`)
 - `tool` - The OpenAPI tool being executed (access metadata, name, etc.)
 
