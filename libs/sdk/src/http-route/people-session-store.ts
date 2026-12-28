@@ -104,10 +104,7 @@ function encrypted(storage: StorageAdapter, prefix: string, secret: string): Peo
   };
 }
 
-/**
- * Open the store of the persistent questions, a Cloudflare one, for the codes and sessions of the people who answer
- * them: every isolate of the Worker reads it. Encrypted with the secret of the questions, if there is one.
- */
+/** The questions' Cloudflare store for the codes and sessions of people, encrypted if the server has a secret. */
 export async function openPeopleSignInStore(
   storage: StorageConfig,
   serverName: string,

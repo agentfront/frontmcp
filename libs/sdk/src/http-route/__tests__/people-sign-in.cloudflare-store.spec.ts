@@ -1,7 +1,4 @@
-/**
- * People sign-in on a server whose persistent questions are in a Cloudflare store: its codes and sessions are there
- * too, so a code made at one isolate signs a person in at another, and a restart signs nobody out.
- */
+/** People sign-in on a server whose persistent questions are in a Cloudflare store, where its codes and sessions go too. */
 import 'reflect-metadata';
 
 import { LoopbackTokenAuth } from '@frontmcp/auth';

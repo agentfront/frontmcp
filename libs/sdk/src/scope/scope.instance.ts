@@ -55,7 +55,7 @@ import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
-import { sessionKeysPrefix } from '../common/utils/server-keys.utils';
+import { serverKeyPart, sessionKeysPrefix } from '../common/utils/server-keys.utils';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
@@ -562,6 +562,10 @@ export class Scope extends ScopeEntry {
             questionsStorage?.type === 'redis' || (onEdgeRuntime && isCloudflareStorage(questionsStorage?.type));
           const sharedStorage =
             !elicitationInMemory && !elicitationRedis && isSharedStorage ? questionsStorage : undefined;
+          // In a Cloudflare store each server has its own elicitation state, as it has its own questions
+          const keyPrefix = isCloudflareStorage(sharedStorage?.type)
+            ? `mcp:elicit:${serverKeyPart(this.metadata.info.name)}:`
+            : (elicitationRedis?.keyPrefix ?? 'mcp:elicit:');
           const { createElicitationStore } = await import('../elicitation/store/elicitation-store.factory.js');
           const {
             store: elicitStore,
@@ -571,7 +575,7 @@ export class Scope extends ScopeEntry {
             redis: elicitationRedis,
             storage: elicitationInMemory ? { type: 'memory' } : sharedStorage,
             sqlite: elicitationSqlite,
-            keyPrefix: elicitationRedis?.keyPrefix ?? 'mcp:elicit:',
+            keyPrefix,
             logger: this.logger,
             isEdgeRuntime: onEdgeRuntime,
           });

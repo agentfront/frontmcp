@@ -1,8 +1,4 @@
-/**
- * On an edge isolate `createFetchHandler()` builds the server on its first request. A store named by a Worker binding
- * finds the binding in that request's `env` while the server is built, and a binding that is missing stops the start
- * until a later request brings it.
- */
+/** A fetch handler on an edge isolate records the bindings of the Worker before it builds the server. */
 import 'reflect-metadata';
 
 import { createStorage, setWorkerBindings } from '@frontmcp/utils';

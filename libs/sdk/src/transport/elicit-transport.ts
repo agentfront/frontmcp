@@ -23,10 +23,7 @@ async function requestedSchemaOf(schema: ZodType, isInProcess: boolean): Promise
   return elicitRequestedSchemaOf(schema);
 }
 
-/**
- * How `this.elicit()` asks the client connected to `mcpServer`, on the stream of the call that asks. The question and the
- * answer run the same hookable `elicitation:request` / `elicitation:result` flows as on the Node HTTP transports.
- */
+/** How `this.elicit()` asks the client of `mcpServer`, on the stream of its call, through the hookable elicitation flows. */
 export function elicitTransportOf(scope: Scope, mcpServer: McpServer, options: ElicitTransportOptions) {
   const { sessionId, type } = options;
   const isInProcess = type === 'in-memory';

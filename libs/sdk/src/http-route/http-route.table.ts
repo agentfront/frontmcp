@@ -194,7 +194,7 @@ async function peopleAuthFor(
 /** Whether people auth keeps its sessions in the server's `sqlite`, for the warning about a `sqlite` nothing uses. */
 export function peopleKeepSessionsInSqlite(scope: Scope, sqlite: SqliteAdapterOptions | undefined): boolean {
   const option = scope.metadata.http?.auth?.people;
-  if (option === undefined) return false;
+  if (option === undefined || scope.persistentQuestions?.cloudflareStorage) return false;
   const store = typeof option === 'object' ? option.store : undefined;
   return peopleStoreBackend({ store }, { redis: scope.metadata.redis, sqlite }) === 'sqlite';
 }

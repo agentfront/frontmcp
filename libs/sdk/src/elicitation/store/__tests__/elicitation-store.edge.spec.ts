@@ -1,7 +1,4 @@
-/**
- * The elicitation store on an edge runtime. Without a store it is the memory of the isolate, which serves the Durable
- * Object of a session and refuses to keep a question asked outside one; D1, a Durable Object and Upstash keep both.
- */
+/** The elicitation store on an edge runtime: the memory of the isolate, or a store that the isolates share. */
 import { randomUUID } from '@frontmcp/utils';
 
 import {
@@ -93,5 +90,20 @@ describe('the elicitation store on an edge runtime', () => {
 
     await expect(creating).rejects.toBeInstanceOf(ElicitationNotSupportedError);
     await expect(creating).rejects.toThrow(/KV.*'cloudflare-d1' or 'cloudflare-durable-object'/);
+  });
+
+  it('takes Cloudflare KV on Node.js from a caller that needs no pub/sub', async () => {
+    const namespace = {
+      get: jest.fn(),
+      put: jest.fn(),
+      delete: jest.fn(),
+      list: async () => ({ keys: [], list_complete: true }),
+    };
+    const storage = { type: 'cloudflare-kv' as const, cloudflareKv: { namespace } } as never;
+
+    await expect(createElicitationStore({ storage, requiresPubSub: false })).resolves.toMatchObject({
+      encrypted: false,
+    });
+    await expect(createElicitationStore({ storage })).rejects.toThrow(/requires pub\/sub/);
   });
 });

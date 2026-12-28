@@ -102,8 +102,10 @@ describe('StoredLoopbackTokenAuth', () => {
     expect(await second.redeemCode(cookieValue, CLIENT)).toEqual({ ok: false, reason: 'invalid' });
   });
 
-  it('refuses what only one instance would know, and names what to call', async () => {
+  it('refuses the methods that cannot wait for the store, and names the ones that do', async () => {
     expect(() => first.createCode()).toThrow(/await issueCode\(\{ subject \}\)/);
+    expect(() => first.exchangeCode()).toThrow(/await redeemCode\(code, client\)/);
+    expect(() => first.verifySession()).toThrow(/await findSession\(cookieValue\)/);
     expect(() => first.endSession()).toThrow(/await signOut\(cookieValue\)/);
     await expect(first.issueCode({ subject: '' })).rejects.toThrow(TypeError);
   });

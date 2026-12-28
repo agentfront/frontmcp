@@ -32,7 +32,8 @@ export interface PersistentQuestionsOptionsInterface {
    * file in `$FRONTMCP_HOME` (`~/.frontmcp/questions.sqlite`), so a question outlives the process that asked it. An edge
    * runtime has none of these stores: on Cloudflare Workers name `{ type: 'cloudflare-d1' }` (binding `FRONTMCP_DB`, or
    * `cloudflareD1.binding`) or `{ type: 'cloudflare-durable-object' }` (binding `FRONTMCP_STORE`, or
-   * `cloudflareDurableObject.binding` and `.name`), else persistent questions fail startup.
+   * `cloudflareDurableObject.binding` and `.name`), else persistent questions fail startup. In production such a store
+   * needs the secret `MCP_SESSION_SECRET` (or `MCP_ELICITATION_SECRET`).
    */
   storage?: PersistentQuestionsStorage;
 
@@ -40,8 +41,8 @@ export interface PersistentQuestionsOptionsInterface {
    * Where `printQuestionInboxLink()` prints a sign-in link, whose reader can answer the caller's questions. `'terminal'`
    * prints it on stderr only while stderr is a terminal, so it never lands in a log, or in output an MCP client or an
    * agent captured from this server; `'stderr'` prints it there always; `'off'` never (send
-   * `await LoopbackTokenAuth.issueCode({ subject })` codes to the person yourself), nor with `storage` in Cloudflare D1
-   * or a Durable Object. @default 'terminal'
+   * `await LoopbackTokenAuth.issueCode({ subject })` codes to the person yourself). An edge runtime, whose stderr is a
+   * log, never prints it. @default 'terminal'
    */
   inboxLinks?: InboxLinks;
 }

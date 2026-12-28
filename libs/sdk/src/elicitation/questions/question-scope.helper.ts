@@ -1,5 +1,5 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { type SqliteAdapterOptions } from '@frontmcp/utils';
+import { isProduction, type SqliteAdapterOptions } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common';
 import { sharedStoreSchema } from '../../common/metadata/shared-store.metadata';
@@ -11,7 +11,8 @@ import {
 } from '../../common/types/options/elicitation';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
-import { CLOUDFLARE_STORAGE, isCloudflareStorage } from '../cloudflare-storage';
+import { CLOUDFLARE_STORAGE, isCloudflareStorage, type CloudflareStorageType } from '../cloudflare-storage';
+import { isElicitationEncryptionAvailable } from '../store/elicitation-encryption';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
 import { type QuestionStore } from './question.store';
@@ -20,6 +21,12 @@ import { type QuestionStore } from './question.store';
 export const DEFAULT_QUESTION_TTL_MS = 86_400_000;
 
 const cloudflareStorageSchema = sharedStoreSchema('storage');
+
+/** What keeps two servers of one name apart in a Cloudflare store, where the `keyPrefix` beside `type` is not read. */
+const KEY_SPACE_OPTION = {
+  'cloudflare-d1': 'storage.cloudflareD1.keyPrefix',
+  'cloudflare-durable-object': 'storage.cloudflareDurableObject.name',
+};
 
 /** What `createStorage()` takes for a question's store; a Cloudflare store has the options every shared store has. */
 const questionsStorageSchema = z
@@ -31,6 +38,10 @@ const questionsStorageSchema = z
   .passthrough()
   .superRefine((storage, context) => {
     if (!isCloudflareStorage(storage.type)) return;
+    if (storage['keyPrefix'] !== undefined) {
+      const message = `storage.keyPrefix is not read with type '${storage.type}': set ${KEY_SPACE_OPTION[storage.type]}`;
+      context.addIssue({ code: 'custom', path: ['keyPrefix'], message });
+    }
     for (const { path, message } of cloudflareStorageSchema.safeParse(storage).error?.issues ?? []) {
       const field = path.length > 0 ? `storage.${path.join('.')}: ` : '';
       context.addIssue({ code: 'custom', path, message: field + message });
@@ -118,6 +129,22 @@ export interface PersistentQuestions {
   sessionEndCheck?: (sessionId: string) => (() => Promise<boolean>) | undefined;
 }
 
+/** In production a Cloudflare store needs a secret: who can write to it could else answer, or sign in, as anyone. */
+function checkStoreSecret(type: CloudflareStorageType, logger: FrontMcpLogger): void {
+  if (isElicitationEncryptionAvailable()) return;
+  const remedy =
+    'set the secret MCP_SESSION_SECRET (or MCP_ELICITATION_SECRET), such as with wrangler secret put MCP_SESSION_SECRET';
+  if (isProduction()) {
+    throw new InvalidQuestionStoreError(
+      `the ${type} store needs a secret in production, which encrypts the questions, answers and sign-ins in it: ${remedy}`,
+    );
+  }
+  logger.warn(
+    `elicitation.persistent: the ${type} store keeps questions, answers and sign-ins unencrypted, and without a secret ` +
+      `the server does not start in production: ${remedy}`,
+  );
+}
+
 /** Open the store `elicitation.persistent` asks for, keyed apart from other servers on it; undefined while it is off. */
 export async function openPersistentQuestions(options: {
   persistent: unknown;
@@ -137,6 +164,7 @@ export async function openPersistentQuestions(options: {
     redis: options.redis,
     sqlite: options.sqlite,
   });
+  if (isCloudflareStorage(storage.type)) checkStoreSecret(storage.type, logger);
   const keyPrefix = `mcp:questions:${serverKeyPart(serverName)}:`;
   const { store, type, encrypted } = await createQuestionStore({ storage, keyPrefix, logger });
   logger.info('Persistent questions are on', { type, encrypted });

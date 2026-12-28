@@ -51,6 +51,16 @@ describe('peopleStoreBackend', () => {
   });
 });
 
+describe('peopleKeepSessionsInSqlite', () => {
+  const scopeWith = (persistentQuestions?: object) =>
+    ({ metadata: { http: { auth: { people: 'loopback-token' } } }, persistentQuestions }) as never;
+
+  it('is true for the server sqlite, unless the sign-ins are in the Cloudflare store of the questions', () => {
+    expect(peopleKeepSessionsInSqlite(scopeWith(), SQLITE)).toBe(true);
+    expect(peopleKeepSessionsInSqlite(scopeWith({ cloudflareStorage: { type: 'cloudflare-d1' } }), SQLITE)).toBe(false);
+  });
+});
+
 describe('openPeopleSessionStore', () => {
   it('keeps sessions in memory without a store, and warns once, naming store: false', async () => {
     const log = logger();

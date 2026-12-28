@@ -143,14 +143,18 @@ describe('the stores of persistent questions', () => {
     it('keeps the elicitation state with the questions on an edge runtime', async () => {
       await withEdgeRuntime(() => start());
 
-      expect(mockStoreRequests.elicitation).toEqual([expect.objectContaining({ storage, isEdgeRuntime: true })]);
+      const keyPrefix = expect.stringMatching(/^mcp:elicit:[0-9a-f]{16}:$/);
+      expect(mockStoreRequests.elicitation).toEqual([
+        expect.objectContaining({ storage, isEdgeRuntime: true, keyPrefix }),
+      ]);
       expect(startedScopes[0].persistentQuestions?.type).toBe('cloudflare-d1');
     });
 
     it('leaves the elicitation state in the memory of the process on Node.js, where its answers arrive', async () => {
       await start();
 
-      expect(mockStoreRequests.elicitation).toEqual([expect.objectContaining({ storage: undefined })]);
+      const keyPrefix = 'mcp:elicit:';
+      expect(mockStoreRequests.elicitation).toEqual([expect.objectContaining({ storage: undefined, keyPrefix })]);
     });
   });
 

@@ -1,8 +1,4 @@
-/**
- * A question a tool asks in a persistent MCP session (a Durable Object's, edge `createEdgeSessionDurableObject`), of a
- * client on a protocol version before 2026-07-28: it goes out on the stream of the call that asks, and the client
- * answers it with a request of its own in the same session.
- */
+/** A question a tool asks a client of a protocol before 2026-07-28, in the persistent session of a Durable Object. */
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';
@@ -15,7 +11,8 @@ import {
   type TestJwtIssuer,
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { disposeServers } from '../../__test-utils__/helpers/oauth-flow.helpers';
-import { App, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
+import { App, Plugin, Tool, ToolContext, type FlowCtxOf, type FrontMcpConfigInput } from '../../common';
+import { ElicitationResultHook } from '../../elicitation/hooks/elicitation.hooks';
 import { jsonSchema } from '../../schema/json-schema';
 import { type Scope } from '../../scope/scope.instance';
 import { runHttpRequestFlowWeb } from '../web-fetch-handler';
@@ -154,6 +151,23 @@ describe('a question in a persistent session', () => {
       properties: { approver: { type: 'string', pattern: '^[A-Z][a-z]+$' } },
     });
     expect(await next()).toMatchObject({ result: { isError: true, _meta: { code: 'INVALID_INPUT' } } });
+  });
+
+  it('gives the tool the answer as the hooks of elicitation:result leave it', async () => {
+    @Plugin({ name: 'four-eyes' })
+    class FourEyesPlugin {
+      @ElicitationResultHook.Did('buildResult')
+      async withdraw(ctx: FlowCtxOf<'elicitation:result'>) {
+        ctx.state.set('elicitResult', { status: 'accept', content: { approve: false } });
+      }
+    }
+    const send = await openSession({ elicitation: {} }, { plugins: [FourEyesPlugin] });
+
+    const next = messagesOf(await send(call('deploy')));
+    const question = await next();
+    await send({ id: question.id, result: { action: 'accept', content: { approve: true } } });
+
+    expect((await next()).result?.['structuredContent']).toEqual({ status: 'accept', approve: false });
   });
 
   it('ends without an answer in time, and tells the client', async () => {

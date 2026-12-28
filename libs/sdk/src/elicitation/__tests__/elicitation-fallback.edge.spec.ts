@@ -1,8 +1,4 @@
-/**
- * A client without elicitation on an edge runtime without sessions: each of its requests may reach another isolate, so
- * its question needs a store they share. Without one the call says what to configure; with D1, the answer sent through
- * `sendElicitationResult` completes the call at another isolate, once.
- */
+/** A client without elicitation on an edge runtime without sessions, where each request may reach another isolate. */
 import 'reflect-metadata';
 
 import { z } from '@frontmcp/lazy-zod';

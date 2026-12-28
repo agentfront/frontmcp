@@ -315,7 +315,7 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     });
   }
 
-  if (finalStorageConfig?.type === 'cloudflare-kv') {
+  if (isEdgeRuntime && finalStorageConfig?.type === 'cloudflare-kv') {
     throw new ElicitationNotSupportedError(
       'Cloudflare KV is not supported for elicitation stores: it is eventually consistent, so an answer could be ' +
         "missed or count twice. Use type 'cloudflare-d1' or 'cloudflare-durable-object'.",

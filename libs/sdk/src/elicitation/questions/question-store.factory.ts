@@ -24,10 +24,7 @@ const OWNER_ONLY_DIRECTORY = 0o700;
 const OWNER_ONLY_FILE = 0o600;
 const GROUP_OR_OTHER_ACCESS = 0o077;
 
-/**
- * The feed of a Cloudflare store. A request on a Worker cannot wake another one, whose timers and I/O are its own: a
- * waiting call re-reads its question on its timer, and the inbox page comes back for the current questions.
- */
+/** The feed of a Cloudflare store: a request on a Worker cannot wake another, so waiting calls and pages read again. */
 const NO_CHANGE_FEED: ChangeFeed = {
   kind: 'local',
   publish: async () => undefined,

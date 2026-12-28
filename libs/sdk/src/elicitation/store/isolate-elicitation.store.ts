@@ -3,10 +3,7 @@ import { isRequestSessionId } from '../../transport/transport.types';
 import { type PendingElicitFallback } from '../elicitation.types';
 import { StorageElicitationStore } from './storage-elicitation.store';
 
-/**
- * Elicitation kept in the memory of one isolate of an edge runtime. It serves the Durable Object of a session, which gets
- * the answers too. A question asked outside a session is refused: its answer may reach an isolate that does not have it.
- */
+/** Elicitation in the memory of one isolate: only a session, whose Durable Object gets the answers too, can use it. */
 export class IsolateElicitationStore extends StorageElicitationStore {
   override async setPendingFallback(record: PendingElicitFallback): Promise<void> {
     if (isRequestSessionId(record.sessionId)) {

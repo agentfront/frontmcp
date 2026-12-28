@@ -105,7 +105,9 @@ function sessionKey(digest: Uint8Array): string {
 export function newCode(options: { subject?: string }, ttlMs: number): PeopleSignInCode & { subject?: string } {
   const { subject } = options;
   if ('subject' in options && !isSubject(subject)) {
-    throw new TypeError('createCode({ subject }) needs a non-empty string subject; leave subject out for none');
+    throw new TypeError(
+      'The subject of a sign-in code must be a non-empty string; leave it out for a code without one',
+    );
   }
   return { code: newSecret(), expiresAt: Date.now() + ttlMs, ...(subject === undefined ? {} : { subject }) };
 }
@@ -168,10 +170,7 @@ export class LoopbackTokenAuth {
     return { code, expiresAt: kept.expiresAt };
   }
 
-  /**
-   * {@link createCode} for any server: it resolves once every instance of the server takes the code. On an edge runtime
-   * without a store for codes it rejects, since the person's browser may reach another isolate than the caller did.
-   */
+  /** {@link createCode} for any server: resolves once every instance takes the code, and rejects where none but this could. */
   async issueCode(options: { subject?: string } = {}): Promise<PeopleSignInCode> {
     if (isEdgeRuntime()) {
       throw new Error(

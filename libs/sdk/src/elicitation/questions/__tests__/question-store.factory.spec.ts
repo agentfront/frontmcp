@@ -208,6 +208,42 @@ describe('openPersistentQuestions', () => {
     await expect(opening).rejects.toThrow(new RegExp(`the ${type} store cannot be opened: .*"${binding}"`));
   });
 
+  describe('in a Cloudflare store without a secret', () => {
+    const environment = { ...process.env };
+    const open = () => {
+      const storage = { type: 'cloudflare-d1', cloudflareD1: { database: createTestD1Database() } };
+      return openPersistentQuestions({ persistent: { storage }, onEdgeRuntime: true, logger });
+    };
+
+    beforeEach(() => {
+      jest.mocked((logger as { warn: jest.Mock }).warn).mockClear();
+      for (const name of ['MCP_ELICITATION_SECRET', 'MCP_SESSION_SECRET', 'MCP_SERVER_SECRET'])
+        delete process.env[name];
+    });
+
+    afterEach(() => {
+      process.env = { ...environment };
+    });
+
+    it('fails the boot in production, and names the secret and the store', async () => {
+      process.env['NODE_ENV'] = 'production';
+
+      await expect(open()).rejects.toThrow(InvalidQuestionStoreError);
+      await expect(open()).rejects.toThrow(/the cloudflare-d1 store needs a secret in production.*MCP_SESSION_SECRET/);
+      process.env['MCP_SESSION_SECRET'] = 'a-secret-of-the-worker-0123456789abcdef';
+      await expect(open()).resolves.toMatchObject({ store: { encrypted: true } });
+    });
+
+    it('opens in development, and warns', async () => {
+      process.env['NODE_ENV'] = 'development';
+
+      await expect(open()).resolves.toMatchObject({ store: { encrypted: false } });
+      expect((logger as { warn: jest.Mock }).warn).toHaveBeenCalledWith(
+        expect.stringMatching(/cloudflare-d1 store keeps .* unencrypted.*MCP_SESSION_SECRET/),
+      );
+    });
+  });
+
   it('keeps the questions of two servers on one store apart', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'questions-servers-'));
     const storage = { type: 'sqlite', sqlite: { path: path.join(directory, 'questions.sqlite') } };
@@ -263,6 +299,14 @@ describe('elicitation.persistent options', () => {
       "elicitation.persistent: storage.type must be 'memory', 'redis', 'sqlite', 'cloudflare-d1' or 'cloudflare-durable-object'",
     ],
     [{ storage: { type: 'cloudflare-kv' } }, "'cloudflare-d1' or 'cloudflare-durable-object'"],
+    [
+      { storage: { type: 'cloudflare-d1', keyPrefix: 'staging:' } },
+      "elicitation.persistent: storage.keyPrefix is not read with type 'cloudflare-d1': set storage.cloudflareD1.keyPrefix",
+    ],
+    [
+      { storage: { type: 'cloudflare-durable-object', keyPrefix: 'staging:' } },
+      "storage.keyPrefix is not read with type 'cloudflare-durable-object': set storage.cloudflareDurableObject.name",
+    ],
     [
       { storage: { type: 'cloudflare-d1', cloudflareD1: { bindings: 'QUESTIONS_DB' } } },
       'elicitation.persistent: storage.cloudflareD1: cloudflareD1 has no key "bindings"',

@@ -15,12 +15,12 @@ import { type PeopleAuthOptions } from './people-auth.options';
 /** Where codes and sessions are kept; of two callers that `delete` one key at once, one is told it removed it. */
 export type PeopleSignInStore = Pick<StorageAdapter, 'get' | 'set' | 'delete'>;
 
-/**
- * {@link LoopbackTokenAuth} for a server whose instances have a memory of their own, as the isolates of a Cloudflare
- * Worker do: codes and sessions are kept in a store they share, so a code made at one signs a person in at another,
- * once. Each request waits for its own reads and writes only, since a Worker may cancel those of another. Failed
- * attempts are counted per instance.
- */
+/** For the methods that answer at once, and so could neither ask the store nor wait for it. */
+function keptInStore(method: string): Error {
+  return new Error(`The sign-ins of this server are kept in its store: use await ${method}`);
+}
+
+/** {@link LoopbackTokenAuth} whose codes and sessions are in a store that all isolates of a Cloudflare Worker read. */
 export class StoredLoopbackTokenAuth extends LoopbackTokenAuth {
   constructor(
     options: PeopleAuthOptions,
@@ -29,9 +29,20 @@ export class StoredLoopbackTokenAuth extends LoopbackTokenAuth {
     super(options);
   }
 
-  /** Refused: only this instance would know the code. */
   override createCode(): never {
-    throw new Error('Sign-in codes of this server are kept in its store: use await issueCode({ subject })');
+    throw keptInStore('issueCode({ subject })');
+  }
+
+  override exchangeCode(): never {
+    throw keptInStore('redeemCode(code, client)');
+  }
+
+  override verifySession(): never {
+    throw keptInStore('findSession(cookieValue)');
+  }
+
+  override endSession(): never {
+    throw keptInStore('signOut(cookieValue)');
   }
 
   override async issueCode(options: { subject?: string } = {}): Promise<PeopleSignInCode> {
@@ -52,11 +63,6 @@ export class StoredLoopbackTokenAuth extends LoopbackTokenAuth {
 
   override async findSession(presented: string | undefined): Promise<PeopleSession | undefined> {
     return presented ? this.find('session', presented) : undefined;
-  }
-
-  /** Refused: it could not wait for the store to end the session. */
-  override endSession(): never {
-    throw new Error('Sessions of this server are kept in its store: use await signOut(cookieValue)');
   }
 
   override async signOut(presented: string | undefined): Promise<void> {

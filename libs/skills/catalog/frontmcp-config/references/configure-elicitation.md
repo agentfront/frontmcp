@@ -62,12 +62,12 @@ class Server {}
 
 `elicitation: { enabled: true }` needs no store on a Worker, unless a question must outlive its request:
 
-| Client                                                                      | What the Worker needs                                                                                                                                                                                                  |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| On MCP 2026-07-28, with elicitation                                         | Nothing: the question is in the result of the call, and the client calls again with the answer. Set `MCP_SESSION_SECRET`, so every isolate accepts it                                                                  |
-| On an older version, with elicitation                                       | `sessions: {}` on the Cloudflare deployment in `frontmcp.config`: the question goes out on the stream of the call, and the answer reaches the Durable Object that holds the session                                    |
-| Without elicitation                                                         | The same `sessions`, or a store the isolates share: `elicitation.redis` (Upstash too), or `persistent.storage` in D1 or a Durable Object. Else the call fails with `ELICITATION_NOT_SUPPORTED`, which names these ways |
-| Any, for a [persistent question](#persistent-questions-outlive-the-session) | `persistent.storage` in D1 or a Durable Object                                                                                                                                                                         |
+| Client                                                                      | What the Worker needs                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On MCP 2026-07-28, with elicitation                                         | Nothing: the question is in the result of the call, and the client calls again with the answer. Set `MCP_SESSION_SECRET`, so every isolate accepts it                                                                                           |
+| On an older version, with elicitation                                       | `sessions: {}` on the Cloudflare deployment in `frontmcp.config`: the question goes out on the stream of the call, and the answer reaches the Durable Object that holds the session                                                             |
+| Without elicitation                                                         | The same `sessions`; or, for a signed-in caller, a store the isolates share: `elicitation.redis` (Upstash too), or `persistent.storage` in D1 or a Durable Object. Else the call fails with `ELICITATION_NOT_SUPPORTED`, which names these ways |
+| Any, for a [persistent question](#persistent-questions-outlive-the-session) | `persistent.storage` in D1 or a Durable Object, and a signed-in caller or a session                                                                                                                                                             |
 
 ```typescript
 @FrontMcp({
@@ -88,9 +88,18 @@ binding to `wrangler.toml`. Without it the Worker does not start: `the cloudflar
 name of the binding. The store takes the options of `tasks.storage`. Cloudflare KV and Upstash are refused for
 persistent questions: neither changes a value in one step, so an answer could count twice.
 
+- **The secret:** in production the Worker does not start with such a store until `MCP_SESSION_SECRET` (or
+  `MCP_ELICITATION_SECRET`) is set (`npx wrangler secret put MCP_SESSION_SECRET`). It encrypts the questions, answers and
+  sign-ins in the store, so nobody who can write to the database can answer or sign in as another. In development the
+  server warns.
+- **Several servers on one store** keep their questions apart by `info.name`. Two servers of one name, such as staging
+  and production, need `cloudflareD1: { keyPrefix: 'staging:' }`, or `cloudflareDurableObject: { name: 'staging' }`. A
+  `keyPrefix` beside `type` fails startup.
+
 **Signing a person in to the inbox of a Worker.** A Worker has no terminal, and its stderr is a log, so it prints no
-link and no startup token (`printQuestionInboxLink()` fails with `ElicitationNotSupportedError`). A tool sends the
-caller's person a one-time code by a channel of its own, a mail or a chat message, and never returns it to the client:
+link and no startup token, whatever `inboxLinks` and `startupToken` say (`printQuestionInboxLink()` fails with
+`ElicitationNotSupportedError`). This holds for every edge runtime. A tool sends the caller's person a one-time code by a
+channel of its own, a mail or a chat message, and never returns it to the client:
 
 ```typescript
 import { LoopbackTokenAuth, questionSubjectOf, Tool, ToolContext, z } from '@frontmcp/sdk';
@@ -109,7 +118,7 @@ class SendInboxLinkTool extends ToolContext {
 
 The codes and the people's sessions are kept beside the questions, in the same D1 database or Durable Object, so a code
 made at one isolate signs the person in at another, once, and a deployment signs nobody out. Only digests of them are
-stored, and with `MCP_SESSION_SECRET` (or `MCP_ELICITATION_SECRET`) set the rows are encrypted. A code lasts a minute;
+stored, encrypted with the secret above. A code lasts a minute;
 `http: { auth: { people: { mode: 'loopback-token', codeTtlMs: 600_000 } } }` gives a mail ten, the most. `createCode()`
 fails here, since only one isolate would know its code, and so does `people: { store: false }`, at startup. On a Worker
 with no such store, `issueCode()` fails and names the setting.
@@ -273,13 +282,13 @@ class InboxLinkTool extends ToolContext {
   local file) or in `memory` (it ends with the isolate), so those fail startup there with `InvalidQuestionStoreError`
   (`it is not available on an edge runtime ...`). A `persistent.storage` that names Redis, or on an edge runtime D1 or a
   Durable Object, with neither `elicitation.redis` nor the server's `redis` set, keeps the elicitation state too (under
-  `mcp:elicit:`) unless `elicitation.store` is `false`; with the server's `sqlite` set, the elicitation state stays there.
+  `mcp:elicit:`, in D1 and a Durable Object per server) unless `elicitation.store` is `false`; with the server's `sqlite` set, the elicitation state stays there.
   `elicitation.store: false` keeps only the elicitation state in memory (it takes no `elicitation.redis` beside it);
   the questions keep following `persistent.storage`. In the browser build, persistent questions need
   `storage: { type: 'memory' }`: any other store fails startup with `BrowserStoreUnavailableError`. With `MCP_ELICITATION_SECRET` (or `MCP_SESSION_SECRET` /
   `MCP_SERVER_SECRET`) set, questions and answers are encrypted at rest (AES-256-GCM with a key derived from the secret
   and the subject, storage keys are HMACs); without one they are kept in the clear, so the default file is refused when
-  the group or others could read it or replace it. Changing the secret drops the waiting questions (they expire with
+  the group or others could read it or replace it, and D1 or a Durable Object fails startup in production. Changing the secret drops the waiting questions (they expire with
   their TTL). An answer nobody took is dropped with its question when `ttlMs` passes. An invalid `persistent` fails
   startup with `InvalidQuestionStoreError`.
 - **A waiting call on a Worker:** it reads its question again every 5 seconds, so it gets an answer given at another
@@ -393,7 +402,7 @@ frontmcp dev
 | Tool hangs indefinitely waiting for user response                         | No timeout configured and user never responds                                     | Implement a timeout or cancellation mechanism in the tool logic to handle non-responsive users                              |
 | `QuestionPendingError` from a persistent question                         | The call stopped waiting before anyone answered                                   | Answer in the inbox, then call again with the same `persist.key`: that call gets the answer                                 |
 | The inbox is empty for the person                                         | They signed in for another caller                                                 | Open the link `printQuestionInboxLink(this)` printed for a call of the caller that asked                                    |
-| `printQuestionInboxLink()`: a Worker has no terminal                      | The questions are in D1 or a Durable Object, and a Worker's stderr is its log     | Send the person a code of `await this.get(LoopbackTokenAuth).issueCode({ subject })` yourself                               |
+| `printQuestionInboxLink()`: an edge runtime has no terminal               | The stderr of an edge runtime is a log                                            | Send the person a code yourself, of the method the error names: `issueCode({ subject })` or `createCode({ subject })`       |
 | `printQuestionInboxLink()`: stderr is not a terminal                      | `inboxLinks: 'terminal'` and the server's stderr is a pipe or a file              | Run the server in a terminal, or set `inboxLinks: 'stderr'` when only the person reads that output                          |
 
 ## Examples
