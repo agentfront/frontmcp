@@ -63,6 +63,20 @@ describe('compiled widgets', () => {
     expect(sources?.every((source) => existsSync(source))).toBe(true);
   });
 
+  it('names the file of an import with a suffix', () => {
+    const widget = join(dir, 'suffix.widget.tsx');
+    writeFileSync(join(dir, 'names.json'), '{"name":"Ada"}');
+    writeFileSync(widget, `import value from './names.json?raw/../x';\nexport default () => <p>{value.name}</p>;`);
+
+    const { sources } = compileFileSource(
+      { file: widget },
+      { inlineReact: false, hydrate: false, transformOnly: false },
+    );
+
+    expect(sources).toContain(join(dir, 'names.json'));
+    expect(sources?.filter((source) => !existsSync(source))).toEqual([]);
+  });
+
   it('names no folder of the machine in the page or in the server code', () => {
     const { component, serverCode } = compileFileSource(
       { file },

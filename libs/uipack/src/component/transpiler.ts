@@ -116,13 +116,22 @@ function shippedBuildOptions(resolveDir: string) {
 
 const SERVER_ENTRY = 'widget-server-entry.jsx';
 
+/** The files `input` can mean: esbuild keeps the suffix of an import such as `./notes.txt?raw` in the name. */
+function filesNamedBy(input: string, resolveDir: string): string[] {
+  const fs = require('fs') as typeof import('fs');
+  const path = require('path') as typeof import('path');
+  const withoutSuffix = [...input.matchAll(/[?#]/g)].map(({ index }) => input.slice(0, index));
+  const paths = [input, ...withoutSuffix].map((name) => path.resolve(resolveDir, name));
+  const files = paths.filter((file) => fs.statSync(file, { throwIfNoEntry: false })?.isFile());
+  return files.length > 0 ? files : [paths[0]];
+}
+
 /** The absolute paths of the files such a build took in. */
 function sourcesOf(result: BuildResult, resolveDir: string): string[] | undefined {
   if (!result.metafile) return undefined;
-  const path = require('path') as typeof import('path');
   return Object.keys(result.metafile.inputs)
     .filter((input) => input !== SERVER_ENTRY && !input.startsWith('(disabled):'))
-    .map((input) => path.resolve(resolveDir, input));
+    .flatMap((input) => filesNamedBy(input, resolveDir));
 }
 
 /**
