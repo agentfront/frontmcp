@@ -12,7 +12,10 @@ describe('dpopRequestUrl', () => {
     ['//mcp', 'https://desk.example.com//mcp'],
     ['//other.example.com/mcp', 'https://desk.example.com//other.example.com/mcp'],
     ['https://desk.example.com/mcp', 'https://desk.example.com/mcp'],
-  ])('names the host of the request and the target %s as sent', (target, address) => {
+    ['http://desk.internal:3000/mcp?page=2', 'https://desk.example.com/mcp?page=2'],
+    ['http://desk.internal:3000//mcp', 'https://desk.example.com//mcp'],
+    ['*', 'https://desk.example.com/*'],
+  ])("names this server's host, and the path and query of the target %s", (target, address) => {
     expect(dpopRequestUrl(requestFor(target))).toBe(address);
   });
 });

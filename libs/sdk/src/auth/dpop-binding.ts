@@ -19,13 +19,18 @@ export function dpopAlgorithmsOf(options: DpopOptions): readonly string[] {
   return options.algorithms ?? DPOP_SIGNING_ALGORITHMS;
 }
 
-/** The URL a request was sent to, as a DPoP proof's `htu` names it: this server's origin and the full request target. */
+/** The URL a request was sent to, as a DPoP proof's `htu` names it: this server's origin, and the path and query. */
 export function dpopRequestUrl(request: ServerRequest): string {
   const { originalUrl, url, path } = request as { originalUrl?: string; url?: string; path?: string };
   const target = originalUrl ?? url ?? path ?? '/';
-  const baseUrl = getRequestBaseUrl(request);
-  // Resolved against the base, a path that starts with two slashes would name another host
-  return target.startsWith('/') ? `${new URL(baseUrl).origin}${target}` : new URL(target, `${baseUrl}/`).toString();
+  const { origin } = new URL(getRequestBaseUrl(request));
+  if (target.startsWith('/')) return `${origin}${target}`;
+  // A request line may hold a whole URL, whose host does not say where this server is
+  const { pathname, search } = new URL(target, origin);
+  const address = new URL(origin);
+  address.pathname = pathname;
+  address.search = search;
+  return address.href;
 }
 
 /** The access token of a request, and what the request sends to use it. */
