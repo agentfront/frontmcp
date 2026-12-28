@@ -1,4 +1,6 @@
 // What a registry write may set, and how a stored entry's rules and the server-wide policy narrow its scopes.
+import { canonicalJson } from '@frontmcp/utils';
+
 import { wagEntryProblems, wagMatchClaimProblem, wagScopeProblem } from './wag.config';
 import { WAG_MAX_ACCESS_TOKEN_TTL_SECONDS } from './wag.constants';
 import { intersectWagScopes } from './wag.policy';
@@ -149,7 +151,7 @@ export async function wagRegistryPatchedInput(
   const tenantProblems = tenantRuleProblems(entry, actor);
   if (tenantProblems.length > 0) return { problems: tenantProblems };
   const problems = wagRegistryEntryProblems(entry, actor, keepingStoredTenants(await limitsOf(entry), storedFields));
-  problems.push(...addedScopeProblems(stored, entry, actor));
+  problems.push(...addedScopeProblems(stored, entry, actor), ...changedRulesProblems(stored, entry, actor));
   return problems.length > 0 ? { problems } : { entry };
 }
 
@@ -162,6 +164,30 @@ function addedScopeProblems(stored: WagStoredEntry, entry: WagRegistryEntryInput
     `only a registry administrator adds scopes to an active entry: ${added.join(', ')}. ` +
       'Disable the entry, change its scopes and have it approved again',
   ];
+}
+
+/** An approval covers the rules the entry had, so only a registry administrator gives an active entry other ones. */
+function changedRulesProblems(stored: WagStoredEntry, entry: WagRegistryEntryInput, actor: WagRegistryActor): string[] {
+  if (actor.registryAdmin || stored.status !== 'active') return [];
+  if (sameRulesWithinScopes(stored.rules, entry.rules)) return [];
+  return [
+    'only a registry administrator changes the rules of an active entry, except to take scopes out of them. ' +
+      'Disable the entry, change its rules and have it approved again',
+  ];
+}
+
+/** Whether every grant selects the same rule as before, and that rule gives no scope it did not give. */
+function sameRulesWithinScopes(
+  before: readonly WagRegistryRule[] | undefined,
+  after: readonly WagRegistryRule[] | undefined,
+): boolean {
+  if (before === undefined || after === undefined) return before === after;
+  if (before.length !== after.length) return false;
+  return before.every((rule, index) => {
+    const changed = after[index];
+    const sameCondition = changed.claim === rule.claim && canonicalJson(changed.in) === canonicalJson(rule.in);
+    return sameCondition && changed.scopes.every((scope) => rule.scopes.includes(scope));
+  });
 }
 
 /** The limits of an update, under which a tenant the entry already names is not read back again. */

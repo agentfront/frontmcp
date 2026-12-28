@@ -437,6 +437,74 @@ describe('WagRegistry write rules', () => {
     expect(await problemsOf(registry.update(admin(), 'acme', { scopes: ['tickets:write'] }))).toBe('accepted');
   });
 
+  describe('for the rules of an active entry', () => {
+    const scopes = ['tickets:read', 'tickets:write'];
+    const support = { claim: 'team', in: ['support', 'sales'], scopes: ['tickets:read'] };
+    const operators = { claim: 'tier', in: ['operator'], scopes };
+    const rules = [support, operators];
+    const onlyAnAdministrator = [
+      'only a registry administrator changes the rules of an active entry, except to take scopes out of them. ' +
+        'Disable the entry, change its rules and have it approved again',
+    ];
+
+    async function activeEntry(fields: Record<string, unknown> = { rules }): Promise<WagRegistry> {
+      const { registry } = await harness();
+      await registry.add(tenantAdmin('A'), tenantEntry({ scopes, ...fields }));
+      await registry.approve(admin(), 'acme');
+      return registry;
+    }
+
+    it.each([
+      ['a scope added to a rule', [{ ...support, scopes }, operators]],
+      ['a value added to a rule', [{ ...support, in: ['support', 'sales', 'success'] }, operators]],
+      ['a value taken out of a rule', [{ ...support, in: ['sales'] }, operators]],
+      ['another claim in a rule', [{ ...support, claim: 'department' }, operators]],
+      ['a rule added', [...rules, { claim: 'team', in: ['success'], scopes }]],
+      ['a rule taken out', [operators]],
+      ['another order', [operators, support]],
+      ['an empty list', []],
+      ['no rules', undefined],
+    ])('takes %s from a registry admin only', async (_change, changed) => {
+      const registry = await activeEntry();
+
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules: changed }))).toEqual(
+        onlyAnAdministrator,
+      );
+      expect(await registry.get(admin(), 'acme')).toMatchObject({ rules, status: 'active', version: 2 });
+      expect(await problemsOf(registry.update(admin(), 'acme', { rules: changed }))).toBe('accepted');
+    });
+
+    it('takes the first rules of an entry without any from a registry admin only', async () => {
+      const registry = await activeEntry({});
+
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules }))).toEqual(onlyAnAdministrator);
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { maxAgents: 5 }))).toBe('accepted');
+      expect(await problemsOf(registry.update(admin(), 'acme', { rules }))).toBe('accepted');
+    });
+
+    it('lets a tenant admin take a scope out of them, and send them unchanged with another field', async () => {
+      const registry = await activeEntry();
+      const readOnly = [support, { ...operators, scopes: ['tickets:read'] }];
+
+      expect(await problemsOf(registry.update(tenantAdmin('A'), 'acme', { rules, maxAgents: 5 }))).toBe('accepted');
+      expect(
+        await registry.update(tenantAdmin('A'), 'acme', { scopes: ['tickets:read'], rules: readOnly }),
+      ).toMatchObject({ rules: readOnly, status: 'active' });
+    });
+
+    it('takes any valid rules from a tenant admin while the entry is pending or disabled', async () => {
+      const { registry } = await harness();
+      const changed = [operators];
+      await registry.add(tenantAdmin('A'), tenantEntry({ scopes, rules }));
+
+      expect(await registry.update(tenantAdmin('A'), 'acme', { rules: changed })).toMatchObject({ status: 'pending' });
+      await registry.approve(admin(), 'acme');
+      await registry.disable(tenantAdmin('A'), 'acme');
+      expect(await registry.update(tenantAdmin('A'), 'acme', { rules })).toMatchObject({ rules, status: 'disabled' });
+      expect(await registry.approve(admin(), 'acme')).toMatchObject({ rules, status: 'active' });
+    });
+  });
+
   it('never adds a removed id again, nor a static one', async () => {
     const { registry, store } = await harness({
       staticEntries: [{ profile: 'wag', id: 'static', issuer: 'https://static.example.com', jwks: { keys: [] } }],

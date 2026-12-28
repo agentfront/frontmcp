@@ -93,7 +93,8 @@ export interface WagRegistryEntryInput {
 }
 
 /**
- * The fields `update` may change: every input field but `id`, `issuer`, `match` and `tenant`.
+ * The fields `update` may change: every input field but `id`, `issuer`, `match` and `tenant`. In an active entry, only a
+ * registry administrator adds `scopes`, or changes `rules` other than by taking scopes out of them.
  * @experimental
  */
 export type WagRegistryEntryPatch = Partial<Omit<WagRegistryEntryInput, 'id' | 'issuer' | 'match' | 'tenant'>>;
