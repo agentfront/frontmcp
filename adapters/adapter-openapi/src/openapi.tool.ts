@@ -42,7 +42,12 @@ type JsonSchema = JSONSchema.JSONSchema;
  * @param logger - Logger instance
  * @returns FrontMCP tool
  */
-export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiAdapterOptions, logger: FrontMcpLogger) {
+export function createOpenApiTool(
+  openapiTool: McpOpenAPITool,
+  options: OpenApiAdapterOptions,
+  logger: FrontMcpLogger,
+  documentCookies?: ReadonlySet<string>,
+) {
   // Cast metadata to extended type (includes adapter-added fields)
   const metadata = openapiTool.metadata as ExtendedToolMetadata;
 
@@ -183,6 +188,7 @@ export function createOpenApiTool(openapiTool: McpOpenAPITool, options: OpenApiA
     const security = await resolveToolSecurity(openapiTool, ctx, options, {
       input: injectedInput,
       deferCredentialCheck: true,
+      documentCookies,
     });
 
     // 3. Build request from mapper (now uses injectedInput)

@@ -11,6 +11,7 @@ import {
 
 import { PublicMcpError, type FrontMcpContext } from '@frontmcp/sdk';
 
+import { holdsCredential, mergeSecurity, resolveCallerCredentials } from './openapi.call-credentials';
 import type { OpenApiAdapterOptions } from './openapi.types';
 
 /**
@@ -50,6 +51,16 @@ export async function createSecurityContextFromAuth(
     'securityResolver' | 'authProviderMapper' | 'staticAuth' | 'passthroughCallerToken'
   >,
 ): Promise<SecurityContext> {
+  return securityContextOf(tool, ctx, options, new Map());
+}
+
+/** The merged context; `returned` gets what each function of `authProviderMapper` returned, by security scheme. */
+async function securityContextOf(
+  tool: McpOpenAPITool,
+  ctx: FrontMcpContext,
+  options: Parameters<typeof createSecurityContextFromAuth>[2],
+  returned: Map<string, string>,
+): Promise<SecurityContext> {
   // 1. Use custom security resolver if provided (highest priority)
   if (options.securityResolver) {
     return await options.securityResolver(tool, ctx);
@@ -70,7 +81,9 @@ export async function createSecurityContextFromAuth(
     // Map each security scheme to its auth provider
     // Process all schemes - first matching token for each auth type (jwt, apiKey, basic, oauth2Token)
     for (const scheme of securitySchemes) {
-      const authExtractor = options.authProviderMapper[scheme];
+      const given = options.authProviderMapper[scheme];
+      // Every object has a `toString`, which is no function for a scheme of that name
+      const authExtractor = given === Reflect.get(Object.prototype, scheme) ? undefined : given;
       if (authExtractor) {
         try {
           const token = authExtractor(ctx);
@@ -91,6 +104,7 @@ export async function createSecurityContextFromAuth(
           }
 
           if (token) {
+            returned.set(scheme, token);
             // Route token to correct context field based on scheme type
             // Look up the scheme info from the mapper to determine type
             const schemeMapper = tool.mapper.find((m) => m.security?.scheme === scheme);
@@ -280,10 +294,21 @@ function headerCredentialSource(
   options: Pick<OpenApiAdapterOptions, 'additionalHeaders' | 'headersMapper'>,
 ): 'static' | 'per-request' | undefined {
   if (!parameter) return undefined;
-  const staticHeaders = new Headers(options.additionalHeaders ?? {});
-  if (carriesSchemeParameter(parameter, new URL('http://startup.invalid/'), staticHeaders)) return 'static';
+  if (isInAdditionalHeaders(parameter, options)) return 'static';
   if (options.headersMapper && (parameter.type === 'header' || parameter.type === 'cookie')) return 'per-request';
   return undefined;
+}
+
+/** Whether `additionalHeaders` have the credential of an entry; `false` only if they replace it with none. */
+function isInAdditionalHeaders(
+  entry: ParameterMapper,
+  options: Pick<OpenApiAdapterOptions, 'additionalHeaders'>,
+): boolean | undefined {
+  const headers = new Headers(options.additionalHeaders ?? {});
+  const value = entry.type === 'query' ? null : headers.get(entry.type === 'cookie' ? 'cookie' : entry.key);
+  if (value === null) return undefined;
+  if (carriesSchemeParameter(entry, new URL('http://startup.invalid/'), headers)) return true;
+  return entry.type === 'cookie' || !holdsCredential(value) ? false : undefined;
 }
 
 /**
@@ -379,7 +404,9 @@ function authenticationRequiredError(tool: McpOpenAPITool): Error {
 
 /** The mapper entries of an operation's security schemes. */
 function requiredSecurityOf(tool: McpOpenAPITool): SecurityParameterInfo[] {
-  return tool.mapper.flatMap((mapper) => (mapper.security && mapper.required === true ? [mapper.security] : []));
+  return tool.mapper.flatMap(({ security, required }) =>
+    security && (required === true || security.alternatives) ? [security] : [],
+  );
 }
 
 /**
@@ -398,16 +425,16 @@ function authorizationSchemeOf(security: SecurityParameterInfo | undefined): str
  * no HTTP Basic credential. A header API key only has to be present.
  */
 function carriesSchemeParameter(mapper: ParameterMapper, url: URL, headers: Headers): boolean {
-  if (mapper.type === 'query') return !!url.searchParams.get(mapper.key);
+  if (mapper.type === 'query') return holdsCredential(url.searchParams.get(mapper.key) ?? '');
   if (mapper.type === 'cookie') {
     return (headers.get('cookie') ?? '').split(';').some((pair) => {
       const [name, ...value] = pair.trim().split('=');
-      return name === mapper.key && value.join('=') !== '';
+      return name === mapper.key && holdsCredential(value.join('='));
     });
   }
   if (mapper.type !== 'header') return false;
   const value = headers.get(mapper.key)?.trim();
-  if (!value) return false;
+  if (!value || !holdsCredential(value)) return false;
   const scheme = authorizationSchemeOf(mapper.security);
   if (!scheme) return true;
   const space = value.indexOf(' ');
@@ -669,6 +696,8 @@ export interface ResolveToolSecurityRequest {
    * no credential: a header those set, or an input credential, may still supply it.
    */
   deferCredentialCheck?: boolean;
+  /** The cookie names of the API key schemes in the document (`cookieKeysOf`). */
+  documentCookies?: ReadonlySet<string>;
 }
 
 /**
@@ -692,11 +721,14 @@ export async function resolveToolSecurity(
     | 'passthroughCallerToken'
     | 'generateOptions'
     | 'securitySchemesInInput'
+    | 'additionalHeaders'
+    | 'headersMapper'
   >,
   request: ResolveToolSecurityRequest = {},
 ): Promise<ResolvedSecurity> {
   const securityResolver = new SecurityResolver();
-  const securityContext = await createSecurityContextFromAuth(tool, ctx, options);
+  const returned = new Map<string, string>();
+  const securityContext = await securityContextOf(tool, ctx, options, returned);
 
   // Validate that we have auth for this tool
   const hasAuth =
@@ -715,31 +747,29 @@ export async function resolveToolSecurity(
   // Credentials the tool input carries for its schemes (`includeSecurityInInput`,
   // `securitySchemesInInput`) count like any other, but only where the server supplies none: the
   // model chooses them. `additionalHeaders` and `headersMapper` set their headers over these too.
-  const fromInput = request.input
-    ? await resolveInputSecurity(tool, request.input, options, securityResolver)
-    : undefined;
-  const hasInputCredential =
-    !!fromInput &&
-    Object.keys(fromInput.headers).length +
-      Object.keys(fromInput.query).length +
-      Object.keys(fromInput.cookies).length >
-      0;
+  const fromInput = await resolveInputSecurity(tool, request.input ?? {}, options, securityResolver);
 
   // A credential may still not fit the operation's schemes (a bearer token for an API-key scheme),
   // and a header `additionalHeaders` or `headersMapper` sets may supply one: a caller that builds the
   // request checks it with `assertRequestHasCredential` and defers this check.
-  if (requiresSecurity && !hasAuth && !hasInputCredential && !request.deferCredentialCheck) {
+  if (requiresSecurity && !hasAuth && fromInput.size === 0 && !request.deferCredentialCheck) {
     throw authenticationRequiredError(tool);
   }
 
+  if (returned.size > 0) {
+    const chosen = await resolveCallerCredentials(tool.mapper, {
+      returned,
+      staticAuth: options.staticAuth ?? {},
+      fromInput,
+      isInHeaders: (entry) => isInAdditionalHeaders(entry, options),
+      canBeCompleted: options.headersMapper !== undefined,
+      documentCookies: request.documentCookies ?? new Set(),
+    });
+    if (!chosen) throw authenticationRequiredError(tool);
+    return chosen;
+  }
   const resolved = await securityResolver.resolve(tool.mapper, securityContext);
-  if (!fromInput) return resolved;
-  return {
-    ...resolved,
-    headers: { ...fromInput.headers, ...resolved.headers },
-    query: { ...fromInput.query, ...resolved.query },
-    cookies: { ...fromInput.cookies, ...resolved.cookies },
-  };
+  return [...fromInput.values()].reduceRight((merged, input) => mergeSecurity(merged, input), resolved);
 }
 
 /**
@@ -764,6 +794,18 @@ function isInputScheme(
   return schemes === 'all' || schemes.has(scheme);
 }
 
+/** The cookie names of the API key schemes in a document, also of those that no operation of a tool takes. */
+export function cookieKeysOf(document: unknown): Set<string> {
+  const { components } = (document ?? {}) as { components?: { securitySchemes?: Record<string, DocumentedScheme> } };
+  const schemes = Object.values(components?.securitySchemes ?? {});
+  return new Set(schemes.flatMap((scheme) => (scheme?.in === 'cookie' && scheme.name ? [scheme.name] : [])));
+}
+
+interface DocumentedScheme {
+  in?: string;
+  name?: string;
+}
+
 /** The credential a scheme reads, for a value the tool input carries (a leading `Bearer ` / `Basic ` is dropped). */
 function inputCredentialContext(security: SecurityParameterInfo, value: string): SecurityContext | undefined {
   const bare = value.replace(/^(?:bearer|basic)\s+/i, '');
@@ -782,7 +824,8 @@ function inputCredentialContext(security: SecurityParameterInfo, value: string):
 /**
  * The credentials the tool input carries for the schemes `generateOptions.includeSecurityInInput`
  * or `securitySchemesInInput` put there (as an argument named after the scheme), resolved into the
- * header, query parameter or cookie each scheme uses, as a credential from any other source is.
+ * header, query parameter or cookie each scheme uses, as a credential from any other source is. By the name of the
+ * scheme; one that nothing is placed for, or no credential such as `Bearer `, is left out.
  *
  * @throws PublicMcpError `INVALID_HEADER_VALUE` for a credential its header or cookie can't carry, or one with control
  * characters
@@ -792,8 +835,8 @@ async function resolveInputSecurity(
   input: Record<string, unknown>,
   options: Pick<OpenApiAdapterOptions, 'generateOptions' | 'securitySchemesInInput'>,
   securityResolver: SecurityResolver,
-): Promise<ResolvedSecurity> {
-  const resolved: ResolvedSecurity = { headers: {}, query: {}, cookies: {} };
+): Promise<Map<string, ResolvedSecurity>> {
+  const fromInput = new Map<string, ResolvedSecurity>();
   for (const mapper of tool.mapper) {
     const security = mapper.security;
     if (!security || !isInputScheme(security.scheme, options)) continue;
@@ -810,9 +853,8 @@ async function resolveInputSecurity(
       if (error instanceof RequestBuildError) refuse(`contains characters a ${mapper.type} cannot carry`);
       throw error;
     });
-    Object.assign(resolved.headers, one.headers);
-    Object.assign(resolved.query, one.query);
-    Object.assign(resolved.cookies, one.cookies);
+    const texts = Object.values({ ...one.headers, ...one.query, ...one.cookies });
+    if (texts.some(holdsCredential)) fromInput.set(security.scheme, one);
   }
-  return resolved;
+  return fromInput;
 }
