@@ -6268,3 +6268,26 @@ const events = { webhook: { delivery: { maxAttempts: 5, backoffMs: 1000 } } };
 ```
 
 **Automatic fix:** no
+
+## BC2-353: Which credential is sent where an OpenAPI operation offers several
+
+**Package:** `@frontmcp/adapter-openapi` | **Category:** change | **Severity:** low
+
+With `authProviderMapper`, an operation with alternatives gets the credential of one alternative: the first one in the document for which the functions return every credential, or else the first one with a value of theirs that the other sources complete. For an API that needs an app key with every request, set it in `additionalHeaders`. An operation that needs several API keys gets each of them, and the value for an `openIdConnect` scheme is sent as a bearer token. All of this holds from 1.15.12 on too. To change: compare the credentials that the API gets for the operations with more than one entry in `security`. Where it needs two together, name both in one requirement of the document, with `loadOptions.overlays` if it is not yours, or set the one that is the same for every caller in `additionalHeaders`.
+
+**Before:**
+
+```typescript
+// security: [{ UserToken: [] }, { AppKey: [] }]
+OpenapiAdapter.init({ name: 'desk', url, baseUrl, authProviderMapper: { UserToken: tokenOf, AppKey: () => appKey } });
+```
+
+**After:**
+
+```typescript
+// 2.0 sends one of the two; a key that the API needs with every request goes into additionalHeaders
+const additionalHeaders = { 'X-App-Key': appKey };
+OpenapiAdapter.init({ name: 'desk', url, baseUrl, additionalHeaders, authProviderMapper: { UserToken: tokenOf } });
+```
+
+**Automatic fix:** no
