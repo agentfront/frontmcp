@@ -23,6 +23,7 @@ import type { ToolInputTransform } from './openapi.injected-places';
 import { shortened } from './openapi.names';
 import { outputSchemaOf } from './openapi.output-schema';
 import {
+  cookieKeysOf,
   formatMissingSecurityMappingsError,
   inputSecuritySchemes,
   validateSecurityConfiguration,
@@ -304,7 +305,10 @@ export default class OpenapiAdapter extends DynamicAdapter<OpenApiAdapterOptions
     }
 
     // Convert OpenAPI tools to FrontMCP tools
-    const tools = transformedTools.map((openapiTool) => createOpenApiTool(openapiTool, this.options, this.logger));
+    const documentCookies = cookieKeysOf(this.generator.getDocument?.());
+    const tools = transformedTools.map((openapiTool) =>
+      createOpenApiTool(openapiTool, this.options, this.logger, documentCookies),
+    );
 
     return { tools };
   }

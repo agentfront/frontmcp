@@ -403,8 +403,15 @@ The adapter resolves authentication in this order:
 1. **Custom `securityResolver`** (highest priority) - Full control per tool
 2. **`authProviderMapper`** with `securitySchemesInInput` - Hybrid: some from input, some from context
 3. **`authProviderMapper`** - Map security schemes to auth providers
-4. **`staticAuth`** - Static credentials; with an `authProviderMapper`, fills every credential no mapper function returned (a mapped value wins)
+4. **`staticAuth`** - Static credentials; with an `authProviderMapper`, fills what the operation still needs (a mapped value wins)
 5. **`passthroughCallerToken: true`** - Uses `ctx.authInfo.token` when nothing above supplied a credential (off by default: no credentials are sent). Never reached when `staticAuth` is set. It fills only HTTP bearer schemes: it also covers such a scheme when it has no `authProviderMapper` entry (otherwise refused at startup, unless `additionalHeaders` carries its credential or `headersMapper` may set it for a header or cookie scheme), never an API key, basic, OAuth2 or OpenID Connect scheme. An operation is sent only with a credential for one of its own schemes, from any of these, the tool input, `additionalHeaders` or `headersMapper`. A tool-input credential is used for a scheme only when none of the others supplies one: the model chooses it
+
+With `authProviderMapper`, an operation with alternatives gets the credential of one alternative. For an API that needs an
+app key with every request, set it in `additionalHeaders`. They are added after the credentials: one with the name of a
+credential's header replaces the credential. A `headersMapper` runs after both.
+Cookies in `staticAuth.cookies` that no security scheme of the document names go out with every request, also beside the
+credential of a caller, except one whose name a returned `Cookie` header already has. Keep the session cookie of an
+account out of them unless a cookie scheme names it.
 
 **Note:** When using `securitySchemesInInput`, only the specified schemes appear in the tool's input schema. All other schemes must have mappings in `authProviderMapper` or will use the default resolution.
 

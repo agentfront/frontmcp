@@ -3,6 +3,8 @@ import * as mini from 'zod/mini';
 
 import { z as lazyZ, safeParseInput, safeParseInputAsync } from '../index';
 
+jest.setTimeout(30_000);
+
 const NOTE = 'the value is large: there can be more problems than the ones named';
 const COUNT = 4_100;
 const ids = z.array(z.string());

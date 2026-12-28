@@ -21,11 +21,11 @@ import {
 // Mock mcp-from-openapi
 jest.mock('mcp-from-openapi', () => ({
   SecurityResolver: jest.fn().mockImplementation(() => ({
-    resolve: jest.fn().mockResolvedValue({
+    resolve: jest.fn().mockImplementation(async (mappers: { type: string; key: string }[]) => ({
       headers: {},
-      query: {},
+      query: Object.fromEntries(mappers.flatMap(({ type, key }) => (type === 'query' ? [[key, 'credential']] : []))),
       cookies: {},
-    }),
+    })),
   })),
   createSecurityContext: jest.fn((context) => context),
 }));
