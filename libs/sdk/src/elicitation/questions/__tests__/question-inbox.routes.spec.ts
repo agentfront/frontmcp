@@ -331,7 +331,7 @@ describe('printQuestionInboxLink', () => {
     (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'test';
     try {
       expect(() => printQuestionInboxLink(context({ user: { sub: 'alice' } }, { inboxLinks: 'stderr' }))).toThrow(
-        /code of LoopbackTokenAuth\.createCode\(\{ subject/,
+        /code of LoopbackTokenAuth\.createCode\(\{ subject.*only where one Durable Object serves every request/,
       );
       expect(printed).toEqual([]);
     } finally {

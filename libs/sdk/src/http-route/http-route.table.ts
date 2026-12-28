@@ -123,6 +123,10 @@ function printSignInToken(token: string, startupToken: PeopleStartupToken | unde
   else console.warn(message);
 }
 
+const CODES_WITHOUT_SHARED_STORE =
+  'createCode({ subject }), which works only where one Durable Object serves every request; otherwise keep the ' +
+  'questions in D1 or a Durable Object store (elicitation.persistent.storage)';
+
 /** Says that the sign-in token is not printed where stderr is a log, and which method makes codes there. */
 function sayTokenIsNotPrinted(startupToken: PeopleStartupToken | undefined, makeCode: string, logger: Scope['logger']) {
   if (startupToken === 'off') return;
@@ -171,7 +175,7 @@ async function createPeopleAuth(
     });
   }
   const token = auth.takeToken();
-  if (isEdgeRuntime()) sayTokenIsNotPrinted(parsed.data.startupToken, 'createCode({ subject })', logger);
+  if (isEdgeRuntime()) sayTokenIsNotPrinted(parsed.data.startupToken, CODES_WITHOUT_SHARED_STORE, logger);
   else if (token) printSignInToken(token, parsed.data.startupToken, logger);
   return auth;
 }

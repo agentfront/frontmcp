@@ -4721,7 +4721,9 @@ questions in Cloudflare D1 or a Durable Object store:
 const { code } = await this.get(LoopbackTokenAuth).issueCode({ subject: questionSubjectOf(this.context.authInfo) });
 ```
 
-With another store, such as the SQLite of a Durable Object, `createCode()` takes the same argument, without `await`.
+With another store, such as the SQLite of a Durable Object, `createCode()` takes the same argument, without `await`. That
+code works only where one Durable Object serves every request; otherwise keep the questions in D1 or a Durable Object
+store.
 
 **Verify:** the person signs in at `/_frontmcp/people/login` with the code, and the log holds no token and no link.
 

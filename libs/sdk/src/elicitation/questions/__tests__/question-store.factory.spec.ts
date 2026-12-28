@@ -312,6 +312,10 @@ describe('elicitation.persistent options', () => {
       'elicitation.persistent: storage.cloudflareD1: cloudflareD1 has no key "bindings"',
     ],
     [
+      { storage: { type: 'cloudflare-d1', tables: 'questions' } },
+      /storage has no key "tables"\. Its keys are type, redis, sqlite, cloudflareD1, cloudflareDurableObject$/,
+    ],
+    [
       { storage: { type: 'cloudflare-d1', cloudflareDurableObject: {} } },
       "elicitation.persistent: storage.type is 'cloudflare-d1', so storage takes no cloudflareDurableObject",
     ],

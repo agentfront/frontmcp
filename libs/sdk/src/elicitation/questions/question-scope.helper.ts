@@ -43,8 +43,8 @@ const questionsStorageSchema = z
       context.addIssue({ code: 'custom', path: ['keyPrefix'], message });
     }
     for (const { path, message } of cloudflareStorageSchema.safeParse(storage).error?.issues ?? []) {
-      const field = path.length > 0 ? `storage.${path.join('.')}: ` : '';
-      context.addIssue({ code: 'custom', path, message: field + message });
+      const text = path.length > 0 ? `storage.${path.join('.')}: ${message}` : message.replace(', keyPrefix', '');
+      context.addIssue({ code: 'custom', path, message: text });
     }
   });
 

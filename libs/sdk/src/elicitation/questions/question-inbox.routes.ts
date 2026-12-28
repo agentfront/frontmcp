@@ -68,9 +68,13 @@ export function printQuestionInboxLink(context: ExecutionContextBase): { expires
   if (!questions) throw new ElicitationNotSupportedError('The question inbox needs elicitation.persistent');
   if (questions.cloudflareStorage || isEdgeRuntime()) {
     const makeCode = questions.cloudflareStorage ? 'await LoopbackTokenAuth.issueCode' : 'LoopbackTokenAuth.createCode';
+    const limit = questions.cloudflareStorage
+      ? ''
+      : '. It works only where one Durable Object serves every request; otherwise keep the questions in D1 or a ' +
+        'Durable Object store (elicitation.persistent.storage)';
     throw new ElicitationNotSupportedError(
       "An edge runtime has no terminal to print an inbox link on, and its stderr is a log: send the caller's person a " +
-        `code of ${makeCode}({ subject: questionSubjectOf(authInfo) }) yourself`,
+        `code of ${makeCode}({ subject: questionSubjectOf(authInfo) }) yourself${limit}`,
     );
   }
   if (questions.inboxLinks === 'off') {

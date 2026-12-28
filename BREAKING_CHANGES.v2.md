@@ -6421,7 +6421,7 @@ On an edge runtime, such as a Cloudflare Worker or its Durable Objects, stderr i
 - The start logs that the token is not printed, and names the method that makes sign-in codes: a warning with `startupToken: 'stderr'`, else at level `info`.
 - `printQuestionInboxLink()` fails with `ElicitationNotSupportedError`, which names the same method.
 
-Make a code in a tool or a route of your own, and send it to the person yourself, such as by email or chat. The person enters it at `/_frontmcp/people/login`. With persistent questions in Cloudflare D1 or a Durable Object store, use `await this.get(LoopbackTokenAuth).issueCode({ subject })`; with another store, such as the SQLite of a Durable Object, `this.get(LoopbackTokenAuth).createCode({ subject })`. On Node.js both options work as documented.
+Make a code in a tool or a route of your own, and send it to the person yourself, such as by email or chat. The person enters it at `/_frontmcp/people/login`. With persistent questions in Cloudflare D1 or a Durable Object store, use `await this.get(LoopbackTokenAuth).issueCode({ subject })`; with another store, such as the SQLite of a Durable Object, `this.get(LoopbackTokenAuth).createCode({ subject })`. That code works only where one Durable Object serves every request; otherwise keep the questions in D1 or a Durable Object store. On Node.js both options work as documented.
 
 **Before:**
 
@@ -6433,7 +6433,7 @@ printQuestionInboxLink(this); // inboxLinks: 'stderr'
 
 ```typescript
 const subject = questionSubjectOf(this.context.authInfo);
-const { code } = this.get(LoopbackTokenAuth).createCode({ subject });
+const { code } = await this.get(LoopbackTokenAuth).issueCode({ subject }); // questions in D1 or a Durable Object store
 await sendToPerson(subject, code); // your own mail or chat
 ```
 

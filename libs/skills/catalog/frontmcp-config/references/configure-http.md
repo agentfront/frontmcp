@@ -634,7 +634,8 @@ The sign-in routes are `POST /_frontmcp/people/code` (with `Authorization: Beare
 The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never), and
 never on an edge runtime, whose stderr is a log. Tools make codes with `this.get(LoopbackTokenAuth).createCode()` either
 way, or with `await this.get(LoopbackTokenAuth).issueCode()` where persistent questions are in Cloudflare D1 or a Durable
-Object: codes and sessions are kept there too, and `createCode()` fails.
+Object: codes and sessions are kept there too, and `createCode()` fails. On an edge runtime without such a store, a code
+works only where one Durable Object serves every request.
 Sessions are kept in the server's `redis` (under its `keyPrefix`), else its `sqlite`, else a Redis or SQLite
 `auth.tokenStorage`, so a restart signs no one out; without any of them (or with `store: false`) they live in memory,
 and startup warns unless `store: false` is set.
