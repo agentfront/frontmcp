@@ -2404,7 +2404,7 @@ const client = await connect(config); // without it: MissingPackageError naming 
 
 **Package:** `frontmcp` | **Category:** change | **Severity:** low
 
-In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `dependencies`, although the project it writes imports nothing from it: a production install carried the OpenAPI adapter's tooling (`mcp-from-openapi`, the JSON Schema reference parser, `js-yaml`) for nothing. In 2.0 the scaffold leaves it out. Existing projects are not changed. To prepare: nothing for a new project. When you add an adapter such as `OpenapiAdapter`, install the package first: `npm i @frontmcp/adapters`. Until then, an import of it fails to compile with `Cannot find module '@frontmcp/adapters'`.
+In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `dependencies`, although the project it writes imports nothing from it: a production install carried the OpenAPI adapter's tooling (`mcp-from-openapi`, the JSON Schema reference parser, `js-yaml`) for nothing. In 2.0 the scaffold leaves it out. Existing projects are not changed. To prepare: nothing for a new project. When you use `OpenapiAdapter`, install its package first, `npm i @frontmcp/adapter-openapi`, and import it from there. `@frontmcp/adapters` is deprecated (BC2-380): it still works, but an import of it fails to compile with `Cannot find module '@frontmcp/adapters'` until the project lists it.
 
 **Before:**
 
@@ -2416,7 +2416,7 @@ In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `depe
 **After:**
 
 ```json
-// 2.0: add @frontmcp/adapters when an app uses an adapter
+// 2.0: add @frontmcp/adapter-openapi when an app uses OpenapiAdapter
 { "dependencies": { "@frontmcp/sdk": "2.0.0" } }
 ```
 
@@ -6842,6 +6842,30 @@ function providerTokensOf(session: StoredSession) {
 ```typescript
 // in a tool
 const token = await this.orchestration.getToken('google');
+```
+
+**Automatic fix:** no
+
+## BC2-380: @frontmcp/adapters is deprecated
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it.
+
+Install the package you use and change the import. The names stay the same.
+
+**Before:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapters';
+import { Hs256AuditSigner } from '@frontmcp/adapters/skills';
+```
+
+**After:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
+import { Hs256AuditSigner } from '@frontmcp/skill-bundles';
 ```
 
 **Automatic fix:** no

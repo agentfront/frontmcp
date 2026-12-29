@@ -1,7 +1,7 @@
 // file: libs/skill-bundles/src/source-options.ts
 //
 // Source-layer configuration schemas extracted from plugin-skilled-openapi so
-// they ship with the standalone Skills Adapter. The plugin's higher-level
+// they ship with this package. The plugin's higher-level
 // options (outbound/SSRF, credentials) re-import what they need from here.
 
 import { z } from '@frontmcp/lazy-zod';

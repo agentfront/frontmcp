@@ -9,7 +9,7 @@ module.exports = {
     '^@frontmcp/sdk$': '<rootDir>/../../libs/sdk/src/index.ts',
     '^@frontmcp/adapter-openapi$': '<rootDir>/../../adapters/adapter-openapi/src/index.ts',
     '^@frontmcp/adapter-openapi/output-schema$': '<rootDir>/../../adapters/adapter-openapi/src/output-schema.ts',
-    '^@frontmcp/adapters/openapi$': '<rootDir>/../../libs/adapters/src/openapi/index.ts',
+    // The old name of skill-bundles, which a spec can still import
     '^@frontmcp/adapters/skills$': '<rootDir>/../../libs/adapters/src/skills/index.ts',
     '^@frontmcp/skill-bundles$': '<rootDir>/../../libs/skill-bundles/src/index.ts',
     '^@frontmcp/auth$': '<rootDir>/../../libs/auth/src/index.ts',

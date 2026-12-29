@@ -3,10 +3,10 @@
 // Once a refresh applies the bundle they list its skills with bundleVersion, and connected clients are told.
 import 'reflect-metadata';
 
-import type { BundleCacheStore, ResolvedBundle } from '@frontmcp/adapters/skills';
 import { McpError } from '@frontmcp/protocol';
 import { Client } from '@frontmcp/protocol/client';
 import { connect, createInMemoryServer, FrontMcpInstance, LogLevel, z, type DirectClient } from '@frontmcp/sdk';
+import type { BundleCacheStore, ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin, type BundleSyncOutcome } from '../index';
 import { SKILLED_OPENAPI_RUNTIME_DEPS_TOKEN, type SkilledOpenApiRuntimeDeps } from '../skilled-openapi.plugin';

@@ -1,4 +1,4 @@
-import { type SecurityContext } from '@frontmcp/adapters/openapi';
+import { type SecurityContext } from '@frontmcp/adapter-openapi';
 import { base64Decode } from '@frontmcp/utils';
 
 /** A credential with its scheme, as in `Bearer <token>` or `Basic <pair>`. */

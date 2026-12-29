@@ -1,27 +1,27 @@
 // file: plugins/plugin-skilled-openapi/src/skilled-openapi.types.ts
 
-import { bundleSourceSchema, signatureKeySchema } from '@frontmcp/adapters/skills';
 import { z } from '@frontmcp/lazy-zod';
+import { bundleSourceSchema, signatureKeySchema } from '@frontmcp/skill-bundles';
 
 import { vaultRefListedTwiceMessage } from './skilled-openapi.errors';
 
-// Re-export source-layer schemas/types from the Skills Adapter so existing
+// Re-export source-layer schemas/types from `@frontmcp/skill-bundles` so existing
 // consumers of @frontmcp/plugin-skilled-openapi keep working without a code
-// change. New code should import these directly from @frontmcp/adapters/skills.
+// change. New code should import these directly from @frontmcp/skill-bundles.
 export {
   bundleSourceSchema,
   npmSourceSchema,
   saasSourceSchema,
   signatureKeySchema,
   staticSourceSchema,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 export type {
   BundleSourceOptions,
   NpmSourceOptions,
   SaasSourceOptions,
   SignatureKey,
   StaticSourceOptions,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 
 // ─── Outbound execution / SSRF ─────────────────────────────────────────────
 

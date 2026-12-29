@@ -17,7 +17,7 @@ import 'reflect-metadata';
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
-import { BundleStore } from '@frontmcp/adapters/skills';
+import { BundleStore } from '@frontmcp/skill-bundles';
 
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';
 import SkilledOpenApiPlugin, {

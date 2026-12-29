@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 
-import type { ResolvedBundle } from '@frontmcp/adapters/skills';
 import type { CallToolResult } from '@frontmcp/protocol';
+import type { ResolvedBundle } from '@frontmcp/skill-bundles';
 import { McpTestClient, TestServer, TestTokenFactory } from '@frontmcp/testing';
 import { writeFile } from '@frontmcp/utils';
 

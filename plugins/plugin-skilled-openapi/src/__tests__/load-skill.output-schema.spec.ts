@@ -5,10 +5,10 @@
  */
 import 'reflect-metadata';
 
-import { compileSkilledBundleFromOpenApi } from '@frontmcp/adapters/skills';
 import { AjvJsonSchemaValidator } from '@frontmcp/protocol';
 import { Client } from '@frontmcp/protocol/client';
 import { createInMemoryServer, FrontMcpInstance, LogLevel } from '@frontmcp/sdk';
+import { compileSkilledBundleFromOpenApi } from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin } from '../index';
 

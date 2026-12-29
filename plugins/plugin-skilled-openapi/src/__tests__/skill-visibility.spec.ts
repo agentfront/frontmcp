@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 
-import type { ResolvedBundle } from '@frontmcp/adapters/skills';
 import type { ScopeEntry, SkillEntry } from '@frontmcp/sdk';
+import type { ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import { HiddenOpRegistry, type HiddenOpEntry } from '../registry/hidden-op.registry';
 import { AuthorityGuard } from '../security/authority-guard';

@@ -1,4 +1,3 @@
-import { type SkillAuditConfirmation } from '@frontmcp/adapters/skills';
 import { z } from '@frontmcp/lazy-zod';
 import {
   ElicitationDisabledError,
@@ -8,6 +7,7 @@ import {
   MissingClientCapabilityError,
   type ElicitResult,
 } from '@frontmcp/sdk';
+import { type SkillAuditConfirmation } from '@frontmcp/skill-bundles';
 import { escapeHiddenCharacters } from '@frontmcp/utils';
 
 import { type HiddenOpEntry, type HiddenOpRegistry, type OperationListings } from '../registry/hidden-op.registry';

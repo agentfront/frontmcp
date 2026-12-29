@@ -25,7 +25,7 @@ import {
   StorageAdapterAuditStore,
   verifyChain,
   type AuditTrustedKey,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 import { createStorage } from '@frontmcp/utils';
 
 function requireEnv(name: string): string {

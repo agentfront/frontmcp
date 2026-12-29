@@ -4,8 +4,9 @@
 - Primary publishable libraries are under the `@frontmcp/*` scope.
 - `libs/sdk`: core FrontMCP SDK.
 - `libs/cli`: command-line interface.
-- `libs/adapters`: framework adapters and integrations.
+- `adapters/*`: framework adapters, each a package of its own (`@frontmcp/adapter-openapi`).
 - `libs/skill-bundles`: skill bundle sources, store, signing, OpenAPI compiler and audit log.
+- `libs/adapters`: deprecated, re-exports `@frontmcp/adapter-openapi` and `@frontmcp/skill-bundles`.
 - `libs/plugins`: plugin system and extensions.
 - `libs/auth`: authentication, session management, credential vault, CIMD, and OAuth extensions.
 - `apps/demo`: demo application for development and testing.

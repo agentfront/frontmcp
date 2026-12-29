@@ -4,7 +4,6 @@
 // again, and a bundle rolled back to the one served change nothing and send nothing.
 import 'reflect-metadata';
 
-import type { BundleCacheStore, ResolvedBundle } from '@frontmcp/adapters/skills';
 import { Client } from '@frontmcp/protocol/client';
 import {
   createInMemoryServer,
@@ -13,6 +12,7 @@ import {
   LogLevel,
   type SkillRegistryInterface,
 } from '@frontmcp/sdk';
+import type { BundleCacheStore, ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import { type BundleSyncOutcome } from '../index';
 import SkilledOpenApiPlugin, { SKILLED_OPENAPI_RUNTIME_DEPS_TOKEN } from '../skilled-openapi.plugin';

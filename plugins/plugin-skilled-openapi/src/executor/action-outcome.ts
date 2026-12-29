@@ -1,4 +1,4 @@
-import type { AuthBinding } from '@frontmcp/adapters/skills';
+import type { AuthBinding } from '@frontmcp/skill-bundles';
 import { redactJson } from '@frontmcp/utils';
 
 import type { ErrorBodiesPolicy } from '../skilled-openapi.types';

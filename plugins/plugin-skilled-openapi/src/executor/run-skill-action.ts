@@ -1,6 +1,6 @@
-import { SkillAuditWriterToken, type SkillAuditWriter } from '@frontmcp/adapters/skills';
 import { type Token } from '@frontmcp/di';
 import { ScopeEntry, type FrontMcpLogger } from '@frontmcp/sdk';
+import { SkillAuditWriterToken, type SkillAuditWriter } from '@frontmcp/skill-bundles';
 
 import { type OperationListings } from '../registry/hidden-op.registry';
 import { AuthorityGuard } from '../security/authority-guard';

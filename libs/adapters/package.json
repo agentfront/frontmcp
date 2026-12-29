@@ -1,7 +1,7 @@
 {
   "name": "@frontmcp/adapters",
   "version": "2.0.0-rc.3",
-  "description": "Meta-package that installs and re-exports the FrontMCP adapters (OpenapiAdapter) and the skill bundle tools",
+  "description": "Deprecated: install @frontmcp/adapter-openapi or @frontmcp/skill-bundles instead, which this package re-exports",
   "author": "AgentFront <info@agentfront.dev>",
   "homepage": "https://frontmcp.dev/reference/adapters/openapi",
   "license": "Apache-2.0",

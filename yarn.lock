@@ -2732,7 +2732,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@frontmcp/adapters@npm:2.0.0-rc.3, @frontmcp/adapters@workspace:libs/adapters":
+"@frontmcp/adapters@workspace:libs/adapters":
   version: 0.0.0-use.local
   resolution: "@frontmcp/adapters@workspace:libs/adapters"
   dependencies:
@@ -3053,9 +3053,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@frontmcp/plugin-skilled-openapi@workspace:plugins/plugin-skilled-openapi"
   dependencies:
-    "@frontmcp/adapters": "npm:2.0.0-rc.3"
+    "@frontmcp/adapter-openapi": "npm:2.0.0-rc.3"
     "@frontmcp/auth": "npm:2.0.0-rc.3"
     "@frontmcp/sdk": "npm:2.0.0-rc.3"
+    "@frontmcp/skill-bundles": "npm:2.0.0-rc.3"
     "@frontmcp/utils": "npm:2.0.0-rc.3"
     reflect-metadata: "npm:^0.2.2"
   peerDependencies:

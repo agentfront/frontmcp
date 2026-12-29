@@ -7,8 +7,8 @@
 
 import 'reflect-metadata';
 
-import { BundleStore, SkillAuditWriterToken } from '@frontmcp/adapters/skills';
 import { ScopeEntry, type SkillContent } from '@frontmcp/sdk';
+import { BundleStore, SkillAuditWriterToken } from '@frontmcp/skill-bundles';
 
 import { MemoryCredentialResolver } from '../executor/credential-resolver';
 import { HiddenOpRegistry, type HiddenOpEntry } from '../registry/hidden-op.registry';

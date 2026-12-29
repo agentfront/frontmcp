@@ -61,7 +61,7 @@ setSkillAuditFactory(() => auditModule);
 | Audit log       | `SkillAuditWriter`, `Hs256AuditSigner`, `Rs256AuditSigner`, `MemoryAuditStore`, `StorageAdapterAuditStore`, `verifyChain` |
 | Deploy manifest | `deployManifestSchema`, `crossValidateManifest`, `buildFrontMcpConfigFromManifest`                                        |
 
-`@frontmcp/adapters/skills` re-exports all of it: the same classes and the same DI tokens, so a project can use both names.
+`@frontmcp/adapters/skills` is the deprecated name of this package. It still re-exports all of it: the same classes and the same DI tokens, so a project can use both names while it moves.
 
 ## Docs
 

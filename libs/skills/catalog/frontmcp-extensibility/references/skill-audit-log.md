@@ -6,7 +6,7 @@ tags: [extensibility, audit, skills, tamper-evident, signature, chain]
 
 # Skill Audit Log
 
-The `@frontmcp/adapters/skills` module provides a tamper-evident, hash-chained audit log for skill action executions. Each authority pass / authority fail / HTTP success / HTTP failure phase emitted by the skill-action executor (`run_workflow`'s `callTool`, `execute_action`, and a server's `this.callTool('<bundleId>.<operationId>')`, from `@frontmcp/plugin-skilled-openapi`) is signed and chained so any later mutation breaks signature verification. Capture is best-effort: a record whose signing or append fails, or that is dropped because the write queue is full, is not in the log; those cases are logged as `[skill-audit]` warnings and counted when `skillsConfig.audit.metrics` is set.
+The `@frontmcp/skill-bundles` module provides a tamper-evident, hash-chained audit log for skill action executions. Each authority pass / authority fail / HTTP success / HTTP failure phase emitted by the skill-action executor (`run_workflow`'s `callTool`, `execute_action`, and a server's `this.callTool('<bundleId>.<operationId>')`, from `@frontmcp/plugin-skilled-openapi`) is signed and chained so any later mutation breaks signature verification. Capture is best-effort: a record whose signing or append fails, or that is dropped because the write queue is full, is not in the log; those cases are logged as `[skill-audit]` warnings and counted when `skillsConfig.audit.metrics` is set.
 
 ## Architecture
 
@@ -82,10 +82,10 @@ In a `run_workflow`, each action call carries the workflow's answer: the calls o
 Wire the audit subsystem through `skillsConfig.audit` on `@FrontMcp`:
 
 ```typescript
-import * as auditModule from '@frontmcp/adapters/skills';
-import { createSkillAuditMetrics, Hs256AuditSigner, MemoryAuditStore } from '@frontmcp/adapters/skills';
 import { createCounter } from '@frontmcp/observability';
 import { FrontMcp, setSkillAuditFactory } from '@frontmcp/sdk';
+import * as auditModule from '@frontmcp/skill-bundles';
+import { createSkillAuditMetrics, Hs256AuditSigner, MemoryAuditStore } from '@frontmcp/skill-bundles';
 import { randomBytes } from '@frontmcp/utils';
 
 import { MainApp } from './main.app';
@@ -111,7 +111,7 @@ setSkillAuditFactory(() => auditModule);
 class Server {}
 ```
 
-`setSkillAuditFactory(factory)` takes a function with no arguments that returns the audit module. The SDK does **not** statically depend on `@frontmcp/adapters/skills` — this keeps the static dependency graph clean and works in Edge / CSP runtimes. From the module it reads `SkillAuditWriterToken`, `SkillAuditWriter`, `Hs256AuditSigner` and `MemoryAuditStore`, builds the writer itself as `new SkillAuditWriter(store, signer, logger, metrics, { subjectMode, subjectHashSecret })`, and registers it under `SkillAuditWriterToken`. `@frontmcp/plugin-skilled-openapi`, whose `run_workflow` is what writes the records, registers the module itself when it is constructed (a factory you registered is kept), so with the plugin installed `skillsConfig.audit` works without the call.
+`setSkillAuditFactory(factory)` takes a function with no arguments that returns the audit module. The SDK does **not** statically depend on `@frontmcp/skill-bundles` — this keeps the static dependency graph clean and works in Edge / CSP runtimes. From the module it reads `SkillAuditWriterToken`, `SkillAuditWriter`, `Hs256AuditSigner` and `MemoryAuditStore`, builds the writer itself as `new SkillAuditWriter(store, signer, logger, metrics, { subjectMode, subjectHashSecret })`, and registers it under `SkillAuditWriterToken`. `@frontmcp/plugin-skilled-openapi`, whose `run_workflow` is what writes the records, registers the module itself when it is constructed (a factory you registered is kept), so with the plugin installed `skillsConfig.audit` works without the call.
 
 `createSkillAuditMetrics({ createCounter })` turns any counter factory into the writer's metrics sink. With `createCounter` from `@frontmcp/observability`, a failed write increments `frontmcp_skills_audit_write_failures_total{reason}` (`sign`, `append`, `unexpected`) and a dropped record increments `frontmcp_skills_audit_dropped_total{reason}` (`queue-overflow`). Without `metrics`, failed and dropped writes surface only as `[skill-audit]` warnings in the server log.
 
@@ -149,7 +149,7 @@ Without a `signer`, the SDK builds an HS256 signer with a random, process-local 
 A custom signer implements `sign(record)`, `getKeyId()`, `getAlg()` and, optionally, `deriveKey(info, length)`: return an HKDF-derived key from the signer's own key material (never the material itself) so `subjectMode: 'hash'` can key its HMAC without `subjectHashSecret`.
 
 ```typescript
-import { Rs256AuditSigner } from '@frontmcp/adapters/skills';
+import { Rs256AuditSigner } from '@frontmcp/skill-bundles';
 
 // new Rs256AuditSigner(privateJwk, keyId): the private key is an RSA JWK (kty, n, e, d).
 const privateJwkJson = process.env.BUNDLE_SIGNING_PRIVATE_JWK;
@@ -167,7 +167,7 @@ If your key is stored as PEM, convert it to a JWK once, for example with Node's 
 | `StorageAdapterAuditStore` | Any `@frontmcp/utils` storage adapter (Redis, KV, SQLite) | Production       |
 
 ```typescript
-import { StorageAdapterAuditStore } from '@frontmcp/adapters/skills';
+import { StorageAdapterAuditStore } from '@frontmcp/skill-bundles';
 import { createStorage } from '@frontmcp/utils';
 
 // createStorage() returns a RootStorage, which is a StorageAdapter.
@@ -207,7 +207,7 @@ See [`custom-store`](../examples/skill-audit-log/custom-store.md) for an S3-back
 ## Verifying the Chain
 
 ```typescript
-import { defaultAuditSignatureVerifier, verifyChain, type AuditTrustedKey } from '@frontmcp/adapters/skills';
+import { defaultAuditSignatureVerifier, verifyChain, type AuditTrustedKey } from '@frontmcp/skill-bundles';
 
 // `read()` walks the chain in sequence order; pass `{ from, limit }` for
 // incremental verification in CI.
@@ -245,8 +245,8 @@ Without `previous`, the first record must be the chain's first (its `prevHash` i
 `SkillAuditWriterToken` is the DI token for the active writer. Plugins that need to emit additional audit records (e.g., a custom authority gate) can resolve it. A hook receives the flow, whose `scope` is protected and whose `get()` throws for a token nothing registered, so resolve the writer through the tool's execution context: `tryGet()` returns `undefined` when `skillsConfig.audit` is not enabled (no warning is logged for a token nothing registered).
 
 ```typescript
-import { SkillAuditWriterToken } from '@frontmcp/adapters/skills';
 import { Plugin, ToolHook, type FlowCtxOf } from '@frontmcp/sdk';
+import { SkillAuditWriterToken } from '@frontmcp/skill-bundles';
 
 @Plugin({ name: 'authority-audit' })
 export default class AuthorityAuditPlugin {

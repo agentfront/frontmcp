@@ -2,8 +2,8 @@
 // serves, unless the source allows a rollback; the cache keeps the bundle it serves.
 import 'reflect-metadata';
 
-import { BundleStore, type BundleCacheStore, type ResolvedBundle } from '@frontmcp/adapters/skills';
 import { createWebFetchHandler, FrontMcpInstance, LogLevel } from '@frontmcp/sdk';
+import { BundleStore, type BundleCacheStore, type ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin } from '../index';
 import { SKILLED_OPENAPI_RUNTIME_DEPS_TOKEN, type SkilledOpenApiRuntimeDeps } from '../skilled-openapi.plugin';

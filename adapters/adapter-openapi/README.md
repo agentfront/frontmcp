@@ -43,9 +43,9 @@ Parsing the spec, generating the tools and building the requests is done by [`mc
 
 ### From `@frontmcp/adapters`
 
-[`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters) installs this package and re-exports it: `@frontmcp/adapters` and `@frontmcp/adapters/openapi` give the same `OpenapiAdapter`, not a copy of it. An app that imports it from there needs no change.
+[`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters) is deprecated. It still installs this package and re-exports it: `@frontmcp/adapters` and `@frontmcp/adapters/openapi` give the same `OpenapiAdapter`, not a copy of it. Import it from `@frontmcp/adapter-openapi` instead; nothing else changes.
 
-`@frontmcp/adapter-openapi/output-schema` exports one function, `outputSchemaOf(tool)`, without the adapter: `@frontmcp/adapters/skills` uses it.
+`@frontmcp/adapter-openapi/output-schema` exports one function, `outputSchemaOf(tool)`, without the adapter: `@frontmcp/skill-bundles` uses it.
 
 ## Options
 
@@ -1837,7 +1837,7 @@ headersMapper: (ctx, headers) => {
 ## Related packages
 
 - [`@frontmcp/sdk`](https://www.npmjs.com/package/@frontmcp/sdk): the framework the adapter plugs into.
-- [`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters): the meta-package that re-exports this one.
+- [`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters): the deprecated meta-package that re-exports this one.
 - [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi): for an API too large to list as tools.
 - [`@frontmcp/testing`](https://www.npmjs.com/package/@frontmcp/testing): end-to-end tests for the tools an adapter generates.
 - [`mcp-from-openapi`](https://www.npmjs.com/package/mcp-from-openapi): the OpenAPI-to-MCP converter underneath.

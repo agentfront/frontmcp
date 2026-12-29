@@ -1,4 +1,4 @@
-import type { AuthBinding } from '@frontmcp/adapters/skills';
+import type { AuthBinding } from '@frontmcp/skill-bundles';
 
 import { actionFailureMessage, actionOutcome, MAX_ERROR_BODY_LENGTH } from '../action-outcome';
 
