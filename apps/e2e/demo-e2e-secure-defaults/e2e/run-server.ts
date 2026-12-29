@@ -11,7 +11,8 @@ interface ServerRun {
 /** Start the server until it serves (and `listenMs` longer) or exits, and return what it printed. */
 export function runServer(env: Record<string, string>, listenMs = 0): Promise<ServerRun> {
   return new Promise((resolve, reject) => {
-    const child = spawn('npx', ['tsx', SERVER], {
+    // Not through npx: on Linux it does not pass the signal on, and the server would outlive the test
+    const child = spawn(process.execPath, ['--import', 'tsx', SERVER], {
       cwd: process.cwd(),
       env: {
         ...process.env,

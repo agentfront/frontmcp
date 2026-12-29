@@ -6730,7 +6730,7 @@ redis: { host: 'cache.internal' },
 
 `MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET`, and the token of `/metrics` (`FRONTMCP_METRICS_TOKEN`), count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.
 
-If a deployment has such a value, set a real secret. Sessions, waiting questions and stored values from before do not open with it.
+If a deployment has such a value, set a real secret. Sessions, waiting questions, event subscriptions and stored values from before do not open with it, and clients have to subscribe to events again.
 
 **Before:**
 
