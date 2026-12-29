@@ -278,8 +278,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +515 and +516: the static credential of a remote app checked at the start, and the first problems of a large
   // input for schemas of Zod 4.5 and later, with 512 bytes to spare
   // Then +2,520 and +2,506: questions, jobs, idempotent results and events in a Worker's stores, and files in it (+403)
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_625_094 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_632_919 },
+  // Then +625 and +627: used DPoP proofs and uploads in a store all instances read, and the refusal of a script as a job
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_625_719 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_633_546 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server

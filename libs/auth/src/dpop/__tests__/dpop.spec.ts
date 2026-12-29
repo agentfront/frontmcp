@@ -96,21 +96,37 @@ describe('verifyDpopProof', () => {
     expect(await refusal({ proof: once, claimOnce })).toBe('replayed');
   });
 
-  it('holds the replay claim past the last second a proof is still accepted in', async () => {
-    const claimOnce = jest.fn(async (_key: string, _ttlMs: number) => true);
+  it.each([
+    ['now', 0, 300],
+    ['ahead of time', 300, 300],
+    ['long ago', -299, 300],
+    ['now, for a server that accepts proofs for a minute', 0, 60],
+  ])(
+    'remembers a proof signed %s past the last second an instance with a clock a minute behind accepts it',
+    async (_when, ageSeconds, maxAgeSeconds) => {
+      const nowMs = Math.floor(Date.now() / 1000) * 1000;
+      jest.useFakeTimers({ now: nowMs });
+      try {
+        const claimOnce = jest.fn(async (_key: string, _ttlMs: number) => true);
+        const signed = await proof({}, {}, ageSeconds);
 
-    await verifyDpopProof({ proof: await proof(), method: 'POST', url: URL_, accessToken: 'tok', claimOnce });
-    await verifyDpopProof({
-      proof: await proof(),
-      method: 'POST',
-      url: URL_,
-      accessToken: 'tok',
-      claimOnce,
-      maxAgeSeconds: 60,
-    });
+        await verifyDpopProof({
+          proof: signed,
+          method: 'POST',
+          url: URL_,
+          accessToken: 'tok',
+          claimOnce,
+          maxAgeSeconds,
+        });
 
-    expect(claimOnce.mock.calls.map(([, ttlMs]) => ttlMs)).toEqual([601_000, 121_000]);
-  });
+        const [[, ttlMs]] = claimOnce.mock.calls;
+        const lastAcceptedMs = nowMs + (ageSeconds + maxAgeSeconds + 1) * 1000;
+        expect(nowMs + ttlMs).toBe(lastAcceptedMs + 60_000);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 });
 
 describe('DPoP helpers', () => {

@@ -50,12 +50,6 @@
       "browser": "./src/shared/browser-shared-server.ts",
       "default": "./src/shared/index.ts"
     },
-    "#enclave-core": {
-      "types": "./src/job/enclave/enclave-core.ts",
-      "worker": "./src/job/enclave/browser-enclave-core.ts",
-      "browser": "./src/job/enclave/browser-enclave-core.ts",
-      "default": "./src/job/enclave/enclave-core.ts"
-    },
     "#import-computed": {
       "types": "./src/esm-loader/import-computed.ts",
       "import": "./src/esm-loader/import-computed.ts",
@@ -149,7 +143,6 @@
   },
   "peerDependencies": {
     "@anthropic-ai/sdk": "^0.104.0 || ^1.0.0",
-    "@enclave-vm/core": "^2.21.10",
     "@frontmcp/host-express": "2.0.0-rc.3",
     "@frontmcp/observability": "2.0.0-rc.3",
     "@frontmcp/storage-sqlite": "2.0.0-rc.3",
@@ -163,9 +156,6 @@
   },
   "peerDependenciesMeta": {
     "@anthropic-ai/sdk": {
-      "optional": true
-    },
-    "@enclave-vm/core": {
       "optional": true
     },
     "@frontmcp/host-express": {

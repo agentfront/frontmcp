@@ -3172,7 +3172,6 @@ __metadata:
     vectoriadb: "npm:^2.3.4"
   peerDependencies:
     "@anthropic-ai/sdk": ^0.104.0 || ^1.0.0
-    "@enclave-vm/core": ^2.21.10
     "@frontmcp/host-express": 2.0.0-rc.3
     "@frontmcp/observability": 2.0.0-rc.3
     "@frontmcp/storage-sqlite": 2.0.0-rc.3
@@ -3185,8 +3184,6 @@ __metadata:
     vectoriadb: ^2.3.4
   peerDependenciesMeta:
     "@anthropic-ai/sdk":
-      optional: true
-    "@enclave-vm/core":
       optional: true
     "@frontmcp/host-express":
       optional: true
