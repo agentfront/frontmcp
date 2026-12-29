@@ -8,6 +8,7 @@ import {
 import { parseAuthorizationCredentials } from '@frontmcp/utils';
 
 import { getRequestBaseUrl, ServerRequestTokens, type ScopeEntry, type ServerRequest } from '../common';
+import type { DpopProofClaims } from './dpop-claims';
 
 /** `auth.dpop` of a mode that verifies tokens, or undefined. */
 export function dpopOptionsOf(authOptions: unknown): DpopOptions | undefined {
@@ -54,6 +55,11 @@ export function presentedTokenOf(request: ServerRequest): PresentedToken {
   };
 }
 
+async function claimsOf(scope: ScopeEntry): Promise<DpopProofClaims> {
+  const { dpopProofClaimsOf } = await import('./dpop-claims.js');
+  return dpopProofClaimsOf(scope);
+}
+
 /** Whether a request may use the verified access token it presents: undefined when it may (`checkTokenBinding`). */
 export function tokenBindingRefusal(
   scope: ScopeEntry,
@@ -68,8 +74,8 @@ export function tokenBindingRefusal(
     method: request.method,
     url: () => dpopRequestUrl(request),
     claimOnce: async (key, ttlMs) => {
-      const { dpopProofClaimsOf } = await import('./dpop-claims.js');
-      const isNew = await dpopProofClaimsOf(scope).take({ key, ttlMs, issuer: claims?.['iss'] });
+      const usedProofs = await claimsOf(scope);
+      const isNew = await usedProofs.take({ key, ttlMs, issuer: claims?.['iss'] });
       return isNew || request[ServerRequestTokens.admitted] === true;
     },
   });
