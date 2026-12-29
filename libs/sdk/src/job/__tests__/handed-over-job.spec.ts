@@ -29,6 +29,7 @@ import {
 import { WorkflowKind } from '../../common/records/workflow.record';
 import { type Scope } from '../../scope/scope.instance';
 import { jobExecutionManagerOf } from '../job-run-access';
+import { StorageJobStateStore } from '../store/storage-job-state.store';
 
 const ALICE = 'alice-key';
 const BOB = 'bob-key';
@@ -534,6 +535,35 @@ describe('the background jobs of one caller', () => {
 
     await runs.start();
     expect((await startMany(2)).filter(({ isError }) => isError)).toHaveLength(1);
+  });
+
+  it('do not include one that took so long to be stored that its place was given away', async () => {
+    const jobs = { enabled: true, store: { type: 'cloudflare-d1' }, background: { maxRunsPerCaller: 1 } };
+    await startWorker({ jobs });
+    const { createRun } = StorageJobStateStore.prototype;
+    let store: () => void = () => undefined;
+    const isStoring = new Promise<void>((storing) => {
+      jest.spyOn(StorageJobStateStore.prototype, 'createRun').mockImplementationOnce(async function (
+        this: StorageJobStateStore,
+        record,
+      ) {
+        await new Promise<void>((resolve) => {
+          store = resolve;
+          storing();
+        });
+        return createRun.call(this, record);
+      });
+    });
+    const slow = callTool('execute_job', { name: 'export', background: true });
+    await isStoring;
+    const { now } = Date;
+    jest.spyOn(Date, 'now').mockImplementation(() => now() + MINUTE_MS + 1);
+
+    expect((await startMany(1))[0].isError).toBeFalsy();
+    store();
+
+    expect(await slow).toMatchObject({ isError: true, _meta: { code: 'JOB_BACKGROUND_LIMIT' } });
+    expect(runs.handedOver).toHaveLength(1);
   });
 
   it('are as many as jobs.background.maxRunsPerCaller says', async () => {

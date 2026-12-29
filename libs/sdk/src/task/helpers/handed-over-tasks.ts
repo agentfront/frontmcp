@@ -5,14 +5,23 @@ import { FrontMcpContextStorage } from '../../context';
 import { BackgroundRunsUnavailableError } from '../../errors/background-run.errors';
 import { type Scope } from '../../scope';
 import { isCloudflareStorage } from '../../storage/cloudflare-storage';
-import type { TaskStore } from '../store';
+import type { TaskStore, TaskStoreResult } from '../store';
 import type { TaskRecord } from '../task.types';
 import { DurableObjectTaskRunner } from './durable-object-task-runner';
 import type { TaskRunner } from './task-runner.types';
 
+/** The task stores that the server which takes a call shares with the place that runs its task. */
+const SHARED_TASK_STORES: ReadonlySet<string | undefined> = new Set([
+  'redis',
+  'upstash',
+  'cloudflare-d1',
+  'cloudflare-durable-object',
+]);
+
 /** The tasks of a server that hands them over to `BackgroundRunHost`. */
 export interface HandedOverTasks {
-  runnerOf(store: TaskStore): TaskRunner;
+  /** @throws BackgroundRunsUnavailableError when `store`, as `type` names what it resolved to, is not shared */
+  runnerOf(store: TaskStore, type: TaskStoreResult['type'] | undefined): TaskRunner;
   onChange(record: TaskRecord): void;
 }
 
@@ -47,15 +56,22 @@ export function handedOverTasksOf(
   }
   if (!hasSharedTaskStore && tasks?.enabled !== true) logWithoutTasks(scope);
   return {
-    runnerOf: (store) =>
-      new DurableObjectTaskRunner({
+    runnerOf: (store, type) => {
+      if (!SHARED_TASK_STORES.has(type)) {
+        throw new BackgroundRunsUnavailableError(
+          `Background runs are on (\`runs\`), and the task store resolved to '${type}', which only this isolate has.`,
+          "Set `tasks.storage` to { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }.",
+        );
+      }
+      return new DurableObjectTaskRunner({
         host,
         server: info.name,
         scopeId: scope.id,
         store,
         currentContext: () => scope.providers.get(FrontMcpContextStorage).getStore(),
         logger: scope.logger,
-      }),
+      });
+    },
     onChange: ({ taskId, sessionId, status }) =>
       host.changed?.({ kind: 'task', runId: taskId, owner: sessionId, state: status }),
   };

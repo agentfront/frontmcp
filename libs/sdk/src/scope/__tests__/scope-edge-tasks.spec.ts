@@ -112,6 +112,26 @@ describe('Scope task initialization on an edge runtime (#538)', () => {
       await expect(start).rejects.toThrow('Add `runs: {}` to the cloudflare entry of `deployments`');
     });
 
+    it.each([
+      ["{ type: 'auto' }", { storage: { type: 'auto' } }],
+      ["{ type: 'auto' } and tasks.enabled: true", { enabled: true, storage: { type: 'auto' } }],
+      ['{}', { enabled: true, storage: {} }],
+    ] as const)('refuses tasks.storage: %s that only this isolate has', async (_, tasks) => {
+      const start = startOnEdge(tasks as FrontMcpConfigInput['tasks'], host);
+
+      await expect(start).rejects.toMatchObject({ code: 'BACKGROUND_RUNS_UNAVAILABLE' });
+      await expect(start).rejects.toThrow("the task store resolved to 'memory'");
+    });
+
+    it('serves without tasks beside background jobs, also where the runtime is not seen as an edge one', async () => {
+      const jobs = { enabled: true, store: { type: 'cloudflare-d1' as const } };
+      const config = { info: { name: 'edge-jobs', version: '0.0.0' }, apps: [EdgeTasksApp], jobs };
+
+      const [scope] = trackScopes(await FrontMcpInstance.createForGraph(config, { backgroundRuns: host }));
+
+      expect(scope.tasks).toBeUndefined();
+    });
+
     it('serves without tasks, which a store alone does not ask for', async () => {
       expect((await startOnEdge({ storage: { type: 'cloudflare-d1' } })).tasks).toBeUndefined();
     });

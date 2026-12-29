@@ -655,14 +655,14 @@ export class Scope extends ScopeEntry {
     const hasDistributedTaskBackend = Boolean(tasksSharedStorage ?? tasksConfig?.redis ?? serverRedisForTasks);
     const onEdgeRuntime = isEdgeRuntime();
     const backgroundRunHost = backgroundRunHostOf(this.metadata);
+    const tasksNeedRunHost = onEdgeRuntime || backgroundRunHost !== undefined;
     const tasksUnavailableOnEdge =
-      onEdgeRuntime && !tasksExplicitlyEnabled && !(backgroundRunHost && hasDistributedTaskBackend);
-    const handedOverTasksPromise =
-      onEdgeRuntime || backgroundRunHost
-        ? import('../task/helpers/handed-over-tasks.js').then(({ handedOverTasksOf }) =>
-            handedOverTasksOf(this, backgroundRunHost, hasDistributedTaskBackend),
-          )
-        : undefined;
+      tasksNeedRunHost && !tasksExplicitlyEnabled && !(backgroundRunHost && hasDistributedTaskBackend);
+    const handedOverTasksPromise = tasksNeedRunHost
+      ? import('../task/helpers/handed-over-tasks.js').then(({ handedOverTasksOf }) =>
+          handedOverTasksOf(this, backgroundRunHost, hasDistributedTaskBackend),
+        )
+      : undefined;
 
     // The redis option's Upstash store runs without pub/sub, so it cannot back tasks. Unless tasks
     // were explicitly requested, skip them instead of crashing startup (#646).
@@ -769,7 +769,7 @@ export class Scope extends ScopeEntry {
                   notifier: new tasks.TaskNotifier(this.notificationService, this.logger),
                   logger: this.logger,
                 });
-          const runner = handedOverTasks?.runnerOf(this._taskStore) ?? localRunner();
+          const runner = handedOverTasks?.runnerOf(this._taskStore, this.taskBackendType) ?? localRunner();
           this._taskRegistry.setRunner(runner);
           this.logger.info(`[tasks] runner installed: ${runner.kind}`);
         }

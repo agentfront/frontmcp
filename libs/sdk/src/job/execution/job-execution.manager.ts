@@ -34,7 +34,7 @@ import {
   type WorkflowStepRunResult,
 } from '../../workflow/engine/workflow.engine';
 import { parseWorkflowInput } from '../../workflow/workflow.utils';
-import { backgroundCallerOf, BackgroundRunLimit } from '../background-run-limit';
+import { backgroundCallerOf, BackgroundRunLimit, COUNT_AGAIN_AFTER_MS } from '../background-run-limit';
 import { type JobAdmissionGate } from '../job-admission';
 import {
   abortableDelay,
@@ -345,9 +345,11 @@ export class JobExecutionManager {
     };
 
     if (runner === 'detached') return this.startDetached(job, runRecord);
-    if (opts.background) await this.admitBackgroundRun(job, runRecord, opts);
+    const create = await this.admitted(job, runRecord, opts, async (record: JobRunRecord) => {
+      await this.stateStore.createRun(record);
+      return true;
+    });
     if (opts.background && this.options.handOver) {
-      const create = (record: JobRunRecord) => this.stateStore.createRun(record).then(() => true);
       await this.handOver(job, runRecord, opts, create);
       return { runId, state: 'pending' };
     }
@@ -356,7 +358,7 @@ export class JobExecutionManager {
     const heartbeat = this.heartbeatOfRun();
     const release = await heartbeat.hold();
     try {
-      await this.stateStore.createRun({ ...runRecord, runner: this.ownRunner(runner, heartbeat) });
+      await create({ ...runRecord, runner: this.ownRunner(runner, heartbeat) });
     } catch (error) {
       release();
       throw error;
@@ -500,16 +502,16 @@ export class JobExecutionManager {
   }
 
   /**
-   * Store a run with `create`, then execute it inline, or start it in the background and answer at once; undefined when
-   * `create` stored none. On a Worker the run names its runner, as a job's does.
+   * Store a run with `store`, then execute it inline, or start it in the background and answer at once; undefined when
+   * `store` stored none. On a Worker the run names its runner, as a job's does.
    */
   private async launchWorkflowRun(
     workflow: WorkflowEntry,
     jobRegistry: JobRegistryInterface,
     run: PreparedWorkflowRun,
-    create: (record: WorkflowRunRecord) => Promise<boolean>,
+    store: (record: WorkflowRunRecord) => Promise<boolean>,
   ): Promise<InlineJobResult | BackgroundJobResult | undefined> {
-    if (run.options.background) await this.admitBackgroundRun(workflow, run.record, run.options);
+    const create = await this.admitted(workflow, run.record, run.options, store);
     if (run.options.background && this.options.handOver) {
       const isStarted = await this.handOver(workflow, run.record, run.options, create);
       return isStarted ? { runId: run.record.runId, state: 'pending' } : undefined;
@@ -800,6 +802,32 @@ export class JobExecutionManager {
   }
 
   // ---- Runs handed over to another place, such as a Durable Object of their own ----
+
+  /**
+   * `create` for a run whose caller may start it, as {@link admitBackgroundRun} checks for a background run. When storing
+   * the run takes long, its place in the count may be given away: it is counted again, and ended when none is left.
+   */
+  private async admitted<Run extends JobRunRecord>(
+    entry: JobEntry | WorkflowEntry,
+    run: Run,
+    opts: ExecuteJobOptions,
+    create: (record: Run) => Promise<boolean>,
+  ): Promise<(record: Run) => Promise<boolean>> {
+    if (!opts.background) return create;
+    const countedAt = Date.now();
+    await this.admitBackgroundRun(entry, run, opts);
+    return async (record) => {
+      if (!(await create(record))) return false;
+      if (Date.now() - countedAt < COUNT_AGAIN_AFTER_MS) return true;
+      try {
+        await this.admitBackgroundRun(entry, record, opts);
+      } catch (error) {
+        await this.endRun(record, toJobError(error));
+        throw error;
+      }
+      return true;
+    };
+  }
 
   /** Refuses a background run that nothing here runs, or that is one more than its caller may have; none is stored. */
   private async admitBackgroundRun(
@@ -1553,6 +1581,8 @@ export class JobExecutionManager {
           // As with the first attempt: a run that stops from here on owes its job's cleanup
           const refused = await this.writeTwice(`run ${runId} as running`, () => this.markRunning(runId, attempt + 1));
           if (refused) throw refused;
+          const status = { type: 'job:status', runId, state: 'running', jobName: job.name, attempt: attempt + 1 };
+          await this.notify(status);
         } catch (stopped) {
           // Cancelled or interrupted between two attempts
           const stoppedError = toJobError(stopped);

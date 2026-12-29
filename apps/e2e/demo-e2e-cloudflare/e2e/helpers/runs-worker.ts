@@ -6,12 +6,12 @@ import { convertV4MiniflareOptions, Miniflare } from 'miniflare';
 import { mkdtemp, rm, runCmd } from '@frontmcp/utils';
 
 const ROOT_DIR = resolve(__dirname, '../../../../..');
-const FIXTURE_DIR = resolve(__dirname, '../../fixture-runs');
+const PROJECT_DIR = resolve(__dirname, '../..');
 const WRANGLER_BIN = join(ROOT_DIR, 'node_modules', '.bin', 'wrangler');
 const PROTOCOL_20260728 = '2026-07-28';
 const SESSION_SECRET = 'cf-runs-e2e-secret-0123456789-0123456789';
 
-export type RunsStoreType = 'cloudflare-d1' | 'cloudflare-durable-object';
+export type RunsStoreType = 'cloudflare-d1' | 'cloudflare-durable-object' | 'auto';
 
 /** One isolate of the Worker: each has its own memory, and both share the stores and the objects of the runs. */
 export type Isolate = 'isolate-1' | 'isolate-2';
@@ -32,15 +32,16 @@ export interface Task extends Record<string, unknown> {
 export interface CallOptions {
   isolate?: Isolate;
   token?: string;
+  path?: string;
 }
 
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A runs fixture, bundled by `wrangler deploy --dry-run` as it would be deployed; returns the bundle's folder. */
-export async function bundleRunsWorker(fixtureDir = FIXTURE_DIR): Promise<string> {
+export async function bundleRunsWorker(fixture = 'fixture-runs'): Promise<string> {
   const bundleDir = await mkdtemp(join(tmpdir(), 'frontmcp-runs-worker-'));
   await runCmd(WRANGLER_BIN, ['deploy', '--dry-run', '--outdir', bundleDir], {
-    cwd: fixtureDir,
+    cwd: resolve(PROJECT_DIR, fixture),
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG: 'error', CI: '1' },
   });
   return bundleDir;
@@ -92,9 +93,9 @@ export class RunsWorker {
   }
 
   async rpc(method: string, params: Record<string, unknown>, options: CallOptions = {}): Promise<RpcAnswer> {
-    const { isolate = 'isolate-1', token = 'desk-key' } = options;
+    const { isolate = 'isolate-1', token = 'desk-key', path = '/mcp' } = options;
     const worker = await this.miniflare.getWorker(isolate);
-    const response = await worker.fetch('http://localhost/mcp', {
+    const response = await worker.fetch(`http://localhost${path}`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',

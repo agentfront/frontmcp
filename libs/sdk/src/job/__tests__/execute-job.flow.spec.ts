@@ -874,6 +874,26 @@ describe('jobs:execute-job flow (#700)', () => {
     expect(trace).toContain('step:count_flow/first:in-run');
   });
 
+  it('tells the start of each later attempt, with its number, as the record shows it', async () => {
+    const told: string[] = [];
+    const store = new MemoryJobStateStore();
+    const notifying = new JobExecutionManager(store, scope.logger, async ({ type, runId, state, attempt }) => {
+      const record = await store.getRun(String(runId));
+      if (type === 'job:status') told.push([state, attempt ?? '-', record?.state, record?.attempt].join(' '));
+    });
+
+    await notifying.executeJob(jobNamed('flaky_job'), {});
+
+    expect(told).toEqual([
+      'running - running 1',
+      'retrying 1 retrying 1',
+      'running 2 running 2',
+      'retrying 2 retrying 2',
+      'running 3 running 3',
+      'completed - completed 3',
+    ]);
+  });
+
   it('runs every step of a background workflow of a manager without a scope in one context for the caller session', async () => {
     const workflow = scope.workflows?.findByName('whoami_flow');
     const jobs = scope.jobs;

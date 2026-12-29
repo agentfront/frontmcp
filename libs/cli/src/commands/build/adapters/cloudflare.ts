@@ -473,8 +473,10 @@ ${bridgeCall}    if (!handlerPromise) {
     // `Scope.initialize`), which leaves only the explicitly-requested case —
     // catch that here rather than at the first production request.
     const tasks = decoratorConfig?.['tasks'] as Record<string, unknown> | undefined;
-    const taskStorage = tasks?.['storage'] as { type?: unknown } | undefined;
-    const taskRedis = tasks?.['redis'] ?? decoratorConfig?.['redis'];
+    // `tasks.store: false` keeps tasks in memory, whatever store the server or `tasks.storage` names
+    const inheritsStore = tasks?.['store'] !== false;
+    const taskStorage = (inheritsStore ? tasks?.['storage'] : undefined) as { type?: unknown } | undefined;
+    const taskRedis = tasks?.['redis'] ?? (inheritsStore ? decoratorConfig?.['redis'] : undefined);
     const hasSharedTaskStore = Boolean(taskRedis) || (taskStorage !== undefined && taskStorage.type !== 'memory');
     const asksForTasks =
       tasks?.['enabled'] === true || (tasks?.['strict'] === true && tasks['enabled'] !== false && hasSharedTaskStore);

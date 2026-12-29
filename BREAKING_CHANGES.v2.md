@@ -6709,6 +6709,8 @@ To change: call with `background: false`, or, on a Cloudflare Worker, add `runs:
 
 On every server, also on Node.js, `get_job_status` and `job://runs/{runId}` now show a later attempt of a job as `running`, with its number in `attempt`; `retrying` is only the wait before it.
 
+In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is `JobRunner` or `'durable-object'`: use that type where your code kept the value as a `JobRunner`.
+
 **Before:**
 
 ```typescript

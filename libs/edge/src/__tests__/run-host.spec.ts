@@ -4,9 +4,10 @@
  */
 import 'reflect-metadata';
 
-import { App, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
+import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, type Scope } from '@frontmcp/sdk';
 
 import { createEdgeMcp, StorageDurableObject, type EdgeMcp } from '../index';
+import { createEdgeRunHost } from '../run-host';
 
 const TASKS = { extensions: { 'io.modelcontextprotocol/tasks': {} } };
 const META = 'io.modelcontextprotocol/';
@@ -111,16 +112,17 @@ let mcp: EdgeMcp;
 let env: Record<string, unknown>;
 let runs: FakeNamespace;
 
+const platformConfig = (options: Record<string, unknown> = {}) => ({
+  info: { name: 'edge-runs', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'static', tokens: ['alice-key', 'bob-key'] },
+  logging: { level: LogLevel.Off },
+  tasks: { storage: { type: 'cloudflare-durable-object' } },
+  ...options,
+});
+
 function startPlatform(options: Record<string, unknown> = {}, bindings: Record<string, unknown> = {}): void {
-  mcp = createEdgeMcp({
-    info: { name: 'edge-runs', version: '1.0.0' },
-    apps: [DeskApp],
-    auth: { mode: 'static', tokens: ['alice-key', 'bob-key'] },
-    logging: { level: LogLevel.Off },
-    tasks: { storage: { type: 'cloudflare-durable-object' } },
-    runs: {},
-    ...options,
-  } as never);
+  mcp = createEdgeMcp({ ...platformConfig(options), runs: {}, ...options } as never);
   const stores = new FakeNamespace((state) => new StorageDurableObject(state) as DurableObjectLike);
   runs = new FakeNamespace((state) => new mcp.RunDurableObject(state, env));
   env = { FRONTMCP_STORE: stores, FRONTMCP_RUNS: runs, ...bindings };
@@ -178,6 +180,39 @@ afterEach(() => {
   jest.restoreAllMocks();
   if (secretBefore === undefined) delete process.env['MCP_SESSION_SECRET'];
   else process.env['MCP_SESSION_SECRET'] = secretBefore;
+});
+
+describe('a background task of an app that has a scope of its own', () => {
+  @App({ id: 'archive', name: 'Archive', tools: [ExportTool], standalone: true })
+  class StandaloneApp {}
+
+  @App({ id: 'billing', name: 'Billing', tools: [ExportTool] })
+  class SplitApp {}
+
+  it.each([
+    ['a standalone app', { apps: [DeskApp, StandaloneApp] }, 'archive'],
+    ['an app of a server with splitByApp', { apps: [DeskApp, SplitApp], splitByApp: true }, 'billing'],
+  ])('runs in the object: %s', async (_, options, appId) => {
+    startPlatform(options);
+    await rpc('tools/list', {});
+    const config = { ...platformConfig(options), serve: false } as Parameters<
+      typeof FrontMcpInstance.createForGraph
+    >[0];
+    const server = await FrontMcpInstance.createForGraph(config, {
+      backgroundRuns: createEdgeRunHost('FRONTMCP_RUNS'),
+    });
+    const scope = (server.getScopes() as Scope[]).find(({ id }) => id === appId) as Scope;
+    await scope.runFlowForOutput('tools:call-tool', {
+      request: { method: 'tools/call', params: { name: 'export', arguments: {}, task: {} } },
+      ctx: { authInfo: { sessionId: 'desk-session', token: '', clientId: 'desk', scopes: [] } },
+    } as never);
+    expect(runsOfTheTool).toBe(0);
+
+    await runs.ring();
+
+    expect(runsOfTheTool).toBe(1);
+    await server.shutdown();
+  });
 });
 
 describe('a background task of a Worker', () => {

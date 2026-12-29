@@ -4910,6 +4910,8 @@ rg -n "target:\s*'cloudflare'|createEdgeMcp\(" -g '*.{ts,js,mts,mjs}' -g '!node_
 On every server, also on Node.js, `get_job_status` and `job://runs/{runId}` now show a later attempt of a job as
 `running`, with its number in `attempt`; `retrying` is only the wait before it.
 
+In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is `JobRunner` or `'durable-object'`: use that type where your code kept the value as a `JobRunner`.
+
 **Verify:** call `execute_job` with `background: true`, then `get_job_status` with the `runId` until the run is `completed`.
 
 ### Removals

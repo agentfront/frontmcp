@@ -6,6 +6,8 @@ import * as path from 'path';
 import type { DeploymentTarget } from '../../../../config/frontmcp-config.types';
 import { cloudflareAdapter } from '../cloudflare';
 import { addCpuLimit } from '../wrangler-cpu-limit';
+import { addDurableObjectBindings } from '../wrangler-durable-objects';
+import { addStorageBindings, type StorageBinding } from '../wrangler-storage-bindings';
 
 const repoRoot = path.resolve(__dirname, '../../../../../../..');
 const withRuns = { target: 'cloudflare', runs: {}, storage: { durableObject: {} } } as DeploymentTarget;
@@ -54,12 +56,28 @@ describe('cloudflare wrangler.toml with background runs', () => {
     expect(rebuilt?.content).toBe(config);
   });
 
-  it.each(['[limits]\ncpu_ms = 60000\n', 'limits = { cpu_ms = 60000 }\n', 'limits.cpu_ms = 60000\n'])(
-    'leaves the limits a wrangler.toml declares: %j',
-    (declared) => {
-      expect(addCpuLimit(declared, 300000)).toBe(declared);
-    },
-  );
+  it.each([
+    '[limits]\ncpu_ms = 60000\n',
+    '["limits"]\ncpu_ms = 60000\n',
+    "[ 'limits' ]\ncpu_ms = 60000\n",
+    'limits = { cpu_ms = 60000 }\n',
+    'limits.cpu_ms = 60000\n',
+  ])('leaves the limits a wrangler.toml declares: %j', (declared) => {
+    expect(addCpuLimit(declared, 300000)).toBe(declared);
+  });
+
+  it('finds the bindings and migrations of a wrangler.toml whose table names are in quotes', () => {
+    const run = { binding: 'FRONTMCP_RUNS', className: 'FrontMcpRun' };
+    const database: StorageBinding = { section: 'd1_databases', binding: 'FRONTMCP_DB', fields: [] };
+    const plain = addStorageBindings(addDurableObjectBindings('name = "desk"\n', [run]), [database]);
+    const quoted = plain
+      .replace('[[durable_objects.bindings]]', '[["durable_objects"."bindings"]]')
+      .replace('[[migrations]]', '[["migrations"]]')
+      .replace('[[d1_databases]]', "[['d1_databases']]");
+    expect(quoted.match(/["']\]\]/g)).toHaveLength(3);
+
+    expect(addStorageBindings(addDurableObjectBindings(quoted, [run]), [database])).toBe(quoted);
+  });
 });
 
 describe('cloudflare validate of background tasks', () => {
@@ -83,6 +101,18 @@ describe('cloudflare validate of background tasks', () => {
 
     expect(validate({ strict: true }, withoutRuns)).toEqual([]);
     expect(validate({ ...tasksOnTheStore, enabled: false, strict: true }, withoutRuns)).toEqual([]);
+  });
+
+  it('takes the Redis of the server for tasks, unless tasks.store: false keeps them in memory', () => {
+    const redis = { provider: 'upstash' };
+    const withoutRuns = { target: 'cloudflare' } as DeploymentTarget;
+    const check = (tasks: object, deployment = withoutRuns) =>
+      cloudflareAdapter.validate?.({ redis, tasks }, { keysSeenInSource: [], deployment, cwd: repoRoot });
+
+    expect(() => check({ strict: true })).toThrow(/nothing runs them/);
+    expect(check({ strict: true, store: false })).toEqual([]);
+    expect(() => check({ enabled: true, store: false }, withRuns)).toThrow(/no store that the isolates of a Worker/);
+    expect(() => check({ strict: true, store: false, redis })).toThrow(/nothing runs them/);
   });
 
   it('refuses runs without a store that the isolates share', () => {

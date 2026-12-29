@@ -420,11 +420,11 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   const runsBinding = config.runs?.binding ?? DEFAULT_RUNS_BINDING;
   const backgroundRuns = config.runs && createEdgeRunHost(runsBinding);
 
-  // `env` from the first request (fetch or scheduled) is what buildScope() uses
+  // `env` from the first request (fetch or scheduled) is what buildServer() uses
   // to resolve the cache; the handler is built once (see `server` below), so it
-  // runs once. `buildScope` is ALSO called by the Durable Object (in its own
+  // runs once. `buildServer` is ALSO called by the Durable Object (in its own
   // isolate) to build a session-local scope.
-  const buildScope = async (env: unknown): Promise<Scope> => {
+  const buildServer = async (env: unknown): Promise<{ scope: Scope; scopes: Scope[] }> => {
     assertExplicitAuth(config);
     const { managed, sessions: _sessions, runs: _runs, skillIndex: _skillIndex, ...rest } = config;
     // The edge serves via the web-fetch handler, NOT an HTTP listen server, so
@@ -470,11 +470,12 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     }
     // Fast cold start: restore (or build + persist) the skill search index from
     // KV before the handler serves traffic. Runs for the worker isolate AND each
-    // session Durable Object isolate (both call buildScope), all sharing one KV.
+    // session Durable Object isolate (both call buildServer), all sharing one KV.
     await wireSkillIndexCache(scope, config, env);
     await instance.emitProvidersReady();
-    return scope;
+    return { scope, scopes: instance.getScopes() as Scope[] };
   };
+  const buildScope = async (env: unknown): Promise<Scope> => (await buildServer(env)).scope;
 
   // Stateful sessions (Durable Object): when configured, MCP requests are routed
   // to a per-session DO so the GET notification stream + server push work. The
@@ -535,7 +536,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     SessionDurableObject: createEdgeSessionDurableObject(buildScope, bridgeEnvToProcessEnv),
     RunDurableObject: createEdgeRunDurableObject(
       runsBinding,
-      async (env) => [await buildScope(env)],
+      async (env) => (await buildServer(env)).scopes,
       bridgeEnvToProcessEnv,
     ),
     PushReplayDurableObject,

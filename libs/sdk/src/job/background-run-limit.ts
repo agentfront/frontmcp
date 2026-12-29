@@ -8,11 +8,14 @@ import { FINISHED_JOB_STATES, type JobRunRecord, type JobStateStore } from './st
 /** How many background runs a caller may have where each takes a Durable Object, unless the host says otherwise. */
 export const DEFAULT_BACKGROUND_RUNS_PER_CALLER = 16;
 
-/** How long the count of a caller is kept after their last start: as long as the stores keep a run. */
-const KEPT_SECONDS = 86_400;
+/** How long the count of a caller is kept after their last start: 30 days, as a job without a timeout may run on. */
+const KEPT_SECONDS = 30 * 86_400;
 
 /** How long a counted run may have no record: it is counted before it is stored. */
 const STORED_WITHIN_MS = 60_000;
+
+/** A run that took longer than this to be stored is counted once more, as its place may be given away. */
+export const COUNT_AGAIN_AFTER_MS = STORED_WITHIN_MS / 2;
 
 /** How often a start reads the count again after another start changed it. */
 const MAX_SWAPS = 100;
@@ -34,14 +37,18 @@ export class BackgroundRunLimit {
     );
   }
 
-  /** Counts `runId` for `caller`; false when the caller has as many unfinished runs as they may. */
+  /**
+   * Counts `runId` for `caller`, once however often it is asked for; false when the caller has as many unfinished runs
+   * as they may.
+   */
   async take(caller: string, runId: string): Promise<boolean> {
     const key = `background:${sha256Hex(caller).slice(0, 32)}`;
     for (let swap = 0; swap < MAX_SWAPS; swap++) {
       const kept = (await this.store.readLeases?.(key)) ?? '';
       let counted: CountedRun[] = kept ? JSON.parse(kept) : [];
-      if (counted.some(([id]) => id === runId)) return true;
-      if (counted.length >= this.maxRunsPerCaller) {
+      const others = counted.filter(([id]) => id !== runId);
+      if (others.length < counted.length) counted = others;
+      else if (counted.length >= this.maxRunsPerCaller) {
         const isUnfinished = await Promise.all(counted.map((run) => this.isUnfinished(run)));
         counted = counted.filter((_, index) => isUnfinished[index]);
         if (counted.length >= this.maxRunsPerCaller) return false;

@@ -368,6 +368,7 @@ export type {
   JobStateStore,
   JobRunRecord,
   JobRunnerInfo,
+  JobRunRunner,
   WorkflowRunRecord,
   JobExecutionState,
   JobRunProgress,

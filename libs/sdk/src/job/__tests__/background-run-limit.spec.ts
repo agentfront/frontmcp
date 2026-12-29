@@ -58,6 +58,14 @@ describe('the background runs one caller may have', () => {
     expect(await start('a1')).toBe(true);
   });
 
+  it('are still counted two days later, as a job without a timeout runs on', async () => {
+    expect([await start('a1'), await start('a2')]).toEqual([true, true]);
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now + 2 * 86_400_000);
+
+    expect(await start('a3')).toBe(false);
+  });
+
   it('need a store that counts', () => {
     const plain = { getRun: async () => null } as unknown as JobStateStore;
     expect(() => new BackgroundRunLimit(plain, 2, async () => null)).toThrow(JobStoreNotSupportedError);
