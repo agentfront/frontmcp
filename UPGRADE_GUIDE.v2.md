@@ -2422,7 +2422,10 @@ rg -n -uu -g '!node_modules' 'NODE_ENV' Dockerfile* '*.yaml' '*.yml' '*.json' '*
 `FRONTMCP_DEV=1` (`1` or `true`; any other value leaves development off). A server whose clients all use MCP 2026-07-28 can leave `MCP_SESSION_SECRET` unset by setting
 `transport.defaultProtocolVersion: '2026-07-28'`; clients that name an older revision then get 500
 `SESSION_SECRET_REQUIRED`. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision:
-`transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`. A browser page in development needs its bundler to define `process.env.NODE_ENV` as
+`transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`.
+It stays the fallback for the secrets of stored elicitations, events, CodeCall runs and Remember. An anonymous caller
+of a server without sessions is a new one on each request, so have callers sign in where rate limits or stored values
+follow them. A browser page in development needs its bundler to define `process.env.NODE_ENV` as
 `development` (or a `process` shim with that `NODE_ENV` or `FRONTMCP_DEV` set to `1` or `true`):
 
 ```bash
