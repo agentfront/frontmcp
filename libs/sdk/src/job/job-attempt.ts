@@ -53,6 +53,11 @@ export interface JobRunRecorder {
   readonly runId: string;
   /** The attempts the run allows, so an attempt that fails knows whether another one follows. */
   readonly maxAttempts: number;
+  /**
+   * Record that the job's `execute()` starts, once every check before it passed; rejects with why it must not, for a run
+   * that was cancelled or ended meanwhile.
+   */
+  startAttempt?(attempt: number): Promise<void>;
   /** Write how an attempt ended to the run record, and notify about it. */
   recordAttempt(outcome: JobAttemptOutcome): Promise<void>;
   /** Keep the progress the job reported on the run record, and notify about it. */
@@ -61,6 +66,8 @@ export interface JobRunRecorder {
   recordLog?(line: string): void;
   /** Keep the attempt's run of the job's `cleanup` (once), for a cancel that wins over the attempt's completion. */
   keepCleanup?(cleanup: (reason: JobInterruptReason) => Promise<void>): void;
+  /** The attempt runs its job's `cleanup`: the attempt before it owes none any more. */
+  cleanupStarted?(): void;
   /** Keep the answer `finalize` settled while a hook after it may still hold it, for a shutdown to wait for or record. */
   keepFinalized?(outcome: Extract<JobAttemptOutcome, { state: 'completed' }>): void;
 }

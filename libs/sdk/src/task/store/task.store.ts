@@ -26,6 +26,10 @@ export interface TaskUpdateCondition {
   ifStatus?: readonly TaskStatus[];
   /** Write only while the task asks at least one of these input requests (keys of its `inputRequests`). */
   ifAsked?: readonly string[];
+  /** Write only for the run of this hand-over (see `TaskRecord.handOver`). */
+  ifHandOver?: number;
+  /** Write only while the run of the last hand-over has started, or has not. */
+  ifStarted?: boolean;
 }
 
 /** Result of a paginated list operation. */

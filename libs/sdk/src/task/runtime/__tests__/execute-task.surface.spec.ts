@@ -106,4 +106,26 @@ describe('task worker surface', () => {
     expect(record?.status).toBe('completed');
     expect(JSON.stringify(record?.outcome)).toContain('"surface":"mcp"');
   });
+
+  it('runs a task of a signed-in caller without a session, however their subject is written', async () => {
+    const now = Date.now();
+    const owner = 'principal:aHR0cHM6Ly9pZHAuZXhhbXBsZQ:auth0|nour';
+    await scope.taskStore?.create({
+      taskId: 'task-of-a-caller',
+      sessionId: owner,
+      status: 'working',
+      createdAt: new Date(now).toISOString(),
+      lastUpdatedAt: new Date(now).toISOString(),
+      ttlMs: 60_000,
+      expiresAt: now + 60_000,
+      request: { method: 'tools/call', params: { name: 'report_surface', arguments: {} } },
+      scopeId: scope.id,
+      surface: 'mcp',
+    });
+
+    await executeTaskWorker(config, 'task-of-a-caller');
+
+    const record = await scope.taskStore?.get('task-of-a-caller', owner);
+    expect(JSON.stringify(record?.outcome)).toContain('"surface":"mcp"');
+  });
 });

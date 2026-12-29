@@ -19,9 +19,12 @@ export interface JobRunProgress {
   message?: string;
 }
 
-/** The process that runs a run, and the id it keeps its heartbeat under in the store. */
+/** Where a run runs: as its job asks for, or in a Durable Object, as the background runs of a Cloudflare Worker do. */
+export type JobRunRunner = JobRunner | 'durable-object';
+
+/** The process, or the Durable Object, that runs a run, and the id it is alive under in the store. */
 export interface JobRunnerInfo {
-  kind: JobRunner;
+  kind: JobRunRunner;
   id: string;
   pid: number;
   hostname?: string;

@@ -54,7 +54,7 @@ What the handler does:
 - **It builds the server on the first request**, not when the module loads, since a Worker can't do I/O then, and reuses it afterwards. A failed build answers `500` (a configuration fault) or `503` with `Retry-After`, and is tried again after a delay that doubles from 1 second up to 60.
 - **It copies string bindings to `process.env`** on the first request (your `[vars]` and secrets), without replacing values already there. Other bindings, such as a KV namespace, reach tools as `this.workerEnv`.
 - **It serves** MCP at `http.entryPath` (`/` by default) and `/healthz`, and `/readyz` with `health: { readyz: { enabled: true } }`.
-- **Background tasks are off** on the edge; the server logs that and starts without them. Leave them off: the platform stops a Worker after the response, so a task of a client on protocol 2026-07-28 would stay `working`. Do the work in the call, send it to a Cloudflare Queue, or run the server on Node.
+- **Background tasks and jobs** need `runs`: each run then takes a Durable Object of its own, for at most 14 minutes. Set `runs: {}`, `tasks.storage` or `jobs.store` (D1 or a Durable Object), export `mcp.RunDurableObject` as `FrontMcpRun`, bind it as `FRONTMCP_RUNS`, and set `MCP_SESSION_SECRET`. Without `runs`, tools run in their call, and a job with `background: true` is refused.
 - **On Deno and Bun**, which pass `fetch` a second argument of their own, the handler reads the client IP from it.
 
 ## Sessions in a Durable Object

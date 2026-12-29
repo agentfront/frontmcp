@@ -1266,5 +1266,12 @@
   "isInterimSignal": "function",
   "isIpRule": "function",
   "isToolRefusedTo": "function",
-  "isUploadRequired": "function"
+  "isUploadRequired": "function",
+  "BackgroundRunNotStartedError": "class",
+  "BackgroundRunTooLargeError": "class",
+  "BackgroundRunsUnavailableError": "class",
+  "TaskResultNotKeptError": "class",
+  "handedOverWork": "function",
+  "isSealedRun": "function",
+  "JobBackgroundLimitError": "class"
 }

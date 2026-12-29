@@ -34,6 +34,9 @@ export const MISCONFIGURATION_REMEDIES: Record<string, string> = {
   IN_MEMORY_STATE:
     "A production server with `storage: { memory: 'error' }` keeps state in memory, so it refuses to start. Set a " +
     'shared store for each one the server log lists, or `storage.memory` to `warn` or `acknowledged`.',
+  BACKGROUND_RUNS_UNAVAILABLE:
+    'Nothing can run the background tasks this server asks for, so it refuses to start. Set `runs: {}` in the ' +
+    'cloudflare entry of `deployments` (or in createEdgeMcp()); the server log says what is missing.',
   // The startup checks: a server whose entries ask for protection nothing gives them does not start.
   UNENFORCED_METADATA:
     'An entry declares a field only a plugin enforces (approval, featureFlag, ...) and no installed plugin that ' +
