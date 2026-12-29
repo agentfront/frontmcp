@@ -86,7 +86,6 @@ export class StorageTaskStore implements TaskStore {
   private readonly listFrom: TaskListSource;
   private readonly maxTtlMs: number;
   private readonly cancelPollIntervalMs?: number;
-  private readonly onChange?: (record: TaskRecord) => void;
 
   private readonly terminalCallbacks = new Map<string, Set<TaskTerminalCallback>>();
   private readonly terminalSubs = new Map<string, Unsubscribe>();
@@ -96,14 +95,13 @@ export class StorageTaskStore implements TaskStore {
   constructor(
     storage: NamespacedStorage,
     logger?: FrontMcpLogger,
-    options: Pick<TaskStoreOptions, 'listFrom' | 'maxTtlMs' | 'onChange'> & { cancelPollIntervalMs?: number } = {},
+    options: Pick<TaskStoreOptions, 'listFrom' | 'maxTtlMs'> & { cancelPollIntervalMs?: number } = {},
   ) {
     this.storage = storage;
     this.logger = logger;
     this.listFrom = options.listFrom ?? 'index';
     this.maxTtlMs = options.maxTtlMs ?? TASK_DEFAULTS.maxTtlMs;
     this.cancelPollIntervalMs = options.cancelPollIntervalMs;
-    this.onChange = options.onChange;
     this.rawRecords = storage.namespace(RECORDS_NAMESPACE);
     this.records = new TypedStorage(this.rawRecords);
     this.slots = storage.namespace(SLOTS_NAMESPACE);
@@ -121,7 +119,6 @@ export class StorageTaskStore implements TaskStore {
     // Indexed first: a session without an index yet scans for its earlier tasks, which must not find this one
     await (await this.loadSessionIndex()).add(record, ttlSeconds);
     await this.records.set(key, record, { ttlSeconds });
-    this.onChange?.(record);
     this.logger?.debug('[StorageTaskStore] created', { taskId: record.taskId, ttlSeconds });
   }
 
@@ -207,7 +204,6 @@ export class StorageTaskStore implements TaskStore {
       // Asked for an expiry: the index takes it, never shortening, also when a retry finds the record already saved
       if (patch.expiresAt !== undefined) await (await this.loadSessionIndex()).extend(merged, ttlSeconds);
       if (isTerminal(merged.status)) await this.releaseSlot(merged);
-      if (merged.status !== existing.status) this.onChange?.(merged);
       return merged;
     }
     throw new Error(`Task ${taskId} kept changing while it was being updated`);

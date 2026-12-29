@@ -225,6 +225,40 @@ describe.each([
       await expect(store.listExpired(expiredAt - 1)).resolves.toEqual([]);
     });
 
+    it('counts one that was refreshed once, so that the next one has its place among so many', async () => {
+      await store.upsert(subscription({ id: 'sub_old', expiresAt: expiredAt + 100 }));
+      await store.upsert(subscription({ id: 'sub_older', expiresAt: expiredAt + 200 }));
+
+      const expired = await store.listExpired(Date.now(), 2);
+
+      expect(expired.map((record) => record.id)).toEqual(['sub_old', 'sub_older']);
+    });
+
+    it('lists the one first that expired first, also when another had an earlier end before its refresh', async () => {
+      await store.upsert(subscription({ id: 'sub_refreshed', expiresAt: expiredAt - 300 }));
+      await store.upsert(subscription({ id: 'sub_refreshed', expiresAt: expiredAt + 300 }));
+
+      const expired = await store.listExpired(Date.now(), 1);
+
+      expect(expired.map((record) => record.id)).toEqual(['sub_old']);
+    });
+
+    it('still finds one at its end whose refresh was cut off before it wrote when that is', async () => {
+      const refreshedTo = Date.now() + HOUR_MS;
+      const { set } = storage;
+      const cutOff = jest.spyOn(storage, 'set').mockImplementation(async (key, ...rest) => {
+        if (key === `x:${refreshedTo}:sub_old`) throw new Error('the isolate stopped');
+        return set.call(storage, key, ...rest);
+      });
+      await expect(store.upsert(subscription({ id: 'sub_old', expiresAt: refreshedTo }))).rejects.toThrow('stopped');
+      cutOff.mockRestore();
+
+      await expect(store.listExpired(Date.now())).resolves.toEqual([]);
+      const expired = await store.listExpired(refreshedTo);
+
+      expect(expired.map((record) => record.id)).toContain('sub_old');
+    });
+
     it('removes it as expired once, and never a live one', async () => {
       const now = Date.now();
 
@@ -236,9 +270,11 @@ describe.each([
 
     it('forgets the expiry of a subscription that was refreshed', async () => {
       await store.upsert(subscription({ id: 'sub_old', expiresAt: Date.now() + HOUR_MS }));
+      const written = jest.spyOn(storage, 'set');
 
       await expect(store.listExpired(Date.now())).resolves.toEqual([]);
       await expect(store.get('sub_old')).resolves.toMatchObject({ id: 'sub_old' });
+      expect(written).not.toHaveBeenCalled();
     });
   });
 

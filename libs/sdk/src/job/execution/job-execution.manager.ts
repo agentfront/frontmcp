@@ -981,7 +981,8 @@ export class JobExecutionManager {
     limit?: number;
   }): Promise<(JobRunRecord | WorkflowRunRecord)[]> {
     const runs = await this.stateStore.listRuns(opts);
-    return Promise.all(runs.map((run) => this.settled(run)));
+    const settled = await Promise.all(runs.map((run) => this.settled(run)));
+    return opts?.state ? settled.filter(({ state }) => state === opts.state) : settled;
   }
 
   // ---- Private: runs of isolates that stopped ----
@@ -991,16 +992,22 @@ export class JobExecutionManager {
    * and runs the cleanup it owes. It is never started again.
    */
   private async settled<Run extends JobRunRecord | WorkflowRunRecord>(record: Run): Promise<Run> {
-    if (!this.options.inWorkerIsolates || (this.scope && !isStartedIn(this.scope, record))) return record;
-    try {
-      if (record.cleanupPending) await this.resumeCleanup(record, record.cleanupPending);
-      else if (await this.isAbandoned(record)) await this.endOrphan(record);
-      else return record;
-      return ((await this.stateStore.getRun(record.runId)) as Run | null) ?? record;
-    } catch (error) {
-      this.logger.warn(`Could not settle run ${record.runId}, whose runner is gone: ${toJobError(error).message}`);
+    return this.settle(record).catch((error: unknown) => {
+      this.logNotSettled(record, error);
       return record;
-    }
+    });
+  }
+
+  private async settle<Run extends JobRunRecord | WorkflowRunRecord>(record: Run): Promise<Run> {
+    if (!this.options.inWorkerIsolates || (this.scope && !isStartedIn(this.scope, record))) return record;
+    if (record.cleanupPending) await this.resumeCleanup(record, record.cleanupPending);
+    else if (await this.isAbandoned(record)) await this.endOrphan(record);
+    else return record;
+    return ((await this.stateStore.getRun(record.runId)) as Run | null) ?? record;
+  }
+
+  private logNotSettled({ runId }: { runId: string }, error: unknown): void {
+    this.logger.warn(`Could not settle run ${runId}, whose runner is gone: ${toJobError(error).message}`);
   }
 
   /** Whether a run is unfinished and nothing runs it any more. */
@@ -1014,17 +1021,31 @@ export class JobExecutionManager {
    * beside the run that starts, once in the time a heartbeat lasts.
    */
   private settleAbandonedRuns(): void {
-    const { stateStore } = this;
     const isDue = Date.now() - this.lookedForAbandonedAt >= RUNNER_HEARTBEAT_TTL_SECONDS * 1_000;
-    if (!this.options.inWorkerIsolates || !stateStore.listAbandonedRuns || !isDue) return;
-    this.lookedForAbandonedAt = Date.now();
-    const settling = stateStore
-      .listAbandonedRuns(ABANDONED_RUNS_AT_ONCE)
-      .then(async (runs) => {
-        for (const run of runs) await this.settled(run);
-      })
-      .catch((error: unknown) => this.logger.warn(`Could not look for abandoned runs: ${toJobError(error).message}`));
+    if (!isDue) return;
+    const settling = this.endAbandonedRuns().catch((error: unknown) =>
+      this.logger.warn(`Could not look for abandoned runs: ${toJobError(error).message}`),
+    );
     keepRequestAlive(settling);
+  }
+
+  /**
+   * End the runs that isolates of the Worker abandoned as they stopped, some at a time, and run their cleanup.
+   *
+   * @throws the first failure, once each of them had its turn
+   */
+  async endAbandonedRuns(): Promise<void> {
+    if (!this.options.inWorkerIsolates) return;
+    this.lookedForAbandonedAt = Date.now();
+    const abandoned = (await this.stateStore.listAbandonedRuns?.(ABANDONED_RUNS_AT_ONCE)) ?? [];
+    const failures: unknown[] = [];
+    for (const run of abandoned) {
+      await this.settle(run).catch((error: unknown) => {
+        this.logNotSettled(run, error);
+        failures.push(error);
+      });
+    }
+    if (failures.length > 0) throw failures[0];
   }
 
   // ---- Private: detached runs ----

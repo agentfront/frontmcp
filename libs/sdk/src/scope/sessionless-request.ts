@@ -30,3 +30,8 @@ export function servesWithoutSession(request: SessionRequest, transport: Session
   if (tokens[ServerRequestTokens.webRequest]) return !tokens[ServerRequestTokens.webTransport];
   return isSessionlessProtocol(transport?.protocol);
 }
+
+/** Whether a request to a route of the app has no session to continue: none is started for it. */
+export function isRouteRequestWithoutSession(request: SessionRequest, transport: SessionTransport): boolean {
+  return request.headers?.['mcp-session-id'] === undefined || servesWithoutSession(request, transport);
+}

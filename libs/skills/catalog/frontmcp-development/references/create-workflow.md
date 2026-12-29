@@ -596,8 +596,19 @@ class WeekdayDigest {}
 - **Overlap**: a scheduled time starts its run even while the run of the last one is still going. Pick a cron with gaps longer than a run, or make the jobs safe to run side by side.
 - **Who the run runs as**: the role `schedule:<workflow name>`, and nothing else, as a webhook's run runs as `webhook:<workflow>` (see [Who the Run Runs As](#who-the-run-runs-as)). A workflow with `create` or `execute` rules must allow it, and so must each step job with `execute` rules. A `custom` rule reads it as `authInfo.extra.workflowTrigger` (`{ kind: 'schedule', name, role }`).
 - **A run that can't start** (a denial, an `input` that doesn't match the `inputSchema`, a job store that fails) is logged as a warning, `The schedule did not start workflow "<name>": <reason>`, and is not tried again, by this process or one that takes over: the next scheduled time starts its own run. A schedule whose lease store can't be opened (Redis down, say) logs `The schedule of workflow "<name>" did not start: <cause>` once; the store is opened again every 20 s, and the schedule starts once it opens.
-- **Where it runs**: schedules start once the server serves, in a process that stays up (see `create-worker`, Keeping a Worker Alive). They don't start in a serverless or edge deployment (`Scheduled workflows ("<name>") do not run in a serverless or edge deployment: they need a long-lived process`), in a detached job runner, or when `frontmcp build` boots the server to read it.
+- **Where it runs**: schedules start once the server serves, in a process that stays up (see `create-worker`, Keeping a Worker Alive). They don't start in a serverless or edge deployment (`Scheduled workflows ("<name>") do not run in a serverless or edge deployment: they need a long-lived process, or deployments[].clock and deployments[].runs on a Cloudflare Worker`), in a detached job runner, or when `frontmcp build` boots the server to read it.
 - A workflow registered at runtime (`register_workflow`) can't have `trigger: 'schedule'`: declare it with `@Workflow`.
+
+#### On a Cloudflare Worker
+
+Nothing runs in a Worker between requests, so a schedule needs two settings there, `clock` and `runs` (see [`deploy-to-cloudflare`](../../frontmcp-deployment/references/deploy-to-cloudflare.md)), and a `jobs.store` in D1 or a Durable Object:
+
+- **The clock** is called by a Cron Trigger, every minute by default, and starts the runs whose time has come: a run starts up to a minute after its time. The clock's store keeps which times were taken, for all isolates of the Worker; a top-level `redis` plays no part in it.
+- **Each run** has a Durable Object of its own and may take 14 minutes. One that the platform ends is `interrupted`, and is not started again: the next scheduled time starts its own run.
+- **A run that can't start** is logged, and the call of the clock counts as failed. One that the rules or the `inputSchema` refuse is not tried again. Any other, such as while the job store does not answer, stays owed: the next call tries again, until the run is there.
+- **At most 16 runs of one schedule** may be unfinished at a time (`jobs.background.maxRunsPerCaller`). A further one waits until one of them ended.
+
+With `clock` but without `runs`, or with jobs kept in memory, the server starts and says so: `Scheduled workflows ("<name>") do not run here: ...`.
 
 ## Function Builder
 

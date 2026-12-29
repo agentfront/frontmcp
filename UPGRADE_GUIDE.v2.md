@@ -4842,7 +4842,8 @@ store fails or does not answer within 5 seconds; the retry of a file upload is t
 Otherwise name another store in an option that comes earlier. On a Worker without a store, set
 `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool. Neither version reads the proofs and
 uploads the other accepted: to accept no proof twice, stop the instances of the release candidate and wait 661 seconds
-before the new ones start. An upload the release candidate took can be used once more until its `uploadTtl` ends.
+before the new ones start. An upload the release candidate took can be used once more until its `uploadTtl` ends, or
+twice that time for a call with several files.
 
 **Verify:** the start logs no warning about `DPoP proofs` or `File uploads`, nor does the first request with a proof. Send
 one request with a DPoP proof twice, to two instances: the second answers `401` with `invalid_dpop_proof`.

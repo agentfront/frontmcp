@@ -173,6 +173,11 @@ describe('a production server without sessions and without MCP_SESSION_SECRET', 
       "a Node server on 'stateless-api'",
       (extra: Partial<FrontMcpConfigInput>) => nodeServer({ ...extra, transport: statelessApi }),
     ],
+    [
+      'a Node server that falls back to MCP 2026-07-28',
+      (extra: Partial<FrontMcpConfigInput>) =>
+        nodeServer({ ...extra, transport: { defaultProtocolVersion: '2026-07-28' } }),
+    ],
   ])('%s asks the caller of a route with `auth: true` for a token', async (_label, start) => {
     const report = {
       method: 'GET' as const,

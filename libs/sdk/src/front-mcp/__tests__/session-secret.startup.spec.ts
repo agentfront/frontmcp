@@ -1,11 +1,12 @@
 /**
  * In production, a server that serves MCP over HTTP encrypts the session ids of clients before MCP 2026-07-28 with
- * MCP_SESSION_SECRET. It used to start without it, then answer those clients' `initialize` with 500
- * SESSION_SECRET_REQUIRED while `/healthz` answered 200. A server that falls back to the session pipeline now
- * refuses to start; one that falls back to MCP 2026-07-28 starts, and `/readyz` reports the missing secret. A server
- * that keeps no sessions needs none: a fetch handler without a session host, and a Node server on 'stateless-api'.
+ * MCP_SESSION_SECRET. Without the secret, a server that falls back to the session pipeline refuses to start; one that
+ * falls back to MCP 2026-07-28 starts, and `/readyz` reports the missing secret. A server that keeps no sessions
+ * needs none: a fetch handler without a session host, and a Node server on 'stateless-api'.
  */
 import 'reflect-metadata';
+
+import { resetRuntimeContext } from '@frontmcp/utils';
 
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpServerInstance } from '../../server/server.instance';
@@ -41,7 +42,11 @@ const REFUSED = {
 };
 
 describe('MCP_SESSION_SECRET at startup', () => {
-  const saved = { nodeEnv: process.env['NODE_ENV'], secret: process.env['MCP_SESSION_SECRET'] };
+  const saved = {
+    nodeEnv: process.env['NODE_ENV'],
+    secret: process.env['MCP_SESSION_SECRET'],
+    deployment: process.env['FRONTMCP_DEPLOYMENT_MODE'],
+  };
 
   // A started server loads it in the background, which must not outlive the tests
   afterAll(() => loadStreamableHttpTransport());
@@ -57,10 +62,12 @@ describe('MCP_SESSION_SECRET at startup', () => {
     for (const [key, value] of [
       ['NODE_ENV', saved.nodeEnv],
       ['MCP_SESSION_SECRET', saved.secret],
+      ['FRONTMCP_DEPLOYMENT_MODE', saved.deployment],
     ] as const) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+    resetRuntimeContext();
   });
 
   describe('a server that falls back to the session pipeline', () => {
@@ -91,6 +98,13 @@ describe('MCP_SESSION_SECRET at startup', () => {
     it('starts without it outside production', async () => {
       process.env['NODE_ENV'] = 'test';
       await expect(FrontMcpInstance.createHandler(serverConfig())).resolves.toBeDefined();
+    });
+
+    it('refuses to start without it in a distributed deployment outside production too', async () => {
+      process.env['NODE_ENV'] = 'test';
+      process.env['FRONTMCP_DEPLOYMENT_MODE'] = 'distributed';
+      resetRuntimeContext();
+      await expect(FrontMcpInstance.createHandler(serverConfig())).rejects.toMatchObject(REFUSED);
     });
   });
 

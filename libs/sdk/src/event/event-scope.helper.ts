@@ -3,6 +3,7 @@ import { type Token } from '@frontmcp/di';
 import { getRuntimeContext, isEdgeRuntime, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
 import { layoutScopeOf } from '../auth/user-store-issuer';
+import { doAtEveryTick, serverClockOf } from '../clock/server-clock.flag';
 import {
   ProviderScope,
   type EntryOwnerRef,
@@ -21,6 +22,7 @@ import { isLongLivedProcess } from '../duty/lease-store';
 import { EventSubscriptionStoreError } from '../errors';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
 import { isManifestMode } from '../front-mcp/manifest-mode.flag';
+import { outlasts } from '../provider/provider.lifecycle';
 import type ProviderRegistry from '../provider/provider.registry';
 import { createEventMetrics } from './delivery/event-metrics';
 import { EventOutbox } from './delivery/event-outbox';
@@ -38,12 +40,15 @@ import ListEventsFlow from './flows/list-events.flow';
 import { EventBuffer } from './poll/event-buffer';
 import { EventPollLeases } from './poll/event-poll-leases';
 import { enablePublishEndpoint } from './publish-endpoint/event-publish-endpoint';
-import { EventReplays } from './replay/event-replays';
+import { EventReplays, READING_IN_TICK_MS } from './replay/event-replays';
 import { EventStreams } from './stream/event-streams';
 import { EventCallbackVerifier } from './subscription/event-callback-verifier';
 import { createEventSubscriptionStore } from './subscription/event-subscription-store.factory';
 import { refusedAccessError, terminateEventSubscription } from './subscription/event-subscription-termination';
 import { EventSubscriptions } from './subscription/event-subscriptions';
+
+/** How many subscriptions whose time is over end in one tick of the clock. */
+const MAX_EXPIRED_IN_TICK = 100;
 
 export interface RegisterEventCapabilitiesArgs {
   providers: ProviderRegistry;
@@ -146,14 +151,32 @@ async function outboxHealth(outbox: EventOutbox): Promise<HealthProbeResult> {
   }
 }
 
-/** Run the webhook loops of the events with `check()`, or keep them off webhook where no loop can run. */
+/** Do what is due for webhooks at each tick: read the events with `check()`, then deliver what is found and left. */
+function deliverAtEveryTick(scope: ScopeEntry, eventRegistry: EventRegistry, outbox: EventOutbox): void {
+  doAtEveryTick(scope, 'The delivery of events by webhook', async () => {
+    const { replays } = eventRegistry;
+    const deliver = () => outbox.forRequest().sweepInTick();
+    const reading = replays?.readInTick(eventRegistry.getEvents().filter((event) => replays.isReplayable(event)));
+    const isSlow = await outlasts(() => reading?.catch(() => undefined), READING_IN_TICK_MS);
+    const results = await Promise.allSettled([deliver(), reading]);
+    if (isSlow) await deliver();
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+  });
+}
+
+/** Run the webhook loops of the events with `check()`, or keep them off webhook where neither a loop nor a clock runs. */
 async function startReplays(
   eventRegistry: EventRegistry,
   replays: EventReplays,
+  isReadInTick: boolean,
   logger: FrontMcpLogger,
 ): Promise<void> {
   const replayable = eventRegistry.getEvents().filter((event) => replays.isReplayable(event));
   if (replayable.length === 0) return;
+  if (isReadInTick) {
+    eventRegistry.replays = replays;
+    return;
+  }
   if (isLongLivedProcess()) {
     eventRegistry.replays = replays;
     await replays.start(replayable);
@@ -162,7 +185,8 @@ async function startReplays(
   for (const event of replayable) eventRegistry.withholdWebhookFrom(event.name);
   logger.warn(
     `${replayable.length} event(s) with check() are not offered by webhook here: delivering them needs a ` +
-      'long-lived process, which a serverless, edge or browser runtime is not. They are offered by poll.',
+      'long-lived process, or on a Cloudflare Worker deployments[].clock and an events.store that its isolates ' +
+      'share. They are offered by poll.',
   );
 }
 
@@ -184,6 +208,13 @@ async function enableWebhookDelivery(
     throw new EventSubscriptionStoreError(
       'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite, or on Cloudflare Workers ' +
         "events.store.type: 'cloudflare-d1' or 'cloudflare-durable-object'.",
+    );
+  }
+  if (!durable && serverClockOf(scope.metadata)) {
+    logger.warn(
+      'events.store is in memory, which each isolate of the Worker has for itself: its clock retries deliveries and ' +
+        'ends expired subscriptions only in the isolate that is called. Set events.store.type to ' +
+        "'cloudflare-d1' or 'cloudflare-durable-object'.",
     );
   }
   const verifier = new EventCallbackVerifier({
@@ -234,9 +265,17 @@ async function enableWebhookDelivery(
   await scope.registryFlows(EventDeliverFlow, EventEndedFlow);
   subscriptions.start();
   outbox.start();
+  doAtEveryTick(scope, 'The end of expired event subscriptions', () =>
+    subscriptions.sweep(Date.now(), MAX_EXPIRED_IN_TICK),
+  );
+  deliverAtEveryTick(scope, eventRegistry, outbox);
+  // The clock calls any isolate, which knows only the subscriptions of a shared store
+  const isReadInTick = durable && serverClockOf(scope.metadata) !== undefined;
   const replays = new EventReplays({
     store,
-    outbox,
+    outbox: isReadInTick
+      ? { enqueue: (delivery) => outbox.leaveToSweep(delivery), isPending: (id) => outbox.isPending(id) }
+      : outbox,
     storage,
     intervalMs: eventsConfig.poll.nextPollMs,
     maxEvents: eventsConfig.poll.maxEvents,
@@ -256,7 +295,7 @@ async function enableWebhookDelivery(
       }),
     logger,
   });
-  await startReplays(eventRegistry, replays, logger);
+  await startReplays(eventRegistry, replays, isReadInTick, logger);
   scope.onDispose(async () => {
     await replays.stop();
     await outbox.stop();
@@ -296,13 +335,22 @@ async function enablePollDelivery(
   }
 }
 
-/** Whether this process lives long enough to hold a stream open: a serverless function does not. */
-function canHoldStreams(): boolean {
-  return getRuntimeContext().deployment !== 'serverless';
+/**
+ * Whether a stream here hears what is published: a serverless function does not live as long as one, and a Cloudflare
+ * Worker, which does, needs the hub (`notifications`).
+ */
+function canHoldStreams(scope: ScopeEntry): boolean {
+  return getRuntimeContext().deployment !== 'serverless' || scope.notifications.changes !== undefined;
 }
 
 /** The startup line of streams nothing relays: what to set, or why a configured `events.store.redis` relays nothing. */
 function describeUnrelayedStreams(scope: ScopeEntry, eventsConfig: EventsConfig): string {
+  if (isEdgeRuntime()) {
+    return (
+      'Event streams carry what this isolate publishes. On a Cloudflare Worker, set `notifications` so an event ' +
+      'published in one isolate reaches the streams of the others.'
+    );
+  }
   const carried = 'Event streams carry what this process publishes.';
   if (!eventsConfig.store?.redis) {
     return (
@@ -335,6 +383,7 @@ async function enableStreamDelivery(
     maxPerPrincipal: eventsConfig.subscriptions.maxPerPrincipal,
     // Only redis carries pub/sub between processes; a memory or SQLite store's reaches this process alone
     storage: eventsConfig.store?.redis ? storage : undefined,
+    changes: scope.notifications.changes,
     logger,
   });
   eventRegistry.streams = streams;
@@ -392,7 +441,7 @@ export async function registerEventCapabilities(
         'Configure an auth mode that signs callers in to deliver events by webhook.',
     );
   }
-  const pushes = eventsConfig.push.enabled && canHoldStreams();
+  const pushes = eventsConfig.push.enabled && canHoldStreams(scope);
   const buffer = eventsConfig.poll.enabled || pushes ? new EventBuffer(eventsConfig.buffer) : undefined;
   eventRegistry.buffer = buffer;
   if (eventsConfig.poll.enabled) await enablePollDelivery(scope, eventRegistry, eventsConfig, logger);

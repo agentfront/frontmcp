@@ -509,7 +509,7 @@ describe('WorkflowSchedules', () => {
     expect(server.logger.warn.mock.calls).toEqual([
       [
         'Scheduled workflows ("digest", "rollup") do not run in a serverless or edge deployment: they need a ' +
-          'long-lived process',
+          'long-lived process, or deployments[].clock and deployments[].runs on a Cloudflare Worker',
       ],
     ]);
     expect(idle.logger.warn).not.toHaveBeenCalled();

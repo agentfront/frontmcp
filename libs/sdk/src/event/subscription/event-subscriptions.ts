@@ -225,10 +225,10 @@ export class EventSubscriptions {
     await this.notifyEnded({ record: removed, reason: 'expired' });
   }
 
-  /** End every subscription whose lifetime is over. */
-  async sweep(now = Date.now()): Promise<void> {
+  /** End the subscriptions whose lifetime is over: all of them, or `atMost` of those that ended first. */
+  async sweep(now = Date.now(), atMost?: number): Promise<void> {
     this.lastSweepAt = now;
-    const expired = await this.store.listExpired(now);
+    const expired = await this.store.listExpired(now, atMost);
     for (const record of expired) {
       await this.expire(record.id, now);
     }

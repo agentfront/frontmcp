@@ -138,7 +138,7 @@ import { eventPublisherProviders } from './event-publisher.providers';
 import { warnIfUnknownFutureFlags } from './future-flags.check';
 import { type InMemoryStore } from './memory-state';
 import { registerServerEntries } from './server-entries.helper';
-import { servesWithoutSession } from './sessionless-request';
+import { isRouteRequestWithoutSession } from './sessionless-request';
 import { reportStartup } from './startup-report.helper';
 
 /**
@@ -710,7 +710,6 @@ export class Scope extends ScopeEntry {
             isEdgeRuntime: onEdgeRuntime,
             listFrom: tasksConfig?.listFrom,
             maxTtlMs: tasksConfig?.maxTtlMs,
-            onChange: handedOverTasks?.onChange,
           });
           this._taskStore = taskStore;
           this.onDispose(async () => {
@@ -1199,7 +1198,7 @@ export class Scope extends ScopeEntry {
         verifySession: (request) =>
           this.runFlow('session:verify', {
             request: request as unknown as Record<string, unknown>,
-            sessionless: servesWithoutSession(request, this.metadata.transport),
+            sessionless: isRouteRequestWithoutSession(request, this.metadata.transport),
           }),
         checkClientIp: (request, response) =>
           this.runFlow('http:ip-filter', {

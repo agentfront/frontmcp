@@ -183,8 +183,8 @@ The server performs `webhook` when its auth signs callers in (any `auth.mode` ot
 offers its events by poll and push only. On a server that does not perform `webhook`, `events/subscribe` and
 `events/unsubscribe` answer `-32601` (Method not found).
 
-The server performs `push` unless `events.push.enabled` is `false`, except in a serverless deployment (see
-[Streaming](#streaming)).
+The server performs `push` unless `events.push.enabled` is `false`, except in a serverless deployment. A Cloudflare
+Worker performs it with `notifications` (see [Streaming](#streaming)).
 
 ## Who Sees an Event
 
@@ -1274,10 +1274,18 @@ The position and the watermark are kept on the stored subscription:
 - **Memory** (the default): a restart forgets the subscription. The client's next `events/subscribe` creates it
   again and replays from the cursor it sends.
 
-The loop needs a long-lived process. In a serverless deployment, on an edge runtime and in a browser, an event with
-`check()` is not offered by webhook (`events/subscribe` answers `Unsupported`), and the server logs at startup:
-`1 event(s) with check() are not offered by webhook here: delivering them needs a long-lived process, which a
-serverless, edge or browser runtime is not. They are offered by poll.`
+The loop needs a long-lived process. On a Cloudflare Worker it needs a
+[`clock`](../../frontmcp-deployment/references/deploy-to-cloudflare.md) and an `events.store` of type `'cloudflare-d1'`
+or `'cloudflare-durable-object'`. Elsewhere in a serverless deployment, on an edge runtime and in a browser, an event
+with `check()` is not offered by webhook (`events/subscribe` answers `Unsupported`), and the server logs at startup:
+`1 event(s) with check() are not offered by webhook here: delivering them needs a long-lived process, or on a Cloudflare
+Worker deployments[].clock and an events.store that its isolates share. They are offered by poll.`
+
+With a `clock`, each call of it reads for the subscriptions whose next read is due, and delivers what it finds in the
+same call. So an event arrives up to a minute after it happened, and `nextPollMs` below a minute counts as a minute.
+One isolate reads an event at a time. It starts reads for 15 seconds, and the subscriptions that are left come first in
+the next call. A `check()` has 30 seconds to answer: a slower one may be given up. It then delivers nothing, the server
+logs it, and a later call asks it again from the same cursor.
 
 `scope.events.replays` is the server's `EventReplays`; a stored subscription has its state in `replay`
 (`{ cursor, watermark, pending }`).
@@ -1301,35 +1309,43 @@ A pending delivery is a record in the same store as the subscriptions, removed w
   look reads at most 200 pending deliveries, in a random order. A look that fails is logged, and fails no `publish()`.
   On a serverless Node runtime the `publish()` ends after the look; on an edge runtime it does not wait for it. A
   `publish()` inside an attempt (in `authorize()`, `onUnsubscribe()`, or a hook of `events:deliver` or `events:ended`)
-  returns once its deliveries are stored, and they are made when that attempt is over.
+  returns once its deliveries are stored, and they are made when that attempt is over. On Cloudflare Workers, `clock`
+  makes the retries that are due and ends expired subscriptions every minute, also when nobody publishes (see
+  [`deploy-to-cloudflare`](../../frontmcp-deployment/references/deploy-to-cloudflare.md)).
 
 `scope.events.outbox` is the server's `EventOutbox` (`depth()`, `sweep()`).
 
 ### Deliveries of a Worker
 
-A Cloudflare Worker runs only while it answers a request, so nothing retries a delivery between two requests:
+A Cloudflare Worker runs only while it answers a request. With a `clock` (see
+[`deploy-to-cloudflare`](../../frontmcp-deployment/references/deploy-to-cloudflare.md)), a Cron Trigger also calls it
+every minute, and each call makes up to 300 retries that are due. Without one, nothing retries a delivery between two
+requests:
 
 - The first attempt is made in the request that publishes, before any retry.
 - A failed one is made again by a later `publish()` of any event, on any isolate, once its wait is over
   (see [Retries](#retries)). Each isolate looks at most every 30 seconds, and the first `publish()` of a new isolate
   always looks. The `publish()` does not wait for these retries: they go on after the answer, for as long as the
   platform's `waitUntil` allows. How many one look makes is in [Pending deliveries](#pending-deliveries).
-- Without a later `publish()`, the delivery stays in the store and is not sent. The `publish()` that finds it after
+- Without a clock and a later `publish()`, the delivery stays in the store and is not sent. Whichever finds it after
   `retryWindowMs` makes one last attempt, however old it is, so a receiver reads `timestamp`.
-- An attempt the platform ended is made again by a `publish()` at least `timeoutMs` and 30 seconds after it began. It
-  counts as not made: after a first attempt, the next one is a first attempt again, and its owner is checked as for one
-  (see [Over a subscription's life](#over-a-subscriptions-life)).
+- An attempt the platform ended is made again by a `publish()`, or the clock, at least `timeoutMs` and 30 seconds after
+  it began. It counts as not made: after a first attempt, the next one is a first attempt again, and its owner is
+  checked as for one (see [Over a subscription's life](#over-a-subscriptions-life)).
 - Each request has delivery slots of its own: `concurrency` and `concurrencyPerSubscriber` hold for one request, not
-  for the isolate. The retries it makes take a quarter of them at most.
+  for the isolate. The retries it makes take a quarter of them at most, and those of the clock half of them. A
+  `publish()` outside a request has slots of its own too.
 - `concurrency` is 6 unless you set it, as the platform lets six connections of one request wait for their answer at a
   time ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). A further delivery waits for a
   slot, and its `timeoutMs` starts when it gets one. With a higher value it waits in the platform's queue, where its
   `timeoutMs` already runs, so callbacks that hang can make deliveries to others fail.
-- An event with `check()` is not offered by webhook, and `events/poll` and `events/stream` read what their own isolate
+- An event with `check()` is offered by webhook only with a `clock` and a shared `events.store` (see
+  [Events with `check()` over webhook](#events-with-check-over-webhook)), and `events/poll` reads what its own isolate
   published.
+  `events/stream` carries the events of every isolate with `notifications`.
 
 A receiver that must not miss an event therefore reads the current state with a tool from time to time. A server that
-publishes rarely can publish a small event on a schedule: call the tool that publishes it from outside.
+publishes rarely needs the clock.
 
 How many subscriptions one `publish()` can reach is bounded by what one request may do. A publish makes about 2 queries,
 and for each subscription 9 queries and one `fetch()` to its callback; the look for retries adds up to about 100 queries
@@ -1597,9 +1613,14 @@ were published, an occurrence replayed from the cursor is not sent again live, a
 the cursor of its `check()`.
 
 The server performs the push mode unless `events.push.enabled` is `false`, except in a serverless deployment, where
-no process lives long enough to hold a stream.
+no process lives long enough to hold a stream. A Cloudflare Worker can hold one, and performs it with `notifications`
+(see [`deploy-to-cloudflare`](../../frontmcp-deployment/references/deploy-to-cloudflare.md)).
 
 ### Several processes
+
+On a Cloudflare Worker, `notifications` carries what one isolate publishes to the streams of every isolate, without
+`events.store.redis`. There, events reach a stream in the order in which the hub gets them, a cursor always answers
+`truncated: true`, and callers that nobody signed in are counted by their address. Elsewhere the following holds.
 
 A stream is held by one process. An event published on another process reaches it when the events store can relay:
 with `events.store.redis` and an auth mode that signs callers in, each process relays what it publishes to the
@@ -1999,8 +2020,8 @@ event are served one after another in a browser build without `AsyncContext`, th
 | `events/poll` answers `truncated: true`                        | The server restarted, another process answered, or the cursor is older than the buffer | Continue from the cursor of the answer; read current state with a tool if a gap matters |
 | A poll misses events behind a load balancer                    | Each process buffers what it published                                                 | Declare `check()` on the event, or use the webhook mode                                 |
 | A stream misses events published on another process            | Streams carry what their own process publishes                                         | Set `events.store.redis`, with an auth mode that signs callers in                       |
-| `events/stream` answers `-32601`                               | `events.push.enabled` is `false`, or the deployment is serverless                      | Use `events/poll` or the webhook mode there                                             |
-| A stream sends `active` with `truncated: true` again           | The client read too slowly, or `check()` reported a gap                                | Read current state with a tool if a gap matters; continue on the stream                 |
+| `events/stream` answers `-32601`                               | `events.push.enabled` is `false`, the deployment is serverless, or a Worker has no hub | On a Worker, set `notifications`; else use `events/poll` or the webhook mode            |
+| A stream sends `active` with `truncated: true` again           | It read too slowly, `check()` reported a gap, or the hub of a Worker was not reached   | Read current state with a tool if a gap matters; continue on the stream                 |
 | `events/poll` answers `Forbidden` to an anonymous caller       | The server's auth signs callers in                                                     | Send a token; only a server in public auth mode lets anonymous callers poll             |
 | `EventNotRegisteredError` on `publish()`                       | The event is not in any app's `events`                                                 | List it, or publish the name that is registered                                         |
 | `InvalidEventPublishError` on `publish()`                      | `data` does not match `payloadSchema`                                                  | Send the fields the schema declares                                                     |

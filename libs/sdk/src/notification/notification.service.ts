@@ -17,13 +17,19 @@ import { appGrantOf } from '../auth/authorized-apps.utils';
 import { decidedPrincipalOf } from '../auth/caller-identity';
 import { principalScopeIdentity } from '../auth/session-scope-identity';
 import type { SentChannelNotification } from '../channel/channel-notification.service';
+import { serverClockOf } from '../clock/server-clock.flag';
 import type { AIPlatformType, FrontMcpLogger, PlatformDetectionConfig, PlatformMappingEntry } from '../common';
 import { hostSubjectOf } from '../common/utils/issuer-subject.utils';
 import { entryPushCheck } from '../common/utils/workload-owner.utils';
 import { InvalidInputError } from '../errors/mcp.error';
+import { changeHubHostOf } from '../front-mcp/change-hub.flag';
+import { sessionMessageSenderOf } from '../front-mcp/session-message-sender.flag';
 import type { Scope } from '../scope';
 import { announcesListChangeNow } from '../surface/list-change-batch';
+import { MAX_LISTEN_STREAMS } from '../transport/mcp-20260728/listen-streams';
+import type { ChangeHub, ChangeListener } from './change-hub';
 import { requestConnectionOf, runningRequestOn } from './request-connection';
+import type { SessionMessage, SessionMessageSender } from './session-messages';
 
 /**
  * Re-export Root from MCP SDK for convenience.
@@ -584,6 +590,10 @@ export class NotificationService {
   private readonly sessionEndRuns = new Map<string, Promise<void>>();
   /** Maximum number of terminated sessions to track before eviction */
   private static readonly MAX_TERMINATED_SESSIONS = 10000;
+  /** Carries changes to the streams that are open in other places; undefined where this server has them all. */
+  changes?: ChangeHub;
+  /** Hands what a run tells the client of its session over to the place that has the session, while it runs. */
+  private messagesElsewhere?: SessionMessageSender;
 
   constructor(
     private readonly scope: Scope,
@@ -603,6 +613,18 @@ export class NotificationService {
    * Called after all registries are ready.
    */
   async initialize(): Promise<void> {
+    const { metadata, id: scopeId } = this.scope;
+    const hub = changeHubHostOf(metadata);
+    if (hub) {
+      const { ChangeHub } = await import('./change-hub.js');
+      const changes = new ChangeHub(hub, { name: metadata.info.name, scopeId }, this.logger);
+      this.changes = changes;
+      // A call of the clock is no request, which the platform would keep for as long as a change is on its way
+      const label = 'The changes told to open streams';
+      const settle = () => changes.settled();
+      const stop = serverClockOf(metadata)?.add({ label, run: async () => undefined, settle });
+      if (stop) this.unsubscribers.push(stop);
+    }
     this.logger.verbose('Initializing notification service');
 
     // Subscribe to resource changes
@@ -611,6 +633,7 @@ export class NotificationService {
         if (event.kind === 'updated' && event.updatedUri) {
           // Content-level change: notify only subscribers of this specific URI
           this.notifyResourceUpdated(event.updatedUri);
+          if (!event.isInStore) void this.changes?.publish({ kind: 'resource', uri: event.updatedUri });
         } else if (announcesListChangeNow(this.scope, 'resources')) {
           // Structural change (added/removed/reset): broadcast list_changed to all sessions
           this.broadcastNotification('notifications/resources/list_changed');
@@ -981,6 +1004,10 @@ export class NotificationService {
   ): void {
     const registered = this.registeredFor(sessionId, connection);
     if (!registered && connection) return;
+    const isStatus = method === 'notifications/tasks/status';
+    if (!registered && isStatus && this.messagesElsewhere?.send(sessionId, { kind: 'status', params: params ?? {} })) {
+      return;
+    }
     if (!registered) {
       // HA: the session lives on another pod — relay the notification to its owner.
       const relay = this.scope.haManager?.getRelay();
@@ -1012,6 +1039,64 @@ export class NotificationService {
     }
     this.sendNotificationToServer(registered.server, sessionId, method as McpNotificationMethod, params);
     return true;
+  }
+
+  /**
+   * Write what a run elsewhere tells the client of a session held here on the stream the client has open, while the
+   * credentials it was last seen with hold. `messages` are those a `SessionMessageReader` read. Never handed on.
+   */
+  writeSessionMessages(sessionId: string, messages: readonly SessionMessage[]): void {
+    const registered = this.servers.get(sessionId);
+    if (!registered || hasExpiredCaller(registered)) return;
+    for (const message of messages) {
+      if (message.kind === 'log') {
+        this.sendLogMessageToSession(sessionId, message.level, message.logger, message.data);
+      } else if (message.kind === 'status' || message.kind === 'progress') {
+        const method = message.kind === 'status' ? 'notifications/tasks/status' : 'notifications/progress';
+        this.sendNotificationToServer(registered.server, sessionId, method, message.params);
+      }
+    }
+  }
+
+  /**
+   * Do the `work` of a run that the session `sessionId` owns, and pass on what it tells the client of that session,
+   * where another place holds it. Resolves once the last of it arrived there.
+   */
+  async tellingElsewhere(sessionId: string | undefined, work: () => Promise<void>): Promise<void> {
+    const sender = sessionMessageSenderOf(this.scope.metadata);
+    if (!sender || sessionId === undefined) return work();
+    sender.startFor(sessionId, this.logger);
+    this.messagesElsewhere = sender;
+    try {
+      await work();
+    } finally {
+      await sender.settled();
+    }
+  }
+
+  /** The run that tells its session was ended by somebody who told the session: it says nothing more. */
+  endTellingElsewhere(): void {
+    this.messagesElsewhere?.endAtOnce();
+  }
+
+  /** Tell every client that the list of resources changed, though no entry was added or removed here. */
+  announceResourceListChange(): void {
+    this.broadcastNotification('notifications/resources/list_changed');
+    void this.changes?.publish({ kind: 'resource-list' });
+  }
+
+  /**
+   * Tell the sessions held here what changes in other places, each after the checks of its own caller, for as long as
+   * a stream of theirs is open. Undefined where nothing changes in other places.
+   */
+  followChanges(sessionId: string): ChangeListener | undefined {
+    const { caller } = this.servers.get(sessionId) ?? {};
+    const holder = principalScopeIdentity(callerAuthInfoOf(caller)) ?? sessionId;
+    return this.changes?.listen({ holder, max: MAX_LISTEN_STREAMS }, (change, isOwn) => {
+      if (isOwn) return;
+      if (change.kind === 'resource') this.notifyResourceUpdated(change.uri);
+      if (change.kind === 'resource-list') this.broadcastNotification('notifications/resources/list_changed');
+    });
   }
 
   /** Publish a notification to the pod that owns the session (looked up on the transport bus). */
@@ -1385,7 +1470,9 @@ export class NotificationService {
   ): boolean {
     const recipient = this.recipientOf(sessionId, connection);
     if (!recipient) {
-      return false;
+      if (connection) return false;
+      // The session's own level is applied where it is held
+      return this.messagesElsewhere?.send(sessionId, { kind: 'log', level, logger: loggerName, data }) ?? false;
     }
 
     const { registered, logLevel: sessionLevel } = recipient;
@@ -1447,20 +1534,20 @@ export class NotificationService {
     relatedRequestId?: RequestId,
     connection?: McpServer,
   ): boolean {
-    const registered = this.recipientOf(sessionId, connection)?.registered;
-    if (!registered) {
-      // Return false rather than throw - consistent with other notification methods
-      // (sendLogMessageToSession, etc.) since notifications are best-effort and
-      // shouldn't disrupt the caller's execution if session is gone
-      return false;
-    }
-
     const params: ProgressNotificationParams = {
       progressToken,
       progress,
       ...(total !== undefined && { total }),
       ...(message !== undefined && { message }),
     };
+    const registered = this.recipientOf(sessionId, connection)?.registered;
+    if (!registered) {
+      // Return false rather than throw - consistent with other notification methods
+      // (sendLogMessageToSession, etc.) since notifications are best-effort and
+      // shouldn't disrupt the caller's execution if session is gone
+      if (connection) return false;
+      return this.messagesElsewhere?.send(sessionId, { kind: 'progress', params: { ...params } }) ?? false;
+    }
 
     this.sendNotificationToServer(
       registered.server,

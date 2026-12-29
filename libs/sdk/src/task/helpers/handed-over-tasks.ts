@@ -6,7 +6,6 @@ import { BackgroundRunsUnavailableError } from '../../errors/background-run.erro
 import { type Scope } from '../../scope';
 import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 import type { TaskStore, TaskStoreResult } from '../store';
-import type { TaskRecord } from '../task.types';
 import { DurableObjectTaskRunner } from './durable-object-task-runner';
 import type { TaskRunner } from './task-runner.types';
 
@@ -22,7 +21,6 @@ const SHARED_TASK_STORES: ReadonlySet<string | undefined> = new Set([
 export interface HandedOverTasks {
   /** @throws BackgroundRunsUnavailableError when `store`, as `type` names what it resolved to, is not shared */
   runnerOf(store: TaskStore, type: TaskStoreResult['type'] | undefined): TaskRunner;
-  onChange(record: TaskRecord): void;
 }
 
 /**
@@ -72,8 +70,6 @@ export function handedOverTasksOf(
         logger: scope.logger,
       });
     },
-    onChange: ({ taskId, sessionId, status }) =>
-      host.changed?.({ kind: 'task', runId: taskId, owner: sessionId, state: status }),
   };
 }
 
