@@ -6845,3 +6845,29 @@ const token = await this.orchestration.getToken('google');
 ```
 
 **Automatic fix:** no
+
+## BC2-381: CodeCall lists its skill tools only on a server with skills
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+`codecall.searchSkills` and `codecall.searchKnowledge` search the skills of a server. In 1.x (there `codecall:searchSkills` and `codecall:searchKnowledge`) and in a release candidate of 2.0, CodeCall lists both on every server, and on one without skills each call answers `No executable skills found` or `No knowledge skills found`. In 2.0 a server without skills does not list them, in any `mode`, and a call by name gets `Tool "codecall.searchSkills" not found` (`TOOL_NOT_FOUND`). A model then reads about 850 tokens less on each turn.
+
+A server serves skills when an app, a plugin or the server declares one, when a plugin registers them while it runs (`@Plugin({ dynamicSkills: true })`, such as Skilled OpenAPI), or when `skillsConfig.externalProvider` is read-only. It is the rule for `skills/search`. Nothing changes there: both tools are listed from the start.
+
+To change: nothing for a server with skills. On one without, remove the two names from prompts, client configuration and tests that expect them.
+
+**Before:**
+
+```typescript
+await client.listTools();
+// a server without skills: codecall:search, codecall:searchSkills, codecall:searchKnowledge, codecall:describe, ...
+```
+
+**After:**
+
+```typescript
+await client.listTools();
+// a server without skills: codecall.search, codecall.describe, ...
+```
+
+**Automatic fix:** no

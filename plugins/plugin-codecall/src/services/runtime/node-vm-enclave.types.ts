@@ -22,5 +22,7 @@ export interface NodeVmEnclaveEntry {
   readonly specifier: string;
   /** `'node-vm'`: Enclave's own double VM. `'interpreter'`: an `InterpreterAdapter` as the `sandboxAdapter`. */
   readonly sandbox: 'node-vm' | 'interpreter';
+  /** Whether the package can be found, without loading it; true where that cannot be told. */
+  isInstalled(): boolean;
   load(): Promise<NodeVmModule>;
 }
