@@ -61,7 +61,9 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // measured 25,733,008
 // Then +75 KB: questions, events, jobs and idempotent results in a Worker's stores (+52 KB), and files in it (+21 KB)
 // Then +39 KB: used DPoP proofs and uploads in a store all instances read, and the refusal of a script as a job
-const LIVE_HEAP_MAX_BYTES = 25_873_000;
+// Then +69 KB: 0.1 % over the highest value of Linux CI, which measured 25,915,192 for a server without sessions
+// (+0.06 MB between two runs of the same files)
+const LIVE_HEAP_MAX_BYTES = 25_942_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
