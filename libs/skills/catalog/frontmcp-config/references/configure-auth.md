@@ -145,7 +145,7 @@ Local mode runs a built-in OAuth 2.1 authorization server and signs its own JWT 
 class Server {}
 ```
 
-- `local.issuer` -- the issuer named everywhere (a trailing slash is dropped, so `<issuer>/oauth/provider/<id>/callback` never gets `//`): discovery's `issuer` and `authorization_servers`, the RFC 9207 `iss` on every authorization response (errors included), and the tokens' `iss`. Without it: `FRONTMCP_PUBLIC_URL` (plus the entry path) when pinned, else the `FRONTMCP_PUBLIC_HOST` boot-time issuer (`http://<host>:<port>`), else the request's origin -- the same on the Node server and under `createFetchHandler()`.
+- `local.issuer` -- the issuer named everywhere (a trailing slash is dropped): discovery's `issuer` and `authorization_servers`, the RFC 9207 `iss` on every authorization response (errors included), and the tokens' `iss`. Without it: `FRONTMCP_PUBLIC_URL` (plus the entry path) when pinned, else the `FRONTMCP_PUBLIC_HOST` boot-time issuer (`http://<host>:<port>`), else the request's origin -- the same on the Node server and under `createFetchHandler()`.
 - `local.signKey` -- the key tokens are signed with in place of `JWT_SECRET`. An RSA, EC (P-256/384/521) or Ed25519 **private JWK** signs with its `alg` (default RS256, ES256/384/512 by curve, EdDSA), names its `kid` (default: its RFC 7638 thumbprint) in each token, and its public half is published at `/.well-known/jwks.json`, so other services can verify the tokens. A `Uint8Array` or an `oct` JWK is an HMAC key (HS256, or the `oct` key's HS384/HS512; at least as long as the hash) and is never published. A public key, a key with `use: "enc"`, or an alg its key type can't sign with stops the server at startup (`SIGNING_KEY_INVALID`).
 - `local.jwks` -- public keys published beside the `signKey` and accepted on verification: keep a retired key's public half here while its tokens expire. It needs an asymmetric `signKey`, and holds public RSA/EC/OKP keys only; anything else stops the server at startup.
 - The protected resource metadata's `scopes_supported` is what the mode grants: `allowedScopes` (local/remote), `anonymousScopes` (public), `scopes` (static), `requiredScopes` then `scopes` (transparent), plus `authProviders` scopes outside local/remote mode.
@@ -202,7 +202,7 @@ Declare upstream providers to make multi-provider orchestration a turnkey local 
 class Server {}
 ```
 
-`UpstreamProviderOptions` fields: `id` (required; used in `getToken(id)`), `authorizationEndpoint`/`authorizeUrl` (required), `tokenEndpoint`/`tokenUrl` (required), `clientId` (required), `clientSecret?`, `scopes?`, `name?`, `userInfoEndpoint?`, `jwksUri?`, `issuer?`, `additionalIssuers?`. The per-provider callback URL is auto-computed as `${issuer}/oauth/provider/${id}/callback` — register that URL with each provider.
+`UpstreamProviderOptions` fields: `id` (required; used in `getToken(id)`), `authorizationEndpoint`/`authorizeUrl` (required), `tokenEndpoint`/`tokenUrl` (required), `clientId` (required), `clientSecret?`, `scopes?`, `name?`, `userInfoEndpoint?`, `jwksUri?`, `issuer?`, `additionalIssuers?`. Each provider sends people back to `<public address>/oauth/provider/<id>/callback`: register that URL with it. The public address is `local.issuer`, else `FRONTMCP_PUBLIC_URL`, else `http://<FRONTMCP_PUBLIC_HOST or localhost>:<port>`, and never the request's origin, because the provider must know it beforehand. The entry path is not in it (`/oauth/...` is at the root), but the path of an app with its own sign-in is. In production a server warns at startup when none of the three names its address. Up to 2.0.0-rc.3 it ignored `FRONTMCP_PUBLIC_URL` and had the entry path in it.
 
 In production every provider address must be `https:`, or `http:` on a loopback host (from 2.0, BC2-263). Startup refuses another one with `AUTH_CONFIGURATION_ERROR` and names it: the endpoints of `providers`, remote and transparent mode's `provider` and remote mode's `providerConfig` endpoints, and the keys of `skillsConfig.jwt`. `auth` reads no keys from a loopback address in production: with a provider there, set `providerConfig.jwks`. A remote app with `remoteAuth: { mode: 'oauth' }` asks for no token when its own URL, `tokenUrl` or, without a `tokenUrl`, the `issuer` or the token endpoint it publishes is another one.
 
@@ -693,7 +693,7 @@ with that client. It registers at `providerConfig.registrationEndpoint`, or at t
 (`/.well-known/oauth-authorization-server`, then `/.well-known/openid-configuration`,
 whose `issuer` must be `provider`). The provider must allow open registration (no
 initial access token). The redirect URI it registers is
-`<issuer>/oauth/provider/<id>/callback`, so set `local.issuer` to your public URL.
+`<public address>/oauth/provider/<id>/callback`, so set `FRONTMCP_PUBLIC_URL` (or `local.issuer`) to your public URL.
 With a persistent `tokenStorage` the client is kept there (secret encrypted with
 `JWT_SECRET`) and every instance and restart reuses it; with memory storage the
 server registers again on each start. A refused or failed registration fails

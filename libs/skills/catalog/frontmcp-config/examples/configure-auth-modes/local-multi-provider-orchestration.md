@@ -6,7 +6,7 @@ description: 'Orchestrate multiple upstream OAuth providers (GitHub + Slack) in 
 tags: [config, auth, local, orchestration, federated, providers, multi-provider, auth-modes]
 features:
   - 'Declaring an `auth.providers` array so FrontMCP federates GitHub + Slack at /oauth/authorize and stores their tokens encrypted server-side'
-  - 'Using `authorizeUrl`/`tokenUrl` aliases and letting the per-provider callback URL be auto-computed as ${issuer}/oauth/provider/${id}/callback'
+  - 'Using `authorizeUrl`/`tokenUrl` aliases and letting FrontMCP compute each provider callback URL, <public address>/oauth/provider/<id>/callback'
   - 'Gating JWT issuance with `federatedAuth.minProviders` / `requiredProviders` so no token is minted until the linked-provider threshold is met'
   - 'Reading downstream provider tokens in a tool via `this.orchestration.getToken(id)` / `tryGetToken(id)` without exposing them to the LLM'
 ---
@@ -82,7 +82,7 @@ class Server {}
 ## What This Demonstrates
 
 - Declaring an `auth.providers` array so FrontMCP federates GitHub + Slack at /oauth/authorize and stores their tokens encrypted server-side
-- Using `authorizeUrl`/`tokenUrl` aliases and letting the per-provider callback URL be auto-computed as ${issuer}/oauth/provider/${id}/callback
+- Using `authorizeUrl`/`tokenUrl` aliases and letting FrontMCP compute each provider callback URL, <public address>/oauth/provider/<id>/callback
 - Gating JWT issuance with `federatedAuth.minProviders` / `requiredProviders` so no token is minted until the linked-provider threshold is met
 - Reading downstream provider tokens in a tool via `this.orchestration.getToken(id)` / `tryGetToken(id)` without exposing them to the LLM
 

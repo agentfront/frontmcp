@@ -6766,3 +6766,27 @@ class DeskApp {}
 ```
 
 **Automatic fix:** no
+
+## BC2-382: A provider sends people back to the server's public address
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+In remote mode, and in local mode with `auth.providers`, FrontMCP tells the provider where to send people back to after the sign-in. In 1.x that address starts with `local.issuer`, else `http://<FRONTMCP_PUBLIC_HOST or localhost>:<port>`. It ignores `FRONTMCP_PUBLIC_URL`, and has the entry path in it (`http: { entryPath: '/mcp' }`), where the server answers 404. In 2.0 `FRONTMCP_PUBLIC_URL` counts after `local.issuer`, as it does for the issuer, and the entry path is not in the address: `<public address>/oauth/provider/<id>/callback`. The path of an app with its own sign-in stays in it. In production a server warns at startup when none of `local.issuer`, `FRONTMCP_PUBLIC_URL` and `FRONTMCP_PUBLIC_HOST` names its address.
+
+To change: allow the new address at the provider. A server that names its address with `local.issuer` and has no entry path in it keeps its address. If a proxy rewrites `/mcp/oauth/...` to `/oauth/...` for this, remove that rule. With `providerConfig.dcrEnabled` the server registers itself again with the new address.
+
+**Before:**
+
+```typescript
+// 1.x, FRONTMCP_PUBLIC_URL=https://desk.example.com: the provider gets http://localhost:3000/mcp/oauth/provider/idp/callback
+auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk', providerConfig: { id: 'idp' } }
+```
+
+**After:**
+
+```typescript
+// 2.0, FRONTMCP_PUBLIC_URL=https://desk.example.com: the provider gets https://desk.example.com/oauth/provider/idp/callback
+auth: { mode: 'remote', provider: 'https://login.example.com', clientId: 'desk', providerConfig: { id: 'idp' } }
+```
+
+**Automatic fix:** no
