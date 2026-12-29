@@ -6775,6 +6775,8 @@ In remote mode, and in local mode with `auth.providers`, FrontMCP tells the prov
 
 To change: allow the new address at the provider. A server that names its address with `local.issuer` and has no entry path in it keeps its address. If a proxy rewrites `/mcp/oauth/...` to `/oauth/...` for this, remove that rule. With `providerConfig.dcrEnabled` the server registers itself again with the new address.
 
+The links to the page where a user connects an account (`/oauth/connect`), and the form of that page, follow the same rule. On a server with an entry path they led to `/mcp/oauth/connect`, which answers 404.
+
 **Before:**
 
 ```typescript

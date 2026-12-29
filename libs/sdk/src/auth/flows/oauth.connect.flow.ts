@@ -62,6 +62,7 @@ import {
   type FlowRunOptions,
   type ServerRequest,
 } from '../../common';
+import { oauthBasePath } from '../../flows/flow.http-path';
 import { type LocalPrimaryAuth } from '../instances/instance.local-primary-auth';
 import {
   AUTH_PROVIDERS_CONNECT,
@@ -343,7 +344,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
             },
           })[0],
           ...(link.confirm && { codeField: confirmationCodeInputOf(link.jti) }),
-          action: `${this.scope.fullPath}/oauth/connect`,
+          action: `${oauthBasePath(this.scope)}/oauth/connect`,
           title: `Connect ${connectedName(link)}`,
           subtitle: `For ${link.account}`,
           error,
@@ -459,7 +460,7 @@ export default class OauthConnectFlow extends FlowBase<typeof name> {
     error?: string,
   ): string {
     const { name, def } = this.resolveConnectField(login, payload.key);
-    const action = `${this.scope.fullPath}/oauth/connect`;
+    const action = `${oauthBasePath(this.scope)}/oauth/connect`;
     const [field] = toLoginExtraFields({ [name]: def });
     return buildConnectPage({
       token,

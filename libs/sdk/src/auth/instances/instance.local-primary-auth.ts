@@ -1448,7 +1448,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     // by the connect flow). Reuse the exact bytes the access tokens are signed
     // with so the trust root is identical.
     const signingSecret = this.signingSecret;
-    const basePath = this.issuer;
+    const basePath = this.oauthAddress();
 
     await this.providers.addDynamicProviders(
       createCredentialsProviders({
@@ -3195,14 +3195,18 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   }
 
   /**
-   * Where a provider sends people back to. A provider must know this address beforehand, so it is the issuer without a
-   * request ({@link issuerFor}), with the path the OAuth endpoints are under instead of the entry path.
+   * The address the OAuth endpoints (`/oauth/...`) are under, for a link made without a request: the issuer
+   * ({@link issuerFor}) without the entry path, which they are not under.
    */
-  private providerCallbackUrl(providerId: string): string {
+  private oauthAddress(): string {
     const issuer = this.issuerFor();
     const entryPath = oauthBasePath(this.scope) ? '' : this.scope.fullPath;
-    const base = entryPath && issuer.endsWith(entryPath) ? issuer.slice(0, -entryPath.length) : issuer;
-    const callbackUrl = `${base}/oauth/provider/${providerId}/callback`;
+    return entryPath && issuer.endsWith(entryPath) ? issuer.slice(0, -entryPath.length) : issuer;
+  }
+
+  /** Where a provider sends people back to. A provider must know this address beforehand, so no request changes it. */
+  private providerCallbackUrl(providerId: string): string {
+    const callbackUrl = `${this.oauthAddress()}/oauth/provider/${providerId}/callback`;
     if (isProduction() && !this.isIssuerPinned() && !this.isStartedToBeRead()) {
       this.logger.warn(
         `The provider "${providerId}" sends people back to ${callbackUrl}. Set FRONTMCP_PUBLIC_URL to the public ` +
