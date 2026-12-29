@@ -372,6 +372,17 @@ describe('Storage Factory', () => {
         await storage.disconnect();
       });
 
+      it('does not warn once the server accepted memory', async () => {
+        process.env['NODE_ENV'] = 'production';
+        const factory = freshFactory();
+        factory.acknowledgeMemoryStorage();
+
+        const storage = await factory.createStorage({ type: 'auto' });
+
+        expect(consoleWarnSpy).not.toHaveBeenCalled();
+        await storage.disconnect();
+      });
+
       it('warns once per process, not once per storage it creates', async () => {
         process.env['NODE_ENV'] = 'production';
         const factory = freshFactory();
