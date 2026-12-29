@@ -244,6 +244,41 @@ describe('openPersistentQuestions', () => {
     });
   });
 
+  describe('in SQLite without a secret, in production', () => {
+    const environment = { ...process.env };
+    let directory: string;
+
+    beforeEach(async () => {
+      directory = await mkdtemp(path.join(os.tmpdir(), 'questions-secret-'));
+      for (const name of ['MCP_ELICITATION_SECRET', 'MCP_SESSION_SECRET', 'MCP_SERVER_SECRET'])
+        delete process.env[name];
+      process.env['NODE_ENV'] = 'production';
+    });
+
+    afterEach(() => {
+      process.env = { ...environment };
+    });
+
+    it('fails the boot for a file the server names', async () => {
+      const sqlite = { path: path.join(directory, 'questions.sqlite') };
+
+      for (const options of [{ persistent: { storage: { type: 'sqlite', sqlite } } }, { persistent: true, sqlite }]) {
+        await expect(openPersistentQuestions({ ...options, logger })).rejects.toThrow(
+          /the sqlite store needs a secret in production.*MCP_SESSION_SECRET/,
+        );
+      }
+    });
+
+    it('opens the default file, which only its owner can read', async () => {
+      process.env['FRONTMCP_HOME'] = directory;
+
+      const questions = await openPersistentQuestions({ persistent: true, logger });
+
+      expect(questions?.store.encrypted).toBe(false);
+      await questions?.store.close();
+    });
+  });
+
   it('keeps the questions of two servers on one store apart', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'questions-servers-'));
     const storage = { type: 'sqlite', sqlite: { path: path.join(directory, 'questions.sqlite') } };

@@ -4,7 +4,7 @@
  * `this.fetch()` reach private addresses, `EGRESS_ALLOW` and `EGRESS_DENY` (comma lists) set `fetch.egress.allow` and
  * `deny`, `EGRESS_STRICT` sets `fetch.egress.strict`, `PROVIDER_ORIGIN` adds two auth providers, one listing that origin, and `PLUGIN_STORES` adds ApprovalPlugin
  * and ResultHandlesPlugin on their default storage, `STATELESS_ONLY` makes MCP 2026-07-28 the fallback revision, and
- * `STATELESS_API` keeps no sessions.
+ * `STATELESS_API` keeps no sessions, `SQLITE_PATH` sets `sqlite` and turns elicitation on, and `REDIS_PORT` sets `redis`.
  */
 import { ApprovalPlugin } from '@frontmcp/plugin-approval';
 import { ResultHandlesPlugin } from '@frontmcp/plugin-result-handles';
@@ -41,6 +41,11 @@ function bearerProvider(name: string, origins?: string[]) {
   ...(process.env['THROTTLE_OFF'] === 'true' && { throttle: { enabled: false } }),
   ...(process.env['STATELESS_ONLY'] === 'true' && { transport: { defaultProtocolVersion: '2026-07-28' as const } }),
   ...(process.env['STATELESS_API'] === 'true' && { transport: { protocol: 'stateless-api' as const } }),
+  ...(process.env['SQLITE_PATH'] && {
+    sqlite: { path: process.env['SQLITE_PATH'] },
+    elicitation: { enabled: true },
+  }),
+  ...(process.env['REDIS_PORT'] && { redis: { host: '127.0.0.1', port: Number(process.env['REDIS_PORT']) } }),
   ...(Object.keys(egress).length > 0 && { fetch: { egress } }),
   ...(providerOrigin && {
     authProvidersVault: { providers: [bearerProvider('listed', [providerOrigin]), bearerProvider('unlisted')] },

@@ -2840,5 +2840,38 @@
     "old": "// two servers on one Redis, both with default settings\nredis: { host: 'cache.internal' },\n// keys: mcp:fallback:<elicitation>, and on a release candidate mcp:idempotency:<call>",
     "new": "redis: { host: 'cache.internal' },\n// keys: mcp:idempotency:<hash>:<call>, mcp:elicit:<hash>:fallback:<elicitation>\n// or, on one server updated from a release candidate, its prefix, which also finds the results kept then:\nidempotency: { store: { keyPrefix: 'mcp:idempotency:' } },",
     "migration": "Servers that share a Redis, SQLite, D1 or Durable Object store keep the results of `idempotent` tools and the elicitations that wait for `sendElicitationResult` apart: by default their keys name the server (`info.name`), as those of its sessions do (BC2-285). 1.x keeps no results of `idempotent` tools, so what this entry says about them is for a server that ran a release candidate of 2.0.\n\n| State                                                        | Default prefix before | Default prefix in 2.0     |\n| ------------------------------------------------------------ | --------------------- | ------------------------- |\n| Results of `idempotent` tools                                | `mcp:idempotency:`    | `mcp:idempotency:<hash>:` |\n| Elicitations, on `elicitation.redis` or the server's `redis` | `mcp:`                | `mcp:elicit:<hash>:`      |\n| Elicitations, elsewhere                                      | `mcp:elicit:`         | `mcp:elicit:<hash>:`      |\n\n`<hash>` is the first 16 hex digits of the SHA-256 of `server:<info.name>`. A prefix that you set stays as it is: `idempotency.store.keyPrefix` for the results, and the `keyPrefix` of `elicitation.redis`, else of the server's `redis`, for the elicitations. There `mcp:` counts as the default, also where it is written out.\n\nAfter the update a server does not find what it kept under the old prefix:\n\n- On a server updated from a release candidate, a call that a client repeats with the idempotency key of a call before the update **runs again**. A result is kept for 24 hours, or the `ttl` you set. To keep the results, set `idempotency.store.keyPrefix` to `mcp:idempotency:` on one server of the store, and leave it: new results go there too, so without it the last ones would be lost again. `idempotency.store` needs nothing else for it: the results stay in the server's `redis` or `sqlite`.\n- An answer to an elicitation that waited during the update finds nothing pending, and the client calls the tool again. An elicitation waits five minutes by default, so let the open ones end first.\n\nReplace all instances of a deployment at once, and give them the same `info.name`, with no pod name or colour in it. Servers of one name still share these keys, also those that kept the name of a template or have an empty one: give each its own name, or a prefix each. The endpoints of one server (`splitByApp`, a `standalone` app) share its keys as before. Name the new keys in Redis ACL rules and scripts."
+  },
+  {
+    "id": "BC2-370",
+    "title": "Stored questions need a secret in production",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "elicitation: { enabled: true },\nredis: { host: 'cache.internal' },\n// no secret in the environment: questions and answers are stored unencrypted",
+    "new": "elicitation: { enabled: true },\nredis: { host: 'cache.internal' },\n// environment: MCP_ELICITATION_SECRET=<openssl rand -hex 32>, the same on every instance",
+    "migration": "A server with `elicitation.enabled` that keeps its questions in Redis, SQLite, D1 or a Durable Object needs a secret in production, which encrypts the questions and the answers there. Without one it does not start: `the redis store needs a secret in production, ...`. In 1.x it stored them unencrypted, and said so only in an info log. The same holds for `elicitation.persistent`, except for its default file, which only the user of the server can read.\n\nThe secret is `MCP_ELICITATION_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, so a server that sets one of them changes nothing. Otherwise set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32`, the same value on every instance. A server that can lose open questions on a restart can keep them in memory instead, with `elicitation.store: false`.\n\nIn development the server starts without a secret, and logs a warning."
+  },
+  {
+    "id": "BC2-371",
+    "title": "A secret of only spaces counts as unset",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "# used as the secret in 1.x\nMCP_SESSION_SECRET=\"   \"",
+    "new": "# openssl rand -hex 32\nMCP_SESSION_SECRET=\"<64 hex digits>\"",
+    "migration": "`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET` count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.\n\nIf a deployment has such a value, set a real secret. Sessions, waiting questions and stored values from before do not open with it."
+  },
+  {
+    "id": "BC2-372",
+    "title": "Session types no longer have a place for provider tokens",
+    "package": "@frontmcp/auth",
+    "category": "removal",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "import type { StatelessSessionJwtPayload, StoredSession } from '@frontmcp/auth';\n\nfunction providerTokensOf(session: StoredSession) {\n  return session.tokens;\n}",
+    "new": "// in a tool\nconst token = await this.orchestration.getToken('google');",
+    "migration": "The type `StatelessSessionJwtPayload` and the field `tokens` of `StoredSession` (and of `storedSessionSchema`) are removed. No server wrote or read them: the tokens of a user's providers are kept in the token store, each encrypted on its own, and never in a session or its id.\n\nRemove the import and the field. A tool gets a provider's token with `this.orchestration.getToken('<provider>')`."
   }
 ]

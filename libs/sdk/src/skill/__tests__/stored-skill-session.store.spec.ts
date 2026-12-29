@@ -1,6 +1,6 @@
 import type { SessionStore, StoredSession } from '@frontmcp/auth/schemas';
 
-import { InMemorySessionStore } from '../../auth/session/transport-session.manager';
+import { InMemorySessionStore } from '../../__test-utils__/helpers/in-memory-session.store';
 import type { SkillContent } from '../../common/interfaces';
 import { InvalidTransportSessionError } from '../../errors/transport.errors';
 import { SkillSessionUnknownError } from '../errors';

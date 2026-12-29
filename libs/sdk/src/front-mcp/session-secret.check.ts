@@ -44,6 +44,11 @@ export function checkSessionSecret(
   return true;
 }
 
+/** Whether a server on this protocol can open a session: the protocol has them, and production the secret of their ids. */
+export function canOpenSessions(protocol: Parameters<typeof isSessionlessProtocol>[0]): boolean {
+  return !isSessionlessProtocol(protocol) && (!isProduction() || isSessionSecretConfigured());
+}
+
 /** {@link checkSessionSecret} for a Node server, which needs no secret on a protocol without sessions. */
 export function checkNodeSessionSecret(config: Pick<FrontMcpConfigType, 'transport'>): boolean {
   return !isSessionlessProtocol(config.transport?.protocol) && checkSessionSecret(config, 'legacy');

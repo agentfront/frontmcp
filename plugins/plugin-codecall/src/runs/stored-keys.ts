@@ -2,10 +2,10 @@ import type { ResultOwner } from '@frontmcp/plugin-result-handles';
 import {
   bytesToHex,
   canonicalJson,
-  getEnv,
   hmacSha256,
   MemoryStorageAdapter,
   randomBytes,
+  secretFromEnv,
   sha256Hex,
   type NamespacedStorage,
 } from '@frontmcp/utils';
@@ -14,7 +14,9 @@ const encoder = new TextEncoder();
 
 /** The server secret run records and kept values are stored under, from the environment; undefined when none is set. */
 export function storeSecretFromEnv(): string | undefined {
-  return getEnv('MCP_CODECALL_SECRET') || getEnv('MCP_SESSION_SECRET') || getEnv('MCP_SERVER_SECRET') || undefined;
+  return (
+    secretFromEnv('MCP_CODECALL_SECRET') ?? secretFromEnv('MCP_SESSION_SECRET') ?? secretFromEnv('MCP_SERVER_SECRET')
+  );
 }
 
 let processSecret: Uint8Array | undefined;

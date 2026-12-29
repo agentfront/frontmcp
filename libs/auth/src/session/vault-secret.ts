@@ -1,6 +1,4 @@
-import { getEnv } from '@frontmcp/utils';
-
-import { secretFromEnv } from '../utils/secret-env';
+import { getEnv, secretFromEnv } from '@frontmcp/utils';
 
 /** The secret stored credentials are keyed with, as the environment gives it. */
 export interface VaultSecretFromEnv {

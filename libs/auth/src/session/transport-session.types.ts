@@ -127,8 +127,8 @@ export interface LegacySseTransportState {
 }
 
 /**
- * Session JWT payload - encodes both auth ref and transport context
- * This is the structure encrypted in the mcp-session-id header
+ * What `Authorization.toSessionJwt()` encrypts: the authorization and the transport of a session.
+ * The session ids an SDK server issues hold a `SessionIdPayload` instead.
  */
 export interface SessionJwtPayload {
   /** Session ID (UUID) */
@@ -146,17 +146,6 @@ export interface SessionJwtPayload {
 }
 
 /**
- * Extended session JWT payload for stateless mode
- * Includes encrypted state and tokens
- */
-export interface StatelessSessionJwtPayload extends SessionJwtPayload {
-  /** Encrypted transport state (AES-256-GCM) */
-  state?: string;
-  /** Encrypted provider tokens (AES-256-GCM, for orchestrated mode) */
-  tokens?: string;
-}
-
-/**
  * Stored session record (for stateful mode in Redis/memory)
  */
 export interface StoredSession {
@@ -164,8 +153,6 @@ export interface StoredSession {
   session: TransportSession;
   /** Authorization ID reference */
   authorizationId: string;
-  /** Encrypted provider tokens (for orchestrated mode) */
-  tokens?: Record<string, EncryptedBlob>;
   /** Creation timestamp */
   createdAt: number;
   /** Last accessed timestamp */
@@ -413,7 +400,6 @@ export const encryptedBlobSchema = z.object({
 export const storedSessionSchema = z.object({
   session: transportSessionSchema,
   authorizationId: z.string(),
-  tokens: z.record(z.string(), encryptedBlobSchema).optional(),
   createdAt: z.number(),
   lastAccessedAt: z.number(),
   initialized: z.boolean().optional(),

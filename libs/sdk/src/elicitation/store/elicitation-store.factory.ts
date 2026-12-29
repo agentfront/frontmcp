@@ -13,7 +13,14 @@
  * @module elicitation/store/elicitation-store.factory
  */
 
-import { createMemoryStorage, createStorage, getEnv, type RootStorage, type StorageConfig } from '@frontmcp/utils';
+import {
+  createMemoryStorage,
+  createStorage,
+  getEnv,
+  isProduction,
+  type RootStorage,
+  type StorageConfig,
+} from '@frontmcp/utils';
 
 import {
   isUpstashProvider,
@@ -31,6 +38,7 @@ import { isElicitationEncryptionAvailable } from './elicitation-encryption';
 import { type ElicitationStore } from './elicitation.store';
 import { EncryptedElicitationStore } from './encrypted-elicitation.store';
 import { StorageElicitationStore } from './storage-elicitation.store';
+import { storeKeepsPlainRecords, storeNeedsSecret } from './store-secret.messages';
 
 /**
  * Options for creating an elicitation store.
@@ -124,7 +132,8 @@ export interface ElicitationStoreOptions {
      * Whether encryption is enabled.
      * - true: Always encrypt (throws if no secret available)
      * - false: Never encrypt
-     * - 'auto': Encrypt if secret is available (default)
+     * - 'auto': Encrypt if a secret is available (default). Without one, a store other than memory is refused in
+     *   production, and warned about in development
      * @default 'auto'
      */
     enabled?: boolean | 'auto';
@@ -259,21 +268,8 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
           `native module). ${SQLITE_ON_EDGE_REMEDY} Otherwise use Redis or Upstash instead.`,
       );
     }
-    let sqliteStore = createSqliteElicitationStore(sqlite, { keyPrefix, logger });
-    let encrypted = false;
-    const encryptionEnabled = encryption?.enabled ?? 'auto';
-    const encryptionSecret = encryption?.secret;
-    const hasSecret = encryptionSecret || isElicitationEncryptionAvailable();
-    if (encryptionEnabled === true) {
-      if (!hasSecret) {
-        throw missingEncryptionSecretError();
-      }
-      sqliteStore = new EncryptedElicitationStore(sqliteStore, { secret: encryptionSecret, logger });
-      encrypted = true;
-    } else if (encryptionEnabled === 'auto' && hasSecret) {
-      sqliteStore = new EncryptedElicitationStore(sqliteStore, { secret: encryptionSecret, logger });
-      encrypted = true;
-    }
+    const sqliteStore = createSqliteElicitationStore(sqlite, { keyPrefix, logger });
+    const { store, encrypted } = encryptRecords(sqliteStore, 'sqlite', { encryption, logger });
     logger?.info('[ElicitationStoreFactory] Created elicitation store', {
       type: 'sqlite',
       keyPrefix,
@@ -285,7 +281,7 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     // read on the result would silently act on an empty in-memory map).
     // Leave `storage` undefined — the type is now optional and callers
     // must guard.
-    return { store: sqliteStore, type: 'sqlite', encrypted };
+    return { store, type: 'sqlite', encrypted };
   }
 
   // Build final storage config, merging redis option if provided. An edge runtime reads no store from the environment
@@ -343,28 +339,14 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
     isEdgeRuntime && type === 'memory'
       ? (await import('./isolate-elicitation.store.js')).IsolateElicitationStore
       : StorageElicitationStore;
-  let store: ElicitationStore = new Store(storage, logger);
-
-  // Determine if encryption should be enabled
-  const encryptionEnabled = encryption?.enabled ?? 'auto';
-  const encryptionSecret = encryption?.secret;
-  const hasSecret = encryptionSecret || isElicitationEncryptionAvailable();
-
-  let encrypted = false;
-
-  if (encryptionEnabled === true) {
-    // Explicitly enabled - require encryption
-    if (!hasSecret) {
-      throw missingEncryptionSecretError();
-    }
-    store = new EncryptedElicitationStore(store, { secret: encryptionSecret, logger });
-    encrypted = true;
-  } else if (encryptionEnabled === 'auto' && hasSecret) {
-    // Auto mode with secret available - enable encryption
-    store = new EncryptedElicitationStore(store, { secret: encryptionSecret, logger });
-    encrypted = true;
+  let records: EncryptedRecords;
+  try {
+    records = encryptRecords(new Store(storage, logger), type, { encryption, logger });
+  } catch (error) {
+    await storage.disconnect();
+    throw error;
   }
-  // encryptionEnabled === false or 'auto' without secret - no encryption
+  const { store, encrypted } = records;
 
   logger?.info('[ElicitationStoreFactory] Created elicitation store', {
     type,
@@ -396,27 +378,39 @@ export function createMemoryElicitationStore(
   const { keyPrefix = 'mcp:elicit:', logger, encryption } = options;
 
   const storage = createMemoryStorage({ prefix: keyPrefix });
-  let store: ElicitationStore = new StorageElicitationStore(storage, logger);
-
-  // Determine if encryption should be enabled
-  const encryptionEnabled = encryption?.enabled ?? 'auto';
-  const encryptionSecret = encryption?.secret;
-  const hasSecret = encryptionSecret || isElicitationEncryptionAvailable();
-
-  let encrypted = false;
-
-  if (encryptionEnabled === true && !hasSecret) throw missingEncryptionSecretError();
-  if (encryptionEnabled === true && hasSecret) {
-    store = new EncryptedElicitationStore(store, { secret: encryptionSecret, logger });
-    encrypted = true;
-  } else if (encryptionEnabled === 'auto' && hasSecret) {
-    store = new EncryptedElicitationStore(store, { secret: encryptionSecret, logger });
-    encrypted = true;
-  }
+  const { store, encrypted } = encryptRecords(new StorageElicitationStore(storage, logger), 'memory', {
+    encryption,
+    logger,
+  });
 
   logger?.debug('[ElicitationStoreFactory] Created explicit in-memory elicitation store', { encrypted });
 
   return { store, type: 'memory', storage, encrypted };
+}
+
+type EncryptedRecords = Pick<ElicitationStoreResult, 'store' | 'encrypted'>;
+
+/**
+ * Encrypt the records of a store with the secret there is. Without one, `'auto'` keeps plain records in memory only:
+ * for any other store it refuses in production, and warns in development.
+ */
+function encryptRecords(
+  store: ElicitationStore,
+  type: ElicitationStoreResult['type'],
+  { encryption, logger }: Pick<ElicitationStoreOptions, 'encryption' | 'logger'>,
+): EncryptedRecords {
+  const { enabled = 'auto', secret } = encryption ?? {};
+  if (enabled === false) return { store, encrypted: false };
+  if (secret || isElicitationEncryptionAvailable()) {
+    return { store: new EncryptedElicitationStore(store, { secret, logger }), encrypted: true };
+  }
+  if (enabled === true) throw missingEncryptionSecretError();
+  if (type !== 'memory') {
+    const records = 'questions and answers';
+    if (isProduction()) throw new ElicitationNotSupportedError(`elicitation: ${storeNeedsSecret(type, records)}`);
+    logger?.warn(`elicitation: ${storeKeepsPlainRecords(type, records)}`);
+  }
+  return { store, encrypted: false };
 }
 
 /** The error for `encryption.enabled: true` when neither the options nor the environment give a secret. */
@@ -460,24 +454,11 @@ export function createElicitationStoreFromStorage(
 
   // Create namespaced storage with prefix
   const namespacedStorage = storage.namespace(keyPrefix.replace(/:$/, ''));
-  let store: ElicitationStore = new StorageElicitationStore(namespacedStorage, logger);
   const type = detectStorageType(storage);
-
-  // Determine if encryption should be enabled
-  const encryptionEnabled = encryption?.enabled ?? 'auto';
-  const encryptionSecret = encryption?.secret;
-  const hasSecret = encryptionSecret || isElicitationEncryptionAvailable();
-
-  let encrypted = false;
-
-  if (encryptionEnabled === true && !hasSecret) throw missingEncryptionSecretError();
-  if (encryptionEnabled === true && hasSecret) {
-    store = new EncryptedElicitationStore(store, { secret: encryptionSecret, logger });
-    encrypted = true;
-  } else if (encryptionEnabled === 'auto' && hasSecret) {
-    store = new EncryptedElicitationStore(store, { secret: encryptionSecret, logger });
-    encrypted = true;
-  }
+  const { store, encrypted } = encryptRecords(new StorageElicitationStore(namespacedStorage, logger), type, {
+    encryption,
+    logger,
+  });
 
   logger?.debug('[ElicitationStoreFactory] Created elicitation store from existing storage', {
     type,
