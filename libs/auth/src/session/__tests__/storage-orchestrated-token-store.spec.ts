@@ -340,11 +340,12 @@ describe('StorageOrchestratedTokenStore', () => {
       expect(await restarted.getProviderIds('auth-1')).toEqual([]);
     });
 
-    it('leaves tokens of another issuer in the shared store, for instances that still use it', async () => {
+    it('deletes the tokens of another issuer when a read refuses them', async () => {
       await storeFor(OLD_ISSUER).storeTokens('auth-1', 'github', { accessToken: 'a', refreshToken: 'r' });
 
       expect(await storeFor(NEW_ISSUER).getRefreshToken('auth-1', 'github')).toBeNull();
-      expect(await storeFor(OLD_ISSUER).getRefreshToken('auth-1', 'github')).toBe('r');
+
+      expect(await adapter.keys('*')).toEqual([]);
     });
 
     it('records the issuer the tokens were exchanged with, though the provider names another one by then', async () => {
@@ -380,6 +381,7 @@ describe('StorageOrchestratedTokenStore', () => {
       await storeFor(OLD_ISSUER).storeTokens('pending:1', 'github', { accessToken: 'a', refreshToken: 'r' });
       await storeFor(OLD_ISSUER).migrateTokens('pending:1', 'auth-1');
 
+      expect(await storeFor(OLD_ISSUER).getRefreshToken('auth-1', 'github')).toBe('r');
       expect(await storeFor(NEW_ISSUER).getRefreshToken('auth-1', 'github')).toBeNull();
     });
 

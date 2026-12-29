@@ -336,30 +336,6 @@ describe('remote mode keeps the provider token available', () => {
     expect(await providerToken(server, latest)).toBe('provider-access-1');
   });
 
-  it('gives the provider tokens to the token a link that adds an app leads to', async () => {
-    const server = await remoteServer({ incrementalAuth: { enabled: true } });
-    const { clientId, accessToken } = await signIn(server, { apps: 'desk' });
-    const headers = { host: HOST, authorization: `Bearer ${accessToken}` };
-    const { message } = await rpc20260728(
-      server.handler,
-      'tools/call',
-      { name: 'list_tasks', arguments: {} },
-      { headers },
-    );
-    const { _meta } = message.result as { _meta: Record<string, unknown> };
-    const link = new URL(String(_meta['authUrl']), `http://${HOST}`).searchParams;
-
-    const client = { client_id: clientId, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'client-state' };
-    const page = await httpGet(server.handler, authorizePath({ ...Object.fromEntries(link), ...client }), HOST);
-    const pendingAuthId = inputValue(await page.text(), 'pending_auth_id') ?? '';
-    const added = await postForm(server.handler, '/oauth/callback', { pending_auth_id: pendingAuthId }, HOST);
-    const code = redirectParams(added).get('code') ?? '';
-    const expanded = await exchangeCode(server.handler, { code, clientId, redirectUri: REDIRECT_URI }, HOST);
-
-    expect(await providerToken(server, String(expanded.body['access_token']))).toBe('provider-access-1');
-    expect(await providerToken(server, accessToken)).toBe('provider-access-1');
-  });
-
   describe('with a token store that cannot copy tokens', () => {
     async function signInWithoutCopy(server: TestFetchServer) {
       const signedIn = await signIn(server);

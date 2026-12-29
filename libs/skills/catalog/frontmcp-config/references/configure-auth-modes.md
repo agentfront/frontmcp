@@ -248,12 +248,12 @@ controls only the upstream tokens' lifetime: FrontMCP's own access token lasts a
 hour and its refresh token 30 days (rotated on each use), up to 90 days after the
 sign-in, when the client signs in again.
 
-With a persistent `tokenStorage`, stored upstream tokens are bound to the
-authorization server that issued them: the provider's `issuer`, or its token endpoint
-when it has none. After a restart under another `issuer` (or, without one, another
-token endpoint), a provider's stored tokens are no longer used or renewed, and the
-user authorizes that provider again. They stay in the store, for instances still on
-the previous issuer, until they expire. Tokens stored up to 1.12.2 name no issuer: they
+Stored upstream tokens are bound to the authorization server that issued them: the
+provider's `issuer`, or its token endpoint when it has none. Under another `issuer`
+(or, without one, another token endpoint), a provider's stored tokens are no longer
+used or renewed: the user's next request deletes them, and the user authorizes that
+provider again. Replace all instances that share a `tokenStorage` at once when you
+change an issuer, as each deletes the tokens of the other's. Tokens stored up to 1.12.2 name no issuer: they
 are bound to the provider's issuer when they are next renewed, so don't change an
 `issuer` in the same deploy as the upgrade.
 

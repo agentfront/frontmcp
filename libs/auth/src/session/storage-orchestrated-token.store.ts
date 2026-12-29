@@ -25,6 +25,7 @@ import {
   deriveKeyForRecord,
   encryptRecord,
   hasLiveAccessToken,
+  isFromAnotherIssuer,
   recordDropAt,
   type ProviderTokenRecord,
 } from './orchestrated-token.crypto';
@@ -58,8 +59,8 @@ export interface StorageOrchestratedTokenStoreOptions {
 
   /**
    * The authorization server that issues a provider's tokens now. Stored tokens are bound to it: a
-   * record issued by another one is not returned, so its refresh token is never sent to a server that
-   * did not issue it. A record stored without one is bound at its next write.
+   * record issued by another one is deleted when it is read, so its refresh token is never sent to a server
+   * that did not issue it. A record stored without one is bound at its next write.
    */
   providerIssuer?: (providerId: string) => string | undefined;
 }
@@ -244,19 +245,12 @@ export class StorageOrchestratedTokenStore implements TokenStore {
 
     // Defensive expiry check (TTL backends usually handle this themselves).
     const dropAt = recordDropAt(record);
-    if (dropAt && dropAt < Date.now()) {
+    if ((dropAt && dropAt < Date.now()) || isFromAnotherIssuer(record, this.providerIssuer?.(providerId))) {
       await this.storage.delete(this.storageKey(compositeKey));
       return null;
     }
 
-    // Not deleted: during a rolling issuer change, another instance may still use the issuer that wrote it.
-    return this.issuedByAnotherServer(providerId, record) ? null : record;
-  }
-
-  /** Whether the record names an authorization server other than the one the provider uses now. */
-  private issuedByAnotherServer(providerId: string, record: ProviderTokenRecord): boolean {
-    const currentIssuer = this.providerIssuer?.(providerId);
-    return record.issuer !== undefined && currentIssuer !== undefined && record.issuer !== currentIssuer;
+    return record;
   }
 
   private keyFor(compositeKey: string): Uint8Array {

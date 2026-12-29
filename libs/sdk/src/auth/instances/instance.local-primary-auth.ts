@@ -674,6 +674,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     return (this.orchestratedTokenStoreImpl ??= new InMemoryOrchestratedTokenStore({
       encryptionKey: this.secret,
       refreshSkewMs: this.providerRefreshSkewMs(),
+      providerIssuer: (providerId) => this.providerAuthorizationServer(providerId),
     }));
   }
 
@@ -3139,8 +3140,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
     // Credentials are bound to the authorization server that issued them
     // (MCP 2026-07-28, SEP-2352). Re-registering a provider under a DIFFERENT
-    // issuer means the counterparty changed, so anything cached for the old one
-    // must be dropped rather than silently reused against the new AS.
+    // issuer means the counterparty changed: the token store refuses and deletes
+    // what the old one issued rather than reusing it against the new AS.
     const previous = this.providerConfigs.get(config.id);
     // Compare normalized, exactly as `validateAuthorizationIssuer` does — a bare
     // trailing-slash difference names the SAME issuer and must not throw away
@@ -3152,9 +3153,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     if (issuerChanged) {
       this.logger.warn(
         `Upstream provider "${config.id}" changed issuer (${previous.issuer} → ${config.issuer}); ` +
-          `discarding credentials bound to the previous authorization server`,
+          `the tokens the previous authorization server issued are no longer used, and users link it again`,
       );
-      void this.discardProviderCredentials(config.id);
     }
 
     this.providerConfigs.set(config.id, config);
@@ -3175,41 +3175,6 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       return undefined;
     }
     return config.issuer ? normalizeIssuer(config.issuer) : config.tokenEndpoint;
-  }
-
-  /**
-   * Drop every stored credential for a provider whose authorization server changed.
-   *
-   * Best-effort: the token store may be memory-backed and already empty. Failing
-   * here must not block re-registration, but the credentials MUST NOT survive,
-   * so a failure is logged loudly rather than swallowed.
-   */
-  private async discardProviderCredentials(providerId: string): Promise<void> {
-    try {
-      const store = this.orchestratedTokenStore as {
-        deleteTokensForProvider?: (providerId: string) => Promise<void>;
-      };
-
-      if (typeof store.deleteTokensForProvider !== 'function') {
-        // The `TokenStore` interface has no provider-wide delete, and there is no
-        // way to enumerate authorization ids to call `deleteTokens` per entry.
-        // Say so loudly instead of reporting a purge that did not happen —
-        // an operator changing an issuer needs to know to rotate manually.
-        this.logger.warn(
-          `Cannot auto-discard credentials for provider "${providerId}": the configured token store does not ` +
-            `support provider-wide deletion. Rotate or clear the store manually so credentials issued by the ` +
-            `previous authorization server are not reused.`,
-        );
-        return;
-      }
-
-      await store.deleteTokensForProvider(providerId);
-    } catch (error) {
-      this.logger.error(
-        `Failed to discard credentials for provider "${providerId}" after an issuer change`,
-        error instanceof Error ? { message: error.message } : { error },
-      );
-    }
   }
 
   /**
