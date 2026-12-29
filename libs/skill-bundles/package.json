@@ -56,7 +56,7 @@
     "@frontmcp/di": "2.0.0-rc.3",
     "@frontmcp/sdk": "2.0.0-rc.3",
     "@frontmcp/utils": "2.0.0-rc.3",
-    "mcp-from-openapi": "2.13.0"
+    "mcp-from-openapi": "2.13.1"
   },
   "peerDependencies": {
     "@frontmcp/lazy-zod": "2.0.0-rc.3"

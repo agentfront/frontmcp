@@ -5983,7 +5983,7 @@ await client.callTool('get_job_status', { runId });
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
 
-2.0 builds OpenAPI tools and their requests with mcp-from-openapi 2.13.0, which reads some documents another way than the 2.11 of 1.15.9:
+2.0 builds OpenAPI tools and their requests with mcp-from-openapi 2.13.1, which reads some documents another way than the 2.11 of 1.15.9:
 
 - **`baseUrl`:** the server stops at startup when `baseUrl` of the adapter has a fragment (`#`), or is not an `http(s)` URL with a host: 1.x started, and no call reached its path. A space around it is left out. A query stays, so a proxy (`https://proxy.example.com/?url=https://api.example.com`) works as before. With `baseUrl: ''` the requests go to the servers of the document, and a call fails when the URL of its server has a query or a fragment, where 1.x added the path to its end: give such a URL as `baseUrl`. `compileSkilledBundleFromOpenApi()` throws without a `baseUrl` when the first server of the document has a query or a fragment in its URL, or no host, and a bundle whose service has a `baseUrl` with a fragment is refused.
 - **An answer without a body** (204, 205, and any answer to HEAD) has `data: null`, as the output schema of the tool says, where 1.x gave an empty text; an output transform (`dataTransforms`) gets `null` too.
