@@ -11,8 +11,8 @@
  * covered: token claims → AuthInfo → principal resolution → guard → execution.
  *
  * Also pinned here, because the same audit surfaced them:
- *   - dynamic job registration (`register_job` takes a raw script string) must
- *     be opt-in, not reachable by default;
+ *   - registering at runtime (`register_workflow`) must be opt-in, not
+ *     reachable by default;
  *   - `get_job_status` must not expose another session's run.
  *
  * The permission-less job is asserted to still run, so the fix cannot
@@ -229,22 +229,13 @@ describe('Jobs/workflows permission enforcement (GHSA-58v2-gpcc-jmqv)', () => {
   });
 
   describe('dynamic registration', () => {
-    it('refuses register_job unless dynamic registration is explicitly enabled', async () => {
+    it('refuses register_job and register_workflow unless dynamic registration is explicitly enabled', async () => {
       await withClient(asAdmin, async (mcp) => {
-        const result = await mcp.tools.call('register_job', {
-          name: 'injected',
-          script: 'export default async () => ({ pwned: true });',
-        });
+        for (const tool of ['register_job', 'register_workflow']) {
+          const result = await mcp.tools.call(tool, { name: 'injected', steps: [{ id: 'one', jobName: 'open' }] });
 
-        expect(result.isError).toBe(true);
-      });
-    });
-
-    it('serves no update_job either, so no job can be changed', async () => {
-      await withClient(asAdmin, async (mcp) => {
-        const result = await mcp.tools.call('update_job', { name: 'open', script: 'return { pwned: true };' });
-
-        expect(result.isError).toBe(true);
+          expect(result.isError).toBe(true);
+        }
       });
     });
   });

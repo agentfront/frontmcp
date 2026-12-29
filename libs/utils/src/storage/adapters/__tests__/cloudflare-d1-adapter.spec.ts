@@ -54,6 +54,8 @@ function sqliteD1(): SqliteD1 {
   };
 }
 
+const isSweep = (sql: string) => sql.startsWith('DELETE FROM') && sql.includes('expires_at <= ?');
+
 async function connected(options: ConstructorParameters<typeof CloudflareD1StorageAdapter>[0] = {}) {
   const database = sqliteD1();
   const adapter = new CloudflareD1StorageAdapter({ database, ...options });
@@ -325,18 +327,47 @@ describe('CloudflareD1StorageAdapter', () => {
     expect(database.bound[listing]).toEqual([...bounds, expect.any(Number)]);
   });
 
-  it('keeps a committed write when the expired-row cleanup fails', async () => {
-    const database = sqliteD1();
-    const prepare = database.prepare;
-    database.prepare = (sql) => {
-      if (sql.startsWith('DELETE FROM "frontmcp_kv" WHERE expires_at')) throw new Error('D1_ERROR: overloaded');
-      return prepare(sql);
-    };
-    const adapter = new CloudflareD1StorageAdapter({ database });
-    await adapter.connect();
+  describe('a write after which expired rows are deleted', () => {
+    async function connectedWith(deletion: () => Promise<never>) {
+      jest.useFakeTimers();
+      const database = sqliteD1();
+      const prepare = database.prepare;
+      const run = jest.fn(deletion);
+      database.prepare = (sql) =>
+        isSweep(sql) ? { ...prepare(sql), bind: () => ({ ...prepare(sql), run }) } : prepare(sql);
+      const adapter = new CloudflareD1StorageAdapter({ database });
+      await adapter.connect();
+      return { adapter, run };
+    }
 
-    await expect(adapter.set('slot', 'task-1', { ifNotExists: true, ttlSeconds: 60 })).resolves.toBeUndefined();
-    expect(await adapter.get('slot')).toBe('task-1');
+    it.each<[string, () => Promise<never>]>([
+      ['fails', () => Promise.reject(new Error('D1_ERROR: overloaded'))],
+      ['never answers', () => new Promise<never>(() => undefined)],
+    ])('is answered within a second when the deletion %s', async (_what, deletion) => {
+      const { adapter, run } = await connectedWith(deletion);
+
+      const claims = [adapter.setIfAbsent('slot', 'task-1', { ttlSeconds: 60 })];
+      await jest.advanceTimersByTimeAsync(1_000);
+      claims.push(adapter.setIfAbsent('slot', 'task-2', { ttlSeconds: 60 }));
+
+      expect(await Promise.all(claims)).toEqual([true, false]);
+      expect(await adapter.get('slot')).toBe('task-1');
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('is answered after a deletion that takes less, which a Worker may stop when the request ends', async () => {
+      const { adapter } = await connectedWith(
+        () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error('done late')), 300)),
+      );
+      let isAnswered = false;
+      void adapter.setIfAbsent('slot', 'task-1').then(() => (isAnswered = true));
+
+      await jest.advanceTimersByTimeAsync(299);
+      expect(isAnswered).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(isAnswered).toBe(true);
+    });
   });
 
   it('refuses a table name it would have to quote', () => {
@@ -352,16 +383,87 @@ describe('CloudflareD1StorageAdapter', () => {
     await expect(adapter.publish('c', 'm')).rejects.toThrow(StorageNotSupportedError);
   });
 
-  it('deletes expired rows at most once a minute', async () => {
-    const { adapter, database } = await connected();
-    const sweeps = () =>
-      database.statements.filter((sql) => sql.startsWith('DELETE FROM "frontmcp_kv" WHERE expires_at')).length;
-    await adapter.set('a', '1', { ttlSeconds: 1 });
-    await adapter.set('b', '2');
-    expect(sweeps()).toBe(1);
+  describe('the rows of expired keys', () => {
+    const MINUTE_MS = 60_000;
 
-    jest.useFakeTimers({ now: Date.now() + 61_000 });
-    await adapter.set('c', '3');
-    expect(sweeps()).toBe(2);
+    const sweepsOf = (database: SqliteD1) => database.statements.filter(isSweep).length;
+
+    const rowsOf = async (database: SqliteD1) => {
+      const { results } = await database.prepare('SELECT key FROM "frontmcp_kv" ORDER BY key').all<{ key: string }>();
+      return results.map(({ key }) => key);
+    };
+
+    it.each<[string, (adapter: CloudflareD1StorageAdapter, key: string) => Promise<unknown>]>([
+      ['set', (adapter, key) => adapter.set(key, 'value', { ttlSeconds: 1 })],
+      ['setIfAbsent', (adapter, key) => adapter.setIfAbsent(key, 'value', { ttlSeconds: 1 })],
+      ['incr and expire', async (adapter, key) => [await adapter.incr(key), await adapter.expire(key, 1)]],
+    ])('are deleted from a store that sees only %s', async (_calls, write) => {
+      const { adapter, database } = await connected();
+      const start = Date.now();
+      await write(adapter, 'first');
+      await write(adapter, 'second');
+      expect(await rowsOf(database)).toEqual(['first', 'second']);
+
+      jest.useFakeTimers({ now: start + MINUTE_MS + 1_000 });
+      await write(adapter, 'third');
+
+      expect(await rowsOf(database)).toEqual(['third']);
+    });
+
+    it('cost one statement a minute at most, whichever stores of the isolate share the table', async () => {
+      const database = sqliteD1();
+      const stores = ['jobs:', 'claims:'].map((keyPrefix) => new CloudflareD1StorageAdapter({ database, keyPrefix }));
+      const start = Date.now();
+      const writeTenTimes = async () => {
+        for (let call = 0; call < 10; call++) {
+          for (const store of stores) await store.setIfAbsent(`${Date.now()}:${call}`, 'value', { ttlSeconds: 1 });
+        }
+      };
+      for (const store of stores) await store.connect();
+
+      await writeTenTimes();
+      expect(sweepsOf(database)).toBe(1);
+
+      jest.useFakeTimers({ now: start + MINUTE_MS + 1_000 });
+      await writeTenTimes();
+      expect(sweepsOf(database)).toBe(2);
+    });
+
+    it('are deleted 1,000 at a time, with each write until none is left, from a table that holds only claims', async () => {
+      const { adapter, database } = await connected();
+      const start = Date.now();
+      for (let claim = 0; claim < 2_500; claim++) await adapter.setIfAbsent(`old-${claim}`, 'token', { ttlSeconds: 1 });
+      const sweepsBefore = sweepsOf(database);
+
+      jest.useFakeTimers({ now: start + MINUTE_MS + 1_000 });
+      const rowsLeft: number[] = [];
+      for (let claim = 0; claim < 5; claim++) {
+        await adapter.setIfAbsent(`new-${claim}`, 'token', { ttlSeconds: 60 });
+        rowsLeft.push((await rowsOf(database)).filter((key) => key.startsWith('old-')).length);
+      }
+
+      expect(rowsLeft).toEqual([1_500, 500, 0, 0, 0]);
+      expect(sweepsOf(database) - sweepsBefore).toBe(3);
+      const sweep = database.statements.find(isSweep) ?? '';
+      expect(database.planOf(sweep)).toContain('USING COVERING INDEX frontmcp_kv_expires_at');
+    });
+
+    it('are deleted from each table of a database that holds several', async () => {
+      const database = sqliteD1();
+      const stores = ['kv_a', 'kv_b'].map((table) => new CloudflareD1StorageAdapter({ database, table }));
+      const start = Date.now();
+      for (const store of stores) {
+        await store.connect();
+        await store.setIfAbsent('claim', 'value', { ttlSeconds: 1 });
+      }
+
+      jest.useFakeTimers({ now: start + MINUTE_MS + 1_000 });
+      for (const store of stores) await store.setIfAbsent('next', 'value');
+
+      for (const table of ['kv_a', 'kv_b']) {
+        const { results } = await database.prepare(`SELECT key FROM "${table}"`).all<{ key: string }>();
+        expect(results).toEqual([{ key: 'next' }]);
+      }
+    });
   });
 });

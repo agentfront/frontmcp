@@ -184,7 +184,7 @@ describe('validateMcpb', () => {
     expect(result.warnings).toContainEqual(
       'server/index.js requires "better-sqlite3", which FrontMCP loads only when SQLite storage is configured; list it in build.dependencies.nativeAddons if your server uses it',
     );
-    expect(result.warnings.some((w) => w.includes('"@enclave-vm/core"') && w.includes('dynamic jobs'))).toBe(true);
+    expect(result.warnings.some((w) => w.includes('"@enclave-vm/core"') && w.includes('the CodeCall or Skilled OpenAPI plugin'))).toBe(true);
   });
 
   it('passes a server whose FrontMCP observability peers are not installed (CI), with at most warnings', async () => {

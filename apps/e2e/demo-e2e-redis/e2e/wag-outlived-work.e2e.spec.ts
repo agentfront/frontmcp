@@ -1,7 +1,7 @@
 /**
  * E2E: work a WAG principal leaves behind stops with its Workload Identity Provider entry. Two instances share the
  * registry and the job runs on Redis: the entry changes on one, and the agent's subscriptions, streams, job and workflow
- * runs (a detached one too) and runtime-registered job run on the other. Needs Docker for the testcontainers Redis, and
+ * runs (a detached one too) and runtime-registered workflow run on the other. Needs Docker for the testcontainers Redis, and
  * is skipped with SKIP_REDIS_TESTS=1.
  */
 import Redis from 'ioredis';
@@ -473,22 +473,24 @@ describeWithRedis('Work of a WAG entry that is disabled or removed', () => {
     expect(status.logs[0]).toContain('attempt 1');
   }, 60_000);
 
-  it('runs a job an agent registered for that agent only, also once its entry is disabled', async () => {
+  it('runs a workflow an agent registered for that agent only, also once its entry is disabled', async () => {
     const agent = await agentToken();
-    const registered = await callTool(second, agent, 'register_job', {
-      name: 'agent-script',
-      script: 'return { done: true };',
+    const registered = await callTool(second, agent, 'register_workflow', {
+      name: 'agent-pipeline',
+      steps: [{ id: 'collect', jobName: 'collect-step' }],
     });
-    expect(registered.json()).toMatchObject({ success: true, jobId: 'agent-script' });
-    const own = await callTool(second, agent, 'execute_job', { name: 'agent-script', background: true });
+    expect(registered.json()).toMatchObject({ success: true, workflowId: 'agent-pipeline' });
+    const run = (token: string) =>
+      callTool(second, token, 'execute_workflow', { name: 'agent-pipeline', background: true });
+    const own = await run(agent);
     expect(own.json()).toMatchObject({ state: 'pending' });
-    const whileLive = await callTool(second, rootToken, 'execute_job', { name: 'agent-script', background: true });
+    const whileLive = await run(rootToken);
     expect(whileLive).toBeError('JOB_NOT_AUTHORIZED');
 
     await registry(first, rootToken, { op: 'disable', id: 'platform' });
     await afterStaleness();
 
-    const refused = await callTool(second, rootToken, 'execute_job', { name: 'agent-script', background: true });
+    const refused = await run(rootToken);
     expect(refused).toBeError('JOB_NOT_AUTHORIZED');
   });
 

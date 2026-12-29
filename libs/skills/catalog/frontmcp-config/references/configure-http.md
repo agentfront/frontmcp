@@ -519,6 +519,10 @@ logged. A request whose `Mcp-Session-Id` header is
 not a valid session id gets `400` before the handler runs, as the MCP endpoint
 answers it. The same holds for channel webhooks and widget pages.
 
+`req.url` is what the client sent. On the HTTP server it can be a whole URL, with
+a host of the client's choice: read only the path and query from it, and take the
+host from your own configuration.
+
 Besides the parsed `req.body`, a handler gets `req.bodyBytes`: the bytes of a
 JSON or form body as received (a `Uint8Array`), for a digest or a signature
 over the exact body. A re-serialized `JSON.stringify(req.body)` can differ
