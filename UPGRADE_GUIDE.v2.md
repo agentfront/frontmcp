@@ -4985,7 +4985,8 @@ rg -n '^(MCP_\w*SECRET|REMEMBER_SECRET|FRONTMCP_METRICS_TOKEN)=["'"'"']?\s*["'"'
 **Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-380-frontmcpadapters-is-deprecated)
 
 **Applies when:** the project imports `@frontmcp/adapters` or lists it in a package.json. The old imports still work in
-2.0, so this can wait:
+2.0 where a package.json of the project lists it, so this can wait. `@frontmcp/plugin-skilled-openapi` no longer
+installs it:
 
 ```bash
 rg -n '@frontmcp/adapters'
