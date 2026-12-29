@@ -328,7 +328,7 @@ describe('frontmcp upgrade', () => {
     expect(output).toContain('Peers raised to the range 2.0.0 takes (4)');
     expect(output).toContain('package.json  zod ^4.0.0 -> ^4.6.1  (BC2-356)');
     expect(output).toContain('package.json  ioredis ^5.4.0 -> ^6.2.0  (BC2-195)');
-    expect(output).toContain('package.json  @enclave-vm/core 2.16.0 -> 2.21.10  (BC2-173, BC2-196)');
+    expect(output).toContain('package.json  @enclave-vm/core 2.16.0 -> 2.21.10  (BC2-173)');
     expect(output).toContain('left as is: package.json  @enclave-vm/browser 2.x  (BC2-173)');
   });
 

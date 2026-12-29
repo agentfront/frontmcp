@@ -189,7 +189,7 @@ const FRONTMCP_LAZY_FEATURES: Record<string, string> = {
   '@frontmcp/storage-sqlite': 'SQLite storage',
   '@upstash/redis': 'Upstash storage',
   '@frontmcp/observability': 'observability',
-  '@enclave-vm/core': 'dynamic jobs',
+  '@enclave-vm/core': 'the CodeCall plugin',
   esbuild: 'UI component transpiling',
 };
 

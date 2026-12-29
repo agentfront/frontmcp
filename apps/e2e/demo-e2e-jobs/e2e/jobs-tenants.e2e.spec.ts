@@ -1,5 +1,5 @@
 /**
- * E2E: with `auth.tenant`, a job run and a job registered at runtime belong to the tenant of the caller who started or
+ * E2E: with `auth.tenant`, a job run and a workflow registered at runtime belong to the tenant of the caller who started or
  * registered them. The same user (same issuer and `sub`) signed in under another tenant cannot read, cancel, update or
  * remove them.
  */
@@ -62,18 +62,19 @@ describe('Jobs with auth.tenant E2E', () => {
     expect(own.isError).toBeFalsy();
   });
 
-  it('keeps a job registered at runtime to the tenant that registered it', async () => {
+  it('keeps a workflow registered at runtime to the tenant that registered it', async () => {
     const acme = await clientAt('acme');
     const globex = await clientAt('globex');
-    const registered = await acme.tools.call('register_job', {
+    const registered = await acme.tools.call('register_workflow', {
       name: 'acme-note',
-      script: 'export default async () => ({ note: "acme" });',
+      steps: [{ id: 'one', jobName: 'open', input: { value: 'acme' } }],
     });
     expect(registered.isError).toBeFalsy();
 
-    expect((await globex.tools.call('update_job', { name: 'acme-note', description: 'globex' })).isError).toBe(true);
-    expect((await globex.tools.call('remove_job', { name: 'acme-note' })).isError).toBe(true);
+    for (const tool of ['execute_workflow', 'update_workflow', 'remove_workflow']) {
+      expect(await globex.tools.call(tool, { name: 'acme-note' })).toBeError('JOB_NOT_AUTHORIZED');
+    }
 
-    expect((await acme.tools.call('remove_job', { name: 'acme-note' })).isError).toBeFalsy();
+    expect((await acme.tools.call('remove_workflow', { name: 'acme-note' })).isError).toBeFalsy();
   });
 });

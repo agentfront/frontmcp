@@ -271,7 +271,7 @@ these subsystems, unless a top-level `redis` comes first:
 | Background task store         | top-level `sqlite` | `tasks.sqlite` or `tasks.redis`    | `tasks.store: false`                                 |
 | Elicitation store             | top-level `sqlite` | `elicitation.redis`                | `elicitation.store: false`                           |
 | Persistent questions          | top-level `sqlite` | `elicitation.persistent.storage`   | `elicitation.persistent.storage: { type: 'memory' }` |
-| Job runs and definitions      | top-level `sqlite` | `jobs.store` (any of its stores)   | `jobs.store: false`                                  |
+| Job runs                      | top-level `sqlite` | `jobs.store` (any of its stores)   | `jobs.store: false`                                  |
 | Accepted signed requests      | top-level `sqlite` | `jobs.store` (`sqlite` or `redis`) | --                                                   |
 | Used DPoP proofs              | top-level `sqlite` | `jobs.store` (`sqlite` or `redis`) | --                                                   |
 

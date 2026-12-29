@@ -16,7 +16,7 @@ import { type ToolInputOf, type ToolOutputOf } from '../common/decorators';
 import { JobEntry } from '../common/entries/job.entry';
 import { JobContext, type JobCtorArgs } from '../common/interfaces/job.interface';
 import { JobKind, type JobFunctionTokenRecord, type JobRecord } from '../common/records/job.record';
-import { DynamicJobDirectExecutionError, InvalidRegistryKindError, ProviderNotAvailableError } from '../errors';
+import { InvalidRegistryKindError, ProviderNotAvailableError } from '../errors';
 import { InvalidHookFlowError, InvalidOutputError } from '../errors/mcp.error';
 import { describeUnreachableEntryClassHooks, unreachableHooksMessage } from '../hooks/entry-class-hooks';
 import type HookRegistry from '../hooks/hook.registry';
@@ -64,10 +64,6 @@ export class JobInstance<
     this.getOutputJsonSchema();
     const { inputSchema, outputSchema } = this;
     warnOfSlowPatterns(`Job "${this.name}"`, { inputSchema, outputSchema }, this.scope);
-
-    if (this.record.kind === JobKind.DYNAMIC) {
-      return; // Dynamic jobs don't have hooks from classes
-    }
 
     // A job class's hooks run on its attempts' `jobs:execute-job` flow (#700); hooks for any other flow
     // would never run on it, so they fail startup, as they do on a tool class.
@@ -141,8 +137,6 @@ export class JobInstance<
         return new this.record.provide(jobCtorArgs) as JobContext<InSchema, OutSchema, In, Out>;
       case JobKind.FUNCTION:
         return new FunctionJobContext<InSchema, OutSchema, In, Out>(this.record as JobFunctionTokenRecord, jobCtorArgs);
-      case JobKind.DYNAMIC:
-        throw new DynamicJobDirectExecutionError(this.name);
       default:
         throw new InvalidRegistryKindError('job', (this.record as { kind: string }).kind);
     }

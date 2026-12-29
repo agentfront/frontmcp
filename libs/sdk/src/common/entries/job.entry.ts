@@ -6,7 +6,7 @@ import { type ToolInputOf, type ToolOutputOf } from '../decorators';
 import { type JobContext, type JobCtorArgs } from '../interfaces';
 import { type ToolInputType, type ToolOutputType } from '../metadata';
 import { type JobMetadata } from '../metadata/job.metadata';
-import { JobKind, type JobRecord } from '../records';
+import { type JobRecord } from '../records';
 import { BaseEntry, type EntryOwnerRef } from './base.entry';
 import { type SafeTransformResult } from './tool.entry';
 
@@ -25,8 +25,9 @@ export abstract class JobEntry<
 
   abstract get providers(): ProviderRegistry;
 
+  /** Whether the job was registered at runtime, as a workflow can be: no job is. */
   isDynamic(): boolean {
-    return this.record.kind === JobKind.DYNAMIC;
+    return false;
   }
 
   isHidden(): boolean {
