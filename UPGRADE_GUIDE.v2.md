@@ -4924,6 +4924,28 @@ In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is
 
 **Verify:** call `execute_job` with `background: true`, then `get_job_status` with the `runId` until the run is `completed`.
 
+#### BC2-380: @frontmcp/adapters is deprecated
+
+**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-380-frontmcpadapters-is-deprecated)
+
+**Applies when:** the project imports `@frontmcp/adapters` or lists it in a package.json. The old imports still work in
+2.0 where a package.json of the project lists it, so this can wait. `@frontmcp/plugin-skilled-openapi` no longer
+installs it:
+
+```bash
+rg -n '@frontmcp/adapters'
+```
+
+**Change:** import from the new packages, where the names are the same, and list the ones you use in place of
+`@frontmcp/adapters`:
+
+| Old import                                           | New import                  |
+| ---------------------------------------------------- | --------------------------- |
+| `@frontmcp/adapters` or `@frontmcp/adapters/openapi` | `@frontmcp/adapter-openapi` |
+| `@frontmcp/adapters/skills`                          | `@frontmcp/skill-bundles`   |
+
+**Verify:** the search finds nothing, and the type-check passes.
+
 #### BC2-370: Stored questions need a secret in production
 
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-370-stored-questions-need-a-secret-in-production)
@@ -4973,28 +4995,6 @@ rg -n 'codecall[:.]search(Skills|Knowledge)' -g '!node_modules'
 nothing there.
 
 **Verify:** `tools/list` has `codecall.search`, and the two tools only when the server has skills.
-
-#### BC2-380: @frontmcp/adapters is deprecated
-
-**Package:** `@frontmcp/adapters` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-380-frontmcpadapters-is-deprecated)
-
-**Applies when:** the project imports `@frontmcp/adapters` or lists it in a package.json. The old imports still work in
-2.0 where a package.json of the project lists it, so this can wait. `@frontmcp/plugin-skilled-openapi` no longer
-installs it:
-
-```bash
-rg -n '@frontmcp/adapters'
-```
-
-**Change:** import from the new packages, where the names are the same, and list the ones you use in place of
-`@frontmcp/adapters`:
-
-| Old import                                           | New import                  |
-| ---------------------------------------------------- | --------------------------- |
-| `@frontmcp/adapters` or `@frontmcp/adapters/openapi` | `@frontmcp/adapter-openapi` |
-| `@frontmcp/adapters/skills`                          | `@frontmcp/skill-bundles`   |
-
-**Verify:** the search finds nothing, and the type-check passes.
 
 ### Removals
 

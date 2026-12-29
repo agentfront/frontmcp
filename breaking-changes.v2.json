@@ -2883,6 +2883,17 @@
     "migration": "In 1.x, with `jobs.allowDynamicRegistration: true`, `register_job` took a script and answered `success: true`, but the job never ran: each `execute_job` of it failed with `TOOL_EXECUTION_ERROR` (`DYNAMIC_JOB_DIRECT_EXECUTION` in a release candidate of 2.0). In 2.0 a job is declared in code, and a script is refused where it is given. `register_job` answers `SCRIPT_JOB_NOT_SUPPORTED` with what to use instead, and `scope.jobs.registerDynamic()` throws `ScriptJobNotSupportedError`. A script in the `jobs` of an app or a server stops the start.\n\nThese are removed: the tools `update_job` and `remove_job` with their classes `UpdateJobTool` and `RemoveJobTool`, `scope.jobs.removeDynamic()`, the errors `DynamicJobDirectExecutionError` and `EnclaveExecutionError`, the types `JobKind.DYNAMIC` and `JobDynamicRecord`, and `saveDefinition`, `getDefinition`, `listDefinitions` and `removeDefinition` of the type `JobDefinitionStore`. `@frontmcp/sdk` no longer names `@enclave-vm/core` as an optional peer (BC2-196). Unchanged: `register_workflow`, `update_workflow` and `remove_workflow`, which work with the jobs of the server, and `jobs.allowDynamicRegistration`, which turns the first two on.\n\nTo change: declare the job as a class with `@Job`. To let an agent write and run scripts, use the CodeCall plugin (`@frontmcp/plugin-codecall`), which runs them in a sandbox. To let an agent put existing jobs together, keep `register_workflow`."
   },
   {
+    "id": "BC2-380",
+    "title": "@frontmcp/adapters is deprecated",
+    "package": "@frontmcp/adapters",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "import { OpenapiAdapter } from '@frontmcp/adapters';\nimport { Hs256AuditSigner } from '@frontmcp/adapters/skills';",
+    "new": "import { OpenapiAdapter } from '@frontmcp/adapter-openapi';\nimport { Hs256AuditSigner } from '@frontmcp/skill-bundles';",
+    "migration": "The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it. In 1.x `@frontmcp/plugin-skilled-openapi` installed `@frontmcp/adapters` along with it, and in 2.0 it installs the two new packages instead: a project that imports `@frontmcp/adapters` without a line for it in its own `package.json` no longer finds it.\n\nInstall the package you use and change the import. The names stay the same."
+  },
+  {
     "id": "BC2-370",
     "title": "Stored questions need a secret in production",
     "package": "@frontmcp/sdk",
@@ -2925,16 +2936,5 @@
     "old": "await client.listTools();\n// a server without skills: codecall:search, codecall:searchSkills, codecall:searchKnowledge, codecall:describe, ...",
     "new": "await client.listTools();\n// a server without skills: codecall.search, codecall.describe, ...",
     "migration": "`codecall.searchSkills` and `codecall.searchKnowledge` search the skills of a server. In 1.x (there `codecall:searchSkills` and `codecall:searchKnowledge`) and in a release candidate of 2.0, CodeCall lists both on every server, and on one without skills each call answers `No executable skills found` or `No knowledge skills found`. In 2.0 a server without skills does not list them, in any `mode`, and a call by name gets `Tool \"codecall.searchSkills\" not found` (`TOOL_NOT_FOUND`). A model then reads about 850 tokens less on each turn.\n\nA server serves skills when an app, a plugin or the server declares one, when a plugin registers them while it runs (`@Plugin({ dynamicSkills: true })`, such as Skilled OpenAPI), or when `skillsConfig.externalProvider` is read-only. It is the rule for `skills/search`. Nothing changes there: both tools are listed from the start.\n\nTo change: nothing for a server with skills. On one without, remove the two names from prompts, client configuration and tests that expect them."
-  },
-  {
-    "id": "BC2-380",
-    "title": "@frontmcp/adapters is deprecated",
-    "package": "@frontmcp/adapters",
-    "category": "change",
-    "severity": "low",
-    "since": "2.0.0",
-    "old": "import { OpenapiAdapter } from '@frontmcp/adapters';\nimport { Hs256AuditSigner } from '@frontmcp/adapters/skills';",
-    "new": "import { OpenapiAdapter } from '@frontmcp/adapter-openapi';\nimport { Hs256AuditSigner } from '@frontmcp/skill-bundles';",
-    "migration": "The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it. In 1.x `@frontmcp/plugin-skilled-openapi` installed `@frontmcp/adapters` along with it, and in 2.0 it installs the two new packages instead: a project that imports `@frontmcp/adapters` without a line for it in its own `package.json` no longer finds it.\n\nInstall the package you use and change the import. The names stay the same."
   }
 ]

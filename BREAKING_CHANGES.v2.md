@@ -6767,6 +6767,30 @@ class DeskApp {}
 
 **Automatic fix:** no
 
+## BC2-380: @frontmcp/adapters is deprecated
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it. In 1.x `@frontmcp/plugin-skilled-openapi` installed `@frontmcp/adapters` along with it, and in 2.0 it installs the two new packages instead: a project that imports `@frontmcp/adapters` without a line for it in its own `package.json` no longer finds it.
+
+Install the package you use and change the import. The names stay the same.
+
+**Before:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapters';
+import { Hs256AuditSigner } from '@frontmcp/adapters/skills';
+```
+
+**After:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
+import { Hs256AuditSigner } from '@frontmcp/skill-bundles';
+```
+
+**Automatic fix:** no
+
 ## BC2-370: Stored questions need a secret in production
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
@@ -6868,30 +6892,6 @@ await client.listTools();
 ```typescript
 await client.listTools();
 // a server without skills: codecall.search, codecall.describe, ...
-```
-
-**Automatic fix:** no
-
-## BC2-380: @frontmcp/adapters is deprecated
-
-**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
-
-The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it. In 1.x `@frontmcp/plugin-skilled-openapi` installed `@frontmcp/adapters` along with it, and in 2.0 it installs the two new packages instead: a project that imports `@frontmcp/adapters` without a line for it in its own `package.json` no longer finds it.
-
-Install the package you use and change the import. The names stay the same.
-
-**Before:**
-
-```typescript
-import { OpenapiAdapter } from '@frontmcp/adapters';
-import { Hs256AuditSigner } from '@frontmcp/adapters/skills';
-```
-
-**After:**
-
-```typescript
-import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
-import { Hs256AuditSigner } from '@frontmcp/skill-bundles';
 ```
 
 **Automatic fix:** no
