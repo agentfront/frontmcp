@@ -23,6 +23,7 @@ import {
 import { FrontMcpContextStorage } from '../../../context/frontmcp-context-storage';
 import { FrontMcpInstance } from '../../../front-mcp/front-mcp';
 import { JobExecutionManager } from '../../../job/execution/job-execution.manager';
+import { jobExecutionManagerOf } from '../../../job/job-run-access';
 import { type Scope } from '../../../scope/scope.instance';
 
 jest.mock('@frontmcp/utils', () => {
@@ -79,6 +80,17 @@ class DigestWorkflow {}
 
 @App({ id: 'desk', name: 'Desk', jobs: [SendDigestJob], workflows: [DigestWorkflow] })
 class DeskApp {}
+
+@Workflow({
+  name: 'pulse',
+  trigger: 'schedule',
+  schedule: { cron: '* * * * *', timezone: 'UTC' },
+  steps: [{ id: 'send', jobName: 'send-digest' }],
+})
+class PulseWorkflow {}
+
+@App({ id: 'pulse', name: 'Pulse', jobs: [SendDigestJob], workflows: [PulseWorkflow] })
+class PulseApp {}
 
 @App({ id: 'shop', name: 'Shop', jobs: [SendDigestJob], workflows: [DigestWorkflow] })
 class ShopApp {}
@@ -222,12 +234,45 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)(
       expect(warnings).toEqual([]);
     });
 
-    it('says why a run did not start, and does not count the tick as failed', async () => {
+    it('starts a run at the next tick when the job store kept it from starting, and counts the tick as failed', async () => {
+      const { clock } = await startIsolate();
+      await at(clock, NINE - MINUTE_MS);
+      const start = jest.spyOn(JobExecutionManager.prototype, 'startWorkflowRunOnce');
+      start.mockRejectedValueOnce(new Error('the database is locked'));
+
+      await expect(at(clock, NINE)).rejects.toThrow('The schedule of workflow "digest"');
+      expect(startedRuns()).toEqual([]);
+      await at(clock, NINE + MINUTE_MS);
+      await at(clock, NINE + 2 * MINUTE_MS);
+
+      expect(startedRuns()).toEqual([`workflow schedule-${NINE}`]);
+      expect(warnings).toEqual(['The schedule did not start workflow "digest": the database is locked']);
+    });
+
+    it('starts a run above the number that may be unfinished once another one ended', async () => {
+      const jobs = { enabled: true, store: { type }, background: { maxRunsPerCaller: 1 } };
+      const { clock, server } = await startIsolate({ config: { apps: [PulseApp], jobs } });
+      await at(clock, NINE);
+      await at(clock, NINE + MINUTE_MS);
+      const first = runs.handedOver[0]?.runId ?? '';
+
+      await expect(at(clock, NINE + 2 * MINUTE_MS)).rejects.toThrow('The schedule of workflow "pulse"');
+      expect(warnings).toEqual([expect.stringContaining('1 background runs of this caller have not ended')]);
+      await jobExecutionManagerOf(server.getPrimaryScope() as Scope)?.cancel(first);
+      await at(clock, NINE + 3 * MINUTE_MS);
+
+      expect(startedRuns()).toEqual([
+        `workflow schedule-${NINE + MINUTE_MS}`,
+        `workflow schedule-${NINE + 2 * MINUTE_MS}`,
+      ]);
+    });
+
+    it('says why a run was refused, counts that tick as failed, and does not try it again', async () => {
       const { clock } = await startIsolate();
       await at(clock, NINE - MINUTE_MS);
       mayStart = false;
 
-      await expect(at(clock, NINE)).resolves.toBeUndefined();
+      await expect(at(clock, NINE)).rejects.toThrow('The schedule of workflow "digest"');
       mayStart = true;
       await at(clock, NINE + MINUTE_MS);
 

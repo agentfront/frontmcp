@@ -88,10 +88,33 @@ export function readWranglerCompatibilityDate(content: string): string | undefin
   return span ? parseTomlString(span.rawValue) : undefined;
 }
 
+/** Where the string that starts at `start` ends, or -1 when nothing closes it. */
+function closingQuoteOf(text: string, start: number): number {
+  const quote = text[start];
+  for (let index = start + 1; index < text.length; index++) {
+    if (text[index] === quote) return index;
+    if (text[index] === '\\' && quote === '"') index++;
+  }
+  return -1;
+}
+
 /** Extract every double- or single-quoted string in a TOML fragment, in order; those in a comment don't count. */
 export function parseTomlStringArray(rawValue: string): string[] {
-  const tokens = rawValue.match(/"(?:\\.|[^"\\])*"|'[^']*'|#[^\n]*/g) ?? [];
-  return tokens.filter((token) => !token.startsWith('#')).map((token) => token.slice(1, -1));
+  const strings: string[] = [];
+  for (let index = 0; index < rawValue.length; index++) {
+    const char = rawValue[index];
+    let end = index;
+    if (char === '#') {
+      end = rawValue.indexOf('\n', index);
+    } else if (char === '"' || char === "'") {
+      end = closingQuoteOf(rawValue, index);
+      if (end !== -1) strings.push(rawValue.slice(index + 1, end));
+    }
+    // A comment at the end, or a string that nothing closes, takes the rest
+    if (end === -1) break;
+    index = end;
+  }
+  return strings;
 }
 
 function parseTomlString(rawValue: string): string | undefined {

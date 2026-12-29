@@ -23,7 +23,10 @@ export type SessionMessage =
   | { kind: 'log'; level: LoggingLevel; logger?: string; data: unknown }
   | { kind: 'status' | 'progress'; params: Record<string, unknown> };
 
-/** What waits for a session goes out together, this often at most: each time is a request that is billed. */
+/**
+ * What waits for a session goes out together, this often at most: each time is a request that is billed. What is left
+ * when the run ends does not wait: that would save no request, and keep the run's Durable Object longer.
+ */
 const SEND_INTERVAL_MS = 1_000;
 /** How many messages of a session wait at most; past that the oldest log lines give way. */
 const MAX_WAITING = 100;

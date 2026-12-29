@@ -1,4 +1,8 @@
+import { type McpServer } from '@frontmcp/protocol';
+
+import { setSessionMessageSender } from '../../front-mcp/session-message-sender.flag';
 import { openHostedSession } from '../../transport/hosted-session';
+import { NotificationService } from '../notification.service';
 import { SessionMessageReader, SessionMessageSender, type SessionMessage } from '../session-messages';
 
 const secretBefore = process.env['MCP_SESSION_SECRET'];
@@ -149,6 +153,32 @@ describe('messages for a session that is held elsewhere', () => {
     expect(sender.send(other, ended)).toBe(false);
     await sender.settled();
     expect(sender.send(sessionId, ended)).toBe(false);
+  });
+
+  it('are none that a run has for one connection, which is gone', async () => {
+    const listeners = { subscribe: () => () => undefined };
+    const metadata = {};
+    setSessionMessageSender(metadata, sender);
+    const logger = { child: () => logger, verbose: jest.fn(), warn } as never;
+    const service = new NotificationService({
+      logger,
+      metadata,
+      providers: {},
+      resources: listeners,
+      tools: listeners,
+      prompts: listeners,
+    } as never);
+    const gone = {} as McpServer;
+
+    const working = service.tellingElsewhere(sessionId, async () => {
+      expect(service.sendLogMessageToSession(sessionId, 'info', 'import', 'for one', undefined, gone)).toBe(false);
+      expect(service.sendProgressNotification(sessionId, 'p-1', 1, 2, undefined, undefined, gone)).toBe(false);
+      expect(service.sendLogMessageToSession(sessionId, 'info', 'import', 'for all')).toBe(true);
+    });
+    await jest.advanceTimersByTimeAsync(10);
+    await working;
+
+    expect(readBatches().flat()).toEqual([expect.objectContaining({ kind: 'log', data: 'for all' })]);
   });
 
   it('are for a hosted session only', () => {

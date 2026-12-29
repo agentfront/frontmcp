@@ -4,13 +4,7 @@
  * What is due is read from the store and this server's own time, never from the platform's call: a call too many, or
  * one that somebody else made, finds nothing to do.
  */
-import {
-  createStorage,
-  DEFAULT_D1_BINDING,
-  DEFAULT_DURABLE_OBJECT_STORE_BINDING,
-  workerBinding,
-  type RootStorage,
-} from '@frontmcp/utils';
+import { createStorage, type RootStorage } from '@frontmcp/utils';
 
 import type { FrontMcpLogger, HealthProbeResult, ScopeEntry } from '../common';
 import {
@@ -22,6 +16,7 @@ import { describeThrown } from '../duty/describe-thrown';
 import { nameKey } from '../duty/lease-store';
 import { ClockStoreError, ClockTickError } from '../errors/clock.errors';
 import { isCloudflareStorage, type CloudflareStorageType } from '../storage/cloudflare-storage';
+import { missingWorkerBinding } from '../storage/worker-binding';
 
 export interface ServerClockOptions {
   /** Where the isolates of the Worker keep which work was taken, so that two calls never do it twice. */
@@ -95,7 +90,8 @@ export class ServerClock {
 
   /** The clock for a build of the server that is about to start; fails without the store's binding. */
   forBuild(): ClockOfBuild {
-    this.assertStoreIsBound();
+    const missing = missingWorkerBinding('clock.store', this.storeOptions);
+    if (missing) throw new ClockStoreError(missing);
     return new ClockOfBuild(this.works, (scopes) => this.attachTo(scopes));
   }
 
@@ -127,22 +123,6 @@ export class ServerClock {
     });
     await Promise.all(doing);
     if (failed.length > 0) throw new ClockTickError(failed);
-  }
-
-  private assertStoreIsBound(): void {
-    const { type, cloudflareD1, cloudflareDurableObject } = this.storeOptions;
-    const isD1 = type === 'cloudflare-d1';
-    if (isD1 ? cloudflareD1?.database : cloudflareDurableObject?.namespace) return;
-    const binding = isD1
-      ? (cloudflareD1?.binding ?? DEFAULT_D1_BINDING)
-      : (cloudflareDurableObject?.binding ?? DEFAULT_DURABLE_OBJECT_STORE_BINDING);
-    if (workerBinding(binding) !== undefined) return;
-    const [section, option] = isD1 ? ['[[d1_databases]]', 'd1'] : ['[[durable_objects.bindings]]', 'durableObject'];
-    throw new ClockStoreError(
-      `clock.store.type is '${type}', but the Worker has no binding "${binding}". Declare it in wrangler.toml ` +
-        `(${section}), or set deployments[].storage.${option} in frontmcp.config so ` +
-        '`frontmcp build --target cloudflare` writes it',
-    );
   }
 
   /** The store, opened once; an open that failed is tried again by the next tick. */

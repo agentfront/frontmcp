@@ -464,7 +464,7 @@ export const cloudflareDeploymentSchema = deploymentBaseSchema
       .strict()
       .optional()
       .describe(
-        'Pass the status, progress and log lines of background tasks (runs) on to the sessions that started them (sessions), once a second at most. Off by default, as each time is a billed request to a Durable Object.',
+        'Pass the status, progress and log lines of background tasks (runs) on to the sessions that started them (sessions), once a second at most while the task runs. Off by default, as each time is a billed request to a Durable Object.',
       ),
     storage: cloudflareStorageSchema
       .optional()

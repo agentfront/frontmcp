@@ -7,6 +7,13 @@ export class ClockStoreError extends InternalMcpError {
   }
 }
 
+/** Thrown by work of the clock that goes on after its limit, although its `signal` aborted. */
+export class ClockedRunOverdueError extends InternalMcpError {
+  constructor(minutes: number) {
+    super(`it did not end within ${minutes} minutes`, 'CLOCKED_RUN_OVERDUE');
+  }
+}
+
 /** Thrown once a tick of the clock is over when some of its work failed; the log says why. */
 export class ClockTickError extends InternalMcpError {
   constructor(readonly failed: readonly string[]) {

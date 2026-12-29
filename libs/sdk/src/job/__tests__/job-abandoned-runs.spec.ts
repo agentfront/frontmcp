@@ -171,6 +171,21 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
     await instance.shutdown();
   });
 
+  it('fails the work of the clock when the store does not let it end, once the others were ended', async () => {
+    for (const runId of ['r-stuck', 'r-other']) await store.createRun(abandoned(runId));
+    const { claimRun } = store;
+    jest.spyOn(store, 'claimRun').mockImplementation(async (runId) => {
+      if (runId === 'r-stuck') throw new Error('the database is locked');
+      return claimRun?.call(store, runId) ?? false;
+    });
+    const manager = isolate();
+
+    await expect(manager.endAbandonedRuns()).rejects.toThrow('the database is locked');
+
+    expect(await store.getRun('r-other')).toMatchObject({ state: 'interrupted' });
+    expect(await manager.getStatus('r-stuck')).toMatchObject({ state: 'running' });
+  });
+
   it('gets the cleanup another isolate began and did not finish', async () => {
     const cleanupPending = { runner: { kind: 'inline' as const, id: 'stopped-too', pid: 200 }, since: 5 };
     await store.createRun(abandoned('r3', { state: 'interrupted', cleanupPending }));

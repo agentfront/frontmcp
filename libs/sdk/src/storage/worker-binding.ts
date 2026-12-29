@@ -5,7 +5,10 @@ import {
   type StorageConfig,
 } from '@frontmcp/utils';
 
-/** Why the store `option` names cannot open on this Worker: it lacks the binding. The adapter looks for it on use only. */
+/**
+ * Why the store `option` names cannot open on this Worker: it lacks the binding, or has another kind of binding under
+ * that name. The adapter looks for it on use only.
+ */
 export function missingWorkerBinding(
   option: string,
   { type, cloudflareD1, cloudflareDurableObject }: StorageConfig,
@@ -16,10 +19,15 @@ export function missingWorkerBinding(
   const binding = isD1
     ? (cloudflareD1?.binding ?? DEFAULT_D1_BINDING)
     : (cloudflareDurableObject?.binding ?? DEFAULT_DURABLE_OBJECT_STORE_BINDING);
-  if (workerBinding(binding) !== undefined) return undefined;
+  const bound = workerBinding(binding) as { prepare?: unknown; idFromName?: unknown } | undefined;
+  if (typeof (isD1 ? bound?.prepare : bound?.idFromName) === 'function') return undefined;
   const [section, buildOption] = isD1 ? ['[[d1_databases]]', 'd1'] : ['[[durable_objects.bindings]]', 'durableObject'];
+  const problem =
+    bound === undefined
+      ? `the Worker has no binding "${binding}"`
+      : `the Worker's binding "${binding}" is of another kind`;
   return (
-    `${option}.type is '${type}', but the Worker has no binding "${binding}". Declare it in wrangler.toml ` +
+    `${option}.type is '${type}', but ${problem}. Declare it in wrangler.toml ` +
     `(${section}), or set deployments[].storage.${buildOption} in frontmcp.config so ` +
     '`frontmcp build --target cloudflare` writes it.'
   );

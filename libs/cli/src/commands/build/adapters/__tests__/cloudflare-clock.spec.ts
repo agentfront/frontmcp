@@ -64,19 +64,22 @@ describe('cloudflare wrangler.toml with a clock', () => {
       '[env.staging]\nname = "desk-staging"\ntriggers = { crons = ["0 4 * * *"] }\n',
       '[env.preview.triggers]\ncrons = ["* * * * *"]\n',
       '[env.local.vars]\nMODE = "local"\n',
+      '[env.night]\ntriggers.crons = ["0 1 * * *"]\n',
     ];
+    const dotted = 'env.dotted.triggers.crons = ["0 5 * * *"]\nenv.right.triggers.crons = ["* * * * *"]\n';
     const { warnings } = cloudflareAdapter.mergeConfig?.(
-      `name = "desk"\n\n${environments.join('\n')}`,
+      `name = "desk"\n${dotted}\n${environments.join('\n')}`,
       '/project',
       everyMinute,
       '/project/dist/cloudflare',
     ) ?? { warnings: [] };
 
     const clockWarnings = warnings.filter((warning) => warning.includes('deployments[].clock'));
-    expect(clockWarnings).toEqual([
-      expect.stringContaining('The environment "production" of wrangler.toml declares its triggers without "* * * * *"'),
-      expect.stringContaining('The environment "staging" of wrangler.toml declares its triggers without "* * * * *"'),
-    ]);
+    expect(clockWarnings).toEqual(
+      ['dotted', 'production', 'staging', 'night'].map((name) =>
+        expect.stringContaining(`The environment "${name}" of wrangler.toml declares its triggers without "* * * * *"`),
+      ),
+    );
   });
 
   it.each([
@@ -85,6 +88,7 @@ describe('cloudflare wrangler.toml with a clock', () => {
     ['a table without it', '[triggers]\ncrons = ["0 3 * * *"]\n'],
     ['an empty table', '[triggers]\n'],
     ['an inline value', 'triggers = { crons = ["0 3 * * *"] }\n'],
+    ['a dotted key', 'triggers.crons = ["0 3 * * *"]\n'],
   ])('asks the host to add it when the file declares its triggers as %s', (_label, triggers) => {
     expect(() => merged(`name = "desk"\n${triggers}`)).toThrow(
       'deployments[].clock needs the Cron Trigger "* * * * *", and wrangler.toml declares its triggers without it. Add',

@@ -19,9 +19,9 @@ describe('a duty that a clock starts', () => {
     await storage.disconnect();
   });
 
-  const turn = (run: (context: { signal: AbortSignal }) => unknown) =>
+  const turn = (run: (context: { signal: AbortSignal }) => unknown, stopped?: AbortSignal) =>
     runDutyIfDue(
-      { label: 'Duty "sweep"', key: 'sweep', leaseMs: 30_000, everyMs: 60_000, logger: { warn }, run },
+      { label: 'Duty "sweep"', key: 'sweep', leaseMs: 30_000, everyMs: 60_000, logger: { warn }, stopped, run },
       storage,
     );
 
@@ -65,16 +65,71 @@ describe('a duty that a clock starts', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('is waited for no longer than a moment when it goes on all the same, and its lease runs out by itself', async () => {
-    let hasTurned = false;
-    void turn(() => new Promise(() => undefined)).then(() => (hasTurned = true));
+  it('fails when it goes on after its limit all the same, and its lease runs out by itself', async () => {
+    const failed = jest.fn();
+    void turn(() => new Promise(() => undefined)).catch(failed);
 
     await jest.advanceTimersByTimeAsync(CLOCKED_RUN_LIMIT_MS + CLOCKED_RUN_WIND_DOWN_MS + 1_000);
 
-    expect(hasTurned).toBe(true);
-    expect(warn).toHaveBeenCalledWith('Duty "sweep" did not end within 14 minutes');
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ message: 'it did not end within 14 minutes' }));
     await expect(storage.exists('sweep')).resolves.toBe(true);
     await jest.advanceTimersByTimeAsync(30_000);
+    await expect(storage.exists('sweep')).resolves.toBe(false);
+  });
+});
+
+describe('the turn of a duty that a clock starts', () => {
+  const options = { label: 'Duty "sweep"', key: 'sweep', leaseMs: 30_000, logger: { warn: jest.fn() } };
+  let storage: RootStorage;
+
+  beforeEach(async () => {
+    storage = createMemoryStorage();
+    await storage.connect();
+  });
+
+  afterEach(() => storage.disconnect());
+
+  it('fails when the store does not give the lease, and does not when another isolate has it', async () => {
+    const run = jest.fn();
+    await storage.set('sweep', 'another isolate');
+    await expect(runDutyIfDue({ ...options, run }, storage)).resolves.toBeUndefined();
+
+    jest.spyOn(storage, 'set').mockRejectedValue(new Error('the database is locked'));
+    await expect(runDutyIfDue({ ...options, run }, storage)).rejects.toThrow('the database is locked');
+
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('ends with what the duty belongs to: the run is told, and none starts after that', async () => {
+    const stopping = new AbortController();
+    const run = jest.fn(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve())),
+    );
+    const turning = runDutyIfDue({ ...options, stopped: stopping.signal, run }, storage);
+    while (run.mock.calls.length === 0) await new Promise((resolve) => setImmediate(resolve));
+
+    stopping.abort();
+    await turning;
+    await storage.delete('sweep:ran');
+    await runDutyIfDue({ ...options, stopped: stopping.signal, run }, storage);
+
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts no run when the stop comes while it is noted', async () => {
+    const stopping = new AbortController();
+    const run = jest.fn();
+    const { set } = storage;
+    jest.spyOn(storage, 'set').mockImplementation(async (key, ...rest) => {
+      await set.call(storage, key, ...rest);
+      if (key === 'sweep:ran') stopping.abort();
+    });
+
+    await runDutyIfDue({ ...options, stopped: stopping.signal, run }, storage);
+
+    expect(stopping.signal.aborted).toBe(true);
+    expect(run).not.toHaveBeenCalled();
     await expect(storage.exists('sweep')).resolves.toBe(false);
   });
 });

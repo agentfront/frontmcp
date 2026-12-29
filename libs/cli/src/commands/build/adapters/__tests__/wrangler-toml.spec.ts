@@ -39,6 +39,23 @@ describe('parseTomlStringArray', () => {
   it('returns an empty list for an empty array', () => {
     expect(parseTomlStringArray('[]')).toEqual([]);
   });
+
+  it('reads quotes and backslashes inside a string, and nothing after one that is not closed', () => {
+    expect(parseTomlStringArray(String.raw`["a \"b\" 'c'", 'd\', "e\\"]`)).toEqual([
+      String.raw`a \"b\" 'c'`,
+      'd\\',
+      String.raw`e\\`,
+    ]);
+    expect(parseTomlStringArray('["a", "b, \'c\']')).toEqual(['a']);
+  });
+
+  it('reads a long string that nothing closes in no time', () => {
+    const startedAt = performance.now();
+
+    expect(parseTomlStringArray(`"${'\\"'.repeat(100_000)}`)).toEqual([]);
+
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
+  });
 });
 
 describe('renderWranglerToml', () => {

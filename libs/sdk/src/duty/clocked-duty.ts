@@ -1,6 +1,7 @@
 import { type RootStorage } from '@frontmcp/utils';
 
 import type { DutyRunContext, FrontMcpLogger } from '../common';
+import { ClockedRunOverdueError } from '../errors/clock.errors';
 import { outlasts } from '../provider/provider.lifecycle';
 import { claimDueRun, settleCronClaim, type CronClaim, type CronSchedule } from './cron-schedule';
 import { LeaseHolder } from './lease-holder';
@@ -23,6 +24,8 @@ export interface ClockedDutyOptions {
   /** Keep a time of `cron` owed until its run ended, so that the next tick makes the run of one that was cut off. */
   owedUntilRun?: boolean;
   logger: Pick<FrontMcpLogger, 'warn'>;
+  /** Stops the run when what it belongs to is shut down; nothing starts after that. */
+  stopped?: AbortSignal;
   /** Makes the run for `scheduledAt`, the time of `cron` it is for. */
   run(context: DutyRunContext, scheduledAt: number): unknown;
 }
@@ -37,10 +40,16 @@ interface TakenRun {
  * One turn of a duty where a clock starts it: take the duty's lease, make the run that is due, and give the lease back.
  * The run is noted before it starts, so a time is never run twice, whoever calls the clock and how often; only one that
  * is owed until its run ended is taken again when that run did not.
+ *
+ * @throws what the run throws, ClockedRunOverdueError for one that goes on after its limit, and the store's error when
+ *   the lease could not be asked for; a lease that another isolate holds is no failure
  */
 export async function runDutyIfDue(options: ClockedDutyOptions, storage: RootStorage): Promise<void> {
-  const { label, key, leaseMs, logger } = options;
+  const { label, key, leaseMs, logger, stopped } = options;
+  if (stopped?.aborted) return;
   const controller = new AbortController();
+  const stopRun = () => controller.abort();
+  stopped?.addEventListener('abort', stopRun);
   const lease = new LeaseHolder({
     label,
     key,
@@ -49,15 +58,20 @@ export async function runDutyIfDue(options: ClockedDutyOptions, storage: RootSto
     // Whoever holds the lease meanwhile is no news: the next tick asks again
     logger: { info: () => undefined, warn: (message: string) => logger.warn(message) },
     onAcquired: () => undefined,
-    onLost: () => controller.abort(),
+    onLost: stopRun,
   });
   await lease.start();
   let hasEnded = true;
   try {
-    const taken = lease.holding ? await takeDueRun(options, storage) : undefined;
-    if (taken) hasEnded = await endsInTime(options, taken.scheduledAt, controller);
-    if (taken?.claim && options.owedUntilRun && hasEnded) await settleCronClaim(storage, ranKeyOf(key), taken.claim);
+    if (!lease.holding && lease.storeFailure) throw lease.storeFailure.error;
+    const taken = lease.holding && !controller.signal.aborted ? await takeDueRun(options, storage) : undefined;
+    // Asked again: the stop, or the loss of the lease, may have come while the run was noted
+    if (!taken || controller.signal.aborted) return;
+    hasEnded = await endsInTime(options, taken.scheduledAt, controller);
+    if (!hasEnded) throw new ClockedRunOverdueError(CLOCKED_RUN_LIMIT_MS / MINUTE_MS);
+    if (taken.claim && options.owedUntilRun) await settleCronClaim(storage, ranKeyOf(key), taken.claim);
   } finally {
+    stopped?.removeEventListener('abort', stopRun);
     await lease.stop(() => hasEnded);
   }
 }
@@ -73,7 +87,6 @@ async function endsInTime(
   controller.abort();
   if (!(await outlasts(() => running, CLOCKED_RUN_WIND_DOWN_MS))) return true;
   running.catch(() => undefined);
-  options.logger.warn(`${options.label} did not end within ${CLOCKED_RUN_LIMIT_MS / MINUTE_MS} minutes`);
   return false;
 }
 

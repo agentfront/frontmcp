@@ -392,7 +392,7 @@ Each run is a work span named by the duty, so with `observability.stalls` on, a 
 | error   | `Duty "<name>" failed: <cause>` (the run threw; the lease is kept)                                                                            |
 | verbose | `Duty "<name>" is still running; skipping this run`                                                                                           |
 | warn    | `Duty "<name>" does not run in a serverless or edge deployment: it needs a long-lived process, or deployments[].clock on a Cloudflare Worker` |
-| warn    | `Duty "<name>" did not end within 14 minutes` (on a Worker's `clock`: it ignored its `signal`)                                                |
+| error   | `Duty "<name>" failed: it did not end within 14 minutes` (on a Worker's `clock`: it ignored its `signal`)                                     |
 
 ## Common Patterns
 

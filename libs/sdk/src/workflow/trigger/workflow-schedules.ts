@@ -86,7 +86,8 @@ export async function assertWorkflowSchedules(workflows: readonly WorkflowEntry[
  * scheduled time stays owed in the lease store until its run exists, and its run has an id of its own, so a process
  * that takes over from a holder that died in between starts that run, unless the job store already holds it. A run
  * that can't start is logged, and not tried again. A lease store that can't be opened is logged once, and opened again
- * until it opens. With a clock, its ticks start the runs, one for each schedule that is due.
+ * until it opens. With a clock, its ticks start the runs, one for each schedule that is due; a run that the store kept
+ * from starting is tried again at the next tick.
  */
 export class WorkflowSchedules implements OnReady {
   private readonly runners = new Map<WorkflowEntry, { stop(): Promise<void> }>();
@@ -238,25 +239,31 @@ export class WorkflowSchedules implements OnReady {
     const appId = layoutScopeOf(scope);
     const key = `schedule:${nameKey(workflow.name, serverName)}${appId === undefined ? '' : `:app:${encodeURIComponent(appId)}`}`;
     const common = { label, key, cron, owedUntilRun: true, leaseMs: SCHEDULE_LEASE_MS, logger };
-    const run = ({ platformEnv, storage }: ClockTick) => {
-      const startDue = (_context: unknown, scheduledAt: number) =>
-        this.startRun(workflow, input, scheduledRunId(key, scheduledAt), { scope, platformEnv });
-      return runDutyIfDue({ ...common, run: startDue }, storage);
+    const run = async ({ platformEnv, storage }: ClockTick) => {
+      let refusal: unknown;
+      const startDue = async (_context: unknown, scheduledAt: number) => {
+        const failure = await this.startRun(workflow, input, scheduledRunId(key, scheduledAt), { scope, platformEnv });
+        // The time stays owed to the next tick, unless that one would be refused as well
+        if (failure && !isRefusal(failure.error)) throw failure.error;
+        refusal = failure?.error;
+      };
+      await runDutyIfDue({ ...common, run: startDue }, storage);
+      if (refusal) throw refusal;
     };
     const stopTicks = clock.add({ label, run });
     return { stop: async () => stopTicks() };
   }
 
   /**
-   * Start the scheduled run with this id as the schedule's role, unless it exists; failures are logged. A clock's tick
-   * makes the role a request of its own for it, with the bindings of the tick.
+   * Start the scheduled run with this id as the schedule's role, unless it exists; a failure is logged and answered. A
+   * clock's tick makes the role a request of its own for it, with the bindings of the tick.
    */
   private async startRun(
     workflow: WorkflowEntry,
     input: Record<string, unknown>,
     runId: string,
     tick?: { scope: ScopeEntry; platformEnv: unknown },
-  ): Promise<void> {
+  ): Promise<{ error: unknown } | undefined> {
     const { manager, jobs, authoritiesContextBuilder, logger } = this.options;
     const principal = new WorkflowTriggerPrincipal('schedule', workflow.name);
     const authInfo = principal.toAuthInfo();
@@ -271,8 +278,10 @@ export class WorkflowSchedules implements OnReady {
         ? ownRequest(tick.scope, { authInfo, platformEnv: tick.platformEnv }).run(start)
         : start());
       if (!started) logger.verbose(`The schedule of workflow "${workflow.name}" already started run ${runId}`);
+      return undefined;
     } catch (error) {
       logger.warn(`The schedule did not start workflow "${workflow.name}": ${whyNotStarted(error, principal.role)}`);
+      return { error };
     }
   }
 }
@@ -281,6 +290,9 @@ export class WorkflowSchedules implements OnReady {
 export function scheduledRunId(leaseKey: string, scheduledAt: number): string {
   return `schedule-${scheduledAt}-${sha256Hex(leaseKey).slice(0, 16)}`;
 }
+
+/** Whether the workflow's rules or its input schema refuse the run, as they will the next time. */
+const isRefusal = (error: unknown) => error instanceof JobNotAuthorizedError || error instanceof InvalidInputError;
 
 /** Why a scheduled run did not start, with a fix when the job's rules don't allow the schedule's role. */
 function whyNotStarted(error: unknown, role: string): string {

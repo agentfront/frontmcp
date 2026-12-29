@@ -311,20 +311,21 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
     const dueKeys = expiryKeys
       .filter((expiryKey) => expiryOf(expiryKey) <= now)
       .sort((one, other) => expiryOf(one) - expiryOf(other));
-    const expired: EventSubscriptionRecord[] = [];
-    for (let start = 0; start < dueKeys.length && expired.length < atMost; start += READ_TOGETHER) {
+    // By its id: each refresh of a subscription left a key of its own
+    const expired = new Map<string, EventSubscriptionRecord>();
+    for (let start = 0; start < dueKeys.length && expired.size < atMost; start += READ_TOGETHER) {
       const keys = dueKeys.slice(start, start + READ_TOGETHER);
       const raws = await storage.mget(keys.map((key) => RECORD_PREFIX + idOfIndexKey(key)));
       const leftBehind: string[] = [];
       for (const [index, key] of keys.entries()) {
         const raw = raws[index];
         const record = raw === null || raw === undefined ? undefined : await this.decode(raw, idOfIndexKey(key));
-        if (record && isExpired(record, now)) expired.push(record);
+        if (record && isExpired(record, now)) expired.set(record.id, record);
         else leftBehind.push(key);
       }
       if (leftBehind.length > 0) await storage.mdelete(leftBehind);
     }
-    return expired.slice(0, atMost);
+    return [...expired.values()].slice(0, atMost);
   }
 
   /** Disconnect the storage. */

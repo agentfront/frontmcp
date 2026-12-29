@@ -440,11 +440,11 @@ deployments: [{ target: 'cloudflare', sessions: {}, runs: {}, notifications: {} 
 // or createEdgeMcp({ sessions: {}, runs: {}, notifications: {} })
 ```
 
-- **How often:** the first message goes out at once, then all that wait go together, once a second at most. Of the progress that waits, only the last goes out for each token.
+- **How often:** the first message goes out at once, then all that wait go together, once a second at most. The last ones go out as the task ends. Of the progress that waits, only the last goes out for each token.
 - **How much:** a message of more than 64 KB is not passed on, and at most 100 wait for a second to pass: then the oldest log lines give way. Log lines below the level the client set are left out, and a client whose access token has expired is told nothing.
 - **Without an open stream** nobody is told, and nothing is kept for later. A client that opened its stream again reads the task with `tasks/get`. So does one on protocol 2026-07-28, which has no session.
 - **Everything else stays in one place.** `this.notifyResourceUpdated()`, `this.notifyResourceListChanged()`, changes of the lists of tools and prompts, live resources, channel messages and log messages to all clients reach a session when they happen in its own Durable Object, such as in one of its own calls. Other sessions hear nothing of them, and a `subscriptions/listen` stream, which has no session, cannot be relied on for them. A Worker from `frontmcp build` does not offer `events/stream`, and with `createEdgeMcp()` a stream carries only the published events of its own isolate: use webhooks for events that the server publishes, and `events/poll` for events with `check()`. A client that needs such a change reads again from time to time.
-- **Cost:** each time takes one request to the session's Durable Object. A task that always has something to say takes up to 60 a minute; one that says nothing takes one, for its end. A run waits up to 5 seconds at its end for its last messages to arrive, and is not made to fail by them.
+- **Cost:** each time takes one request to the session's Durable Object. A task that always has something to say takes up to 60 a minute and one more for its end; one that says nothing takes one, for its end. A run waits up to 5 seconds at its end for its last messages to arrive, and is not made to fail by them.
 
 ## Cloudflare stores (KV, D1, Durable Objects)
 
@@ -557,7 +557,7 @@ A `wrangler.toml` that has triggers already is left as it is: the build stops an
 - **A duty may run 14 minutes.** Then its `signal` aborts, and 30 seconds later the clock waits for it no longer. Cloudflare ends the call after 15 minutes.
 - **How much one call does:** at most 300 webhook retries, none of them started after 45 seconds, and the end of at most 100 expired subscriptions. What is left goes with the next call. So a call stays well below the 10,000 D1 queries that the paid plan allows it by default, and leaves room for your duties.
 - **All isolates count as one place:** `scope: 'machine'`, `'workspace'` and `'cluster'` are the same there, and `prefer` is not asked.
-- **Failures:** work that fails is logged and holds no other up. The call then counts as failed in the Worker's Cron Events.
+- **Failures:** work that fails is logged and holds no other up. The call then counts as failed in the Worker's Cron Events. So does a duty that still runs 30 seconds after its `signal` aborted, a scheduled workflow that could not start, and work whose store did not answer.
 - **`/readyz`** shows the time of the last call as `probes.clock.details.lastTickAt`: `null` means that no trigger has called yet.
 - **A `@Worker()` provider does not run**, with or without a clock: it needs a process that stays up.
 

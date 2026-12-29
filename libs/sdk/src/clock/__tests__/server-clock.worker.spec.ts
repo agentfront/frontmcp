@@ -186,6 +186,30 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('the cloc
     await expect(shown()).resolves.toMatchObject({ details: { lastTickAt: expect.any(String) } });
   });
 
+  it('tells a duty that still runs to stop when the server is shut down, and waits for it', async () => {
+    const { clock, server } = await startIsolate();
+    const said: string[] = [];
+    sweeping = ({ signal }) =>
+      new Promise<void>((resolve) => {
+        said.push('runs');
+        signal.addEventListener('abort', () => {
+          said.push('is told');
+          setTimeout(() => {
+            said.push('ended');
+            resolve();
+          }, 20);
+        });
+      });
+
+    const ticking = at(clock, NOON);
+    while (said.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await server.shutdown();
+    said.push('shut down');
+    await ticking;
+
+    expect(said).toEqual(['runs', 'is told', 'ended', 'shut down']);
+  });
+
   it('does nothing more for a server that was shut down', async () => {
     const { clock } = await startIsolate({ jobs: { enabled: true, store: { type } } });
     for (const server of servers.splice(0)) await server.shutdown();
@@ -265,11 +289,16 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('the cloc
     });
   });
 
-  it('stops the start without the binding of its store, and says what to write', async () => {
-    setWorkerBindings({});
+  it('stops the start without the binding of its store, or with one of another kind, and says what to write', async () => {
+    const binding = type === 'cloudflare-d1' ? 'FRONTMCP_DB' : 'FRONTMCP_STORE';
 
+    setWorkerBindings({});
     await expect(startIsolate()).rejects.toThrow(
-      `clock.store.type is '${type}', but the Worker has no binding "${type === 'cloudflare-d1' ? 'FRONTMCP_DB' : 'FRONTMCP_STORE'}"`,
+      `clock.store.type is '${type}', but the Worker has no binding "${binding}"`,
+    );
+    setWorkerBindings({ [binding]: { get: async () => null, put: async () => undefined } });
+    await expect(startIsolate()).rejects.toThrow(
+      `clock.store.type is '${type}', but the Worker's binding "${binding}" is of another kind. Declare it in wrangler.toml`,
     );
   });
 });

@@ -287,12 +287,22 @@ export class DutyLifecycle implements OnBootstrap, OnReady, OnShutdown, Backgrou
     this.claim(serverName);
     const common = { label: `Duty "${name}"`, key: `duty:${key}`, leaseMs, logger: this.providers.get(FrontMcpLogger) };
     const schedule = cron ? { cron: await this.cronSchedule(cron) } : { everyMs };
-    const run = ({ platformEnv, storage }: ClockTick) => {
+    const stopping = new AbortController();
+    const turns = new Set<Promise<void>>();
+    const run = async ({ platformEnv, storage }: ClockTick) => {
       const runDuty = (context: DutyRunContext) => withWorkSpan('duty', name, () => this.duty.run(context));
-      return runWithBindings(platformEnv, () => runDutyIfDue({ ...common, ...schedule, run: runDuty }, storage));
+      const options = { ...common, ...schedule, stopped: stopping.signal, run: runDuty };
+      const turn = runWithBindings(platformEnv, () => runDutyIfDue(options, storage));
+      turns.add(turn);
+      await turn.finally(() => turns.delete(turn));
     };
     const stopTicks = clock.add({ label: common.label, run });
-    return { stop: async () => stopTicks() };
+    const stop = async () => {
+      stopTicks();
+      stopping.abort();
+      await Promise.allSettled([...turns]);
+    };
+    return { stop };
   }
 
   /** Take the duty's name in its server for its class: another class with it fails to start, whatever its scope. */

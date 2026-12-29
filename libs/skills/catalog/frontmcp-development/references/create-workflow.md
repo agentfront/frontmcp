@@ -605,7 +605,8 @@ Nothing runs in a Worker between requests, so a schedule needs two settings ther
 
 - **The clock** is called by a Cron Trigger, every minute by default, and starts the runs whose time has come: a run starts up to a minute after its time. The clock's store keeps which times were taken, for all isolates of the Worker; a top-level `redis` plays no part in it.
 - **Each run** has a Durable Object of its own and may take 14 minutes. One that the platform ends is `interrupted`, and is not started again: the next scheduled time starts its own run.
-- **At most 16 runs of one schedule** may be unfinished at a time (`jobs.background.maxRunsPerCaller`). A further one is logged and left out.
+- **A run that can't start** is logged, and the call of the clock counts as failed. One that the rules or the `inputSchema` refuse is not tried again. Any other, such as while the job store does not answer, stays owed: the next call tries again, until the run is there.
+- **At most 16 runs of one schedule** may be unfinished at a time (`jobs.background.maxRunsPerCaller`). A further one waits until one of them ended.
 
 With `clock` but without `runs`, or with jobs kept in memory, the server starts and says so: `Scheduled workflows ("<name>") do not run here: ...`.
 

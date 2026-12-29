@@ -1426,6 +1426,7 @@ export class NotificationService {
   ): boolean {
     const recipient = this.recipientOf(sessionId, connection);
     if (!recipient) {
+      if (connection) return false;
       // The session's own level is applied where it is held
       return this.messagesElsewhere?.send(sessionId, { kind: 'log', level, logger: loggerName, data }) ?? false;
     }
@@ -1500,6 +1501,7 @@ export class NotificationService {
       // Return false rather than throw - consistent with other notification methods
       // (sendLogMessageToSession, etc.) since notifications are best-effort and
       // shouldn't disrupt the caller's execution if session is gone
+      if (connection) return false;
       return this.messagesElsewhere?.send(sessionId, { kind: 'progress', params: { ...params } }) ?? false;
     }
 
