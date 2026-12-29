@@ -76,6 +76,9 @@ const CODECALL_META_TOOLS: readonly (abstract new (...args: never[]) => unknown)
   CancelTool,
 ];
 
+/** The meta-tools that search skills, which a server without skills neither lists nor answers. */
+const SKILL_META_TOOLS: typeof CODECALL_META_TOOLS = [SearchSkillsTool, SearchKnowledgeTool];
+
 /**
  * What a CodeCall audit event contributes to a log line.
  *
@@ -381,7 +384,7 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
    * - metadata_driven: Use per-tool metadata.codecall to control visibility in list_tools.
    *
    * CodeCall meta-tools (codecall.search, codecall.describe, codecall.execute, codecall.invoke)
-   * are ALWAYS visible regardless of mode.
+   * are ALWAYS visible regardless of mode. The two that search skills are there only when the server serves skills.
    *
    * It runs on the whole list (`appliesTo: 'all-apps'`) and judges only the tools its direct-call gate judges, so a
    * tool is listed and called on the answer of one instance.
@@ -465,6 +468,7 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
    * (`visibility: 'hidden'`) also opts in with `visibleInListTools: true`, in every mode.
    */
   private isDirectlyCallable(tool: ToolEntry<any, any, any, any>): boolean {
+    if (this.searchesNoSkills(tool)) return false;
     if (!this.managesApp(tool)) return true;
     if (!this.shouldShowInListTools(tool, this.options.mode)) return false;
     if (resolveToolVisibility(tool.metadata) !== 'hidden') return true;
@@ -507,9 +511,9 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
    */
 
   private shouldShowInListTools(tool: ToolEntry<any, any, any, any>, mode: CodeCallMode): boolean {
-    // CodeCall meta-tools are ALWAYS visible
+    // CodeCall meta-tools are visible in every mode
     if (this.isCodeCallTool(tool)) {
-      return true;
+      return !this.searchesNoSkills(tool);
     }
 
     // Get tool's CodeCall metadata
@@ -535,13 +539,20 @@ export default class CodeCallPlugin extends DynamicPlugin<CodeCallPluginOptions,
    * Whether a tool is one of CodeCall's own meta-tools, which always stay visible: a tool a plugin registered from one
    * of CodeCall's tool classes. An app tool whose name merely starts with `codecall.` follows the mode like any other.
    */
-  private isCodeCallTool(tool: ToolEntry<any, any, any, any>): boolean {
+  private isCodeCallTool(tool: ToolEntry<any, any, any, any>, metaTools = CODECALL_META_TOOLS): boolean {
     const provide: unknown = tool.record?.provide;
     return (
       tool.owner?.kind === 'plugin' &&
       typeof provide === 'function' &&
-      CODECALL_META_TOOLS.some((metaTool) => provide === metaTool || provide.prototype instanceof metaTool)
+      metaTools.some((metaTool) => provide === metaTool || provide.prototype instanceof metaTool)
     );
+  }
+
+  /** Whether the tool searches skills on a server that serves none, by the rule the SDK has for `skills/search`. */
+  private searchesNoSkills(tool: ToolEntry<any, any, any, any>): boolean {
+    if (!this.isCodeCallTool(tool, SKILL_META_TOOLS)) return false;
+    const skills = this.tryGetScope()?.skills;
+    return skills !== undefined && !(skills.servesSkills?.() ?? skills.hasAny());
   }
 
   /**

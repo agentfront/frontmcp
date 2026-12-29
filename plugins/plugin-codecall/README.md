@@ -83,13 +83,15 @@ the options when your module is imported, and throws a `ZodError` naming a wrong
 | `codecall.status`          | Reads a run's status: how it ended, or that it is paused.     |
 | `codecall.cancel`          | Cancels a paused run.                                         |
 
-Together they take about 18.7 KB of `tools/list` (the JSON of its `tools` array), whatever the number of tools
-CodeCall searches. Their output schemas list each result's fields and keep nested objects (errors, findings,
+Together they take about 18.8 KB of `tools/list` (the JSON of its `tools` array), and 13 KB on a server without skills,
+whatever the number of tools CodeCall searches. Their output schemas list each result's fields and keep nested objects (errors, findings,
 approvals, `paused`) loose, so the list stays small; `codecall.resume` lists its answer as an object with a `status`,
 since it answers as `codecall.execute` does.
 
 They're listed in every mode, and neither `codecall.invoke` nor a script can call them. The last three come with
-`runs.resume` (see [Pause and resume](#pause-and-resume)).
+`runs.resume` (see [Pause and resume](#pause-and-resume)). `codecall.searchSkills` and `codecall.searchKnowledge` are
+there only when the server serves skills: its own, those a plugin such as Skilled OpenAPI registers while it runs, or
+those of a read-only `skillsConfig.externalProvider`. Without skills, a call of one gets `Tool "…" not found`.
 
 ## Modes
 
@@ -958,7 +960,9 @@ Three settings are easy to confuse, and they are separate:
     `@enclave-vm/core/browser` instead and runs scripts in Enclave's interpreter: see
     [CodeCall in the browser](#codecall-in-the-browser). An explicit `vm.runtime: 'node-vm'` in a
     `frontmcp build --target cloudflare` bundle is refused when the plugin starts, because `nodejs_compat` only stubs
-    `node:vm`.
+    `node:vm`. In a Next.js app, on Vercel too, set `vm.runtime: 'interpreter'`: the build leaves `@enclave-vm/core` out.
+    With `'node-vm'` the server then logs `could not load @enclave-vm/core` when it starts, `codecall.execute` fails, and
+    CodeCall's other tools work.
   - `'interpreter'` is Enclave's validated AgentScript interpreter. It runs on Node and in Cloudflare Workers with
     `nodejs_compat`. Select it explicitly in a Worker build. It needs `@enclave-vm/core` 2.20.0 or later, which the
     plugin depends on; if an older Enclave is what resolves, execution fails closed instead of running the script.
