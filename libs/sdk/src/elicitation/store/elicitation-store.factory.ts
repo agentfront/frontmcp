@@ -16,8 +16,9 @@
 import {
   createMemoryStorage,
   createStorage,
-  getEnv,
+  getDetectedStorageType,
   isProduction,
+  MemoryStorageAdapter,
   type RootStorage,
   type StorageConfig,
 } from '@frontmcp/utils';
@@ -37,6 +38,7 @@ import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-
 import { isElicitationEncryptionAvailable } from './elicitation-encryption';
 import { type ElicitationStore } from './elicitation.store';
 import { EncryptedElicitationStore } from './encrypted-elicitation.store';
+import { encryptsItself, isOwnerOnlySqlite } from './sqlite-privacy';
 import { StorageElicitationStore } from './storage-elicitation.store';
 import { storeKeepsPlainRecords, storeNeedsSecret } from './store-secret.messages';
 
@@ -132,8 +134,8 @@ export interface ElicitationStoreOptions {
      * Whether encryption is enabled.
      * - true: Always encrypt (throws if no secret available)
      * - false: Never encrypt
-     * - 'auto': Encrypt if a secret is available (default). Without one, a store other than memory is refused in
-     *   production, and warned about in development
+     * - 'auto': Encrypt if a secret is available (default). Without one, a store that others could read is refused
+     *   in production, and warned about in development: any but memory and an owner-only SQLite file
      * @default 'auto'
      */
     enabled?: boolean | 'auto';
@@ -186,7 +188,7 @@ function detectStorageType(
   storage: RootStorage,
   configuredType?: StorageConfig['type'],
 ): 'memory' | 'redis' | 'upstash' | CloudflareStorageType | 'auto' {
-  // The resolved config wins; env probing is only a last-ditch guess.
+  // The resolved config wins, then what was opened: a Redis from the environment may have fallen back to memory
   if (configuredType === 'redis' || configuredType === 'upstash' || configuredType === 'memory') {
     return configuredType;
   }
@@ -197,13 +199,9 @@ function detectStorageType(
   if (backend === 'redis' || backend === 'upstash' || backend === 'memory') {
     return backend;
   }
-  if (getEnv('UPSTASH_REDIS_REST_URL')) {
-    return 'upstash';
-  }
-  if (getEnv('REDIS_URL') || getEnv('REDIS_HOST')) {
-    return 'redis';
-  }
-  return 'memory';
+  if (storage.root instanceof MemoryStorageAdapter) return 'memory';
+  const detected = getDetectedStorageType();
+  return detected === 'redis' || detected === 'upstash' ? detected : 'auto';
 }
 
 /**
@@ -269,7 +267,20 @@ export async function createElicitationStore(options: ElicitationStoreOptions = 
       );
     }
     const sqliteStore = createSqliteElicitationStore(sqlite, { keyPrefix, logger });
-    const { store, encrypted } = encryptRecords(sqliteStore, 'sqlite', { encryption, logger });
+    let sqliteRecords: EncryptedRecords;
+    try {
+      const isPrivate = await isOwnerOnlySqlite(sqlite);
+      sqliteRecords = encryptRecords(sqliteStore, 'sqlite', {
+        encryption,
+        logger,
+        isPrivate,
+        isEncrypted: encryptsItself(sqlite),
+      });
+    } catch (error) {
+      await sqliteStore.destroy?.();
+      throw error;
+    }
+    const { store, encrypted } = sqliteRecords;
     logger?.info('[ElicitationStoreFactory] Created elicitation store', {
       type: 'sqlite',
       keyPrefix,
@@ -390,25 +401,38 @@ export function createMemoryElicitationStore(
 
 type EncryptedRecords = Pick<ElicitationStoreResult, 'store' | 'encrypted'>;
 
+interface RecordOptions extends Pick<ElicitationStoreOptions, 'encryption' | 'logger'> {
+  /** Whether nobody but the server's user can read the store. @default true for memory */
+  isPrivate?: boolean;
+  /** Whether the store encrypts its values itself. */
+  isEncrypted?: boolean;
+}
+
 /**
- * Encrypt the records of a store with the secret there is. Without one, `'auto'` keeps plain records in memory only:
- * for any other store it refuses in production, and warns in development.
+ * Encrypt the records of a store with the secret there is. Without one, `'auto'` keeps plain records only where nobody
+ * else can read them: any other store it refuses in production, and warns of in development.
  */
 function encryptRecords(
   store: ElicitationStore,
   type: ElicitationStoreResult['type'],
-  { encryption, logger }: Pick<ElicitationStoreOptions, 'encryption' | 'logger'>,
+  { encryption, logger, isPrivate = type === 'memory', isEncrypted = false }: RecordOptions,
 ): EncryptedRecords {
   const { enabled = 'auto', secret } = encryption ?? {};
   if (enabled === false) return { store, encrypted: false };
   if (secret || isElicitationEncryptionAvailable()) {
     return { store: new EncryptedElicitationStore(store, { secret, logger }), encrypted: true };
   }
+  if (isEncrypted) return { store, encrypted: true };
   if (enabled === true) throw missingEncryptionSecretError();
-  if (type !== 'memory') {
+  if (!isPrivate) {
     const records = 'questions and answers';
-    if (isProduction()) throw new ElicitationNotSupportedError(`elicitation: ${storeNeedsSecret(type, records)}`);
-    logger?.warn(`elicitation: ${storeKeepsPlainRecords(type, records)}`);
+    const storeName = type === 'auto' ? 'given' : type;
+    if (isProduction()) {
+      throw new ElicitationNotSupportedError(
+        `elicitation: ${storeNeedsSecret(storeName, records)}, or keep them in memory with elicitation.store: false`,
+      );
+    }
+    logger?.warn(`elicitation: ${storeKeepsPlainRecords(storeName, records)}`);
   }
   return { store, encrypted: false };
 }

@@ -379,7 +379,7 @@ frontmcp dev
 
 - [ ] `elicitation.enabled` is set to `true` in the `@FrontMcp` decorator
 - [ ] For production/multi-instance: `elicitation.redis` is configured with a valid Redis provider
-- [ ] With elicitation state in Redis or SQLite, production has `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET` or `MCP_SERVER_SECRET`: without one the server does not start (`elicitation: the redis store needs a secret in production`). `elicitation.store: false` keeps the state in memory instead
+- [ ] With elicitation state in Redis, or in a SQLite file another user can read or replace, production has `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET` or `MCP_SERVER_SECRET`: without one the server does not start (`elicitation: the redis store needs a secret in production`). `elicitation.store: false` keeps the state in memory instead
 - [ ] The `requestedSchema` in `this.elicit()` calls uses valid JSON Schema objects
 
 ### Runtime

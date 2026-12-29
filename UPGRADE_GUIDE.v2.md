@@ -4876,9 +4876,10 @@ prefix each: `idempotency.store.keyPrefix` and `elicitation.redis.keyPrefix`. Na
 
 **Package:** `@frontmcp/sdk` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-370-stored-questions-need-a-secret-in-production)
 
-**Applies when:** `elicitation` is enabled, the server has `redis`, `sqlite`, `elicitation.redis` or
-`elicitation.persistent`, and its environment sets none of `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET` and
-`MCP_SERVER_SECRET`:
+**Applies when:** `elicitation` is enabled, its environment sets none of `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET`
+and `MCP_SERVER_SECRET`, and the questions are kept in Redis or Upstash (`redis`, `elicitation.redis`, or variables such
+as `REDIS_URL`), D1, a Durable Object, or a SQLite file that another user can read or replace. A SQLite file with
+`encryption.secret` needs nothing:
 
 ```bash
 rg -n -A6 "elicitation:" -g '!node_modules'
@@ -4886,19 +4887,20 @@ rg -n -A6 "elicitation:" -g '!node_modules'
 
 **Change:** set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32` where the server runs, the same value on
 every instance. Where questions may be lost on a restart, `elicitation: { enabled: true, store: false }` keeps them in
-memory without a secret.
+memory without a secret. Persistent questions stored before are not found once a secret is set: let them be answered
+first, or the calls ask again.
 
 **Verify:** the server starts with `NODE_ENV=production`, and logs `encrypted: true` for its elicitation store.
 
 #### BC2-371: A secret of only spaces counts as unset
 
-**Package:** `@frontmcp/sdk` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-371-a-secret-of-only-spaces-counts-as-unset)
+**Package:** `@frontmcp/sdk, @frontmcp/auth, @frontmcp/plugin-codecall, @frontmcp/plugin-remember` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-371-a-secret-of-only-spaces-counts-as-unset)
 
 **Applies when:** a FrontMCP secret in a `.env` file or a deployment is set to nothing but spaces. Look for the name with
 an empty or blank value, without printing the values of the others:
 
 ```bash
-rg -n '^(MCP_\w*SECRET|REMEMBER_SECRET)=["'"'"']?\s*["'"'"']?$'
+rg -n '^(MCP_\w*SECRET|REMEMBER_SECRET|FRONTMCP_METRICS_TOKEN)=["'"'"']?\s*["'"'"']?$'
 ```
 
 **Change:** set a real secret, such as the output of `openssl rand -hex 32`, or remove the line.

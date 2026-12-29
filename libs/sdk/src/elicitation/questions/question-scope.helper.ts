@@ -13,6 +13,7 @@ import { serverKeyPart } from '../../common/utils/server-keys.utils';
 import { CLOUDFLARE_STORAGE, isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
 import { isElicitationEncryptionAvailable } from '../store/elicitation-encryption';
+import { encryptsItself, isOwnerOnlySqlite } from '../store/sqlite-privacy';
 import { storeKeepsPlainRecords, storeNeedsSecret } from '../store/store-secret.messages';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
@@ -157,12 +158,22 @@ export async function openPersistentQuestions(options: {
     redis: options.redis,
     sqlite: options.sqlite,
   });
-  // The default file is refused unless only the server's own user can read it
-  const isDefaultFile = storage.type === 'sqlite' && !settings.storage && !options.sqlite;
-  if (storage.type !== 'memory' && !isDefaultFile) checkStoreSecret(storage.type, logger);
+  const { sqlite } = storage.type === 'sqlite' ? storage : {};
+  if (storage.type !== 'memory' && !sqlite) checkStoreSecret(storage.type, logger);
   const keyPrefix = `mcp:questions:${serverKeyPart(serverName)}:`;
   const { store, type, encrypted } = await createQuestionStore({ storage, keyPrefix, logger });
-  logger.info('Persistent questions are on', { type, encrypted });
+  const isEncrypted = encrypted || (!!sqlite && encryptsItself(sqlite));
+  // The default file was refused unless only the server's own user can read it
+  const isDefaultFile = !settings.storage && !options.sqlite;
+  if (sqlite && !isEncrypted && !isDefaultFile && !(await isOwnerOnlySqlite(sqlite))) {
+    try {
+      checkStoreSecret('sqlite', logger);
+    } catch (error) {
+      await store.close();
+      throw error;
+    }
+  }
+  logger.info('Persistent questions are on', { type, encrypted: isEncrypted });
   return {
     store,
     type,

@@ -6700,9 +6700,9 @@ class DeskApp {}
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-A server with `elicitation.enabled` that keeps its questions in Redis, SQLite, D1 or a Durable Object needs a secret in production, which encrypts the questions and the answers there. Without one it does not start: `the redis store needs a secret in production, ...`. In 1.x it stored them unencrypted, and said so only in an info log. The same holds for `elicitation.persistent`, except for its default file, which only the user of the server can read.
+A server with `elicitation.enabled` that keeps its questions where others could read them needs a secret in production, which encrypts the questions and the answers there: in Redis or Upstash, also one found only through environment variables such as `REDIS_URL`, in D1, in a Durable Object, or in a SQLite file that another user can read or replace. Without one it does not start: `the redis store needs a secret in production, ...`. In 1.x it stored them unencrypted, and said so only in an info log. The same holds for `elicitation.persistent`. A SQLite file needs no secret when only the user of the server can read and replace it, as with the files the server creates, or when `sqlite.encryption.secret` encrypts its values. On Windows, where a file has no mode that tells, a file the server names needs one of the two.
 
-The secret is `MCP_ELICITATION_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, so a server that sets one of them changes nothing. Otherwise set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32`, the same value on every instance. A server that can lose open questions on a restart can keep them in memory instead, with `elicitation.store: false`.
+The secret is `MCP_ELICITATION_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, so a server that sets one of them changes nothing. Otherwise set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32`, the same value on every instance. A server that can lose open questions on a restart can keep them in memory instead, with `elicitation.store: false`. Persistent questions that were stored without a secret are not found once one is set: let the open ones be answered first, or the calls ask again.
 
 In development the server starts without a secret, and logs a warning.
 
@@ -6726,9 +6726,9 @@ redis: { host: 'cache.internal' },
 
 ## BC2-371: A secret of only spaces counts as unset
 
-**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-codecall`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
 
-`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET` count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.
+`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET`, and the token of `/metrics` (`FRONTMCP_METRICS_TOKEN`), count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.
 
 If a deployment has such a value, set a real secret. Sessions, waiting questions and stored values from before do not open with it.
 

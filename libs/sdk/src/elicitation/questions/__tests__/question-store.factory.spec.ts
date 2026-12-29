@@ -19,6 +19,7 @@ import {
 } from '../question-scope.helper';
 import { createQuestionStore, resolveQuestionStorage } from '../question-store.factory';
 import { InvalidQuestionStoreError } from '../question.errors';
+import { QuestionStore } from '../question.store';
 
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual<typeof import('@frontmcp/utils')>('@frontmcp/utils');
@@ -208,6 +209,52 @@ describe('openPersistentQuestions', () => {
     await expect(opening).rejects.toThrow(new RegExp(`the ${type} store cannot be opened: .*"${binding}"`));
   });
 
+  describe('in a SQLite file the server names, in production without a secret', () => {
+    const environment = { ...process.env };
+    const posixOnly = process.platform === 'win32' ? it.skip : it;
+    let folder: string;
+    const open = (encryption?: { secret: string }) => {
+      const storage = { type: 'sqlite', sqlite: { path: path.join(folder, 'questions.sqlite'), encryption } };
+      return openPersistentQuestions({ persistent: { storage }, logger });
+    };
+
+    beforeEach(async () => {
+      folder = await mkdtemp(path.join(os.tmpdir(), 'frontmcp-questions-'));
+      process.env['NODE_ENV'] = 'production';
+      for (const name of ['MCP_ELICITATION_SECRET', 'MCP_SESSION_SECRET', 'MCP_SERVER_SECRET'])
+        delete process.env[name];
+    });
+
+    afterEach(async () => {
+      process.env = { ...environment };
+      jest.restoreAllMocks();
+      await rm(folder, { recursive: true, force: true });
+    });
+
+    posixOnly('opens one that only its owner can read', async () => {
+      const questions = await open();
+
+      expect(questions?.type).toBe('sqlite');
+      await questions?.store.close();
+    });
+
+    posixOnly('refuses and closes one that another user could replace', async () => {
+      const close = jest.spyOn(QuestionStore.prototype, 'close');
+      await chmod(folder, 0o777);
+
+      await expect(open()).rejects.toThrow(/the sqlite store needs a secret in production/);
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens one that encrypts its values', async () => {
+      await chmod(folder, 0o777);
+      const questions = await open({ secret: 'a-secret-of-the-file-0123456789' });
+
+      expect(questions?.type).toBe('sqlite');
+      await questions?.store.close();
+    });
+  });
+
   describe('in a Cloudflare store without a secret', () => {
     const environment = { ...process.env };
     const open = () => {
@@ -257,16 +304,6 @@ describe('openPersistentQuestions', () => {
 
     afterEach(() => {
       process.env = { ...environment };
-    });
-
-    it('fails the boot for a file the server names', async () => {
-      const sqlite = { path: path.join(directory, 'questions.sqlite') };
-
-      for (const options of [{ persistent: { storage: { type: 'sqlite', sqlite } } }, { persistent: true, sqlite }]) {
-        await expect(openPersistentQuestions({ ...options, logger })).rejects.toThrow(
-          /the sqlite store needs a secret in production.*MCP_SESSION_SECRET/,
-        );
-      }
     });
 
     it('opens the default file, which only its owner can read', async () => {

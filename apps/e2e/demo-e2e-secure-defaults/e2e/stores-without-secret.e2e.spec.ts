@@ -1,9 +1,9 @@
 /**
- * E2E: what a production server without MCP_SESSION_SECRET does with the stores it has. It keeps no questions and
- * answers in SQLite until a secret encrypts them, and with a Redis it does not listen for ended sessions, as it can
- * open none.
+ * E2E: what a production server without MCP_SESSION_SECRET does with the stores it has. It keeps questions and
+ * answers in SQLite only where nobody else can read them, and with a Redis it does not listen for ended sessions, as it
+ * can open none.
  */
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,22 +21,38 @@ describe('a server whose elicitations are kept in SQLite', () => {
 
   afterEach(() => rm(directory, { recursive: true, force: true }));
 
-  it('refuses to start in production without a secret, and names it', async () => {
-    const run = await runServer({ ...NO_SESSIONS, SQLITE_PATH: path.join(directory, 'server.sqlite') });
+  const start = (env: Record<string, string> = {}) =>
+    runServer({ ...NO_SESSIONS, SQLITE_PATH: path.join(directory, 'server.sqlite'), ...env });
 
-    expect(run.started).toBe(false);
-    expect(run.output).toMatch(/the sqlite store needs a secret in production.*MCP_ELICITATION_SECRET/);
-  }, 60_000);
-
-  it('starts with MCP_ELICITATION_SECRET', async () => {
-    const run = await runServer({
-      ...NO_SESSIONS,
-      SQLITE_PATH: path.join(directory, 'server.sqlite'),
-      MCP_ELICITATION_SECRET: 'e2e-elicitation-secret-0123456789abcdef',
-    });
+  it('starts in production without a secret, in a file only its owner can read', async () => {
+    const run = await start();
 
     expect(run.started).toBe(true);
   }, 60_000);
+
+  it('refuses to start where another user could replace the file, and names the ways out', async () => {
+    await chmod(directory, 0o777);
+    const run = await start();
+
+    expect(run.started).toBe(false);
+    expect(run.output).toMatch(
+      /the sqlite store needs a secret in production.*MCP_ELICITATION_SECRET.*elicitation\.store: false/,
+    );
+  }, 60_000);
+
+  it.each([
+    ['MCP_ELICITATION_SECRET', { MCP_ELICITATION_SECRET: 'e2e-elicitation-secret-0123456789abcdef' }],
+    ['a file that encrypts its values', { SQLITE_SECRET: 'e2e-sqlite-secret-0123456789abcdef' }],
+  ])(
+    'starts there with %s',
+    async (_label, env) => {
+      await chmod(directory, 0o777);
+      const run = await start(env);
+
+      expect(run.started).toBe(true);
+    },
+    60_000,
+  );
 });
 
 describe('a server that keeps no sessions, with a Redis', () => {
