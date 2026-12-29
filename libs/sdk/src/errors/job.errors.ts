@@ -120,6 +120,24 @@ export class JobRunnerBusyError extends PublicMcpError {
   }
 }
 
+/** The caller has as many unfinished background runs as one caller may (`jobs.background`); nothing was started. */
+export class JobBackgroundLimitError extends PublicMcpError {
+  constructor(name: string, limit: number, kind: 'Job' | 'Workflow' = 'Job') {
+    super(
+      `${kind} "${name}" was not started: ${limit} background runs of this caller have not ended, the most allowed`,
+      'JOB_BACKGROUND_LIMIT',
+      429,
+      undefined,
+      {
+        say:
+          'Wait until one of them ends, or cancel one; the operator can raise jobs.background.maxRunsPerCaller. ' +
+          'Callers that are not signed in are counted together',
+        tool: 'get_job_status',
+      },
+    );
+  }
+}
+
 /** An attempt waited `jobs.admission.maxWaitMs` for a slot and was not admitted. */
 export class JobAdmissionTimeoutError extends PublicMcpError {
   constructor(jobName: string, maxWaitMs: number, waitedFor: string) {

@@ -10,6 +10,7 @@ import {
   startSharedWork,
 } from '@frontmcp/utils';
 
+import { type BackgroundRunHost } from '../background-run/background-run.types';
 import { channelCapabilitiesOf } from '../channel/channel.utils';
 import {
   FrontMcpLogger,
@@ -55,6 +56,7 @@ import { computeTaskCapabilities } from '../task/task-scope.helper';
 import { newInProcessSessionId } from '../transport/in-process-session-id';
 import { createMcpServer } from '../transport/mcp-server.factory';
 import type { FetchHandlerCtx, WebFetchHandler, WebFetchSessionRouter } from '../transport/web-fetch-handler';
+import { setBackgroundRunHost } from './background-run-host.flag';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
@@ -79,6 +81,12 @@ import { redirectConsoleToStderr } from './stdio-console';
  * {@link resolveConfigInput}.
  */
 export type ConfigOrServerClass = FrontMcpConfigInput | (abstract new (...args: never[]) => unknown);
+
+/** What a host adds to the server it serves with {@link FrontMcpInstance.createFetchHandler}. */
+export interface FetchHandlerHostOptions {
+  sessionRouter?: WebFetchSessionRouter;
+  backgroundRuns?: BackgroundRunHost;
+}
 
 /**
  * A `@FrontMcp`-decorated server class. Entry points take it in an overload of its own, before the one for the
@@ -729,18 +737,20 @@ export class FrontMcpInstance implements FrontMcpInterface {
    *
    * @param handlerOptions.sessionRouter - Offers the primary scope's MCP requests to a stateful
    *   session host first, such as `@frontmcp/edge`'s Durable Object router.
+   * @param handlerOptions.backgroundRuns - Runs the server's background tasks, as `@frontmcp/edge`'s
+   *   Durable Objects do: nothing goes on in an edge isolate after its answer.
    */
   public static createFetchHandler(
     serverClass: ServerClass,
-    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+    handlerOptions?: FetchHandlerHostOptions,
   ): Promise<WebFetchHandler>;
   public static createFetchHandler(
     options: FrontMcpConfigInput | FrontMcpConfigType,
-    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+    handlerOptions?: FetchHandlerHostOptions,
   ): Promise<WebFetchHandler>;
   public static async createFetchHandler(
     optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
-    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+    { backgroundRuns, ...handlerOptions }: FetchHandlerHostOptions = {},
   ): Promise<WebFetchHandler> {
     const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(
       optionsOrClass,
@@ -759,6 +769,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
           handlerOptions?.sessionRouter !== undefined && checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
+        if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
         await frontMcp.reportInMemoryState('serverless');
@@ -845,13 +856,25 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * // For graph visualization
    * const instance = await FrontMcpInstance.createForGraph(config);
    * const scopes = instance.getScopes();
+   *
+   * @param host.backgroundRuns - As for {@link createFetchHandler}, for a host that serves the instance itself
    */
-  public static createForGraph(serverClass: ServerClass): Promise<FrontMcpInstance>;
-  public static createForGraph(options: FrontMcpConfigInput): Promise<FrontMcpInstance>;
-  public static async createForGraph(optionsOrClass: ConfigOrServerClass): Promise<FrontMcpInstance> {
+  public static createForGraph(
+    serverClass: ServerClass,
+    host?: Pick<FetchHandlerHostOptions, 'backgroundRuns'>,
+  ): Promise<FrontMcpInstance>;
+  public static createForGraph(
+    options: FrontMcpConfigInput,
+    host?: Pick<FetchHandlerHostOptions, 'backgroundRuns'>,
+  ): Promise<FrontMcpInstance>;
+  public static async createForGraph(
+    optionsOrClass: ConfigOrServerClass,
+    { backgroundRuns }: Pick<FetchHandlerHostOptions, 'backgroundRuns'> = {},
+  ): Promise<FrontMcpInstance> {
     const options = resolveConfigInput(optionsOrClass, 'createForGraph()');
     // Never listens, so no HTTP host: a browser build has no Express
     const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
+    if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     return frontMcp;

@@ -6662,6 +6662,77 @@ idempotency: { store: { keyPrefix: 'mcp:idempotency:' } },
 
 **Automatic fix:** no
 
+## BC2-366: Background tasks on an edge runtime need a place to run
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge`, `frontmcp` | **Category:** change | **Severity:** medium
+
+Nothing of a request goes on in an edge isolate after its answer. A server there has background tasks once something runs them: on a Cloudflare Worker `runs: {}`, with a Durable Object for each run. Without it:
+
+- `tasks: { enabled: true }`, and `tasks.strict: true` with a shared store, stop the build and the start with `BACKGROUND_RUNS_UNAVAILABLE`.
+- A shared `tasks.storage` alone leaves tasks off. A tool with `taskSupport: 'optional'` runs in its call, and one with `'required'` can't be called.
+
+This also holds for a Worker with `sessions`, whose tasks of older clients ran in the session's Durable Object.
+
+To change: add `runs: {}` to the cloudflare entry of `deployments` (or to `createEdgeMcp()`, with the class `RunDurableObject` exported and bound), set the secret `MCP_SESSION_SECRET`, and use Cloudflare's paid plan. A run may take 14 minutes, and one the platform ends is `failed` and not run again. On Vercel Edge and other edge runtimes, leave `tasks.enabled` out or run the server on Node.js.
+
+On every server, also on Node.js, `this.authInfo.sessionId` in a task of protocol 2026-07-28 is now the ID of its request (`anon:…`, or the `mcp-session-id` that the client sent; undefined with `tasks.runner: 'cli'`), and no longer the key of the task's owner: read who the caller is from `this.auth.user.sub`.
+
+**Before:**
+
+```typescript
+// frontmcp.config.ts
+deployments: [{ target: 'cloudflare', storage: { d1: {} } }],
+
+// main.ts
+@FrontMcp({ tasks: { enabled: true, storage: { type: 'cloudflare-d1' } } })
+```
+
+**After:**
+
+```typescript
+// frontmcp.config.ts, with the secret MCP_SESSION_SECRET set
+deployments: [{ target: 'cloudflare', runs: {}, storage: { d1: {} } }],
+
+// main.ts
+@FrontMcp({ tasks: { enabled: true, storage: { type: 'cloudflare-d1' } } })
+```
+
+**Automatic fix:** no
+
+## BC2-367: Background jobs on an edge runtime need a place to run
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge`, `frontmcp` | **Category:** change | **Severity:** medium
+
+On an edge runtime `execute_job` and `execute_workflow` with `background: true`, and a workflow that a webhook, an event or a schedule starts, are refused with `JOB_RUNNER_UNAVAILABLE` while nothing there runs them, and store no run. Before, the call answered a `pending` run that stopped with the request, or, on a Worker with `sessions`, ran in the session's Durable Object until the platform stopped that.
+
+To change: call with `background: false`, or, on a Cloudflare Worker, add `runs: {}` to the cloudflare entry of `deployments` (or to `createEdgeMcp()`, with the class `RunDurableObject` exported and bound), set `jobs.store` to D1 or a Durable Object, and set the secret `MCP_SESSION_SECRET`. A run there may take 14 minutes with its retries and steps, one the platform ends is `interrupted` and not run again, and one caller may have 16 unfinished runs (`jobs.background.maxRunsPerCaller`).
+
+On every server, also on Node.js, `get_job_status` and `job://runs/{runId}` now show a later attempt of a job as `running`, with its number in `attempt`; `retrying` is only the wait before it.
+
+In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is `JobRunner` or `'durable-object'`: use that type where your code kept the value as a `JobRunner`.
+
+**Before:**
+
+```typescript
+// frontmcp.config.ts
+deployments: [{ target: 'cloudflare' }],
+
+// main.ts: execute_job { name: 'report', background: true } answers a run that never runs
+@FrontMcp({ jobs: { enabled: true } })
+```
+
+**After:**
+
+```typescript
+// frontmcp.config.ts, with the secret MCP_SESSION_SECRET set
+deployments: [{ target: 'cloudflare', runs: {}, storage: { d1: {} } }],
+
+// main.ts
+@FrontMcp({ jobs: { enabled: true, store: { type: 'cloudflare-d1' } } })
+```
+
+**Automatic fix:** no
+
 ## BC2-369: A job given as a script is refused
 
 **Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low

@@ -10,6 +10,7 @@ import { type AddressInfo } from 'node:net';
 import { z } from '@frontmcp/lazy-zod';
 import { generateStandardWebhookSecret, setWorkerBindings, type NamespacedStorage } from '@frontmcp/utils';
 
+import { TestRunHost } from '../../__test-utils__/helpers/background-run-host.helpers';
 import { createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import {
   createTestFetchServer,
@@ -20,6 +21,7 @@ import {
 } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, event, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { type Scope } from '../../scope/scope.instance';
+import { TASKS_CLIENT_CAPABILITY } from '../../transport/mcp-20260728';
 import { signWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
 import { ScopeEventPublisher } from '../event-publisher';
 import { EventPublishIdempotency } from '../publish-endpoint/event-publish-idempotency';
@@ -45,7 +47,15 @@ class PlaceOrderTool extends ToolContext {
   }
 }
 
-@App({ id: 'shop', name: 'Shop', tools: [PlaceOrderTool], events: [orderCreated] })
+@Tool({ name: 'import_order', inputSchema: { orderId: z.string() }, execution: { taskSupport: 'optional' } })
+class ImportOrderTool extends ToolContext {
+  async execute({ orderId }: { orderId: string }) {
+    const { matched } = await this.events.publish(orderCreated, { orderId });
+    return { matched };
+  }
+}
+
+@App({ id: 'shop', name: 'Shop', tools: [PlaceOrderTool, ImportOrderTool], events: [orderCreated] })
 class ShopApp {}
 
 /** A Worker's `ctx` for one request: what it was asked to wait for. */
@@ -65,6 +75,7 @@ class WorkerContext {
 
 describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events of a Worker on %s', (type) => {
   const savedSecret = process.env['MCP_EVENTS_SECRET'];
+  const savedSessionSecret = process.env['MCP_SESSION_SECRET'];
   const isolates: TestFetchServer[] = [];
   const received: string[] = [];
   let issuer: TestJwtIssuer;
@@ -76,6 +87,7 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
 
   beforeAll(async () => {
     process.env['MCP_EVENTS_SECRET'] = 'an-events-secret-for-specs';
+    process.env['MCP_SESSION_SECRET'] = 'a-session-secret-for-specs-0123456789';
     issuer = await createTestJwtIssuer();
     receiver = http.createServer((request, response) => {
       let body = '';
@@ -104,6 +116,8 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
   afterAll(async () => {
     if (savedSecret === undefined) delete process.env['MCP_EVENTS_SECRET'];
     else process.env['MCP_EVENTS_SECRET'] = savedSecret;
+    if (savedSessionSecret === undefined) delete process.env['MCP_SESSION_SECRET'];
+    else process.env['MCP_SESSION_SECRET'] = savedSessionSecret;
     receiver.closeAllConnections();
     await new Promise((resolve) => receiver.close(resolve));
   });
@@ -111,8 +125,9 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
   async function startIsolate(
     events: FrontMcpConfigInput['events'] = {},
     extra: Partial<FrontMcpConfigInput> = {},
+    backgroundRuns?: TestRunHost,
   ): Promise<TestFetchServer> {
-    const server = await createTestFetchServer({
+    const config = {
       info: { name: 'worker-events', version: '1.0.0' },
       apps: [ShopApp],
       auth: {
@@ -127,14 +142,24 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
         ...events,
       },
       ...extra,
-    } as FrontMcpConfigInput);
+    } as FrontMcpConfigInput;
+    const server = await createTestFetchServer(config, { backgroundRuns });
     isolates.push(server);
     return server;
   }
 
-  async function call(server: TestFetchServer, ctx: WorkerContext, method: string, params: Record<string, unknown>) {
+  async function call(
+    server: TestFetchServer,
+    ctx: WorkerContext,
+    method: string,
+    params: Record<string, unknown>,
+    capabilities?: Record<string, unknown>,
+  ) {
     const headers = { authorization: `Bearer ${await issuer.sign({}, 'ada')}` };
-    const { message } = await rpc20260728((request) => server.handler(request, ctx), method, params, { headers });
+    const { message } = await rpc20260728((request) => server.handler(request, ctx), method, params, {
+      headers,
+      capabilities,
+    });
     if (message.error) throw new Error(JSON.stringify(message.error));
     return message.result as Record<string, unknown>;
   }
@@ -157,6 +182,25 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('events o
 
     expect(placed['structuredContent']).toEqual({ matched: 1 });
     expect(received).toEqual(['o-1']);
+  });
+
+  it('delivers what a task publishes in the Durable Object of its run', async () => {
+    const tasks = { tasks: { storage: { type } } } as Partial<FrontMcpConfigInput>;
+    const objectScopes: Scope[] = [];
+    const runs = new TestRunHost(() => objectScopes);
+    const worker = await startIsolate({}, tasks, runs);
+    objectScopes.push(...((await startIsolate({}, tasks, runs)).instance.getScopes() as Scope[]));
+    await subscribe(worker);
+    const importOrder = { name: 'import_order', arguments: { orderId: 'o-import' } };
+    const started = await call(worker, new WorkerContext(), 'tools/call', importOrder, TASKS_CLIENT_CAPABILITY);
+    expect(received).toEqual([]);
+
+    await runs.start();
+
+    const { taskId } = started['task'] as { taskId: string };
+    const task = await call(worker, new WorkerContext(), 'tasks/get', { taskId }, TASKS_CLIENT_CAPABILITY);
+    expect(task).toMatchObject({ status: 'completed', result: { structuredContent: { matched: 1 } } });
+    expect(received).toEqual(['o-import']);
   });
 
   it('hands a publish that nobody waits for to waitUntil, until its delivery is answered', async () => {

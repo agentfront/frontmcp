@@ -82,7 +82,7 @@ describe('cloudflare validate with Cloudflare stores', () => {
       expect(
         cloudflareAdapter.validate?.(
           { tasks: { enabled: true, storage: { type } } },
-          { keysSeenInSource: [], deployment: withAllStores, cwd: repoRoot },
+          { keysSeenInSource: [], deployment: { ...withAllStores, runs: {} } as DeploymentTarget, cwd: repoRoot },
         ),
       ).toEqual([]);
     }
@@ -95,14 +95,14 @@ describe('cloudflare validate with Cloudflare stores', () => {
         { keysSeenInSource: [], deployment: withAllStores, cwd: repoRoot },
       ),
     ).toThrow(
-      /can't keep tasks: KV is eventually consistent and has no compare-and-set\. Leave `tasks` out of the config/,
+      /can't keep tasks: KV is eventually consistent and has no compare-and-set\. Set `tasks.storage: \{ type: 'cloudflare-d1' \}`/,
     );
   });
 
   it('refuses enabled tasks with no shared store, and says what to do instead', () => {
     expect(() =>
       cloudflareAdapter.validate?.({ tasks: { enabled: true } }, { keysSeenInSource: [], cwd: repoRoot }),
-    ).toThrow(/do the work in the call, send it to a Cloudflare Queue, or deploy .* with --target node/);
+    ).toThrow(/no store that the isolates of a Worker share\. Set `tasks.storage[^]*Add `runs: \{\}`/);
   });
 
   it('asks for @frontmcp/edge when it is not installed', () => {

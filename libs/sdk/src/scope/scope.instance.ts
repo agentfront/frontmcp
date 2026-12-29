@@ -71,6 +71,7 @@ import { normalizeEvent } from '../event/event.utils';
 import type { FileTransfers } from '../files/file-transfers';
 import FlowRegistry from '../flows/flow.registry';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
+import { backgroundRunHostOf } from '../front-mcp/background-run-host.flag';
 import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
 import { isDirectOnly } from '../front-mcp/direct-only.flag';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
@@ -111,6 +112,7 @@ import { isCloudflareStorage } from '../storage/cloudflare-storage';
 import { isEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
+import type { HandedOverTasks } from '../task/helpers/handed-over-tasks';
 import { takeRunLimits } from '../task/helpers/run-limits';
 import { resolvesToUpstashTaskBackend } from '../task/store/task-backend.utils';
 import type { IdempotencyLedger } from '../tool/idempotency/idempotency-ledger';
@@ -653,15 +655,15 @@ export class Scope extends ScopeEntry {
     // throws without a distributed store — because that was a real request.
     const hasDistributedTaskBackend = Boolean(tasksSharedStorage ?? tasksConfig?.redis ?? serverRedisForTasks);
     const onEdgeRuntime = isEdgeRuntime();
-    const tasksUnavailableOnEdge = onEdgeRuntime && !hasDistributedTaskBackend && !tasksExplicitlyEnabled;
-    if (tasksUnavailableOnEdge) {
-      this.logger.info(
-        '[tasks] Background tasks are unavailable on this edge/serverless runtime: the in-process ' +
-          'runner cannot continue past the HTTP response, and an in-memory store is not shared between ' +
-          'isolates. Serving without tasks. Do the work in the call, send it to a queue, or run the server ' +
-          'on a long-lived Node process.',
-      );
-    }
+    const backgroundRunHost = backgroundRunHostOf(this.metadata);
+    const tasksNeedRunHost = onEdgeRuntime || backgroundRunHost !== undefined;
+    const tasksUnavailableOnEdge =
+      tasksNeedRunHost && !tasksExplicitlyEnabled && !(backgroundRunHost && hasDistributedTaskBackend);
+    const handedOverTasksPromise = tasksNeedRunHost
+      ? import('../task/helpers/handed-over-tasks.js').then(({ handedOverTasksOf }) =>
+          handedOverTasksOf(this, backgroundRunHost, hasDistributedTaskBackend),
+        )
+      : undefined;
 
     // The redis option's Upstash store runs without pub/sub, so it cannot back tasks. Unless tasks
     // were explicitly requested, skip them instead of crashing startup (#646).
@@ -684,21 +686,17 @@ export class Scope extends ScopeEntry {
     const useCliRunner = !isTaskWorker && tasksConfig?.runner === 'cli';
     let taskModule: typeof import('../task/task-scope.runtime.js') | undefined;
     let cliTaskRunner: typeof import('../task/helpers/cli-task-runner.js').CliTaskRunner | undefined;
+    let handedOverTasks: HandedOverTasks | undefined;
     const tasksPromise = shouldInitTasks
       ? (async () => {
+          handedOverTasks = await handedOverTasksPromise;
           taskModule = await import('../task/task-scope.runtime.js');
           if (useCliRunner) cliTaskRunner = (await import('../task/helpers/cli-task-runner.js')).CliTaskRunner;
-          const onEdge = onEdgeRuntime;
-          if (onEdge) {
-            const msg =
-              '[tasks] Background tasks are enabled on an edge/serverless runtime. ' +
-              'The in-process runner cannot continue past the HTTP response on this platform — ' +
-              'task bodies will not execute. Run on a long-lived Node process, or set `tasks.enabled: false`.';
-            if (tasksConfig?.strict) {
-              throw new Error(msg + ' (tasks.strict: true refuses startup)');
-            }
-            this.logger.warn(msg);
-          }
+          const chosenPrefix = tasksConfig?.keyPrefix ?? 'mcp:task:';
+          // In a Cloudflare store each endpoint of each server has its own tasks
+          const tasksKeyPrefix = isCloudflareStorage(tasksMemoryStorage?.type)
+            ? `${chosenPrefix}${serverKeyPart(JSON.stringify([this.metadata.info.name, this.id]))}:`
+            : chosenPrefix;
           const {
             store: taskStore,
             type: taskType,
@@ -707,11 +705,12 @@ export class Scope extends ScopeEntry {
             storage: tasksMemoryStorage,
             redis: tasksRedis,
             sqlite: tasksSqlite,
-            keyPrefix: tasksConfig?.keyPrefix ?? 'mcp:task:',
+            keyPrefix: tasksKeyPrefix,
             logger: this.logger,
-            isEdgeRuntime: onEdge,
+            isEdgeRuntime: onEdgeRuntime,
             listFrom: tasksConfig?.listFrom,
             maxTtlMs: tasksConfig?.maxTtlMs,
+            onChange: handedOverTasks?.onChange,
           });
           this._taskStore = taskStore;
           this.onDispose(async () => {
@@ -756,20 +755,22 @@ export class Scope extends ScopeEntry {
                 'cannot share an in-memory store with this host.',
             );
           }
-          const runner = cliTaskRunner
-            ? new cliTaskRunner({
-                store: this._taskStore,
-                command: tasksConfig?.cliRunnerCommand,
-                logger: this.logger,
-                takeLimits: (record, { tool }) => takeRunLimits(this, record, tool),
-              })
-            : new tasks.InProcessTaskRunner({
-                scope: this as unknown as ConstructorParameters<typeof InProcessTaskRunner>[0]['scope'],
-                store: this._taskStore,
-                registry: this._taskRegistry,
-                notifier: new tasks.TaskNotifier(this.notificationService, this.logger),
-                logger: this.logger,
-              });
+          const localRunner = () =>
+            cliTaskRunner
+              ? new cliTaskRunner({
+                  store: this._taskStore as TaskStore,
+                  command: tasksConfig?.cliRunnerCommand,
+                  logger: this.logger,
+                  takeLimits: (record, { tool }) => takeRunLimits(this, record, tool),
+                })
+              : new tasks.InProcessTaskRunner({
+                  scope: this as unknown as ConstructorParameters<typeof InProcessTaskRunner>[0]['scope'],
+                  store: this._taskStore as TaskStore,
+                  registry: this._taskRegistry as TaskRegistry,
+                  notifier: new tasks.TaskNotifier(this.notificationService, this.logger),
+                  logger: this.logger,
+                });
+          const runner = handedOverTasks?.runnerOf(this._taskStore, this.taskBackendType) ?? localRunner();
           this._taskRegistry.setRunner(runner);
           this.logger.info(`[tasks] runner installed: ${runner.kind}`);
         }
@@ -797,7 +798,7 @@ export class Scope extends ScopeEntry {
     if (elicitationPromise) batch1.push(elicitationPromise);
     if (tasksPromise) batch1.push(tasksPromise);
     if (rateLimitPromise) batch1.push(rateLimitPromise);
-    await Promise.all(batch1);
+    await Promise.all([...batch1, handedOverTasksPromise]);
     if (this.metadata.authProvidersVault) {
       const { registerAuthProvidersVault } = await import('../auth/vault/auth-providers.providers.js');
       const closeVaultStorage = await registerAuthProvidersVault(
@@ -1834,6 +1835,7 @@ export class Scope extends ScopeEntry {
       notifyFn,
       entryServer: isEntryServer(this.metadata),
       jobWorker: isJobWorker(this.metadata),
+      backgroundRunHost: backgroundRunHostOf(this.metadata),
     });
 
     this._scopeJobs = result.jobRegistry as JobRegistry;
