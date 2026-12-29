@@ -675,7 +675,9 @@ never negative) is renewed with the provider's refresh token when a tool reads i
 own token at `/oauth/token`, the upstream tokens move to the new token. They leave the
 old token only once the refresh token has been rotated, so a failed refresh can be
 retried with the same refresh token; of two redemptions of one refresh token at once,
-one may get `invalid_grant`.
+one may get `invalid_grant`. Of the instances that share a `tokenStorage` with atomic
+operations (Redis, SQLite), one renews an upstream token and the others use the new one,
+as a provider may accept each refresh token once.
 
 Stored upstream tokens are bound to the authorization server that issued them: the
 provider's `issuer`, or its token endpoint when it has none. Under another `issuer`

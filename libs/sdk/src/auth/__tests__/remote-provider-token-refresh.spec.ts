@@ -2,23 +2,23 @@
  * A remote-mode sign-in keeps the provider's token available to `this.orchestration`:
  *
  * - once the provider's `expires_in` passes (or comes within `refresh.skewSeconds`), FrontMCP renews
- *   it with the provider's refresh token, unless `refresh.enabled` is false;
+ *   it with the provider's refresh token, unless `refresh.enabled` is false, on one of the instances that share
+ *   a token storage;
  * - when the client refreshes FrontMCP's own token, the provider tokens move to the new token, and stay
- *   with the old refresh token until it is rotated;
- * - a link that adds an app gives the new token the provider tokens too.
+ *   with the old refresh token until it is rotated.
  *
  * Driven as the client, the browser and the provider reach FrontMCP: DCR, `/oauth/authorize`, the
  * provider's redirect to `/oauth/provider/:id/callback`, then `/oauth/token`.
  */
 import 'reflect-metadata';
 
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { InMemoryAuthorizationStore, InMemoryOrchestratedTokenStore } from '@frontmcp/auth';
 
-import {
-  createTestFetchServer,
-  rpc20260728,
-  type TestFetchServer,
-} from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   approveClient,
   authorizePath,
@@ -26,7 +26,6 @@ import {
   disposeServers,
   exchangeCode,
   httpGet,
-  inputValue,
   postForm,
   redirectParams,
   runProviderCallback,
@@ -45,16 +44,6 @@ class ProviderTokenTool extends ToolContext {
 @App({ id: 'desk', name: 'Desk', tools: [ProviderTokenTool] })
 class DeskApp {}
 
-@Tool({ name: 'list_tasks', inputSchema: {} })
-class ListTasksTool extends ToolContext {
-  async execute() {
-    return { tasks: [] };
-  }
-}
-
-@App({ id: 'tasks', name: 'Tasks', tools: [ListTasksTool] })
-class TasksApp {}
-
 const IDP = 'https://idp.example.com';
 const REDIRECT_URI = 'http://127.0.0.1:5555/cb';
 const HOST = 'desk.example.com';
@@ -64,6 +53,17 @@ type AuthConfig = NonNullable<FrontMcpConfigInput['auth']>;
 /** The forms the stand-in provider's token endpoint received, and how long its access tokens last. */
 let tokenRequests: Record<string, string>[];
 let providerExpiresIn: number;
+/** With `rotatesRefreshTokens`, the provider accepts each refresh token once and takes a while to answer. */
+let rotatesRefreshTokens: boolean;
+
+async function rotatedTokens(refreshToken: string): Promise<Response> {
+  const isSpent = tokenRequests.filter((form) => form['refresh_token'] === refreshToken).length > 1;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  if (isSpent) return Response.json({ error: 'invalid_grant' }, { status: 400 });
+  const tokens = { access_token: `renewed-with-${refreshToken}`, refresh_token: `${refreshToken}+` };
+  return Response.json({ ...tokens, token_type: 'Bearer', expires_in: 3600 });
+}
+
 const realFetch = globalThis.fetch;
 
 beforeAll(() => {
@@ -73,6 +73,7 @@ beforeAll(() => {
     if (url.pathname === '/token') {
       const form = Object.fromEntries(new URLSearchParams(String(init?.body)));
       tokenRequests.push(form);
+      if (rotatesRefreshTokens && form['refresh_token']) return rotatedTokens(form['refresh_token']);
       return form['grant_type'] === 'refresh_token'
         ? Response.json({ access_token: 'provider-access-2', token_type: 'Bearer', expires_in: 3600 })
         : Response.json({
@@ -90,6 +91,7 @@ beforeAll(() => {
 beforeEach(() => {
   tokenRequests = [];
   providerExpiresIn = 3600;
+  rotatesRefreshTokens = false;
 });
 
 const servers: TestFetchServer[] = [];
@@ -106,7 +108,7 @@ afterEach(() => {
 async function remoteServer(extra: Record<string, unknown> = {}): Promise<TestFetchServer> {
   const server = await createTestFetchServer({
     info: { name: 'remote-desk', version: '1.0.0' },
-    apps: [DeskApp, TasksApp],
+    apps: [DeskApp],
     auth: {
       mode: 'remote',
       provider: IDP,
@@ -123,7 +125,6 @@ async function remoteServer(extra: Record<string, unknown> = {}): Promise<TestFe
 /** Sign in through the provider; returns FrontMCP's tokens and the MCP client's id. */
 async function signIn(
   server: TestFetchServer,
-  params: Record<string, string> = {},
 ): Promise<{ clientId: string; accessToken: string; refreshToken: string }> {
   const registration = await server.handler(
     new Request(`http://${HOST}/oauth/register`, {
@@ -135,13 +136,7 @@ async function signIn(
   const clientId = String(((await registration.json()) as Record<string, unknown>)['client_id']);
   const authorize = await httpGet(
     server.handler,
-    authorizePath({
-      client_id: clientId,
-      redirect_uri: REDIRECT_URI,
-      scope: 'openid',
-      state: 'client-state',
-      ...params,
-    }),
+    authorizePath({ client_id: clientId, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'client-state' }),
     HOST,
   );
   const providerState = redirectParams(authorize).get('state') ?? '';
@@ -212,6 +207,25 @@ describe('remote mode keeps the provider token available', () => {
       'provider-refresh-1',
       'provider-refresh-1',
     ]);
+  });
+
+  it('renews it on one of two instances that share a token storage, and both read the new one', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'frontmcp-provider-renewal-'));
+    try {
+      const tokenStorage = { sqlite: { path: join(directory, 'tokens.sqlite') } };
+      const instances = [await remoteServer({ tokenStorage }), await remoteServer({ tokenStorage })];
+      providerExpiresIn = 30;
+      rotatesRefreshTokens = true;
+      const { accessToken } = await signIn(instances[0]);
+
+      const tokens = await Promise.all(instances.map((server) => providerToken(server, accessToken)));
+
+      expect(tokens).toEqual(['renewed-with-provider-refresh-1', 'renewed-with-provider-refresh-1']);
+      expect(tokenRequests.map((form) => form['refresh_token'])).toEqual([undefined, 'provider-refresh-1']);
+    } finally {
+      await disposeServers(servers.splice(0));
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it('does not renew it with refresh.enabled false', async () => {

@@ -19,6 +19,7 @@ import type { NamespacedStorage, StorageAdapter } from '@frontmcp/utils';
 
 import type { TokenStore } from '../authorization/orchestrated.authorization';
 import { EncryptionKeyNotConfiguredError } from '../errors/auth-internal.errors';
+import { DEFAULT_LOCK_TTL_MS, takeStoreLock, type StoreLock } from '../utils/store-lock';
 import { REFRESH_TOKEN_TTL_MS } from './authorization.store';
 import {
   decryptRecord,
@@ -160,6 +161,16 @@ export class StorageOrchestratedTokenStore implements TokenStore {
 
   async copyTokens(fromAuthId: string, toAuthId: string): Promise<void> {
     await this.copyRecords(fromAuthId, toAuthId);
+  }
+
+  async lockRenewal(authorizationId: string, providerId: string): Promise<StoreLock | null | undefined> {
+    // Outside the `<authorization id>:*` pattern its providers are listed by
+    const key = this.storageKey(`${authorizationId}#renewing:${providerId}`);
+    try {
+      return await takeStoreLock(this.storage, key, DEFAULT_LOCK_TTL_MS);
+    } catch {
+      return undefined;
+    }
   }
 
   /**

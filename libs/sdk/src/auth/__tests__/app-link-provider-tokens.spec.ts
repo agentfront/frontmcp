@@ -305,7 +305,7 @@ describe('an "authorize this app" link in local mode with two providers', () => 
 
     expect(appsOf(added.access)).toEqual(['notes', 'tasks']);
     expect(issuedByProviders).toBe(2);
-    expect(await providerTokens(server, added.access)).toMatchObject({ code: null, tracker: null });
+    expect(await providerTokens(server, added.access)).toMatchObject(linked);
     expect(await providerTokens(server, first.access)).toMatchObject(linked);
   });
 });

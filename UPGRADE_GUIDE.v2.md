@@ -4990,6 +4990,17 @@ rg -n '^(MCP_\w*SECRET|REMEMBER_SECRET|FRONTMCP_METRICS_TOKEN)=["'"'"']?\s*["'"'
 
 **Verify:** the server starts with `NODE_ENV=production`.
 
+#### BC2-374: The stored tokens of a provider whose issuer changed are deleted
+
+**Package:** `@frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-374-the-stored-tokens-of-a-provider-whose-issuer-changed-are-deleted)
+
+**Applies when:** you change the `issuer` of a provider in `auth.providers` or `mode: 'remote'` (or its token endpoint,
+when it has no `issuer`) while several instances share a Redis or SQLite `tokenStorage`.
+
+**Change:** none in code. Replace all instances at once when you change an issuer.
+
+**Verify:** after the change, a tool that reads the provider's token asks the user to link the provider once.
+
 #### BC2-375: On Cloudflare Workers, a call over the limit of a host waits for a free place
 
 **Package:** `@frontmcp/plugin-skilled-openapi`, `@frontmcp/guard` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-375-on-cloudflare-workers-a-call-over-the-limit-of-a-host-waits-for-a-free-place)
@@ -5104,17 +5115,6 @@ rg -n "(Storage|InMemory)OrchestratedTokenStore\(" -g '!node_modules'
 sign-in of a server needs nothing: the 30 days start again each time the client refreshes its access token.
 
 **Verify:** a token that is stored with the new option is still there after the time that you set.
-
-#### BC2-374: The stored tokens of a provider whose issuer changed are deleted
-
-**Package:** `@frontmcp/auth` | **Severity:** low | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-374-the-stored-tokens-of-a-provider-whose-issuer-changed-are-deleted)
-
-**Applies when:** you change the `issuer` of a provider in `auth.providers` or `mode: 'remote'` (or its token endpoint,
-when it has no `issuer`) while several instances share a Redis or SQLite `tokenStorage`.
-
-**Change:** none in code. Replace all instances at once when you change an issuer.
-
-**Verify:** after the change, a tool that reads the provider's token asks the user to link the provider once.
 
 #### BC2-380: @frontmcp/adapters is deprecated
 

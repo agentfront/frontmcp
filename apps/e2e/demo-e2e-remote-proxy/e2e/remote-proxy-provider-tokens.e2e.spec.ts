@@ -1,6 +1,6 @@
 /**
- * Remote mode with a SQLite `tokenStorage`: how long the provider's tokens are kept in it, and what a change of the
- * provider's issuer does to them.
+ * Remote mode with a SQLite `tokenStorage`: how long the provider's tokens are kept in it, what a change of the
+ * provider's issuer does to them, and how servers that share it renew them.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -196,5 +196,32 @@ describe('Remote mode with the provider tokens in a SQLite token storage', () =>
     } finally {
       await otherProvider.stop();
     }
+  }, 120000);
+
+  it('renews an expired token on one of two servers that share the storage, and both read the new one', async () => {
+    const renewals: string[] = [];
+    wrapTokenEndpoint(provider, (original) => async (request, response) => {
+      const end = response.end.bind(response) as (body: string) => ServerResponse;
+      response.end = ((body: string) => {
+        renewals.push(String((JSON.parse(body) as { error?: string }).error ?? 'renewed'));
+        return end(body);
+      }) as typeof response.end;
+      // Slow enough that both servers find the token expired
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await original(request, response);
+    });
+    const first = await startServer();
+    const second = await startServer({ FRONTMCP_PUBLIC_URL: first.info.baseUrl });
+    const { access_token } = await signIn(first.info.baseUrl);
+    const authorizationId = deriveAuthorizationId(access_token);
+    const refreshToken = (await providerTokens().getRefreshToken(authorizationId, 'upstream')) ?? '';
+    const expired = { accessToken: 'expired', refreshToken, expiresAt: Date.now() - 1000 };
+    await providerTokens().storeTokens(authorizationId, 'upstream', expired);
+    renewals.length = 0;
+
+    const read = await Promise.all([first, second].map((server) => readsProviderToken(server, access_token)));
+
+    expect(read).toEqual([true, true]);
+    expect(renewals).toEqual(['renewed']);
   }, 120000);
 });
