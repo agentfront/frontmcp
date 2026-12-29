@@ -21,6 +21,8 @@ export type ResourceChangeEvent = {
   snapshot: readonly ResourceEntry[];
   /** URI of the specific resource whose content changed (for kind: 'updated') */
   updatedUri?: string;
+  /** Whether that content is a resource store's, which tells every server that reads it by itself. */
+  isInStore?: boolean;
 };
 
 type Listener = (e: ResourceChangeEvent) => void;

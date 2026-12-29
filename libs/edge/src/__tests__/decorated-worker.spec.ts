@@ -5,6 +5,7 @@ import { createDecoratedWorker } from '../decorated-worker';
 
 const createFetchHandler = jest.fn();
 const createForGraph = jest.fn();
+const tick = jest.fn(async (_env: unknown) => undefined);
 const getServerlessConfig = jest.fn();
 const buildPersistentWebStandardMcp = jest.fn();
 const runHttpRequestFlowWeb = jest.fn();
@@ -27,6 +28,9 @@ jest.mock('@frontmcp/sdk', () => {
     createDeferredServerBuild,
     describeConfigIssues,
     startupFailureResponse,
+    ServerClock: class {
+      readonly tick = tick;
+    },
   };
 });
 
@@ -81,6 +85,24 @@ describe('createDecoratedWorker', () => {
 
     expect(await (await worker.fetch(new Request('https://w.example.com/mcp'), env)).text()).toBe('served');
     expect(worker.StorageDurableObject).toBe(StorageDurableObject);
+    setWorkerBindings({});
+  });
+
+  it('has a scheduled entry with a clock alone, which ticks on the server that requests reach', async () => {
+    createFetchHandler.mockResolvedValue(async () => new Response('served'));
+    const env = { FRONTMCP_DB: {} };
+    const worker = createDecoratedWorker({ clock: { store: { type: 'cloudflare-d1' } } });
+
+    await worker.scheduled?.({ cron: '* * * * *' }, env);
+    expect(createFetchHandler).toHaveBeenCalledTimes(1);
+    await worker.fetch(new Request('https://w.example.com/mcp'), env);
+
+    expect(tick).toHaveBeenCalledTimes(1);
+    expect(tick).toHaveBeenCalledWith(env);
+    expect(createFetchHandler).toHaveBeenCalledTimes(1);
+    expect(createFetchHandler.mock.calls[0][1].clock).toMatchObject({ tick });
+    expect(workerBinding('FRONTMCP_DB')).toBe(env.FRONTMCP_DB);
+    expect(createDecoratedWorker().scheduled).toBeUndefined();
     setWorkerBindings({});
   });
 
@@ -169,7 +191,7 @@ describe('createDecoratedWorker', () => {
     );
 
     expect(await response.text()).toBe('session reply');
-    expect(createForGraph).toHaveBeenCalledWith(serverConfig, { backgroundRuns: undefined });
+    expect(createForGraph).toHaveBeenCalledWith(serverConfig, { clock: undefined, backgroundRuns: undefined });
     expect(emitProvidersReady).toHaveBeenCalledTimes(1);
     expect(bridgeEnv).toHaveBeenCalledWith(env);
     expect(buildPersistentWebStandardMcp).toHaveBeenCalledWith(

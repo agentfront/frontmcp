@@ -66,6 +66,10 @@ describe('cloudflare wrangler.toml with background runs', () => {
     expect(addCpuLimit(declared, 300000)).toBe(declared);
   });
 
+  it('writes the limit beside a table whose quoted name only looks like it', () => {
+    expect(addCpuLimit('["lim its"]\ncpu_ms = 60000\n', 300000)).toContain('\n[limits]\ncpu_ms = 300000\n');
+  });
+
   it('finds the bindings and migrations of a wrangler.toml whose table names are in quotes', () => {
     const run = { binding: 'FRONTMCP_RUNS', className: 'FrontMcpRun' };
     const database: StorageBinding = { section: 'd1_databases', binding: 'FRONTMCP_DB', fields: [] };

@@ -2,11 +2,13 @@ import { createRequire } from 'module';
 import * as path from 'path';
 
 import {
+  bytesToHex,
   copyFile,
   cp,
   ensureDir,
   fileExists,
   isDirEmpty,
+  randomBytes,
   readFile,
   readJSON,
   stat,
@@ -164,13 +166,13 @@ function pkgNameFromCwd(cwd: string) {
   );
 }
 
-async function scaffoldFileIfMissing(baseDir: string, p: string, content: string) {
+async function scaffoldFileIfMissing(baseDir: string, p: string, content: string, options?: { mode?: number }) {
   if (await fileExists(p)) {
     console.log(c('gray', `skip: ${path.relative(baseDir, p)} already exists`));
     return;
   }
   await ensureDir(path.dirname(p));
-  await writeFile(p, content.replace(/^\n/, ''));
+  await writeFile(p, content.replace(/^\n/, ''), options);
   console.log(c('green', `✓ created ${path.relative(baseDir, p)}`));
 }
 
@@ -198,7 +200,9 @@ function renderFrontmcpConfigTemplate(
   // round-trip. Sessions are on (#1622): the build binds the session Durable Object.
   const deploymentBlock =
     deploymentTarget === 'cloudflare'
-      ? `  deployments: [{ target: 'cloudflare', wrangler: { name: '${safeName}' }, sessions: {} }],`
+      ? `  // To tell clients what changes in other sessions, add \`notifications: {}\`. The deployed Worker then starts only
+  // with MCP_SESSION_SECRET set (npx wrangler secret put MCP_SESSION_SECRET).
+  deployments: [{ target: 'cloudflare', wrangler: { name: '${safeName}' }, sessions: {} }],`
       : `  deployments: [{ target: '${deploymentTarget}' }],`;
   const clientBlock = `  clients: {
     'claude-code': {
@@ -351,6 +355,8 @@ yarn-error.log*
 .env.*.local
 # Holds MCP_SESSION_SECRET; ci/.env.docker.example is the committed template
 .env.docker
+# Holds the MCP_SESSION_SECRET of \`wrangler dev\`
+.dev.vars
 
 # FrontMCP development keys (contains private keys - never commit!)
 .frontmcp/
@@ -740,7 +746,9 @@ NODE_ENV = "production"
 # ── Required secrets (never commit these; set them with \`wrangler secret put\`) ──
 # NODE_ENV = "production" above makes this a production deployment, which means:
 #   wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32 — session-ID encryption
-# and, if you enable auth.mode 'local' or 'remote' (which mint tokens):
+# Sessions are signed with it: without it the deployed Worker refuses most clients at their first request.
+# \`wrangler dev\` reads another one from .dev.vars.
+# And, if you enable auth.mode 'local' or 'remote' (which mint tokens):
 #   wrangler secret put JWT_SECRET           # openssl rand -hex 32 — token signing
 #
 # ── Managed auto-update (only when using @frontmcp/edge createEdgeMcp) ──
@@ -752,6 +760,12 @@ NODE_ENV = "production"
 # Cron Trigger that drives the \`scheduled\` refresh handler (set your cadence here):
 # [triggers]
 # crons = ["*/5 * * * *"]
+`;
+
+// NODE_ENV of wrangler.toml also holds in `wrangler dev`, where a client's session needs the secret as in production
+const TEMPLATE_DEV_VARS = () => `
+# Read by \`wrangler dev\` on this machine only. The deployed Worker needs its own: npx wrangler secret put MCP_SESSION_SECRET
+MCP_SESSION_SECRET=${bytesToHex(randomBytes(32))}
 `;
 
 // =============================================================================
@@ -1107,11 +1121,20 @@ Each MCP session is kept in a Durable Object (\`sessions: {}\` in \`frontmcp.con
 binding into \`wrangler.toml\`. Rate limits, tasks, Remember and the cache can use the Worker's own KV, D1 and
 Durable Object storage: list them in \`deployments[].storage\`. Guide: ${CLOUDFLARE_DOCS_URL}
 
+A client hears only of changes in its own session. To tell it what changes in others, add \`notifications: {}\` next to
+\`sessions\`, which takes one Durable Object request for each stream that opens and for each change. The deployed Worker
+then starts only with \`MCP_SESSION_SECRET\` set.
+
 ### Prerequisites
 
 - Wrangler, installed as a devDependency (\`npx wrangler\`)
 - Cloudflare account configured (\`npx wrangler login\`)
-- \`MCP_SESSION_SECRET\` set as a secret (\`npx wrangler secret put MCP_SESSION_SECRET\`)
+- \`MCP_SESSION_SECRET\` set as a secret (\`npx wrangler secret put MCP_SESSION_SECRET\`, with a value from
+  \`openssl rand -hex 32\`): sessions are signed with it, and without it the deployed Worker refuses most clients at their
+  first request
+
+\`${cfg.run} dev:worker\` needs neither the account nor this secret: it reads one of its own from \`.dev.vars\`. Git ignores
+that file, so make it again in a fresh clone: one line, \`MCP_SESSION_SECRET=\` and a value from \`openssl rand -hex 32\`.
 `;
   }
 
@@ -1235,6 +1258,7 @@ No additional secrets required - uses \`GITHUB_TOKEN\` for GHCR.
 
   if (deploymentTarget === 'cloudflare') {
     readme += `├── wrangler.toml      # Cloudflare Workers config
+├── .dev.vars          # Secret of \`wrangler dev\` (git-ignored)
 `;
   }
 
@@ -1689,6 +1713,7 @@ async function scaffoldDeploymentFiles(targetDir: string, options: CreateOptions
         path.join(targetDir, 'wrangler.toml'),
         TEMPLATE_WRANGLER_TOML(sanitizeForFolder(projectName)),
       );
+      await scaffoldFileIfMissing(targetDir, path.join(targetDir, '.dev.vars'), TEMPLATE_DEV_VARS(), { mode: 0o600 });
       break;
   }
 
@@ -1908,6 +1933,10 @@ function printNextSteps(
   if (deploymentTarget === 'cloudflare') {
     console.log('');
     console.log(c('cyan', 'Deploy to Cloudflare:'));
+    console.log(
+      '  npx wrangler secret put MCP_SESSION_SECRET',
+      c('gray', '# once, with a value from: openssl rand -hex 32'),
+    );
     console.log(`  ${cfg.run} deploy      `, c('gray', '# deploy with Wrangler'));
   }
 

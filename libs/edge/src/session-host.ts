@@ -20,12 +20,14 @@ import {
   isHostedSessionId,
   openHostedSession,
   runHttpRequestFlowWeb,
+  SessionMessageReader,
   startupFailureResponse,
   type WebFetchSessionRouter,
   type WebStandardMcpPair,
 } from '@frontmcp/sdk';
 import { randomUUID } from '@frontmcp/utils';
 
+import { SESSION_MESSAGES_HEADER } from './session-messages';
 import { SessionStorage, type DurableObjectStorageLike } from './session-storage';
 import { logStartFailure } from './start-failure';
 
@@ -33,7 +35,7 @@ import { logStartFailure } from './start-failure';
 type Scope = Parameters<typeof runHttpRequestFlowWeb>[0];
 
 /** Minimal structural view of a Cloudflare `DurableObjectNamespace`. */
-interface DurableObjectNamespaceLike {
+export interface DurableObjectNamespaceLike {
   idFromName(name: string): unknown;
   get(id: unknown): { fetch(request: Request): Promise<Response> };
 }
@@ -63,6 +65,7 @@ export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRou
       const headers = new Headers(routed.headers);
       headers.set(SESSION_ID_HEADER, sessionId);
       headers.set(SESSION_OPENED_HEADER, String(opensSession));
+      headers.delete(SESSION_MESSAGES_HEADER);
       return ns.get(ns.idFromName(sessionId)).fetch(new Request(routed, { headers }));
     };
     const sessionId = request.headers.get('mcp-session-id');
@@ -70,6 +73,34 @@ export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRou
       ? forward(request, sessionId, false)
       : openHostedSession((opening, newId) => forward(opening, newId, true));
   };
+}
+
+/** `body` as it is, and `onEnd` called once when it ends or fails, or its client is gone. */
+function endingWith(body: ReadableStream<Uint8Array>, onEnd: () => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read().catch((error: unknown) => {
+        onEnd();
+        throw error;
+      });
+      if (!done) return controller.enqueue(value);
+      onEnd();
+      controller.close();
+    },
+    cancel(reason) {
+      onEnd();
+      return reader.cancel(reason);
+    },
+  });
+}
+
+/** Have the client told on its open stream what changes in other places, for as long as the stream is open. */
+async function followingChanges(scope: Scope, sessionId: string, stream: Response): Promise<Response> {
+  const changes = stream.ok && stream.body ? scope.notifications.followChanges(sessionId) : undefined;
+  if (!changes || !stream.body) return stream;
+  await changes.connected;
+  return new Response(endingWith(stream.body, changes.stop), stream);
 }
 
 /** Log a failed session build once per attempt: the request it refuses carries only a code. */
@@ -107,6 +138,7 @@ export function createEdgeSessionDurableObject(
     readonly #doEnv: unknown;
     readonly #storage: SessionStorage | undefined;
     #servedPair: WebStandardMcpPair | undefined;
+    #messageReader: SessionMessageReader | undefined;
 
     constructor(state: unknown, env: unknown) {
       this.#doEnv = env;
@@ -137,8 +169,20 @@ export function createEdgeSessionDurableObject(
       await (session ? session.end() : this.#storage?.forget());
     }
 
+    /** Writes a run's messages for the client on the stream it has open. Without one there is nobody to tell. */
+    async #takeMessages(batch: string): Promise<Response> {
+      const { session, sessionId } = this.#servedPair ?? {};
+      if (sessionId !== undefined && session?.hasOpenStreams()) {
+        const { notifications, logger } = await this.#scope.get(this.#doEnv);
+        this.#messageReader ??= new SessionMessageReader(sessionId, logger);
+        notifications.writeSessionMessages(sessionId, this.#messageReader.read(batch));
+      }
+      return new Response(null, { status: 204 });
+    }
+
     async fetch(request: Request): Promise<Response> {
       bridgeEnv(this.#doEnv);
+      if (request.headers.has(SESSION_MESSAGES_HEADER)) return this.#takeMessages(await request.text());
       const sessionId = request.headers.get(SESSION_ID_HEADER) ?? request.headers.get('mcp-session-id') ?? randomUUID();
       const opensSession = request.headers.get(SESSION_OPENED_HEADER) === 'true';
 
@@ -162,13 +206,11 @@ export function createEdgeSessionDurableObject(
         persistent: pair,
         isAdmitted: opensSession,
       });
-      return (
-        response ??
-        new Response(JSON.stringify({ error: 'Not Found' }), {
-          status: 404,
-          headers: { 'content-type': 'application/json' },
-        })
-      );
+      if (response) return request.method === 'GET' ? followingChanges(scope, sessionId, response) : response;
+      return new Response(JSON.stringify({ error: 'Not Found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
     }
   };
 }

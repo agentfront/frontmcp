@@ -799,6 +799,23 @@
                 },
                 "additionalProperties": false
               },
+              "notifications": {
+                "description": "Tell clients on the streams they have open what happens in other isolates and Durable Objects: changed resources, and the status, progress and log lines of the background tasks (runs) that their session started. Off by default, as each change is a billed request to a Durable Object.",
+                "type": "object",
+                "properties": {
+                  "binding": {
+                    "description": "Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_HUB.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "className": {
+                    "description": "Name the entry exports the Durable Object class under. Defaults to FrontMcpHub.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  }
+                },
+                "additionalProperties": false
+              },
               "storage": {
                 "description": "The KV namespace, D1 database and Durable Object the server's cloudflare-kv, cloudflare-d1 and cloudflare-durable-object stores use (needs @frontmcp/edge). The build writes their bindings into wrangler.toml and exports the Durable Object class.",
                 "type": "object",
@@ -860,6 +877,58 @@
                     "additionalProperties": false
                   }
                 },
+                "additionalProperties": false
+              },
+              "clock": {
+                "description": "Do the work that no request starts at the times of a Cron Trigger: duties, the runs of scheduled workflows (with runs), webhook deliveries that are due again, expired event subscriptions and stopped job runs (needs @frontmcp/edge and the paid plan). The build writes the trigger into wrangler.toml.",
+                "type": "object",
+                "properties": {
+                  "cron": {
+                    "description": "The expression of the Cron Trigger, in UTC. Defaults to every minute.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9*,/#-]+(?: [A-Za-z0-9*,/#-]+){4}$"
+                  },
+                  "store": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": { "type": "string", "const": "cloudflare-d1" },
+                          "cloudflareD1": {
+                            "description": "The D1 database. Defaults to the binding FRONTMCP_DB and the table frontmcp_kv.",
+                            "type": "object",
+                            "properties": {
+                              "binding": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+                              "table": { "type": "string", "minLength": 1 }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["type"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": { "type": "string", "const": "cloudflare-durable-object" },
+                          "cloudflareDurableObject": {
+                            "description": "The Durable Object. Defaults to the binding FRONTMCP_STORE.",
+                            "type": "object",
+                            "properties": {
+                              "binding": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+                              "name": { "type": "string", "minLength": 1 }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": ["type"],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "The D1 database or Durable Object that keeps which work was taken."
+                  }
+                },
+                "required": ["store"],
                 "additionalProperties": false
               }
             },

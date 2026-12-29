@@ -312,6 +312,24 @@ export interface CloudflareStorageConfig {
   };
 }
 
+/** The Cron Trigger that starts the work no request starts (needs `@frontmcp/edge`). */
+export interface CloudflareClockConfig {
+  /** Its expression, in UTC. @default '* * * * *' */
+  cron?: string;
+  /** Where the isolates of the Worker keep which work was taken. */
+  store:
+    | { type: 'cloudflare-d1'; cloudflareD1?: { binding?: string; table?: string } }
+    | { type: 'cloudflare-durable-object'; cloudflareDurableObject?: { binding?: string; name?: string } };
+}
+
+/** The Durable Object that tells the open streams of a Worker what happens in other places. */
+export interface CloudflareNotificationsConfig {
+  /** Durable Object binding name in `wrangler.toml`. @default 'FRONTMCP_HUB' */
+  binding?: string;
+  /** Name the entry exports the Durable Object class under. @default 'FrontMcpHub' */
+  className?: string;
+}
+
 export interface CloudflareDeployment extends DeploymentBase {
   target: 'cloudflare';
   /** Server config (no port — platform-managed, but cors/csp/cookies apply). */
@@ -335,10 +353,23 @@ export interface CloudflareDeployment extends DeploymentBase {
    */
   runs?: CloudflareRunsConfig;
   /**
+   * Tell clients on the streams they have open what happens in other isolates and Durable Objects: changed resources,
+   * published events (`events/stream`), and the status, progress and log lines of the background tasks (`runs`) that
+   * their session started. Off by default, as each change is a billed request to a Durable Object.
+   */
+  notifications?: CloudflareNotificationsConfig;
+  /**
    * The KV namespace, D1 database and Durable Object the server's Cloudflare stores use. The build writes their
    * bindings into `wrangler.toml` and exports the Durable Object class from the entry.
    */
   storage?: CloudflareStorageConfig;
+  /**
+   * Do the work that no request starts at the times of a Cron Trigger: duties, the runs of scheduled workflows (with
+   * `runs`), webhook deliveries that are due again, expired event subscriptions and stopped job runs. The build writes
+   * the trigger into `wrangler.toml` and the entry exports `scheduled`. Needs Cloudflare's paid plan: the free one gives
+   * a tick 10 ms of CPU.
+   */
+  clock?: CloudflareClockConfig;
 }
 
 export interface BrowserDeployment extends DeploymentBase {

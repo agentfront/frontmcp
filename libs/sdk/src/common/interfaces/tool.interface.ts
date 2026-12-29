@@ -337,7 +337,7 @@ export abstract class ToolContext<
    * `resources/list`. Call this when a tool adds or removes resources at runtime.
    */
   notifyResourceListChanged(): void {
-    this.scope.notifications.broadcastNotification('notifications/resources/list_changed');
+    this.scope.notifications.announceResourceListChange();
   }
 
   /** Adds `count` records this call changed for the in-process dispatcher that counts them (CodeCall's budgets). */

@@ -710,7 +710,6 @@ export class Scope extends ScopeEntry {
             isEdgeRuntime: onEdgeRuntime,
             listFrom: tasksConfig?.listFrom,
             maxTtlMs: tasksConfig?.maxTtlMs,
-            onChange: handedOverTasks?.onChange,
           });
           this._taskStore = taskStore;
           this.onDispose(async () => {

@@ -130,10 +130,22 @@ const READ_TOGETHER = 25;
 const MAX_READ = 200;
 /** How long a sweep without timers starts retries, so that a request has little more to wait for than one attempt. */
 const MAX_STARTING_MS = 1_000;
+/** The same for the sweep of a clock's tick, which no request waits for, and how many retries it makes. */
+const MAX_READ_IN_TICK = 5_000;
+const MAX_STARTING_IN_TICK_MS = 45_000;
+export const MAX_RETRIES_IN_TICK = 300;
 /** How long a stop waits for the attempts to failing subscriptions that no other process can make again. */
 const FAILING_STOP_GRACE_MS = 1_000;
 /** How many failing subscriptions, and owners with retries, are remembered: one that ends is not taken out. */
 const MAX_FAILING_KNOWN = 10_000;
+
+/** How much one sweep without timers does. */
+interface SweepShare {
+  read: number;
+  retries: number;
+  retriesTogether: number;
+  startingMs: number;
+}
 
 /** What the last sweep of the process left for the next one. */
 interface SweepState {
@@ -317,17 +329,7 @@ export class EventOutbox {
    * whose code queued it. Gives its id.
    */
   async enqueue(delivery: NewEventDelivery): Promise<string> {
-    const now = Date.now();
-    const record: EventDeliveryRecord = {
-      ...delivery,
-      id: `dlv_${randomUUID()}`,
-      attempt: 0,
-      nextAttemptAt: now,
-      firstAttemptAt: now,
-      leaseOwner: this.ownerId,
-      leaseUntil: this.leaseEnd(now),
-    };
-    await this.options.storage.set(RECORD_PREFIX + record.id, await this.encode(record));
+    const record = await this.store(delivery, this.leaseEnd(Date.now()));
     const queued = runningAttempts.getStore()?.queued;
     if (this.usesTimers) {
       this.schedule(record.id, 0);
@@ -339,9 +341,39 @@ export class EventOutbox {
     return record.id;
   }
 
+  /** Store a delivery for the next sweep, whoever makes it. Gives its id. */
+  async leaveToSweep(delivery: NewEventDelivery): Promise<string> {
+    return (await this.store(delivery, 0)).id;
+  }
+
+  private async store(delivery: NewEventDelivery, leaseUntil: number): Promise<EventDeliveryRecord> {
+    const now = Date.now();
+    const record: EventDeliveryRecord = {
+      ...delivery,
+      id: `dlv_${randomUUID()}`,
+      attempt: 0,
+      nextAttemptAt: now,
+      firstAttemptAt: now,
+      leaseOwner: this.ownerId,
+      leaseUntil,
+    };
+    await this.options.storage.set(RECORD_PREFIX + record.id, await this.encode(record));
+    return record;
+  }
+
   /** Whether a delivery is still stored: neither acknowledged, dropped nor abandoned yet. */
   async isPending(deliveryId: string): Promise<boolean> {
     return this.options.storage.exists(RECORD_PREFIX + deliveryId);
+  }
+
+  /** The sweep of a clock's tick. It leaves half of the slots to the server's other work in the same tick. */
+  async sweepInTick(): Promise<void> {
+    await this.sweep(Date.now(), {
+      read: MAX_READ_IN_TICK,
+      retries: MAX_RETRIES_IN_TICK,
+      retriesTogether: Math.ceil(this.options.settings.concurrency / 2),
+      startingMs: MAX_STARTING_IN_TICK_MS,
+    });
   }
 
   /** Look for deliveries on a timer, where the process is long-lived. */
@@ -363,12 +395,13 @@ export class EventOutbox {
 
   /**
    * Take the deliveries nobody holds: those whose lease expired, this process's own that no timer runs, and last the
-   * parked ones whose subscription is suspended no more. For the others only their subscription is read, once.
+   * parked ones whose subscription is suspended no more. For the others only their subscription is read, once. Where no
+   * timer runs, it does `share` of that: by default what a request can carry.
    */
-  async sweep(now = Date.now()): Promise<void> {
+  async sweep(now = Date.now(), share = this.shareOfRequest()): Promise<void> {
     this.sweeps.lastAt = now;
     const keys = await this.options.storage.keys(`${RECORD_PREFIX}*`);
-    if (!this.usesTimers) return this.sweepSome(keys, now);
+    if (!this.usesTimers) return this.sweepSome(keys, now, share);
     const due: SlotRequest[] = [];
     let startBy = 0;
     const collect = (request: SlotRequest) => {
@@ -415,25 +448,33 @@ export class EventOutbox {
     }
   }
 
-  /**
-   * A sweep where no timer runs: a request carries it, so it makes no more retries than there are slots, a quarter of
-   * them at a time, and leaves the others to what the request publishes meanwhile. The owners take turns, each with the
-   * delivery due the longest: first those this isolate knows no turn of, in a random order, as every request may reach a
-   * new one, then the one whose last turn was longest ago. What is left goes with the next sweep.
-   */
-  private async sweepSome(keys: string[], now: number): Promise<void> {
+  /** A request makes no more retries than there are slots, a quarter of them at a time: the others are for what it publishes. */
+  private shareOfRequest(): SweepShare {
     const { settings } = this.options;
+    return {
+      read: MAX_READ,
+      retries: settings.concurrency,
+      retriesTogether: deliverySlotsOfFailing(settings),
+      startingMs: MAX_STARTING_MS,
+    };
+  }
+
+  /**
+   * A sweep where no timer runs. The owners take turns, each with the delivery due the longest: first those this isolate
+   * knows no turn of, in a random order, as every request may reach a new one, then the one whose last turn was longest
+   * ago. What is left goes with the next sweep.
+   */
+  private async sweepSome(keys: string[], now: number, share: SweepShare): Promise<void> {
     const { lastTurnOf } = this.sweeps;
-    const due = [...(await this.readDue(keys, now)), ...(await this.askAboutParked())];
+    const due = [...(await this.readDue(keys, now, share.read)), ...(await this.askAboutParked(share.retries))];
     const turns = new Map(due.map(({ owner }) => [owner, lastTurnOf.get(owner) ?? this.random()]));
     const turnOf = ({ owner }: SlotRequest) => turns.get(owner) ?? 0;
     due.sort((one, other) => turnOf(one) - turnOf(other) || one.dueSince - other.dueSince);
-    const chosen = inTurnsOfOwners(highPriorityFirst(due), settings.concurrency);
-    const together = deliverySlotsOfFailing(settings);
-    const startBy = Date.now() + MAX_STARTING_MS;
+    const chosen = inTurnsOfOwners(highPriorityFirst(due), share.retries);
+    const startBy = Date.now() + share.startingMs;
     let started = 0;
     while (started < chosen.length && Date.now() < startBy) {
-      const next = chosen.slice(started, started + together);
+      const next = chosen.slice(started, started + share.retriesTogether);
       started += next.length;
       for (const { owner } of next) this.noteTurn(owner, now);
       const taken: SlotRequest[] = [];
@@ -460,7 +501,7 @@ export class EventOutbox {
   }
 
   /** The stored deliveries that are due and held by nobody else; the parked ones among the others are remembered. */
-  private async readDue(keys: string[], now: number): Promise<DueDelivery[]> {
+  private async readDue(keys: string[], now: number, atMost: number): Promise<DueDelivery[]> {
     const { parked } = this.sweeps;
     const stored = new Set(keys.map((key) => key.slice(RECORD_PREFIX.length)));
     for (const id of parked.keys()) if (!stored.has(id)) parked.delete(id);
@@ -469,7 +510,7 @@ export class EventOutbox {
       [...stored].filter((id) => !parked.has(id) && !this.inFlight.has(id)),
       this.random,
     );
-    const unread = unknown.slice(0, MAX_READ);
+    const unread = unknown.slice(0, atMost);
     if (unread.length < unknown.length) this.sweeps.lastAt = 0;
     const due: DueDelivery[] = [];
     for (let start = 0; start < unread.length; start += READ_TOGETHER) {
@@ -485,13 +526,13 @@ export class EventOutbox {
   }
 
   /**
-   * The parked deliveries whose subscription is suspended no more, asked for as many subscriptions as there are slots:
-   * in turns of their owners, those asked about longest ago first.
+   * The parked deliveries whose subscription is suspended no more, asked for `atMost` subscriptions: in turns of their
+   * owners, those asked about longest ago first.
    */
-  private async askAboutParked(): Promise<DueDelivery[]> {
+  private async askAboutParked(atMost: number): Promise<DueDelivery[]> {
     const { parked } = this.sweeps;
     const oneOfEach = new Map([...parked.values()].map((delivery) => [delivery.subscription, delivery]));
-    const chosen = inTurnsOfOwners([...oneOfEach.values()], this.options.settings.concurrency);
+    const chosen = inTurnsOfOwners([...oneOfEach.values()], atMost);
     const asked = new Set(chosen.map(({ subscription }) => subscription));
     const deliveries = [...parked.values()].filter(({ subscription }) => asked.has(subscription));
     const refreshed = new Set(await this.suspendedNoMore(deliveries));

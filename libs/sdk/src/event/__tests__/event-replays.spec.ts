@@ -2,7 +2,15 @@ import { createMemoryStorage, sha256Hex, type NamespacedStorage } from '@frontmc
 
 import { type EventCheckResult, type EventEntry, type EventSubscriptionRef } from '../../common';
 import { type NewEventDelivery } from '../delivery/event-outbox';
-import { EventReplays, MAX_PENDING_BATCHES, REPLAY_LEASE_MS, REPLAY_STOP_GRACE_MS } from '../replay/event-replays';
+import {
+  EventReplays,
+  MAX_PENDING_BATCHES,
+  READING_IN_TICK_MS,
+  REPLAY_LEASE_MS,
+  REPLAY_STOP_GRACE_MS,
+  TURN_IN_TICK_MS,
+  type EventReplaysOptions,
+} from '../replay/event-replays';
 import {
   type EventReplayState,
   type EventSubscriptionPatch,
@@ -83,7 +91,7 @@ async function harness(
   const terminate = jest.fn(async (record: EventSubscriptionRecord) => {
     records.delete(record.id);
   });
-  const replays = new EventReplays({
+  const options: EventReplaysOptions = {
     store: { listByEvent: async () => [...records.values()], update: update as never },
     outbox: { enqueue: enqueue as never, isPending: async (id) => pendingDeliveries.has(id) },
     storage: leaseStorage,
@@ -96,10 +104,13 @@ async function harness(
     terminate,
     storedWithoutTenant,
     logger: logger as never,
-  });
+  };
+  const replays = new EventReplays(options);
   const acknowledge = (...ids: string[]) => ids.forEach((id) => pendingDeliveries.delete(id));
   return {
     replays,
+    /** The same event read by another isolate. */
+    elsewhere: new EventReplays(options),
     event,
     check,
     records,
@@ -1151,6 +1162,182 @@ describe('EventReplays', () => {
       expect(jest.getTimerCount()).toBe(0);
       expect(await storage.get(key)).toBeNull();
       jest.restoreAllMocks();
+    });
+  });
+
+  describe("the turn of a clock's tick", () => {
+    const at = (cursor: string): EventReplayState => ({ cursor, watermark: cursor, pending: [] });
+
+    it('reads for a while, and in the next one first for those who were left, wherever it comes', async () => {
+      const { replays, elsewhere, event, check, records } = await harness();
+      for (const id of ['sub_a', 'sub_b', 'sub_c']) records.set(id, subscription({ id, replay: at('1') }));
+      check.mockImplementation(() => {
+        jest.setSystemTime(Date.now() + READING_IN_TICK_MS / 2);
+        return { events: [], cursor: '1' };
+      });
+      const readFor = () => check.mock.calls.splice(0).map(([, , , { id }]) => id);
+
+      await replays.readInTick([event]);
+      expect(readFor()).toEqual(['sub_a', 'sub_b']);
+
+      jest.setSystemTime(NOW + 60_000);
+      await elsewhere.readInTick([event]);
+      expect(readFor()).toEqual(['sub_c', 'sub_a']);
+    });
+
+    it('waits for a slow check(), and gives one up before the next tick, of which it queues nothing', async () => {
+      const { replays, elsewhere, event, check, records, enqueue } = await harness();
+      for (const id of ['sub_a', 'sub_b']) records.set(id, subscription({ id, replay: at('1') }));
+      const found = { events: [{ eventId: 'evt_1', data: { ticketId: 't-1' } }], cursor: '2' };
+      const afterMs = (ms: number) => () => new Promise<Checked>((resolve) => setTimeout(() => resolve(found), ms));
+      const queued = () => enqueue.mock.calls.map(([{ subscriptionId }]) => subscriptionId);
+      const tick = async (place: EventReplays, minute: number) => {
+        jest.setSystemTime(NOW + minute * 60_000);
+        const reading = place.readInTick([event]);
+        await jest.advanceTimersByTimeAsync(TURN_IN_TICK_MS);
+        await reading;
+      };
+
+      check.mockImplementationOnce(afterMs(70_000)).mockImplementationOnce(afterMs(40_000));
+      await tick(replays, 0);
+      expect(queued()).toEqual([]);
+      await tick(elsewhere, 1);
+
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(queued()).toEqual(['sub_b']);
+      expect(records.get('sub_b')?.replay?.cursor).toBe('2');
+      expect(records.get('sub_a')?.replay?.cursor).toBe('1');
+    });
+
+    it('queues no further item once it is given up, and the next turn goes on with that one', async () => {
+      const { replays, elsewhere, event, check, records, enqueue } = await harness();
+      records.set('sub_a', subscription({ id: 'sub_a', replay: at('1') }));
+      const items = ['evt_1', 'evt_2', 'evt_3'].map((eventId) => ({ eventId, data: { ticketId: 't-1' } }));
+      check.mockResolvedValue({ events: items, cursor: '2' });
+      enqueue.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, TURN_IN_TICK_MS + 1_000));
+        return 'dlv_slow';
+      });
+      const queued = () => enqueue.mock.calls.map((_, call) => bodyOf(enqueue, call)['eventId']);
+
+      const reading = replays.readInTick([event]);
+      await jest.advanceTimersByTimeAsync(TURN_IN_TICK_MS + 1_000);
+      await reading;
+      expect(queued()).toEqual(['evt_1']);
+
+      jest.setSystemTime(NOW + 60_000);
+      await elsewhere.readInTick([event]);
+      expect(queued()).toEqual(['evt_1', 'evt_2', 'evt_3']);
+      expect(records.get('sub_a')?.replay?.cursor).toBe('2');
+    });
+
+    it.each(['is given up', 'fails'])('keeps the gap of events that were too old when queuing then %s', async (how) => {
+      const { replays, event, check, records, enqueue } = await harness();
+      const replay = { ...at('1'), notBefore: NOW - 1_000 };
+      records.set('sub_a', subscription({ id: 'sub_a', dialect: 'sketch', replay }));
+      const tooOld = { data: { ticketId: 't-0' }, timestamp: new Date(NOW - 60_000).toISOString() };
+      check.mockResolvedValue({
+        events: [tooOld, ...['t-1', 't-2'].map((ticketId) => ({ data: { ticketId } }))],
+        cursor: '2',
+      });
+      enqueue.mockImplementationOnce(async () => {
+        if (how === 'fails') throw new Error('outbox down');
+        await new Promise((resolve) => setTimeout(resolve, TURN_IN_TICK_MS + 1_000));
+        return 'dlv_slow';
+      });
+
+      const reading = replays.readInTick([event]);
+      await jest.advanceTimersByTimeAsync(TURN_IN_TICK_MS + 1_000);
+      await reading;
+
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(records.get('sub_a')?.replay).toMatchObject({ cursor: '1', truncated: true });
+    });
+
+    it('queues a page once when the next page of it is given up, tick after tick', async () => {
+      const { replays, elsewhere, event, check, records, enqueue } = await harness();
+      records.set('sub_a', subscription({ id: 'sub_a', replay: at('1') }));
+      check.mockImplementation((_arguments, cursor) =>
+        cursor === '1'
+          ? { events: [{ data: { ticketId: 't-1' } }], cursor: '2', hasMore: true }
+          : new Promise<Checked>(() => undefined),
+      );
+
+      for (const [minute, place] of [replays, elsewhere, replays].entries()) {
+        jest.setSystemTime(NOW + minute * 60_000);
+        const reading = place.readInTick([event]);
+        await jest.advanceTimersByTimeAsync(TURN_IN_TICK_MS);
+        await reading;
+      }
+
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(records.get('sub_a')?.replay?.cursor).toBe('2');
+    });
+
+    it('waits the time that check() asked for, also in another isolate', async () => {
+      const { replays, elsewhere, event, check, records } = await harness();
+      records.set('sub_0001', subscription({ replay: at('1') }));
+      check.mockResolvedValue({ events: [], cursor: '1', nextPollMs: 180_000 });
+      const start = NOW + 30_000;
+
+      jest.setSystemTime(start);
+      await replays.readInTick([event]);
+      for (const minute of [1, 2]) {
+        jest.setSystemTime(start + minute * 60_000);
+        await elsewhere.readInTick([event]);
+      }
+      expect(check).toHaveBeenCalledTimes(1);
+
+      // A little early, as ticks do not come at the same second of each minute
+      jest.setSystemTime(start + 180_000 - 2_000);
+      await elsewhere.readInTick([event]);
+      expect(check).toHaveBeenCalledTimes(2);
+    });
+
+    it('fails for an event whose lease the store does not give, once the others were read', async () => {
+      const { replays, event, check, records, storage } = await harness();
+      records.set('sub_0001', subscription({ replay: at('1') }));
+      const other = { ...event, name: 'ticket.closed' } as EventEntry;
+      const { set } = storage;
+      jest.spyOn(storage, 'set').mockImplementation(async (key, ...rest) => {
+        if (key === `replay-lease:${sha256Hex(event.name).slice(0, 32)}`) throw new Error('the database is locked');
+        return set.call(storage, key, ...rest);
+      });
+      const order: string[] = [];
+      check.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        order.push('the other one was read');
+        return { events: [], cursor: '1' };
+      });
+
+      const reading = replays.readInTick([event, other]).catch((error: Error) => order.push(error.message));
+      await jest.advanceTimersByTimeAsync(5_000);
+      await reading;
+
+      expect(order).toEqual(['the other one was read', 'the database is locked']);
+    });
+
+    it('is made by one isolate at a time', async () => {
+      const { replays, elsewhere, event, check, records, enqueue } = await harness();
+      records.set('sub_0001', subscription({ replay: at('1') }));
+      check.mockResolvedValue({ events: [{ data: { ticketId: 't-1' } }], cursor: '2' });
+
+      await Promise.all([replays.readInTick([event]), elsewhere.readInTick([event])]);
+
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(records.get('sub_0001')?.replay).toMatchObject({ cursor: '2', watermark: '1' });
+    });
+
+    it('ends the subscription of an owner who was refused, and goes on with the next one', async () => {
+      const { replays, event, check, records, checkOwner, terminate } = await harness();
+      for (const id of ['sub_a', 'sub_b']) records.set(id, subscription({ id, replay: at('1') }));
+      check.mockResolvedValue({ events: [], cursor: '1' });
+      checkOwner.mockResolvedValueOnce({ outcome: 'refused', reason: 'revoked' });
+
+      await replays.readInTick([event]);
+
+      expect(terminate).toHaveBeenCalledWith(expect.objectContaining({ id: 'sub_a' }), 'revoked');
+      expect(check.mock.calls.map(([, , , { id }]) => id)).toEqual(['sub_b']);
     });
   });
 

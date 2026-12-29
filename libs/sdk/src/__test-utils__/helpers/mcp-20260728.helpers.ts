@@ -12,9 +12,8 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 
 import { MCP_20260728_META, PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 
-import { type BackgroundRunHost } from '../../background-run/background-run.types';
 import { LogLevel, type FrontMcpConfigInput } from '../../common';
-import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { FrontMcpInstance, type FetchHandlerHostOptions } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { createWebFetchHandler, type WebFetchHandler } from '../../transport/web-fetch-handler';
 
@@ -56,13 +55,14 @@ export const TEST_CLIENT_INFO = { name: 'spec-client', version: '1.0.0' };
 
 export async function createTestFetchServer(
   config: FrontMcpConfigInput,
-  host?: { backgroundRuns?: BackgroundRunHost },
+  host?: Pick<FetchHandlerHostOptions, 'clock' | 'backgroundRuns'>,
 ): Promise<TestFetchServer> {
   const instance = await FrontMcpInstance.createForGraph({ logging: { level: LogLevel.Off }, ...config }, host);
   const scope = instance.getScopes()[0] as Scope | undefined;
   if (!scope) {
     throw new Error('createTestFetchServer: the config produced no scope');
   }
+  if (host?.clock) await instance.emitProvidersReady();
   return { handler: createWebFetchHandler(scope), instance };
 }
 
