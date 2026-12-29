@@ -1,7 +1,14 @@
 import { resetRuntimeContext } from '@frontmcp/utils';
 
 import { SessionSecretRequiredError } from '../../../errors/auth-internal.errors';
-import { decryptSessionJson, encryptJson, getKey, resetCachedKey, safeDecrypt } from '../session-crypto.utils';
+import {
+  decryptSessionJson,
+  encryptJson,
+  getKey,
+  isSessionSecretConfigured,
+  resetCachedKey,
+  safeDecrypt,
+} from '../session-crypto.utils';
 
 /**
  * Session Crypto Utils Tests
@@ -63,6 +70,14 @@ describe('session-crypto.utils', () => {
 
     it('should throw SessionSecretRequiredError in production without secret', () => {
       process.env['NODE_ENV'] = 'production';
+      expect(() => getKey()).toThrow(SessionSecretRequiredError);
+    });
+
+    it('should throw in production when the secret is only whitespace', () => {
+      process.env['NODE_ENV'] = 'production';
+      process.env['MCP_SESSION_SECRET'] = '   ';
+
+      expect(isSessionSecretConfigured()).toBe(false);
       expect(() => getKey()).toThrow(SessionSecretRequiredError);
     });
 

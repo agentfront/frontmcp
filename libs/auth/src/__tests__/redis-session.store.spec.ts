@@ -666,21 +666,16 @@ describe('RedisSessionStore', () => {
       expect(result).not.toBeNull();
     });
 
-    it('should handle session with tokens', async () => {
-      const storedSession = createValidStoredSession();
-      storedSession.tokens = {
-        slack: {
-          alg: 'A256GCM',
-          iv: 'base64iv',
-          tag: 'base64tag',
-          data: 'encryptedData',
-        },
+    it('opens a session stored by 1.x with provider tokens, and leaves them out', async () => {
+      const storedByVersion1 = {
+        ...createValidStoredSession(),
+        tokens: { slack: { alg: 'A256GCM', iv: 'base64iv', tag: 'base64tag', data: 'encryptedData' } },
       };
-      mockRedisClient.getex.mockResolvedValue(JSON.stringify(storedSession));
+      mockRedisClient.getex.mockResolvedValue(JSON.stringify(storedByVersion1));
 
       const result = await store.get('test-session-id');
-      expect(result).not.toBeNull();
-      expect(result?.tokens).toBeDefined();
+      expect(result).toMatchObject({ session: storedByVersion1.session });
+      expect(result).not.toHaveProperty('tokens');
     });
 
     it('should handle concurrent get requests', async () => {

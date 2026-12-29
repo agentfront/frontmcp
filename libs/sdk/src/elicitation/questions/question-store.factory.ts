@@ -3,7 +3,6 @@ import {
   createStorage,
   getEnv,
   getRuntimeContext,
-  lstat,
   mkdir,
   realpath,
   writeFile,
@@ -17,12 +16,12 @@ import { type PersistentQuestionsStorage } from '../../common/types/options/elic
 import { findReplaceableDirectory } from '../../server/security/replaceable-directory';
 import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { getElicitationSecret } from '../store/elicitation-encryption';
+import { otherUsersAccessTo } from '../store/sqlite-privacy';
 import { InvalidQuestionStoreError } from './question.errors';
 import { QuestionStore } from './question.store';
 
 const OWNER_ONLY_DIRECTORY = 0o700;
 const OWNER_ONLY_FILE = 0o600;
-const GROUP_OR_OTHER_ACCESS = 0o077;
 
 /** The feed of a Cloudflare store: a request on a Worker cannot wake another, so waiting calls and pages read again. */
 const NO_CHANGE_FEED: ChangeFeed = {
@@ -134,14 +133,7 @@ async function assertNoOtherUserCanReplace(home: string): Promise<void> {
 }
 
 async function assertOwnerOnlyFile(file: string): Promise<void> {
-  const stats = await lstat(file);
-  const reason = !stats.isFile()
-    ? 'it is not a regular file'
-    : stats.uid !== process.getuid?.()
-      ? `it belongs to another user (uid ${stats.uid})`
-      : stats.mode & GROUP_OR_OTHER_ACCESS
-        ? 'the group or others can read it'
-        : undefined;
+  const reason = await otherUsersAccessTo(file);
   if (reason) {
     throw new InvalidQuestionStoreError(`refusing the default store ${file}: ${reason}; make it owner-only (0600)`);
   }

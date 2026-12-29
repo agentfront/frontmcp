@@ -6766,3 +6766,82 @@ class DeskApp {}
 ```
 
 **Automatic fix:** no
+
+## BC2-370: Stored questions need a secret in production
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A server with `elicitation.enabled` that keeps its questions where others could read them needs a secret in production, which encrypts the questions and the answers there: in Redis or Upstash, also one found only through environment variables such as `REDIS_URL`, in D1, in a Durable Object, or in a SQLite file that another user can read or replace, or in whose folder another user can write, such as `/tmp`. Without one it does not start: `the redis store needs a secret in production, ...`. In 1.x it stored them unencrypted, and said so only in an info log. The same holds for `elicitation.persistent`. A SQLite file needs no secret when only the user of the server can read and replace it, as with the files the server creates, or when `sqlite.encryption.secret` encrypts its values. On Windows, where a file has no mode that tells, a file the server names needs one of the two.
+
+The secret is `MCP_ELICITATION_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, so a server that sets one of them changes nothing. Otherwise set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32`, the same value on every instance. A server that can lose open questions on a restart can keep them in memory instead, with `elicitation.store: false`. Persistent questions that were stored without a secret are not found once one is set: let the open ones be answered first, or the calls ask again.
+
+In development the server starts without a secret, and logs a warning.
+
+**Before:**
+
+```typescript
+elicitation: { enabled: true },
+redis: { host: 'cache.internal' },
+// no secret in the environment: questions and answers are stored unencrypted
+```
+
+**After:**
+
+```typescript
+elicitation: { enabled: true },
+redis: { host: 'cache.internal' },
+// environment: MCP_ELICITATION_SECRET=<openssl rand -hex 32>, the same on every instance
+```
+
+**Automatic fix:** no
+
+## BC2-371: A secret of only spaces counts as unset
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-codecall`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
+
+`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET`, and the token of `/metrics` (`FRONTMCP_METRICS_TOKEN`), count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.
+
+If a deployment has such a value, set a real secret. Sessions, waiting questions, event subscriptions and stored values from before do not open with it, and clients have to subscribe to events again.
+
+**Before:**
+
+```bash
+# used as the secret in 1.x
+MCP_SESSION_SECRET="   "
+```
+
+**After:**
+
+```bash
+# openssl rand -hex 32
+MCP_SESSION_SECRET="<64 hex digits>"
+```
+
+**Automatic fix:** no
+
+## BC2-372: Session types no longer have a place for provider tokens
+
+**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low
+
+The type `StatelessSessionJwtPayload` and the field `tokens` of `StoredSession` (and of `storedSessionSchema`) are removed. No server wrote or read them: the tokens of a user's providers are kept in the token store, each encrypted on its own, and never in a session or its id.
+
+Remove the import and the field. A tool gets a provider's token with `this.orchestration.getToken('<provider>')`.
+
+**Before:**
+
+```typescript
+import type { StatelessSessionJwtPayload, StoredSession } from '@frontmcp/auth';
+
+function providerTokensOf(session: StoredSession) {
+  return session.tokens;
+}
+```
+
+**After:**
+
+```typescript
+// in a tool
+const token = await this.orchestration.getToken('google');
+```
+
+**Automatic fix:** no

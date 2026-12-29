@@ -394,6 +394,7 @@ export {
   isProduction,
   isDevelopment,
   getEnvFlag,
+  secretFromEnv,
   isDebug,
   setEnv,
   isEdgeRuntime,

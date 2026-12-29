@@ -2881,5 +2881,38 @@
     "old": "// 1.x: answers success, but the job never runs\nregister_job({ name: 'greet', script: \"return { text: 'Hello' };\" });",
     "new": "// 2.0\n@Job({ name: 'greet', inputSchema: {}, outputSchema: { text: z.string() } })\nclass GreetJob extends JobContext {\n  async execute() {\n    return { text: 'Hello' };\n  }\n}\n\n@App({ name: 'desk', jobs: [GreetJob] })\nclass DeskApp {}",
     "migration": "In 1.x, with `jobs.allowDynamicRegistration: true`, `register_job` took a script and answered `success: true`, but the job never ran: each `execute_job` of it failed with `TOOL_EXECUTION_ERROR` (`DYNAMIC_JOB_DIRECT_EXECUTION` in a release candidate of 2.0). In 2.0 a job is declared in code, and a script is refused where it is given. `register_job` answers `SCRIPT_JOB_NOT_SUPPORTED` with what to use instead, and `scope.jobs.registerDynamic()` throws `ScriptJobNotSupportedError`. A script in the `jobs` of an app or a server stops the start.\n\nThese are removed: the tools `update_job` and `remove_job` with their classes `UpdateJobTool` and `RemoveJobTool`, `scope.jobs.removeDynamic()`, the errors `DynamicJobDirectExecutionError` and `EnclaveExecutionError`, the types `JobKind.DYNAMIC` and `JobDynamicRecord`, and `saveDefinition`, `getDefinition`, `listDefinitions` and `removeDefinition` of the type `JobDefinitionStore`. `@frontmcp/sdk` no longer names `@enclave-vm/core` as an optional peer (BC2-196). Unchanged: `register_workflow`, `update_workflow` and `remove_workflow`, which work with the jobs of the server, and `jobs.allowDynamicRegistration`, which turns the first two on.\n\nTo change: declare the job as a class with `@Job`. To let an agent write and run scripts, use the CodeCall plugin (`@frontmcp/plugin-codecall`), which runs them in a sandbox. To let an agent put existing jobs together, keep `register_workflow`."
+  },
+  {
+    "id": "BC2-370",
+    "title": "Stored questions need a secret in production",
+    "package": "@frontmcp/sdk",
+    "category": "change",
+    "severity": "medium",
+    "since": "2.0.0",
+    "old": "elicitation: { enabled: true },\nredis: { host: 'cache.internal' },\n// no secret in the environment: questions and answers are stored unencrypted",
+    "new": "elicitation: { enabled: true },\nredis: { host: 'cache.internal' },\n// environment: MCP_ELICITATION_SECRET=<openssl rand -hex 32>, the same on every instance",
+    "migration": "A server with `elicitation.enabled` that keeps its questions where others could read them needs a secret in production, which encrypts the questions and the answers there: in Redis or Upstash, also one found only through environment variables such as `REDIS_URL`, in D1, in a Durable Object, or in a SQLite file that another user can read or replace, or in whose folder another user can write, such as `/tmp`. Without one it does not start: `the redis store needs a secret in production, ...`. In 1.x it stored them unencrypted, and said so only in an info log. The same holds for `elicitation.persistent`. A SQLite file needs no secret when only the user of the server can read and replace it, as with the files the server creates, or when `sqlite.encryption.secret` encrypts its values. On Windows, where a file has no mode that tells, a file the server names needs one of the two.\n\nThe secret is `MCP_ELICITATION_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, so a server that sets one of them changes nothing. Otherwise set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32`, the same value on every instance. A server that can lose open questions on a restart can keep them in memory instead, with `elicitation.store: false`. Persistent questions that were stored without a secret are not found once one is set: let the open ones be answered first, or the calls ask again.\n\nIn development the server starts without a secret, and logs a warning."
+  },
+  {
+    "id": "BC2-371",
+    "title": "A secret of only spaces counts as unset",
+    "package": "@frontmcp/sdk, @frontmcp/auth, @frontmcp/plugin-codecall, @frontmcp/plugin-remember",
+    "category": "change",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "# used as the secret in 1.x\nMCP_SESSION_SECRET=\"   \"",
+    "new": "# openssl rand -hex 32\nMCP_SESSION_SECRET=\"<64 hex digits>\"",
+    "migration": "`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET`, and the token of `/metrics` (`FRONTMCP_METRICS_TOKEN`), count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.\n\nIf a deployment has such a value, set a real secret. Sessions, waiting questions, event subscriptions and stored values from before do not open with it, and clients have to subscribe to events again."
+  },
+  {
+    "id": "BC2-372",
+    "title": "Session types no longer have a place for provider tokens",
+    "package": "@frontmcp/auth",
+    "category": "removal",
+    "severity": "low",
+    "since": "2.0.0",
+    "old": "import type { StatelessSessionJwtPayload, StoredSession } from '@frontmcp/auth';\n\nfunction providerTokensOf(session: StoredSession) {\n  return session.tokens;\n}",
+    "new": "// in a tool\nconst token = await this.orchestration.getToken('google');",
+    "migration": "The type `StatelessSessionJwtPayload` and the field `tokens` of `StoredSession` (and of `storedSessionSchema`) are removed. No server wrote or read them: the tokens of a user's providers are kept in the token store, each encrypted on its own, and never in a session or its id.\n\nRemove the import and the field. A tool gets a provider's token with `this.orchestration.getToken('<provider>')`."
   }
 ]

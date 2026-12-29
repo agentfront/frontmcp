@@ -104,7 +104,7 @@ function nowSec(): number {
 
 /**
  * Validates an existing session header OR creates a fresh one.
- * - Valid: nodeId matches local, authSig matches current Authorization
+ * - Valid: it decrypts, and authSig matches the current Authorization
  * - On any mismatch/decrypt error → generate new
  */
 export function parseSessionHeader(

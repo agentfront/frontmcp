@@ -60,7 +60,7 @@ export { clientAssertionAudiences, clientAssertionIssuers } from './client-asser
 export type { ClientAssertionAddress, ClientAssertionEndpoint } from './client-assertion-audience.utils';
 export { ambiguousAudienceHosts, requestChosenAudienceHosts } from './transparent-audience.utils';
 export type { TransparentAudienceConfig } from './transparent-audience.utils';
-export { secretFromEnv } from './secret-env';
+export { secretFromEnv } from '@frontmcp/utils';
 export {
   grantTimeClaims,
   grantTimesOfToken,
