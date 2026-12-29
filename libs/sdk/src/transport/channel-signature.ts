@@ -32,7 +32,7 @@ interface SentStamp {
 }
 
 /** The channels whose messages are signed, each with its own key. */
-export type SignedChannel = 'session-end' | 'relay';
+export type SignedChannel = 'session-end' | 'relay' | 'session-messages';
 
 /** The key of a channel, derived from the session secret this deployment shares. */
 export function deriveChannelKey(channel: SignedChannel): Uint8Array {

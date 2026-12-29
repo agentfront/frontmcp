@@ -10,6 +10,7 @@ import {
 } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import { sharedStorageOf, type CloudflareStoreOptions } from '../../common/metadata/shared-store.metadata';
 import { type JobDefinitionStore } from './job-definition.interface';
 import { refuseUpstashJobStore } from './job-state-store.factory';
 import { MemoryJobDefinitionStore } from './memory-job-definition.store';
@@ -37,7 +38,7 @@ const noopLogger = {
   },
 } as unknown as FrontMcpLogger;
 
-export interface JobDefinitionStoreOptions {
+export interface JobDefinitionStoreOptions extends CloudflareStoreOptions {
   redis?: {
     provider?: string;
     host?: string;
@@ -58,12 +59,13 @@ export interface JobDefinitionStoreOptions {
 
 export interface JobDefinitionStoreResult {
   store: JobDefinitionStore;
-  type: 'redis' | 'memory' | 'sqlite';
+  type: 'memory' | NonNullable<CloudflareStoreOptions['type']>;
 }
 
 /**
- * Factory function to create a JobDefinitionStore: SQLite when `sqlite` is set (a mistake in it fails,
- * with no fallback), then Redis, falling back to memory when the Redis client cannot be created.
+ * Factory function to create a JobDefinitionStore: Cloudflare D1 or a Durable Object when `type` names it, or SQLite
+ * when `sqlite` is set (a mistake in either fails, with no fallback), then Redis, falling back to memory when the
+ * Redis client cannot be created.
  */
 export async function createJobDefinitionStore(
   options?: JobDefinitionStoreOptions,
@@ -72,14 +74,10 @@ export async function createJobDefinitionStore(
   const keyPrefix = options?.keyPrefix ?? 'mcp:jobs:def:';
   const effectiveLogger = logger ?? noopLogger;
 
-  if (options?.sqlite) {
-    const storage = await createStorage({
-      type: 'sqlite',
-      sqlite: options.sqlite,
-      prefix: keyPrefix,
-      fallback: 'error',
-    });
-    return { store: new StorageJobDefinitionStore(storage), type: 'sqlite' };
+  const sharedStorage = options && sharedStorageOf(options);
+  if (sharedStorage) {
+    const storage = await createStorage({ ...sharedStorage, prefix: keyPrefix, fallback: 'error' });
+    return { store: new StorageJobDefinitionStore(storage), type: sharedStorage.type };
   }
 
   if (options?.redis) {

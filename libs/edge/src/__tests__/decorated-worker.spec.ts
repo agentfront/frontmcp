@@ -5,9 +5,11 @@ import { createDecoratedWorker } from '../decorated-worker';
 
 const createFetchHandler = jest.fn();
 const createForGraph = jest.fn();
+const tick = jest.fn(async (_env: unknown) => undefined);
 const getServerlessConfig = jest.fn();
 const buildPersistentWebStandardMcp = jest.fn();
 const runHttpRequestFlowWeb = jest.fn();
+const handedOverWork = jest.fn();
 
 jest.mock('@frontmcp/sdk', () => {
   const { applyProductionThrottle, createDeferredServerBuild, describeConfigIssues, startupFailureResponse } =
@@ -22,9 +24,13 @@ jest.mock('@frontmcp/sdk', () => {
     getServerlessConfig: () => getServerlessConfig(),
     buildPersistentWebStandardMcp: (...args: unknown[]) => buildPersistentWebStandardMcp(...args),
     runHttpRequestFlowWeb: (...args: unknown[]) => runHttpRequestFlowWeb(...args),
+    handedOverWork: (...args: unknown[]) => handedOverWork(...args),
     createDeferredServerBuild,
     describeConfigIssues,
     startupFailureResponse,
+    ServerClock: class {
+      readonly tick = tick;
+    },
   };
 });
 
@@ -79,6 +85,24 @@ describe('createDecoratedWorker', () => {
 
     expect(await (await worker.fetch(new Request('https://w.example.com/mcp'), env)).text()).toBe('served');
     expect(worker.StorageDurableObject).toBe(StorageDurableObject);
+    setWorkerBindings({});
+  });
+
+  it('has a scheduled entry with a clock alone, which ticks on the server that requests reach', async () => {
+    createFetchHandler.mockResolvedValue(async () => new Response('served'));
+    const env = { FRONTMCP_DB: {} };
+    const worker = createDecoratedWorker({ clock: { store: { type: 'cloudflare-d1' } } });
+
+    await worker.scheduled?.({ cron: '* * * * *' }, env);
+    expect(createFetchHandler).toHaveBeenCalledTimes(1);
+    await worker.fetch(new Request('https://w.example.com/mcp'), env);
+
+    expect(tick).toHaveBeenCalledTimes(1);
+    expect(tick).toHaveBeenCalledWith(env);
+    expect(createFetchHandler).toHaveBeenCalledTimes(1);
+    expect(createFetchHandler.mock.calls[0][1].clock).toMatchObject({ tick });
+    expect(workerBinding('FRONTMCP_DB')).toBe(env.FRONTMCP_DB);
+    expect(createDecoratedWorker().scheduled).toBeUndefined();
     setWorkerBindings({});
   });
 
@@ -167,12 +191,37 @@ describe('createDecoratedWorker', () => {
     );
 
     expect(await response.text()).toBe('session reply');
-    expect(createForGraph).toHaveBeenCalledWith(serverConfig);
+    expect(createForGraph).toHaveBeenCalledWith(serverConfig, { clock: undefined, backgroundRuns: undefined });
     expect(emitProvidersReady).toHaveBeenCalledTimes(1);
     expect(bridgeEnv).toHaveBeenCalledWith(env);
     expect(buildPersistentWebStandardMcp).toHaveBeenCalledWith(
       scope,
       expect.objectContaining({ sessionId: 'session-2' }),
     );
+  });
+
+  it('hands the background runs of the Worker, its sessions and its runs over to the objects of `runs`', async () => {
+    const scopes = [{ id: 'primary' }, { id: 'admin' }];
+    createFetchHandler.mockResolvedValue(async () => new Response('served'));
+    createForGraph.mockResolvedValue({
+      getPrimaryScope: () => scopes[0],
+      getScopes: () => scopes,
+      emitProvidersReady: jest.fn(),
+    });
+    handedOverWork.mockResolvedValue({ endUnfinished: jest.fn() });
+    const worker = createDecoratedWorker({ runs: { binding: 'DESK_RUNS' } });
+    const env = { DESK_RUNS: { idFromName: jest.fn(), get: jest.fn() } };
+
+    await worker.fetch(new Request('https://w.example.com/mcp'), env);
+    const [, { backgroundRuns }] = createFetchHandler.mock.calls[0];
+    expect(() => backgroundRuns.assertReady()).not.toThrow();
+
+    const address = { runId: 'task-1', handOver: 1 };
+    const storage = { get: async () => ({ phase: 'started', run: address }), deleteAll: jest.fn() };
+    await new worker.RunDurableObject({ id: 'object', storage }, env).alarm();
+
+    expect(createForGraph).toHaveBeenCalledWith(serverConfig, { backgroundRuns });
+    expect(handedOverWork).toHaveBeenCalledWith({ scopes, platformEnv: env }, address);
+    expect(storage.deleteAll).toHaveBeenCalledTimes(1);
   });
 });

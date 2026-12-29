@@ -47,18 +47,23 @@ import {
   createDeferredServerBuild,
   createWebFetchHandler,
   FrontMcpInstance,
+  ServerClock,
   startupFailureResponse,
   type FetchHandlerCtx,
+  type GraphHostOptions,
   type SkillIndexCache,
   type WebFetchHandler,
 } from '@frontmcp/sdk';
 import { setWorkerBindings } from '@frontmcp/utils';
 
 import { StorageDurableObject } from './auth-store';
+import { DEFAULT_CLOCK_CRON, type EdgeClockOptions } from './clock';
 import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import { buildManagedOpenApiPluginOptions, type ManagedEdgeOptions } from './managed';
 import { PushReplayDurableObject, resolvePushReplayStore, type EdgePushReplayStore } from './push-replay';
+import { createEdgeRunDurableObject, createEdgeRunHost, DEFAULT_RUNS_BINDING } from './run-host';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
+import { createEdgeSessionMessageSender, noticeWithoutNotifications } from './session-messages';
 import { kvSkillIndexCacheFromEnv, type EdgeSkillIndexCacheFactory } from './skill-index-cache';
 import { logStartFailure } from './start-failure';
 
@@ -92,6 +97,7 @@ export {
   type CloudflareDurableObjectAdapterOptions,
   type CloudflareKvAdapterOptions,
 } from '@frontmcp/utils';
+export { DEFAULT_CLOCK_CRON, type EdgeClockOptions } from './clock';
 export type { ManagedEdgeConfirmOptions, ManagedEdgeOptions } from './managed';
 export { buildManagedOpenApiPluginOptions } from './managed';
 export {
@@ -273,6 +279,28 @@ export type EdgeMcpConfig = BaseConfig & {
    */
   sessions?: { binding?: string };
   /**
+   * Do the work that **no request starts**, each time a Cron Trigger calls {@link EdgeMcp.scheduled}: the server's
+   * duties, the runs of scheduled workflows (with `runs`), the webhook deliveries of events that are due again, expired
+   * event subscriptions, and job runs whose isolate stopped. Write the trigger into `wrangler.toml` as
+   * `[triggers] crons = ["* * * * *"]`, with the expression of `clock.cron`. `clock.store` names the D1 database or
+   * Durable Object that keeps which work was taken. When omitted, that work waits for a request, and duties and
+   * scheduled workflows don't run.
+   */
+  clock?: EdgeClockOptions;
+  /**
+   * Run **background tasks, jobs and workflows**, each run in a Durable Object of its own, as a Worker ends with its
+   * answer. Export the returned {@link EdgeMcp.RunDurableObject} and bind it in `wrangler.toml` under this `binding`
+   * name (default `FRONTMCP_RUNS`). Needs `tasks.storage` or `jobs.store` in D1 or a Durable Object, and
+   * `MCP_SESSION_SECRET`. A run takes at most 14 minutes. When omitted, nothing runs in the background.
+   */
+  runs?: { binding?: string };
+  /**
+   * Tell the clients of `sessions` what happens in another place than their session's Durable Object: the status,
+   * progress and log lines of the background tasks (`runs`) they started arrive on the stream they have open. When
+   * omitted, they read a task with `tasks/get`.
+   */
+  notifications?: Record<string, never>;
+  /**
    * Enable a **KV-backed skill search-index cache** for fast cold starts. The
    * built TF-IDF/BM25 index (embeddings + IDF model) is persisted to a Cloudflare
    * KV namespace keyed by a content hash of the indexed skills, so a cold start
@@ -333,12 +361,15 @@ async function wireSkillIndexCache(scope: Scope, config: EdgeMcpConfig, env: unk
 export interface EdgeMcp {
   fetch: (request: Request, env?: unknown, ctx?: unknown) => Promise<Response>;
   /**
-   * Cloudflare **Cron Trigger** entrypoint — present only in managed mode.
+   * Cloudflare **Cron Trigger** entrypoint — present only in managed mode and with `clock`.
    * Wire a `[triggers] crons = ["*&#47;5 * * * *"]` in `wrangler.toml` and
    * the runtime calls this on schedule; it pulls a fresh bundle and hot-swaps
    * it (Workers have no background timers, so this replaces internal polling).
    * It throws, so the run counts as failed, when the bundle it pulled is
    * refused or the pull fails, also when the cached bundle serves instead.
+   *
+   * With `clock`, it does the work that is due, and throws when some of it failed. In managed mode, only the
+   * trigger with the expression of `clock.cron` does that, and every other one pulls the bundle.
    */
   scheduled?: (event?: unknown, env?: unknown, ctx?: unknown) => Promise<void>;
   /**
@@ -353,6 +384,17 @@ export interface EdgeMcp {
    * ```
    */
   SessionDurableObject: new (state: unknown, env: unknown) => { fetch(request: Request): Promise<Response> };
+  /**
+   * The **Durable Object class** of the background runs, with `runs`. Re-export it from the worker entry and bind it
+   * in `wrangler.toml` (with a migration):
+   *
+   * ```ts
+   * const mcp = createEdgeMcp({ ..., runs: {} });
+   * export default mcp;
+   * export const FrontMcpRun = mcp.RunDurableObject;
+   * ```
+   */
+  RunDurableObject: ReturnType<typeof createEdgeRunDurableObject>;
   /**
    * The **Durable Object class** that keeps the push tokens' `jti`s, with
    * `managed.enableWebhook`. Re-export it from the worker entry and bind it under
@@ -397,14 +439,28 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
   // that resolves a binding from the per-request `env` (CF bindings don't exist
   // at module-eval). Shared between `fetch` and `scheduled` via this closure.
   let controller: EdgeRefreshController | undefined;
+  const { clock: clockOptions } = config;
+  const newClock = () => clockOptions && new ServerClock(clockOptions);
+  const clock = newClock();
 
-  // `env` from the first request (fetch or scheduled) is what buildScope() uses
+  const runsBinding = config.runs?.binding ?? DEFAULT_RUNS_BINDING;
+  const backgroundRuns = config.runs && createEdgeRunHost(runsBinding);
+
+  // `env` from the first request (fetch or scheduled) is what buildServer() uses
   // to resolve the cache; the handler is built once (see `server` below), so it
-  // runs once. `buildScope` is ALSO called by the Durable Object (in its own
+  // runs once. `buildServer` is ALSO called by the Durable Object (in its own
   // isolate) to build a session-local scope.
-  const buildScope = async (env: unknown): Promise<Scope> => {
+  const buildServer = async (env: unknown, host: GraphHostOptions): Promise<{ scope: Scope; scopes: Scope[] }> => {
     assertExplicitAuth(config);
-    const { managed, sessions: _sessions, skillIndex: _skillIndex, ...rest } = config;
+    const {
+      managed,
+      sessions: _sessions,
+      runs: _runs,
+      notifications: _notifications,
+      skillIndex: _skillIndex,
+      clock: _clock,
+      ...rest
+    } = config;
     // The edge serves via the web-fetch handler, NOT an HTTP listen server, so
     // tell the scope `serve: false`. That selects the no-op `FrontMcpServer`
     // provider instead of `FrontMcpServerInstance` — which would otherwise be
@@ -441,28 +497,33 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       } as BaseConfig;
     }
 
-    const instance = await FrontMcpInstance.createForGraph(frontmcpConfig);
+    const instance = await FrontMcpInstance.createForGraph(frontmcpConfig, { ...host, backgroundRuns });
     const scope = instance.getPrimaryScope() as Scope | undefined;
     if (!scope) {
       throw new Error('createEdgeMcp: the config produced no scope — declare an app/tool or `managed`.');
     }
     // Fast cold start: restore (or build + persist) the skill search index from
     // KV before the handler serves traffic. Runs for the worker isolate AND each
-    // session Durable Object isolate (both call buildScope), all sharing one KV.
+    // session Durable Object isolate (both call buildServer), all sharing one KV.
     await wireSkillIndexCache(scope, config, env);
     await instance.emitProvidersReady();
-    return scope;
+    return { scope, scopes: instance.getScopes() as Scope[] };
   };
+  const buildScope = async (env: unknown, host: GraphHostOptions): Promise<Scope> =>
+    (await buildServer(env, host)).scope;
 
   // Stateful sessions (Durable Object): when configured, MCP requests are routed
   // to a per-session DO so the GET notification stream + server push work. The
   // router falls back to stateless handling if the binding isn't bound in `env`.
-  const sessionRouter = config.sessions
-    ? createEdgeSessionRouter(config.sessions.binding ?? DEFAULT_SESSION_BINDING)
-    : undefined;
+  const sessionsBinding = config.sessions && (config.sessions.binding ?? DEFAULT_SESSION_BINDING);
+  const sessionRouter = sessionsBinding ? createEdgeSessionRouter(sessionsBinding) : undefined;
+  const newSessionMessages = () =>
+    config.notifications && sessionsBinding ? createEdgeSessionMessageSender(sessionsBinding) : undefined;
+  const notice = noticeWithoutNotifications(config);
 
   const build = async (env: unknown): Promise<WebFetchHandler> => {
-    const scope = await buildScope(env);
+    const scope = await buildScope(env, { clock });
+    if (notice) scope.logger.info(notice);
     // The web-fetch handler derives entryPath / cors / sse from the scope's
     // `http` + `transport` config (same surface the decorator path uses). The
     // sessionRouter (if any) routes MCP requests to the Durable Object.
@@ -510,14 +571,28 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     },
     // The DO builds its own session-local scope (in its isolate) via buildScope,
     // and bridges `env`→`process.env` the same way the worker does.
-    SessionDurableObject: createEdgeSessionDurableObject(buildScope, bridgeEnvToProcessEnv),
+    // The clock of a Durable Object never ticks: the Worker's does the work of all of them.
+    SessionDurableObject: createEdgeSessionDurableObject(
+      (env) => buildScope(env, { clock: newClock() }),
+      bridgeEnvToProcessEnv,
+    ),
+    RunDurableObject: createEdgeRunDurableObject(
+      runsBinding,
+      async (env) => (await buildServer(env, { clock: newClock(), sessionMessages: newSessionMessages() })).scopes,
+      bridgeEnvToProcessEnv,
+    ),
     PushReplayDurableObject,
     StorageDurableObject,
   };
 
-  if (config.managed) {
-    mcp.scheduled = async (_event?: unknown, env?: unknown): Promise<void> => {
+  if (config.managed || clock) {
+    mcp.scheduled = async (event?: unknown, env?: unknown): Promise<void> => {
       bridgeEnvToProcessEnv(env);
+      const { cron } = Object(event) as { cron?: unknown };
+      if (clock && (!config.managed || cron === (clockOptions?.cron ?? DEFAULT_CLOCK_CRON))) {
+        await ensureHandler(env);
+        return clock.tick(env);
+      }
       // Ensure the scope is built (which resolves the cache from `env` and
       // attaches the plugin's scheduler to the controller), then pull + hot-swap.
       // A run that builds it only starts the bundle sync: its first pull is this run's pull.

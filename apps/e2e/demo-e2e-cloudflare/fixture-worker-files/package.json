@@ -1,0 +1,6 @@
+{
+  "name": "cf-worker-files-fixture",
+  "version": "0.0.0",
+  "private": true,
+  "type": "commonjs"
+}

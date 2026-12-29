@@ -12,6 +12,7 @@ import AppRegistry from '../app/app.registry';
 import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
+import { dpopOptionsOf } from '../auth/dpop-binding';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
 import { layoutScopeOf, signInIssuerOf, userStoreIssuerOf } from '../auth/user-store-issuer';
@@ -55,13 +56,14 @@ import { EVENT_PUBLISHER } from '../common/tokens/event.tokens';
 import { resolveDefaultSqlitePath, type SqliteOptionsInput } from '../common/types/options/sqlite';
 import { createHeaderForwarder } from '../common/utils/forward-headers.utils';
 import { resolveEntryPath } from '../common/utils/path.utils';
-import { sessionKeysPrefix } from '../common/utils/server-keys.utils';
+import { chosenKeyPrefix, serverKeyPart, sessionKeysPrefix } from '../common/utils/server-keys.utils';
 import { lookupTool } from '../common/utils/tool-lookup.utils';
 import CompleteFlow from '../completion/flows/complete.flow';
 import { FrontMcpContextProvider, FrontMcpContextStorage } from '../context';
 import { proxyTrustOf } from '../context/metadata.utils';
 import type { ElicitationStore } from '../elicitation';
 import type { PersistentQuestions } from '../elicitation/questions/question-scope.helper';
+import type { ElicitationStoreResult } from '../elicitation/store/elicitation-store.factory';
 import { FlowExitedWithoutOutputError, InternalMcpError, InvalidToolUiConfigError } from '../errors';
 import { PluginConfiguredTwiceError, UnenforcedMetadataError } from '../errors/plugin.errors';
 import type EventRegistry from '../event/event.registry';
@@ -69,6 +71,7 @@ import { normalizeEvent } from '../event/event.utils';
 import type { FileTransfers } from '../files/file-transfers';
 import FlowRegistry from '../flows/flow.registry';
 import { assertEntryAuthorities, type EntryAuthorities } from '../front-mcp/authorities-rules.check';
+import { backgroundRunHostOf } from '../front-mcp/background-run-host.flag';
 import { isEntryServer, isJobWorker } from '../front-mcp/detached-job.flag';
 import { isDirectOnly } from '../front-mcp/direct-only.flag';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
@@ -105,9 +108,11 @@ import {
   serveSkillMethods,
 } from '../skill/skill-scope.helper';
 import SkillRegistry from '../skill/skill.registry';
+import { isCloudflareStorage } from '../storage/cloudflare-storage';
 import { isEntryEnabled, switchesOf } from '../surface/entry-enabled';
 import { LiveSurface } from '../surface/live-surface';
 import type { InProcessTaskRunner, TaskRegistry, TaskStore, TaskStoreResult } from '../task';
+import type { HandedOverTasks } from '../task/helpers/handed-over-tasks';
 import { takeRunLimits } from '../task/helpers/run-limits';
 import { resolvesToUpstashTaskBackend } from '../task/store/task-backend.utils';
 import type { IdempotencyLedger } from '../tool/idempotency/idempotency-ledger';
@@ -247,7 +252,7 @@ export class Scope extends ScopeEntry {
   private idempotencySqlite?: SqliteOptionsInput & { path: string };
   private idempotencyLedgerPromise?: Promise<IdempotencyLedger>;
   /** Backend type for the elicitation store (used by the orphan-sqlite WARN guard). */
-  private elicitationBackendType?: 'memory' | 'redis' | 'upstash' | 'sqlite' | 'auto';
+  private elicitationBackendType?: ElicitationStoreResult['type'];
   private _persistentQuestions?: PersistentQuestions;
 
   /** The MCP files extension, when `files` is set. */
@@ -553,13 +558,16 @@ export class Scope extends ScopeEntry {
             : undefined;
           const onEdgeRuntime = isEdgeRuntime();
           // Checked before either store opens: on an edge runtime, persistent questions fail startup with the reason.
-          // A Redis named only for persistent questions keeps the elicitation state too; other question stores (memory,
-          // sqlite) stay theirs alone.
+          // A Redis named only for persistent questions keeps the elicitation state too, and on an edge runtime so does
+          // a Cloudflare store; other question stores (memory, sqlite) stay theirs alone.
           const questionsStorage = questionsHelper?.persistentQuestionsSettings(persistent, onEdgeRuntime).storage;
-          const questionsRedis =
-            !elicitationInMemory && !elicitationRedis && questionsStorage?.type === 'redis'
-              ? questionsStorage
-              : undefined;
+          const isSharedStorage =
+            questionsStorage?.type === 'redis' || (onEdgeRuntime && isCloudflareStorage(questionsStorage?.type));
+          const sharedStorage =
+            !elicitationInMemory && !elicitationRedis && isSharedStorage ? questionsStorage : undefined;
+          // Servers that share a store keep their elicitation state apart, unless the host chose the prefix
+          const keyPrefix =
+            chosenKeyPrefix(elicitationRedis?.keyPrefix) ?? `mcp:elicit:${serverKeyPart(this.metadata.info.name)}:`;
           const { createElicitationStore } = await import('../elicitation/store/elicitation-store.factory.js');
           const {
             store: elicitStore,
@@ -567,9 +575,9 @@ export class Scope extends ScopeEntry {
             storage: elicitStorage,
           } = await createElicitationStore({
             redis: elicitationRedis,
-            storage: elicitationInMemory ? { type: 'memory' } : questionsRedis,
+            storage: elicitationInMemory ? { type: 'memory' } : sharedStorage,
             sqlite: elicitationSqlite,
-            keyPrefix: elicitationRedis?.keyPrefix ?? 'mcp:elicit:',
+            keyPrefix,
             logger: this.logger,
             isEdgeRuntime: onEdgeRuntime,
           });
@@ -646,15 +654,15 @@ export class Scope extends ScopeEntry {
     // throws without a distributed store — because that was a real request.
     const hasDistributedTaskBackend = Boolean(tasksSharedStorage ?? tasksConfig?.redis ?? serverRedisForTasks);
     const onEdgeRuntime = isEdgeRuntime();
-    const tasksUnavailableOnEdge = onEdgeRuntime && !hasDistributedTaskBackend && !tasksExplicitlyEnabled;
-    if (tasksUnavailableOnEdge) {
-      this.logger.info(
-        '[tasks] Background tasks are unavailable on this edge/serverless runtime: the in-process ' +
-          'runner cannot continue past the HTTP response, and an in-memory store is not shared between ' +
-          'isolates. Serving without tasks. Do the work in the call, send it to a queue, or run the server ' +
-          'on a long-lived Node process.',
-      );
-    }
+    const backgroundRunHost = backgroundRunHostOf(this.metadata);
+    const tasksNeedRunHost = onEdgeRuntime || backgroundRunHost !== undefined;
+    const tasksUnavailableOnEdge =
+      tasksNeedRunHost && !tasksExplicitlyEnabled && !(backgroundRunHost && hasDistributedTaskBackend);
+    const handedOverTasksPromise = tasksNeedRunHost
+      ? import('../task/helpers/handed-over-tasks.js').then(({ handedOverTasksOf }) =>
+          handedOverTasksOf(this, backgroundRunHost, hasDistributedTaskBackend),
+        )
+      : undefined;
 
     // The redis option's Upstash store runs without pub/sub, so it cannot back tasks. Unless tasks
     // were explicitly requested, skip them instead of crashing startup (#646).
@@ -677,21 +685,17 @@ export class Scope extends ScopeEntry {
     const useCliRunner = !isTaskWorker && tasksConfig?.runner === 'cli';
     let taskModule: typeof import('../task/task-scope.runtime.js') | undefined;
     let cliTaskRunner: typeof import('../task/helpers/cli-task-runner.js').CliTaskRunner | undefined;
+    let handedOverTasks: HandedOverTasks | undefined;
     const tasksPromise = shouldInitTasks
       ? (async () => {
+          handedOverTasks = await handedOverTasksPromise;
           taskModule = await import('../task/task-scope.runtime.js');
           if (useCliRunner) cliTaskRunner = (await import('../task/helpers/cli-task-runner.js')).CliTaskRunner;
-          const onEdge = onEdgeRuntime;
-          if (onEdge) {
-            const msg =
-              '[tasks] Background tasks are enabled on an edge/serverless runtime. ' +
-              'The in-process runner cannot continue past the HTTP response on this platform — ' +
-              'task bodies will not execute. Run on a long-lived Node process, or set `tasks.enabled: false`.';
-            if (tasksConfig?.strict) {
-              throw new Error(msg + ' (tasks.strict: true refuses startup)');
-            }
-            this.logger.warn(msg);
-          }
+          const chosenPrefix = tasksConfig?.keyPrefix ?? 'mcp:task:';
+          // In a Cloudflare store each endpoint of each server has its own tasks
+          const tasksKeyPrefix = isCloudflareStorage(tasksMemoryStorage?.type)
+            ? `${chosenPrefix}${serverKeyPart(JSON.stringify([this.metadata.info.name, this.id]))}:`
+            : chosenPrefix;
           const {
             store: taskStore,
             type: taskType,
@@ -700,9 +704,9 @@ export class Scope extends ScopeEntry {
             storage: tasksMemoryStorage,
             redis: tasksRedis,
             sqlite: tasksSqlite,
-            keyPrefix: tasksConfig?.keyPrefix ?? 'mcp:task:',
+            keyPrefix: tasksKeyPrefix,
             logger: this.logger,
-            isEdgeRuntime: onEdge,
+            isEdgeRuntime: onEdgeRuntime,
             listFrom: tasksConfig?.listFrom,
             maxTtlMs: tasksConfig?.maxTtlMs,
           });
@@ -749,20 +753,22 @@ export class Scope extends ScopeEntry {
                 'cannot share an in-memory store with this host.',
             );
           }
-          const runner = cliTaskRunner
-            ? new cliTaskRunner({
-                store: this._taskStore,
-                command: tasksConfig?.cliRunnerCommand,
-                logger: this.logger,
-                takeLimits: (record, { tool }) => takeRunLimits(this, record, tool),
-              })
-            : new tasks.InProcessTaskRunner({
-                scope: this as unknown as ConstructorParameters<typeof InProcessTaskRunner>[0]['scope'],
-                store: this._taskStore,
-                registry: this._taskRegistry,
-                notifier: new tasks.TaskNotifier(this.notificationService, this.logger),
-                logger: this.logger,
-              });
+          const localRunner = () =>
+            cliTaskRunner
+              ? new cliTaskRunner({
+                  store: this._taskStore as TaskStore,
+                  command: tasksConfig?.cliRunnerCommand,
+                  logger: this.logger,
+                  takeLimits: (record, { tool }) => takeRunLimits(this, record, tool),
+                })
+              : new tasks.InProcessTaskRunner({
+                  scope: this as unknown as ConstructorParameters<typeof InProcessTaskRunner>[0]['scope'],
+                  store: this._taskStore as TaskStore,
+                  registry: this._taskRegistry as TaskRegistry,
+                  notifier: new tasks.TaskNotifier(this.notificationService, this.logger),
+                  logger: this.logger,
+                });
+          const runner = handedOverTasks?.runnerOf(this._taskStore, this.taskBackendType) ?? localRunner();
           this._taskRegistry.setRunner(runner);
           this.logger.info(`[tasks] runner installed: ${runner.kind}`);
         }
@@ -790,7 +796,7 @@ export class Scope extends ScopeEntry {
     if (elicitationPromise) batch1.push(elicitationPromise);
     if (tasksPromise) batch1.push(tasksPromise);
     if (rateLimitPromise) batch1.push(rateLimitPromise);
-    await Promise.all(batch1);
+    await Promise.all([...batch1, handedOverTasksPromise]);
     if (this.metadata.authProvidersVault) {
       const { registerAuthProvidersVault } = await import('../auth/vault/auth-providers.providers.js');
       const closeVaultStorage = await registerAuthProvidersVault(
@@ -1099,6 +1105,16 @@ export class Scope extends ScopeEntry {
     this.pendingAppJobs.length = 0;
     this.jobsDecided = true;
     this.topLevelSqlite = resolvedTopLevelSqlite;
+
+    // A store named by a Worker binding is opened now, so a missing binding stops the start
+    const idempotencyStore = this.metadata.idempotency?.store;
+    if (idempotencyStore && isCloudflareStorage(idempotencyStore.type)) await this.idempotencyLedger();
+
+    // Where used DPoP proofs are kept is chosen now, so the log says when the server's instances don't share it
+    if (dpopOptionsOf(this.auth?.options)) {
+      const { dpopProofClaimsOf } = await import('../auth/dpop-claims.js');
+      dpopProofClaimsOf(this);
+    }
 
     // Initialize notification service after all registries are ready
     this.notificationService = new NotificationService(this);
@@ -1814,6 +1830,7 @@ export class Scope extends ScopeEntry {
       notifyFn,
       entryServer: isEntryServer(this.metadata),
       jobWorker: isJobWorker(this.metadata),
+      backgroundRunHost: backgroundRunHostOf(this.metadata),
     });
 
     this._scopeJobs = result.jobRegistry as JobRegistry;
@@ -1997,7 +2014,7 @@ export class Scope extends ScopeEntry {
    * Lazily initializes the store using the elicitation store factory:
    * - Redis: Uses RedisElicitationStore for distributed deployments
    * - In-memory: Uses InMemoryElicitationStore for single-node/dev
-   * - Edge runtime without Redis: Throws error (Edge functions are stateless)
+   * - Edge runtime without Redis: In-memory, for the session whose Durable Object runs the scope
    *
    * @see createElicitationStore for factory implementation details
    */
@@ -2006,13 +2023,14 @@ export class Scope extends ScopeEntry {
   }
 
   /**
-   * The store of `idempotent` tools' results, opened on the first call that needs it and closed with the scope. A
-   * failed open is tried again on the next call.
+   * The store of `idempotent` tools' results, closed with the scope: D1 and a Durable Object are opened at the start,
+   * any other on the first call that needs it. A failed open is tried again on the next call.
    */
   idempotencyLedger(): Promise<IdempotencyLedger> {
     this.idempotencyLedgerPromise ??= (async () => {
       const { openIdempotencyLedger } = await import('../tool/idempotency/idempotency-store.js');
       const { ledger, close } = await openIdempotencyLedger({
+        serverName: this.metadata.info.name,
         idempotency: this.metadata.idempotency,
         redis: this.metadata.redis,
         sqlite: this.idempotencySqlite,
@@ -2043,12 +2061,10 @@ export class Scope extends ScopeEntry {
     if (!options) return;
     const { checkFileArguments, setUpFileTransfers } = await import('../files/files-scope.helper.js');
     checkFileArguments(this.scopeTools.getTools(true), this.logger);
-    this._files = await setUpFileTransfers({
+    this._files = setUpFileTransfers({
+      scope: this,
       options,
       runtime: getRuntimeContext().runtime === 'browser' ? 'browser' : 'server',
-      redis: this.metadata.redis,
-      sqlite: this.topLevelSqlite,
-      logger: this.logger,
       entryPath: this.entryPath,
       routeBase: this.routeBase,
       registerRoutes:

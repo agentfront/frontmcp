@@ -74,6 +74,17 @@ describe('the people sign-in token at startup', () => {
     expect(await printedWith('stderr')).toBe(true);
   });
 
+  it("is never printed on an edge runtime, with startupToken: 'stderr' too, since its stderr is a log", async () => {
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'test';
+    try {
+      stderrIsTerminal(true);
+      expect(await printedWith('stderr')).toBe(false);
+      expect(await printedWith()).toBe(false);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
+  });
+
   it("is never printed with startupToken: 'off'", async () => {
     stderrIsTerminal(true);
     expect(await printedWith('off')).toBe(false);

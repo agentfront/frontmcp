@@ -6,6 +6,7 @@ import 'reflect-metadata';
 
 import { LoopbackTokenAuth } from '@frontmcp/auth';
 
+import { createTestD1Database } from '../../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { createTestFetchServer } from '../../../__test-utils__/helpers/mcp-20260728.helpers';
 import { App, HttpRoute, HttpRouteContext, LogLevel, type FrontMcpConfigInput } from '../../../common';
 import { ElicitationNotSupportedError } from '../../../errors';
@@ -213,6 +214,44 @@ describe('the question inbox', () => {
   });
 });
 
+describe('the question inbox on a Cloudflare store, which tells no other request of a change', () => {
+  it('answers the event stream with the current questions and ends it, so the page comes back for them', async () => {
+    const storage = { type: 'cloudflare-d1' as const, cloudflareD1: { database: createTestD1Database() } };
+    const { instance, handler } = await createTestFetchServer({
+      ...CONFIG,
+      elicitation: { enabled: true, persistent: { storage } },
+    });
+    const scope = instance.getScopes()[0] as Scope;
+    const { code } = await scope.providers.get(LoopbackTokenAuth).issueCode({ subject: 'principal:alice' });
+    const login = await handler(
+      new Request(`${ORIGIN}/_frontmcp/people/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: ORIGIN },
+        body: `code=${code}`,
+      }),
+    );
+    const headers = { Accept: 'text/event-stream', Cookie: (login.headers.get('set-cookie') ?? '').split(';')[0] };
+    const events = () => handler(new Request(`${ORIGIN}/_frontmcp/questions/events`, { headers }));
+
+    const before = await events();
+    await scope.persistentQuestions?.store.ask({
+      subject: 'principal:alice',
+      key: 'deploy',
+      message: 'Deploy?',
+      requestedSchema: SCHEMA,
+      ttlMs: 60_000,
+      waiter: 'call-1',
+    });
+    const after = await (await events()).text();
+
+    expect(before.headers.get('content-type')).toContain('text/event-stream');
+    expect(await before.text()).toBe('retry: 3000\ndata: {"questions":[]}\n\n');
+    expect(after).toMatch(/^retry: 3000\ndata: .*"message":"Deploy\?".*\n\n$/);
+    expect((await handler(new Request(`${ORIGIN}/_frontmcp/questions/events`))).status).toBe(401);
+    await instance.shutdown();
+  });
+});
+
 describe('printQuestionInboxLink', () => {
   const people = new LoopbackTokenAuth({
     mode: 'loopback-token',
@@ -225,13 +264,16 @@ describe('printQuestionInboxLink', () => {
   const stderrIsTerminal = process.stderr.isTTY;
   const context = (
     authInfo: unknown,
-    options: { withPeople?: boolean; inboxLinks?: string; questions?: boolean } = {},
+    options: { withPeople?: boolean; inboxLinks?: string; questions?: boolean; cloudflareStorage?: object } = {},
   ) =>
     ({
       tryGet: () => (options.withPeople === false ? undefined : people),
       tryGetContext: () => ({ authInfo }),
       scope: {
-        persistentQuestions: options.questions === false ? undefined : { inboxLinks: options.inboxLinks ?? 'terminal' },
+        persistentQuestions:
+          options.questions === false
+            ? undefined
+            : { inboxLinks: options.inboxLinks ?? 'terminal', cloudflareStorage: options.cloudflareStorage },
       },
     }) as never;
   let printed: string[];
@@ -271,6 +313,30 @@ describe('printQuestionInboxLink', () => {
     expect(printed).toEqual([]);
     printQuestionInboxLink(context({ user: { sub: 'alice' } }, { inboxLinks: 'stderr' }));
     expect(printed.join('')).toContain('question inbox sign-in link: /_frontmcp/people/login?code=');
+  });
+
+  it.each(['stderr', 'off'])(
+    'prints nothing on a Cloudflare store with inboxLinks %s, and names issueCode',
+    (inboxLinks) => {
+      const options = { inboxLinks, cloudflareStorage: { type: 'cloudflare-d1' } };
+
+      expect(() => printQuestionInboxLink(context({ user: { sub: 'alice' } }, options))).toThrow(
+        /await LoopbackTokenAuth\.issueCode\(\{ subject/,
+      );
+      expect(printed).toEqual([]);
+    },
+  );
+
+  it("prints nothing on an edge runtime with another store, with inboxLinks 'stderr' too, and names createCode", () => {
+    (globalThis as Record<string, unknown>)['EdgeRuntime'] = 'test';
+    try {
+      expect(() => printQuestionInboxLink(context({ user: { sub: 'alice' } }, { inboxLinks: 'stderr' }))).toThrow(
+        /code of LoopbackTokenAuth\.createCode\(\{ subject.*only where one Durable Object serves every request/,
+      );
+      expect(printed).toEqual([]);
+    } finally {
+      delete (globalThis as Record<string, unknown>)['EdgeRuntime'];
+    }
   });
 
   it("prints nothing with inboxLinks 'off'", () => {

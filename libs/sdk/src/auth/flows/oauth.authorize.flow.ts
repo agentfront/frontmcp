@@ -27,6 +27,7 @@ import {
   incrementalAuthRequiresSignIn,
   incrementalAuthTicketOwner,
   isLoopbackRedirectUri,
+  keepAuthUiCsrf,
   openIncrementalAuthTicketProfile,
   renderLocalLoginPage,
   sealPendingLogin,
@@ -1191,15 +1192,17 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
   /**
    * Render a custom `@AuthUi` slot when one is registered for this scope.
    *
-   * Mints the per-pending-auth CSRF token (server-owned), persists it onto the
-   * pending authorization record (so the callback can verify it across nodes),
-   * builds the {@link AuthFlowState} via `buildState`, SSRs the registered
-   * component, and responds with the assembled page + CSP / anti-clickjacking
-   * headers. `formTargets` are where the callback may redirect a submission of
-   * the page (the validated `redirect_uri`, upstream authorization endpoints):
-   * the page's CSP `form-action` allows their origins. Returns `true` when it
-   * handled the slot (caller should `return`), `false` to fall through to the
-   * built-in page (no renderer / build failed).
+   * Mints the per-pending-auth CSRF token (server-owned), builds the
+   * {@link AuthFlowState} via `buildState` and the page of the registered
+   * component, persists the token onto the pending authorization record (so the
+   * callback can verify it across nodes), and responds with the page + CSP /
+   * anti-clickjacking headers. The token is persisted last: the callback asks
+   * for a persisted one, and a built-in page carries none. `formTargets` are
+   * where the callback may redirect a submission of the page (the validated
+   * `redirect_uri`, upstream authorization endpoints): the page's CSP
+   * `form-action` allows their origins. Returns `true` when it handled the slot
+   * (caller should `return`), `false` to fall through to the built-in page (no
+   * renderer / the component doesn't build).
    */
   private async tryRenderCustomSlot(
     slot: 'login' | 'consent' | 'incremental' | 'federated' | 'error',
@@ -1216,20 +1219,9 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     const authUi: AuthUiRegistry | undefined = this.scope.authUi;
     if (!authUi || !authUi.hasSlot(slot)) return false;
 
-    const csrfToken = authUi.mintCsrf(pendingAuthId);
-
-    // Persist the CSRF token on the pending record so the callback can verify it
-    // even if the in-memory registry map is on a different node.
-    try {
-      const localAuth = this.scope.auth as LocalPrimaryAuth;
-      const record = await localAuth.authorizationStore.getPendingAuthorization(pendingAuthId);
-      if (record) {
-        record.authUiCsrf = csrfToken;
-        await localAuth.authorizationStore.storePendingAuthorization(record);
-      }
-    } catch (err) {
-      this.logger.warn(`Failed to persist auth-UI CSRF on pending record: ${err instanceof Error ? err.message : err}`);
-    }
+    const { authorizationStore } = this.scope.auth as LocalPrimaryAuth;
+    const record = await authorizationStore.getPendingAuthorization(pendingAuthId);
+    const csrfToken = record?.authUiCsrf ?? authUi.mintCsrf(pendingAuthId);
 
     const state = buildState({
       pendingAuthId,
@@ -1240,8 +1232,11 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
     });
 
     const page = buildAuthUiPage({ registry: authUi, slot, state, fullPath: this.scope.fullPath, formTargets });
-    if (!page) return false; // build failed → fall back to the built-in page
+    if (!page) return false; // the component doesn't build → fall back to the built-in page
 
+    // Persist the CSRF token on the pending record so the callback can verify it
+    // even if the in-memory registry map is on a different node.
+    if (record) await keepAuthUiCsrf(authorizationStore, record, csrfToken);
     this.respond(httpRespond.html(page.html, 200, page.headers));
     return true;
   }

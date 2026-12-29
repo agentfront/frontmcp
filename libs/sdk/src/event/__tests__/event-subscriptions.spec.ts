@@ -409,6 +409,23 @@ describe('EventSubscriptions', () => {
       await expect(store.listExpired(NOW)).resolves.toEqual([]);
     });
 
+    it('ends as many as it is told to, those first whose time was over first', async () => {
+      const onUnsubscribe = jest.fn();
+      const { subscriptions, store, storage } = await subscriptionsFor([
+        eventNamed('order.created', { onUnsubscribe }),
+      ]);
+      for (const ago of [2, 11, 3]) await store.upsert(subscription({ id: `sub_${ago}_ms`, expiresAt: NOW - ago }));
+      // One that was renewed is not over, and does not count
+      await store.upsert(subscription({ id: 'sub_renewed', expiresAt: NOW - 20 }));
+      await store.upsert(subscription({ id: 'sub_renewed' }));
+
+      await subscriptions.sweep(NOW, 2);
+
+      expect(onUnsubscribe.mock.calls.map(([, ref]) => ref.id)).toEqual(['sub_11_ms', 'sub_3_ms']);
+      await expect(store.listExpired(NOW)).resolves.toEqual([expect.objectContaining({ id: 'sub_2_ms' })]);
+      expect((await storage.keys('x:*')).sort()).toEqual([`x:${NOW - 2}:sub_2_ms`, `x:${NOW + HOUR_MS}:sub_renewed`]);
+    });
+
     it('sweeps on access at most once per interval', async () => {
       const { subscriptions, store } = await subscriptionsFor([]);
       const listExpired = jest.spyOn(store, 'listExpired');

@@ -11,8 +11,14 @@ import { createEsmShResolver } from '../resolver/esm-sh.resolver';
 import { getPackageName, parseImports } from '../resolver/import-parser';
 import type { ImportResolver, ResolvedImport } from '../resolver/types';
 import { safeJsonForScript } from '../utils';
+import { compiledWidgetLookup, type FileSourceBuild } from './compiled-widgets';
 import { renderFileSourceOnServer, widgetProps } from './server-render';
-import { bundleFileSource, extractDefaultExportName, transpileReactSource } from './transpiler';
+import {
+  bundleFileSource,
+  bundleFileSourceForServer,
+  extractDefaultExportName,
+  transpileReactSource,
+} from './transpiler';
 import {
   FRONTMCP_META_KEY,
   isFileSource,
@@ -212,6 +218,16 @@ function resolveFileSource(
 
   // React source files (.tsx/.jsx) — bundle (default) or transform-only.
   if (ext === '.tsx' || ext === '.jsx') {
+    const build = {
+      inlineReact: options.inlineReact === true,
+      hydrate: options.hydrate === true,
+      transformOnly: options.transformOnly === true,
+    };
+    const compiled = compiledWidgetLookup()?.(source, build);
+    if (compiled) {
+      const serverHtml = compiled.renderOnServer?.(widgetProps(options.input, options.output));
+      return { ...compiled.component, serverHtml };
+    }
     const fs = require('fs') as typeof import('fs');
     // NOTE: relative paths resolve against `process.cwd()`, NOT the tool file's
     // directory (issue #444). Anchor to the tool file by passing an absolute
@@ -237,52 +253,20 @@ function resolveFileSource(
       throw err;
     }
 
-    // Extract name from RAW source (before transform/bundle changes structure)
-    const componentName = source.exportName || extractDefaultExportName(rawSource) || 'Component';
+    const componentName = componentNameOf(source, rawSource);
 
-    // TRANSFORM-ONLY path: single-file transpile, ALL imports stay external
-    // (no bundling, no auto-mount). The renderer's inline-module path then
-    // appends the caller-supplied mount tail. This is the generic primitive a
-    // non-widget caller (e.g. auth pages) routes a `.tsx` through.
-    if (options.transformOnly === true) {
-      const code = transpileReactSource(rawSource, path.basename(filePath));
-      const parsed = parseImports(code);
-      return {
-        mode: 'module',
-        code,
-        imports: [...new Set(parsed.externalImports.map((i) => i.specifier))],
-        exportName: componentName,
-        meta: { mcpAware: true, renderer: 'react' },
-        peerDependencies: source.peerDependencies || ['react', 'react-dom'],
-        bundled: false,
-      };
-    }
+    if (build.transformOnly) return transformedComponent(source, filePath, rawSource, componentName);
 
-    // Bundle: workspace deps resolved locally. When `inlineReact` is set
-    // (resourceMode: 'inline'), React itself is bundled in — see #454.
-    // Otherwise React stays external and loads from the CDN at runtime.
-    const hydrate = options.hydrate === true;
-    const bundled = bundleFileSource(rawSource, source.file, path.dirname(filePath), componentName, {
-      bundleReact: options.inlineReact === true,
-      hydrate,
+    // Bundle: workspace deps resolved locally
+    const bundle = bundleFileSource(rawSource, source.file, path.dirname(filePath), componentName, {
+      bundleReact: build.inlineReact,
+      hydrate: build.hydrate,
     });
-    const serverHtml = hydrate
+    const component = bundledComponent(source, componentName, bundle);
+    const serverHtml = build.hydrate
       ? renderFileSourceOnServer(filePath, rawSource, source.exportName, widgetProps(options.input, options.output))
       : undefined;
-
-    // Parse bundled output for remaining external imports (react/react-dom subpaths)
-    const parsed = parseImports(bundled.code);
-
-    return {
-      mode: 'module',
-      code: bundled.code,
-      imports: [...new Set(parsed.externalImports.map((i) => i.specifier))],
-      exportName: componentName,
-      meta: { mcpAware: true, renderer: 'react' },
-      peerDependencies: source.peerDependencies || ['react', 'react-dom'],
-      bundled: true,
-      serverHtml,
-    };
+    return { ...component, serverHtml };
   }
 
   // Non-React file sources — existing behavior
@@ -303,6 +287,87 @@ function resolveFileSource(
     meta: { ...DEFAULT_META },
     peerDependencies: [],
   };
+}
+
+/**
+ * TRANSFORM-ONLY path: single-file transpile, ALL imports stay external
+ * (no bundling, no auto-mount). The renderer's inline-module path then
+ * appends the caller-supplied mount tail. This is the generic primitive a
+ * non-widget caller (e.g. auth pages) routes a `.tsx` through.
+ */
+function transformedComponent(
+  source: FileSource,
+  filePath: string,
+  rawSource: string,
+  componentName: string,
+): ResolvedComponent {
+  const path = require('path') as typeof import('path');
+  const code = transpileReactSource(rawSource, path.basename(filePath));
+  const parsed = parseImports(code);
+  return {
+    mode: 'module',
+    code,
+    imports: [...new Set(parsed.externalImports.map((i) => i.specifier))],
+    exportName: componentName,
+    meta: { mcpAware: true, renderer: 'react' },
+    peerDependencies: source.peerDependencies || ['react', 'react-dom'],
+    bundled: false,
+  };
+}
+
+/** The bundled widget; React stays an external import, loaded from the CDN, unless it was bundled in (#454). */
+function bundledComponent(
+  source: FileSource,
+  componentName: string,
+  bundle: ReturnType<typeof bundleFileSource>,
+): ResolvedComponent {
+  // Parse bundled output for remaining external imports (react/react-dom subpaths)
+  const parsed = parseImports(bundle.code);
+
+  return {
+    mode: 'module',
+    code: bundle.code,
+    imports: [...new Set(parsed.externalImports.map((i) => i.specifier))],
+    exportName: componentName,
+    meta: { mcpAware: true, renderer: 'react' },
+    peerDependencies: source.peerDependencies || ['react', 'react-dom'],
+    bundled: true,
+  };
+}
+
+/** A `.tsx` / `.jsx` FileSource widget built before the server runs. */
+export interface CompiledFileSource {
+  component: ResolvedComponent;
+  /** `ui.hydrate`: a CommonJS module whose `render(props)` gives the widget's server markup. */
+  serverCode?: string;
+  /** The absolute paths of the files that both are built from. */
+  sources?: string[];
+}
+
+/** Build a FileSource at an absolute path as `resolveUISource` builds it for a call; a bundled widget is minified. */
+export function compileFileSource(source: FileSource, build: FileSourceBuild): CompiledFileSource {
+  const { inlineReact, hydrate, transformOnly } = build;
+  const fs = require('fs') as typeof import('fs');
+  const path = require('path') as typeof import('path');
+  const rawSource = fs.readFileSync(source.file, 'utf-8');
+  const componentName = componentNameOf(source, rawSource);
+  if (transformOnly) return { component: transformedComponent(source, source.file, rawSource, componentName) };
+  const bundle = bundleFileSource(rawSource, source.file, path.dirname(source.file), componentName, {
+    bundleReact: inlineReact,
+    hydrate,
+    shipped: true,
+  });
+  const server = hydrate ? bundleFileSourceForServer(source.file, source.exportName, true) : undefined;
+  return {
+    component: bundledComponent(source, componentName, bundle),
+    serverCode: server?.code,
+    sources: [...new Set([...(bundle.sources ?? []), ...(server?.sources ?? [])])],
+  };
+}
+
+/** The component's name, from the raw source: a transform or bundle changes its structure. */
+function componentNameOf(source: FileSource, rawSource: string): string {
+  return source.exportName || extractDefaultExportName(rawSource) || 'Component';
 }
 
 function resolveFunctionSource(source: FunctionSource, input: unknown, output: unknown): ResolvedComponent {

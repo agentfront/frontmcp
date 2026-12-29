@@ -1,0 +1,24 @@
+name = "frontmcp-clock-worker"
+main = "worker.ts"
+compatibility_date = "2024-11-11"
+compatibility_flags = ["nodejs_compat"]
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "FRONTMCP_DB"
+database_name = "frontmcp"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[[durable_objects.bindings]]
+name = "FRONTMCP_STORE"
+class_name = "FrontMcpStore"
+
+[[durable_objects.bindings]]
+name = "FRONTMCP_RUNS"
+class_name = "FrontMcpRun"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["FrontMcpStore", "FrontMcpRun"]

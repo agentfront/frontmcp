@@ -9,7 +9,7 @@ jest.mock('../../skills/from-entry', () => ({
   extractProjectSchema: (...args: unknown[]) => mockExtract(...args),
 }));
 
-import { emitServerManifest, SERVER_MANIFEST_FILE } from '../server-manifest';
+import { emitServerManifest, rememberHungBoot, SERVER_MANIFEST_FILE } from '../server-manifest';
 
 const manifest = { manifestVersion: 1, tools: [{ name: 'add' }], skills: [] };
 const finding = { rule: 'missing-description', message: 'Tool "add" has no description.' };
@@ -90,6 +90,16 @@ describe('emitServerManifest()', () => {
     mockExtract.mockResolvedValue({});
     await emit('dist/node', false, 'bare.ts');
     expect(logged.join('\n')).toContain(`${SERVER_MANIFEST_FILE} not written: no manifest was built`);
+  });
+
+  it('does not start a server again that never finished booting', async () => {
+    rememberHungBoot(project, path.join(project, 'main.ts'), new Error('The server did not finish booting'));
+
+    await emit('dist/cloudflare');
+    await emit('dist/node');
+
+    expect(mockExtract).not.toHaveBeenCalled();
+    expect(logged.join('\n').match(/manifest\.json not written: The server did not finish booting/g)).toHaveLength(2);
   });
 
   it('names each invalid field of a config the schema refused, instead of printing the error as JSON', async () => {

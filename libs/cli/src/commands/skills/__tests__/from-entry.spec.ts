@@ -31,7 +31,11 @@ describe('extractProjectSchema()', () => {
     await expect(extractProjectSchema({ entry: path.join(project, 'main.ts'), cwd: project })).resolves.toEqual({
       tools: [],
     });
-    expect(mockExtractSchemas).toHaveBeenCalledWith(expect.stringMatching(/\.frontmcp-extract-.+entry\.cjs$/));
+    expect(mockExtractSchemas).toHaveBeenCalledWith(
+      expect.stringMatching(/\.frontmcp-extract-.+entry\.cjs$/),
+      undefined,
+      expect.objectContaining({ aborted: false }),
+    );
     expect(await bundles()).toEqual([]);
   });
 
@@ -42,5 +46,6 @@ describe('extractProjectSchema()', () => {
       extractProjectSchema({ entry: path.join(project, 'main.ts'), cwd: project, bootTimeoutMs: 20 }),
     ).rejects.toThrow('The server did not finish booting within 0.02 s');
     expect(await bundles()).toEqual([]);
+    expect(mockExtractSchemas.mock.lastCall[2].aborted).toBe(true);
   });
 });

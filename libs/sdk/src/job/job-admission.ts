@@ -1,10 +1,20 @@
 import { getHostname, randomUUID } from '@frontmcp/utils';
 
-import { JobAdmissionLostError, JobAdmissionTimeoutError, JobStoreNotSupportedError } from '../errors';
+import {
+  JobAdmissionLostError,
+  JobAdmissionTimeoutError,
+  JobStoreNotSupportedError,
+  ScopeConfigurationError,
+} from '../errors';
+import { isCloudflareStorage } from '../storage/cloudflare-storage';
+import type { JobStateStoreResult } from './store/job-state-store.factory';
 import type { JobStateStore } from './store/job-state.interface';
 
 /** How long an attempt waits, at most, between two checks for a slot (free memory is polled). */
 const RECHECK_MS = 250;
+
+/** The same on a Worker's store, where each check is a query of the request that waits. */
+const WORKER_STORE_RECHECK_MS = 1_000;
 
 const BYTES_PER_MB = 1024 * 1024;
 
@@ -17,7 +27,8 @@ export interface JobAdmissionOptions {
   concurrency?: number;
   /**
    * The memory each running attempt claims, in MB: an attempt starts once the system has that much free
-   * beyond what the attempts already running claimed.
+   * beyond what the attempts already running claimed. A server does not start with it where the runtime doesn't tell
+   * how much memory is free, as on Cloudflare Workers.
    */
   memoryMb?: number;
   /** How long an attempt waits to start before it is refused with `JobAdmissionTimeoutError`. @default 600000 */
@@ -25,7 +36,9 @@ export interface JobAdmissionOptions {
   /**
    * `'process'` counts the attempts of this process. `'machine'` counts those of every process on this machine that
    * shares the job store, the servers and their detached runners: each running attempt holds a lease in the store,
-   * which its process renews, so the leases of a process that died end within 30 s. @default 'process'
+   * which its process renews, so the leases of a process that died end within 30 s. On a Worker's D1 database or
+   * Durable Object it is always `'machine'`: `concurrency` is the number for all isolates together, not for each one.
+   * @default 'process', and 'machine' with a `jobs.store` on D1 or a Durable Object
    */
   scope?: JobAdmissionScope;
 }
@@ -165,6 +178,15 @@ function systemFreeMemoryMb(): number {
   return freemem() / BYTES_PER_MB;
 }
 
+/** Whether the runtime tells how much memory is free: a Worker answers 0, and a browser has nothing to ask. */
+function tellsFreeMemory(): boolean {
+  try {
+    return systemFreeMemoryMb() > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** The store operations machine-wide admission needs (see `JobStateStore.swapLeases`). */
 export type AdmissionLeaseStore = Required<Pick<JobStateStore, 'readLeases' | 'swapLeases'>>;
 
@@ -202,10 +224,10 @@ interface HeldSlot {
  * so at most `concurrency` run at once on the machine, and each claims `memoryMb` of free memory beyond what the
  * running ones claimed. Its process renews its lease every third of its 30 s; an attempt whose lease is gone, or would
  * end before the next renewal while the renewals fail, is stopped with `JobAdmissionLostError`. A process's own
- * attempts wait in the order they arrived, and a waiting one checks the store every 250 ms.
+ * attempts wait in the order they arrived, and a waiting one checks the store every 250 ms (every second on a Worker's).
  */
 export class MachineJobAdmission implements JobAdmissionGate {
-  private readonly queue: object[] = [];
+  private readonly queue: { checkedAt: number }[] = [];
   private readonly listeners = new Set<() => void>();
   private readonly maxWaitMs: number;
   private readonly freeMemoryMb: () => number;
@@ -246,11 +268,12 @@ export class MachineJobAdmission implements JobAdmissionGate {
   private async admit(jobName: string, signal: AbortSignal | undefined, onLost: LostListener): Promise<HeldSlot> {
     signal?.throwIfAborted();
     const deadline = Date.now() + this.maxWaitMs;
-    const ticket = {};
+    const ticket = { checkedAt: 0 };
     this.queue.push(ticket);
     try {
       for (;;) {
-        if (this.queue[0] === ticket) {
+        ticket.checkedAt = Date.now();
+        if (this.firstWaiting() === ticket) {
           const held = await this.takeBefore(deadline, signal, jobName, onLost);
           if (held && signal?.aborted) held.release();
           signal?.throwIfAborted();
@@ -264,6 +287,12 @@ export class MachineJobAdmission implements JobAdmissionGate {
       this.queue.splice(this.queue.indexOf(ticket), 1);
       this.wake();
     }
+  }
+
+  /** The first attempt that still checks for a slot: on a Worker one ends with its request, without leaving the queue. */
+  private firstWaiting(): object | undefined {
+    const goneBefore = Date.now() - this.leaseSeconds * 1_000;
+    return this.queue.find(({ checkedAt }) => checkedAt > goneBefore);
   }
 
   /** {@link take}, waited for until the deadline or an abort; a slot it takes after that is released at once. */
@@ -511,21 +540,38 @@ function currentPid(): number {
 }
 
 /**
- * The admission `jobs.admission` asks for: per process, or, with `scope: 'machine'`, through `store`, which must keep
- * leases (every job store FrontMCP opens does). Undefined without `jobs.admission`.
+ * The admission `jobs.admission` asks for: per process, or, with `scope: 'machine'` and on a Worker's store, through
+ * `store`, which must keep leases (every job store FrontMCP opens does). Undefined without `jobs.admission`.
  */
 export function createJobAdmission(
   options: JobAdmissionOptions | undefined,
   store: JobStateStore,
   onStoreError?: (message: string) => void,
+  storeType?: JobStateStoreResult['type'],
 ): JobAdmissionGate | undefined {
   if (!options) return undefined;
-  if (options.scope !== 'machine') return new JobAdmission(options);
+  if (options.memoryMb !== undefined && !tellsFreeMemory()) {
+    throw new ScopeConfigurationError(
+      'jobs.admission.memoryMb needs a runtime that tells how much memory is free. This one does not, as on Cloudflare ' +
+        'Workers, so no job could start. Bound the running jobs with jobs.admission.concurrency instead.',
+    );
+  }
+  const isWorkerStore = isCloudflareStorage(storeType);
+  if (isWorkerStore && options.scope === 'process') {
+    throw new ScopeConfigurationError(
+      `jobs.admission.scope 'process' can't be used with jobs.store '${storeType}': a request that ends early would ` +
+        "keep its place in its isolate. Remove the scope or set it to 'machine': the store then counts the attempts of " +
+        'all isolates together, so set jobs.admission.concurrency to the number for all of them.',
+    );
+  }
+  if (options.scope !== 'machine' && !isWorkerStore) return new JobAdmission(options);
   const { readLeases, swapLeases } = store;
   if (!readLeases || !swapLeases) {
     throw new JobStoreNotSupportedError(
       "jobs.admission.scope 'machine' needs a job store that keeps leases: jobs.store.sqlite, a top-level sqlite, or Redis",
     );
   }
-  return new MachineJobAdmission(options, store as JobStateStore & AdmissionLeaseStore, onStoreError);
+  return new MachineJobAdmission(options, store as JobStateStore & AdmissionLeaseStore, onStoreError, {
+    recheckMs: isWorkerStore ? WORKER_STORE_RECHECK_MS : RECHECK_MS,
+  });
 }

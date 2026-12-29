@@ -368,6 +368,7 @@ export type {
   JobStateStore,
   JobRunRecord,
   JobRunnerInfo,
+  JobRunRunner,
   WorkflowRunRecord,
   JobExecutionState,
   JobRunProgress,
@@ -377,16 +378,8 @@ export { JOB_WORKER_MARKER } from './front-mcp/detached-job.flag';
 
 // Job-management tool classes (issue #408 — opt-in manual registration via
 // @App({ tools: [...] }) when finer-grained control than auto-registration
-// is needed, e.g. to omit register_job / remove_job in production).
-export {
-  ExecuteJobTool,
-  GetJobStatusTool,
-  CancelJobTool,
-  ListJobsTool,
-  RegisterJobTool,
-  RemoveJobTool,
-  UpdateJobTool,
-} from './subsystems';
+// is needed, e.g. to omit cancel_job in production).
+export { ExecuteJobTool, GetJobStatusTool, CancelJobTool, ListJobsTool, RegisterJobTool } from './subsystems';
 
 // Workflow exports - managed multi-step job pipelines
 export {
@@ -981,6 +974,13 @@ export type {
   ServerManifest,
 } from './manifest';
 
+// What `frontmcp build --target cloudflare` finds and hands over a server's widget and skill files with
+export { declaredIn } from './common/utils/caller-dir.utils';
+export { readSkillFilesWith, type SkillFileReader, type SkillFileStats } from './skill/skill-files';
+export { listServerFiles } from './manifest';
+export { registerBundledFiles } from './subsystems';
+export type { BundledFiles, BundledSkillFile, ServerFiles, ServerSkill, ServerWidget } from './manifest';
+
 // A custom HTTP host (`http.hostFactory`) extends HostServerAdapter; the web-fetch helpers take a Scope
 export { HostServerAdapter, hostKit, type HostKit } from './server/adapters/base.host.adapter';
 export type {
@@ -999,6 +999,10 @@ export { mcpRefusal } from './transport/mcp-refusal';
 export type { JsonRpcId, McpRefusalBody, McpRefusalOptions, McpRefusalOutput } from './transport/mcp-refusal';
 export { createInMemoryServer } from './transport/in-memory-server';
 export type { CreateInMemoryServerOptions, InMemoryServerResult } from './transport/in-memory-server';
+
+export { ServerClock } from './subsystems';
+export type { ServerClockOptions } from './clock/server-clock';
+export type { GraphHostOptions } from './front-mcp/front-mcp';
 
 // Web-standard fetch handler (Cloudflare Workers / Deno / Bun) — no Express/Node shim
 export {
@@ -1034,6 +1038,18 @@ export { PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 // Object) session builder, for the Cloudflare DO session host.
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './transport/web-standard-mcp';
 export { isHostedSessionId, openHostedSession } from './transport/hosted-session';
+// Background runs handed over to a place of their own, for the Cloudflare Durable Object that runs them.
+export { handedOverWork, isSealedRun } from './subsystems';
+export type { HandedOverRunServer, HandedOverWork } from './background-run/handed-over-run';
+export type {
+  BackgroundRunAddress,
+  BackgroundRunHost,
+  BackgroundRunKind,
+  HandedOverRun,
+} from './background-run/background-run.types';
+// What a background run tells the client of a session that another Durable Object holds.
+export { SessionMessageReader, SessionMessageSender } from './subsystems';
+export type { SessionMessageHost } from './notification/session-messages';
 export type { WebStandardMcpPair, RunWebStandardMcpOptions } from './transport/web-standard-mcp';
 export type { PersistentSessionOwnerStore } from './transport/persistent-session-owner';
 

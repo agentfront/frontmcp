@@ -5,8 +5,10 @@ import {
   type JobExecutionState,
   type JobRunRecord,
   type JobStateStore,
+  type UnfinishedRunCondition,
   type WorkflowRunRecord,
 } from './job-state.interface';
+import { isUnfinishedRun } from './unfinished-run';
 
 /** How long the memory store keeps a finished run after its last write, as the Redis and SQLite stores do. */
 export const MEMORY_JOB_RUN_TTL_SECONDS = 86_400;
@@ -60,9 +62,13 @@ export class MemoryJobStateStore implements JobStateStore {
     if (existing) this.merge(existing, updates);
   }
 
-  async updateUnfinishedRun(runId: string, updates: Partial<JobRunRecord | WorkflowRunRecord>): Promise<boolean> {
+  async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+    condition?: UnfinishedRunCondition,
+  ): Promise<boolean> {
     const existing = this.liveRun(runId);
-    if (!existing || FINISHED_JOB_STATES.has(existing.state)) return false;
+    if (!existing || !isUnfinishedRun(existing, condition)) return false;
     this.merge(existing, updates);
     return true;
   }

@@ -4,6 +4,9 @@
 
 import { countUnclosedBrackets, isComment, isSectionHeader, parseTomlStringArray } from './wrangler-toml';
 
+/** A key in quotes that needs none: `["limits"]` names the same table as `[limits]`. */
+const QUOTED_BARE_KEY = /(["'])([A-Za-z0-9_-]+)\1/g;
+
 const LINE_TERMINATORS = ['\n', '\r', '\u2028', '\u2029'];
 
 /**
@@ -52,7 +55,7 @@ export class WranglerBindingError extends Error {
 }
 
 export interface TomlTable {
-  /** Header without brackets, e.g. `durable_objects.bindings`. */
+  /** Header without brackets and needless quotes, e.g. `durable_objects.bindings`. */
   name: string;
   arrayOfTables: boolean;
   values: Map<string, string>;
@@ -61,39 +64,46 @@ export interface TomlTable {
 function headerOf(line: string): { name: string; arrayOfTables: boolean } {
   const header = withoutComment(line.trim()).trim();
   const arrayOfTables = header.startsWith('[[');
-  const name = header.replace(/^\[\[?/, '').replace(/\]\]?$/, '').replace(/\s+/g, '');
+  const name = header
+    .replace(/^\[\[?/, '')
+    .replace(/\]\]?$/, '')
+    .replace(/\s+/g, '')
+    .replace(QUOTED_BARE_KEY, '$2');
   return { name, arrayOfTables };
 }
 
 /** Top-level keys of the preamble and every table, with their raw values (multi-line arrays joined). */
-export function readTables(content: string): { preambleKeys: string[]; tables: TomlTable[] } {
-  const preambleKeys: string[] = [];
+export function readTables(content: string): {
+  preambleKeys: string[];
+  preamble: TomlTable['values'];
+  tables: TomlTable[];
+} {
+  const preamble: TomlTable['values'] = new Map();
   const tables: TomlTable[] = [];
-  let current: TomlTable | undefined;
+  let current = preamble;
   let openKey: string | undefined;
   let openBrackets = 0;
 
   for (const line of content.split(/\r?\n/)) {
     if (openBrackets > 0) {
       openBrackets += countUnclosedBrackets(line);
-      if (current && openKey) current.values.set(openKey, `${current.values.get(openKey)}\n${line}`);
+      if (openKey) current.set(openKey, `${current.get(openKey)}\n${line}`);
       continue;
     }
     if (isSectionHeader(line)) {
-      current = { ...headerOf(line), values: new Map() };
-      tables.push(current);
+      current = new Map();
+      tables.push({ ...headerOf(line), values: current });
       continue;
     }
     if (isComment(line)) continue;
     const assignment = line.match(TABLE_ASSIGNMENT);
     if (!assignment) continue;
     const key = assignment[1].replace(/["']/g, '');
-    if (current) current.values.set(key, assignment[2]);
-    else preambleKeys.push(key);
+    current.set(key, assignment[2]);
     openKey = key;
     openBrackets = countUnclosedBrackets(assignment[2]);
   }
-  return { preambleKeys, tables };
+  return { preambleKeys: [...preamble.keys()], preamble, tables };
 }
 
 export function stringValue(raw: string | undefined): string | undefined {

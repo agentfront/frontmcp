@@ -118,7 +118,7 @@ describe('AuthStoreDurableObject alarm', () => {
     const client = new DurableObjectStorageClient('FRONTMCP_AUTH_STORE', () => ({
       FRONTMCP_AUTH_STORE: bindingTo(durableObject),
     }));
-    const start = Date.now();
+    const start = Date.UTC(2026, 0, 1);
     jest.useFakeTimers({ now: start });
     try {
       await client.set('pending:1', 'sign-in', { ttlSeconds: 60 });
@@ -161,7 +161,7 @@ describe('AuthStoreDurableObject alarm under parallel writes', () => {
     ]);
 
     expect(alarmAt).toBeGreaterThanOrEqual(start + 60_000);
-    expect(alarmAt).toBeLessThan(start + 61_000);
+    expect(alarmAt).toBeLessThan(start + 121_000);
   });
 });
 

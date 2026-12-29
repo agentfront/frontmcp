@@ -5,7 +5,7 @@ import { type JobMetadata } from '../common/metadata/job.metadata';
 import { JobKind, type JobFunctionTokenRecord, type JobRecord } from '../common/records/job.record';
 import { extendedJobMetadata, FrontMcpJobTokens } from '../common/tokens/job.tokens';
 import { isExternalEntryRecord, unsupportedExternalEntry } from '../common/utils/external-entry.utils';
-import { InvalidEntityError } from '../errors';
+import { InvalidEntityError, ScriptJobNotSupportedError } from '../errors';
 
 export function collectJobMetadata(cls: JobType): JobMetadata {
   const extended = getMetadata(extendedJobMetadata, cls);
@@ -20,6 +20,11 @@ export function collectJobMetadata(cls: JobType): JobMetadata {
       return metadata;
     }
   }, seed);
+}
+
+/** A job as `register_job` took it in 1.x: a script in place of a class or a function. */
+export function isScriptJob(item: unknown): item is { script: unknown; name?: string; metadata?: { name?: string } } {
+  return typeof item === 'object' && item !== null && 'script' in item;
 }
 
 export function normalizeJob(item: unknown): JobRecord {
@@ -51,6 +56,7 @@ export function normalizeJob(item: unknown): JobRecord {
   const name =
     (item != null && typeof item === 'object' && 'name' in item ? (item as { name: string }).name : undefined) ??
     String(item);
+  if (isScriptJob(item)) throw new ScriptJobNotSupportedError(item.metadata?.name ?? item.name);
   throw new InvalidEntityError('job', name, 'a class or a job object');
 }
 
@@ -63,10 +69,9 @@ export function jobDiscoveryDeps(rec: JobRecord): Token[] {
       return depsOfFunc(rec.provide, 'discovery');
     case JobKind.CLASS_TOKEN:
       return depsOfClass(rec.provide, 'discovery');
-    case JobKind.DYNAMIC:
     case JobKind.ESM:
     case JobKind.REMOTE:
-      // Dynamic, ESM, and remote jobs have no compile-time deps
+      // ESM and remote jobs have no compile-time deps
       return [];
   }
 }

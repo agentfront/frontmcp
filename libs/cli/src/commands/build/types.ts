@@ -37,6 +37,8 @@ export type AdapterBuildContext = {
    * them to the SDK with `registerOptionalModule()` (#768).
    */
   optionalPeers?: string[];
+  /** The generated module with the server's widget and skill files, which the entry imports before the server. */
+  bundledFilesModule?: string;
 };
 
 /** Outcome of reconciling an existing platform config file with the build. */
@@ -80,6 +82,9 @@ export type AdapterTemplate = {
    * Recommended for serverless deployments to avoid ESM/CJS issues.
    */
   shouldBundle?: boolean;
+
+  /** Whether the output holds the widget and skill files the server names, for a platform without a file system. */
+  bundlesServerFiles?: boolean;
 
   /**
    * Output filename for the bundled file (e.g., 'handler.cjs').

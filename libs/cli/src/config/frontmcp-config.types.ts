@@ -269,6 +269,19 @@ export interface CloudflareAuthStoreConfig {
   className?: string;
 }
 
+/** The Durable Objects that run the server's background tasks, jobs and workflows, one for each run (needs `@frontmcp/edge`). */
+export interface CloudflareRunsConfig {
+  /** Durable Object binding name in `wrangler.toml`. @default 'FRONTMCP_RUNS' */
+  binding?: string;
+  /** Name the entry exports the Durable Object class under. @default 'FrontMcpRun' */
+  className?: string;
+  /**
+   * CPU time in milliseconds each request and each run may use, written as `limits.cpu_ms` into a `wrangler.toml` that
+   * sets none; Cloudflare allows 30 seconds without it, and at most 5 minutes.
+   */
+  cpuMs?: number;
+}
+
 /**
  * The Cloudflare resources the server's `cloudflare-kv`, `cloudflare-d1` and `cloudflare-durable-object` stores use
  * (needs `@frontmcp/edge`). The build writes each one's binding into `wrangler.toml`.
@@ -299,6 +312,19 @@ export interface CloudflareStorageConfig {
   };
 }
 
+/** The Cron Trigger that starts the work no request starts (needs `@frontmcp/edge`). */
+export interface CloudflareClockConfig {
+  /** Its expression, in UTC. @default '* * * * *' */
+  cron?: string;
+  /** Where the isolates of the Worker keep which work was taken. */
+  store:
+    | { type: 'cloudflare-d1'; cloudflareD1?: { binding?: string; table?: string } }
+    | { type: 'cloudflare-durable-object'; cloudflareDurableObject?: { binding?: string; name?: string } };
+}
+
+/** What the clients of a Worker's sessions are told of what happens in other places. */
+export type CloudflareNotificationsConfig = Record<string, never>;
+
 export interface CloudflareDeployment extends DeploymentBase {
   target: 'cloudflare';
   /** Server config (no port — platform-managed, but cors/csp/cookies apply). */
@@ -316,10 +342,29 @@ export interface CloudflareDeployment extends DeploymentBase {
    */
   authStore?: CloudflareAuthStoreConfig;
   /**
+   * Run background tasks, jobs and workflows in Durable Objects, one for each run, for at most 14 minutes. The build
+   * exports the class from the entry and writes its binding and migration into `wrangler.toml`. Needs `tasks.storage`
+   * or `jobs.store` in D1 or a Durable Object, the secret MCP_SESSION_SECRET, and Cloudflare's paid plan.
+   */
+  runs?: CloudflareRunsConfig;
+  /**
+   * Pass the status, progress and log lines of background tasks (`runs`) on to the sessions that started them
+   * (`sessions`), once a second at most while the task runs. Off by default, as each time is a billed request to a
+   * Durable Object.
+   */
+  notifications?: CloudflareNotificationsConfig;
+  /**
    * The KV namespace, D1 database and Durable Object the server's Cloudflare stores use. The build writes their
    * bindings into `wrangler.toml` and exports the Durable Object class from the entry.
    */
   storage?: CloudflareStorageConfig;
+  /**
+   * Do the work that no request starts at the times of a Cron Trigger: duties, the runs of scheduled workflows (with
+   * `runs`), webhook deliveries that are due again, expired event subscriptions and stopped job runs. The build writes
+   * the trigger into `wrangler.toml` and the entry exports `scheduled`. Needs Cloudflare's paid plan: the free one gives
+   * a tick 10 ms of CPU.
+   */
+  clock?: CloudflareClockConfig;
 }
 
 export interface BrowserDeployment extends DeploymentBase {

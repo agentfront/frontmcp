@@ -519,6 +519,10 @@ logged. A request whose `Mcp-Session-Id` header is
 not a valid session id gets `400` before the handler runs, as the MCP endpoint
 answers it. The same holds for channel webhooks and widget pages.
 
+`req.url` is what the client sent. On the HTTP server it can be a whole URL, with
+a host of the client's choice: read only the path and query from it, and take the
+host from your own configuration.
+
 Besides the parsed `req.body`, a handler gets `req.bodyBytes`: the bytes of a
 JSON or form body as received (a `Uint8Array`), for a digest or a signature
 over the exact body. A re-serialized `JSON.stringify(req.body)` can differ
@@ -631,8 +635,11 @@ The sign-in routes are `POST /_frontmcp/people/code` (with `Authorization: Beare
 `GET`/`POST /_frontmcp/people/login`, and `POST /_frontmcp/people/logout`, which signs the person out (under the
 `cookiePath` when one is set, such as `/app/_frontmcp/people/logout`, so the browser sends it the cookie). An invalid
 `http.auth.people` fails startup with `InvalidPeopleAuthOptionsError`.
-The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never); tools
-make codes with `this.get(LoopbackTokenAuth).createCode()` either way.
+The token is printed only while stderr is a terminal (`startupToken: 'stderr'` prints it anyway, `'off'` never), and
+never on an edge runtime, whose stderr is a log. Tools make codes with `this.get(LoopbackTokenAuth).createCode()` either
+way, or with `await this.get(LoopbackTokenAuth).issueCode()` where persistent questions are in Cloudflare D1 or a Durable
+Object: codes and sessions are kept there too, and `createCode()` fails. On an edge runtime without such a store, a code
+works only where one Durable Object serves every request.
 Sessions are kept in the server's `redis` (under its `keyPrefix`), else its `sqlite`, else a Redis or SQLite
 `auth.tokenStorage`, so a restart signs no one out; without any of them (or with `store: false`) they live in memory,
 and startup warns unless `store: false` is set.

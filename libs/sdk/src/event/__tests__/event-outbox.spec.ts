@@ -3,6 +3,7 @@ import { createMemoryStorage, getRuntimeContext, type NamespacedStorage } from '
 import { eventsConfigSchema } from '../../common/metadata/event.metadata';
 import {
   EventOutbox,
+  MAX_RETRIES_IN_TICK,
   OUTBOX_SWEEP_INTERVAL_MS,
   type EventDeliveryOutcome,
   type EventDeliveryRecord,
@@ -1338,28 +1339,123 @@ describe('EventOutbox', () => {
         await queue('ada', 'h1');
         expect(started()).toEqual(['n1', 'h1']);
       });
+    });
+  });
 
-      it('finishes an attempt that ends its subscription where no process is long-lived', async () => {
-        jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
-        const narrow = { ...settings, concurrencyPerSubscriber: 2, reservedForHighPriority: 1 };
-        const { outbox, attempt } = await newOutbox({ settings: narrow });
-        const ofAda = { principalKey: 'principal:ada' };
-        // As `events:deliver` does: the attempt queues the envelope and waits for it, while it holds its slot
-        attempt.mockImplementation(async ({ kind }) => {
-          if (kind === 'terminated') return delivered;
-          await outbox.enqueue(delivery({ ...ofAda, kind: 'terminated', webhookId: 'msg_end' }));
-          return { result: 'dropped', reason: 'gone' };
-        });
+  describe('an attempt that queues deliveries, where no process is long-lived', () => {
+    const ofAda = { principalKey: 'principal:ada' };
+    const queued = { ...ofAda, webhookId: 'msg_queued' };
+    const dropped: EventDeliveryOutcome = { result: 'dropped', reason: 'gone' };
 
-        const settledIds: string[] = [];
-        for (const webhookId of ['msg_1', 'msg_2']) {
-          void outbox.enqueue(delivery({ ...ofAda, webhookId })).then(() => settledIds.push(webhookId));
-          await advance(0);
-        }
+    beforeEach(() => {
+      jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
+    });
 
-        expect(settledIds).toEqual(['msg_1', 'msg_2']);
-        await expect(outbox.depth()).resolves.toBe(0);
+    it.each([
+      ['one slot for each owner', { concurrencyPerSubscriber: 1 }],
+      ['one slot in all', { concurrency: 1 }],
+      ['a slot reserved for high-priority deliveries', { concurrencyPerSubscriber: 2, reservedForHighPriority: 1 }],
+    ])('has them attempted once it is over, with %s', async (_label, slots) => {
+      const { outbox, attempt } = await newOutbox({ settings: { ...settings, ...slots } });
+      const order: string[] = [];
+      attempt.mockImplementation(async ({ webhookId }) => {
+        order.push(webhookId);
+        if (webhookId === 'msg_queued') return delivered;
+        await outbox.enqueue(delivery(queued));
+        order.push(`${webhookId} is over`);
+        return dropped;
       });
+
+      await outbox.enqueue(delivery({ ...ofAda, webhookId: 'msg_1' }));
+
+      expect(order).toEqual(['msg_1', 'msg_1 is over', 'msg_queued']);
+      await expect(outbox.depth()).resolves.toBe(0);
+    });
+
+    it.each<[string, (queueOne: () => Promise<unknown>) => Promise<EventDeliveryOutcome>]>([
+      [
+        'throws after it queued one',
+        async (queueOne) => {
+          await queueOne();
+          throw new Error('the hook failed');
+        },
+      ],
+      [
+        'queues one after its lease ran out',
+        async (queueOne) => {
+          await new Promise((resolve) => setTimeout(resolve, settings.timeoutMs + 60_000));
+          await queueOne();
+          return dropped;
+        },
+      ],
+      [
+        'leaves work running that queues one later',
+        async (queueOne) => {
+          void new Promise((resolve) => setTimeout(resolve, 1_000)).then(queueOne);
+          return dropped;
+        },
+      ],
+    ])('has its slot counted once, and the queued one attempted, when it %s', async (_label, end) => {
+      const slots = { concurrency: 3, concurrencyPerSubscriber: 3 };
+      const request = {};
+      const { outbox, attempt } = await newOutbox({
+        settings: { ...settings, ...slots },
+        runningRequest: () => request,
+      });
+      attempt.mockImplementation(async ({ webhookId }) =>
+        webhookId === 'msg_queued' ? delivered : end(() => outbox.enqueue(delivery(queued))),
+      );
+      void outbox.enqueue(delivery(ofAda));
+      await advance(settings.timeoutMs + 60_000);
+      expect(attempt.mock.calls.filter(([{ webhookId }]) => webhookId === 'msg_queued')).toHaveLength(1);
+
+      attempt.mockReset();
+      attempt.mockImplementation(() => new Promise(() => undefined));
+      for (const principalKey of ['ada', 'ben', 'cara', 'dan']) void outbox.enqueue(delivery({ principalKey }));
+      await advance(0);
+
+      expect(attempt).toHaveBeenCalledTimes(slots.concurrency);
+    });
+
+    it('makes no look for retries inside', async () => {
+      const { outbox, attempt, storage } = await newOutbox();
+      const keys = jest.spyOn(storage, 'keys');
+      attempt.mockImplementation(async () => {
+        await outbox.sweepIfDue();
+        return delivered;
+      });
+
+      await outbox.enqueue(delivery());
+      expect(keys).not.toHaveBeenCalled();
+      await outbox.sweepIfDue();
+      expect(keys).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves no more of them under way in one look than it makes retries at a time', async () => {
+      const storage = await sharedStorage();
+      const first = await outboxOver(storage);
+      first.attempt.mockResolvedValue(failed);
+      for (let index = 0; index < 40; index++) {
+        const ids = { subscriptionId: `sub_${index}`, principalKey: `principal:${index}` };
+        await first.outbox.enqueue(delivery(ids));
+      }
+      jest.setSystemTime(NOW + 60_000);
+      const { outbox, attempt } = await outboxOver(storage);
+      const ending: Array<() => void> = [];
+      attempt.mockImplementation(async () => {
+        await new Promise<void>((resolve) => ending.push(resolve));
+        return dropped;
+      });
+
+      const look = outbox.sweep();
+      const underWay: number[] = [];
+      for (await advance(0); ending.length > 0; await advance(0)) {
+        underWay.push(ending.length);
+        ending.splice(0).forEach((end) => end());
+      }
+      await look;
+
+      expect(underWay).toEqual([4, 4, 4, 4]);
     });
   });
 
@@ -1489,6 +1585,7 @@ describe('EventOutbox', () => {
       dead.attempt.mockImplementation(() => new Promise(() => undefined));
       await dead.outbox.enqueue(delivery());
       await advance(0);
+      jest.clearAllTimers();
       const survivor = await outboxOver(storage);
 
       survivor.outbox.start();
@@ -1605,6 +1702,223 @@ describe('EventOutbox', () => {
     });
   });
 
+  describe('on an edge runtime, where the platform ends a request with all it awaits', () => {
+    const LEASE_MS = settings.timeoutMs + 30_000;
+    const neverEnds = () => new Promise<EventDeliveryOutcome>(() => undefined);
+    let request: object | undefined;
+
+    beforeEach(() => {
+      jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'edge', deployment: 'serverless' } as never);
+      request = {};
+    });
+
+    const edgeOutbox = (storage: NamespacedStorage, outcomes: EventDeliveryOutcome[] = [], overrides = {}) =>
+      outboxOver(storage, { runningRequest: () => request, ...overrides }, outcomes);
+
+    it('delivers for the next request in time after several were ended during their attempts', async () => {
+      const { outbox, attempt } = await edgeOutbox(await sharedStorage());
+      attempt.mockImplementation(neverEnds);
+      for (let ended = 0; ended < settings.concurrency; ended++) {
+        request = {};
+        void outbox.forRequest().enqueue(delivery({ principalKey: `owner_${ended % 4}` }));
+        await advance(0);
+      }
+      attempt.mockClear();
+      attempt.mockResolvedValue(delivered);
+
+      request = {};
+      await outbox.forRequest().enqueue(delivery({ principalKey: 'owner_0', webhookId: 'msg_next' }));
+
+      expect(attempt.mock.calls.map(([record]) => record.webhookId)).toEqual(['msg_next']);
+    });
+
+    it('counts what an attempt queues to the request that makes it, also from a request of the owner', async () => {
+      const { outbox, attempt } = await edgeOutbox(await sharedStorage());
+      const publisher = request;
+      attempt.mockImplementation(async ({ webhookId }) => {
+        if (webhookId !== 'msg_1') return new Promise(() => undefined);
+        request = {};
+        for (let index = 0; index < 2 * settings.concurrency; index++) {
+          await outbox.forRequest().enqueue(delivery({ principalKey: `owner_${index}`, webhookId: 'msg_queued' }));
+        }
+        request = publisher;
+        return delivered;
+      });
+
+      void outbox.forRequest().enqueue(delivery());
+      await advance(0);
+      void outbox.forRequest().enqueue(delivery({ principalKey: 'owner_next' }));
+      await advance(0);
+
+      expect(attempt).toHaveBeenCalledTimes(1 + settings.concurrency);
+    });
+
+    it('limits the attempts of one request together, however many publishes it makes', async () => {
+      const { outbox, attempt } = await edgeOutbox(await sharedStorage());
+      attempt.mockImplementation(neverEnds);
+
+      for (let index = 0; index < 2 * settings.concurrency; index++) {
+        void outbox.forRequest().enqueue(delivery({ principalKey: `owner_${index}` }));
+      }
+      await advance(0);
+
+      expect(attempt).toHaveBeenCalledTimes(settings.concurrency);
+    });
+
+    it('takes the slot back from an attempt that outlasts its lease', async () => {
+      const { outbox, attempt, warn } = await edgeOutbox(await sharedStorage(), [], {
+        settings: { ...settings, concurrency: 1 },
+      });
+      attempt.mockImplementationOnce(neverEnds);
+      const own = outbox.forRequest();
+
+      const publishing = Promise.all([
+        own.enqueue(delivery({ webhookId: 'msg_1' })),
+        own.enqueue(delivery({ webhookId: 'msg_2' })),
+      ]);
+      await advance(LEASE_MS - 1);
+      expect(attempt).toHaveBeenCalledTimes(1);
+      await advance(1);
+      await publishing;
+
+      expect(attempt).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('did not end within its lease'));
+    });
+
+    it('lets whichever isolate publishes next retry a failed delivery, once it is due', async () => {
+      const storage = await sharedStorage();
+      const first = await edgeOutbox(storage, [failed]);
+      await first.outbox.forRequest().enqueue(delivery());
+      const sweepInNewIsolate = async () => {
+        const next = await edgeOutbox(storage);
+        await next.outbox.forRequest().sweepIfDue();
+        return next.attempt.mock.calls.length;
+      };
+
+      jest.setSystemTime(NOW + settings.backoffMs - 1);
+      await expect(sweepInNewIsolate()).resolves.toBe(0);
+      jest.setSystemTime(NOW + settings.backoffMs);
+      await expect(sweepInNewIsolate()).resolves.toBe(1);
+      await expect(storage.count('outbox:*')).resolves.toBe(0);
+    });
+
+    it('makes an attempt that was ended again once its lease is over, once among two isolates', async () => {
+      const storage = await sharedStorage();
+      const ended = await edgeOutbox(storage);
+      ended.attempt.mockImplementation(neverEnds);
+      void ended.outbox.forRequest().enqueue(delivery());
+      await advance(0);
+      const [one, other] = [await edgeOutbox(storage), await edgeOutbox(storage)];
+
+      jest.setSystemTime(NOW + LEASE_MS - 1);
+      await one.outbox.forRequest().sweep();
+      expect(one.attempt).not.toHaveBeenCalled();
+      jest.setSystemTime(NOW + LEASE_MS);
+      await Promise.all([one.outbox.forRequest().sweep(), other.outbox.forRequest().sweep()]);
+
+      expect(one.attempt.mock.calls.length + other.attempt.mock.calls.length).toBe(1);
+    });
+
+    it('looks for left-behind deliveries once in 30 seconds, whichever request asks', async () => {
+      const { outbox, storage } = await edgeOutbox(await sharedStorage());
+      const keys = jest.spyOn(storage, 'keys');
+
+      await outbox.forRequest().sweepIfDue();
+      request = {};
+      await outbox.forRequest().sweepIfDue();
+      expect(keys).toHaveBeenCalledTimes(1);
+      jest.setSystemTime(NOW + OUTBOX_SWEEP_INTERVAL_MS);
+      await outbox.forRequest().sweepIfDue();
+      expect(keys).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves slots beside retries that hang to what the request publishes next, never more together', async () => {
+      const six = { settings: { ...settings, concurrency: 6 } };
+      const { outbox, attempt } = await edgeOutbox(await sharedStorage(), [], six);
+      attempt.mockResolvedValue(failed);
+      for (let index = 0; index < 6; index++) {
+        await outbox.forRequest().enqueue(delivery({ principalKey: `failing_${index}` }));
+      }
+      jest.setSystemTime(NOW + OUTBOX_SWEEP_INTERVAL_MS);
+      attempt.mockReset().mockImplementation(neverEnds);
+
+      request = {};
+      void outbox.forRequest().sweepIfDue();
+      await advance(0);
+      expect(attempt).toHaveBeenCalledTimes(1);
+      for (let index = 0; index < 6; index++) {
+        void outbox.forRequest().enqueue(delivery({ principalKey: `owner_${index}`, webhookId: 'msg_next' }));
+      }
+      await advance(0);
+
+      expect(attempt).toHaveBeenCalledTimes(6);
+      expect(attempt.mock.calls.slice(1).every(([record]) => record.webhookId === 'msg_next')).toBe(true);
+    });
+
+    describe('when every request reaches a new isolate', () => {
+      const six = { settings: { ...settings, concurrency: 6 } };
+      /** Enough that only a fixed order leaves an owner out in all of them. */
+      const ISOLATES = 60;
+
+      it('makes the retry of an owner beside a backlog of another whose callbacks hang', async () => {
+        const storage = await sharedStorage();
+        const { outbox, attempt } = await edgeOutbox(storage, [], six);
+        attempt.mockResolvedValue(failed);
+        for (let index = 0; index < 2 * ISOLATES; index++) {
+          await outbox.forRequest().enqueue(delivery({ principalKey: 'hangs', subscriptionId: 'sub_hangs' }));
+        }
+        jest.setSystemTime(NOW + 1);
+        await outbox.forRequest().enqueue(delivery({ principalKey: 'ben', webhookId: 'msg_ben' }));
+        jest.setSystemTime(NOW + 1 + OUTBOX_SWEEP_INTERVAL_MS);
+        const attempted: string[] = [];
+
+        for (let isolate = 0; isolate < ISOLATES && !attempted.includes('msg_ben'); isolate++) {
+          const next = await edgeOutbox(storage, [], { ...six, random: Math.random });
+          next.attempt.mockImplementation(({ webhookId }) => {
+            attempted.push(webhookId);
+            return neverEnds();
+          });
+          void next.outbox.forRequest().sweepIfDue();
+          await advance(0);
+        }
+
+        expect(attempted).toContain('msg_ben');
+      });
+
+      it('goes on with the deliveries of a refreshed subscription beside more suspended ones than it asks about', async () => {
+        const storage = await sharedStorage();
+        const { outbox, attempt } = await edgeOutbox(storage, [], six);
+        attempt.mockResolvedValue({ result: 'waiting', suspendedSince: NOW });
+        for (const owner of [...Array.from({ length: 12 }, (_, index) => `owner_${index}`), 'ben']) {
+          await outbox.forRequest().enqueue(delivery({ principalKey: owner, subscriptionId: `sub_${owner}` }));
+        }
+        const isSuspended = async ({ subscriptionId }: { subscriptionId: string }) => subscriptionId !== 'sub_ben';
+        let resumed = 0;
+
+        for (let isolate = 0; isolate < ISOLATES && resumed === 0; isolate++) {
+          const next = await edgeOutbox(storage, [], { ...six, random: Math.random, isSuspended });
+          await next.outbox.forRequest().sweepIfDue();
+          resumed = next.attempt.mock.calls.length;
+        }
+
+        expect(resumed).toBe(1);
+      });
+    });
+
+    it('is one outbox for the publishes of a request, and elsewhere one for the process', async () => {
+      const { outbox } = await edgeOutbox(await sharedStorage());
+      const ofFirst = outbox.forRequest();
+      expect(outbox.forRequest()).toBe(ofFirst);
+      request = {};
+      expect(outbox.forRequest()).not.toBe(ofFirst);
+      request = undefined;
+      expect(outbox.forRequest()).not.toBe(outbox.forRequest());
+
+      const process = await newOutbox();
+      expect(process.outbox.forRequest()).toBe(process.outbox);
+    });
+  });
+
   describe('where no process is long-lived', () => {
     beforeEach(() => {
       jest.mocked(getRuntimeContext).mockReturnValue({ runtime: 'node', deployment: 'serverless' } as never);
@@ -1707,6 +2021,220 @@ describe('EventOutbox', () => {
       for (const done of release) done();
       await sweeping;
       await expect(outbox.depth()).resolves.toBe(0);
+    });
+
+    describe('with more retries due than one sweep makes', () => {
+      const { concurrency } = settings;
+      const AT_ONCE = concurrency / 4;
+
+      /** An outbox with failed deliveries to these owners, in this order, all due. */
+      async function backlogOf(owners: string[], overrides: Partial<EventOutboxOptions> = {}): Promise<Harness> {
+        const harness = await newOutbox(overrides);
+        harness.attempt.mockResolvedValue(failed);
+        for (const [index, principalKey] of owners.entries()) {
+          jest.setSystemTime(NOW + index);
+          await harness.outbox.enqueue(
+            delivery({ principalKey, webhookId: `msg_${index}`, subscriptionId: principalKey }),
+          );
+        }
+        jest.setSystemTime(NOW + OUTBOX_SWEEP_INTERVAL_MS);
+        harness.attempt.mockReset().mockResolvedValue(delivered);
+        return harness;
+      }
+
+      const attempted = ({ attempt }: Harness) => attempt.mock.calls.map(([record]) => record.webhookId);
+
+      it('makes as many as there are slots, and the rest with the next request at once', async () => {
+        const harness = await backlogOf(Array.from({ length: concurrency + 3 }, () => 'owner'));
+
+        await harness.outbox.sweepIfDue();
+        expect(harness.attempt).toHaveBeenCalledTimes(concurrency);
+        await harness.outbox.sweepIfDue();
+        expect(harness.attempt).toHaveBeenCalledTimes(concurrency + 3);
+
+        await harness.outbox.enqueue(delivery({ webhookId: 'msg_later' }));
+        const keys = jest.spyOn(harness.storage, 'keys');
+        await harness.outbox.sweepIfDue();
+        expect(keys).not.toHaveBeenCalled();
+      });
+
+      it('takes the owners in turns, so the long list of one leaves room for the others', async () => {
+        const harness = await backlogOf([...Array.from({ length: 2 * concurrency }, () => 'busy'), 'ben', 'cleo']);
+
+        await harness.outbox.sweepIfDue();
+
+        expect(attempted(harness).slice(0, 4)).toEqual([
+          'msg_0',
+          `msg_${2 * concurrency}`,
+          `msg_${2 * concurrency + 1}`,
+          'msg_1',
+        ]);
+        expect(harness.attempt).toHaveBeenCalledTimes(concurrency);
+      });
+
+      it('begins with the owner whose last turn was longest ago, so hanging callbacks keep nobody waiting', async () => {
+        const slots = { settings: { ...settings, concurrency: 6 } };
+        const harness = await backlogOf(['hangs', 'hangs', 'hangs', 'ben'], slots);
+        const release: Array<() => void> = [];
+        harness.attempt.mockImplementation(({ principalKey }) =>
+          principalKey === 'hangs'
+            ? new Promise((resolve) => release.push(() => resolve(failed)))
+            : Promise.resolve(delivered),
+        );
+
+        const first = harness.outbox.sweepIfDue();
+        await advance(1_000);
+        release.forEach((answer) => answer());
+        await first;
+        expect(attempted(harness)).toEqual(['msg_0']);
+        void harness.outbox.sweepIfDue();
+        await advance(0);
+
+        expect(attempted(harness)).toEqual(['msg_0', 'msg_3', 'msg_1']);
+      });
+
+      it('makes a quarter of them at a time, and starts no more after a second', async () => {
+        const harness = await backlogOf(Array.from({ length: concurrency }, (_, index) => `owner_${index}`));
+        const release: Array<() => void> = [];
+        harness.attempt.mockImplementation(() => new Promise((resolve) => release.push(() => resolve(failed))));
+
+        const sweeping = harness.outbox.sweepIfDue();
+        await advance(0);
+        expect(release).toHaveLength(AT_ONCE);
+        await advance(1_000);
+        for (const answer of release) answer();
+        await sweeping;
+
+        expect(harness.attempt).toHaveBeenCalledTimes(AT_ONCE);
+        harness.attempt.mockResolvedValue(delivered);
+        await harness.outbox.sweepIfDue();
+        expect(attempted(harness)[AT_ONCE]).toBe(`msg_${AT_ONCE}`);
+      });
+
+      it('reads the records together', async () => {
+        const harness = await backlogOf(Array.from({ length: 60 }, (_, index) => `owner_${index}`));
+        harness.attempt.mockResolvedValue(failed);
+        const read = jest.spyOn(harness.storage, 'mget');
+
+        await harness.outbox.sweepIfDue();
+
+        const toFindTheDueOnes = read.mock.calls.filter(([keys]) => keys.length > AT_ONCE);
+        expect(toFindTheDueOnes.map(([keys]) => keys.length)).toEqual([25, 25, 10]);
+      });
+
+      it('reads a part of a long backlog, and other parts with the next requests until it finds the due one', async () => {
+        const random = jest.fn(Math.random);
+        const harness = await backlogOf(['ben'], { random });
+        harness.attempt.mockResolvedValue(failed);
+        for (let index = 0; index < 500; index++) {
+          await harness.outbox.enqueue(delivery({ principalKey: 'busy', webhookId: 'msg_later' }));
+        }
+        harness.attempt.mockClear();
+        const read = jest.spyOn(harness.storage, 'mget');
+        const recordsRead: number[] = [];
+        // The due one is stored first, and comes last in the first look
+        random.mockReturnValueOnce(1);
+
+        // Enough that only a fixed part leaves the due one out in all of them
+        for (let request = 0; request < 80 && attempted(harness).length === 0; request++) {
+          read.mockClear();
+          await harness.outbox.sweepIfDue();
+          const toFindTheDueOnes = read.mock.calls.filter(([keys]) => keys.length > 1);
+          recordsRead.push(toFindTheDueOnes.flatMap(([keys]) => keys).length);
+        }
+
+        expect(attempted(harness)).toEqual(['msg_0']);
+        expect(recordsRead.length).toBeGreaterThan(1);
+        expect(Math.max(...recordsRead)).toBe(200);
+      });
+
+      it('asks about as many suspended subscriptions as there are slots, and next time about the others', async () => {
+        const isSuspended = jest.fn(async (_subscription: { subscriptionId: string }) => true);
+        const harness = await newOutbox({ isSuspended });
+        harness.attempt.mockResolvedValue({ result: 'waiting', suspendedSince: NOW });
+        for (let index = 0; index < concurrency + 5; index++) {
+          await harness.outbox.enqueue(delivery({ subscriptionId: `sub_${index}` }));
+        }
+
+        await harness.outbox.sweep();
+        expect(isSuspended).toHaveBeenCalledTimes(concurrency);
+        await harness.outbox.sweep();
+
+        const asked = isSuspended.mock.calls.map(([{ subscriptionId }]) => subscriptionId);
+        expect(asked).toHaveLength(2 * concurrency);
+        expect(new Set(asked).size).toBe(concurrency + 5);
+      });
+
+      describe('in a tick of a clock', () => {
+        it('makes many of them, the longest due of each owner in turns, and leaves the rest', async () => {
+          const busy = Array.from({ length: MAX_RETRIES_IN_TICK }, () => 'busy');
+          const harness = await backlogOf([...busy, 'ben', 'cleo']);
+
+          await harness.outbox.sweepInTick();
+
+          const made = attempted(harness);
+          expect(made).toHaveLength(MAX_RETRIES_IN_TICK);
+          expect(made.slice(0, 4)).toEqual(['msg_0', 'msg_300', 'msg_301', 'msg_1']);
+          expect(made).not.toContain('msg_299');
+          await harness.outbox.sweepInTick();
+          expect(attempted(harness).slice(MAX_RETRIES_IN_TICK)).toEqual(['msg_298', 'msg_299']);
+        });
+
+        it('leaves half of the slots free, and starts no more after 45 seconds', async () => {
+          const harness = await backlogOf(Array.from({ length: 10 * concurrency }, (_, index) => `owner_${index}`));
+          const startedAt: number[] = [];
+          harness.attempt.mockImplementation(async () => {
+            startedAt.push(Date.now() - NOW - OUTBOX_SWEEP_INTERVAL_MS);
+            await new Promise((resolve) => setTimeout(resolve, 9_000));
+            return delivered;
+          });
+
+          const sweeping = harness.outbox.sweepInTick();
+          await advance(0);
+          expect(startedAt).toHaveLength(concurrency / 2);
+          await advance(60_000);
+          await sweeping;
+
+          expect([...new Set(startedAt)]).toEqual([0, 9_000, 18_000, 27_000, 36_000]);
+          expect(startedAt).toHaveLength((5 * concurrency) / 2);
+        });
+
+        it('reads a long backlog once when none of it is due, and no more than 5,000 of a longer one', async () => {
+          const harness = await newOutbox();
+          harness.attempt.mockResolvedValue(failed);
+          const id = await harness.outbox.enqueue(delivery());
+          const record = JSON.parse((await harness.storage.get(`outbox:${id}`)) ?? '{}');
+          const store = async (from: number, to: number) => {
+            for (let index = from; index < to; index++) {
+              await harness.storage.set(`outbox:dlv_${index}`, JSON.stringify({ ...record, id: `dlv_${index}` }));
+            }
+          };
+          await store(1, 500);
+          harness.attempt.mockClear();
+          const list = jest.spyOn(harness.storage, 'keys');
+          const read = jest.spyOn(harness.storage, 'mget');
+
+          await harness.outbox.sweepInTick();
+          expect(list).toHaveBeenCalledTimes(1);
+          expect(read.mock.calls.flatMap(([keys]) => keys)).toHaveLength(500);
+          read.mockClear();
+          await store(500, 5_100);
+          await harness.outbox.sweepInTick();
+
+          expect(read.mock.calls.flatMap(([keys]) => keys)).toHaveLength(5_000);
+          expect(harness.attempt).not.toHaveBeenCalled();
+        });
+      });
+    });
+
+    it('logs a sweep that fails, and does not fail the request that makes it', async () => {
+      const { outbox, storage, warn } = await newOutbox();
+      const failure = new Error('store down');
+      jest.spyOn(storage, 'keys').mockRejectedValueOnce(failure);
+
+      await expect(outbox.sweepIfDue()).resolves.toBeUndefined();
+
+      expect(warn).toHaveBeenCalledWith('The outbox sweep failed', failure);
     });
 
     it('does not run a retry that is not due yet', async () => {

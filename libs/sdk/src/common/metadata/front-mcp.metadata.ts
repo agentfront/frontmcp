@@ -87,6 +87,7 @@ import { inputPolicySchema, type InputPolicy } from './input-policy';
 import { MAX_JOB_TIMER_MS, timerLimitMessage } from './job.metadata';
 import { outputPolicySchema, type OutputPolicy } from './output-policy';
 import { parseShapes } from './parse-shapes';
+import { sharedStoreOrMemorySchema, type CloudflareStoreOptions } from './shared-store.metadata';
 import type { WidgetServingMode } from './tool-ui.metadata';
 import { widgetServingModeSchema } from './ui-serving-mode';
 
@@ -530,25 +531,26 @@ export interface FrontMcpBaseMetadata {
   jobs?: {
     enabled: boolean;
     /**
-     * Allow `register_job` / `register_workflow` to register a job from a raw
-     * script string at runtime. Off by default — see JobsConfig.
+     * Let callers register workflows of the server's jobs at runtime (`register_workflow`, `update_workflow`). A job
+     * can't be registered at runtime. Off by default — see JobsConfig.
      *
      * @default false
      */
     allowDynamicRegistration?: boolean;
     /**
-     * Where runs and dynamic definitions are kept: Redis, or a SQLite file the processes on one machine
-     * share (`@frontmcp/storage-sqlite`). Without one, the top-level `redis` (unless Upstash), then
-     * the top-level `sqlite`, then memory. `false` keeps them in memory although the server has a top-level
-     * `redis` or `sqlite`.
+     * Where runs are kept: Redis, a SQLite file the processes on one machine
+     * share (`@frontmcp/storage-sqlite`), or on Cloudflare Workers a D1 database or a Durable Object
+     * (`{ type: 'cloudflare-d1' }`, `{ type: 'cloudflare-durable-object' }`). Without one, the top-level `redis`
+     * (unless Upstash), then the top-level `sqlite`, then memory. `false` keeps them in memory although the server
+     * has a top-level `redis` or `sqlite`. A key it does not know stops the server's start.
      */
     store?:
       | false
-      | {
+      | (CloudflareStoreOptions & {
           redis?: RedisOptionsInput;
           sqlite?: SqliteOptionsInput & { path: string };
           keyPrefix?: string;
-        };
+        });
     /**
      * How long an attempt of a job that sets no `timeout` may run, in ms, before it ends as `timed_out`;
      * 0 for no limit.
@@ -582,10 +584,19 @@ export interface FrontMcpBaseMetadata {
      */
     detached?: { boot?: 'server' | 'app'; maxRuns?: number; maxRunsPerCaller?: number };
     /**
+     * Background runs of jobs and workflows that are not detached. `maxRunsPerCaller` bounds those of one caller that
+     * have not ended, counted in the job store: a call past it is refused with `JOB_BACKGROUND_LIMIT`. Callers without
+     * an identity share one count; each webhook, event and schedule has its own. Without it there is no limit, except
+     * on a Cloudflare Worker with `runs`, where each run takes a Durable Object: 16.
+     */
+    background?: { maxRunsPerCaller?: number };
+    /**
      * When job attempts (and workflow steps) may start: at most `concurrency` at once, each claiming `memoryMb` of
      * free memory. An attempt waits up to `maxWaitMs` (default 600000) and is then refused with
      * `JOB_ADMISSION_TIMEOUT`. `scope: 'process'` (the default) counts this process's attempts; `'machine'` those of
      * every process on the machine that shares the job store, its detached runners included, which hold leases in it.
+     * With `store` on D1 or a Durable Object the default is `'machine'` and `'process'` is refused: `concurrency` is
+     * then the number for all isolates together, not for each one. `memoryMb` is refused on Cloudflare Workers.
      */
     admission?: {
       concurrency?: number;
@@ -857,14 +868,6 @@ const enabledResolverSchema = z.custom<EnabledResolver>((value) => typeof value 
   message: "The server's `enabled` must be a function (entry) => boolean | EnabledSource | undefined",
 });
 
-/** Why `jobs.store` was refused: the field of its object that is wrong, or the values it takes. */
-function jobsStoreError(issue: { code?: string; errors?: Array<Array<{ path: PropertyKey[]; message: string }>> }) {
-  if (issue.code !== 'invalid_union') return undefined;
-  const nested = issue.errors?.flat().find((error) => error.path.length > 0);
-  if (nested) return `jobs.store.${nested.path.map(String).join('.')}: ${nested.message}`;
-  return 'jobs.store must be false (runs kept in memory) or an object with redis or sqlite';
-}
-
 /**
  * 2.0 behaviours to turn on now; see `FrontMcpBaseMetadata.future`. 2.0 has none: the 1.15 flags and `builtInHost`
  * are its behaviour, and a config that still sets one gets a warning naming its entry.
@@ -937,27 +940,11 @@ const frontMcpBaseShape = {
   jobs: z
     .object({
       enabled: z.boolean(),
-      // Opt-in for `register_job` / `register_workflow` (GHSA-58v2-gpcc-jmqv).
+      // Opt-in for `register_workflow` (GHSA-58v2-gpcc-jmqv).
       // Omitting it here would let Zod strip the flag before the scope reads
       // it, leaving the documented escape hatch permanently off.
       allowDynamicRegistration: z.boolean().optional(),
-      store: z
-        .union(
-          [
-            z.literal(false),
-            z
-              .object({
-                redis: redisOptionsSchema.optional(),
-                sqlite: sqliteOptionsSchema.extend({ path: z.string().min(1) }).optional(),
-                keyPrefix: z.string().optional(),
-              })
-              .refine((store) => !(store.redis && store.sqlite), {
-                message: 'jobs.store takes redis or sqlite, not both',
-              }),
-          ],
-          { error: jobsStoreError },
-        )
-        .optional(),
+      store: sharedStoreOrMemorySchema('jobs.store', 'runs').optional(),
       defaultTimeoutMs: z
         .number()
         .int()
@@ -981,6 +968,7 @@ const frontMcpBaseShape = {
         })
         .strict()
         .optional(),
+      background: z.object({ maxRunsPerCaller: z.number().int().positive().optional() }).strict().optional(),
       admission: z
         .object({
           concurrency: z.number().int().positive().optional(),

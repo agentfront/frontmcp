@@ -18,6 +18,7 @@ import {
   type JobRunner,
   type JobRunnerInfo,
   type JobRunRecord,
+  type JobRunRunner,
   type JobStateStore,
   type ScopeEntry,
 } from '@frontmcp/sdk';
@@ -49,9 +50,13 @@ class ExportsApp {}
 })
 export class JobRunnersServer {}
 
-export function runnerOf(run: JobRunRecord): JobRunner | undefined {
+export function runnerOf(run: JobRunRecord): JobRunRunner | undefined {
   const runner: JobRunnerInfo | undefined = run.runner;
   return runner?.kind;
+}
+
+export function runsOnThisMachine(runner: JobRunRunner): runner is JobRunner {
+  return runner !== 'durable-object';
 }
 
 export function isRunnerError(error: unknown): boolean {

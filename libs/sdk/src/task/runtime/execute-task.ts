@@ -24,6 +24,7 @@ import { RUN_TASK_LIMITS_ENV_VAR } from '../helpers/cli-task-runner';
 import { TaskNotifier } from '../helpers/task-notifier';
 import { markAdmittedTaskRun } from '../helpers/task-run-context';
 import { runTaskInBackground } from '../helpers/task-runner';
+import { sessionOfTaskOwner } from '../task-owner';
 import { isTerminal } from '../task.types';
 import { TASK_WORKER_LIMITS_FLAG, TASK_WORKER_MODE_FLAG } from './execute-task-flag';
 
@@ -174,7 +175,10 @@ export async function executeTaskWorker(options: FrontMcpConfigInput, taskId: st
   const notifier = new TaskNotifier(scope.notifications, logger);
 
   // On the surface of the call that created the task, as the in-process runner runs it.
-  const ctx = { authInfo: { sessionId }, ...(record.surface !== undefined && { surface: record.surface }) };
+  const ctx = {
+    authInfo: { sessionId: sessionOfTaskOwner(sessionId) },
+    ...(record.surface !== undefined && { surface: record.surface }),
+  };
   markAdmittedTaskRun(ctx);
 
   try {

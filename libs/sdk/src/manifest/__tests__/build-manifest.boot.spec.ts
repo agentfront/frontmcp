@@ -126,6 +126,41 @@ describe('buildManifest() boot', () => {
     expect(await fileExists(secretsSqlitePath)).toBe(false);
   });
 
+  it('opens no store of an app that signs its users in itself, and asks its provider for nothing', async () => {
+    const redisOptions = { provider: 'redis' as const, host: '127.0.0.1', port: redis.port };
+    const tokensSqlitePath = path.join(dir, 'app-tokens.sqlite');
+    const secretsSqlitePath = path.join(dir, 'app-secrets.sqlite');
+    const provider = `http://127.0.0.1:${redis.port}`;
+    const signIns: Array<Record<string, unknown>> = [
+      { mode: 'local', tokenStorage: { redis: redisOptions }, secureStore: { redis: redisOptions } },
+      {
+        mode: 'local',
+        tokenStorage: { sqlite: { path: tokensSqlitePath } },
+        secureStore: { sqlite: { path: secretsSqlitePath } },
+      },
+      {
+        mode: 'local',
+        cimd: { enabled: true, cache: { type: 'redis', redis: { host: '127.0.0.1', port: redis.port } } },
+      },
+      { mode: 'remote', provider, clientId: 'store' },
+      { mode: 'remote', provider, providerConfig: { dcrEnabled: true, registrationEndpoint: `${provider}/register` } },
+    ];
+
+    for (const auth of signIns) {
+      @App({ id: 'desk', name: 'Desk', tools: [StockTool], auth: auth as never })
+      class DeskApp {}
+
+      const manifest = await buildManifest(
+        config({ splitByApp: true, apps: [DeskApp] } as Partial<FrontMcpConfigInput>),
+      );
+
+      expect(manifest.tools.map((tool) => tool.name)).toContain('stock');
+    }
+    expect(redis.connections()).toBe(0);
+    expect(await fileExists(tokensSqlitePath)).toBe(false);
+    expect(await fileExists(secretsSqlitePath)).toBe(false);
+  });
+
   const unset = process.env['MANIFEST_BOOT_UNSET_VAR'] as string;
   const unsetSqlitePath = path.join(os.tmpdir(), 'frontmcp-manifest-boot-unset.sqlite');
 

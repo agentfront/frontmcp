@@ -1,9 +1,19 @@
 import type { RequestListener } from 'node:http';
 
 import { StdioServerTransport } from '@frontmcp/protocol';
-import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, startSharedWork } from '@frontmcp/utils';
+import {
+  getEnv,
+  getEnvFlag,
+  getRuntimeContext,
+  isEdgeRuntime,
+  setWorkerBindings,
+  startSharedWork,
+} from '@frontmcp/utils';
 
+import { type BackgroundRunHost } from '../background-run/background-run.types';
 import { channelCapabilitiesOf } from '../channel/channel.utils';
+import type { ServerClock } from '../clock/server-clock';
+import { serverClockOf, setServerClock } from '../clock/server-clock.flag';
 import {
   FrontMcpLogger,
   FrontMcpServer,
@@ -15,7 +25,7 @@ import {
   type FrontMcpInterface,
   type ScopeEntry,
 } from '../common';
-import { withoutStores } from '../common/metadata/front-mcp-stores';
+import { withoutCheckedStores, withoutStores } from '../common/metadata/front-mcp-stores';
 import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { type SqliteOptionsInput } from '../common/types/options/sqlite/schema';
 import { authInfoFromAuthorization } from '../common/utils/auth-info.utils';
@@ -33,6 +43,7 @@ import type { HealthService } from '../health';
 import type { FileLogTransportInstance } from '../logger/instances/instance.file-logger';
 import LoggerRegistry from '../logger/logger.registry';
 import type { MetricsService } from '../metrics';
+import type { SessionMessageSender } from '../notification/session-messages';
 import { serverProvidersOn } from '../provider/borrow-providers';
 import { containerHandleOf, type ContainerHandle } from '../provider/container-handle';
 import ProviderRegistry from '../provider/provider.registry';
@@ -48,10 +59,12 @@ import { computeTaskCapabilities } from '../task/task-scope.helper';
 import { newInProcessSessionId } from '../transport/in-process-session-id';
 import { createMcpServer } from '../transport/mcp-server.factory';
 import type { FetchHandlerCtx, WebFetchHandler, WebFetchSessionRouter } from '../transport/web-fetch-handler';
+import { setBackgroundRunHost } from './background-run-host.flag';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
 import { markManifestMode } from './manifest-mode.flag';
+import { setSessionMessageSender } from './session-message-sender.flag';
 import { checkSessionSecret, MISSING_SESSION_SECRET_WARNING, missingSessionSecretProbe } from './session-secret.check';
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
@@ -67,6 +80,19 @@ import { redirectConsoleToStderr } from './stdio-console';
  * {@link resolveConfigInput}.
  */
 export type ConfigOrServerClass = FrontMcpConfigInput | (abstract new (...args: never[]) => unknown);
+
+/** What a host adds to the server it serves with {@link FrontMcpInstance.createFetchHandler}. */
+export interface FetchHandlerHostOptions {
+  sessionRouter?: WebFetchSessionRouter;
+  clock?: ServerClock;
+  backgroundRuns?: BackgroundRunHost;
+  notice?: string;
+}
+
+/** What a host adds to a server it builds with {@link FrontMcpInstance.createForGraph} and serves itself. */
+export interface GraphHostOptions extends Pick<FetchHandlerHostOptions, 'clock' | 'backgroundRuns'> {
+  sessionMessages?: SessionMessageSender;
+}
 
 /**
  * A `@FrontMcp`-decorated server class. Entry points take it in an overload of its own, before the one for the
@@ -360,6 +386,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
     }
     // A container disposed while its providers were readied for this server is refused, as one disposed before it
     if (containerHandleOf(this.config.container)?.disposed) throw new ContainerDisposedError();
+    serverClockOf(this.config)?.startServing(this.getScopes());
   }
 
   /**
@@ -717,18 +744,22 @@ export class FrontMcpInstance implements FrontMcpInterface {
    *
    * @param handlerOptions.sessionRouter - Offers the primary scope's MCP requests to a stateful
    *   session host first, such as `@frontmcp/edge`'s Durable Object router.
+   * @param handlerOptions.clock - Does the server's work that no request starts, when the host calls its `tick()`.
+   * @param handlerOptions.backgroundRuns - Runs the server's background tasks, as `@frontmcp/edge`'s
+   *   Durable Objects do: nothing goes on in an edge isolate after its answer.
+   * @param handlerOptions.notice - What the server logs of its host's settings once it serves
    */
   public static createFetchHandler(
     serverClass: ServerClass,
-    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+    handlerOptions?: FetchHandlerHostOptions,
   ): Promise<WebFetchHandler>;
   public static createFetchHandler(
     options: FrontMcpConfigInput | FrontMcpConfigType,
-    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+    handlerOptions?: FetchHandlerHostOptions,
   ): Promise<WebFetchHandler>;
   public static async createFetchHandler(
     optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
-    handlerOptions?: { sessionRouter?: WebFetchSessionRouter },
+    { clock, backgroundRuns, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
   ): Promise<WebFetchHandler> {
     const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(
       optionsOrClass,
@@ -745,6 +776,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
         sessionSecretMissing = checkSessionSecret(parsedConfig, '2026-07-28');
         (await import('./explicit-auth.check.js')).assertExplicitAuth(parsedConfig);
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
+        if (clock) setServerClock(parsedConfig, clock);
+        if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
         await frontMcp.reportInMemoryState('serverless');
@@ -778,6 +811,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
         'a fetch handler for Workers and edge runtimes (createFetchHandler)',
       );
       frontMcp.log?.info('FrontMCP fetch handler created (web-standard transport)');
+      if (notice) frontMcp.log?.info(notice);
       return createServerFetchHandler(scope, frontMcp.getScopes() as Scope[], {
         ...(metricsService && metricsConfig && { metrics: { service: metricsService, config: metricsConfig } }),
         ...handlerOptions,
@@ -800,12 +834,15 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // 60 s), so a transient failure doesn't brick the isolate and a permanent one isn't rebuilt by
     // every request.
     const server = createDeferredServerBuild(() => build(true));
+    if (clock) clock.buildServer = () => server.get();
 
     // #536 — `ctx` and `env` must reach the inner handler: `ctx.waitUntil` keeps
     // the isolate alive for a streaming body, and `env` carries the Worker's
     // bindings (KV, D1, R2, Durable Objects). The memoizing wrapper used to drop
     // both, which made them unreachable through the decorator-build path.
     return async (request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> => {
+      // A store named by a Worker binding may look for it while the server is built.
+      setWorkerBindings(env);
       let inner: WebFetchHandler;
       try {
         inner = await server.get();
@@ -829,13 +866,25 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * // For graph visualization
    * const instance = await FrontMcpInstance.createForGraph(config);
    * const scopes = instance.getScopes();
+   *
+   * @param host.clock - As for {@link createFetchHandler}, for a host that serves the instance itself: the ticks do the
+   *   work of this server from its {@link emitProvidersReady} on.
+   * @param host.backgroundRuns - As for {@link createFetchHandler}, for a host that serves the instance itself
+   * @param host.sessionMessages - Takes the status, progress and log lines of the background tasks this server runs to
+   *   the clients of sessions that another place holds
    */
-  public static createForGraph(serverClass: ServerClass): Promise<FrontMcpInstance>;
-  public static createForGraph(options: FrontMcpConfigInput): Promise<FrontMcpInstance>;
-  public static async createForGraph(optionsOrClass: ConfigOrServerClass): Promise<FrontMcpInstance> {
+  public static createForGraph(serverClass: ServerClass, host?: GraphHostOptions): Promise<FrontMcpInstance>;
+  public static createForGraph(options: FrontMcpConfigInput, host?: GraphHostOptions): Promise<FrontMcpInstance>;
+  public static async createForGraph(
+    optionsOrClass: ConfigOrServerClass,
+    { clock, backgroundRuns, sessionMessages }: GraphHostOptions = {},
+  ): Promise<FrontMcpInstance> {
     const options = resolveConfigInput(optionsOrClass, 'createForGraph()');
     // Never listens, so no HTTP host: a browser build has no Express
     const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
+    if (clock) setServerClock(parsedConfig, clock);
+    if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
+    if (sessionMessages) setSessionMessageSender(parsedConfig, sessionMessages);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;
     return frontMcp;
@@ -869,7 +918,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /** @internal What a build boots to read a server: CLI mode, in process only, no log file and no store to connect. */
   public static async createForManifest(options: FrontMcpConfigInput): Promise<FrontMcpInstance> {
-    const parsedConfig = await parseCliConfig(withoutStores(options), { fileLog: false });
+    const parsedConfig = withoutCheckedStores(await parseCliConfig(withoutStores(options), { fileLog: false }));
     markDirectOnly(parsedConfig);
     markManifestMode(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);

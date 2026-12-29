@@ -114,7 +114,7 @@ import { isSkillsOnlyRequest } from '../../skill/skill-mode.utils';
 import { assertEntryEnabled, isEntryEnabled, SURFACE_META_KEY, switchesOf } from '../../surface';
 import { generateTaskId } from '../../task/helpers/task-id';
 import { TaskNotifier } from '../../task/helpers/task-notifier';
-import { isAdmittedTaskRun, isTaskRunContext } from '../../task/helpers/task-run-context';
+import { isAdmittedTaskRun, isCountedTaskRun, isTaskRunContext } from '../../task/helpers/task-run-context';
 import { taskOwnerOf } from '../../task/task-owner';
 import { TASK_DEFAULTS, toWireShape, type TaskRecord } from '../../task/task.types';
 import { linkedAbortController } from '../../utils/abort.utils';
@@ -777,7 +777,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     }
 
     const authInfo = this.state.authInfo;
-    const sessionId = taskOwnerOf(authInfo);
+    const taskOwner = (this.input.ctx as { taskOwner?: string } | undefined)?.taskOwner;
+    const sessionId = taskOwner ?? taskOwnerOf(authInfo);
     if (!sessionId) {
       // Anonymous callers cannot be safely bound — task records must be session-scoped.
       throw new InternalMcpError('Task-augmented tools/call requires an identified session', 'TASK_SESSION_REQUIRED');
@@ -830,11 +831,11 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       request: { method: 'tools/call', params: cleanedParams },
       scopeId: this.scope.id,
     };
-    // A detached worker re-runs the call on the surface it arrived on (see `TaskRecord.surface`).
+    // A run in another place re-runs the call on the surface it arrived on (see `TaskRecord.surface`).
     const callSurface = callSurfaceOf(this.input.ctx);
     if (callSurface !== undefined) record.surface = callSurface;
     const callSession = this.tryGetContext()?.verifiedSessionId;
-    if (registry.runner?.kind === 'cli' && callSession) {
+    if (registry.runner && registry.runner.kind !== 'in-process' && callSession) {
       const activeSkills = await this.scope.skillSession?.exportSession(callSession);
       if (activeSkills) record.skillSession = activeSkills;
     }
@@ -844,8 +845,8 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       record.progressToken = this.state.progressToken;
     }
 
-    // In-process for long-lived Node servers, a CLI-spawned child for `__cliMode`. Asked for before the task is
-    // stored: without one nothing would ever end it.
+    // In-process for long-lived Node servers, a CLI-spawned child for `__cliMode`, a Durable Object on a Worker. Asked
+    // for before the task is stored: without one nothing would ever end it.
     const runner = registry.runner;
     if (!runner) {
       throw new InternalMcpError(
@@ -854,8 +855,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
       );
     }
 
+    // Handed over only once it is counted: a refused call leaves neither a task nor a Durable Object
+    if (runner.prepare && !this.state.rateLimitsChecked) await this.checkRateLimits();
+    const spawnContext = { cleanedRequestParams: cleanedParams, ctx: this.input.ctx, tool };
+    const prepared = runner.prepare?.(record, spawnContext);
+
     const maxActive = config.maxConcurrentPerSession ?? TASK_DEFAULTS.maxConcurrentPerSession;
-    if (!(await store.createWithinLimit(record, maxActive))) {
+    if (!(await store.createWithinLimit(prepared?.record ?? record, maxActive))) {
       throw new TaskConcurrencyLimitError(maxActive);
     }
 
@@ -868,7 +874,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
     // Delegate execution to the configured runner. It persists
     // `executor.{host,pid,spawnedAt}` as part of scheduling.
     try {
-      await runner.run(record, { cleanedRequestParams: cleanedParams, ctx: this.input.ctx, tool });
+      await (prepared ? prepared.start() : runner.run(record, spawnContext));
     } catch (err) {
       this.logger.error('createTaskIfRequested: runner.run threw', {
         taskId,
@@ -1334,7 +1340,7 @@ export default class CallToolFlow extends FlowBase<typeof name> {
   /** Counts the call against the global and the tool's rate limit, and refuses it past one of them. */
   private async checkRateLimits(): Promise<void> {
     const manager = this.limitsOfRun();
-    if (!manager) return;
+    if (!manager || isCountedTaskRun(this.input.ctx)) return;
 
     const { name: toolName, rateLimit } = this.state.required.tool.metadata;
     await takeRateLimits(manager, toolName, rateLimit, this.tryGetContext(), this.logger);
@@ -1544,6 +1550,13 @@ export default class CallToolFlow extends FlowBase<typeof name> {
           elicitId: error.elicitId,
           toolName: error.toolName,
         });
+
+        if (this.isTaskRun() && this.scope.tasks?.runner?.kind === 'durable-object') {
+          await idempotency?.release();
+          throw new ElicitationNotSupportedError(
+            'A background task on this server can ask only clients on MCP 2026-07-28 or later for input',
+          );
+        }
 
         // Store pending fallback context in the elicitation store
         const authInfo = this.state.authInfo;

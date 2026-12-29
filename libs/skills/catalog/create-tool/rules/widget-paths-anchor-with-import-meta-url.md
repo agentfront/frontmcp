@@ -63,7 +63,8 @@ Pick the anchor that matches your module system — both resolve to the director
 
 The widget is read when the tool is called, from the path the **compiled** tool computes, so after a build it has to exist in the output — tsc never emits `*.widget.tsx`:
 
-- `frontmcp build` copies every `*.widget.tsx` / `*.widget.jsx` under the entry's directory. tsc-output targets get them next to each compiled tool (same relative path). Bundled targets (`node`, `cli`, `lambda`, `vercel`) get them directly next to the bundle, because every bundled module's `__dirname` is the bundle's directory — so keep each widget beside the tool that uses it and give it a unique file name.
+- `frontmcp build` copies every `*.widget.tsx` / `*.widget.jsx` under the entry's directory. The tsc-output target `distributed` gets them next to each compiled tool (same relative path). Bundled targets (`node`, `cli`, `lambda`, `vercel`) get them directly next to the bundle, because every bundled module's `__dirname` is the bundle's directory — so keep each widget beside the tool that uses it and give it a unique file name.
+- `frontmcp build --target cloudflare` compiles the widgets into the Worker instead, which has no file system. The same anchored path finds them there, whatever `compatibility_date` the Worker has.
 - A plain `tsc` build copies nothing — add a copy step, or the call fails with an `ENOENT` error that names the path it looked for.
 
 ## Also: name the widget `*.widget.tsx`

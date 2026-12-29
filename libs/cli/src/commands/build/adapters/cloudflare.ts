@@ -7,6 +7,8 @@ import type { CloudflareDeployment, DeploymentTarget } from '../../../config/fro
 import type { AdapterBuildContext, AdapterTemplate } from '../types';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
 import { entryPathEnvLine } from './http-entry-path';
+import { addCronTrigger, environmentsWithoutCron } from './wrangler-cron-trigger';
+import { addCpuLimit } from './wrangler-cpu-limit';
 import { addDurableObjectBindings, type DurableObjectClassBinding } from './wrangler-durable-objects';
 import { addStorageBindings, type StorageBinding } from './wrangler-storage-bindings';
 import {
@@ -62,6 +64,10 @@ const DEFAULT_AUTH_STORE_BINDING = 'FRONTMCP_AUTH_STORE';
 
 const DEFAULT_AUTH_STORE_CLASS = 'FrontMcpAuthStore';
 
+const DEFAULT_RUNS_BINDING = 'FRONTMCP_RUNS';
+
+const DEFAULT_RUNS_CLASS = 'FrontMcpRun';
+
 const DEFAULT_STORE_BINDING = 'FRONTMCP_STORE';
 
 const DEFAULT_STORE_CLASS = 'FrontMcpStore';
@@ -72,9 +78,11 @@ const DEFAULT_D1_BINDING = 'FRONTMCP_DB';
 
 const DEFAULT_D1_DATABASE_NAME = 'frontmcp';
 
-const INSTEAD_OF_TASKS =
-  'Leave `tasks` out of the config and do the work in the call, send it to a Cloudflare Queue, or deploy the tools ' +
-  'that need tasks with --target node.';
+const DEFAULT_CLOCK_CRON = '* * * * *';
+
+const SHARED_TASK_STORES =
+  "`tasks.storage: { type: 'cloudflare-d1' }` or `{ type: 'cloudflare-durable-object' }`, with its binding in " +
+  'deployments[].storage';
 
 /** The sessions Durable Object of a deployment that turns `sessions` on. */
 function sessionsDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
@@ -96,6 +104,13 @@ function authStoreDurableObject(deployment?: DeploymentTarget): DurableObjectCla
   };
 }
 
+/** The Durable Object class of the background runs of a deployment that turns `runs` on. */
+function runsDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
+  const runs = (deployment as CloudflareDeployment | undefined)?.runs;
+  if (!runs) return undefined;
+  return { binding: runs.binding ?? DEFAULT_RUNS_BINDING, className: runs.className ?? DEFAULT_RUNS_CLASS };
+}
+
 /** The store Durable Object of a deployment whose `storage` names one. */
 function storeDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
   const durableObject = (deployment as CloudflareDeployment | undefined)?.storage?.durableObject;
@@ -107,9 +122,12 @@ function storeDurableObject(deployment?: DeploymentTarget): DurableObjectClassBi
 }
 
 function durableObjectsOf(deployment?: DeploymentTarget): DurableObjectClassBinding[] {
-  return [sessionsDurableObject(deployment), authStoreDurableObject(deployment), storeDurableObject(deployment)].filter(
-    (durableObject): durableObject is DurableObjectClassBinding => durableObject !== undefined,
-  );
+  return [
+    sessionsDurableObject(deployment),
+    authStoreDurableObject(deployment),
+    runsDurableObject(deployment),
+    storeDurableObject(deployment),
+  ].filter((durableObject): durableObject is DurableObjectClassBinding => durableObject !== undefined);
 }
 
 /** The KV namespace and D1 database bindings of a deployment's `storage`. */
@@ -136,17 +154,30 @@ function storageBindingsOf(deployment?: DeploymentTarget): StorageBinding[] {
   return bindings;
 }
 
-/** `content` with the Durable Object, KV namespace and D1 database bindings the deployment needs. */
+function clockOf(deployment?: DeploymentTarget): CloudflareDeployment['clock'] {
+  return (deployment as CloudflareDeployment | undefined)?.clock;
+}
+
+/** The expression of the Cron Trigger that calls the clock of the deployment. */
+function clockCronOf(deployment?: DeploymentTarget): string | undefined {
+  const clock = clockOf(deployment);
+  return clock && (clock.cron ?? DEFAULT_CLOCK_CRON);
+}
+
+/** `content` with the Durable Object, KV namespace and D1 database bindings, and the Cron Trigger the deployment needs. */
 function withWorkerBindings(content: string, deployment?: DeploymentTarget): string {
-  return addStorageBindings(
+  const withBindings = addStorageBindings(
     addDurableObjectBindings(content, durableObjectsOf(deployment)),
     storageBindingsOf(deployment),
   );
+  const withCronTrigger = addCronTrigger(withBindings, clockCronOf(deployment));
+  return addCpuLimit(withCronTrigger, (deployment as CloudflareDeployment | undefined)?.runs?.cpuMs);
 }
 
-/** Whether the deployment uses `@frontmcp/edge`: sessions, the auth store, or Cloudflare stores. */
+/** Whether the deployment uses `@frontmcp/edge`: sessions, the auth store, background runs, the clock, or Cloudflare stores. */
 function usesEdge(deployment?: DeploymentTarget): boolean {
-  return durableObjectsOf(deployment).length > 0 || storageBindingsOf(deployment).length > 0;
+  const hasBindings = durableObjectsOf(deployment).length > 0 || storageBindingsOf(deployment).length > 0;
+  return hasBindings || clockOf(deployment) !== undefined;
 }
 
 function isEdgeInstalled(cwd: string): boolean {
@@ -189,6 +220,11 @@ function resolveManagedFields(main: string, deployment?: CloudflareDeployment): 
   };
 }
 
+/** The import of the module that hands the SDK the server's widget and skill files, before the server is imported. */
+function bundledFilesImport(context?: AdapterBuildContext): string {
+  return context?.bundledFilesModule ? `import './${context.bundledFilesModule}';\n` : '';
+}
+
 /**
  * Cloudflare Workers adapter - edge deployment on Cloudflare.
  * Compiles to an ES Module Worker that routes the native Web `Request` into the
@@ -196,7 +232,7 @@ function resolveManagedFields(main: string, deployment?: CloudflareDeployment): 
  * Express, no Node `req`/`res` shim.
  *
  * It writes Durable Object bindings and a migration for `deployments[].sessions`,
- * `deployments[].authStore` (#1620) and `deployments[].storage.durableObject`, and
+ * `deployments[].authStore` (#1620), `deployments[].runs` and `deployments[].storage.durableObject`, and
  * the KV namespace and D1 database bindings of `deployments[].storage` (#1632). It
  * writes no R2 bindings or `[triggers] crons`, and since #535 it never deletes
  * bindings you add by hand.
@@ -212,6 +248,8 @@ export const cloudflareAdapter: AdapterTemplate = {
   // `module.exports` is interpreted as a Service Worker, where `nodejs_compat`
   // cannot externalize Node builtins and the build fails.
   moduleFormat: 'esnext',
+
+  bundlesServerFiles: true,
 
   // Emitted as `serverless-setup.js` and imported FIRST by the entry, so the
   // env flags are set before the user module's `@FrontMcp` decorator evaluates
@@ -293,13 +331,18 @@ function bridgeEnvToProcess(env) {
 
     const sessions = sessionsDurableObject(deployment);
     const authStore = authStoreDurableObject(deployment);
+    const runs = runsDurableObject(deployment);
     const store = storeDurableObject(deployment);
     const storageBindings = storageBindingsOf(deployment);
-    if (sessions || authStore || store || storageBindings.length > 0) {
+    const clock = clockOf(deployment);
+    if (usesEdge(deployment)) {
       const sdkImport = optionalPeers.length ? "import { registerOptionalModule } from '@frontmcp/sdk';\n" : '';
       const workerOptions = [
         sessions && `sessions: { binding: '${sessions.binding}' }`,
         authStore && `authStore: { binding: '${authStore.binding}' }`,
+        clock && `clock: ${JSON.stringify(clock)}`,
+        runs && `runs: { binding: '${runs.binding}' }`,
+        (deployment as CloudflareDeployment | undefined)?.notifications && 'notifications: {}',
         bridgeEnv && 'bridgeEnv: bridgeEnvToProcess',
       ].filter(Boolean);
       const description = [
@@ -309,6 +352,12 @@ function bridgeEnvToProcess(env) {
         authStore &&
           `// The auth store is on (deployments[].authStore): local and remote auth keep\n` +
             `// pending sign-ins and refresh tokens in the Durable Object bound as ${authStore.binding}.\n`,
+        clock &&
+          `// The clock is on (deployments[].clock): the Cron Trigger in wrangler.toml calls scheduled(),\n` +
+            `// which does the work that no request starts.\n`,
+        runs &&
+          `// Background runs are on (deployments[].runs): each one runs in a Durable Object\n` +
+            `// of its own, of the class bound as ${runs.binding}.\n`,
         (store || storageBindings.length > 0) &&
           `// Cloudflare stores are on (deployments[].storage): the server's cloudflare-kv,\n` +
             `// cloudflare-d1 and cloudflare-durable-object stores read their bindings from env.\n`,
@@ -318,6 +367,7 @@ function bridgeEnvToProcess(env) {
       const classExports = [
         sessions && `export const ${sessions.className} = worker.SessionDurableObject;\n`,
         authStore && `export const ${authStore.className} = worker.AuthStoreDurableObject;\n`,
+        runs && `export const ${runs.className} = worker.RunDurableObject;\n`,
         store && `export const ${store.className} = worker.StorageDurableObject;\n`,
       ]
         .filter(Boolean)
@@ -326,7 +376,7 @@ function bridgeEnvToProcess(env) {
 // Generated by: frontmcp build --target cloudflare
 //
 ${description}import './serverless-setup.js';
-${optionalPeerImports}import '${mainModulePath}';
+${bundledFilesImport(context)}${optionalPeerImports}import '${mainModulePath}';
 ${sdkImport}import { createDecoratedWorker } from '${EDGE_PACKAGE}';
 
 ${optionalPeerRegistrations}${bridgeDeclaration}
@@ -337,7 +387,7 @@ export default {
   async fetch(request, env, ctx) {
 ${bridgeCall}    return worker.fetch(request, env, ctx);
   },
-};
+${clock ? `  async scheduled(event, env) {\n${bridgeCall}    await worker.scheduled(event, env);\n  },\n` : ''}};
 `;
     }
 
@@ -348,7 +398,7 @@ ${bridgeCall}    return worker.fetch(request, env, ctx);
 // into the MCP WebStandard transport (Request/Response). No Express, no Node
 // req/res shim.
 import './serverless-setup.js';
-${optionalPeerImports}import '${mainModulePath}';
+${bundledFilesImport(context)}${optionalPeerImports}import '${mainModulePath}';
 import { ${sdkImports} } from '@frontmcp/sdk';
 
 ${optionalPeerRegistrations}let handlerPromise = null;
@@ -443,21 +493,31 @@ ${bridgeCall}    if (!handlerPromise) {
     // request including /healthz. Tasks now default off on edge (see
     // `Scope.initialize`), which leaves only the explicitly-requested case —
     // catch that here rather than at the first production request.
-    const tasks = decoratorConfig?.['tasks'];
-    const tasksExplicitlyEnabled =
-      typeof tasks === 'object' && tasks !== null && (tasks as Record<string, unknown>)['enabled'] === true;
-    if (tasksExplicitlyEnabled) {
-      const taskStorage = (tasks as Record<string, unknown>)['storage'] as { type?: unknown } | undefined;
-      const taskRedis = (tasks as Record<string, unknown>)['redis'] ?? decoratorConfig?.['redis'];
+    const tasks = decoratorConfig?.['tasks'] as Record<string, unknown> | undefined;
+    // `tasks.store: false` keeps tasks in memory, whatever store the server or `tasks.storage` names
+    const inheritsStore = tasks?.['store'] !== false;
+    const taskStorage = (inheritsStore ? tasks?.['storage'] : undefined) as { type?: unknown } | undefined;
+    const taskRedis = tasks?.['redis'] ?? (inheritsStore ? decoratorConfig?.['redis'] : undefined);
+    const hasSharedTaskStore = Boolean(taskRedis) || (taskStorage !== undefined && taskStorage.type !== 'memory');
+    const asksForTasks =
+      tasks?.['enabled'] === true || (tasks?.['strict'] === true && tasks['enabled'] !== false && hasSharedTaskStore);
+    if (asksForTasks) {
       if (taskStorage?.type === 'cloudflare-kv') {
         errors.push(
           "`tasks.storage: { type: 'cloudflare-kv' }` can't keep tasks: KV is eventually consistent and has no " +
-            `compare-and-set. ${INSTEAD_OF_TASKS}`,
+            `compare-and-set. Set ${SHARED_TASK_STORES}.`,
         );
-      } else if (!taskRedis && (!taskStorage || taskStorage.type === 'memory')) {
+      } else if (!hasSharedTaskStore) {
         errors.push(
-          '`tasks: { enabled: true }` has no store that the isolates of a Worker share, and most tasks would not finish ' +
-            `with one either: a Worker stops after the response. ${INSTEAD_OF_TASKS}`,
+          '`tasks: { enabled: true }` has no store that the isolates of a Worker share. ' +
+            `Set ${SHARED_TASK_STORES}.`,
+        );
+      }
+      if (!runsDurableObject(info?.deployment)) {
+        errors.push(
+          '`tasks.enabled: true` or `tasks.strict: true` asks for background tasks, and nothing runs them: a ' +
+            'Worker stops after its answer. Add `runs: {}` to the cloudflare entry of `deployments` in ' +
+            'frontmcp.config (it needs the secret MCP_SESSION_SECRET), or leave both out to run every tool in its call.',
         );
       }
     }
@@ -465,8 +525,8 @@ ${bridgeCall}    if (!handlerPromise) {
     if (usesEdge(info?.deployment)) {
       if (!isEdgeInstalled(info?.cwd ?? process.cwd())) {
         errors.push(
-          `deployments[].sessions, deployments[].authStore and deployments[].storage use @frontmcp/edge, but ${EDGE_PACKAGE} ` +
-            `is not installed. Install it: npm install ${EDGE_PACKAGE}`,
+          `deployments[].sessions, deployments[].authStore, deployments[].runs, deployments[].clock and deployments[].storage ` +
+            `use @frontmcp/edge, but ${EDGE_PACKAGE} is not installed. Install it: npm install ${EDGE_PACKAGE}`,
         );
       }
       if (info?.existingConfig !== undefined) withWorkerBindings(info.existingConfig, info.deployment);
@@ -539,7 +599,8 @@ ${bridgeCall}    if (!handlerPromise) {
       resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment),
       resolveCompatibilityFlags,
     );
-    return { ...merged, content: withWorkerBindings(merged.content, deployment) };
+    const warnings = [...merged.warnings, ...environmentsWithoutCron(existing, clockCronOf(deployment))];
+    return { warnings, content: withWorkerBindings(merged.content, deployment) };
   },
 
   configFileName: 'wrangler.toml',

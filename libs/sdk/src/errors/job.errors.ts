@@ -19,13 +19,20 @@ export class JobNotAuthorizedError extends PublicMcpError {
   }
 }
 
-/**
- * Dynamic job/workflow registration was attempted while it is disabled.
- *
- * `register_job` takes a raw script string and registers it as an executable
- * job, so it stays off unless an operator explicitly opts in with
- * `jobs: { allowDynamicRegistration: true }`.
- */
+/** A job given as a script, which FrontMCP does not run: nothing was registered. */
+export class ScriptJobNotSupportedError extends PublicMcpError {
+  constructor(jobName?: string) {
+    super(
+      `${jobName === undefined ? 'A job' : `Job "${jobName}"`} can't be a script: FrontMCP runs only jobs declared in code`,
+      'SCRIPT_JOB_NOT_SUPPORTED',
+      501,
+      undefined,
+      { say: 'Declare the job as a class with @Job, or run scripts with the CodeCall plugin' },
+    );
+  }
+}
+
+/** A workflow was to be registered at runtime while that is off, as it is without `jobs.allowDynamicRegistration`. */
 export class DynamicJobRegistrationDisabledError extends PublicMcpError {
   constructor(kind: 'job' | 'workflow' = 'job') {
     super(
@@ -54,6 +61,18 @@ export class JobCancelledError extends PublicMcpError {
 export class JobInterruptedError extends PublicMcpError {
   constructor(runId: string, why = 'the server shut down') {
     super(`Run "${runId}" was interrupted: ${why}`, 'JOB_INTERRUPTED', 503);
+  }
+}
+
+/**
+ * The run did its work, but the job store refused its result, such as one over the store's size limit; the run is
+ * `failed`, without its result and logs.
+ */
+export class JobResultNotKeptError extends PublicMcpError {
+  constructor(runId: string) {
+    super(`Run "${runId}" did its work, but its result could not be kept`, 'JOB_RESULT_NOT_KEPT', 500, undefined, {
+      say: 'Check what the run did before you start it again: another run does the work once more',
+    });
   }
 }
 
@@ -97,6 +116,24 @@ export class JobRunnerBusyError extends PublicMcpError {
       429,
       undefined,
       { say: 'Retry once a detached run has ended, or ask the operator to raise jobs.detached.maxRuns' },
+    );
+  }
+}
+
+/** The caller has as many unfinished background runs as one caller may (`jobs.background`); nothing was started. */
+export class JobBackgroundLimitError extends PublicMcpError {
+  constructor(name: string, limit: number, kind: 'Job' | 'Workflow' = 'Job') {
+    super(
+      `${kind} "${name}" was not started: ${limit} background runs of this caller have not ended, the most allowed`,
+      'JOB_BACKGROUND_LIMIT',
+      429,
+      undefined,
+      {
+        say:
+          'Wait until one of them ends, or cancel one; the operator can raise jobs.background.maxRunsPerCaller. ' +
+          'Callers that are not signed in are counted together',
+        tool: 'get_job_status',
+      },
     );
   }
 }
@@ -155,7 +192,7 @@ export class JobsDisabledError extends PublicMcpError {
   }
 }
 
-/** `register_job` or `register_workflow` named a job or workflow that already exists; nothing was registered. */
+/** `register_workflow` named a workflow that already exists; nothing was registered. */
 export class JobAlreadyExistsError extends PublicMcpError {
   constructor(name: string, kind: 'job' | 'workflow' = 'job') {
     super(`${kind === 'job' ? 'Job' : 'Workflow'} "${name}" already exists`, 'JOB_ALREADY_EXISTS', 409, undefined, {
@@ -165,8 +202,8 @@ export class JobAlreadyExistsError extends PublicMcpError {
 }
 
 /**
- * `register_job` or `register_workflow` by a caller who keeps as many registered as one caller may, or by an anonymous
- * one when all of them together do (`isShared`); nothing was registered.
+ * `register_workflow` by a caller who keeps as many registered as one caller may, or by an anonymous one when all of
+ * them together do (`isShared`); nothing was registered.
  */
 export class JobRegistrationLimitError extends PublicMcpError {
   constructor(kind: 'job' | 'workflow', limit: number, isShared = false) {

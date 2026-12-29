@@ -27,22 +27,30 @@ export interface FromEntryOptions {
 /** The default of {@link FromEntryOptions.bootTimeoutMs}. */
 export const EXTRACT_BOOT_TIMEOUT_MS = 60_000;
 
-/** The extraction, or a rejection once `timeoutMs` passes: a boot that waits forever must not hang the build. */
-function withinBootTimeout<T>(extraction: Promise<T>, timeoutMs: number): Promise<T> {
+/** The server did not finish booting: starting it again would wait as long. */
+export class BootTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(
+      `The server did not finish booting within ${timeoutMs / 1000} s: a provider, plugin, adapter or remote ` +
+        'app may be waiting for a service this machine cannot reach.',
+    );
+  }
+}
+
+/**
+ * What `extract` reads, or a rejection once `timeoutMs` passes: a boot that waits forever must not hang the build. The
+ * signal tells `extract` that nobody waits for it anymore.
+ */
+export function withinBootTimeout<T>(extract: (stopped: AbortSignal) => Promise<T>, timeoutMs: number): Promise<T> {
+  const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new Error(
-            `The server did not finish booting within ${timeoutMs / 1000} s: a provider, plugin, adapter or remote ` +
-              'app may be waiting for a service this machine cannot reach.',
-          ),
-        ),
-      timeoutMs,
-    );
+    timer = setTimeout(() => {
+      stop.abort();
+      reject(new BootTimeoutError(timeoutMs));
+    }, timeoutMs);
   });
-  return Promise.race([extraction, timedOut]).finally(() => clearTimeout(timer));
+  return Promise.race([extract(stop.signal), timedOut]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -91,7 +99,10 @@ export async function extractProjectSchema(opts: FromEntryOptions): Promise<Extr
     const sourceMapsEnabled = process.sourceMapsEnabled;
     process.setSourceMapsEnabled(true);
     try {
-      return await withinBootTimeout(extractSchemas(bundlePath), opts.bootTimeoutMs ?? EXTRACT_BOOT_TIMEOUT_MS);
+      return await withinBootTimeout(
+        (stopped) => extractSchemas(bundlePath, undefined, stopped),
+        opts.bootTimeoutMs ?? EXTRACT_BOOT_TIMEOUT_MS,
+      );
     } finally {
       process.setSourceMapsEnabled(sourceMapsEnabled);
     }

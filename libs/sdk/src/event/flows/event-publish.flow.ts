@@ -15,6 +15,7 @@ import {
 import { EVENT_PRIORITIES } from '../../common/metadata/event.metadata';
 import { isInAudience } from '../../common/utils/audience.utils';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
+import { keepRequestAlive } from '../../context/frontmcp-context-storage';
 import { ownRequest } from '../../context/request-owner';
 import { EventNotRegisteredError, EventOwnerUnknownError } from '../../errors';
 import {
@@ -175,7 +176,6 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
       return;
     }
     subscriptions.sweepIfDue();
-    await outbox.sweepIfDue();
 
     const { subscriptionId, occurrence } = this.input;
     let loaded: EventSubscriptionRecord[];
@@ -339,7 +339,8 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
 
   /**
    * Hand one delivery per subscription to the outbox, with the `webhook-id` its dialect uses. One that cannot be queued
-   * fails the publish, after the others were queued.
+   * fails the publish, after the others were queued. The retries that are due come after them: the publish waits for
+   * these only where the platform would end them with the request.
    */
   @Stage('enqueue')
   async enqueue() {
@@ -365,6 +366,8 @@ export default class EventPublishFlow extends FlowBase<typeof name> {
         failures.push(error);
       }
     });
+    const retrying = outbox.sweepIfDue();
+    if (!keepRequestAlive(retrying)) await retrying;
     if (failures.length > 0) throw failures[0];
     this.events.metrics?.count('matched', this.input.occurrence.name, deliveries.length);
   }

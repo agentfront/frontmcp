@@ -140,7 +140,7 @@ describe('resolveRuntimePackageSpecs', () => {
     expect(optional).toEqual(['@frontmcp/storage-sqlite@1.14.0']);
   });
 
-  it('lists every optional runtime peer of @frontmcp/sdk, @frontmcp/utils and @frontmcp/protocol', () => {
+  it('lists every optional runtime peer of @frontmcp/sdk, @frontmcp/utils and @frontmcp/protocol, and the sandbox of the plugins', () => {
     const optionalPeersOf = (packageJsonPath: string): string[] => {
       const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')) as {
         peerDependenciesMeta?: Record<string, { optional?: boolean }>;
@@ -155,8 +155,8 @@ describe('resolveRuntimePackageSpecs', () => {
           optionalPeersOf(packageJson),
         ),
       ),
-    ].sort();
-    expect([...OPTIONAL_RUNTIME_PEERS].sort()).toEqual(optional);
+    ];
+    expect([...OPTIONAL_RUNTIME_PEERS].sort()).toEqual([...optional, '@enclave-vm/core'].sort());
   });
 
   it('ignores an unparsable package.json', () => {

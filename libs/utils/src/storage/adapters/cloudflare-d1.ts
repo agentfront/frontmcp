@@ -3,7 +3,8 @@
  *
  * Every operation is one SQL statement, which D1 runs on the database's primary, so a read sees every write before it
  * and the conditional operations (`ifNotExists`, `incrBy`, `deleteIfEquals`, `expireIfEquals`, `setIfEquals`) are
- * atomic. Expired rows are skipped when read and deleted at most once a minute. No pub/sub.
+ * atomic. Expired rows are skipped when read, and a write deletes some of them, once a minute per isolate, or with each
+ * write while many are left. No pub/sub.
  */
 import { StorageConfigError, StorageOperationError } from '../errors';
 import type {
@@ -23,9 +24,31 @@ const TABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
 const SWEEP_INTERVAL_MS = 60_000;
 
+/** The most rows one sweep deletes, so it stays short. While it finds that many, the next write goes on with it. */
+const ROWS_PER_SWEEP = 1_000;
+
+/** How long a write waits for the sweep after it: its own row is written, so its answer must not depend on the sweep. */
+const SWEEP_WAIT_MS = 1_000;
+
+/** When this isolate last deleted the expired rows of each table of a database, whichever store of it did. */
+const lastSweeps = new WeakMap<CloudflareD1Database, Map<string, number>>();
+
 const KEYS_PER_STATEMENT = 50;
 
 const LIVE = '(expires_at IS NULL OR expires_at > ?)';
+
+const LAST_CODE_POINT = 0x10ffff;
+const LAST_BEFORE_SURROGATES = 0xd7ff;
+const FIRST_AFTER_SURROGATES = 0xe000;
+
+/** The first text after all that start with `prefix`, in D1's order, UTF-8 bytes; undefined if they are the last. */
+function afterPrefix(prefix: string): string | undefined {
+  const codePoints = [...prefix].map((character) => character.codePointAt(0) ?? 0);
+  while (codePoints.at(-1) === LAST_CODE_POINT) codePoints.pop();
+  const last = codePoints.pop();
+  if (last === undefined) return undefined;
+  return String.fromCodePoint(...codePoints, last === LAST_BEFORE_SURROGATES ? FIRST_AFTER_SURROGATES : last + 1);
+}
 
 function isD1Database(value: unknown): value is CloudflareD1Database {
   const candidate = value as Partial<CloudflareD1Database> | undefined;
@@ -47,7 +70,6 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
   private readonly expiresAtIndex: string;
   private readonly keyPrefix: string;
   private readonly tablesCreated = new WeakSet<CloudflareD1Database>();
-  private lastSweep = 0;
 
   constructor(options: CloudflareD1AdapterOptions = {}) {
     super();
@@ -114,17 +136,32 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
 
   private async changed(sql: string, ...values: unknown[]): Promise<number> {
     const result = await (await this.statement(sql, ...values)).run();
+    await this.waitForSweep();
     return result.meta.changes ?? 0;
   }
 
-  /** Deletes expired rows, at most once a minute per isolate; a failure waits for the next sweep, as reads skip them. */
+  /** Waits for a due sweep, which a Worker may stop when the request ends, but for {@link SWEEP_WAIT_MS} at most. */
+  private async waitForSweep(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waitedEnough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SWEEP_WAIT_MS);
+    });
+    await Promise.race([this.sweepExpired().catch(() => undefined), waitedEnough]);
+    clearTimeout(timer);
+  }
+
+  /** Deletes expired rows; a failure waits for the next sweep, as reads skip them. */
   private async sweepExpired(): Promise<void> {
+    const database = await this.database();
+    const sweeps = lastSweeps.get(database) ?? new Map<string, number>();
+    lastSweeps.set(database, sweeps);
     const now = Date.now();
-    if (now - this.lastSweep < SWEEP_INTERVAL_MS) return;
-    this.lastSweep = now;
-    await this.changed(`DELETE FROM ${this.table} WHERE expires_at IS NOT NULL AND expires_at <= ?`, now).catch(
-      () => undefined,
-    );
+    if (now - (sweeps.get(this.table) ?? 0) < SWEEP_INTERVAL_MS) return;
+    sweeps.set(this.table, now);
+    const expired = `SELECT key FROM ${this.table} WHERE expires_at IS NOT NULL AND expires_at <= ? LIMIT ?`;
+    const deletion = `DELETE FROM ${this.table} WHERE key IN (${expired})`;
+    const { meta } = await database.prepare(deletion).bind(now, ROWS_PER_SWEEP).run();
+    if ((meta.changes ?? 0) >= ROWS_PER_SWEEP) sweeps.delete(this.table);
   }
 
   private expiresAt(ttlSeconds: number | undefined): number | null {
@@ -160,7 +197,6 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     } else {
       await this.changed(upsert, prefixed, value, expiresAt);
     }
-    await this.sweepExpired();
   }
 
   async delete(key: string): Promise<boolean> {
@@ -250,13 +286,11 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     const prefixedPattern = this.prefixKey(pattern);
     const listPrefix = literalPrefixOf(prefixedPattern);
     const matches = createGlobMatcher(prefixedPattern);
+    const end = afterPrefix(listPrefix);
+    const [range, bounds] =
+      end === undefined ? ['key >= ?', [listPrefix]] : ['key >= ? AND key < ?', [listPrefix, end]];
     const { results } = await (
-      await this.statement(
-        `SELECT key FROM ${this.table} WHERE substr(key, 1, ?) = ? AND ${LIVE}`,
-        [...listPrefix].length,
-        listPrefix,
-        Date.now(),
-      )
+      await this.statement(`SELECT key FROM ${this.table} WHERE ${range} AND ${LIVE}`, ...bounds, Date.now())
     ).all<{ key: string }>();
     return results.filter(({ key }) => matches(key)).map(({ key }) => key.slice(this.keyPrefix.length));
   }

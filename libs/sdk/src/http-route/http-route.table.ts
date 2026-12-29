@@ -1,11 +1,12 @@
 import {
   LoopbackTokenAuth,
   peopleAuthOptionsSchema,
+  StoredLoopbackTokenAuth,
   type AuthoritiesMetadata,
   type PeopleStartupToken,
 } from '@frontmcp/auth';
 import { ProviderScope } from '@frontmcp/di';
-import type { SqliteAdapterOptions } from '@frontmcp/utils';
+import { isEdgeRuntime, type SqliteAdapterOptions } from '@frontmcp/utils';
 
 import {
   allowsPublicAccess,
@@ -31,7 +32,7 @@ import type { Scope } from '../scope/scope.instance';
 import { assertNotReserved, computeReservedPaths } from '../server/custom-routes.helper';
 import { webhookWorkflows } from '../workflow/trigger/workflow-triggers';
 import { workflowWebhookRoutes, type WorkflowWebhookRoute } from '../workflow/trigger/workflow-webhook.routes';
-import { openPeopleSessionStore, peopleStoreBackend } from './people-session-store';
+import { openPeopleSessionStore, openPeopleSignInStore, peopleStoreBackend } from './people-session-store';
 import type { SseRouteStream } from './sse-route.stream';
 
 export interface HttpRouteEntry {
@@ -122,6 +123,18 @@ function printSignInToken(token: string, startupToken: PeopleStartupToken | unde
   else console.warn(message);
 }
 
+const CODES_WITHOUT_SHARED_STORE =
+  'createCode({ subject }), which works only where one Durable Object serves every request; otherwise keep the ' +
+  'questions in D1 or a Durable Object store (elicitation.persistent.storage)';
+
+/** Says that the sign-in token is not printed where stderr is a log, and which method makes codes there. */
+function sayTokenIsNotPrinted(startupToken: PeopleStartupToken | undefined, makeCode: string, logger: Scope['logger']) {
+  if (startupToken === 'off') return;
+  const message = `The people sign-in token is not printed, since stderr is a log here: make sign-in codes with ${makeCode}`;
+  if (startupToken === 'stderr') logger.warn(message);
+  else logger.info(message);
+}
+
 async function createPeopleAuth(
   scope: Scope,
   option: unknown,
@@ -130,6 +143,19 @@ async function createPeopleAuth(
   const parsed = peopleAuthOptionsSchema().safeParse(option);
   if (!parsed.success) throw new InvalidPeopleAuthOptionsError(parsed.error.issues.map((issue) => issue.message));
   const { logger } = scope;
+  const cloudflareStorage = scope.persistentQuestions?.cloudflareStorage;
+  if (cloudflareStorage) {
+    if (parsed.data.store === false) {
+      throw new InvalidPeopleAuthOptionsError([
+        'store: false keeps sign-ins in the memory of one isolate, so nobody could answer the questions in ' +
+          `${cloudflareStorage.type}: leave store out`,
+      ]);
+    }
+    const signIns = await openPeopleSignInStore(cloudflareStorage, scope.metadata.info.name);
+    scope.onDispose(() => signIns.close());
+    sayTokenIsNotPrinted(parsed.data.startupToken, 'await issueCode({ subject })', logger);
+    return new StoredLoopbackTokenAuth(parsed.data, signIns.store);
+  }
   const kept = await openPeopleSessionStore(
     parsed.data,
     { redis: scope.metadata.redis, sqlite, tokenStorage: scope.auth?.tokenStorageAdapter },
@@ -149,7 +175,8 @@ async function createPeopleAuth(
     });
   }
   const token = auth.takeToken();
-  if (token) printSignInToken(token, parsed.data.startupToken, logger);
+  if (isEdgeRuntime()) sayTokenIsNotPrinted(parsed.data.startupToken, CODES_WITHOUT_SHARED_STORE, logger);
+  else if (token) printSignInToken(token, parsed.data.startupToken, logger);
   return auth;
 }
 
@@ -180,7 +207,7 @@ async function peopleAuthFor(
 /** Whether people auth keeps its sessions in the server's `sqlite`, for the warning about a `sqlite` nothing uses. */
 export function peopleKeepSessionsInSqlite(scope: Scope, sqlite: SqliteAdapterOptions | undefined): boolean {
   const option = scope.metadata.http?.auth?.people;
-  if (option === undefined) return false;
+  if (option === undefined || scope.persistentQuestions?.cloudflareStorage) return false;
   const store = typeof option === 'object' ? option.store : undefined;
   return peopleStoreBackend({ store }, { redis: scope.metadata.redis, sqlite }) === 'sqlite';
 }
@@ -230,7 +257,7 @@ export async function attachHttpRoutes(
   const builtInRoutes = [
     ...PEOPLE_SIGN_IN_ROUTES,
     ...(people ? [peopleLogoutRoute(people.options.cookiePath ?? '/')] : []),
-    ...(questions ? questionInboxRoutes(questions.store) : []),
+    ...(questions ? questionInboxRoutes(questions.store, { tellsOfChanges: !questions.cloudflareStorage }) : []),
   ];
   const builtIn = people ? builtInRoutes.map((target) => ({ target, providers: scope.providers })) : [];
   const reserved = computeReservedPaths(scope.entryPath, scope.routeBase, servedHealthPaths(scope.metadata.health));

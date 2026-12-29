@@ -275,6 +275,31 @@ export const cloudflareAuthStoreSchema = z
   })
   .strict();
 
+/** The most CPU time Cloudflare gives one request or one run of a Worker. */
+const MAX_WORKER_CPU_MS = 300_000;
+
+export const cloudflareRunsSchema = z
+  .object({
+    binding: z
+      .string()
+      .regex(WORKER_IDENTIFIER)
+      .optional()
+      .describe('Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_RUNS.'),
+    className: workerExportName()
+      .optional()
+      .describe('Name the entry exports the Durable Object class under. Defaults to FrontMcpRun.'),
+    cpuMs: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_WORKER_CPU_MS)
+      .optional()
+      .describe(
+        'CPU time in milliseconds each request and each run may use, written as limits.cpu_ms into a wrangler.toml that sets none. Cloudflare allows 30 seconds without it.',
+      ),
+  })
+  .strict();
+
 export const cloudflareStorageSchema = z
   .object({
     kv: z
@@ -324,6 +349,43 @@ export const cloudflareStorageSchema = z
       .describe(
         "A Durable Object for { type: 'cloudflare-durable-object' } stores: rate limits, tasks, credentials (strongly consistent).",
       ),
+  })
+  .strict();
+
+/** Five fields, each of the characters a Cron Trigger takes. */
+const CRON_TRIGGER = /^[A-Za-z0-9*,/#-]+(?: [A-Za-z0-9*,/#-]+){4}$/;
+
+export const cloudflareClockSchema = z
+  .object({
+    cron: z
+      .string()
+      .regex(CRON_TRIGGER, 'must be a Cron Trigger of five fields, such as "* * * * *"')
+      .optional()
+      .describe('The expression of the Cron Trigger, in UTC. Defaults to every minute.'),
+    store: z
+      .discriminatedUnion('type', [
+        z
+          .object({
+            type: z.literal('cloudflare-d1'),
+            cloudflareD1: z
+              .object({ binding: z.string().regex(WORKER_IDENTIFIER).optional(), table: z.string().min(1).optional() })
+              .strict()
+              .optional()
+              .describe('The D1 database. Defaults to the binding FRONTMCP_DB and the table frontmcp_kv.'),
+          })
+          .strict(),
+        z
+          .object({
+            type: z.literal('cloudflare-durable-object'),
+            cloudflareDurableObject: z
+              .object({ binding: z.string().regex(WORKER_IDENTIFIER).optional(), name: z.string().min(1).optional() })
+              .strict()
+              .optional()
+              .describe('The Durable Object. Defaults to the binding FRONTMCP_STORE.'),
+          })
+          .strict(),
+      ])
+      .describe('The D1 database or Durable Object that keeps which work was taken.'),
   })
   .strict();
 
@@ -392,10 +454,27 @@ export const cloudflareDeploymentSchema = deploymentBaseSchema
       .describe(
         "Keep local and remote auth's pending sign-ins and refresh tokens in a Durable Object every isolate reaches (needs @frontmcp/edge). The build exports the class and writes its binding and migration into wrangler.toml.",
       ),
+    runs: cloudflareRunsSchema
+      .optional()
+      .describe(
+        "Run background tasks, jobs and workflows in Durable Objects, one for each run, for at most 14 minutes (needs @frontmcp/edge, tasks.storage or jobs.store in D1 or a Durable Object, the secret MCP_SESSION_SECRET and Cloudflare's paid plan). The build exports the class and writes its binding and migration into wrangler.toml.",
+      ),
+    notifications: z
+      .object({})
+      .strict()
+      .optional()
+      .describe(
+        'Pass the status, progress and log lines of background tasks (runs) on to the sessions that started them (sessions), once a second at most while the task runs. Off by default, as each time is a billed request to a Durable Object.',
+      ),
     storage: cloudflareStorageSchema
       .optional()
       .describe(
         "The KV namespace, D1 database and Durable Object the server's cloudflare-kv, cloudflare-d1 and cloudflare-durable-object stores use (needs @frontmcp/edge). The build writes their bindings into wrangler.toml and exports the Durable Object class.",
+      ),
+    clock: cloudflareClockSchema
+      .optional()
+      .describe(
+        'Do the work that no request starts at the times of a Cron Trigger: duties, the runs of scheduled workflows (with runs), webhook deliveries that are due again, expired event subscriptions and stopped job runs (needs @frontmcp/edge and the paid plan). The build writes the trigger into wrangler.toml.',
       ),
   })
   .strict();
