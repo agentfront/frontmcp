@@ -149,6 +149,7 @@ export class HelpDeskServer extends DurableObject {
     this.handler = FrontMcpInstance.createFetchHandler({
       info: { name: 'help-desk', version: '1.0.0' },
       apps: [HelpDeskApp],
+      auth: { mode: 'public' }, // open to anyone
       events: { store: { sqlite: { path: 'help-desk.sqlite' } } },
     });
   }

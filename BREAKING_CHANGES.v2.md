@@ -6411,3 +6411,27 @@ App.remote('https://crm.example.com/mcp', {
 ```
 
 **Automatic fix:** no
+
+## BC2-358: A Cloudflare Worker reports the provider cloudflare
+
+**Package:** `@frontmcp/utils`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In a Cloudflare Worker, local (`wrangler dev`) and deployed, `this.runtimeContext.provider` is `'cloudflare'`; in 1.x it is `'bare'`. `availableWhen.provider` matches that value, so a Worker offers the tools, resources, prompts, skills, agents, channels and events limited to `['cloudflare']`, and no longer those limited to `['bare']`.
+
+To change: add `'cloudflare'` to the `provider` list of each entry a Worker should keep. Two tools, prompts, channels or events that share a name, and are now both available in a Worker, fail startup; tools and prompts only when one app, or the server, declares both (BC2-015). `FRONTMCP_PROVIDER` still wins over the detection: `FRONTMCP_PROVIDER = "bare"` in the `[vars]` of `wrangler.toml`, which reach `process.env` by default, keeps the 1.x value.
+
+**Before:**
+
+```typescript
+// 1.x: a Cloudflare Worker offers it
+@Tool({ name: 'export_report', inputSchema: {}, availableWhen: { provider: ['bare'] } })
+```
+
+**After:**
+
+```typescript
+// 2.0
+@Tool({ name: 'export_report', inputSchema: {}, availableWhen: { provider: ['bare', 'cloudflare'] } })
+```
+
+**Automatic fix:** no

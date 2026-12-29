@@ -52,14 +52,15 @@ All protocols enabled. Maximum flexibility.
 
 ## Deployment Recommendations
 
-| Deployment                | Preset                         | Why                                       |
-| ------------------------- | ------------------------------ | ----------------------------------------- |
-| Node.js (single instance) | `'legacy'`                     | Max compatibility, simple setup           |
-| Node.js (load balanced)   | `'modern'` + Redis persistence | Modern protocol with distributed sessions |
-| Vercel                    | `'stateless-api'`              | No persistent connections allowed         |
-| AWS Lambda                | `'stateless-api'`              | Stateless execution model                 |
-| Cloudflare Workers        | `'stateless-api'`              | Stateless edge runtime                    |
-| Development               | `'full'`                       | Test all protocols                        |
+| Deployment                                       | Preset                         | Why                                       |
+| ------------------------------------------------ | ------------------------------ | ----------------------------------------- |
+| Node.js (single instance)                        | `'legacy'`                     | Max compatibility, simple setup           |
+| Node.js (load balanced)                          | `'modern'` + Redis persistence | Modern protocol with distributed sessions |
+| Vercel                                           | `'stateless-api'`              | No persistent connections allowed         |
+| AWS Lambda                                       | `'stateless-api'`              | Stateless execution model                 |
+| Cloudflare Workers                               | `'stateless-api'`              | No session Durable Object needed          |
+| Cloudflare Workers with `deployments[].sessions` | `'legacy'` (the default)       | Each session lives in a Durable Object    |
+| Development                                      | `'full'`                       | Test all protocols                        |
 
 ## Examples
 
