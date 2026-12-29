@@ -47,7 +47,7 @@ npx wrangler dev      # local
 npx wrangler deploy   # ship
 ```
 
-`nodejs_compat` is required, and so is `apps` (it may be empty when you list `tools` at the top level). A deployed Worker also needs `auth`, and the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, with or without `sessions`: `npx wrangler secret put MCP_SESSION_SECRET`. Without `auth`, every request answers `500` `AUTH_MODE_REQUIRED`; without the secret, those clients' `initialize` answers `500` `SESSION_SECRET_REQUIRED`. `tool()` and `app()` define tools and apps without decorators; `@Tool` and `@App` classes work too.
+`nodejs_compat` is required, and so is `apps` (it may be empty when you list `tools` at the top level). A deployed Worker also needs `auth`: without it, every request answers `500` `AUTH_MODE_REQUIRED`. `tool()` and `app()` define tools and apps without decorators; `@Tool` and `@App` classes work too.
 
 What the handler does:
 
@@ -95,7 +95,7 @@ tag = "v1"
 new_sqlite_classes = ["FrontMcpSession"]
 ```
 
-If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. A deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, with or without `sessions` and in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`.
+If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. With `sessions`, a deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`. Without it, their `initialize` answers `500` `SESSION_SECRET_REQUIRED`.
 
 The client's open stream hears of what happens in its own session. With `notifications: {}` it also hears that a resource changed in another session or isolate, and what the background tasks it started do, and `events/stream` carries the events that any isolate publishes. Export `mcp.HubDurableObject` as `FrontMcpHub` and bind it as `FRONTMCP_HUB`, with a migration, as above; without the binding the server does not start.
 

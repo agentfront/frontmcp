@@ -139,6 +139,12 @@ export function expandProtocolConfig(protocol: ProtocolPreset | ProtocolConfig |
   };
 }
 
+/** Whether a Node server on this protocol keeps no sessions: each request is served on its own (`'stateless-api'`). */
+export function isSessionlessProtocol(protocol: ProtocolPreset | ProtocolConfig | undefined): boolean {
+  const { stateless, sse, streamable, json, legacy } = expandProtocolConfig(protocol);
+  return stateless && !sse && !streamable && !json && !legacy;
+}
+
 // ============================================
 // INTERNAL LEGACY FLAG CONVERSION
 // ============================================
@@ -294,7 +300,8 @@ const transportOptionsShape = {
    * Over stdio (`'legacy'` by default) it applies until the connection sends `initialize`.
    *
    * In production, a server served over HTTP with `'legacy'` refuses to start without `MCP_SESSION_SECRET`, which
-   * encrypts session ids. With `'2026-07-28'` it starts, and `/readyz` reports the missing secret as degraded.
+   * encrypts session ids. With `'2026-07-28'` it starts, and `/readyz` reports the missing secret as degraded. A server
+   * that keeps no sessions needs no secret: `protocol: 'stateless-api'`, and `createFetchHandler()`.
    */
   defaultProtocolVersion: z.enum(['2026-07-28', 'legacy']).optional(),
 
