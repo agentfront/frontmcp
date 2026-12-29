@@ -3,7 +3,8 @@
  *
  * Every operation is one SQL statement, which D1 runs on the database's primary, so a read sees every write before it
  * and the conditional operations (`ifNotExists`, `incrBy`, `deleteIfEquals`, `expireIfEquals`, `setIfEquals`) are
- * atomic. Expired rows are skipped when read, and a write deletes them, at most once a minute per isolate. No pub/sub.
+ * atomic. Expired rows are skipped when read, and a write deletes some of them, once a minute per isolate, or with each
+ * write while many are left. No pub/sub.
  */
 import { StorageConfigError, StorageOperationError } from '../errors';
 import type {
@@ -22,6 +23,12 @@ const DEFAULT_TABLE = 'frontmcp_kv';
 const TABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
 const SWEEP_INTERVAL_MS = 60_000;
+
+/** The most rows one sweep deletes, so it stays short. While it finds that many, the next write goes on with it. */
+const ROWS_PER_SWEEP = 1_000;
+
+/** How long a write waits for the sweep after it: its own row is written, so its answer must not depend on the sweep. */
+const SWEEP_WAIT_MS = 1_000;
 
 /** When this isolate last deleted the expired rows of each table of a database, whichever store of it did. */
 const lastSweeps = new WeakMap<CloudflareD1Database, Map<string, number>>();
@@ -129,8 +136,18 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
 
   private async changed(sql: string, ...values: unknown[]): Promise<number> {
     const result = await (await this.statement(sql, ...values)).run();
-    await this.sweepExpired().catch(() => undefined);
+    await this.waitForSweep();
     return result.meta.changes ?? 0;
+  }
+
+  /** Waits for a due sweep, which a Worker may stop when the request ends, but for {@link SWEEP_WAIT_MS} at most. */
+  private async waitForSweep(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waitedEnough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SWEEP_WAIT_MS);
+    });
+    await Promise.race([this.sweepExpired().catch(() => undefined), waitedEnough]);
+    clearTimeout(timer);
   }
 
   /** Deletes expired rows; a failure waits for the next sweep, as reads skip them. */
@@ -141,8 +158,10 @@ export class CloudflareD1StorageAdapter extends BaseStorageAdapter {
     const now = Date.now();
     if (now - (sweeps.get(this.table) ?? 0) < SWEEP_INTERVAL_MS) return;
     sweeps.set(this.table, now);
-    const expired = `DELETE FROM ${this.table} WHERE expires_at IS NOT NULL AND expires_at <= ?`;
-    await database.prepare(expired).bind(now).run();
+    const expired = `SELECT key FROM ${this.table} WHERE expires_at IS NOT NULL AND expires_at <= ? LIMIT ?`;
+    const deletion = `DELETE FROM ${this.table} WHERE key IN (${expired})`;
+    const { meta } = await database.prepare(deletion).bind(now, ROWS_PER_SWEEP).run();
+    if ((meta.changes ?? 0) >= ROWS_PER_SWEEP) sweeps.delete(this.table);
   }
 
   private expiresAt(ttlSeconds: number | undefined): number | null {

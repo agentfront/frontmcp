@@ -128,6 +128,22 @@ describe.each(STORES)('two instances that name %s in idempotency.store', (type) 
   });
 });
 
+describe('a D1 database that is slow to delete expired rows', () => {
+  it('does not keep the retry of an upload from running the tool', async () => {
+    const database = bindings['FRONTMCP_DB'] as CloudflareD1Database;
+    const neverDone = { bind: () => ({ run: () => new Promise(() => undefined) }) };
+    const isDeletion = (sql: string) => sql.startsWith('DELETE FROM') && sql.includes('expires_at <= ?');
+    const slow = { ...database, prepare: (sql: string) => (isDeletion(sql) ? neverDone : database.prepare(sql)) };
+    setWorkerBindings({ ...bindings, FRONTMCP_DB: slow });
+    const instance = await startInstance(inStore('cloudflare-d1'));
+
+    const answer = await book(instance, await uploadedTo(instance));
+
+    expect(answer.error).toBeUndefined();
+    expect(bookings).toBe(1);
+  });
+});
+
 describe('a store that fails between the two marks of an upload', () => {
   it('leaves the state to the next retry, which runs the tool', async () => {
     const instance = await startInstance(inStore('cloudflare-d1'));
