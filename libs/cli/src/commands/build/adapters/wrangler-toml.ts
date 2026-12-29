@@ -88,11 +88,10 @@ export function readWranglerCompatibilityDate(content: string): string | undefin
   return span ? parseTomlString(span.rawValue) : undefined;
 }
 
-/** Extract every double- or single-quoted string in a TOML fragment, in order. */
+/** Extract every double- or single-quoted string in a TOML fragment, in order; those in a comment don't count. */
 export function parseTomlStringArray(rawValue: string): string[] {
-  const matches = rawValue.match(/"(?:\\.|[^"\\])*"|'[^']*'/g);
-  if (!matches) return [];
-  return matches.map((token) => token.slice(1, -1));
+  const tokens = rawValue.match(/"(?:\\.|[^"\\])*"|'[^']*'|#[^\n]*/g) ?? [];
+  return tokens.filter((token) => !token.startsWith('#')).map((token) => token.slice(1, -1));
 }
 
 function parseTomlString(rawValue: string): string | undefined {

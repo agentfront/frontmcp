@@ -25,6 +25,9 @@ import { PushReplayDurableObject } from '../push-replay';
 // ---- mocks -----------------------------------------------------------------
 
 const createForGraph = jest.fn();
+const tick = jest.fn(async (_env: unknown) => undefined);
+/** Each clock the module makes, in order: the first is the Worker's own. */
+const clocks: object[] = [];
 const createWebFetchHandler = jest.fn();
 
 jest.mock('@frontmcp/sdk', () => {
@@ -41,6 +44,12 @@ jest.mock('@frontmcp/sdk', () => {
     createDeferredServerBuild,
     describeConfigIssues,
     startupFailureResponse,
+    ServerClock: class {
+      readonly tick = tick;
+      constructor(readonly options: unknown) {
+        clocks.push(this);
+      }
+    },
   };
 });
 
@@ -110,6 +119,8 @@ const MANAGED = {
 
 beforeEach(() => {
   createForGraph.mockReset();
+  tick.mockClear();
+  clocks.length = 0;
   createWebFetchHandler.mockReset();
   pluginInit.mockClear();
   createEdgeSessionRouter.mockClear();
@@ -379,6 +390,57 @@ describe('createEdgeMcp — skill-index cache wiring', () => {
   });
 });
 
+// ---- clock -----------------------------------------------------------------
+
+describe('createEdgeMcp — clock', () => {
+  const clock = { store: { type: 'cloudflare-d1' } } as const;
+  const EVERY_MINUTE = { cron: '* * * * *', scheduledTime: 0 };
+
+  it('ticks when the Cron Trigger calls, on the server it built with that clock, and keeps the option from it', async () => {
+    mockScopeBuild(makeScope());
+    const edge = createEdgeMcp({ ...BASE, clock });
+    const env = { FRONTMCP_DB: {} };
+
+    await edge.scheduled?.(EVERY_MINUTE, env);
+
+    expect(tick).toHaveBeenCalledWith(env);
+    expect(createForGraph).toHaveBeenCalledWith(expect.not.objectContaining({ clock }), { clock: clocks[0] });
+    expect(clocks[0]).toMatchObject({ options: clock });
+  });
+
+  it('ticks for no request, whatever it asks for', async () => {
+    mockScopeBuild(makeScope());
+    const edge = createEdgeMcp({ ...BASE, clock });
+
+    for (const path of ['scheduled', '__scheduled?cron=*+*+*+*+*', 'cdn-cgi/handler/scheduled', 'tick']) {
+      const headers = { 'cf-cron': '* * * * *', 'x-frontmcp-clock': 'tick' };
+      await edge.fetch(new Request(`https://worker.example.com/${path}`, { method: 'POST', headers }), {});
+    }
+
+    expect(tick).not.toHaveBeenCalled();
+  });
+
+  it('fails the call of the Cron Trigger when some work of the tick failed', async () => {
+    mockScopeBuild(makeScope());
+    tick.mockRejectedValueOnce(new Error('Some work of the clock failed'));
+    const edge = createEdgeMcp({ ...BASE, clock });
+
+    await expect(edge.scheduled?.(EVERY_MINUTE, {})).rejects.toThrow('Some work of the clock failed');
+  });
+
+  it('gives the server of a session its own clock, which nothing calls', async () => {
+    mockScopeBuild(makeScope());
+    createEdgeMcp({ ...BASE, clock, sessions: {} });
+    const [buildScope] = createEdgeSessionDurableObject.mock.calls[0] as [(env: unknown) => Promise<unknown>];
+
+    await buildScope({});
+
+    expect(clocks).toHaveLength(2);
+    expect(createForGraph.mock.calls[0][1]).toEqual({ clock: clocks[1] });
+    expect(createForGraph.mock.calls[0][1].clock).not.toBe(clocks[0]);
+  });
+});
+
 // ---- managed mode ----------------------------------------------------------
 
 describe('createEdgeMcp — managed mode', () => {
@@ -427,6 +489,22 @@ describe('createEdgeMcp — managed mode', () => {
     expect(firstRun).toEqual({ start: 1, refresh: 0 });
     expect(scheduler.refresh).toHaveBeenCalledTimes(1);
     expect(scheduler.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('scheduled() ticks for the trigger of the clock, and refreshes the bundle for every other one', async () => {
+    const scheduler = attachScheduler();
+    const clock = { cron: '*/2 * * * *', store: { type: 'cloudflare-d1' } } as const;
+    const edge = createEdgeMcp({ ...BASE, clock, managed: MANAGED } as EdgeMcpConfig);
+
+    await edge.scheduled?.({ cron: '*/2 * * * *' }, {});
+    expect({ ticks: tick.mock.calls.length, refreshes: scheduler.refresh.mock.calls.length }).toEqual({
+      ticks: 1,
+      refreshes: 0,
+    });
+    await edge.scheduled?.({ cron: '*/30 * * * *' }, {});
+
+    expect(tick).toHaveBeenCalledTimes(1);
+    expect(scheduler.refresh).toHaveBeenCalledTimes(1);
   });
 
   it('scheduled() after a request has built the scope refreshes the bundle', async () => {

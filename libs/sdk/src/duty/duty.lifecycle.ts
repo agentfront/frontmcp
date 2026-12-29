@@ -1,5 +1,7 @@
-import { type StorageConfig } from '@frontmcp/utils';
+import { randomUUID, type StorageConfig } from '@frontmcp/utils';
 
+import type { ClockOfBuild, ClockTick } from '../clock/server-clock';
+import { serverClockOf } from '../clock/server-clock.flag';
 import {
   FrontMcpLogger,
   type DutyCron,
@@ -14,6 +16,8 @@ import {
   type OnShutdown,
   type ResolvedDutyMetadata,
 } from '../common';
+import { FrontMcpContext } from '../context/frontmcp-context';
+import { FrontMcpContextStorage } from '../context/frontmcp-context-storage';
 import {
   ClusterScopeNeedsRedisError,
   DutyLeaseKeyError,
@@ -25,6 +29,7 @@ import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import type { BackgroundLifecycle } from '../provider/provider.lifecycle';
 import type ProviderRegistry from '../provider/provider.registry';
 import { withWorkSpan } from '../work/work-spans';
+import { runDutyIfDue } from './clocked-duty';
 import { loadCronSchedule, type CronSchedule } from './cron-schedule';
 import { DutyRunner } from './duty.runner';
 import { LazyLeaseStore } from './lazy-lease-store';
@@ -42,13 +47,23 @@ import {
 type DutyInstance = DutyInterface & Partial<OnBootstrap & OnReady & OnShutdown>;
 
 interface StartedDuty {
-  runner: DutyRunner;
-  storage: LazyLeaseStore;
-  removeHealthProbe: () => void;
+  stop(): Promise<void>;
 }
 
-const lifecycles = new WeakMap<object, DutyLifecycle>();
+type Lifecycles = WeakMap<object, DutyLifecycle>;
+
+const lifecycles: Lifecycles = new WeakMap();
+const lifecyclesOnClock = new WeakMap<ClockOfBuild, Lifecycles>();
 const claims = new LeaseClaims();
+
+/** One duty object starts once in a process, and once in each build of the server where a clock starts it. */
+function lifecyclesOf(providers: ProviderRegistry): Lifecycles {
+  const clock = providers.providesGlobal(FrontMcpConfig) ? serverClockOf(providers.get(FrontMcpConfig)) : undefined;
+  if (!clock) return lifecycles;
+  const ofBuild: Lifecycles = lifecyclesOnClock.get(clock) ?? new WeakMap();
+  lifecyclesOnClock.set(clock, ofBuild);
+  return ofBuild;
+}
 
 /** The lifecycle the provider registry runs for a `@Duty` instance: its own hooks, plus starting and stopping it. */
 export function dutyLifecycleOf(
@@ -56,18 +71,20 @@ export function dutyLifecycleOf(
   metadata: ResolvedDutyMetadata,
   providers: ProviderRegistry,
 ): DutyLifecycle {
-  let lifecycle = lifecycles.get(duty);
+  const known = lifecyclesOf(providers);
+  let lifecycle = known.get(duty);
   if (!lifecycle) {
     lifecycle = new DutyLifecycle(duty as DutyInstance, metadata, providers);
-    lifecycles.set(duty, lifecycle);
+    known.set(duty, lifecycle);
   }
   return lifecycle;
 }
 
 /** Start the duties built in `providers` as a server does once it serves: each one's own `onReady()`, then its runs. */
 export async function startDuties(providers: ProviderRegistry): Promise<void> {
+  const known = lifecyclesOf(providers);
   for (const instance of providers.getAllSingletons().values()) {
-    if (typeof instance === 'object' && instance !== null) await lifecycles.get(instance)?.onReady();
+    if (typeof instance === 'object' && instance !== null) await known.get(instance)?.onReady();
   }
 }
 
@@ -99,6 +116,17 @@ async function appLeaseKey(name: string, scope: DutyKeyedScope): Promise<string>
 async function preferenceOf(prefer: DutyPreference | undefined): Promise<boolean | undefined> {
   if (prefer === undefined) return undefined;
   return (typeof prefer === 'function' ? await prefer() : prefer) === true;
+}
+
+/** Run `work` as the server's own, which names no caller, with the platform's bindings where shared work reads them. */
+async function runWithBindings(platformEnv: unknown, work: () => Promise<void>): Promise<void> {
+  const context = new FrontMcpContext({
+    sessionId: `anon:${randomUUID()}`,
+    scopeId: '',
+    platformEnv,
+    bindingsOnly: true,
+  });
+  await new FrontMcpContextStorage().runWithContext(context, work);
 }
 
 /** What `/readyz` shows for a duty: whether this process holds its lease, unhealthy while its store cannot be opened. */
@@ -172,11 +200,7 @@ export class DutyLifecycle implements OnBootstrap, OnReady, OnShutdown, Backgrou
     const starting = this.started;
     this.started = undefined;
     const started = await starting?.catch(() => undefined);
-    if (started) {
-      await started.runner.stop();
-      await started.storage.disconnect();
-      started.removeHealthProbe();
-    }
+    await started?.stop();
     this.releaseClaim();
   }
 
@@ -211,12 +235,17 @@ export class DutyLifecycle implements OnBootstrap, OnReady, OnShutdown, Backgrou
     const { metadata } = this;
     const { name, leaseMs, scope } = metadata;
     const logger = this.providers.get(FrontMcpLogger);
-    if (!isLongLivedProcess()) {
-      logger.warn(`Duty "${name}" does not run in a serverless or edge deployment: it needs a long-lived process`);
-      return undefined;
-    }
     const config = this.providers.get(FrontMcpConfig);
     const serverName = config.info?.name ?? 'frontmcp';
+    const clock = serverClockOf(config);
+    if (clock) return this.startOnClock(clock, serverName);
+    if (!isLongLivedProcess()) {
+      logger.warn(
+        `Duty "${name}" does not run in a serverless or edge deployment: it needs a long-lived process, or ` +
+          'deployments[].clock on a Cloudflare Worker',
+      );
+      return undefined;
+    }
     const key =
       typeof scope === 'string'
         ? leaseKey(name, scope, serverName)
@@ -237,7 +266,33 @@ export class DutyLifecycle implements OnBootstrap, OnReady, OnShutdown, Backgrou
       check: async () => dutyHealth(runner.holdsLease, storage.openFailure),
     });
     await runner.start();
-    return { runner, storage, removeHealthProbe };
+    const stop = async () => {
+      await runner.stop();
+      await storage.disconnect();
+      removeHealthProbe();
+    };
+    return { stop };
+  }
+
+  /**
+   * Have the clock run the duty at its ticks. All isolates of a Worker are one place, so a lease has the duty's name, or
+   * the key the app gives it, whatever the scope says.
+   */
+  private async startOnClock(clock: ClockOfBuild, serverName: string): Promise<StartedDuty> {
+    const { name, leaseMs, scope, cron, everyMs } = this.metadata;
+    const key =
+      typeof scope === 'string'
+        ? nameKey(name, serverName)
+        : keyedLeaseKey(name, await appLeaseKey(name, scope), serverName);
+    this.claim(serverName);
+    const common = { label: `Duty "${name}"`, key: `duty:${key}`, leaseMs, logger: this.providers.get(FrontMcpLogger) };
+    const schedule = cron ? { cron: await this.cronSchedule(cron) } : { everyMs };
+    const run = ({ platformEnv, storage }: ClockTick) => {
+      const runDuty = (context: DutyRunContext) => withWorkSpan('duty', name, () => this.duty.run(context));
+      return runWithBindings(platformEnv, () => runDutyIfDue({ ...common, ...schedule, run: runDuty }, storage));
+    };
+    const stopTicks = clock.add({ label: common.label, run });
+    return { stop: async () => stopTicks() };
   }
 
   /** Take the duty's name in its server for its class: another class with it fails to start, whatever its scope. */

@@ -1267,11 +1267,16 @@
   "isIpRule": "function",
   "isToolRefusedTo": "function",
   "isUploadRequired": "function",
+  "ClockStoreError": "class",
+  "ClockTickError": "class",
+  "ServerClock": "class",
   "BackgroundRunNotStartedError": "class",
   "BackgroundRunTooLargeError": "class",
   "BackgroundRunsUnavailableError": "class",
   "TaskResultNotKeptError": "class",
   "handedOverWork": "function",
   "isSealedRun": "function",
-  "JobBackgroundLimitError": "class"
+  "JobBackgroundLimitError": "class",
+  "SessionMessageReader": "class",
+  "SessionMessageSender": "class"
 }

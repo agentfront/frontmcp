@@ -1301,26 +1301,32 @@ A pending delivery is a record in the same store as the subscriptions, removed w
   look reads at most 200 pending deliveries, in a random order. A look that fails is logged, and fails no `publish()`.
   On a serverless Node runtime the `publish()` ends after the look; on an edge runtime it does not wait for it. A
   `publish()` inside an attempt (in `authorize()`, `onUnsubscribe()`, or a hook of `events:deliver` or `events:ended`)
-  returns once its deliveries are stored, and they are made when that attempt is over.
+  returns once its deliveries are stored, and they are made when that attempt is over. On Cloudflare Workers, `clock`
+  makes the retries that are due and ends expired subscriptions every minute, also when nobody publishes (see
+  [`deploy-to-cloudflare`](../../frontmcp-deployment/references/deploy-to-cloudflare.md)).
 
 `scope.events.outbox` is the server's `EventOutbox` (`depth()`, `sweep()`).
 
 ### Deliveries of a Worker
 
-A Cloudflare Worker runs only while it answers a request, so nothing retries a delivery between two requests:
+A Cloudflare Worker runs only while it answers a request. With a `clock` (see
+[`deploy-to-cloudflare`](../../frontmcp-deployment/references/deploy-to-cloudflare.md)), a Cron Trigger also calls it
+every minute, and each call makes up to 300 retries that are due. Without one, nothing retries a delivery between two
+requests:
 
 - The first attempt is made in the request that publishes, before any retry.
 - A failed one is made again by a later `publish()` of any event, on any isolate, once its wait is over
   (see [Retries](#retries)). Each isolate looks at most every 30 seconds, and the first `publish()` of a new isolate
   always looks. The `publish()` does not wait for these retries: they go on after the answer, for as long as the
   platform's `waitUntil` allows. How many one look makes is in [Pending deliveries](#pending-deliveries).
-- Without a later `publish()`, the delivery stays in the store and is not sent. The `publish()` that finds it after
+- Without a clock and a later `publish()`, the delivery stays in the store and is not sent. Whichever finds it after
   `retryWindowMs` makes one last attempt, however old it is, so a receiver reads `timestamp`.
-- An attempt the platform ended is made again by a `publish()` at least `timeoutMs` and 30 seconds after it began. It
-  counts as not made: after a first attempt, the next one is a first attempt again, and its owner is checked as for one
-  (see [Over a subscription's life](#over-a-subscriptions-life)).
+- An attempt the platform ended is made again by a `publish()`, or the clock, at least `timeoutMs` and 30 seconds after
+  it began. It counts as not made: after a first attempt, the next one is a first attempt again, and its owner is
+  checked as for one (see [Over a subscription's life](#over-a-subscriptions-life)).
 - Each request has delivery slots of its own: `concurrency` and `concurrencyPerSubscriber` hold for one request, not
-  for the isolate. The retries it makes take a quarter of them at most.
+  for the isolate. The retries it makes take a quarter of them at most, and those of the clock half of them. A
+  `publish()` outside a request has slots of its own too.
 - `concurrency` is 6 unless you set it, as the platform lets six connections of one request wait for their answer at a
   time ([Workers limits](https://developers.cloudflare.com/workers/platform/limits/)). A further delivery waits for a
   slot, and its `timeoutMs` starts when it gets one. With a higher value it waits in the platform's queue, where its
@@ -1329,7 +1335,7 @@ A Cloudflare Worker runs only while it answers a request, so nothing retries a d
   published.
 
 A receiver that must not miss an event therefore reads the current state with a tool from time to time. A server that
-publishes rarely can publish a small event on a schedule: call the tool that publishes it from outside.
+publishes rarely needs the clock.
 
 How many subscriptions one `publish()` can reach is bounded by what one request may do. A publish makes about 2 queries,
 and for each subscription 9 queries and one `fetch()` to its callback; the look for retries adds up to about 100 queries

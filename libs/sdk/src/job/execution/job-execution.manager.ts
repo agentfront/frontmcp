@@ -1014,17 +1014,20 @@ export class JobExecutionManager {
    * beside the run that starts, once in the time a heartbeat lasts.
    */
   private settleAbandonedRuns(): void {
-    const { stateStore } = this;
     const isDue = Date.now() - this.lookedForAbandonedAt >= RUNNER_HEARTBEAT_TTL_SECONDS * 1_000;
-    if (!this.options.inWorkerIsolates || !stateStore.listAbandonedRuns || !isDue) return;
-    this.lookedForAbandonedAt = Date.now();
-    const settling = stateStore
-      .listAbandonedRuns(ABANDONED_RUNS_AT_ONCE)
-      .then(async (runs) => {
-        for (const run of runs) await this.settled(run);
-      })
-      .catch((error: unknown) => this.logger.warn(`Could not look for abandoned runs: ${toJobError(error).message}`));
+    if (!isDue) return;
+    const settling = this.endAbandonedRuns().catch((error: unknown) =>
+      this.logger.warn(`Could not look for abandoned runs: ${toJobError(error).message}`),
+    );
     keepRequestAlive(settling);
+  }
+
+  /** End the runs that isolates of the Worker abandoned as they stopped, some at a time, and run their cleanup. */
+  async endAbandonedRuns(): Promise<void> {
+    if (!this.options.inWorkerIsolates) return;
+    this.lookedForAbandonedAt = Date.now();
+    const abandoned = (await this.stateStore.listAbandonedRuns?.(ABANDONED_RUNS_AT_ONCE)) ?? [];
+    for (const run of abandoned) await this.settled(run);
   }
 
   // ---- Private: detached runs ----

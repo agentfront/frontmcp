@@ -32,6 +32,10 @@ describe('parseTomlStringArray', () => {
     expect(parseTomlStringArray('[\n  "a",\n  "b",\n]')).toEqual(['a', 'b']);
   });
 
+  it('leaves out what a comment holds, and keeps a # inside a string', () => {
+    expect(parseTomlStringArray('[\n  # "a", don\'t\n  "b#1", # "c"\n  \'d # e\',\n]')).toEqual(['b#1', 'd # e']);
+  });
+
   it('returns an empty list for an empty array', () => {
     expect(parseTomlStringArray('[]')).toEqual([]);
   });

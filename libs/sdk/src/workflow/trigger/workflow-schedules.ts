@@ -1,9 +1,13 @@
 import type { AuthoritiesContextBuilder } from '@frontmcp/auth';
 import { sha256Hex, type RootStorage } from '@frontmcp/utils';
 
-import { WorkflowTriggerPrincipal, type OnReady } from '../../common';
+import { layoutScopeOf } from '../../auth/user-store-issuer';
+import type { ClockOfBuild, ClockTick } from '../../clock/server-clock';
+import { WorkflowTriggerPrincipal, type OnReady, type ScopeEntry } from '../../common';
 import { type WorkflowEntry } from '../../common/entries/workflow.entry';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import { ownRequest } from '../../context/request-owner';
+import { runDutyIfDue } from '../../duty/clocked-duty';
 import { loadCronSchedule, type CronSchedule } from '../../duty/cron-schedule';
 import { describeThrown } from '../../duty/describe-thrown';
 import { DutyRunner } from '../../duty/duty.runner';
@@ -11,6 +15,7 @@ import {
   isLongLivedProcess,
   leaseKey,
   leaseStorageConfig,
+  nameKey,
   openLeaseStore,
   type LeaseScope,
 } from '../../duty/lease-store';
@@ -27,6 +32,15 @@ const SCHEDULE_LEASE_MS = 60_000;
 /** How long to wait before trying again to open a lease store that failed to open: a lease holder's check interval. */
 const LEASE_STORE_RETRY_MS = SCHEDULE_LEASE_MS / 3;
 
+/** What starts the runs where no process stays up, as in a Cloudflare Worker. */
+export interface ScheduleClock {
+  clock: ClockOfBuild;
+  /** The scope whose request, of the schedule's role, each run starts in. */
+  scope: ScopeEntry;
+  /** Why no background run goes on here, if none does. */
+  noBackgroundRuns?: string;
+}
+
 export interface WorkflowSchedulesOptions {
   workflows: WorkflowRegistryInterface;
   manager: JobExecutionManager;
@@ -38,6 +52,8 @@ export interface WorkflowSchedulesOptions {
   serverName: string;
   /** The server's top-level `redis`: with one, a schedule has one lease for every machine. */
   redis: unknown;
+  /** Starts the runs in place of a lease this process holds: at the clock's ticks, with their leases in its store. */
+  clocked?: ScheduleClock;
 }
 
 /**
@@ -70,10 +86,10 @@ export async function assertWorkflowSchedules(workflows: readonly WorkflowEntry[
  * scheduled time stays owed in the lease store until its run exists, and its run has an id of its own, so a process
  * that takes over from a holder that died in between starts that run, unless the job store already holds it. A run
  * that can't start is logged, and not tried again. A lease store that can't be opened is logged once, and opened again
- * until it opens.
+ * until it opens. With a clock, its ticks start the runs, one for each schedule that is due.
  */
 export class WorkflowSchedules implements OnReady {
-  private readonly runners = new Map<WorkflowEntry, DutyRunner>();
+  private readonly runners = new Map<WorkflowEntry, { stop(): Promise<void> }>();
   private storage?: Promise<RootStorage>;
   private unsubscribe?: () => void;
   private followed: Promise<void> = Promise.resolve();
@@ -89,18 +105,29 @@ export class WorkflowSchedules implements OnReady {
     if (this.started || this.stopped) return;
     this.started = true;
     const { workflows, logger } = this.options;
-    if (!isLongLivedProcess()) {
+    const whyNot = this.whyNoneRuns();
+    if (whyNot) {
       const names = scheduleWorkflows(workflows.getWorkflows(true)).map((workflow) => `"${workflow.name}"`);
-      if (names.length > 0) {
-        logger.warn(
-          `Scheduled workflows (${names.join(', ')}) do not run in a serverless or edge deployment: ` +
-            'they need a long-lived process',
-        );
-      }
+      if (names.length > 0) logger.warn(`Scheduled workflows (${names.join(', ')}) do not run ${whyNot}`);
       return;
     }
     this.unsubscribe = workflows.subscribe({}, () => void this.follow());
     await this.follow();
+  }
+
+  private whyNoneRuns(): string | undefined {
+    const { clocked } = this.options;
+    if (clocked?.noBackgroundRuns) {
+      return (
+        `here: ${clocked.noBackgroundRuns}. Set deployments[].runs (or runs of createEdgeMcp()), and keep jobs.store in ` +
+        'D1 or a Durable Object'
+      );
+    }
+    if (clocked || isLongLivedProcess()) return undefined;
+    return (
+      'in a serverless or edge deployment: they need a long-lived process, or deployments[].clock and ' +
+      'deployments[].runs on a Cloudflare Worker'
+    );
   }
 
   /** Stop every schedule and release its lease. */
@@ -127,14 +154,18 @@ export class WorkflowSchedules implements OnReady {
       this.runners.delete(workflow);
       await runner.stop();
     }
+    const { clocked } = this.options;
     const added = registered.filter((workflow) => !this.runners.has(workflow));
-    const storage = added.length > 0 ? await this.leaseStore(added) : undefined;
-    if (!storage) return;
+    const storage = added.length > 0 && !clocked ? await this.leaseStore(added) : undefined;
     for (const workflow of added) {
       try {
-        const runner = await this.runnerOf(workflow, storage);
-        this.runners.set(workflow, runner);
-        await runner.start();
+        if (clocked) {
+          this.runners.set(workflow, await this.startOnClock(workflow, clocked));
+        } else if (storage) {
+          const runner = await this.runnerOf(workflow, storage);
+          this.runners.set(workflow, runner);
+          await runner.start();
+        }
       } catch (error) {
         this.options.logger.error(
           `The schedule of workflow "${workflow.name}" did not start: ${describeThrown(error)}`,
@@ -195,16 +226,50 @@ export class WorkflowSchedules implements OnReady {
     });
   }
 
-  /** Start the scheduled run with this id as the schedule's role, unless it exists; failures are logged. */
-  private async startRun(workflow: WorkflowEntry, input: Record<string, unknown>, runId: string): Promise<void> {
+  /**
+   * Have the clock start the workflow's runs. The isolates of a Worker are one place, so a lease has the plain name, and
+   * the app's id for an app with an endpoint of its own: another app may have a workflow of that name.
+   */
+  private async startOnClock(workflow: WorkflowEntry, { clock, scope }: ScheduleClock) {
+    const { serverName, logger } = this.options;
+    const { input } = resolveWorkflowSchedule(workflow);
+    const cron = await loadWorkflowSchedule(workflow);
+    const label = `The schedule of workflow "${workflow.name}"`;
+    const appId = layoutScopeOf(scope);
+    const key = `schedule:${nameKey(workflow.name, serverName)}${appId === undefined ? '' : `:app:${encodeURIComponent(appId)}`}`;
+    const common = { label, key, cron, owedUntilRun: true, leaseMs: SCHEDULE_LEASE_MS, logger };
+    const run = ({ platformEnv, storage }: ClockTick) => {
+      const startDue = (_context: unknown, scheduledAt: number) =>
+        this.startRun(workflow, input, scheduledRunId(key, scheduledAt), { scope, platformEnv });
+      return runDutyIfDue({ ...common, run: startDue }, storage);
+    };
+    const stopTicks = clock.add({ label, run });
+    return { stop: async () => stopTicks() };
+  }
+
+  /**
+   * Start the scheduled run with this id as the schedule's role, unless it exists; failures are logged. A clock's tick
+   * makes the role a request of its own for it, with the bindings of the tick.
+   */
+  private async startRun(
+    workflow: WorkflowEntry,
+    input: Record<string, unknown>,
+    runId: string,
+    tick?: { scope: ScopeEntry; platformEnv: unknown },
+  ): Promise<void> {
     const { manager, jobs, authoritiesContextBuilder, logger } = this.options;
     const principal = new WorkflowTriggerPrincipal('schedule', workflow.name);
-    try {
-      const started = await manager.startWorkflowRunOnce(workflow, jobs, runId, {
-        authInfo: principal.toAuthInfo(),
+    const authInfo = principal.toAuthInfo();
+    const start = () =>
+      manager.startWorkflowRunOnce(workflow, jobs, runId, {
+        authInfo,
         authoritiesContextBuilder: authoritiesContextBuilder(),
         workflowInput: input,
       });
+    try {
+      const started = await (tick
+        ? ownRequest(tick.scope, { authInfo, platformEnv: tick.platformEnv }).run(start)
+        : start());
       if (!started) logger.verbose(`The schedule of workflow "${workflow.name}" already started run ${runId}`);
     } catch (error) {
       logger.warn(`The schedule did not start workflow "${workflow.name}": ${whyNotStarted(error, principal.role)}`);

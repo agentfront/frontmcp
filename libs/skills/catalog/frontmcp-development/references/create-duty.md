@@ -32,7 +32,8 @@ takes the duty over once the lease runs out.
   `onReady()` (see `create-provider`)
 - A client triggers the work and needs retries or progress (see `create-job`)
 - The work never ends by itself: a connection to keep open, a queue to consume, files to watch (see `create-worker`)
-- The server runs serverless or on the edge: a duty needs a long-lived process, and is not started there
+- The server runs serverless or on the edge: a duty needs a long-lived process, and is not started there. On Cloudflare
+  Workers, `clock` runs it (see [`deploy-to-cloudflare`](../../frontmcp-deployment/references/deploy-to-cloudflare.md))
 
 > **Decision:** Use `@Duty` when work must run on a schedule in one process of the machine (`scope: 'machine'`), of
 > the project (`scope: 'workspace'`) or of every machine that shares the server's Redis (`scope: 'cluster'`).
@@ -155,7 +156,7 @@ Two mistakes are found when the server starts, in the duty's `onBootstrap()` pha
 | `InvalidDutyCronError`        | `INVALID_DUTY_CRON`         | `Duty "<name>" has a cron expression that can't be read ("<cron>"): <reason>`                                                                                                                                     |
 | `ClusterScopeNeedsRedisError` | `CLUSTER_SCOPE_NEEDS_REDIS` | `Duty "<name>" has scope 'cluster', which keeps one lease for every machine in Redis, and none is configured: set a top-level redis (@FrontMcp({ redis }) or createContainer({ redis })), or use scope 'machine'` |
 
-The cluster check runs only where duties start: not in a serverless or edge deployment, not in a container without
+The cluster check runs only where duties start by themselves: not in a serverless or edge deployment, not in a container without
 `runBackground`, and not when `frontmcp build` boots the server to read it.
 
 Two different classes whose duties share a name in one server (both `name: 'sweep'`, or two plugins'
@@ -380,17 +381,18 @@ Each run is a work span named by the duty, so with `observability.stalls` on, a 
 
 ## Log Lines
 
-| Level   | Message                                                                                                                                   |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| info    | `Duty "<name>" runs in this process every <ms> ms` (this process took the lease)                                                          |
-| info    | `Duty "<name>" runs in this process on cron "<cron>" (<timezone>)` (the same, for a cron duty)                                            |
-| info    | `Duty "<name>" already runs elsewhere (lease "<key>"); this one takes it over if that one stops`                                          |
-| warn    | `Duty "<name>" lost its lease; another process runs it now`                                                                               |
-| warn    | `Duty "<name>" could not renew its lease within <ms> ms; it stops here until it gets the lease again` (`<ms>` is two thirds of `leaseMs`) |
-| warn    | `Duty "<name>": the lease store failed: <cause>` (that check or run is skipped and retried)                                               |
-| error   | `Duty "<name>" failed: <cause>` (the run threw; the lease is kept)                                                                        |
-| verbose | `Duty "<name>" is still running; skipping this run`                                                                                       |
-| warn    | `Duty "<name>" does not run in a serverless or edge deployment: it needs a long-lived process`                                            |
+| Level   | Message                                                                                                                                       |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| info    | `Duty "<name>" runs in this process every <ms> ms` (this process took the lease)                                                              |
+| info    | `Duty "<name>" runs in this process on cron "<cron>" (<timezone>)` (the same, for a cron duty)                                                |
+| info    | `Duty "<name>" already runs elsewhere (lease "<key>"); this one takes it over if that one stops`                                              |
+| warn    | `Duty "<name>" lost its lease; another process runs it now`                                                                                   |
+| warn    | `Duty "<name>" could not renew its lease within <ms> ms; it stops here until it gets the lease again` (`<ms>` is two thirds of `leaseMs`)     |
+| warn    | `Duty "<name>": the lease store failed: <cause>` (that check or run is skipped and retried)                                                   |
+| error   | `Duty "<name>" failed: <cause>` (the run threw; the lease is kept)                                                                            |
+| verbose | `Duty "<name>" is still running; skipping this run`                                                                                           |
+| warn    | `Duty "<name>" does not run in a serverless or edge deployment: it needs a long-lived process, or deployments[].clock on a Cloudflare Worker` |
+| warn    | `Duty "<name>" did not end within 14 minutes` (on a Worker's `clock`: it ignored its `signal`)                                                |
 
 ## Common Patterns
 

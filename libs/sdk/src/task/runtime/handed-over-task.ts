@@ -17,6 +17,7 @@ import { TaskNotifier } from '../helpers/task-notifier';
 import { markCountedTaskRun } from '../helpers/task-run-context';
 import { runTaskInBackground } from '../helpers/task-runner';
 import type { TaskStore } from '../store';
+import { sessionOfTaskOwner } from '../task-owner';
 import type { TaskRegistry } from '../task.registry';
 import { isTerminal, type TaskRecord } from '../task.types';
 
@@ -25,6 +26,7 @@ export class HandedOverTask implements HandedOverWork {
   private readonly logger: Scope['logger'];
   private readonly store: TaskStore;
   private readonly registry: TaskRegistry;
+  private readonly notifier: TaskNotifier;
 
   constructor(
     private readonly scope: Scope,
@@ -34,11 +36,16 @@ export class HandedOverTask implements HandedOverWork {
     const { logger, taskStore, tasks } = scope;
     if (!taskStore || !tasks) throw new TaskStoreNotInitializedError();
     this.logger = logger.child('HandedOverTask');
+    this.notifier = new TaskNotifier(scope.notifications, this.logger);
     this.store = taskStore;
     this.registry = tasks;
   }
 
   async run(run: HandedOverRun, startedAt: number): Promise<void> {
+    await this.tellingItsSession(() => this.runOnce(run, startedAt));
+  }
+
+  private async runOnce(run: HandedOverRun, startedAt: number): Promise<void> {
     const { runId, owner, handOver } = this.address;
     const caller = startableCaller(run, this.logger);
     if (!caller) {
@@ -76,7 +83,12 @@ export class HandedOverTask implements HandedOverWork {
   async endUnfinished(): Promise<void> {
     const { runId, owner } = this.address;
     const record = await this.store.get(runId, owner);
-    if (record) await this.end(endOfLostTask(record));
+    if (record) await this.tellingItsSession(() => this.end(endOfLostTask(record)));
+  }
+
+  /** Its session is the one that owns the task, whatever session id the call named. */
+  private tellingItsSession(work: () => Promise<void>): Promise<void> {
+    return this.scope.notifications.tellingElsewhere(sessionOfTaskOwner(this.address.owner), work);
   }
 
   private async runTool(record: TaskRecord, caller: RunCaller, context: FrontMcpContext): Promise<void> {
@@ -99,7 +111,7 @@ export class HandedOverTask implements HandedOverWork {
       scope: scope as unknown as Parameters<typeof runTaskInBackground>[0]['scope'],
       store: this.storeOfThisRun(),
       registry,
-      notifier: new TaskNotifier(scope.notifications, logger),
+      notifier: this.notifier,
       logger,
     });
   }
@@ -143,6 +155,8 @@ export class HandedOverTask implements HandedOverWork {
       ifHandOver: handOver,
       ...condition,
     });
-    if (ended) await this.store.publishTerminal(ended);
+    if (!ended) return;
+    await this.store.publishTerminal(ended);
+    this.notifier.sendStatus(ended);
   }
 }

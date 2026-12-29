@@ -60,3 +60,6 @@ export {
 } from './event-client';
 export { MemoryFileStorage } from './files/memory-file-storage';
 export { registerBundledFiles } from './manifest/bundled-files';
+export { handedOverWork, isSealedRun } from './background-run/handed-over-run';
+export { ServerClock } from './clock/server-clock';
+export { SessionMessageReader, SessionMessageSender } from './notification/session-messages';
