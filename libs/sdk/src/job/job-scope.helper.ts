@@ -14,10 +14,12 @@ import { type JobType } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
 import { type WorkflowType } from '../common/interfaces/workflow.interface';
 import { type JobRunner } from '../common/metadata/job.metadata';
+import { type CloudflareStoreOptions } from '../common/metadata/shared-store.metadata';
 import { type WorkflowStep } from '../common/metadata/workflow.metadata';
 import type FlowRegistry from '../flows/flow.registry';
 import { FrontMcpConfig } from '../front-mcp/front-mcp.tokens';
 import type ProviderRegistry from '../provider/provider.registry';
+import { isCloudflareStorage } from '../storage/cloudflare-storage';
 import { validateWorkflowDag } from '../workflow/engine/workflow.engine';
 import ExecuteWorkflowTool from '../workflow/tools/execute-workflow.tool';
 import GetWorkflowStatusTool from '../workflow/tools/get-workflow-status.tool';
@@ -39,7 +41,7 @@ import { JobRunResource } from './resources/job-run.resource';
 import { assertRunnersAvailable, assertWorkflowRunnersAvailable } from './runner/job-runner';
 import { createJobDefinitionStore } from './store/job-definition-store.factory';
 import { type JobDefinitionStore } from './store/job-definition.interface';
-import { createJobStateStore } from './store/job-state-store.factory';
+import { createJobStateStore, type JobStateStoreResult } from './store/job-state-store.factory';
 import { type JobRunRecord, type JobStateStore, type WorkflowRunRecord } from './store/job-state.interface';
 import CancelJobTool from './tools/cancel-job.tool';
 import ExecuteJobTool from './tools/execute-job.tool';
@@ -65,7 +67,7 @@ export interface JobsConfig {
    */
   allowDynamicRegistration?: boolean;
   /**
-   * Where runs and dynamic definitions are kept; unset, the top-level `redis` or `sqlite` (see {@link resolveJobsStore}).
+   * Where runs are kept; unset, the top-level `redis` or `sqlite` (see {@link resolveJobsStore}).
    * `false` keeps them in memory although the server has either.
    */
   store?: JobsStoreConfig | false;
@@ -100,8 +102,11 @@ export interface JobsDetachedConfig {
   maxRunsPerCaller?: number;
 }
 
-/** `jobs.store`: Redis, or a SQLite file the processes on one machine share; memory when neither is set. */
-export interface JobsStoreConfig {
+/**
+ * `jobs.store`: Redis, a SQLite file the processes on one machine share, or the D1 database or Durable Object of a
+ * Cloudflare Worker; memory when none is set.
+ */
+export interface JobsStoreConfig extends CloudflareStoreOptions {
   redis?: RedisOptionsInput;
   sqlite?: SqliteAdapterOptions;
   keyPrefix?: string;
@@ -120,7 +125,7 @@ export function resolveJobsStore(
   topLevel: { redis?: RedisOptionsInput; sqlite?: SqliteAdapterOptions },
 ): JobsStoreConfig | undefined {
   if (store === false) return undefined;
-  if (store?.redis || store?.sqlite) return store;
+  if (store?.type || store?.redis || store?.sqlite) return store;
   const redis = topLevel.redis;
   if (redis && !isUpstash(redis)) {
     const keyPrefix = store?.keyPrefix ?? (redis.keyPrefix === undefined ? undefined : `${redis.keyPrefix}jobs:`);
@@ -130,12 +135,15 @@ export function resolveJobsStore(
   return store;
 }
 
-/** The option whose Redis or SQLite the jobs would open, as {@link resolveJobsStore} picks it: a browser opens neither. */
+/** The option whose store the jobs would open, as {@link resolveJobsStore} picks it: a browser opens none of them. */
 export function jobsServerStore(
   store: JobsStoreConfig | false | undefined,
   topLevel: { redis?: RedisOptionsInput; sqlite?: unknown },
 ): string | undefined {
   if (store === false) return undefined;
+  if (store && isCloudflareStorage(store.type)) {
+    return `jobs.store: { type: '${store.type}' }`;
+  }
   if (store?.sqlite) return 'jobs.store.sqlite';
   // The job stores open `jobs.store.redis` with the Redis client whatever its provider
   if (store?.redis) return 'jobs.store.redis';
@@ -196,13 +204,13 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   await flowRegistry.registryFlows([ExecuteJobFlow]);
 
   // 1. Create stores
-  const { redis, sqlite, keyPrefix = 'mcp:jobs:' } = jobsConfig.store || {};
+  const { keyPrefix = 'mcp:jobs:', ...backend } = jobsConfig.store || {};
 
-  const { store: stateStore, type: stateStoreType } = await createJobStateStore({ redis, sqlite, keyPrefix }, logger);
+  const { store: stateStore, type: stateStoreType } = await createJobStateStore({ ...backend, keyPrefix }, logger);
   logger.info(`Job state store: ${stateStoreType}`);
 
   const { store: definitionStore, type: defStoreType } = await createJobDefinitionStore(
-    { redis, sqlite, keyPrefix: keyPrefix + 'def:' },
+    { ...backend, keyPrefix: keyPrefix + 'def:' },
     logger,
   );
   logger.info(`Job definition store: ${defStoreType}`);
@@ -245,7 +253,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   // Machine-wide admission keeps its leases in the job store, which a memory store shares with no other process
   let admission: ReturnType<typeof createJobAdmission>;
   try {
-    admission = createJobAdmission(jobsConfig.admission, stateStore, (message) => logger.warn(message));
+    admission = createJobAdmission(jobsConfig.admission, stateStore, (message) => logger.warn(message), stateStoreType);
   } catch (error) {
     await stateStore.dispose();
     await definitionStore.dispose();
@@ -283,6 +291,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
       workflows: { find: (name) => workflowRegistry.findByName(name), jobs: jobRegistry },
       detachedUnavailable: detachedUnavailable(stateStoreType, !entryServer && !jobWorker),
       detachedLimits: detachedRunLimitsOf(jobsConfig.detached, jobsConfig.admission),
+      inWorkerIsolates: isCloudflareStorage(stateStoreType),
     },
   );
   // At shutdown the runs left are interrupted (their cleanup runs) before the stores close
@@ -298,8 +307,8 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     : listenToEvents(scope, workflowRegistry, executionManager, jobRegistry, logger);
   if (workflowEvents) scope.onDispose(() => workflowEvents.stop());
   if (!jobWorker) await startSchedulesWhenServing(scope, providers, workflowRegistry, executionManager, jobRegistry);
-  // Runs a dead runner left in a shared store are settled in the background, once the registries exist
-  if (stateStoreType !== 'memory' && !jobWorker) {
+  // Runs a dead runner left are settled in the background; on a Worker whoever reads or starts a run does it
+  if ((stateStoreType === 'redis' || stateStoreType === 'sqlite') && !jobWorker) {
     void executionManager
       .reconcile()
       .catch((error: unknown) => logger.warn(`Could not reconcile the job runs in the store: ${String(error)}`));
@@ -469,7 +478,7 @@ function listenToEvents(
 
 /** Why a server cannot start detached runs, and what to do instead; undefined when it can. */
 function detachedUnavailable(
-  storeType: 'redis' | 'memory' | 'sqlite',
+  storeType: JobStateStoreResult['type'],
   inProcess: boolean,
 ): { why: string; remedy: string } | undefined {
   if (inProcess) {

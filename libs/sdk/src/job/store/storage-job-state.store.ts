@@ -2,15 +2,16 @@ import { randomUUID, type NamespacedStorage } from '@frontmcp/utils';
 
 import { isCleanupPending } from './cleanup-pending';
 import {
-  FINISHED_JOB_STATES,
   type JobCleanupPending,
   type JobExecutionState,
   type JobRunRecord,
   type JobStateStore,
+  type UnfinishedRunCondition,
   type WorkflowRunRecord,
 } from './job-state.interface';
+import { isUnfinishedRun } from './unfinished-run';
 
-type RunRecord = JobRunRecord | WorkflowRunRecord;
+export type RunRecord = JobRunRecord | WorkflowRunRecord;
 
 /** How many times a conditional write of a run is read again after another write landed first. */
 const MAX_SWAPS = 20;
@@ -26,8 +27,8 @@ const CREATE_CLAIM_FIELD = 'createClaim';
  */
 export class StorageJobStateStore implements JobStateStore {
   constructor(
-    private readonly storage: NamespacedStorage,
-    private readonly ttlSeconds = 86400,
+    protected readonly storage: NamespacedStorage,
+    protected readonly ttlSeconds = 86400,
   ) {}
 
   async createRun(record: RunRecord): Promise<void> {
@@ -48,11 +49,17 @@ export class StorageJobStateStore implements JobStateStore {
   async updateRun(runId: string, updates: Partial<RunRecord>): Promise<void> {
     const existing = await this.getRun(runId);
     if (!existing) return;
-    await this.write(updatedRun(existing, updates));
+    const next = updatedRun(existing, updates);
+    await this.write(next);
+    await this.updated(next, updates);
   }
 
-  async updateUnfinishedRun(runId: string, updates: Partial<RunRecord>): Promise<boolean> {
-    return this.updateRunIf(runId, (run) => !FINISHED_JOB_STATES.has(run.state), updates);
+  async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<RunRecord>,
+    condition?: UnfinishedRunCondition,
+  ): Promise<boolean> {
+    return this.updateRunIf(runId, (run) => isUnfinishedRun(run, condition), updates);
   }
 
   async swapCleanupPending(
@@ -62,6 +69,9 @@ export class StorageJobStateStore implements JobStateStore {
   ): Promise<boolean> {
     return this.updateRunIf(runId, (run) => isCleanupPending(run.cleanupPending, expected), { cleanupPending: next });
   }
+
+  /** Called with a stored run once `updates` are written to it. */
+  protected async updated(_run: RunRecord, _updates: Partial<RunRecord>): Promise<void> {}
 
   private async updateRunIf(
     runId: string,
@@ -73,9 +83,11 @@ export class StorageJobStateStore implements JobStateStore {
       if (!raw) return false;
       const existing = parseRun(raw);
       if (!applies(existing)) return false;
-      const next = JSON.stringify(updatedRun(existing, updates));
-      if (!(await this.storage.setIfEquals(runKey(runId), raw, next))) continue;
-      await this.storage.expireIfEquals(runKey(runId), next, this.ttlSeconds);
+      const next = updatedRun(existing, updates);
+      const stored = JSON.stringify(next);
+      if (!(await this.storage.setIfEquals(runKey(runId), raw, stored))) continue;
+      await this.storage.expireIfEquals(runKey(runId), stored, this.ttlSeconds);
+      await this.updated(next, updates);
       return true;
     }
     throw new Error(`run ${runId} changed under each of ${MAX_SWAPS} writes`);
@@ -169,12 +181,12 @@ function updatedRun(existing: RunRecord, updates: Partial<RunRecord>): RunRecord
   return { ...existing, ...safeUpdates, revision: (existing.revision ?? 0) + 1, updatedAt: Date.now() } as RunRecord;
 }
 
-function runKey(runId: string): string {
+export function runKey(runId: string): string {
   return `run:${runId}`;
 }
 
 /** A stored run, without the claim its creation left on it. */
-function parseRun(raw: string): RunRecord {
+export function parseRun(raw: string): RunRecord {
   const { [CREATE_CLAIM_FIELD]: _createClaim, ...run } = JSON.parse(raw) as RunRecord & { createClaim?: string };
   return run;
 }
@@ -183,7 +195,7 @@ function cancelKey(runId: string): string {
   return `cancel:${runId}`;
 }
 
-function runnerKey(runnerId: string): string {
+export function runnerKey(runnerId: string): string {
   return `runner:${runnerId}`;
 }
 
@@ -191,6 +203,6 @@ function leaseKey(key: string): string {
   return `lease:${key}`;
 }
 
-function claimKey(runId: string): string {
+export function claimKey(runId: string): string {
   return `claim:${runId}`;
 }

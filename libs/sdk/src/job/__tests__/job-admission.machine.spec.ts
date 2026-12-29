@@ -322,6 +322,23 @@ describe('MachineJobAdmission', () => {
       expect(await leasesOf(store)).toEqual([]);
     });
 
+    it('admits the next attempt once the first in line has not checked for a slot for as long as a lease lasts', async () => {
+      const store = new MemoryJobStateStore();
+      const probes = { ...FAST, leaseSeconds: 1 };
+      const admission = new MachineJobAdmission({ concurrency: 1, scope: 'machine' }, store, undefined, probes);
+      const readLeases = jest.spyOn(store, 'readLeases').mockReturnValueOnce(new Promise(() => undefined));
+      void admission.slot().acquire('stopped');
+      const next = admission.slot();
+      const outcome = outcomeOf(next.acquire('next'));
+
+      await jest.advanceTimersByTimeAsync(900);
+      expect(outcome.value).toBeUndefined();
+      expect(readLeases).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(200);
+      expect(outcome.value).toBe('admitted');
+      next.release();
+    });
+
     it('renews the lease of a running attempt, so a long attempt keeps its slot', async () => {
       const store = new MemoryJobStateStore();
       const probes = { ...FAST, leaseSeconds: 1 };
@@ -428,6 +445,66 @@ describe('createJobAdmission', () => {
     expect(createJobAdmission({ concurrency: 2, scope: 'process' }, store)).toBeInstanceOf(JobAdmission);
     expect(createJobAdmission({ concurrency: 2, scope: 'machine' }, store)).toBeInstanceOf(MachineJobAdmission);
   });
+
+  it.each([
+    ['sqlite', 250],
+    ['cloudflare-d1', 1_000],
+    ['cloudflare-durable-object', 1_000],
+  ] as const)('looks for a free slot on %s every %i ms', async (storeType, recheckMs) => {
+    jest.useFakeTimers();
+    try {
+      const store = new MemoryJobStateStore();
+      const options = { concurrency: 1, scope: 'machine' as const };
+      const running = createJobAdmission(options, store)?.slot();
+      await running?.acquire('report');
+      const waiting = createJobAdmission(options, store, undefined, storeType)?.slot();
+      const readLeases = jest.spyOn(store, 'readLeases');
+
+      const acquiring = waiting?.acquire('report');
+      await jest.advanceTimersByTimeAsync(recheckMs * 4 - 1);
+
+      expect(readLeases).toHaveBeenCalledTimes(4);
+      running?.release();
+      await jest.advanceTimersByTimeAsync(recheckMs);
+      await acquiring;
+      waiting?.release();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['process', 'machine'] as const)(
+    'refuses memoryMb with scope %s where the runtime does not tell how much memory is free',
+    (scope) => {
+      const available = jest.spyOn(process, 'availableMemory').mockReturnValue(0);
+      try {
+        const store = new MemoryJobStateStore();
+        expect(() => createJobAdmission({ memoryMb: 128, scope }, store)).toThrow(
+          /jobs\.admission\.memoryMb .* Cloudflare Workers.* jobs\.admission\.concurrency instead/,
+        );
+        expect(createJobAdmission({ concurrency: 2, scope }, store)).toBeDefined();
+        available.mockReturnValue(512 * 1024 * 1024);
+        expect(createJobAdmission({ memoryMb: 128, scope }, store)).toBeDefined();
+      } finally {
+        available.mockRestore();
+      }
+    },
+  );
+
+  it.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)(
+    "counts in the store on %s without scope, and refuses scope 'process' there",
+    (storeType) => {
+      const store = new MemoryJobStateStore();
+      const admissionWith = (scope?: 'process' | 'machine') =>
+        createJobAdmission({ concurrency: 2, scope }, store, undefined, storeType);
+
+      expect(admissionWith()).toBeInstanceOf(MachineJobAdmission);
+      expect(admissionWith('machine')).toBeInstanceOf(MachineJobAdmission);
+      expect(() => admissionWith('process')).toThrow(
+        new RegExp(`scope 'process' can't be used with jobs\\.store '${storeType}': .* set it to 'machine'`),
+      );
+    },
+  );
 
   it('refuses machine scope on a job store that keeps no leases', () => {
     const store = new MemoryJobStateStore();

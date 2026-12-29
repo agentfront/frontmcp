@@ -12,6 +12,12 @@ describe('resolveJobsStore', () => {
     expect(resolveJobsStore({ redis }, { sqlite })).toEqual({ redis });
   });
 
+  it('keeps a Cloudflare store named by its type, whatever the top-level redis or sqlite', () => {
+    const store = { type: 'cloudflare-d1' as const, keyPrefix: 'j:' };
+
+    expect(resolveJobsStore(store, { redis, sqlite })).toEqual(store);
+  });
+
   it('falls back to the top-level redis, with the key prefix kept', () => {
     expect(resolveJobsStore({ keyPrefix: 'j:' }, { redis, sqlite })).toEqual({ redis, keyPrefix: 'j:' });
   });
@@ -57,6 +63,10 @@ describe('jobsServerStore', () => {
     expect(jobsServerStore({ redis }, { sqlite })).toBe('jobs.store.redis');
     expect(jobsServerStore({ keyPrefix: 'j:' }, { redis, sqlite })).toBe('redis');
     expect(jobsServerStore(undefined, { redis: upstash, sqlite })).toBe('sqlite');
+  });
+
+  it.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('names a jobs.store on %s', (type) => {
+    expect(jobsServerStore({ type }, { redis, sqlite })).toBe(`jobs.store: { type: '${type}' }`);
   });
 
   it('names jobs.store.redis whatever its provider: the job stores open it with the Redis client', () => {

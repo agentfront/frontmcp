@@ -12,7 +12,7 @@ import { workspaceRoot } from './helpers/browser-bundle';
 type Step = { step: string; initialized: string[] };
 
 const SUBSYSTEM_MODULE =
-  /^libs\/sdk\/src\/((job|workflow|channel|remote-mcp|esm-loader|event-client|skill-client)\/|transport\/(event-stores\/|adapters\/(base-sse|sse|streamable-http)-transport\.ts))/;
+  /^libs\/sdk\/src\/((job|workflow|channel|remote-mcp|esm-loader|event-client|skill-client)\/|manifest\/(bundled|server)-files\.ts|transport\/(event-stores\/|adapters\/(base-sse|sse|streamable-http)-transport\.ts))/;
 // Helpers the startup path itself uses: the decorators parse `Tool.esm()` specifiers, the scope normalizes app entries
 const STARTUP_HELPERS = [
   'libs/sdk/src/esm-loader/package-specifier.ts',
@@ -54,6 +54,7 @@ describe('the subsystems of the SDK under require()', () => {
     ['createEventStore', 'libs/sdk/src/transport/event-stores/event-store.factory.ts'],
     ['EventsClient', 'libs/sdk/src/event-client/events-client.ts'],
     ['SkillsExtensionClient', 'libs/sdk/src/skill-client/skills-client.ts'],
+    ['registerBundledFiles', 'libs/sdk/src/manifest/bundled-files.ts'],
   ])('are set up when %s is read', (exportName, source) => {
     const [, read] = initializedModules(`read:${exportName}`);
 

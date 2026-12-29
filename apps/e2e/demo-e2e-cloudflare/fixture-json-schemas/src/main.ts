@@ -54,28 +54,13 @@ class ApproveTripTool extends ToolContext {
 @App({ id: 'trips', name: 'trips', tools: [PlanTripTool, PlanTripTypeBoxTool, ApproveTripTool] })
 class TripsApp {}
 
-/** Questions of protocol 2026-07-28 keep nothing in Redis, but a Worker with elicitation starts only with one. */
-const UNUSED_REDIS_COMMANDS =
-  'get set del exists expire ttl incr decr incrby mget eval scan publish subscribe unsubscribe on removeListener quit disconnect duplicate';
-const redisClient = {
-  ...Object.fromEntries(
-    UNUSED_REDIS_COMMANDS.split(' ').map((command) => [
-      command,
-      () => {
-        throw new Error(`The fixture has no Redis: ${command}`);
-      },
-    ]),
-  ),
-  ping: async () => 'PONG',
-};
-
 @FrontMcp({
   info: { name: 'cf-json-schemas-fixture', version: '1.0.0' },
   apps: [TripsApp],
   auth: { mode: 'public' },
   http: { entryPath: '/mcp' },
   tasks: { enabled: false },
-  elicitation: { enabled: true, redis: { client: redisClient } },
+  elicitation: { enabled: true },
 })
 class JsonSchemasServer {}
 

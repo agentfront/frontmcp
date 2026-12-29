@@ -40,6 +40,7 @@ import {
 } from '../../common';
 import { RemoteAuthError } from '../../errors';
 import { type Scope } from '../../scope/scope.instance';
+import { type EventOutbox } from '../delivery/event-outbox';
 import type EventRegistry from '../event.registry';
 import { type EventSubscriptions } from '../subscription/event-subscriptions';
 
@@ -263,7 +264,7 @@ export function describeWebhookOwnerRequests(runtime: string): void {
       await subscribe('ada', 'note.pinned');
       await subscribe('ben', 'note.pinned');
       const { outbox, publisher } = (server.instance.getScopes()[0] as Scope).events as Required<EventRegistry>;
-      jest.spyOn(outbox, 'enqueue').mockRejectedValueOnce(new Error('the storage is full'));
+      jest.spyOn(outbox as EventOutbox, 'enqueue').mockRejectedValueOnce(new Error('the storage is full'));
 
       await expect(publisher.publish(notePinned, { text: 'hello' })).rejects.toThrow('the storage is full');
       await host.holds(1);

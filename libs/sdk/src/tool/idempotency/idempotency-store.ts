@@ -8,12 +8,16 @@ import {
   type IdempotencyOptions,
   type SqliteOptionsInput,
 } from '../../common';
+import { sharedStorageOf } from '../../common/metadata/shared-store.metadata';
+import { serverKeyPart } from '../../common/utils/server-keys.utils';
+import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { IdempotencyLedger } from './idempotency-ledger';
 
 const DEFAULT_KEY_PREFIX = 'mcp:idempotency:';
 
-/** The settings `idempotencyStorageConfig()` reads: the server's `idempotency`, `redis` and `sqlite`. */
+/** The settings `idempotencyStorageConfig()` reads: the server's `info.name`, `idempotency`, `redis` and `sqlite`. */
 export interface IdempotencyStoreSources {
+  serverName?: string;
   idempotency?: IdempotencyOptions;
   redis?: unknown;
   sqlite?: SqliteOptionsInput;
@@ -35,24 +39,30 @@ function sqliteStorageOf(sqlite: SqliteOptionsInput | undefined): StorageConfig 
 
 /**
  * Where idempotent results are kept: `idempotency.store`, else the server's `redis`, else its `sqlite`, else memory.
- * `idempotency.store: false` keeps them in memory.
+ * `idempotency.store: false` keeps them in memory. The default prefix names the server.
  */
-export function idempotencyStorageConfig({ idempotency, redis, sqlite }: IdempotencyStoreSources): StorageConfig {
+export function idempotencyStorageConfig(sources: IdempotencyStoreSources): StorageConfig {
+  const { serverName, idempotency, redis, sqlite } = sources;
   const store = idempotency?.store;
-  const prefix = (store && store.keyPrefix) || DEFAULT_KEY_PREFIX;
   const backend =
     store === false
       ? undefined
-      : store && (store.redis || store.sqlite)
-        ? (redisStorageOf(store.redis) ?? sqliteStorageOf(store.sqlite))
+      : store && (store.type || store.redis || store.sqlite)
+        ? (sharedStorageOf(store) ?? redisStorageOf(store.redis))
         : (redisStorageOf(redis) ?? sqliteStorageOf(sqlite));
+  const defaultPrefix =
+    serverName === undefined ? DEFAULT_KEY_PREFIX : `${DEFAULT_KEY_PREFIX}${serverKeyPart(serverName)}:`;
+  const prefix = (store && store.keyPrefix) || defaultPrefix;
   return { ...(backend ?? { type: 'memory' }), prefix, fallback: 'error' };
 }
 
 /** Open the ledger of `idempotent` tools' results on its storage; `close` disconnects that storage. */
 export async function openIdempotencyLedger(
-  sources: IdempotencyStoreSources,
+  sources: IdempotencyStoreSources & { serverName: string },
 ): Promise<{ ledger: IdempotencyLedger; close: () => Promise<void> }> {
-  const storage = await createStorage(idempotencyStorageConfig(sources));
+  const config = idempotencyStorageConfig(sources);
+  const storage = await createStorage(config);
+  // Only a statement looks for a Worker's binding
+  if (isCloudflareStorage(config.type)) await storage.get('start');
   return { ledger: new IdempotencyLedger(storage), close: () => storage.disconnect() };
 }

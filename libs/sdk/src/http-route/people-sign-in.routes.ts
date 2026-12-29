@@ -105,9 +105,8 @@ export class PeopleLoginRoute extends HttpRouteContext {
   async handle(): Promise<HttpOutput> {
     const fields = parseFormBody(this.request.body);
     const auth = this.get(LoopbackTokenAuth);
-    const session = auth.exchangeCode(first(fields['code']), clientOf(this));
+    const session = await auth.redeemCode(first(fields['code']), clientOf(this));
     if (!session.ok) throw refusal(session);
-    await auth.flush();
     const next = escapeHtml(nextPath(fields['next']));
     const cookie = peopleSessionCookie(session.cookieValue, {
       path: auth.options.cookiePath,
@@ -134,8 +133,7 @@ export function peopleLogoutPath(cookiePath: string): string {
 class PeopleLogoutHandler extends HttpRouteContext {
   async handle(): Promise<HttpOutput> {
     const auth = this.get(LoopbackTokenAuth);
-    auth.endSession(getCookie(this.request.headers['cookie'], PEOPLE_SESSION_COOKIE));
-    await auth.flush();
+    await auth.signOut(getCookie(this.request.headers['cookie'], PEOPLE_SESSION_COOKIE));
     const next = escapeHtml(nextPath(parseFormBody(this.request.body)['next']));
     const cleared = peopleSessionCookie('', {
       path: auth.options.cookiePath,

@@ -465,8 +465,11 @@ describe('incrementalAuth.requireSignIn by default', () => {
     expect(html).not.toContain('pending_auth_id');
   });
 
-  it('with requireSignIn: false, adds the app without a sign-in in any browser, as 1.x did', async () => {
-    const { server, scope } = await localServer(false);
+  it.each([
+    ['the built-in page', {}],
+    ['the built-in page in place of an auth.ui page that cannot be built', { ui: { incremental: '/missing.tsx' } }],
+  ])('with requireSignIn: false, adds the app without a sign-in in any browser: %s', async (_page, overrides) => {
+    const { server, scope } = await localServer(false, overrides);
 
     const browser = new CookieJar();
     const page = await (await authorizeWith(server, ticketFor(scope, 'user-ada'), browser)).text();

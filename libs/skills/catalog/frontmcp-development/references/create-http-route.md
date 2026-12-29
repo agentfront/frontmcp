@@ -248,7 +248,8 @@ app) serve one path, the first scope's serves it on every adapter.
    that reader would hold it: the server logs `The people sign-in token is not printed, since stderr is not a terminal`
    instead, and tools make the codes (step 2). The check is whether stderr is a terminal, so a container given one
    (`docker run -t`) prints the token, and its logs keep it: set `startupToken: 'off'` wherever the output is kept.
-   `startupToken: 'stderr'` prints it anyway, `'off'` never. Nothing logs it again, and nothing can read it back.
+   `startupToken: 'stderr'` prints it anyway, `'off'` never. An edge runtime, whose stderr is a log, never prints it.
+   Nothing logs it again, and nothing can read it back.
 2. **A one-time code.** A CLI or another local process trades the token for a code:
    `POST /_frontmcp/people/code` with `Authorization: Bearer <token>` answers
    `{ "code", "expiresAt", "loginPath": "/_frontmcp/people/login?code=…" }`. A tool in the server needs no token:
@@ -278,17 +279,17 @@ app) serve one path, the first scope's serves it on every adapter.
    `cookiePath`, and `<form method="post" action="/board/_frontmcp/people/logout"><button>Sign out</button></form>`
    with `cookiePath: '/board'`.
 
-| `http.auth.people` field | Default            | Notes                                                                     |
-| ------------------------ | ------------------ | ------------------------------------------------------------------------- |
-| `mode`                   | `'loopback-token'` | The string `'loopback-token'` is the same with every default              |
-| `codeTtlMs`              | `60000`            | At most `600000`                                                          |
-| `sessionTtlMs`           | `43200000` (12 h)  |                                                                           |
-| `maxFailedAttempts`      | `5`                | Bad tokens or codes from one client before it is locked out               |
-| `lockoutMs`              | `60000`            | How long a lockout lasts, and how long a bad attempt counts               |
-| `cookiePath`             | `'/'`              | The cookie's `Path`; set it to the common prefix of your people routes    |
-| `cookieSecure`           | `false`            | `true` marks the cookie `Secure` on every sign-in, over http too          |
-| `store`                  | the server's store | `false` keeps sessions in memory although the server has a store          |
-| `startupToken`           | `'terminal'`       | `'stderr'` prints the token although stderr is no terminal; `'off'` never |
+| `http.auth.people` field | Default            | Notes                                                                                                   |
+| ------------------------ | ------------------ | ------------------------------------------------------------------------------------------------------- |
+| `mode`                   | `'loopback-token'` | The string `'loopback-token'` is the same with every default                                            |
+| `codeTtlMs`              | `60000`            | At most `600000`                                                                                        |
+| `sessionTtlMs`           | `43200000` (12 h)  |                                                                                                         |
+| `maxFailedAttempts`      | `5`                | Bad tokens or codes from one client before it is locked out                                             |
+| `lockoutMs`              | `60000`            | How long a lockout lasts, and how long a bad attempt counts                                             |
+| `cookiePath`             | `'/'`              | The cookie's `Path`; set it to the common prefix of your people routes                                  |
+| `cookieSecure`           | `false`            | `true` marks the cookie `Secure` on every sign-in, over http too                                        |
+| `store`                  | the server's store | `false` keeps sessions in memory although the server has a store                                        |
+| `startupToken`           | `'terminal'`       | `'stderr'` prints the token although stderr is no terminal, but never on an edge runtime; `'off'` never |
 
 An invalid value fails startup with `InvalidPeopleAuthOptionsError` (`http.auth.people: <problem>`).
 

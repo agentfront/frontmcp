@@ -21,6 +21,7 @@ Target-specific checklist for deploying FrontMCP to Cloudflare Workers.
 - [ ] Node.js APIs are limited to those `nodejs_compat` serves at the Worker's `compatibility_date`; no native modules
 - [ ] Crypto goes through `@frontmcp/utils` or Web APIs
 - [ ] Worker size is within Workers limits (< 64 MiB uncompressed)
+- [ ] The build lists every `{ file }` widget and skill file the server needs, and has no `not bundled` line
 - [ ] No `eval()` or dynamic `Function()` (prohibited in Workers)
 - [ ] Async I/O only — no synchronous blocking operations
 
@@ -30,7 +31,7 @@ Target-specific checklist for deploying FrontMCP to Cloudflare Workers.
 - [ ] With `local` or `remote` auth, `deployments[].authStore` or `auth.tokenStorage` keeps the sign-ins in a Durable Object or D1
 - [ ] Rate limits count in a Durable Object, D1 or Upstash (`throttle.storage`), not KV
 - [ ] `CachePlugin` keeps its results in KV, D1, a Durable Object or Upstash
-- [ ] No file system access (Workers have no filesystem)
+- [ ] No file system access (Workers have no filesystem; `frontmcp build` bundles `{ file }` widgets and skill files)
 - [ ] R2 is used for blob/file storage if needed
 
 ## Performance

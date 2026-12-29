@@ -4,10 +4,11 @@ import { EVENT_DELIVERY_MODES, type EventDeliveryMode } from '@frontmcp/protocol
 import { entryAvailabilitySchema, type EntryAvailability } from '@frontmcp/utils';
 
 import { type RawZodShape } from '../types';
-import { redisOptionsSchema, type RedisOptionsInput } from '../types/options/redis';
-import { sqliteOptionsSchema, type SqliteOptionsInput } from '../types/options/sqlite';
-import { deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
+import { type RedisOptionsInput } from '../types/options/redis';
+import { type SqliteOptionsInput } from '../types/options/sqlite';
+import { defaultDeliveryConcurrency, deliverySlotsPerSubscriber } from '../utils/event-delivery-slots.utils';
 import { DEFAULT_MAX_BACKOFF_MS } from '../utils/event-delivery-waits.utils';
+import { sharedStoreSchema, type CloudflareStoreOptions } from './shared-store.metadata';
 
 declare global {
   /** Declarative metadata extends for the Event decorator. */
@@ -154,8 +155,12 @@ export const frontMcpEventMetadataSchema = z
 /** Which dialect of the events protocol a caller is answered in. */
 export type EventsCompat = 'auto' | 'sep-3415' | 'sketch';
 
-/** Where subscriptions are kept. Without `redis` or `sqlite` they live in memory and end with the process. */
-export interface EventsStoreOptions {
+/**
+ * Where subscriptions are kept: Redis, a SQLite file, or on Cloudflare Workers a D1 database or a Durable Object, which
+ * every isolate shares (`{ type: 'cloudflare-d1' }`, `{ type: 'cloudflare-durable-object' }`). Without one they live in
+ * memory and end with the process.
+ */
+export interface EventsStoreOptions extends CloudflareStoreOptions {
   redis?: RedisOptionsInput;
   sqlite?: SqliteOptionsInput & { path: string };
   /**
@@ -198,7 +203,10 @@ export interface EventsWebhookVerificationOptions {
 }
 
 export interface EventsWebhookDeliveryOptions {
-  /** How long a callback has to answer one delivery. @default 10_000 */
+  /**
+   * How long a callback has to answer one delivery, and the event's `authorities` and `authorize()` to answer before a
+   * retry. @default 10_000
+   */
   timeoutMs?: number;
   /** How many times one delivery is attempted. @default 5 */
   maxAttempts?: number;
@@ -215,7 +223,10 @@ export interface EventsWebhookDeliveryOptions {
   backoffMs?: number;
   /** The longest wait between two attempts. @default 60_000 with `backoffMs`, else 300_000 */
   maxBackoffMs?: number;
-  /** How many deliveries are in flight at once in one process. @default 16 */
+  /**
+   * How many deliveries are in flight at once in one process, or in one request of an edge runtime.
+   * @default 16, on a Cloudflare Worker 6
+   */
   concurrency?: number;
   /**
    * How many of them may go to the subscriptions of one owner at once, so a subscriber whose callbacks are slow does not
@@ -318,14 +329,10 @@ export interface EventsConfigOptions {
 
 const positiveIntegerSchema = z.number().int().positive();
 
-const eventsStoreSchema = z
-  .object({
-    redis: redisOptionsSchema.optional(),
-    sqlite: sqliteOptionsSchema.extend({ path: z.string().min(1) }).optional(),
-    keyPrefix: z.string().min(1).optional(),
-  })
-  .strict()
-  .refine((store) => !(store.redis && store.sqlite), { message: 'events.store takes redis or sqlite, not both' });
+const eventsStoreSchema = sharedStoreSchema('events.store').refine((store) => store.keyPrefix !== '', {
+  message: 'events.store.keyPrefix must not be empty',
+  path: ['keyPrefix'],
+});
 
 const eventSubscriptionsSchema = z
   .object({
@@ -358,7 +365,7 @@ const eventsWebhookDeliverySchema = z
     retryWindowMs: positiveIntegerSchema.optional().default(900_000),
     backoffMs: positiveIntegerSchema.optional(),
     maxBackoffMs: positiveIntegerSchema.optional(),
-    concurrency: positiveIntegerSchema.optional().default(16),
+    concurrency: positiveIntegerSchema.optional().default(defaultDeliveryConcurrency),
     concurrencyPerSubscriber: positiveIntegerSchema.optional(),
     reservedForHighPriority: z.number().int().nonnegative().optional(),
   } satisfies RawZodShape<EventsWebhookDeliveryOptions>)
@@ -369,7 +376,8 @@ const eventsWebhookDeliverySchema = z
   .refine((delivery) => (delivery.reservedForHighPriority ?? 0) < deliverySlotsPerSubscriber(delivery), {
     message:
       'events.webhook.delivery.reservedForHighPriority must be less than the slots of one subscriber ' +
-      '(concurrencyPerSubscriber, by default a quarter of concurrency), so normal deliveries keep one',
+      '(concurrencyPerSubscriber, by default a quarter of concurrency, which is 16, and 6 on a Cloudflare Worker), ' +
+      'so normal deliveries keep one',
   });
 
 const eventsWebhookSchema = z
@@ -467,10 +475,7 @@ export const eventsConfigSchema = z
     push: eventsPushSchema.optional().transform((push) => push ?? eventsPushSchema.parse({})),
     bridge: z.boolean().optional().default(true),
   } satisfies RawZodShape<EventsConfigOptions>)
-  .strict()
-  .refine((config) => !config.subscriptions.allowNoExpiry || Boolean(config.store?.redis ?? config.store?.sqlite), {
-    message: 'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite',
-  });
+  .strict();
 
 /** The events configuration with its defaults applied. */
 export type EventsConfig = z.infer<typeof eventsConfigSchema>;

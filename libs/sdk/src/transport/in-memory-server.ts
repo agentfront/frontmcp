@@ -5,29 +5,17 @@
  * Useful for testing, embedding in applications, and LangChain integration.
  */
 
-import { toJSONSchema, type ZodType } from '@frontmcp/lazy-zod';
-import {
-  ElicitResultSchema,
-  ErrorCode,
-  InMemoryTransport,
-  McpError,
-  type AuthInfo,
-  type Transport,
-} from '@frontmcp/protocol';
-import { awaitOutsideRequest, runRequestExclusive, sha256Hex } from '@frontmcp/utils';
+import { InMemoryTransport, type AuthInfo, type Transport } from '@frontmcp/protocol';
+import { runRequestExclusive, sha256Hex } from '@frontmcp/utils';
 
 import { withHostIssuer } from '../auth/session-scope-identity';
 import { inProcessCallerKey } from '../common/utils/issuer-subject.utils';
 import { leaveRequest } from '../context/frontmcp-context-storage';
-import { type ElicitOptions, type ElicitResult } from '../elicitation';
-import { ELICITATION_META_KEY } from '../elicitation/elicitation-meta';
-import { cleanUpElicitation } from '../elicitation/helpers/clean-up-elicitation';
-import { ElicitationTimeoutError } from '../errors';
 import { sessionCallerOf } from '../notification/notification.service';
-import { onConnection } from '../notification/request-connection';
 import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { buildScopedServerOptions } from './build-scoped-server-options';
+import { elicitTransportOf } from './elicit-transport';
 import { newInProcessSessionId } from './in-process-session-id';
 import { createMcpServer } from './mcp-server.factory';
 
@@ -144,56 +132,6 @@ export async function createInMemoryServer(
   const sessionOf = (caller: string | undefined) =>
     caller === firstCaller ? firstSessionId : `${firstSessionId}:${sha256Hex(caller ?? '')}`;
 
-  // `this.elicit()` asks the in-process client, which answers through its `onElicitation`. The question and the
-  // answer run the same hookable `elicitation:request` / `elicitation:result` flows as on the HTTP transports.
-  const elicitTransportOf = (sessionId: string) => ({
-    type: 'in-memory',
-    sendElicitRequest: async <S extends ZodType>(
-      relatedRequestId: number | string,
-      message: string,
-      requestedSchema: S,
-      elicitOptions?: ElicitOptions,
-    ): Promise<ElicitResult<S extends ZodType<infer O> ? O : unknown>> => {
-      const asked = await scope.runFlowForOutput('elicitation:request', {
-        relatedRequestId,
-        sessionId,
-        message,
-        requestedSchema: toJSONSchema(requestedSchema),
-        options: elicitOptions,
-      });
-      const { elicitId, expiresAt, requestParams, pendingRecord } = asked;
-      const ttl = Math.max(expiresAt - Date.now(), 0);
-      let answer: { action: 'accept' | 'cancel' | 'decline'; content?: unknown };
-      try {
-        // The client's capabilities were checked by `this.elicit()` (the SDK server never saw its initialize)
-        answer = await awaitOutsideRequest(
-          // Only the wait steps aside, after the request flow read the context in the request's turn (#1869)
-          mcpServer.request(
-            {
-              method: 'elicitation/create',
-              params: { ...requestParams, _meta: { [ELICITATION_META_KEY]: { elicitId, expiresAt } } } as never,
-            },
-            ElicitResultSchema,
-            { relatedRequestId, timeout: ttl },
-          ),
-        );
-      } catch (error) {
-        // (The tool gets the error at once, however long the store takes)
-        void cleanUpElicitation(scope.logger, elicitId, () =>
-          scope.elicitationStore?.deletePending(sessionId, elicitId, pendingRecord.questionId),
-        );
-        if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
-          throw new ElicitationTimeoutError(elicitId, ttl);
-        }
-        throw error;
-      }
-      // Several questions of one connection may be open, also under one id: the answer is checked against its own (#1869)
-      const { questionId } = pendingRecord;
-      const output = await scope.runFlow('elicitation:result', { sessionId, elicitId, questionId, result: answer });
-      return (output?.result ?? { status: answer.action }) as ElicitResult<S extends ZodType<infer O> ? O : unknown>;
-    },
-  });
-
   // Build server options + capabilities (shared with the Web-fetch handler so
   // every transport advertises the SAME capability set for a given Scope).
   const serverOptions = buildScopedServerOptions(scope);
@@ -217,7 +155,7 @@ export async function createInMemoryServer(
           ...currentAuthInfo,
           sessionId,
           // What the call sends and declares is this connection's, also while another one has the session
-          transport: onConnection(elicitTransportOf(sessionId), mcpServer),
+          transport: elicitTransportOf(scope, mcpServer, { sessionId, type: 'in-memory' }),
         },
         // The flow registry puts these in the request context it creates for the call (#706)
         ...(options?.workerEnv !== undefined ? { platformEnv: options.workerEnv } : {}),

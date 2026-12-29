@@ -260,7 +260,6 @@ describe('events configuration', () => {
 
   it.each([
     ['events', { subscriptons: { maxPerPrincipal: 3 } }, 'events: Unrecognized key: "subscriptons"'],
-    ['events.store', { store: { keyPrefx: 'shop:' } }, 'events.store: Unrecognized key: "keyPrefx"'],
     [
       'events.subscriptions',
       { subscriptions: { maxPerPrincpal: 3 } },
@@ -344,23 +343,6 @@ describe('events configuration', () => {
     ])('refuses %s', (_label, value) => {
       expect(eventsConfigSchema.safeParse({ subscriptions: value }).success).toBe(false);
     });
-
-    it('allows subscriptions without expiry only with a store that outlives the process', () => {
-      const allowNoExpiry = { subscriptions: { allowNoExpiry: true } };
-      const refused = eventsConfigSchema.safeParse(allowNoExpiry);
-
-      expect(refused.success).toBe(false);
-      expect(refused.error?.issues[0].message).toBe(
-        'events.subscriptions.allowNoExpiry needs events.store.redis or events.store.sqlite',
-      );
-      expect(
-        eventsConfigSchema.safeParse({ ...allowNoExpiry, store: { sqlite: { path: 'events.sqlite' } } }).success,
-      ).toBe(true);
-      expect(eventsConfigSchema.safeParse({ ...allowNoExpiry, store: { redis: { host: 'localhost' } } }).success).toBe(
-        true,
-      );
-      expect(eventsConfigSchema.safeParse({ ...allowNoExpiry, store: { keyPrefix: 'app:' } }).success).toBe(false);
-    });
   });
 
   describe('buffer and poll', () => {
@@ -412,6 +394,32 @@ describe('events configuration', () => {
       });
       expect(both.success).toBe(false);
       expect(both.error?.issues[0].message).toBe('events.store takes redis or sqlite, not both');
+    });
+
+    it.each([
+      { type: 'cloudflare-d1' },
+      { type: 'cloudflare-d1', cloudflareD1: { binding: 'EVENTS_DB', table: 'events' }, keyPrefix: 'shop:' },
+      { type: 'cloudflare-durable-object' },
+      { type: 'cloudflare-durable-object', cloudflareDurableObject: { binding: 'EVENTS_STORE', name: 'events' } },
+    ])('takes a store of a Cloudflare Worker: %j', (store) => {
+      const parsed = eventsConfigSchema.parse({ store });
+
+      expect(parsed.store).toEqual(store);
+      expect(eventsConfigSchema.parse(parsed)).toEqual(parsed);
+    });
+
+    it('refuses Cloudflare KV, two stores at once, and a key it does not know, naming the option', () => {
+      const problemOf = (store: object) =>
+        describeConfigIssues(frontMcpMetadataSchema.safeParse({ ...server, events: { store } }).error);
+
+      expect(problemOf({ type: 'cloudflare-kv' })).toContain('Cloudflare KV has no compare-and-set');
+      expect(problemOf({ type: 'cloudflare-d1', redis: { host: 'localhost' } })).toBe(
+        "events.store: events.store.type is 'cloudflare-d1', so events.store takes no redis",
+      );
+      expect(problemOf({ keyPrefx: 'shop:' })).toContain(
+        'events.store has no key "keyPrefx". Its keys are type, redis,',
+      );
+      expect(problemOf({ keyPrefix: '' })).toBe('events.store.keyPrefix: events.store.keyPrefix must not be empty');
     });
   });
 

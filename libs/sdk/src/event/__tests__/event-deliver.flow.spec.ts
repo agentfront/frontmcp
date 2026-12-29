@@ -1093,15 +1093,11 @@ describe('events:deliver', () => {
         live.mockRestore();
       });
 
-      it('is not checked against the event again within reauthorizeEveryMs, nor without a wait', async () => {
+      it('is not checked against the event again within reauthorizeEveryMs', async () => {
         const live = jest.spyOn(auth(), 'isWorkloadOwnerLive').mockResolvedValue(true);
         const recent = await storedSubscription({ subscriber: agent, eventName: 'review.posted' });
-        const old = await storedSubscription(checkedLongAgo());
 
         await expect(deliver(deliveryTo(recent.id, waitedSince()))).resolves.toEqual({ result: 'delivered' });
-        await expect(deliver(deliveryTo(old.id, { eventName: 'review.posted' }))).resolves.toEqual({
-          result: 'delivered',
-        });
         expect(reviewAccess).not.toHaveBeenCalled();
         live.mockRestore();
       });
@@ -1114,6 +1110,105 @@ describe('events:deliver', () => {
       await expect(deliver(deliveryTo(subscription.id))).resolves.toEqual({ result: 'delivered' });
       expect(live).not.toHaveBeenCalled();
       live.mockRestore();
+    });
+  });
+
+  describe('a delivery attempted long after its publish', () => {
+    const LONG_AGO_MS = 600_000;
+    const retry = { eventName: 'review.posted', attempt: 1 };
+
+    beforeEach(() => reviewAccess.mockReset().mockResolvedValue(undefined));
+
+    const reviewSubscription = (checkedMsAgo: number, overrides: Partial<EventSubscriptionRecord> = {}) =>
+      storedSubscription({ eventName: 'review.posted', lastAuthorizedAt: Date.now() - checkedMsAgo, ...overrides });
+
+    it.each([
+      ['a retry', retry, 1_000],
+      ['a retry long after the last check', retry, LONG_AGO_MS],
+      ['a first attempt that was cut short', { ...retry, attempt: 0 }, LONG_AGO_MS],
+    ])(
+      "is not sent on %s once the event's authorize() refuses the owner, and the subscription ends",
+      async (_label, overrides, checkedMsAgo) => {
+        reviewAccess.mockRejectedValueOnce(
+          new PublicMcpError('the reviewer lost access', 'REVIEW_ACCESS_REVOKED', 403),
+        );
+        const subscription = await reviewSubscription(checkedMsAgo);
+
+        await expect(deliver(deliveryTo(subscription.id, overrides))).resolves.toEqual({
+          result: 'dropped',
+          reason: 'gone',
+        });
+
+        await expect(subscriptions().store.get(subscription.id)).resolves.toBeUndefined();
+        for (let waited = 0; received.length === 0 && waited < 2_000; waited += 20) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(received.map((request) => JSON.parse(request.body))).toEqual([
+          { type: 'terminated', error: { code: -32024, message: 'Forbidden', data: { reason: 'Access revoked' } } },
+        ]);
+      },
+    );
+
+    it('is sent once authorize() grants, asked on each retry; a check that was due is noted', async () => {
+      const subscription = await reviewSubscription(LONG_AGO_MS);
+      const before = Date.now();
+
+      await expect(deliver(deliveryTo(subscription.id, retry))).resolves.toEqual({ result: 'delivered' });
+      await expect(deliver(deliveryTo(subscription.id, retry))).resolves.toEqual({ result: 'delivered' });
+
+      expect(reviewAccess).toHaveBeenCalledTimes(2);
+      const stored = await subscriptions().store.get(subscription.id);
+      expect(stored?.lastAuthorizedAt).toBeGreaterThanOrEqual(before);
+    });
+
+    it('waits while authorize() cannot answer once the last check is too old, and is sent until then', async () => {
+      reviewAccess.mockRejectedValue(new Error('policy service down'));
+      const checkedLongAgo = await reviewSubscription(LONG_AGO_MS);
+      const checkedJustNow = await reviewSubscription(1_000);
+
+      await expect(deliver(deliveryTo(checkedLongAgo.id, retry))).resolves.toEqual({
+        result: 'waiting',
+        reason: 'owner-unchecked',
+      });
+      expect(received).toHaveLength(0);
+      await expect(deliver(deliveryTo(checkedJustNow.id, retry))).resolves.toEqual({ result: 'delivered' });
+      expect(reviewAccess).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits while the registry of a WAG principal's entry cannot be read, however new the last check is", async () => {
+      const auth = scope.auth as unknown as { isWorkloadOwnerLive(owner: unknown): Promise<boolean> };
+      const live = jest.spyOn(auth, 'isWorkloadOwnerLive').mockRejectedValue(new Error('registry down'));
+      const workload = { entry: 'acme-agents', issuer: 'https://wip.acme.example' };
+      const subscriber = {
+        sub: 'wag:acme-agents:agent-7',
+        roles: [],
+        permissions: [],
+        scopes: [],
+        claims: {},
+        workload,
+      };
+      const subscription = await reviewSubscription(1_000, { subscriber });
+
+      await expect(deliver(deliveryTo(subscription.id, retry))).resolves.toEqual({
+        result: 'waiting',
+        reason: 'owner-unchecked',
+      });
+      expect(received).toHaveLength(0);
+      live.mockRestore();
+    });
+
+    it('is sent without a check on a first attempt soon after the last one, and where the event has none', async () => {
+      const recent = await reviewSubscription(1_000);
+      const withoutRule = await storedSubscription({
+        lastAuthorizedAt: Date.now() - LONG_AGO_MS,
+        principalKey: 'a key that names nobody',
+      });
+
+      const first = { ...retry, attempt: 0 };
+      await expect(deliver(deliveryTo(recent.id, first))).resolves.toEqual({ result: 'delivered' });
+      await expect(deliver(deliveryTo(withoutRule.id, { attempt: 1 }))).resolves.toEqual({ result: 'delivered' });
+
+      expect(reviewAccess).not.toHaveBeenCalled();
     });
   });
 

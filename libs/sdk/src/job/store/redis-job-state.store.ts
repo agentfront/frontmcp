@@ -3,13 +3,14 @@ import { scanRedisKeys, type RedisScanClient } from '@frontmcp/utils';
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
 import { isCleanupPending } from './cleanup-pending';
 import {
-  FINISHED_JOB_STATES,
   type JobCleanupPending,
   type JobExecutionState,
   type JobRunRecord,
   type JobStateStore,
+  type UnfinishedRunCondition,
   type WorkflowRunRecord,
 } from './job-state.interface';
+import { isUnfinishedRun } from './unfinished-run';
 
 /**
  * Minimal Redis client interface covering operations used by this store.
@@ -126,8 +127,12 @@ export class RedisJobStateStore implements JobStateStore {
     await this.client.set(key, updatedRun(raw, updates), 'EX', this.ttlSeconds);
   }
 
-  async updateUnfinishedRun(runId: string, updates: Partial<JobRunRecord | WorkflowRunRecord>): Promise<boolean> {
-    return this.updateRunIf(runId, (run) => !FINISHED_JOB_STATES.has(run.state), updates);
+  async updateUnfinishedRun(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+    condition?: UnfinishedRunCondition,
+  ): Promise<boolean> {
+    return this.updateRunIf(runId, (run) => isUnfinishedRun(run, condition), updates);
   }
 
   async swapCleanupPending(

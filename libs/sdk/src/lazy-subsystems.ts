@@ -168,4 +168,5 @@
     ],
   );
   defineLazyExports(() => require('./files/memory-file-storage'), ['MemoryFileStorage']);
+  defineLazyExports(() => require('./manifest/bundled-files'), ['registerBundledFiles']);
 }

@@ -1,7 +1,14 @@
 import type { RequestListener } from 'node:http';
 
 import { StdioServerTransport } from '@frontmcp/protocol';
-import { getEnv, getEnvFlag, getRuntimeContext, isEdgeRuntime, startSharedWork } from '@frontmcp/utils';
+import {
+  getEnv,
+  getEnvFlag,
+  getRuntimeContext,
+  isEdgeRuntime,
+  setWorkerBindings,
+  startSharedWork,
+} from '@frontmcp/utils';
 
 import { channelCapabilitiesOf } from '../channel/channel.utils';
 import {
@@ -15,7 +22,7 @@ import {
   type FrontMcpInterface,
   type ScopeEntry,
 } from '../common';
-import { withoutStores } from '../common/metadata/front-mcp-stores';
+import { withoutCheckedStores, withoutStores } from '../common/metadata/front-mcp-stores';
 import { parseSetConfigKeys } from '../common/metadata/set-config-keys.parse';
 import { type SqliteOptionsInput } from '../common/types/options/sqlite/schema';
 import { authInfoFromAuthorization } from '../common/utils/auth-info.utils';
@@ -806,6 +813,8 @@ export class FrontMcpInstance implements FrontMcpInterface {
     // bindings (KV, D1, R2, Durable Objects). The memoizing wrapper used to drop
     // both, which made them unreachable through the decorator-build path.
     return async (request: Request, ctx?: FetchHandlerCtx, env?: unknown): Promise<Response> => {
+      // A store named by a Worker binding may look for it while the server is built.
+      setWorkerBindings(env);
       let inner: WebFetchHandler;
       try {
         inner = await server.get();
@@ -869,7 +878,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
 
   /** @internal What a build boots to read a server: CLI mode, in process only, no log file and no store to connect. */
   public static async createForManifest(options: FrontMcpConfigInput): Promise<FrontMcpInstance> {
-    const parsedConfig = await parseCliConfig(withoutStores(options), { fileLog: false });
+    const parsedConfig = withoutCheckedStores(await parseCliConfig(withoutStores(options), { fileLog: false }));
     markDirectOnly(parsedConfig);
     markManifestMode(parsedConfig);
     const frontMcp = new FrontMcpInstance(parsedConfig);

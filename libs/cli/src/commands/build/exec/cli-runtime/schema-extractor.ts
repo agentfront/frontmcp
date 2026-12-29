@@ -4,7 +4,10 @@
  * extracts tool/resource/prompt schemas, and serializes them for CLI code generation.
  */
 
+import { pathToFileURL } from 'url';
+
 import { setBuildExtractFlags } from '../../build-extract-flags';
+import { withStandInSecret } from '../../stand-in-secret';
 
 export interface ExtractedTool {
   name: string;
@@ -70,6 +73,12 @@ export interface ExtractedSkillAsset {
   bundleVersion?: string;
 }
 
+/** A tool or `auth.ui` page, and the file it names. */
+export interface ExtractedFileWidget {
+  namedBy: string;
+  source: { file: string };
+}
+
 export interface ExtractedSchema {
   tools: ExtractedTool[];
   resources: ExtractedResource[];
@@ -91,6 +100,8 @@ export interface ExtractedSchema {
    * actually listen on, not a hard-coded SDK default.
    */
   httpPort?: number;
+  /** The tools' `{ file }` widgets and the `auth.ui` pages; unset where `whileBooted` read them, or the SDK names none. */
+  fileWidgets?: ExtractedFileWidget[];
   /** `@FrontMcp({ http: { entryPath } })`: where the daemon of a `--target cli` build serves MCP. */
   httpEntryPath?: string;
 }
@@ -137,6 +148,14 @@ async function extractManifest(
   }
 }
 
+async function extractFileWidgets(configOrClass: unknown): Promise<ExtractedFileWidget[] | undefined> {
+  const { listServerFiles } = require('@frontmcp/sdk') as {
+    listServerFiles?: (config: unknown, root: string) => Promise<{ widgets: ExtractedFileWidget[] }>;
+  };
+  const files = await listServerFiles?.(configOrClass, '/').catch(() => undefined);
+  return files?.widgets;
+}
+
 /**
  * Known system tool names injected by SDK features (jobs, workflows).
  *
@@ -174,15 +193,20 @@ export const SYSTEM_TOOL_NAMES = new Set([
 /**
  * Extract schemas from a compiled server bundle.
  * Requires the bundle to export a FrontMcp-decorated class as default export
- * or a config object usable by connect().
+ * or a config object usable by connect(). `whileBooted` reads more of the server before it is closed; `stopped` says
+ * that nobody waits for the server anymore.
  */
-export async function extractSchemas(bundlePath: string): Promise<ExtractedSchema> {
+export async function extractSchemas(
+  bundlePath: string,
+  whileBooted?: (configOrClass: unknown) => Promise<void>,
+  stopped?: AbortSignal,
+): Promise<ExtractedSchema> {
   // Booting the server to read its metadata must not leave a log file in the
   // user's real ~/.frontmcp/logs on every build; LOGS_MAX=0 disables file logging.
   const prevLogsMax = process.env['FRONTMCP_LOGS_MAX'];
   process.env['FRONTMCP_LOGS_MAX'] = '0';
   try {
-    return await extractSchemasFromBundle(bundlePath);
+    return await extractSchemasFromBundle(bundlePath, whileBooted, stopped);
   } finally {
     if (prevLogsMax === undefined) {
       delete process.env['FRONTMCP_LOGS_MAX'];
@@ -192,13 +216,17 @@ export async function extractSchemas(bundlePath: string): Promise<ExtractedSchem
   }
 }
 
-async function extractSchemasFromBundle(bundlePath: string): Promise<ExtractedSchema> {
+async function extractSchemasFromBundle(
+  bundlePath: string,
+  whileBooted?: (configOrClass: unknown) => Promise<void>,
+  stopped?: AbortSignal,
+): Promise<ExtractedSchema> {
   // Suppress @FrontMcp() decorator bootstrap — we only need metadata, not a running server
   const restoreFlags = setBuildExtractFlags();
 
   let mod: Record<string, unknown>;
   try {
-    mod = require(bundlePath);
+    mod = bundlePath.endsWith('.mjs') ? await import(pathToFileURL(bundlePath).href) : require(bundlePath);
   } finally {
     restoreFlags();
   }
@@ -222,7 +250,7 @@ async function extractSchemasFromBundle(bundlePath: string): Promise<ExtractedSc
     );
   }
 
-  const client = await connect(configOrClass, { mode }) as {
+  const client = await withStandInSecret(() => connect(configOrClass, { mode }), stopped) as {
     listTools(): Promise<unknown>;
     listResources(): Promise<{ resources: Array<{ uri: string; name?: string; description?: string; mimeType?: string }> }>;
     listResourceTemplates?(): Promise<{ resourceTemplates: Array<{ uriTemplate: string; name?: string; description?: string }> }>;
@@ -245,6 +273,8 @@ async function extractSchemasFromBundle(bundlePath: string): Promise<ExtractedSc
   };
 
   try {
+    await whileBooted?.(configOrClass);
+
     // Before the lists: listing a remote app discovers its tools, which are the remote server's, not the source's
     const manifest = await extractManifest(require('@frontmcp/sdk') as ManifestSdk, configOrClass);
 
@@ -367,7 +397,9 @@ async function extractSchemasFromBundle(bundlePath: string): Promise<ExtractedSc
       // best-effort — manifest writer will fall back to its own default
     }
 
-    return { tools, resources, resourceTemplates, prompts, jobs, capabilities, skillAssets, httpPort, httpEntryPath, ...manifest };
+    const fileWidgets = whileBooted ? undefined : await extractFileWidgets(configOrClass);
+
+    return { tools, resources, resourceTemplates, prompts, jobs, capabilities, skillAssets, fileWidgets, httpPort, httpEntryPath, ...manifest };
   } finally {
     await client.close().catch(() => {});
   }

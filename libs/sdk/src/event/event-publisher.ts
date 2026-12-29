@@ -9,6 +9,7 @@ import {
   type ScopeEntry,
 } from '../common';
 import { EVENT_PRIORITIES, type EventPriority } from '../common/metadata/event.metadata';
+import { keepRequestAlive } from '../context/frontmcp-context-storage';
 import { EventNotRegisteredError, InvalidEventPublishError } from '../errors';
 import type EventRegistry from './event.registry';
 import { normalizeEvent } from './event.utils';
@@ -73,11 +74,14 @@ export class ScopeEventPublisher implements EventPublisher {
       timestamp: timestampOf(eventName, options.timestamp),
       data: payload,
     };
-    return this.scope.runFlowForOutput('events:publish', {
+    const publishing = this.scope.runFlowForOutput('events:publish', {
       occurrence,
       subscriptionId: options.subscriptionId,
       audience: options.audience,
       priority: priorityOf(eventName, options.priority),
     });
+    // Its deliveries go on when the code that publishes does not wait for them, or the client hangs up
+    keepRequestAlive(publishing);
+    return publishing;
   }
 }

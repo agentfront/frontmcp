@@ -59,7 +59,8 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // measured 25,696,984: its runs of the same files differ by some KB
 // Then +33 KB: a session on a Worker that goes on after a restart, and 0.1 % over the highest value of Linux CI, which
 // measured 25,733,008
-const LIVE_HEAP_MAX_BYTES = 25_759_000;
+// Then +75 KB: questions, events, jobs and idempotent results in a Worker's stores (+52 KB), and files in it (+21 KB)
+const LIVE_HEAP_MAX_BYTES = 25_834_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -116,7 +117,8 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // measured 20,013,712: its runs of the same files differ by some KB
 // Then +14 KB: a session on a Worker that goes on after a restart, and 0.1 % over the highest value of Linux CI, which
 // measured 20,030,400
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_051_000;
+// Then +76 KB: questions, events, jobs and idempotent results in a Worker's stores (+59 KB), and files in it (+17 KB)
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_127_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

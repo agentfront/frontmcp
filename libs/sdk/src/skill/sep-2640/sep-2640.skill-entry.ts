@@ -6,12 +6,13 @@
  * exact bytes `resources/read` returns for that caller.
  */
 
-import { base64Decode, isAbsolute, joinPath, lstat, pathResolve, readdir, sha256Hex, stat } from '@frontmcp/utils';
+import { base64Decode, isAbsolute, joinPath, pathResolve, sha256Hex } from '@frontmcp/utils';
 
 import type { FrontMcpLogger, ScopeEntry, SkillEntry } from '../../common';
 import type { SkillContent } from '../../common/interfaces';
 import { InvalidSkillError, ResourceNotFoundError } from '../../errors';
 import { filterSkillsByAuthorities } from '../skill-authorities.helper';
+import { skillFiles } from '../skill-files';
 import { isSkillServable } from '../skill-filter.helper';
 import { frontmatterSizeProblem, parseSkillMdFrontmatter } from '../skill-md-parser';
 import type { SkillInstance } from '../skill.instance';
@@ -99,7 +100,7 @@ async function filesBelow(dir: string, watched: Map<string, string>): Promise<st
   watched.set(dir, await stampOf(dir));
   let names: string[];
   try {
-    names = await readdir(dir);
+    names = await skillFiles.readdir(dir);
   } catch (error) {
     if (isMissing(error)) return [];
     throw error;
@@ -107,7 +108,7 @@ async function filesBelow(dir: string, watched: Map<string, string>): Promise<st
   const files: string[] = [];
   for (const name of names.sort()) {
     const path = joinPath(dir, name);
-    const info = await lstat(path);
+    const info = await skillFiles.lstat(path);
     // A linked file is served when it stays inside the skill; a linked directory is not followed.
     if (info.isDirectory()) {
       for (const child of await filesBelow(path, watched)) files.push(`${name}/${child}`);
@@ -122,7 +123,7 @@ async function filesBelow(dir: string, watched: Map<string, string>): Promise<st
 /** What a file or directory looks like now: its modification time and size, or that it is missing. */
 async function stampOf(path: string): Promise<string> {
   try {
-    const info = await stat(path);
+    const info = await skillFiles.stat(path);
     return `${info.mtimeMs}:${info.size}`;
   } catch {
     return 'missing';
@@ -139,7 +140,7 @@ async function changedSince(watched: ReadonlyMap<string, string>): Promise<boole
 
 async function isLinkedFile(path: string): Promise<boolean> {
   try {
-    return (await stat(path)).isFile();
+    return (await skillFiles.stat(path)).isFile();
   } catch {
     return false;
   }

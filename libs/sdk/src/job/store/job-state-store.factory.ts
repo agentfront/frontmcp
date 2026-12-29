@@ -10,13 +10,16 @@ import {
 } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../../common/interfaces/logger.interface';
+import { sharedStorageOf, type CloudflareStoreOptions } from '../../common/metadata/shared-store.metadata';
 import { JobStoreNotSupportedError } from '../../errors/job.errors';
+import { isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { type JobStateStore } from './job-state.interface';
 import { MemoryJobStateStore } from './memory-job-state.store';
 import { RedisJobStateStore, type RedisStateStoreLike } from './redis-job-state.store';
 import { StorageJobStateStore } from './storage-job-state.store';
+import { WorkerJobStateStore } from './worker-job-state.store';
 
-export interface JobStateStoreOptions {
+export interface JobStateStoreOptions extends CloudflareStoreOptions {
   redis?: {
     provider?: string;
     host?: string;
@@ -38,7 +41,7 @@ export interface JobStateStoreOptions {
 
 export interface JobStateStoreResult {
   store: JobStateStore;
-  type: 'redis' | 'memory' | 'sqlite';
+  type: 'memory' | NonNullable<CloudflareStoreOptions['type']>;
 }
 
 /** The job stores connect to `jobs.store.redis` over the Redis protocol, which Upstash's REST API does not serve. */
@@ -46,13 +49,15 @@ export function refuseUpstashJobStore(redis: JobStateStoreOptions['redis']): voi
   if (redis?.provider !== 'upstash') return;
   throw new JobStoreNotSupportedError(
     'Upstash is not supported for job stores: jobs.store.redis is opened over the Redis protocol, which the Upstash ' +
-      'REST API does not serve. Use a Redis server (Upstash also serves rediss://), jobs.store.sqlite, or jobs.store: false.',
+      'REST API does not serve. Use a Redis server (Upstash also serves rediss://), jobs.store.sqlite, on Cloudflare ' +
+      "Workers jobs.store: { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }, or jobs.store: false.",
   );
 }
 
 /**
- * Factory function to create a JobStateStore: SQLite when `sqlite` is set (a mistake in it fails, with no
- * fallback), then Redis, falling back to memory when the Redis client cannot be created.
+ * Factory function to create a JobStateStore: Cloudflare D1 or a Durable Object when `type` names it, or SQLite when
+ * `sqlite` is set (a mistake in either fails, with no fallback), then Redis, falling back to memory when the Redis
+ * client cannot be created.
  */
 export async function createJobStateStore(
   options?: JobStateStoreOptions,
@@ -61,14 +66,11 @@ export async function createJobStateStore(
   const keyPrefix = options?.keyPrefix ?? 'mcp:jobs:';
   const ttlSeconds = options?.ttlSeconds ?? 86400;
 
-  if (options?.sqlite) {
-    const storage = await createStorage({
-      type: 'sqlite',
-      sqlite: options.sqlite,
-      prefix: keyPrefix,
-      fallback: 'error',
-    });
-    return { store: new StorageJobStateStore(storage, ttlSeconds), type: 'sqlite' };
+  const sharedStorage = options && sharedStorageOf(options);
+  if (sharedStorage) {
+    const storage = await createStorage({ ...sharedStorage, prefix: keyPrefix, fallback: 'error' });
+    const Store = isCloudflareStorage(sharedStorage.type) ? WorkerJobStateStore : StorageJobStateStore;
+    return { store: new Store(storage, ttlSeconds), type: sharedStorage.type };
   }
 
   if (options?.redis) {

@@ -114,7 +114,7 @@ describe('a managed edge Worker on workerd', () => {
     ]);
   });
 
-  describe("managed.confirm: { methods: ['DELETE'] }, on a Worker that can't enable elicitation", () => {
+  describe("managed.confirm: { methods: ['DELETE'] }, on a Worker with elicitation off", () => {
     const VOID_INVOICE = { actionId: 'voidInvoice', input: { id: 'inv_edge' } };
     const CANNOT_ASK =
       "the user's confirmation is needed for voidInvoice, and this server can't ask for it: elicitation is disabled; nothing was sent";

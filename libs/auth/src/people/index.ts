@@ -14,5 +14,7 @@ export {
   type PeopleSessionCookie,
   type PeopleSessionIssue,
   type PeopleSessionPersistence,
+  type PeopleSignInCode,
   type PeopleSignInRefusal,
 } from './loopback-token.auth';
+export { StoredLoopbackTokenAuth, type PeopleSignInStore } from './stored-loopback-token.auth';

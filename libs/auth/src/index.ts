@@ -139,6 +139,7 @@ export {
   reusedRefreshTokenFamily,
   buildCodeRecord,
   buildPendingRecord,
+  keepAuthUiCsrf,
   buildRefreshTokenRecord,
   grantEndsAt,
   grantHasEnded,
@@ -934,7 +935,13 @@ export type {
 // ============================================
 // People Auth Module (sign-in for a server's own pages)
 // ============================================
-export { LoopbackTokenAuth, PEOPLE_SESSION_COOKIE, peopleAuthOptionsSchema, peopleSessionCookie } from './people';
+export {
+  LoopbackTokenAuth,
+  PEOPLE_SESSION_COOKIE,
+  peopleAuthOptionsSchema,
+  peopleSessionCookie,
+  StoredLoopbackTokenAuth,
+} from './people';
 export type {
   LoopbackTokenPeopleAuthOptions,
   PeopleAuthOption,
@@ -944,7 +951,9 @@ export type {
   PeopleSessionCookie,
   PeopleSessionIssue,
   PeopleSessionPersistence,
+  PeopleSignInCode,
   PeopleSignInRefusal,
+  PeopleSignInStore,
   PeopleStartupToken,
 } from './people';
 

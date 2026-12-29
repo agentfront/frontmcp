@@ -4,6 +4,7 @@
  * @packageDocumentation
  */
 
+import { compiledWidgetLookup } from '../component/compiled-widgets';
 import { describeContentSecurityProblems } from '../shell/sanitize-html';
 import type { UIType } from '../types/ui-runtime';
 import { loadCodeHighlighter } from './code-highlight';
@@ -138,7 +139,8 @@ export async function prepareRenderOptions(template: unknown, options: RenderOpt
     compileMdxTemplate(template, options.markdown?.gfm);
   }
   if (forcedUiType(options) === 'react' && !isFileTemplate(template)) loadServerReact("`ui.uiType: 'react'`");
-  if (options.hydrate) loadServerReact('`ui.hydrate`');
+  const isCompiled = isFileTemplate(template) && compiledWidgetLookup() !== undefined;
+  if (options.hydrate && !isCompiled) loadServerReact('`ui.hydrate`');
 }
 
 function describeTemplate(template: unknown): string {

@@ -26,6 +26,7 @@ import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
 import { buildScopedServerOptions, type ScopedServerOptions } from './build-scoped-server-options';
+import { elicitTransportOf } from './elicit-transport';
 import { mcpRefusal } from './mcp-refusal';
 import { createMcpServer } from './mcp-server.factory';
 import { type PersistentSessionOwnerStore } from './persistent-session-owner';
@@ -77,6 +78,8 @@ async function wireServer(
   const { createMcpHandlers, registerMcpHandler } = await import('./mcp-handlers/index.js');
 
   const mcpServer = createMcpServer(scope.metadata.info, serverOptions);
+  // Only a session has a client that answers a question: a server built for one request never sees the answer
+  const elicitTransport = sessionIdGenerator && elicitTransportOf(scope, mcpServer, { sessionId, type: 'http' });
   const composeInstructions = (caller?: { authInfo?: unknown }, clientName?: string) =>
     composeCallerInstructions(scope, { ctx: caller, clientName, skillUriHints: true });
   for (const handler of createMcpHandlers({ scope, serverOptions, composeInstructions })) {
@@ -85,7 +88,10 @@ async function wireServer(
       // Per-request auth comes from the transport's `handleRequest({ authInfo })`
       // (the flow's verified authorization). Carry the session id alongside it.
       const existingAuthInfo = (ctx?.['authInfo'] as Record<string, unknown> | undefined) ?? {};
-      const enrichedCtx = { ...ctx, authInfo: { ...existingAuthInfo, sessionId } };
+      const enrichedCtx = {
+        ...ctx,
+        authInfo: { ...existingAuthInfo, sessionId, ...(elicitTransport && { transport: elicitTransport }) },
+      };
       return originalHandler(req as never, enrichedCtx as never);
     };
     registerMcpHandler(mcpServer, handler.requestSchema, askingOnItsStream(mcpServer, wrappedHandler));

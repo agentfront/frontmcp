@@ -67,3 +67,4 @@ export {
   NoCompatibleDeliveryModeError,
 } from './event-client';
 export { MemoryFileStorage } from './files/memory-file-storage';
+export { registerBundledFiles } from './manifest/bundled-files';

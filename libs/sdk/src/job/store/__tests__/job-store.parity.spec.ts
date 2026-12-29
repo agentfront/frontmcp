@@ -1,13 +1,19 @@
 /**
  * The job stores keep the same contract on every backend: what the memory store does, the SQLite store
- * does too, and the SQLite store keeps it for the next process that opens the file.
+ * does too, and the SQLite store keeps it for the next process that opens the file, as D1 and a Durable
+ * Object do for the next isolate of a Worker.
  */
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
-import { createStorage } from '@frontmcp/utils';
+import { createStorage, setWorkerBindings } from '@frontmcp/utils';
 
+import {
+  createTestD1Database,
+  createTestDurableObjectNamespace,
+  createTestWorkerBindings,
+} from '../../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { JobKind, type JobDynamicRecord } from '../../../common/records/job.record';
 import { WorkflowKind, type WorkflowDynamicRecord } from '../../../common/records/workflow.record';
 import { createJobDefinitionStore } from '../job-definition-store.factory';
@@ -47,10 +53,26 @@ function run(runId: string, overrides: Partial<JobRunRecord> = {}): JobRunRecord
   };
 }
 
+/** Options for each Cloudflare store, on a database or namespace of its own each time. */
+const cloudflareStores = [
+  ['cloudflare-d1', () => ({ type: 'cloudflare-d1' as const, cloudflareD1: { database: createTestD1Database() } })],
+  [
+    'cloudflare-durable-object',
+    () => ({
+      type: 'cloudflare-durable-object' as const,
+      cloudflareDurableObject: { namespace: createTestDurableObjectNamespace() },
+    }),
+  ],
+] as const;
+
 const stateBackends: Array<[string, () => Promise<JobStateStore>]> = [
   ['memory', async () => (await createJobStateStore({})).store],
   ['sqlite', async () => (await createJobStateStore({ sqlite: { path: dbPath } })).store],
   ['redis', async () => new RedisJobStateStore(fakeRedis(), undefined)],
+  ...cloudflareStores.map(([type, options]): [string, () => Promise<JobStateStore>] => [
+    type,
+    async () => (await createJobStateStore(options())).store,
+  ]),
 ];
 
 describe.each(stateBackends)('%s job state store', (_backend, open) => {
@@ -336,6 +358,10 @@ function workflowDefinition(id: string): WorkflowDynamicRecord {
 const definitionBackends: Array<[string, () => Promise<JobDefinitionStore>]> = [
   ['memory', async () => (await createJobDefinitionStore({})).store],
   ['sqlite', async () => (await createJobDefinitionStore({ sqlite: { path: dbPath } })).store],
+  ...cloudflareStores.map(([type, options]): [string, () => Promise<JobDefinitionStore>] => [
+    type,
+    async () => (await createJobDefinitionStore(options())).store,
+  ]),
 ];
 
 describe.each(definitionBackends)('%s job definition store', (_backend, open) => {
@@ -399,5 +425,44 @@ describe('job store factories with SQLite', () => {
   it('fails instead of falling back to memory when the sqlite options are invalid', async () => {
     await expect(createJobStateStore({ sqlite: { path: '' } })).rejects.toThrow(/sqlite\.path/);
     await expect(createJobDefinitionStore({ sqlite: { path: '' } })).rejects.toThrow(/sqlite\.path/);
+  });
+
+  it('fails instead of falling back to memory when the sqlite file cannot be opened', async () => {
+    const folder = { sqlite: { path: dir } };
+
+    await expect(createJobStateStore(folder)).rejects.toThrow();
+    await expect(createJobDefinitionStore(folder)).rejects.toThrow();
+  });
+});
+
+describe.each(cloudflareStores)('%s job stores across isolates', (type, options) => {
+  it('keeps runs, cancels and definitions for the next isolate, and lets one of two create a run', async () => {
+    const shared = options();
+    const first = (await createJobStateStore(shared)).store;
+    const second = (await createJobStateStore(shared)).store;
+    const definitions = (await createJobDefinitionStore({ ...shared, keyPrefix: 'mcp:jobs:def:' })).store;
+    await definitions.saveDefinition(jobDefinition('a'));
+
+    const created = await Promise.all([first, second].map((store) => store.createRunIfAbsent?.(run('r1'))));
+    await first.requestCancel?.('r1');
+    await first.dispose();
+
+    expect(created.filter(Boolean)).toHaveLength(1);
+    expect(await second.getRun('r1')).toMatchObject({ runId: 'r1', state: 'pending', revision: 1 });
+    expect(await second.isCancelRequested?.('r1')).toBe(true);
+    const next = await createJobDefinitionStore({ ...shared, keyPrefix: 'mcp:jobs:def:' });
+    expect(next.type).toBe(type);
+    expect(await next.store.listDefinitions()).toEqual([jobDefinition('a')]);
+  });
+
+  it("reads the Worker's binding, and fails with its name when the Worker has none", async () => {
+    setWorkerBindings(createTestWorkerBindings());
+    const { store, type: opened } = await createJobStateStore({ type });
+    await store.createRun(run('r1'));
+    expect(opened).toBe(type);
+    expect(await store.getRun('r1')).toMatchObject({ runId: 'r1' });
+
+    setWorkerBindings({});
+    await expect(store.getRun('r1')).rejects.toThrow(/the Worker has no binding "FRONTMCP_(DB|STORE)"/);
   });
 });

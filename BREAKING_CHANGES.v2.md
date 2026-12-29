@@ -6412,6 +6412,32 @@ App.remote('https://crm.example.com/mcp', {
 
 **Automatic fix:** no
 
+## BC2-357: An unknown key in jobs.store or idempotency.store stops the start
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A server does not start while `jobs.store` or `idempotency.store` has a key the option does not know. The error names the key and the ones that exist: `jobs.store has no key "host". Its keys are type, redis, sqlite, cloudflareD1, cloudflareDurableObject, keyPrefix`. In 1.x a key of `jobs.store` is dropped without a word, and so is one of `idempotency.store` in a release candidate of 2.0: the runs or the results go to the top-level `redis` or `sqlite`, or stay in memory. In 2.0 `type` is a key of both options, and takes `'redis'`, `'sqlite'`, `'cloudflare-d1'` or `'cloudflare-durable-object'`: any other value stops the start too, and so does a `type` that does not fit the block beside it. `type: 'redis'` beside `redis`, and `type: 'sqlite'` beside `sqlite`, is accepted.
+
+To change: put connection fields into `redis`, and call a key prefix `keyPrefix`. `{ type: 'memory' }`, and `type: 'redis'` or `type: 'sqlite'` without its block, used a top-level `redis` or `sqlite` in 1.x. To keep using the top-level `redis` or `sqlite`, remove `type`, or the whole `store`. `store: false` keeps runs and results in memory. The runs and results from before stay where they were. On Cloudflare Workers `jobs.admission.memoryMb` stops the start too, since a Worker does not tell how much memory is free: in 1.x no job started with it there. Set `jobs.admission.concurrency` instead. With `jobs.store` on D1 or a Durable Object that is the number for all isolates together, counted in the store, and `scope: 'process'` stops the start.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  jobs: { enabled: true, store: { host: 'cache.internal', prefix: 'desk:jobs:' } }, // 1.x: starts, and drops both keys
+})
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  jobs: { enabled: true, store: { redis: { host: 'cache.internal' }, keyPrefix: 'desk:jobs:' } },
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-358: A Cloudflare Worker reports the provider cloudflare
 
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
@@ -6482,6 +6508,115 @@ If you go back to 1.x, what 2.0 kept of the open sessions (client info, capabili
   name: 'export',
   rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'caller' },
 })
+```
+
+**Automatic fix:** no
+
+## BC2-362: An edge runtime prints no sign-in token and no inbox link
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+On an edge runtime, such as a Cloudflare Worker or its Durable Objects, stderr is a log that others read. A server there never prints the startup token of people sign-in (`http.auth.people`) nor the link to the question inbox, also with `startupToken: 'stderr'` and `inboxLinks: 'stderr'`:
+
+- The start logs that the token is not printed, and names the method that makes sign-in codes: a warning with `startupToken: 'stderr'`, else at level `info`.
+- `printQuestionInboxLink()` fails with `ElicitationNotSupportedError`, which names the same method.
+
+Make a code in a tool or a route of your own, and send it to the person yourself, such as by email or chat. The person enters it at `/_frontmcp/people/login`. With persistent questions in Cloudflare D1 or a Durable Object store, use `await this.get(LoopbackTokenAuth).issueCode({ subject })`; with another store, such as the SQLite of a Durable Object, `this.get(LoopbackTokenAuth).createCode({ subject })`. That code works only where one Durable Object serves every request; otherwise keep the questions in D1 or a Durable Object store. On Node.js both options work as documented.
+
+**Before:**
+
+```typescript
+printQuestionInboxLink(this); // inboxLinks: 'stderr'
+```
+
+**After:**
+
+```typescript
+const subject = questionSubjectOf(this.context.authInfo);
+const { code } = await this.get(LoopbackTokenAuth).issueCode({ subject }); // questions in D1 or a Durable Object store
+await sendToPerson(subject, code); // your own mail or chat
+```
+
+**Automatic fix:** no
+
+## BC2-363: authorities and authorize() of an event also run before each retry of a webhook delivery
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Before each retry of a webhook delivery, on every runtime, the event's `authorities` and then its `authorize()` are asked whether the owner of the subscription may still get the event. They run as they do on a publish: in a request of the owner, with the stored `subscriber` and arguments, and without a token or headers. Together they have `events.webhook.delivery.timeoutMs` (10 seconds) to answer. A delivery has up to four retries (`events.webhook.delivery.maxAttempts`, 5 attempts), so `authorize()` may be called several times for one delivery. The first attempt is checked too when it comes later than `events.subscriptions.reauthorizeEveryMs` (5 minutes) after the last check.
+
+- **A refusal** (the rule denies, or `authorize()` throws an `EventForbiddenError` or another `PublicMcpError`) ends the subscription and drops the delivery.
+- **A check that cannot be made** (`authorize()` throws any other error, needs the owner's token, or does not answer in time) refuses nothing: the last check holds until it is older than `reauthorizeEveryMs`. After that the delivery is kept, without using an attempt, and waits until a check can be made or the client refreshes the subscription.
+
+To change: let `authorize()` answer from data the server can read without the owner's request, such as the owner's stored claims or an upstream asked with the server's own credentials. Let it answer quickly, as the delivery waits for it, and let it change nothing, as it may be called several times for one delivery.
+
+**Before:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // needs the token of the owner's own request, which a retry does not have
+  async authorize({ accountId }) {
+    await this.callTool('crm:get_account', { accountId });
+  },
+});
+```
+
+**After:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // answers from what the server can read itself, and may run several times for one delivery
+  async authorize({ accountId }, subscriber) {
+    if (await memberships.has(accountId, subscriber.sub)) return;
+    throw new PublicMcpError('not a member of this account', 'NOT_A_MEMBER', 403);
+  },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-365: Idempotent results and waiting elicitations are kept per server name
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Servers that share a Redis, SQLite, D1 or Durable Object store keep the results of `idempotent` tools and the elicitations that wait for `sendElicitationResult` apart: by default their keys name the server (`info.name`), as those of its sessions do (BC2-285). 1.x keeps no results of `idempotent` tools, so what this entry says about them is for a server that ran a release candidate of 2.0.
+
+| State                                                        | Default prefix before | Default prefix in 2.0     |
+| ------------------------------------------------------------ | --------------------- | ------------------------- |
+| Results of `idempotent` tools                                | `mcp:idempotency:`    | `mcp:idempotency:<hash>:` |
+| Elicitations, on `elicitation.redis` or the server's `redis` | `mcp:`                | `mcp:elicit:<hash>:`      |
+| Elicitations, elsewhere                                      | `mcp:elicit:`         | `mcp:elicit:<hash>:`      |
+
+`<hash>` is the first 16 hex digits of the SHA-256 of `server:<info.name>`. A prefix that you set stays as it is: `idempotency.store.keyPrefix` for the results, and the `keyPrefix` of `elicitation.redis`, else of the server's `redis`, for the elicitations. There `mcp:` counts as the default, also where it is written out.
+
+After the update a server does not find what it kept under the old prefix:
+
+- On a server updated from a release candidate, a call that a client repeats with the idempotency key of a call before the update **runs again**. A result is kept for 24 hours, or the `ttl` you set. To keep the results, set `idempotency.store.keyPrefix` to `mcp:idempotency:` on one server of the store, and leave it: new results go there too, so without it the last ones would be lost again. `idempotency.store` needs nothing else for it: the results stay in the server's `redis` or `sqlite`.
+- An answer to an elicitation that waited during the update finds nothing pending, and the client calls the tool again. An elicitation waits five minutes by default, so let the open ones end first.
+
+Replace all instances of a deployment at once, and give them the same `info.name`, with no pod name or colour in it. Servers of one name still share these keys, also those that kept the name of a template or have an empty one: give each its own name, or a prefix each. The endpoints of one server (`splitByApp`, a `standalone` app) share its keys as before. Name the new keys in Redis ACL rules and scripts.
+
+**Before:**
+
+```typescript
+// two servers on one Redis, both with default settings
+redis: { host: 'cache.internal' },
+// keys: mcp:fallback:<elicitation>, and on a release candidate mcp:idempotency:<call>
+```
+
+**After:**
+
+```typescript
+redis: { host: 'cache.internal' },
+// keys: mcp:idempotency:<hash>:<call>, mcp:elicit:<hash>:fallback:<elicitation>
+// or, on one server updated from a release candidate, its prefix, which also finds the results kept then:
+idempotency: { store: { keyPrefix: 'mcp:idempotency:' } },
 ```
 
 **Automatic fix:** no
