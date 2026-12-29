@@ -115,13 +115,16 @@ describe('elicitation store factories with encryption enabled', () => {
         },
       );
 
-      posixOnly('is refused and closed when another user could replace it', async () => {
+      posixOnly.each([
+        ['another user could replace it', 0o777],
+        ['another user could write its -wal file first, as in /tmp', 0o1777],
+      ])('is refused and closed when %s', async (_label, mode) => {
         process.env['NODE_ENV'] = 'production';
         const close = jest.spyOn(SqliteElicitationStore.prototype, 'destroy');
-        await chmod(directory, 0o777);
+        await chmod(directory, mode);
 
         await expect(createElicitationStore({ sqlite: sqliteFile(), logger })).rejects.toThrow(
-          /the sqlite store needs a secret in production/,
+          /the sqlite store needs a secret in production.*write in its folder.*sqlite\.encryption\.secret/,
         );
         expect(close).toHaveBeenCalledTimes(1);
       });

@@ -30,15 +30,22 @@ describe('a server whose elicitations are kept in SQLite', () => {
     expect(run.started).toBe(true);
   }, 60_000);
 
-  it('refuses to start where another user could replace the file, and names the ways out', async () => {
-    await chmod(directory, 0o777);
-    const run = await start();
+  it.each([
+    ['replace the file', 0o777],
+    ['write in its folder, as in /tmp', 0o1777],
+  ])(
+    'refuses to start where another user could %s, and names the ways out',
+    async (_label, mode) => {
+      await chmod(directory, mode);
+      const run = await start();
 
-    expect(run.started).toBe(false);
-    expect(run.output).toMatch(
-      /the sqlite store needs a secret in production.*MCP_ELICITATION_SECRET.*elicitation\.store: false/,
-    );
-  }, 60_000);
+      expect(run.started).toBe(false);
+      expect(run.output).toMatch(
+        /the sqlite store needs a secret in production.*write in its folder.*MCP_ELICITATION_SECRET.*sqlite\.encryption\.secret.*elicitation\.store: false/,
+      );
+    },
+    60_000,
+  );
 
   it.each([
     ['MCP_ELICITATION_SECRET', { MCP_ELICITATION_SECRET: 'e2e-elicitation-secret-0123456789abcdef' }],

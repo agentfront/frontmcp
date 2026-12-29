@@ -290,7 +290,8 @@ class InboxLinkTool extends ToolContext {
   the questions keep following `persistent.storage`. In the browser build, persistent questions need
   `storage: { type: 'memory' }`: any other store fails startup with `BrowserStoreUnavailableError`. With `MCP_ELICITATION_SECRET` (or `MCP_SESSION_SECRET` /
   `MCP_SERVER_SECRET`) set, questions and answers are encrypted at rest (AES-256-GCM with a key derived from the secret
-  and the subject, storage keys are HMACs); without one every store but `memory` and the default file fails startup in production, and
+  and the subject, storage keys are HMACs). Without one, Redis, D1, a Durable Object and a SQLite file that another
+  user can read or replace, or in whose folder another user can write (such as `/tmp`), fail startup in production, and
   the server warns in development. The default file is refused when the group or others could read it or replace it. Changing the secret drops the waiting questions (they expire with
   their TTL). An answer nobody took is dropped with its question when `ttlMs` passes. An invalid `persistent` fails
   startup with `InvalidQuestionStoreError`.
@@ -379,7 +380,7 @@ frontmcp dev
 
 - [ ] `elicitation.enabled` is set to `true` in the `@FrontMcp` decorator
 - [ ] For production/multi-instance: `elicitation.redis` is configured with a valid Redis provider
-- [ ] With elicitation state in Redis, or in a SQLite file another user can read or replace, production has `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET` or `MCP_SERVER_SECRET`: without one the server does not start (`elicitation: the redis store needs a secret in production`). `elicitation.store: false` keeps the state in memory instead
+- [ ] With elicitation state in Redis, or in a SQLite file another user can read or replace, or in whose folder another user can write, production has `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET` or `MCP_SERVER_SECRET`: without one the server does not start (`elicitation: the redis store needs a secret in production`). `elicitation.store: false` keeps the state in memory instead
 - [ ] The `requestedSchema` in `this.elicit()` calls uses valid JSON Schema objects
 
 ### Runtime

@@ -4924,8 +4924,8 @@ In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is
 
 **Applies when:** `elicitation` is enabled, its environment sets none of `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET`
 and `MCP_SERVER_SECRET`, and the questions are kept in Redis or Upstash (`redis`, `elicitation.redis`, or variables such
-as `REDIS_URL`), D1, a Durable Object, or a SQLite file that another user can read or replace. A SQLite file with
-`encryption.secret` needs nothing:
+as `REDIS_URL`), D1, a Durable Object, or a SQLite file that another user can read or replace, or in whose folder
+another user can write, such as `/tmp`. A SQLite file with `encryption.secret` needs nothing:
 
 ```bash
 rg -n -A6 "elicitation:" -g '!node_modules'
