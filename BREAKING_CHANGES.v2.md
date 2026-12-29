@@ -6766,3 +6766,29 @@ class DeskApp {}
 ```
 
 **Automatic fix:** no
+
+## BC2-383: The page of a React widget is minified, and `ui.fileBundleOptions` works
+
+**Package:** `@frontmcp/uipack, @frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x the page of a `{ file }` `.tsx` / `.jsx` widget has the code of the widget and its packages as esbuild writes it without `minify`, except on a Cloudflare Worker, and `ui.fileBundleOptions` has no effect. In 2.0 the page is minified by default everywhere. With React in the page (`resourceMode: 'inline'`, and Claude) it is about a third of the size.
+
+`ui.fileBundleOptions` now does what it says: `minify` (default `true`), `sourceMaps` (default `false`; the map is in the page and holds the widget's source code) and `target` (default `'es2020'`). Its fields `treeShake`, `jsxFactory`, `jsxFragment` and `jsxImportSource` are removed, since they had no effect: the build always leaves out unused code and uses the automatic JSX runtime of React.
+
+To change: remove the four fields. A widget or a test that reads the name of a function or class at run time (`Component.name`) gets a short name: write the name as a string, or set `fileBundleOptions: { minify: false }`.
+
+**Before:**
+
+```typescript
+// 1.x: the option has no effect, and the page is not minified
+ui: { template: { file: widgetPath }, fileBundleOptions: { minify: true, treeShake: true } }
+```
+
+**After:**
+
+```typescript
+// 2.0: minified by default; a page to debug asks for it
+ui: { template: { file: widgetPath }, fileBundleOptions: { minify: false, sourceMaps: true } }
+```
+
+**Automatic fix:** no

@@ -115,7 +115,7 @@ test.describe('Tool UI rendering options E2E', () => {
       expect(html).toMatch(
         /<div id="root"><div class="counter"><span>Clicks<!-- -->: <!-- -->3<\/span><button type="button">\+1<\/button><\/div><\/div>/,
       );
-      expect(html).toMatch(/\.hydrateRoot\)\(\s*__root,/);
+      expect(html).toMatch(/\.hydrateRoot\)\(\w+,/);
     } finally {
       await client.disconnect();
     }

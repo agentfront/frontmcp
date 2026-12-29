@@ -63,7 +63,7 @@ describe('hydrate', () => {
   });
 
   it('hydrates in the page with the props the server rendered with', () => {
-    const html = page({ resourceMode: 'inline' });
+    const html = page({ resourceMode: 'inline', bundleOptions: { minify: false } });
     expect(html).toMatch(/__reactRoot = \(0, import_client\.hydrateRoot\)\(\s*__root,/);
     expect(html).toContain('__initial = window.__mcpToolOutput !== null ? window.__mcpToolOutput : void 0;');
     expect(html).not.toMatch(/createRoot\)\(__root\)/);

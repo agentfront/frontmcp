@@ -7,6 +7,8 @@
  * @packageDocumentation
  */
 
+import type { FileBundleOptions } from '../types/ui-config';
+
 // === SOURCE TYPES ===
 
 /** Mode 1: NPM package — resolved via ImportResolver */
@@ -96,6 +98,8 @@ export interface UIConfig<In = unknown, Out = unknown> {
    * the page hydrates it. Default `false`.
    */
   hydrate?: boolean;
+  /** `ui.fileBundleOptions`: how a FileSource `.tsx`/`.jsx` widget is bundled. */
+  bundleOptions?: FileBundleOptions;
 }
 
 /** Auto-detected or declared metadata on a component module */
