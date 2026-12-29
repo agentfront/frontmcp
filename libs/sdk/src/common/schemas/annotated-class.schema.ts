@@ -344,8 +344,10 @@ export const annotatedFrontMcpJobsSchema = z.custom<AnnotatedClass | JobEsmTarge
     return false;
   },
   {
-    message:
-      'jobs items must be annotated with @Job() | @FrontMcpJob(), use job() builder, or come from Job.esm() | Job.remote().',
+    error: ({ input }) =>
+      typeof input === 'object' && input !== null && 'script' in input
+        ? "a job can't be a script: declare it as a class with @Job, or run scripts with the CodeCall plugin"
+        : 'jobs items must be annotated with @Job() | @FrontMcpJob(), use job() builder, or come from Job.esm() | Job.remote().',
   },
 );
 

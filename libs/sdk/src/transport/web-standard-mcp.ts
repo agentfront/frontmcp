@@ -26,9 +26,11 @@ import { type Scope } from '../scope/scope.instance';
 import { composeCallerInstructions } from '../skill/skill-instructions.helper';
 import { mcpTransportBodyLimit } from './body-limit';
 import { buildScopedServerOptions, type ScopedServerOptions } from './build-scoped-server-options';
+import { elicitTransportOf } from './elicit-transport';
 import { mcpRefusal } from './mcp-refusal';
 import { createMcpServer } from './mcp-server.factory';
 import { type PersistentSessionOwnerStore } from './persistent-session-owner';
+import { type PersistentSession, type PersistentSessionStateStore } from './persistent-session-state';
 import { streamHeartbeatMs } from './stream-keep-alive';
 
 const STATELESS_METHODS = ['POST', 'DELETE'];
@@ -44,6 +46,8 @@ export interface WebStandardMcpPair {
   sessionId?: string;
   /** Where a persistent session keeps its owner across instances (a Durable Object's storage). */
   owner?: PersistentSessionOwnerStore;
+  /** Whether a persistent pair's session still answers, and how it goes on in a new instance. */
+  session?: PersistentSession;
 }
 
 export interface RunWebStandardMcpOptions {
@@ -74,6 +78,8 @@ async function wireServer(
   const { createMcpHandlers, registerMcpHandler } = await import('./mcp-handlers/index.js');
 
   const mcpServer = createMcpServer(scope.metadata.info, serverOptions);
+  // Only a session has a client that answers a question: a server built for one request never sees the answer
+  const elicitTransport = sessionIdGenerator && elicitTransportOf(scope, mcpServer, { sessionId, type: 'http' });
   const composeInstructions = (caller?: { authInfo?: unknown }, clientName?: string) =>
     composeCallerInstructions(scope, { ctx: caller, clientName, skillUriHints: true });
   for (const handler of createMcpHandlers({ scope, serverOptions, composeInstructions })) {
@@ -82,7 +88,10 @@ async function wireServer(
       // Per-request auth comes from the transport's `handleRequest({ authInfo })`
       // (the flow's verified authorization). Carry the session id alongside it.
       const existingAuthInfo = (ctx?.['authInfo'] as Record<string, unknown> | undefined) ?? {};
-      const enrichedCtx = { ...ctx, authInfo: { ...existingAuthInfo, sessionId } };
+      const enrichedCtx = {
+        ...ctx,
+        authInfo: { ...existingAuthInfo, sessionId, ...(elicitTransport && { transport: elicitTransport }) },
+      };
       return originalHandler(req as never, enrichedCtx as never);
     };
     registerMcpHandler(mcpServer, handler.requestSchema, askingOnItsStream(mcpServer, wrappedHandler));
@@ -103,11 +112,12 @@ async function wireServer(
  * Stateful (`sessionIdGenerator: () => sessionId`) and streaming-capable
  * (`enableJsonResponse: false`) so the standalone GET notification stream and
  * server-initiated notifications work. Call once per session; the DO keeps it
- * alive and passes it back via `RunWebStandardMcpOptions.persistent`.
+ * alive and passes it back via `RunWebStandardMcpOptions.persistent`. With
+ * `state`, the session outlives the DO's memory; the scope then serves it alone.
  */
 export async function buildPersistentWebStandardMcp(
   scope: Scope,
-  options: { sessionId: string; owner?: PersistentSessionOwnerStore },
+  options: { sessionId: string; owner?: PersistentSessionOwnerStore; state?: PersistentSessionStateStore },
 ): Promise<WebStandardMcpPair> {
   const { sessionId } = options;
   const serverOptions = buildScopedServerOptions(scope);
@@ -120,7 +130,10 @@ export async function buildPersistentWebStandardMcp(
     scope.notifications.unregisterServer(sessionId, mcpServer);
     previousOnClose?.();
   };
-  return { ...pair, sessionId, ...(options.owner && { owner: options.owner }) };
+  const { transport } = pair;
+  const { keepPersistentSession } = await import('./persistent-session-state.js');
+  const session = await keepPersistentSession(scope, { sessionId, mcpServer, transport, store: options.state });
+  return { ...pair, sessionId, session, ...(options.owner && { owner: options.owner }) };
 }
 
 export async function runWebStandardMcp(
@@ -131,12 +144,19 @@ export async function runWebStandardMcp(
   // Stateful mode — handle on the Durable Object's persistent transport. No
   // build, no teardown: the DO owns the server's lifecycle.
   if (options.persistent) {
-    const { sessionId, transport } = options.persistent;
+    const { sessionId, session, transport } = options.persistent;
     // As for a Node session: what the server sends on its own is checked against the caller of the latest request
     if (sessionId !== undefined) {
       scope.notifications.setCaller(sessionId, sessionCallerOf(options.authInfo ?? {}, scope.auth?.options));
     }
-    return transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
+    const isDelete = request.method === 'DELETE';
+    // The transport closed with the first DELETE, so one that is sent again only deletes the session
+    const response =
+      isDelete && session?.isGone()
+        ? new Response(null, { status: 200 })
+        : await transport.handleRequest(request, { authInfo: options.authInfo as AuthInfo | undefined });
+    if (isDelete && response.ok) await session?.end();
+    return response;
   }
 
   // A server built for one request can never write to a standalone GET stream, so it offers none, as the spec allows.

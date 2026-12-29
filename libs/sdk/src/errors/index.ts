@@ -135,6 +135,7 @@ export {
   TaskAugmentationNotSupportedError,
   TaskAugmentationRequiredError,
   TaskConcurrencyLimitError,
+  TaskResultNotKeptError,
   TaskStoreNotInitializedError,
   TaskUpdateRefusedError,
 } from './task.error';
@@ -253,6 +254,9 @@ export {
 // Export decorator errors
 export { InvalidDecoratorMetadataError, HookTargetNotDefinedError } from './decorator.errors';
 
+// Export clock errors
+export { ClockStoreError, ClockTickError } from './clock.errors';
+
 // Export duty errors
 export {
   ClusterScopeNeedsRedisError,
@@ -327,6 +331,8 @@ export {
   SessionOwnerUnreachableError,
   SessionEndUnconfirmedError,
   SessionLimitReachedError,
+  SessionDataTooLargeError,
+  SessionStorageUnavailableError,
   InvalidMcpRequestError,
   SessionNotFoundError,
   SessionNotInitializedError,
@@ -427,13 +433,12 @@ export {
   UpstashAsyncInitRequiredError,
   RequiredConfigUndefinedError,
   RegistryNotInitializedError,
-  EnclaveExecutionError,
   FlowInputMissingError,
-  DynamicJobDirectExecutionError,
   CallRecorderConfigurationError,
   MissingPackageError,
 } from './sdk.errors';
 export * from './job.errors';
+export * from './background-run.errors';
 export * from './workload.errors';
 export * from './idempotency.errors';
 export * from './discovery.errors';

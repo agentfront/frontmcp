@@ -13,15 +13,7 @@ export {
   jobRunUri,
   mayAccessRun,
 } from './job';
-export {
-  ExecuteJobTool,
-  GetJobStatusTool,
-  CancelJobTool,
-  ListJobsTool,
-  RegisterJobTool,
-  RemoveJobTool,
-  UpdateJobTool,
-} from './job/tools';
+export { ExecuteJobTool, GetJobStatusTool, CancelJobTool, ListJobsTool, RegisterJobTool } from './job/tools';
 export { WorkflowRegistry, WorkflowInstance, WorkflowEngine, WorkflowStepExecutor, WorkflowEmitter } from './workflow';
 export {
   ExecuteWorkflowTool,
@@ -67,3 +59,7 @@ export {
   NoCompatibleDeliveryModeError,
 } from './event-client';
 export { MemoryFileStorage } from './files/memory-file-storage';
+export { registerBundledFiles } from './manifest/bundled-files';
+export { handedOverWork, isSealedRun } from './background-run/handed-over-run';
+export { ServerClock } from './clock/server-clock';
+export { SessionMessageReader, SessionMessageSender } from './notification/session-messages';

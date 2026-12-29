@@ -225,6 +225,15 @@ describe.each([
       await expect(store.listExpired(expiredAt - 1)).resolves.toEqual([]);
     });
 
+    it('counts one that was refreshed once, so that the next one has its place among so many', async () => {
+      await store.upsert(subscription({ id: 'sub_old', expiresAt: expiredAt + 100 }));
+      await store.upsert(subscription({ id: 'sub_older', expiresAt: expiredAt + 200 }));
+
+      const expired = await store.listExpired(Date.now(), 2);
+
+      expect(expired.map((record) => record.id)).toEqual(['sub_old', 'sub_older']);
+    });
+
     it('removes it as expired once, and never a live one', async () => {
       const now = Date.now();
 

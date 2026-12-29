@@ -17,7 +17,7 @@ import type {
   StorageAdapter,
   Unsubscribe,
 } from '../types';
-import { createGlobMatcher } from '../utils/pattern';
+import { createGlobMatcher, literalPrefixOf } from '../utils/pattern';
 import { BaseStorageAdapter } from './base';
 import { checkedBinding, DEFAULT_DURABLE_OBJECT_STORE_BINDING, workerBinding } from './cloudflare-bindings';
 
@@ -26,7 +26,7 @@ export interface DurableObjectKeyValueStorage {
   get(key: string): Promise<unknown>;
   put(key: string, value: unknown): Promise<void>;
   delete(key: string): Promise<boolean>;
-  list(options?: { prefix?: string }): Promise<Map<string, unknown>>;
+  list(options?: { prefix?: string; startAfter?: string; limit?: number }): Promise<Map<string, unknown>>;
   /** The Durable Object alarm; without it expired rows are dropped only when read. */
   getAlarm?(): Promise<number | null>;
   setAlarm?(scheduledTime: number): Promise<void>;
@@ -36,6 +36,18 @@ interface StoredEntry {
   value: string;
   expiresAt?: number;
 }
+
+/** A sweep that goes on with the next alarm: the last key it read, and the earliest expiry left before that key. */
+interface UnfinishedSweep {
+  after: string;
+  nextExpiry?: number;
+}
+
+/** Sweeps start on whole multiples of this, since each one reads every entry, which Cloudflare bills by the row. */
+const SWEEP_INTERVAL_MS = 60_000;
+
+/** How many entries one alarm reads: a sweep holds back the calls that arrive, and has their values in memory. */
+const ENTRIES_PER_ALARM = 100;
 
 /** The instance a Durable Object store addresses when its options name none. */
 export const DEFAULT_DURABLE_OBJECT_STORE_NAME = 'frontmcp-store';
@@ -76,12 +88,21 @@ function isLive(entry: StoredEntry): boolean {
   return entry.expiresAt === undefined || entry.expiresAt > Date.now();
 }
 
+function earlier(first: number | undefined, second: number): number {
+  return first === undefined ? second : Math.min(first, second);
+}
+
+function sweepTimeFor(expiresAt: number): number {
+  return Math.ceil(expiresAt / SWEEP_INTERVAL_MS) * SWEEP_INTERVAL_MS;
+}
+
 /** A `StorageAdapter` over a Durable Object's own storage. Runs inside the Durable Object. */
 export class DurableObjectStorageAdapter extends BaseStorageAdapter {
   protected readonly backendName = BACKEND;
 
   private alarmUpdates: Promise<void> = Promise.resolve();
   private callQueue: Promise<unknown> = Promise.resolve();
+  private unfinishedSweep?: UnfinishedSweep;
 
   constructor(private readonly storage: DurableObjectKeyValueStorage) {
     super();
@@ -110,36 +131,55 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
     return result;
   }
 
-  /** Writes an entry and makes sure the alarm fires by the time it expires. */
+  /** Writes an entry and makes sure the alarm fires within a minute after it expires. */
   private async write(key: string, entry: StoredEntry): Promise<void> {
     await this.storage.put(key, entry);
-    if (entry.expiresAt !== undefined) await this.scheduleSweep(entry.expiresAt);
+    if (entry.expiresAt === undefined) return;
+    const sweep = this.unfinishedSweep;
+    if (sweep) sweep.nextExpiry = earlier(sweep.nextExpiry, entry.expiresAt);
+    await this.scheduleSweep(sweepTimeFor(entry.expiresAt));
   }
 
   /**
-   * One alarm read-and-set at a time, so a later expiry never replaces an earlier one written in parallel. The sweep
+   * One alarm read-and-set at a time, so a later time never replaces an earlier one written in parallel. The sweep
    * passes `replace`: it knows the earliest expiry left, and the alarm it runs from has passed.
    */
-  private scheduleSweep(expiresAt: number, replace = false): Promise<void> {
+  private scheduleSweep(time: number, replace = false): Promise<void> {
     const { getAlarm, setAlarm } = this.storage;
     if (!getAlarm || !setAlarm) return Promise.resolve();
     const update = this.alarmUpdates.then(async () => {
       const scheduled = replace ? null : await getAlarm.call(this.storage);
-      if (scheduled === null || expiresAt < scheduled) await setAlarm.call(this.storage, expiresAt);
+      if (scheduled === null || time < scheduled) await setAlarm.call(this.storage, time);
     });
     this.alarmUpdates = update.catch(() => undefined);
     return update;
   }
 
-  /** Deletes every expired entry and re-arms the alarm for the earliest expiry left. Runs from the alarm. */
+  /**
+   * Deletes the expired ones of the next {@link ENTRIES_PER_ALARM} entries. Runs from the alarm, which it sets at once
+   * while entries are left to read, so the calls that wait get their turn, and else for the earliest expiry left.
+   */
   async sweepExpired(): Promise<void> {
-    let nextExpiry: number | undefined;
-    for (const [key, stored] of await this.storage.list()) {
+    const after = this.unfinishedSweep?.after;
+    const entries = await this.storage.list({
+      limit: ENTRIES_PER_ALARM,
+      ...(after !== undefined && { startAfter: after }),
+    });
+    let nextExpiry = this.unfinishedSweep?.nextExpiry;
+    for (const [key, stored] of entries) {
       if (!isStoredEntry(stored) || stored.expiresAt === undefined) continue;
       if (!isLive(stored)) await this.storage.delete(key);
-      else nextExpiry = Math.min(nextExpiry ?? stored.expiresAt, stored.expiresAt);
+      else nextExpiry = earlier(nextExpiry, stored.expiresAt);
     }
-    if (nextExpiry !== undefined) await this.scheduleSweep(nextExpiry, true);
+    const lastKey = [...entries.keys()].at(-1);
+    if (lastKey !== undefined && entries.size >= ENTRIES_PER_ALARM) {
+      this.unfinishedSweep = { after: lastKey, nextExpiry };
+      // Not the current millisecond: an alarm set to the time of the one that runs is dropped with it
+      await this.scheduleSweep(Date.now() + 1, true);
+      return;
+    }
+    this.unfinishedSweep = undefined;
+    if (nextExpiry !== undefined) await this.scheduleSweep(sweepTimeFor(nextExpiry), true);
   }
 
   private async liveEntry(key: string): Promise<StoredEntry | undefined> {
@@ -196,8 +236,9 @@ export class DurableObjectStorageAdapter extends BaseStorageAdapter {
   async keys(pattern = '*'): Promise<string[]> {
     this.ensureConnected();
     const matches = createGlobMatcher(pattern);
+    const prefix = literalPrefixOf(pattern);
     const result: string[] = [];
-    for (const [key, stored] of await this.storage.list()) {
+    for (const [key, stored] of await this.storage.list(prefix ? { prefix } : undefined)) {
       if (!isStoredEntry(stored)) continue;
       if (!isLive(stored)) {
         await this.storage.delete(key);

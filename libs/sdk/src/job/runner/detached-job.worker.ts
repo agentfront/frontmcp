@@ -130,7 +130,7 @@ async function configForRun(config: ServerConfig, runId: string): Promise<Server
 /**
  * The apps a run needs, of `apps` in their order: the app that declares its job, or for a workflow run, the app that
  * declares the workflow and those that declare its steps' jobs. Undefined when one of them is on no app declared as a
- * class (a job registered at runtime, an app loaded from a package), so the whole config boots.
+ * class (an app loaded from a package), so the whole config boots.
  */
 export function appsForRun(
   apps: readonly unknown[],

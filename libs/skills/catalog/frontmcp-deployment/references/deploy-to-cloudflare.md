@@ -58,6 +58,7 @@ dist/cloudflare/
   index.js       # Cloudflare Workers entry (ES Module / Module Worker) — wraps your @FrontMcp server
   main.js        # Your compiled server module (ES Module)
   serverless-setup.js  # Settings the entry applies before your module loads
+  frontmcp-files.js    # The widget, page and skill files your server names, if any
 wrangler.toml    # Wrangler configuration (managed keys reconciled on every build)
 ```
 
@@ -69,6 +70,36 @@ Node builtins and the deploy fails — do not force CommonJS for this target.
 wrangler and `@cloudflare/vite-plugin` bundle with the `workerd`, `worker` and `browser` conditions, and `workerd` gives the Worker the Node builds of `@frontmcp/utils`, `@frontmcp/auth` and `@frontmcp/protocol`, which `nodejs_compat` serves. A Worker you bundle yourself (esbuild, Rollup, webpack) must pass `workerd` too: with only `worker` and `browser` it gets the browser builds, which read no environment variables and have no Web-standard MCP transport. Up to 1.10 the `worker` condition selected the Node builds, which also broke browser Web Workers (see `build-for-browser`).
 
 > **Important:** The Cloudflare adapter sets `alwaysWriteConfig: true`, but it rewrites only the keys it manages. `main` is always overwritten (it has to track the build output); `name` and `compatibility_date` are written only when the file does not already declare them; `compatibility_flags` is merged. Hand-edited `[vars]`, `[[kv_namespaces]]`, `[[d1_databases]]`, `[triggers]` and comments survive every build. If `wrangler.toml` and `frontmcp.config` disagree on the worker name, the build keeps the file's value and warns instead of renaming your worker.
+
+### Widget, page and skill files
+
+A Worker has no file system and can't run esbuild. The build therefore puts into the Worker what your server reads from files on Node.js:
+
+- the `.tsx` / `.jsx` widget of each tool with `ui.template: { file }`, compiled, with the files it imports
+- the `.tsx` / `.jsx` page of each `auth.ui` slot, compiled. The browser loads what a page imports, as on Node.js, so none of it is in the Worker
+- the files of each skill: its `SKILL.md` or instructions file, and its references, examples, scripts and assets
+
+Write the paths as for Node.js: `fileURLToPath(new URL('./chart.widget.tsx', import.meta.url))`, or a path from the project folder. This works with every `compatibility_date`. A path made with `process.cwd()` doesn't. For a server that names files, the build writes each module's path below `/frontmcp-project` in place of `import.meta.url`, `__dirname` and `__filename`, in your own modules only.
+
+To learn which files the server names, the build starts it once, as it does for `frontmcp.manifest.json`, and with `--no-manifest` too when your own code names files. That start runs your modules, your providers and `onBootstrap()`. It opens no port and runs no `onReady()`, duty or job, and it ends after 60 seconds. It asks remote apps and URLs for what they serve, such as the tools of a remote app or an OpenAPI document, so the build needs the network for them (see `build-manifest`). It needs no `JWT_SECRET`: without one, the build starts the server with a random stand-in, so `onBootstrap()` must not write anything signed. If the server can't start, for example without another environment variable it needs, the build warns, bundles no files and goes on.
+
+The output lists each bundled file with its size. For each file it leaves out, it names the tool, page or skill and the reason:
+
+```text
+[build] not bundled for skill "main:review": src/skills/review/.env is named like a secret.
+[build] bundled the files the server names, 241.5 kB:
+  src/chart.widget.tsx (widget, React from the CDN): 9.0 kB
+  src/chart.widget.tsx (widget, React in the page): 232.3 kB
+  src/skills/review/SKILL.md (skill): 0.2 kB
+```
+
+- **Left out**: files outside the project folder, files behind a link that leaves it, and files or folders named like a secret (`.env`, `.envrc`, `*.pem`, `*.key`, `*.tfstate`, `.npmrc`, `credentials.json`, `secrets/`).
+- **What a widget may import**: files of the project, and files of a package, either installed in `node_modules` or a workspace package of the same monorepo that the project's `package.json` names. A widget that takes in any other file is left out, and so is one that takes in a file named like a secret. Where the file is decides, not how the import is written: a path alias of `tsconfig.json` that leads to a workspace package needs that package in `dependencies`.
+- **Missing in the Worker**: a call of a tool whose widget was left out succeeds without the page, and the log names the widget. An `auth.ui` page that was left out leaves the built-in page in its place.
+- **Packages that name files**: the tools, skills and pages of an installed package bring no files of their own. The output names the package and each file. Copy the file into your project and name it in your own code. With `--no-manifest`, the build looks for them only when your own code names files too.
+- **Text from a URL**: the build reads a skill with `instructions: { url }` to find its files. If the URL doesn't answer, the output says that the skill was not checked, and none of its files is bundled.
+- **Not covered**: tools registered while the server runs, and relative paths in a declaration called under another name. Call `skill()`, `skillDir()`, `@Skill`, `@App` and `@FrontMcp` by these names. They may come from `@frontmcp/sdk`, from `import * as frontmcp`, or from a module of yours that exports them again, but `export { skill as makeSkill }` hides one from the build.
+- **Two copies**: a widget without `ui.resourceMode` is bundled with React in the page (for Claude) and with React from the CDN. Set `resourceMode` to bundle one.
 
 ## Step 3: Configure wrangler.toml
 
@@ -199,22 +230,51 @@ npx wrangler secret put JWT_SECRET           # openssl rand -hex 32
 
 **When the server fails to start.** The Worker builds the server on its first request. A failed build is answered, never thrown to the platform, and the error's message is not echoed:
 
-- A configuration fault (missing or weak secret, a startup check, a config the schema refuses): `500 {"error":"server_misconfigured","code":"…"}` — codes `AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET_REQUIRED`, `JWT_SECRET_INVALID`, `VAULT_SECRET_REQUIRED`, `SIGNING_KEY_INVALID`, `TRANSPARENT_AUDIENCE_REQUIRED`, `AUTH_CONFIGURATION_ERROR`, `UNENFORCED_METADATA`, `IN_MEMORY_STATE`, `ENTRY_SCHEMA_INVALID`, `TOOL_ALIAS_CONFLICT`, `TOOL_NAME_COLLISION`, `TOOL_UI_CONFIGURATION`, `DUPLICATE_PLUGIN`, `DUPLICATE_PLUGIN_ENTRY`, `PLUGIN_CONFIGURED_TWICE`, `CONFIG_INVALID`.
+- A configuration fault (missing or weak secret, a startup check, a config the schema refuses): `500 {"error":"server_misconfigured","code":"…"}` — codes `AUTH_MODE_REQUIRED`, `BACKGROUND_RUNS_UNAVAILABLE`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET_REQUIRED`, `JWT_SECRET_INVALID`, `VAULT_SECRET_REQUIRED`, `SIGNING_KEY_INVALID`, `TRANSPARENT_AUDIENCE_REQUIRED`, `AUTH_CONFIGURATION_ERROR`, `UNENFORCED_METADATA`, `IN_MEMORY_STATE`, `ENTRY_SCHEMA_INVALID`, `TOOL_ALIAS_CONFLICT`, `TOOL_NAME_COLLISION`, `TOOL_UI_CONFIGURATION`, `DUPLICATE_PLUGIN`, `DUPLICATE_PLUGIN_ENTRY`, `PLUGIN_CONFIGURED_TWICE`, `CONFIG_INVALID`.
 - Anything else (a remote that refused the connection, a package that failed to load): `503 {"error":"server_unavailable","code":"SERVER_START_FAILED"}` with `Retry-After`.
 
 The failure is kept until a retry delay passes (1 s, doubling up to 60 s); the first request after it builds again. The cause is logged once per attempt (`wrangler tail`). Same for `createEdgeMcp()`, `createFetchHandler()` on an edge isolate, and each session Durable Object.
 
 Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV=production` the deployment does, so a missing secret fails locally rather than only after a successful deploy. With `routes` in the configuration, run `npx wrangler dev --infer-origin-from-routes false`: by default wrangler replaces the host of local requests with the route's, and a local server answers `403` to any but its loopback names.
 
-### Background tasks
+### Background tasks and jobs
 
-Leave background tasks off on a Worker. They are off as long as the config has no `tasks.enabled: true`, `tasks.storage` or `tasks.redis`, and the Worker serves normally without them. A top-level `redis` that is not Upstash turns them on too, but `--target cloudflare` refuses that one. The runner works in the server's process, after the response, and a Worker stops there: a task that a client on protocol 2026-07-28 starts keeps the status `working`, and its tool never finishes. A server with tasks on says so at startup (`task bodies will not execute`), and `tasks.strict: true` refuses to start. Only a task that an older client starts in a session (`deployments[].sessions`) runs, in the session's Durable Object, and it ends when the platform stops that object.
+A Worker ends with its answer, so each background task, job and workflow run gets a Durable Object of its own. Turn that on with `runs`, and give tasks and jobs a store that every isolate reads:
 
-Use one of these instead:
+```ts
+// frontmcp.config.ts
+deployments: [{ target: 'cloudflare', runs: {}, storage: { d1: { databaseId: '…' } } }];
 
-- **Work that fits in one request:** do it in the call. With tasks off, a tool with `execution: { taskSupport: 'optional' }` runs in the call for every client.
-- **Longer work:** send it to a [Cloudflare Queue](https://developers.cloudflare.com/queues/), let a consumer Worker do it and store the result, and give the model a second tool that reads the result by its id.
-- **Tools that need tasks:** deploy them with `--target node`.
+// main.ts
+@FrontMcp({
+  // …
+  // or 'cloudflare-durable-object' with storage.durableObject; set the one you use, or both
+  tasks: { storage: { type: 'cloudflare-d1' } },
+  jobs: { enabled: true, store: { type: 'cloudflare-d1' } },
+})
+```
+
+```bash
+npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32; in .dev.vars for `wrangler dev`
+```
+
+The build exports the class (`FrontMcpRun`) and writes its binding (`FRONTMCP_RUNS`) and migration into `wrangler.toml`. With `createEdgeMcp()`, set `runs: {}`, export `mcp.RunDurableObject` as `FrontMcpRun` and write both yourself.
+
+- **What a run is:** the Worker checks and counts the call, stores the record of the run, hands it over and answers. The object's alarm then runs the tool, job or workflow as the same caller. Authorization, authorities, credentials, concurrency limits, approvals and job permissions are checked again at that start.
+- **The caller's data:** the object keeps the session, the auth info with the access token, the client's name and IP address, and of the headers `User-Agent`, `Accept`, `Content-Type`, `x-frontmcp-*` and those `http.forwardHeaders` names. All of it is sealed with `MCP_SESSION_SECRET`, and deleted before the run starts. Cookies, the `Authorization` header, a DPoP proof and every other header stay behind. A caller over 256 KB is refused with `BACKGROUND_RUN_TOO_LARGE`.
+- **Time:** a run may take 14 minutes, with its retries, its steps and its waits for a slot; then its `this.signal` aborts. A task is then `failed`, and a job or workflow run `interrupted`. No retry starts past that time. A run that has not started within 5 minutes, or before its access token expires, is `failed`.
+- **CPU time:** Cloudflare allows a run 30 seconds of CPU time. `runs: { cpuMs: 300000 }` writes the most it allows, 5 minutes, into `wrangler.toml` as `limits.cpu_ms`; it then holds for every request of the Worker. Waiting for a `fetch` uses none.
+- **A run the platform ends** (a new version of the Worker, a crash, a limit) leaves a task `failed`, and a job or workflow run `interrupted`. It is never run again on its own: check what it did, then start it again. A job's `cleanup` then runs in another place than the job did, such as the request that reads the run, so it can't use what the job kept in memory. It must stand a second run.
+- **Input:** a task that asks a client on protocol 2026-07-28 for input holds no object while it waits. An older client can't be asked from a background run: when its tool asks, the task is `failed` with `ELICITATION_NOT_SUPPORTED`.
+- **How many:** one caller may have 16 unfinished tasks (`tasks.maxConcurrentPerSession`) and 16 unfinished job and workflow runs (`jobs.background.maxRunsPerCaller`; past it `JOB_BACKGROUND_LIMIT`). For jobs, callers without an identity share one count, and each webhook and event has its own: raise the number if you serve many of them.
+- **Reading it:** `tasks/get`, `tasks/result`, `tasks/list` and `tasks/cancel`, and `get_job_status`, `cancel_job` and `job://runs/{runId}`, work on every isolate, for the owner alone.
+- **Telling the client:** a task runs in another place than its session, so its status, progress and log lines reach the client only with [`notifications`](#what-a-task-tells-its-client-notifications). Otherwise let the client poll. The progress of a job or workflow run is always read, with `get_job_status`.
+- **Cost:** a short run takes one request to its object (two with a cancel) and the time the object is active, and in D1 about 7 reads and 11 writes for a task, and 8 reads and 14 writes for a job. A running job adds two reads each second, for a cancel. The object builds the server again, so a start takes as long as that of an isolate.
+- **Plan:** use Cloudflare's paid plan. The free plan allows a request 10 ms of CPU time.
+
+Without `runs`, a tool with `execution: { taskSupport: 'optional' }` runs in the call, `'required'` tools can't be called, and `tasks: { enabled: true }` fails the build and the start (`BACKGROUND_RUNS_UNAVAILABLE`). Jobs run with `background: false`; with `true`, and from a webhook or an event, they are refused with `JOB_RUNNER_UNAVAILABLE`. `cloudflare-kv` can't keep tasks or runs: it has no compare-and-set.
+
+**Work longer than 14 minutes:** send it to a [Cloudflare Queue](https://developers.cloudflare.com/queues/) or a [Workflow](https://developers.cloudflare.com/workflows/), store the result, and give the model a second tool that reads it by its id.
 
 The example for a queue needs signed-in callers. Without a sign-in, a caller can have another `sub` in each request, and then doesn't find its own export.
 
@@ -243,8 +303,6 @@ class GetExport extends ToolContext {
   }
 }
 ```
-
-`tasks.storage` keeps a task's record, not its run: D1 and the Durable Object store can hold it, `cloudflare-kv` is refused (KV has no compare-and-set), and `tasks: { enabled: true }` without `tasks.storage` or `tasks.redis` fails the build.
 
 ### Startup checks
 
@@ -359,9 +417,34 @@ An `initialize` that the Worker's own `http:request` flow admits (its limits, IP
 
 One DO per session holds a persistent transport so the `GET` notification stream stays open and `tools/call` notifications reach it. It runs the **same `http:request` flow** (auth/session:verify/router/audit/metrics + hooks) as the stateless path — so transparent auth returns `401` + `WWW-Authenticate` on the worker too.
 
-A session belongs to the caller that opened it: the `Mcp-Session-Id` only addresses the DO, so the flow's `checkPersistentSessionOwner` stage binds the session to the caller of its first request (verified issuer + subject, plus its tenant when `auth.tenant` is set, else its token) and answers anyone else with `404` and the JSON-RPC error `-32600` `Session not found` (`data.code: SESSION_NOT_FOUND`) on `POST`, `GET` and `DELETE`, before every protocol handler (2026-07-28 included). The owner is kept in the DO's `state.storage`, so a DO rebuilt after eviction still refuses strangers. On a public server (anonymous callers, no token) the unguessable session id is the only credential. The owner ends its session with `DELETE`.
+A session belongs to the caller that opened it: the `Mcp-Session-Id` only addresses the DO, so the flow's `checkPersistentSessionOwner` stage binds the session to the caller of its first request (verified issuer + subject, plus its tenant when `auth.tenant` is set, else its token) and answers anyone else with `404` and the JSON-RPC error `-32600` `Session not found` (`data.code: SESSION_NOT_FOUND`) on `POST`, `GET` and `DELETE`, before every protocol handler (2026-07-28 included). On a public server (anonymous callers, no token) the unguessable session id is the only credential. The owner ends its session with `DELETE`.
+
+Cloudflare evicts an idle DO after a minute or two and restarts it on every deploy, and the session goes on. The DO keeps in its `state.storage` who owns the session, the protocol version, client info and capabilities of its `initialize`, its resource subscriptions, its log level and the skills its client activated, but no token, and restores them on the owner's next request. What to expect:
+
+- **Streams end with the DO.** The client opens its `GET` stream again and gets its notifications there; one sent in between is lost. What a tool kept in memory, and a task that was running, are gone too.
+- **`404` means open a new session.** A session that ended, expired or can't be restored answers every request with it. One opened on a version before 2.0.0-rc.4 does so once its DO restarted, but for an `initialize` of its owner, which opens it again.
+- **Idle sessions are deleted.** The DO's alarm deletes a session without a request or an open stream for `transport.sessions.idleTimeoutMs` (30 minutes by default), at the latest after one and a half times that. `false` keeps it until its owner sends `DELETE`, which deletes it at once. While the DO's storage can't be deleted, the `DELETE` is answered `503` (`SESSION_STORAGE_UNAVAILABLE`) and can be sent again; until then the session may go on after a restart.
+- **A session keeps up to 64,000 characters** (as JSON) of client info, capabilities and subscribed URIs. An `initialize` or `resources/subscribe` that goes past it is answered `400` (`SESSION_DATA_TOO_LARGE`). A DO with key-value storage takes values of up to 128 KiB.
+- **`wrangler dev`** keeps sessions over its own restart only with `MCP_SESSION_SECRET` set; without it the session ids are sealed with a value of the process.
+
+A request is known by its session, as on Node: `this.context.verifiedSessionId` is its id, and session memory, session approvals, session-scoped credentials, `CONTEXT` providers and limits with `partitionBy: 'session'` belong to that one session. `throttle.global` is counted before the session is known, so there `'session'` counts per signed-in user. `DELETE` runs the providers' `onSessionEnd()`, which erases the session's memory in Remember; a session that expires runs it only if its DO is still in memory, so give what you keep per session a TTL (`retention` in Remember). **Since 2.0** (BC2-361).
 
 OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/callback` (a federated provider's redirect and the federated consent submission): path parameters are matched like Express.
+
+### What a task tells its client (`notifications`)
+
+With `sessions` and `runs`, `notifications: {}` passes the status, the progress (`this.progress()`) and the log lines (`this.notify()`) of a background task on to the session that started it. They arrive on the `GET` stream that the client has open. It is off by default, as it takes requests that are billed, and the Worker says so once at its start.
+
+```ts
+deployments: [{ target: 'cloudflare', sessions: {}, runs: {}, notifications: {} }];
+// or createEdgeMcp({ sessions: {}, runs: {}, notifications: {} })
+```
+
+- **How often:** the first message goes out at once, then all that wait go together, once a second at most. The last ones go out as the task ends. Of the progress that waits, only the last goes out for each token.
+- **How much:** a message of more than 64 KB is not passed on, and at most 100 wait for a second to pass: then the oldest log lines give way. Log lines below the level the client set are left out, and a client whose access token has expired is told nothing.
+- **Without an open stream** nobody is told, and nothing is kept for later. A client that opened its stream again reads the task with `tasks/get`. So does one on protocol 2026-07-28, which has no session.
+- **Everything else stays in one place.** `this.notifyResourceUpdated()`, `this.notifyResourceListChanged()`, changes of the lists of tools and prompts, live resources, channel messages and log messages to all clients reach a session when they happen in its own Durable Object, such as in one of its own calls. Other sessions hear nothing of them, and a `subscriptions/listen` stream, which has no session, cannot be relied on for them. A Worker from `frontmcp build` does not offer `events/stream`, and with `createEdgeMcp()` a stream carries only the published events of its own isolate: use webhooks for events that the server publishes, and `events/poll` for events with `check()`. A client that needs such a change reads again from time to time.
+- **Cost:** each time takes one request to the session's Durable Object. A task that always has something to say takes up to 60 a minute and one more for its end; one that says nothing takes one, for its end. A run waits up to 5 seconds at its end for its last messages to arrive, and is not made to fail by them.
 
 ## Cloudflare stores (KV, D1, Durable Objects)
 
@@ -373,16 +456,21 @@ FrontMCP's stores take a `@frontmcp/utils` store config, and three run on the Wo
 | D1             | `cloudflare-d1`             | `FRONTMCP_DB`    | Strong (every statement on the primary)                           | Atomic                    | Any                |
 | KV             | `cloudflare-kv`             | `FRONTMCP_KV`    | Eventual (a write can take 60 s or more to reach other locations) | None (they throw)         | 60 seconds or more |
 
-| What is kept                    | Option                                                         | Use                                       |
-| ------------------------------- | -------------------------------------------------------------- | ----------------------------------------- |
-| Sessions                        | `deployments[].sessions`                                       | The session Durable Object                |
-| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV            |
-| Accepted signed requests        | An Upstash `redis`, else the store of sign-ins                 | Upstash, Durable Object or D1, not KV     |
-| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV     |
-| Background tasks                | None: leave them off                                           | See [Background tasks](#background-tasks) |
-| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                      |
-| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine       |
-| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object           |
+| What is kept                    | Option                                                         | Use                                   |
+| ------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
+| Sessions                        | `deployments[].sessions`                                       | The session Durable Object            |
+| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV        |
+| Accepted signed requests        | `jobs.store`, `events.store` or `idempotency.store`            | D1 or Durable Object, never KV        |
+| Used DPoP proofs (`auth.dpop`)  | The store of sign-ins, else as for signed requests             | D1 or Durable Object, never KV        |
+| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV |
+| Job runs                        | `jobs.store`                                                   | D1 or Durable Object, never KV        |
+| Results of `idempotent` tools   | `idempotency.store`                                            | D1 or Durable Object, never KV        |
+| Event subscriptions, deliveries | `events.store`                                                 | D1 or Durable Object, never KV        |
+| Persistent questions, sign-ins  | `elicitation.persistent.storage`                               | D1 or Durable Object, never KV        |
+| Background tasks                | `tasks.storage`                                                | D1 or Durable Object, with `runs`     |
+| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                  |
+| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine   |
+| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object       |
 
 ```ts
 import { CloudflareDurableObjectStorageAdapter } from '@frontmcp/edge';
@@ -394,6 +482,8 @@ import RememberPlugin from '@frontmcp/plugin-remember';
   apps: [MyApp],
   auth: { mode: 'local', tokenStorage: { adapter: new CloudflareDurableObjectStorageAdapter() } },
   throttle: { enabled: true, storage: { type: 'cloudflare-durable-object' } },
+  jobs: { enabled: true, store: { type: 'cloudflare-d1' } },
+  idempotency: { store: { type: 'cloudflare-d1' } },
   plugins: [
     RememberPlugin.init({ type: 'storage', storage: { type: 'cloudflare-d1' } }),
     CachePlugin.init({ type: 'storage', storage: { type: 'cloudflare-kv' } }),
@@ -422,19 +512,70 @@ export default {
 
 The D1 adapter creates its table (`frontmcp_kv`) on first use. One Durable Object instance serves every call of a store (about 1,000 requests a second at most): give heavy stores their own instance with `cloudflareDurableObject: { name }`, or use D1.
 
-Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-ins: `deployments[].authStore` and `auth.tokenStorage` do nothing with any other `auth.mode`. A public Worker with [webhook workflows](../../frontmcp-development/references/create-workflow.md), [webhook channels](../../frontmcp-channels/references/channel-sources.md) with `auth: { type: 'hmac' }` or a signed [events publish endpoint](../../frontmcp-development/references/create-event.md) needs an Upstash `redis`, or each isolate remembers the accepted requests on its own and one signed request can take effect several times.
+A server whose `jobs.store`, `idempotency.store`, `events.store` or `elicitation.persistent.storage` names D1 or a Durable Object does not start without the binding, and the log names it. Except for `events.store`, it does not start either while the database or the object can't be reached: an isolate that starts then refuses every request until the store is back. `frontmcp build` needs no binding. A job on a Worker lives as long as the request that runs it: see [`create-job`](../../frontmcp-development/references/create-job.md).
+
+Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-ins: `deployments[].authStore` and `auth.tokenStorage` do nothing with any other `auth.mode`. A public Worker with [webhook workflows](../../frontmcp-development/references/create-workflow.md), [webhook channels](../../frontmcp-channels/references/channel-sources.md) with `auth: { type: 'hmac' }` or a signed [events publish endpoint](../../frontmcp-development/references/create-event.md) keeps the accepted requests in the D1 database or Durable Object of `jobs.store`, `events.store` or `idempotency.store`, the first that names one; an Upstash `redis` comes before all of them. So does a Worker with `auth.dpop` in `transparent` mode, for the DPoP proofs it accepted. Without such a store each isolate remembers them on its own, one request or proof can count several times, and the Worker logs a warning when it starts. A Worker that needs a store for this alone sets `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool.
+
+Each accepted proof or signed request is one `INSERT` into D1 or one call of the Durable Object, before the request is served, and its row is deleted after it has expired. With `auth.dpop`, that is one more write for each request. D1 counts the row and its index entry as two rows written, and deleting them counts too; the Free plan has 100,000 rows written a day ([D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/), read on 2026-12-28). A Durable Object is also billed for the rows it reads: once a minute, when entries have expired, it reads all it keeps to delete them ([its pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/), read on 2026-12-29). While the store does not answer, for 5 seconds at most, or fails, such a request gets `503` and has no effect.
+
+## Work that no request starts (`clock`)
+
+Nothing runs in a Worker between requests. With `clock`, a Cron Trigger calls the Worker, every minute by default, and each call does what is due:
+
+- the server's [duties](../../frontmcp-development/references/create-duty.md)
+- the runs of [scheduled workflows](../../frontmcp-development/references/create-workflow.md#on-a-cloudflare-worker), each in a Durable Object of its own, so they need `runs` too
+- webhook deliveries of [events](../../frontmcp-development/references/create-event.md) that are due again, and the end of expired event subscriptions
+- the end of [job runs](../../frontmcp-development/references/create-job.md) whose isolate stopped, with their `cleanup`
+
+Without `clock`, duties and scheduled workflows do not run, and the rest waits for a request that comes across it.
+
+```typescript
+// frontmcp.config.ts
+export default {
+  name: 'my-worker',
+  deployments: [
+    {
+      target: 'cloudflare',
+      storage: { d1: { databaseId: 'your-d1-database-id' } },
+      clock: { store: { type: 'cloudflare-d1' } }, // or 'cloudflare-durable-object', with storage.durableObject
+    },
+  ],
+};
+```
+
+`frontmcp build` writes the trigger into `wrangler.toml` and exports `scheduled()` from the entry:
+
+```toml
+[triggers]
+crons = ["* * * * *"]
+```
+
+A `wrangler.toml` that has triggers already is left as it is: the build stops and names the expression to add. `clock.cron` sets another one, such as `'*/5 * * * *'` for fewer calls. With `createEdgeMcp()`, pass the same `clock` and write the trigger yourself. Next to `managed`, give the bundle's refresh a trigger with an expression of its own: the clock answers only the one in `clock.cron`. An environment with triggers of its own (`[env.<name>.triggers]`) does not get those of the Worker, so add the expression there too; the build warns of one without it.
+
+- **The store** keeps which work was taken, so two calls at once, or one too many, do nothing twice. What is due is read from the store and the server's time, not from the call. Without its binding the server does not start, and the error names it.
+- **Precision:** one minute. A duty's `every` counts in whole minutes there: 10 seconds run every minute, and 90 seconds every 2 minutes. A cron runs at the first call after its time. Times that passed without a call, such as during a deploy, are made up for by one run. Cloudflare needs up to 15 minutes to put a new or changed trigger into effect.
+- **A duty may run 14 minutes.** Then its `signal` aborts, and 30 seconds later the clock waits for it no longer. Cloudflare ends the call after 15 minutes.
+- **How much one call does:** at most 300 webhook retries, none of them started after 45 seconds, and the end of at most 100 expired subscriptions. What is left goes with the next call. So a call stays well below the 10,000 D1 queries that the paid plan allows it by default, and leaves room for your duties.
+- **All isolates count as one place:** `scope: 'machine'`, `'workspace'` and `'cluster'` are the same there, and `prefer` is not asked.
+- **Failures:** work that fails is logged and holds no other up. The call then counts as failed in the Worker's Cron Events. So does a duty that still runs 30 seconds after its `signal` aborted, a scheduled workflow that could not start, and work whose store did not answer.
+- **`/readyz`** shows the time of the last call as `probes.clock.details.lastTickAt`: `null` means that no trigger has called yet.
+- **A `@Worker()` provider does not run**, with or without a clock: it needs a process that stays up.
+
+**Use Cloudflare's paid plan.** The free plan gives a call 10 ms of CPU, so Cloudflare may end it before its work is done, and 5 triggers for each account. Cloudflare's figures on 29 December 2026 for the paid plan: a call every minute is 43,200 of the 10 million requests a month that are included, and its CPU time counts towards the 30 million ms included (30 seconds a call, or up to 5 minutes with `limits.cpu_ms`). Waiting is not billed. The calls to the store come on top: rows read and written on D1, or one request each to a Durable Object, of which 1 million a month are included. When nothing is due, a call of the trigger makes 1 call to the store, 5 more for each duty, 4 more for each scheduled workflow, and 3 more for a server with events and jobs. With one duty, events and jobs that is 9 a minute, or about 390,000 a month.
 
 ## Troubleshooting
 
-| Problem                                   | Cause                                             | Solution                                                                                                                                       |
-| ----------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Worker exceeds size limit                 | Too many bundled dependencies                     | Review dependencies and remove unused packages to reduce bundle size                                                                           |
-| Module format errors                      | Worker bundled as a Service Worker                | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
-| KV binding errors                         | Namespace not created or binding name mismatch    | Run `npx wrangler kv namespace create` and copy the `id` into `wrangler.toml`                                                                  |
-| `the Worker has no binding "FRONTMCP_DB"` | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
-| `not available in browser`                | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
-| Timeout errors                            | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
-| CORS failures on MCP endpoint             | Missing CORS headers in Worker response           | Set `http: { cors: { origin: true } }` in `@FrontMcp({...})` or `createEdgeMcp({...})`                                                         |
+| Problem                                                             | Cause                                             | Solution                                                                                                                                       |
+| ------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Worker exceeds size limit                                           | Too many bundled dependencies                     | Review dependencies and remove unused packages to reduce bundle size                                                                           |
+| Module format errors                                                | Worker bundled as a Service Worker                | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
+| KV binding errors                                                   | Namespace not created or binding name mismatch    | Run `npx wrangler kv namespace create` and copy the `id` into `wrangler.toml`                                                                  |
+| `the Worker has no binding "FRONTMCP_DB"`                           | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
+| A duty never runs, and `lastTickAt` in `/readyz` is `null`          | No Cron Trigger calls the Worker                  | Add the expression of `clock.cron` to `[triggers] crons`, deploy, and allow 15 minutes                                                         |
+| `not available in browser`                                          | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
+| `is not in this bundle` or `no such file in this bundle` in the log | The build left out a widget, page or skill file   | Read the `not bundled` lines of the build output, which name the file and the reason                                                           |
+| Timeout errors                                                      | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |
+| CORS failures on MCP endpoint                                       | Missing CORS headers in Worker response           | Set `http: { cors: { origin: true } }` in `@FrontMcp({...})` or `createEdgeMcp({...})`                                                         |
 
 ## Common Patterns
 
@@ -452,6 +593,7 @@ Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-
 **Build**
 
 - [ ] `frontmcp build --target cloudflare` completes without errors
+- [ ] The build output lists every widget and skill file the server needs, and has no `not bundled` line
 - [ ] `Total Upload` of `npx wrangler deploy --dry-run --outdir bundled/` is below 64 MiB
 
 **Configuration**

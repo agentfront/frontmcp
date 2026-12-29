@@ -1,0 +1,17 @@
+{
+  // Not the repository's: its `paths` map the packages to their sources, and a project reads them as npm installs them
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "types": ["node"],
+    "rootDir": "src",
+    "paths": { "@support/*": ["./src/support/*"] }
+  },
+  "include": ["src/**/*.ts"],
+  "nx": { "addTypecheckTarget": false }
+}

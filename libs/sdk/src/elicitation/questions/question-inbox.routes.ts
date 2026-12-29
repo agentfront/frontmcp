@@ -1,6 +1,6 @@
 import { LoopbackTokenAuth } from '@frontmcp/auth';
 import { internalZ as z } from '@frontmcp/lazy-zod';
-import { base64urlEncode, randomBytes } from '@frontmcp/utils';
+import { base64urlEncode, isEdgeRuntime, randomBytes } from '@frontmcp/utils';
 
 import {
   httpRespond,
@@ -19,6 +19,8 @@ import { QUESTIONS_TOPIC, type PersistentQuestion, type QuestionStore } from './
 export const QUESTION_INBOX_PATH = '/_frontmcp/inbox';
 export const QUESTIONS_PATH = '/_frontmcp/questions';
 const PEOPLE_LOGIN_PATH = '/_frontmcp/people/login';
+/** How long an inbox page waits before it asks for the questions again, where no store tells it of a change. */
+const ASK_AGAIN_MS = 3_000;
 
 const answerBodySchema = z
   .object({
@@ -55,13 +57,25 @@ function stderrIsTerminal(): boolean {
  * stderr, where the person at the machine reads it, as they read the startup token. The person who opens it, in a
  * browser or with `frontmcp inbox`, sees and answers that caller's questions, and no one else's. The caller gets only
  * the link's expiry. By default (`elicitation.persistent.inboxLinks: 'terminal'`) the link is printed only while stderr
- * is a terminal: stderr that goes to a log, an MCP client or an agent would let its reader answer the questions.
+ * is a terminal: stderr that goes to a log, an MCP client or an agent would let its reader answer the questions. An edge
+ * runtime, whose stderr is a log, never prints it.
  */
 export function printQuestionInboxLink(context: ExecutionContextBase): { expiresAt: number } {
   const people = context.tryGet(LoopbackTokenAuth);
   if (!people) throw new ElicitationNotSupportedError('The question inbox needs people auth: set http.auth.people');
   const questions = context.scope.persistentQuestions;
   if (!questions) throw new ElicitationNotSupportedError('The question inbox needs elicitation.persistent');
+  if (questions.cloudflareStorage || isEdgeRuntime()) {
+    const makeCode = questions.cloudflareStorage ? 'await LoopbackTokenAuth.issueCode' : 'LoopbackTokenAuth.createCode';
+    const limit = questions.cloudflareStorage
+      ? ''
+      : '. It works only where one Durable Object serves every request; otherwise keep the questions in D1 or a ' +
+        'Durable Object store (elicitation.persistent.storage)';
+    throw new ElicitationNotSupportedError(
+      "An edge runtime has no terminal to print an inbox link on, and its stderr is a log: send the caller's person a " +
+        `code of ${makeCode}({ subject: questionSubjectOf(authInfo) }) yourself${limit}`,
+    );
+  }
   if (questions.inboxLinks === 'off') {
     throw new ElicitationNotSupportedError(
       "Inbox links are off (elicitation.persistent.inboxLinks: 'off'): send createCode({ subject }) codes yourself",
@@ -87,8 +101,8 @@ export function printQuestionInboxLink(context: ExecutionContextBase): { expires
   return { expiresAt };
 }
 
-/** The inbox routes of a scope's persistent questions: subject routes, which show a person their subject's questions. */
-export function questionInboxRoutes(store: QuestionStore): HttpRouteType[] {
+/** The inbox routes of a scope's questions; with `tellsOfChanges: false` a page asks for them again every few seconds. */
+export function questionInboxRoutes(store: QuestionStore, options: { tellsOfChanges?: boolean } = {}): HttpRouteType[] {
   @HttpRoute({ method: 'GET', path: QUESTIONS_PATH, auth: 'subject' })
   class QuestionListRoute extends HttpRouteContext {
     async handle(): Promise<HttpOutput> {
@@ -105,6 +119,15 @@ export function questionInboxRoutes(store: QuestionStore): HttpRouteType[] {
   class QuestionEventsRoute extends HttpRouteContext {
     handle() {
       return inboxOf(this, store);
+    }
+  }
+
+  @HttpRoute({ method: 'GET', path: `${QUESTIONS_PATH}/events`, auth: 'subject' })
+  class CurrentQuestionsRoute extends HttpRouteContext {
+    async handle(): Promise<HttpOutput> {
+      const { formatSseEvent } = await import('../../http-route/sse-route.stream.js');
+      const body = `retry: ${ASK_AGAIN_MS}\n${formatSseEvent(await inboxOf(this, store))}`;
+      return { kind: 'text', status: 200, body, contentType: 'text/event-stream', headers: { ...NO_STORE_HEADERS } };
     }
   }
 
@@ -140,7 +163,8 @@ export function questionInboxRoutes(store: QuestionStore): HttpRouteType[] {
     }
   }
 
-  return [QuestionListRoute, QuestionEventsRoute, QuestionAnswerRoute, QuestionInboxPageRoute];
+  const EventsRoute = options.tellsOfChanges === false ? CurrentQuestionsRoute : QuestionEventsRoute;
+  return [QuestionListRoute, EventsRoute, QuestionAnswerRoute, QuestionInboxPageRoute];
 }
 
 function inboxPage(nonce: string): string {
@@ -183,6 +207,11 @@ function render(view) {
   }));
   empty.hidden = waiting.length > 0;
 }
-new EventSource('${QUESTIONS_PATH}/events').onmessage = (event) => render(JSON.parse(event.data));
+let shown;
+new EventSource('${QUESTIONS_PATH}/events').onmessage = (event) => {
+  if (event.data === shown) return;
+  shown = event.data;
+  render(JSON.parse(shown));
+};
 </script></body></html>`;
 }

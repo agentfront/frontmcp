@@ -80,8 +80,7 @@ export default class RegisterWorkflowTool extends ToolContext {
 
     // Defense in depth: the tool is normally not registered at all unless
     // `jobs.allowDynamicRegistration` is true, but a host that wires it up by
-    // hand must not get an ungated arbitrary-script entry point
-    // (GHSA-58v2-gpcc-jmqv).
+    // hand must not get it ungated (GHSA-58v2-gpcc-jmqv).
     if (!this.dynamicRegistrationEnabled()) {
       return this.fail(new DynamicJobRegistrationDisabledError('workflow'));
     }

@@ -1007,7 +1007,7 @@ Session not found
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x the job and workflow tools refused with plain `Error`s, masked in production as `SERVER_ERROR`, and an unknown run got a different code from each tool: `INVALID_INPUT` from `get_job_status`, a masked `SERVER_ERROR` from `get_workflow_status`, `JOB_RUN_NOT_FOUND` from `cancel_job` (#1704). In 2.0 each refusal is a FrontMCP error class with a public message and a remedy: a job or workflow tool an app imports by hand answers `JobsDisabledError` (`JOBS_DISABLED`, `Jobs system is not enabled` or `Workflows system is not enabled`) while jobs are off (a server with `jobs.enabled` off registers none of these tools itself); `get_job_status`, `get_workflow_status` and `cancel_job` all answer an unknown run, or one the caller may not see, with `JobRunNotFoundError` (`JOB_RUN_NOT_FOUND`, with `_meta.runId`); `register_job` and `register_workflow` answer a taken name with `JobAlreadyExistsError` (`JOB_ALREADY_EXISTS`, 409); `remove_job` and `remove_workflow` answer an entry declared in code with `INVALID_INPUT`, as `update_job` and `update_workflow` already did. To change: a client that reads `INVALID_INPUT` or `SERVER_ERROR` for an unknown run reads `JOB_RUN_NOT_FOUND`; a client that matched these refusals by their text, or treated them as server errors, reads `_meta.code`.
+In 1.x the job and workflow tools refused with plain `Error`s, masked in production as `SERVER_ERROR`, and an unknown run got a different code from each tool: `INVALID_INPUT` from `get_job_status`, a masked `SERVER_ERROR` from `get_workflow_status`, `JOB_RUN_NOT_FOUND` from `cancel_job` (#1704). In 2.0 each refusal is a FrontMCP error class with a public message and a remedy: a job or workflow tool an app imports by hand answers `JobsDisabledError` (`JOBS_DISABLED`, `Jobs system is not enabled` or `Workflows system is not enabled`) while jobs are off (a server with `jobs.enabled` off registers none of these tools itself); `get_job_status`, `get_workflow_status` and `cancel_job` all answer an unknown run, or one the caller may not see, with `JobRunNotFoundError` (`JOB_RUN_NOT_FOUND`, with `_meta.runId`); `register_workflow` answers a taken name with `JobAlreadyExistsError` (`JOB_ALREADY_EXISTS`, 409); `remove_workflow` answers a workflow declared in code with `INVALID_INPUT`, as `update_workflow` already did. `register_job`, `update_job` and `remove_job` are BC2-369. To change: a client that reads `INVALID_INPUT` or `SERVER_ERROR` for an unknown run reads `JOB_RUN_NOT_FOUND`; a client that matched these refusals by their text, or treated them as server errors, reads `_meta.code`.
 
 **Before:**
 
@@ -1017,7 +1017,7 @@ In 1.x the job and workflow tools refused with plain `Error`s, masked in product
   "_meta": { "code": "SERVER_ERROR", "errorId": "err_1a", "timestamp": "2026-12-04T10:00:00.000Z" } }
 // 1.x: get_job_status({ runId: 'no-such-run' })
 { "isError": true, "content": [{ "type": "text", "text": "Run \"no-such-run\" not found" }], "_meta": { "code": "INVALID_INPUT" } }
-// 1.x: register_job({ name: 'greet', script }) for a name taken, in production
+// 1.x: register_workflow({ name: 'greet', steps }) for a name taken, in production
 { "isError": true, "content": [{ "type": "text", "text": "Internal FrontMCP error. Please contact support with error ID: err_2b" }],
   "_meta": { "code": "SERVER_ERROR" } }
 ```
@@ -1030,9 +1030,9 @@ In 1.x the job and workflow tools refused with plain `Error`s, masked in product
   "content": [{ "type": "text", "text": "Run \"no-such-run\" not found\nTo fix: Use a runId that execute_job returned to you" }],
   "_meta": { "runId": "no-such-run", "code": "JOB_RUN_NOT_FOUND", "errorId": "err_1a", "timestamp": "2026-12-04T10:00:00.000Z",
              "remedy": { "say": "Use a runId that execute_job returned to you" } } }
-// 2.0: register_job({ name: 'greet', script }) for a name taken
-{ "isError": true, "content": [{ "type": "text", "text": "Job \"greet\" already exists\nTo fix: Register the job under another name" }],
-  "_meta": { "code": "JOB_ALREADY_EXISTS", "errorId": "err_2b", "timestamp": "...", "remedy": { "say": "Register the job under another name" } } }
+// 2.0: register_workflow({ name: 'greet', steps }) for a name taken
+{ "isError": true, "content": [{ "type": "text", "text": "Workflow \"greet\" already exists\nTo fix: Register the workflow under another name" }],
+  "_meta": { "code": "JOB_ALREADY_EXISTS", "errorId": "err_2b", "timestamp": "...", "remedy": { "say": "Register the workflow under another name" } } }
 // 2.0: a job tool an app imports by hand, on a server whose jobs system is off
 { "isError": true, "content": [{ "type": "text", "text": "Jobs system is not enabled\nTo fix: Ask the server's operator to enable jobs with jobs: { enabled: true }" }],
   "_meta": { "code": "JOBS_DISABLED", "errorId": "err_3c", "timestamp": "...", "remedy": { "say": "..." } } }
@@ -2646,7 +2646,7 @@ In 1.x `ProviderScope` from `@frontmcp/di` and `@frontmcp/sdk` has `SESSION` and
 
 **Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
 
-In 1.x a tool's `hideFromDiscovery: true` is a `@deprecated` alias of `visibility: 'hidden'`: the tool is left out of `tools/list` and still answers `tools/call` by name, and a `visibility` beside it wins. In 2.0 a tool has `visibility` alone: `@Tool({ hideFromDiscovery })` and `tool({ hideFromDiscovery })` do not compile, and in JavaScript the tool fails to load with `A tool's hideFromDiscovery is removed (BC2-181): use visibility: 'hidden'` instead of being listed. FrontMCP's own hidden tools (`sendElicitationResult`, `register_job`, `update_job`, `remove_job`, `register_workflow`, `update_workflow`, `remove_workflow`) and the tool of an agent declared with `hideFromDiscovery` set `visibility: 'hidden'`, so they answer as before. Unchanged: `hideFromDiscovery` on skills, jobs, workflows, agents and events; the OpenAPI adapter's `hideFromDiscovery` in `x-frontmcp` and `toolTransforms`, which now sets the tool's `visibility`; and what `'hidden'` and `'internal'` do. To change: replace `hideFromDiscovery: true` with `visibility: 'hidden'` and delete `hideFromDiscovery: false`. `frontmcp upgrade` does both in `@Tool({...})` and `tool({...})` literals, and lists a value it cannot read.
+In 1.x a tool's `hideFromDiscovery: true` is a `@deprecated` alias of `visibility: 'hidden'`: the tool is left out of `tools/list` and still answers `tools/call` by name, and a `visibility` beside it wins. In 2.0 a tool has `visibility` alone: `@Tool({ hideFromDiscovery })` and `tool({ hideFromDiscovery })` do not compile, and in JavaScript the tool fails to load with `A tool's hideFromDiscovery is removed (BC2-181): use visibility: 'hidden'` instead of being listed. FrontMCP's own hidden tools (`sendElicitationResult`, `register_job`, `register_workflow`, `update_workflow`, `remove_workflow`) and the tool of an agent declared with `hideFromDiscovery` set `visibility: 'hidden'`, so they answer as before. Unchanged: `hideFromDiscovery` on skills, jobs, workflows, agents and events; the OpenAPI adapter's `hideFromDiscovery` in `x-frontmcp` and `toolTransforms`, which now sets the tool's `visibility`; and what `'hidden'` and `'internal'` do. To change: replace `hideFromDiscovery: true` with `visibility: 'hidden'` and delete `hideFromDiscovery: false`. `frontmcp upgrade` does both in `@Tool({...})` and `tool({...})` literals, and lists a value it cannot read.
 
 **Before:**
 
@@ -2947,24 +2947,24 @@ npm i ioredis@^6.2.0 @frontmcp/sdk
 
 **Automatic fix:** no
 
-## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.10
+## BC2-196: @frontmcp/sdk no longer names @enclave-vm/core as an optional peer
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.10`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.9; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.10`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.10`, or `yarn add` / `pnpm add` with the same specifier).
+In 1.x `@frontmcp/sdk` declares the optional peer `@enclave-vm/core` as `^2.16.0`, for jobs given as a script (BC2-369), and a release candidate of 2.0 as `^2.21.10`. In 2.0 it declares none, since the SDK does not load the package, so npm no longer checks the version of an `@enclave-vm/core` next to the SDK. Unchanged: `@frontmcp/plugin-codecall` depends on `@enclave-vm/core` itself, and `@frontmcp/plugin-skilled-openapi` takes it as an optional peer, in 2.0 as `^2.21.10` (BC2-173). To change: remove `@enclave-vm/core` from your package.json when neither your code nor one of these plugins uses it.
 
 **Before:**
 
-```bash
-# 1.x: the SDK takes any @enclave-vm/core 2.16 or later
-npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
+```json
+// 1.x: package.json, with the sandbox for jobs given as a script
+{ "dependencies": { "@frontmcp/sdk": "^1.15.0", "@enclave-vm/core": "^2.16.0" } }
 ```
 
 **After:**
 
-```bash
-# 2.0: npm refuses @enclave-vm/core below 2.21.10 (ERESOLVE); install one in range
-npm i @enclave-vm/core@^2.21.10 @frontmcp/sdk
+```json
+// 2.0: the SDK does not use it
+{ "dependencies": { "@frontmcp/sdk": "^2.0.0" } }
 ```
 
 **Automatic fix:** no
@@ -4205,11 +4205,11 @@ class HelpRunbookSkill extends SkillContext {}
 
 **Automatic fix:** no
 
-## BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+## BC2-253: A workflow registered at runtime is listed for, and run by, the caller who registered it
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x every caller is listed what another caller registered with `register_job` or `register_workflow` (`jobs.allowDynamicRegistration`) and runs it. In 2.0 such an entry is its registrant's own, as `update_*` and `remove_*` have it since 1.14: `list_jobs` and `list_workflows` leave it out for anyone else, and `execute_job`, `execute_workflow` and a workflow step that names it answer `JOB_NOT_AUTHORIZED`, as for an entry that does not exist. The registrant is a subject with its issuer and tenant, or the session of an anonymous caller; an entry of an anonymous caller without a session is every anonymous caller's. Another caller lists and runs an entry whose definition declares `execute` rules it passes. A caller keeps at most 100 jobs and 100 workflows registered, all anonymous callers together, and gets `JOB_REGISTRATION_LIMIT` past that; the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Unchanged: entries declared in code or registered by the host without an owner, and who may read or cancel a run. To change: declare a job or workflow several callers share with `@Job` or `@Workflow`, or register it from the host's code with `execute` rules.
+In 1.x every caller is listed the workflow another caller registered with `register_workflow` (`jobs.allowDynamicRegistration`) and runs it. In 2.0 such a workflow is its registrant's own, as `update_workflow` and `remove_workflow` have it since 1.14: `list_workflows` leaves it out for anyone else, and `execute_workflow` answers `JOB_NOT_AUTHORIZED`, as for a workflow that does not exist. A job is not registered at runtime any more (BC2-369). The registrant is a subject with its issuer and tenant, or the session of an anonymous caller; an entry of an anonymous caller without a session is every anonymous caller's. Another caller lists and runs an entry whose definition declares `execute` rules it passes. A caller keeps at most 100 workflows registered, all anonymous callers together, and gets `JOB_REGISTRATION_LIMIT` past that; the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Unchanged: entries declared in code or registered by the host without an owner, and who may read or cancel a run. To change: declare a workflow several callers share with `@Workflow`, or register it from the host's code with `execute` rules.
 
 **Before:**
 
@@ -4839,7 +4839,7 @@ setAuthInfo(bob); // this.context.sessionId is 's-1:<hash>'
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need one each too when they register job definitions there at runtime (their runs are apart, BC2-322), and a `tasks.keyPrefix` each when they run tasks. Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
+In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need a `tasks.keyPrefix` each when they run tasks; their job runs are apart (BC2-322). Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
 
 **Before:**
 
@@ -5618,7 +5618,7 @@ return { orderId, receipt: 'pending' };
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. Dynamic job definitions are still shared by every server on the store. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write.
+In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. As in 1.x, a workflow registered at runtime is known only to the process it was registered in, until that process ends. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write.
 
 **Before:**
 
@@ -6412,6 +6412,32 @@ App.remote('https://crm.example.com/mcp', {
 
 **Automatic fix:** no
 
+## BC2-357: An unknown key in jobs.store or idempotency.store stops the start
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+A server does not start while `jobs.store` or `idempotency.store` has a key the option does not know. The error names the key and the ones that exist: `jobs.store has no key "host". Its keys are type, redis, sqlite, cloudflareD1, cloudflareDurableObject, keyPrefix`. In 1.x a key of `jobs.store` is dropped without a word, and so is one of `idempotency.store` in a release candidate of 2.0: the runs or the results go to the top-level `redis` or `sqlite`, or stay in memory. In 2.0 `type` is a key of both options, and takes `'redis'`, `'sqlite'`, `'cloudflare-d1'` or `'cloudflare-durable-object'`: any other value stops the start too, and so does a `type` that does not fit the block beside it. `type: 'redis'` beside `redis`, and `type: 'sqlite'` beside `sqlite`, is accepted.
+
+To change: put connection fields into `redis`, and call a key prefix `keyPrefix`. `{ type: 'memory' }`, and `type: 'redis'` or `type: 'sqlite'` without its block, used a top-level `redis` or `sqlite` in 1.x. To keep using the top-level `redis` or `sqlite`, remove `type`, or the whole `store`. `store: false` keeps runs and results in memory. The runs and results from before stay where they were. On Cloudflare Workers `jobs.admission.memoryMb` stops the start too, since a Worker does not tell how much memory is free: in 1.x no job started with it there. Set `jobs.admission.concurrency` instead. With `jobs.store` on D1 or a Durable Object that is the number for all isolates together, counted in the store, and `scope: 'process'` stops the start.
+
+**Before:**
+
+```typescript
+@FrontMcp({
+  jobs: { enabled: true, store: { host: 'cache.internal', prefix: 'desk:jobs:' } }, // 1.x: starts, and drops both keys
+})
+```
+
+**After:**
+
+```typescript
+@FrontMcp({
+  jobs: { enabled: true, store: { redis: { host: 'cache.internal' }, keyPrefix: 'desk:jobs:' } },
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-358: A Cloudflare Worker reports the provider cloudflare
 
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk` | **Category:** change | **Severity:** low
@@ -6432,6 +6458,311 @@ To change: add `'cloudflare'` to the `provider` list of each entry a Worker shou
 ```typescript
 // 2.0
 @Tool({ name: 'export_report', inputSchema: {}, availableWhen: { provider: ['bare', 'cloudflare'] } })
+```
+
+**Automatic fix:** no
+
+## BC2-361: A session on a Worker is known to what is kept per session
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge` | **Category:** change | **Severity:** medium
+
+A Worker with `sessions` keeps each session of a client on a protocol version before 2026-07-28 in a Durable Object. A request to such a session is known by it, as on Node: `this.context.verifiedSessionId` is the session's id, and what is kept or counted per session belongs to that session. In 1.x it was undefined on a Worker, and what is kept per session was kept for the signed-in user, over all their sessions.
+
+A session does not find these values from before the upgrade:
+
+- the `session` and `tool` memory of `@frontmcp/plugin-remember`;
+- secrets of `this.secureStore` with the scope `session`, and credentials of auth providers with the scope `session`: the user connects again;
+- approvals of a tool for the session, and denials recorded for it: the tool asks for an approval again. Those recorded for the user still hold;
+- answers kept by `@frontmcp/plugin-result-handles`, runs that CodeCall paused, and values its scripts kept with `keep()`: a paused run starts again;
+- a question that waits for its answer through `sendElicitationResult`: the tool asks again.
+
+They stay under the user's key, where the user's requests without a session (MCP 2026-07-28) find them, until their TTL ends. To delete them earlier, or where they have no TTL: `eraseOwner({ userId, issuer, tenant })` of `RememberEraserToken` erases all memory of a user, and in a request without a session `this.secureStore.delete(key)`, `this.authProviders.revoke(name)` and `this.approval.revokeApproval(toolId)` delete the others.
+
+Also as on Node:
+
+- **Limits.** `partitionBy: 'session'` counts each session alone, signed in or not, and so do CodeCall budgets for callers who aren't signed in. A limit per person needs `'userId'` or `'caller'`. `throttle.global` is counted before the session is known, so there `'session'` still counts per user on a Worker.
+- **Skills.** `skills/load` with `activateSession: true` limits the session to the tools of the skill. In 1.x it answered `activated: false` on a Worker.
+- **Approvals.** `this.approval.revokeApproval(toolId)` ends the approvals for the user and for the session it is called in, not one given for another session.
+- **`CONTEXT` providers.** A session has one instance, which lasts from one request to the next, unless the provider injects `FRONTMCP_CONTEXT`. Keep nothing in it that belongs to a single request.
+- **`channel-reply`.** A session replies to a message it received, named by its `reply_token`, from a channel it is subscribed to. `channels.replyRequiresSubscription: false` holds for requests without a session.
+- **The end of a session.** A `DELETE` runs the providers' `onSessionEnd()`, so Remember erases the session's memory. When a session expires, they run only if its Durable Object is still in memory, and Cloudflare evicts an idle one after a minute or two: give what you keep per session a TTL, or set Remember's `retention`.
+
+If you go back to 1.x, what 2.0 kept of the open sessions (client info, capabilities, subscribed URIs, log level and active skills, but no token) stays in the storage of their Durable Objects, which 1.x neither reads nor deletes; deleting the class of these objects deletes it with all sessions ([Cloudflare's steps](https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/)).
+
+**Before:**
+
+```typescript
+// 1.x: on a Worker with a shared `throttle.storage`, 10 calls a minute for a user, over all their sessions
+@Tool({
+  name: 'export',
+  rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'session' },
+})
+```
+
+**After:**
+
+```typescript
+// 2.0: 'session' counts each session alone, 'caller' each person. Each session has an instance of its own, so a limit
+// over several sessions also needs a shared `throttle.storage`, such as `{ type: 'cloudflare-durable-object' }`
+@Tool({
+  name: 'export',
+  rateLimit: { maxRequests: 10, windowMs: 60_000, partitionBy: 'caller' },
+})
+```
+
+**Automatic fix:** no
+
+## BC2-362: An edge runtime prints no sign-in token and no inbox link
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+On an edge runtime, such as a Cloudflare Worker or its Durable Objects, stderr is a log that others read. A server there never prints the startup token of people sign-in (`http.auth.people`) nor the link to the question inbox, also with `startupToken: 'stderr'` and `inboxLinks: 'stderr'`:
+
+- The start logs that the token is not printed, and names the method that makes sign-in codes: a warning with `startupToken: 'stderr'`, else at level `info`.
+- `printQuestionInboxLink()` fails with `ElicitationNotSupportedError`, which names the same method.
+
+Make a code in a tool or a route of your own, and send it to the person yourself, such as by email or chat. The person enters it at `/_frontmcp/people/login`. With persistent questions in Cloudflare D1 or a Durable Object store, use `await this.get(LoopbackTokenAuth).issueCode({ subject })`; with another store, such as the SQLite of a Durable Object, `this.get(LoopbackTokenAuth).createCode({ subject })`. That code works only where one Durable Object serves every request; otherwise keep the questions in D1 or a Durable Object store. On Node.js both options work as documented.
+
+**Before:**
+
+```typescript
+printQuestionInboxLink(this); // inboxLinks: 'stderr'
+```
+
+**After:**
+
+```typescript
+const subject = questionSubjectOf(this.context.authInfo);
+const { code } = await this.get(LoopbackTokenAuth).issueCode({ subject }); // questions in D1 or a Durable Object store
+await sendToPerson(subject, code); // your own mail or chat
+```
+
+**Automatic fix:** no
+
+## BC2-363: authorities and authorize() of an event also run before each retry of a webhook delivery
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+Before each retry of a webhook delivery, on every runtime, the event's `authorities` and then its `authorize()` are asked whether the owner of the subscription may still get the event. They run as they do on a publish: in a request of the owner, with the stored `subscriber` and arguments, and without a token or headers. Together they have `events.webhook.delivery.timeoutMs` (10 seconds) to answer. A delivery has up to four retries (`events.webhook.delivery.maxAttempts`, 5 attempts), so `authorize()` may be called several times for one delivery. The first attempt is checked too when it comes later than `events.subscriptions.reauthorizeEveryMs` (5 minutes) after the last check.
+
+- **A refusal** (the rule denies, or `authorize()` throws an `EventForbiddenError` or another `PublicMcpError`) ends the subscription and drops the delivery.
+- **A check that cannot be made** (`authorize()` throws any other error, needs the owner's token, or does not answer in time) refuses nothing: the last check holds until it is older than `reauthorizeEveryMs`. After that the delivery is kept, without using an attempt, and waits until a check can be made or the client refreshes the subscription.
+
+To change: let `authorize()` answer from data the server can read without the owner's request, such as the owner's stored claims or an upstream asked with the server's own credentials. Let it answer quickly, as the delivery waits for it, and let it change nothing, as it may be called several times for one delivery.
+
+**Before:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // needs the token of the owner's own request, which a retry does not have
+  async authorize({ accountId }) {
+    await this.callTool('crm:get_account', { accountId });
+  },
+});
+```
+
+**After:**
+
+```typescript
+const invoicePaid = event({
+  name: 'invoice.paid',
+  inputSchema: { accountId: z.string() },
+  payloadSchema: { invoiceId: z.string() },
+  // answers from what the server can read itself, and may run several times for one delivery
+  async authorize({ accountId }, subscriber) {
+    if (await memberships.has(accountId, subscriber.sub)) return;
+    throw new PublicMcpError('not a member of this account', 'NOT_A_MEMBER', 403);
+  },
+});
+```
+
+**Automatic fix:** no
+
+## BC2-364: Used DPoP proofs are kept in the server's shared store, and refused while it does not answer
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with `auth.dpop` or `files`; 1.x has neither option. Each DPoP proof is accepted once, so the server keeps the ones it accepted. In `transparent` mode a release candidate keeps them in the top-level `redis` when that is a Redis server, else in the memory of each instance. In 2.0 they go to the first store the server has of the ones that keep its signed requests: the Redis of `jobs.store`, the top-level `redis` (Upstash too), the Redis of `events.store`, the SQLite of `jobs.store`, the top-level `sqlite`, the SQLite of `events.store`, the D1 database or Durable Object of `jobs.store`, `events.store` or `idempotency.store`, and last the Redis or SQLite of `idempotency.store`. `local` and `remote` mode keep them in `auth.tokenStorage` as before, and use the same list when that is in memory or cannot write a key for one caller only.
+
+What changes, on Node.js as on Cloudflare Workers:
+
+- **One more write per request:** when the proofs were in memory and the server has such a store, each request with a DPoP-bound token writes one key there, which expires after about 6 minutes.
+- **Another Redis:** a server in `transparent` mode with a top-level `redis` and another Redis in `jobs.store` keeps its proofs in the Redis of the jobs.
+- **A store that is down refuses requests:** while the store of the proofs fails, or does not answer within 5 seconds, a request with a DPoP-bound token gets `503` with the code `DPOP_PROOF_NOT_CHECKED`, and the log says `The store did not say whether a DPoP proof was used`. It is no `401`, as a release candidate answers when that is the top-level `redis` or `auth.tokenStorage`, so a client does not sign in again: it retries with a new proof. Requests with bearer tokens do not ask the store.
+- **Uploads of the files extension:** a server with `files`, with or without `auth.dpop`, marks each used upload `requestState` where it keeps its signed requests; a release candidate marks it in the top-level `redis` or `sqlite`, under another key, else in memory. While the store does not answer, the retry gets the code `UPLOAD_NOT_CHECKED` and the tool does not run. The two versions do not read each other's marks, so a state used at one can be used once more at the other, also after the update, for as long as it lives: `uploadTtl` (3,600 seconds by default), and twice that for a call with several files.
+- **During the update:** the two versions do not read each other's keys. While instances of both run, a proof used at one can be used once more at the other, for as long as it is valid. To avoid that, stop the instances of the release candidate and wait 661 seconds before the new ones start. That is twice the longest `proofMaxAgeSeconds` (300, the default), since a proof may be dated that far ahead, and 61 seconds for clocks that differ by up to a minute. With a shorter `proofMaxAgeSeconds`, wait twice its value plus 61 seconds. Signed requests keep their place and their keys, except on a server whose only store is `idempotency.store` on Redis or SQLite: it kept them in memory, and now keeps them in that store. For signed requests a Redis `auth.tokenStorage` comes before the SQLite files, and any other `auth.tokenStorage` after the D1 database or Durable Object, since one such as Cloudflare KV cannot write a key for one caller only.
+
+To change: nothing, when that store is as available as the server has to be. Otherwise name the store to use in an option that comes earlier in the list. A server without any store starts as before; where instances come and go, such as on a Worker, its log warns that each instance keeps the proofs by itself, and names the way out: `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate, on a Cloudflare Worker: each isolate remembers the proofs it accepted
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'transparent', provider: 'https://auth.example.com', dpop: { required: true } },
+})
+```
+
+**After:**
+
+```typescript
+// every isolate reads the proofs the others accepted
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'transparent', provider: 'https://auth.example.com', dpop: { required: true } },
+  idempotency: { store: { type: 'cloudflare-d1' } }, // or 'cloudflare-durable-object'; needs no idempotent tool
+})
+```
+
+**Automatic fix:** no
+
+## BC2-365: Idempotent results and waiting elicitations are kept per server name
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+Servers that share a Redis, SQLite, D1 or Durable Object store keep the results of `idempotent` tools and the elicitations that wait for `sendElicitationResult` apart: by default their keys name the server (`info.name`), as those of its sessions do (BC2-285). 1.x keeps no results of `idempotent` tools, so what this entry says about them is for a server that ran a release candidate of 2.0.
+
+| State                                                        | Default prefix before | Default prefix in 2.0     |
+| ------------------------------------------------------------ | --------------------- | ------------------------- |
+| Results of `idempotent` tools                                | `mcp:idempotency:`    | `mcp:idempotency:<hash>:` |
+| Elicitations, on `elicitation.redis` or the server's `redis` | `mcp:`                | `mcp:elicit:<hash>:`      |
+| Elicitations, elsewhere                                      | `mcp:elicit:`         | `mcp:elicit:<hash>:`      |
+
+`<hash>` is the first 16 hex digits of the SHA-256 of `server:<info.name>`. A prefix that you set stays as it is: `idempotency.store.keyPrefix` for the results, and the `keyPrefix` of `elicitation.redis`, else of the server's `redis`, for the elicitations. There `mcp:` counts as the default, also where it is written out.
+
+After the update a server does not find what it kept under the old prefix:
+
+- On a server updated from a release candidate, a call that a client repeats with the idempotency key of a call before the update **runs again**. A result is kept for 24 hours, or the `ttl` you set. To keep the results, set `idempotency.store.keyPrefix` to `mcp:idempotency:` on one server of the store, and leave it: new results go there too, so without it the last ones would be lost again. `idempotency.store` needs nothing else for it: the results stay in the server's `redis` or `sqlite`.
+- An answer to an elicitation that waited during the update finds nothing pending, and the client calls the tool again. An elicitation waits five minutes by default, so let the open ones end first.
+
+Replace all instances of a deployment at once, and give them the same `info.name`, with no pod name or colour in it. Servers of one name still share these keys, also those that kept the name of a template or have an empty one: give each its own name, or a prefix each. The endpoints of one server (`splitByApp`, a `standalone` app) share its keys as before. Name the new keys in Redis ACL rules and scripts.
+
+**Before:**
+
+```typescript
+// two servers on one Redis, both with default settings
+redis: { host: 'cache.internal' },
+// keys: mcp:fallback:<elicitation>, and on a release candidate mcp:idempotency:<call>
+```
+
+**After:**
+
+```typescript
+redis: { host: 'cache.internal' },
+// keys: mcp:idempotency:<hash>:<call>, mcp:elicit:<hash>:fallback:<elicitation>
+// or, on one server updated from a release candidate, its prefix, which also finds the results kept then:
+idempotency: { store: { keyPrefix: 'mcp:idempotency:' } },
+```
+
+**Automatic fix:** no
+
+## BC2-366: Background tasks on an edge runtime need a place to run
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge`, `frontmcp` | **Category:** change | **Severity:** medium
+
+Nothing of a request goes on in an edge isolate after its answer. A server there has background tasks once something runs them: on a Cloudflare Worker `runs: {}`, with a Durable Object for each run. Without it:
+
+- `tasks: { enabled: true }`, and `tasks.strict: true` with a shared store, stop the build and the start with `BACKGROUND_RUNS_UNAVAILABLE`.
+- A shared `tasks.storage` alone leaves tasks off. A tool with `taskSupport: 'optional'` runs in its call, and one with `'required'` can't be called.
+
+This also holds for a Worker with `sessions`, whose tasks of older clients ran in the session's Durable Object.
+
+To change: add `runs: {}` to the cloudflare entry of `deployments` (or to `createEdgeMcp()`, with the class `RunDurableObject` exported and bound), set the secret `MCP_SESSION_SECRET`, and use Cloudflare's paid plan. A run may take 14 minutes, and one the platform ends is `failed` and not run again. On Vercel Edge and other edge runtimes, leave `tasks.enabled` out or run the server on Node.js.
+
+On every server, also on Node.js, `this.authInfo.sessionId` in a task of protocol 2026-07-28 is now the ID of its request (`anon:…`, or the `mcp-session-id` that the client sent; undefined with `tasks.runner: 'cli'`), and no longer the key of the task's owner: read who the caller is from `this.auth.user.sub`.
+
+**Before:**
+
+```typescript
+// frontmcp.config.ts
+deployments: [{ target: 'cloudflare', storage: { d1: {} } }],
+
+// main.ts
+@FrontMcp({ tasks: { enabled: true, storage: { type: 'cloudflare-d1' } } })
+```
+
+**After:**
+
+```typescript
+// frontmcp.config.ts, with the secret MCP_SESSION_SECRET set
+deployments: [{ target: 'cloudflare', runs: {}, storage: { d1: {} } }],
+
+// main.ts
+@FrontMcp({ tasks: { enabled: true, storage: { type: 'cloudflare-d1' } } })
+```
+
+**Automatic fix:** no
+
+## BC2-367: Background jobs on an edge runtime need a place to run
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge`, `frontmcp` | **Category:** change | **Severity:** medium
+
+On an edge runtime `execute_job` and `execute_workflow` with `background: true`, and a workflow that a webhook, an event or a schedule starts, are refused with `JOB_RUNNER_UNAVAILABLE` while nothing there runs them, and store no run. Before, the call answered a `pending` run that stopped with the request, or, on a Worker with `sessions`, ran in the session's Durable Object until the platform stopped that.
+
+To change: call with `background: false`, or, on a Cloudflare Worker, add `runs: {}` to the cloudflare entry of `deployments` (or to `createEdgeMcp()`, with the class `RunDurableObject` exported and bound), set `jobs.store` to D1 or a Durable Object, and set the secret `MCP_SESSION_SECRET`. A run there may take 14 minutes with its retries and steps, one the platform ends is `interrupted` and not run again, and one caller may have 16 unfinished runs (`jobs.background.maxRunsPerCaller`).
+
+On every server, also on Node.js, `get_job_status` and `job://runs/{runId}` now show a later attempt of a job as `running`, with its number in `attempt`; `retrying` is only the wait before it.
+
+In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is `JobRunner` or `'durable-object'`: use that type where your code kept the value as a `JobRunner`.
+
+**Before:**
+
+```typescript
+// frontmcp.config.ts
+deployments: [{ target: 'cloudflare' }],
+
+// main.ts: execute_job { name: 'report', background: true } answers a run that never runs
+@FrontMcp({ jobs: { enabled: true } })
+```
+
+**After:**
+
+```typescript
+// frontmcp.config.ts, with the secret MCP_SESSION_SECRET set
+deployments: [{ target: 'cloudflare', runs: {}, storage: { d1: {} } }],
+
+// main.ts
+@FrontMcp({ jobs: { enabled: true, store: { type: 'cloudflare-d1' } } })
+```
+
+**Automatic fix:** no
+
+## BC2-369: A job given as a script is refused
+
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
+
+In 1.x, with `jobs.allowDynamicRegistration: true`, `register_job` took a script and answered `success: true`, but the job never ran: each `execute_job` of it failed with `TOOL_EXECUTION_ERROR` (`DYNAMIC_JOB_DIRECT_EXECUTION` in a release candidate of 2.0). In 2.0 a job is declared in code, and a script is refused where it is given. `register_job` answers `SCRIPT_JOB_NOT_SUPPORTED` with what to use instead, and `scope.jobs.registerDynamic()` throws `ScriptJobNotSupportedError`. A script in the `jobs` of an app or a server stops the start.
+
+These are removed: the tools `update_job` and `remove_job` with their classes `UpdateJobTool` and `RemoveJobTool`, `scope.jobs.removeDynamic()`, the errors `DynamicJobDirectExecutionError` and `EnclaveExecutionError`, the types `JobKind.DYNAMIC` and `JobDynamicRecord`, and `saveDefinition`, `getDefinition`, `listDefinitions` and `removeDefinition` of the type `JobDefinitionStore`. `@frontmcp/sdk` no longer names `@enclave-vm/core` as an optional peer (BC2-196). Unchanged: `register_workflow`, `update_workflow` and `remove_workflow`, which work with the jobs of the server, and `jobs.allowDynamicRegistration`, which turns the first two on.
+
+To change: declare the job as a class with `@Job`. To let an agent write and run scripts, use the CodeCall plugin (`@frontmcp/plugin-codecall`), which runs them in a sandbox. To let an agent put existing jobs together, keep `register_workflow`.
+
+**Before:**
+
+```typescript
+// 1.x: answers success, but the job never runs
+register_job({ name: 'greet', script: "return { text: 'Hello' };" });
+```
+
+**After:**
+
+```typescript
+// 2.0
+@Job({ name: 'greet', inputSchema: {}, outputSchema: { text: z.string() } })
+class GreetJob extends JobContext {
+  async execute() {
+    return { text: 'Hello' };
+  }
+}
+
+@App({ name: 'desk', jobs: [GreetJob] })
+class DeskApp {}
 ```
 
 **Automatic fix:** no

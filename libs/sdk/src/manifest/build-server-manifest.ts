@@ -40,7 +40,7 @@ export function ownersOf(lineage: EntryLineage | undefined, owner: EntryOwnerRef
 }
 
 /** Each entry once, with the owners the first scope holding it records. */
-function entriesOf<Entry extends OwnedEntry>(
+export function entriesOf<Entry extends OwnedEntry>(
   scopes: readonly Scope[],
   registryOf: (scope: Scope) => LineageRegistry<Entry> & { listAllInstances(): readonly Entry[] },
 ): Array<{ entry: Entry; lineage: EntryLineage }> {

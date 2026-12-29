@@ -69,6 +69,12 @@ const COLD_CHUNKS = {
   ha: sourcePaths('ha/', 'transport/bus/', 'transport/relay/'),
   'storage-sqlite': ['libs/storage-sqlite/'],
   clients: sourcePaths('event-client/', 'skill-client/'),
+  // What `frontmcp build` finds a server's files with, and a Worker registers them with
+  'bundled-files': sourcePaths('manifest/bundled-files.ts', 'manifest/server-files.ts'),
+  // What only the host of a Cloudflare Worker gives a server
+  'worker-host': sourcePaths('clock/server-clock.ts', 'notification/session-messages.ts'),
+  // Runs handed over to a place of their own, which the jobs of a server know of
+  'background-runs': sourcePaths('background-run/'),
 };
 
 const LAZY_AUTH = 'lazy-auth';

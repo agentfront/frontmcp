@@ -1,29 +1,25 @@
 /** Sets up the MCP files extension of a scope: its settings, storage, used-`requestState` marks and HTTP routes. */
-import { createStorage } from '@frontmcp/utils';
-
 import {
   normalizeEntryPrefix,
   normalizeScopeBase,
   type FrontMcpLogger,
   type HttpMethod,
   type HttpRouteConfig,
+  type ScopeEntry,
 } from '../common';
 import type { FilesOptions } from '../common/metadata/files.metadata';
 import { ScopeConfigurationError } from '../errors';
-import { idempotencyStorageConfig } from '../tool/idempotency/idempotency-store';
 import { fileArgumentProblemsOf } from './file-arguments';
 import type { FileRouteRequest } from './file-storage.types';
-import { claimStoreOf, FileTransfers } from './file-transfers';
+import { FileTransfers, resolveFilesSettings } from './file-transfers';
+import { uploadClaimsOf } from './upload-claims';
 
-const KEY_PREFIX = 'mcp:files:';
 const FORM_OVERHEAD_BYTES = 64 * 1024;
 
 export interface FileTransfersSetup {
+  scope: ScopeEntry;
   options: boolean | FilesOptions;
   runtime: 'browser' | 'server';
-  redis?: unknown;
-  sqlite?: { path?: string };
-  logger: FrontMcpLogger;
   /** Registers the routes of `path` targets; undefined where the scope serves no HTTP. */
   registerRoutes?: (routes: HttpRouteConfig[], bodyLimit: number) => void;
   entryPath: string;
@@ -31,15 +27,10 @@ export interface FileTransfersSetup {
 }
 
 /** The files extension of a scope, with the routes of its `path` targets registered under the MCP address. */
-export async function setUpFileTransfers(setup: FileTransfersSetup): Promise<FileTransfers> {
-  const storage = await createStorage(
-    idempotencyStorageConfig({
-      redis: setup.redis,
-      sqlite: setup.sqlite?.path ? (setup.sqlite as { path: string }) : undefined,
-      idempotency: { store: { keyPrefix: KEY_PREFIX } },
-    }),
-  );
-  const transfers = FileTransfers.create(setup.options, setup.runtime, claimStoreOf(storage));
+export function setUpFileTransfers(setup: FileTransfersSetup): FileTransfers {
+  const takesUploads = resolveFilesSettings(setup.options, setup.runtime).upload;
+  const claims = takesUploads ? uploadClaimsOf(setup.scope) : undefined;
+  const transfers = FileTransfers.create(setup.options, setup.runtime, claims);
   const served = transfers.storage;
   const serve = served.serve?.bind(served);
   if (served.targets === 'path' && serve && setup.registerRoutes) {
@@ -56,7 +47,9 @@ export async function setUpFileTransfers(setup: FileTransfersSetup): Promise<Fil
     transfers.pathTargetsServed = true;
   } else if (served.targets === 'path' && setup.runtime !== 'browser' && typeof setup.options === 'object') {
     if (setup.options.upload || setup.options.download) {
-      setup.logger.warn('[files] this server serves no HTTP, so the file storage has no targets: files go inline only');
+      setup.scope.logger.warn(
+        '[files] this server serves no HTTP, so the file storage has no targets: files go inline only',
+      );
     }
   }
   return transfers;

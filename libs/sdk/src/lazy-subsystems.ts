@@ -89,15 +89,7 @@
   );
   defineLazyExports(
     () => require('./job/tools'),
-    [
-      'ExecuteJobTool',
-      'GetJobStatusTool',
-      'CancelJobTool',
-      'ListJobsTool',
-      'RegisterJobTool',
-      'RemoveJobTool',
-      'UpdateJobTool',
-    ],
+    ['ExecuteJobTool', 'GetJobStatusTool', 'CancelJobTool', 'ListJobsTool', 'RegisterJobTool'],
   );
   defineLazyExports(
     () => require('./workflow'),
@@ -168,4 +160,8 @@
     ],
   );
   defineLazyExports(() => require('./files/memory-file-storage'), ['MemoryFileStorage']);
+  defineLazyExports(() => require('./manifest/bundled-files'), ['registerBundledFiles']);
+  defineLazyExports(() => require('./background-run/handed-over-run'), ['handedOverWork', 'isSealedRun']);
+  defineLazyExports(() => require('./clock/server-clock'), ['ServerClock']);
+  defineLazyExports(() => require('./notification/session-messages'), ['SessionMessageReader', 'SessionMessageSender']);
 }

@@ -10,9 +10,8 @@
  * content-hashing or skip caching.
  */
 
-import { stat } from '@frontmcp/utils';
-
 import { SkillKind, type SkillEntry } from '../../common';
+import { skillFiles } from '../skill-files';
 
 /**
  * Best-effort `lastModified` resolver. Returns an ISO 8601 timestamp
@@ -27,7 +26,7 @@ export async function resolveLastModifiedForSkill(skill: SkillEntry): Promise<st
   }
 
   try {
-    const s = await stat(record.filePath);
+    const s = await skillFiles.stat(record.filePath);
     // mtime is a Date; toISOString() yields ISO 8601 in UTC.
     return s.mtime instanceof Date ? s.mtime.toISOString() : undefined;
   } catch {

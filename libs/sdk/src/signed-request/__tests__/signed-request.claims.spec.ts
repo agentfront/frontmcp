@@ -13,20 +13,18 @@ import {
   mkdtemp,
   resetRuntimeContext,
   rm,
+  setWorkerBindings,
   StorageNotSupportedError,
   type StorageAdapter,
   type StorageConfig,
 } from '@frontmcp/utils';
 
+import { createTestD1Database, createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
 import { type ScopeEntry } from '../../common';
+import { serverKeyPart } from '../../common/utils/server-keys.utils';
+import { CLAIM_TIMEOUT_MS, type ClaimStorage } from '../../storage/shared-claims';
 import { signWorkflowWebhook } from '../../workflow/trigger/workflow-webhook.signature';
-import {
-  SIGNED_REQUEST_CLAIM_TIMEOUT_MS,
-  SignedRequestClaims,
-  signedRequestClaimsOf,
-  type OpenSignedRequestClaimStore,
-  type SignedRequestEndpoint,
-} from '../signed-request.claims';
+import { SignedRequestClaims, signedRequestClaimsOf, type SignedRequestEndpoint } from '../signed-request.claims';
 
 jest.mock('@frontmcp/utils', () => {
   const actual = jest.requireActual('@frontmcp/utils');
@@ -45,7 +43,7 @@ const signedAt = (timestamp: number, digit = 'a') => ({ signature: digit.repeat(
 const loggerOf = () => ({ warn: jest.fn(), error: jest.fn() });
 
 /** One instance of the server whose claims are in `store`. */
-const instanceOn = (store: Awaited<ReturnType<OpenSignedRequestClaimStore>>, owner = OWNER, logger = loggerOf()) =>
+const instanceOn = (store: ClaimStorage, owner = OWNER, logger = loggerOf()) =>
   new SignedRequestClaims(owner, logger, async () => store);
 
 async function memoryStore(): Promise<MemoryStorageAdapter> {
@@ -145,6 +143,7 @@ describe('claims in the store of every instance', () => {
     const store = await memoryStore();
     const resending = {
       get: (key: string) => store.get(key),
+      set: (key: string, value: string) => store.set(key, value),
       setIfAbsent: async (key: string, value: string, options?: { ttlSeconds?: number }) => {
         await store.setIfAbsent(key, value, options);
         return store.setIfAbsent(key, value, options);
@@ -183,10 +182,14 @@ describe('a store that does not claim', () => {
   it('is unavailable once it has not answered within the time a request waits', async () => {
     jest.useFakeTimers();
     try {
-      const silent = { get: async () => null, setIfAbsent: () => new Promise<boolean>(() => undefined) };
+      const silent = {
+        get: async () => null,
+        set: async () => undefined,
+        setIfAbsent: () => new Promise<boolean>(() => undefined),
+      };
       const answer = instanceOn(silent).claim(DEPLOY, signedAt(NOW), NOW);
 
-      await jest.advanceTimersByTimeAsync(SIGNED_REQUEST_CLAIM_TIMEOUT_MS);
+      await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS);
 
       expect(await answer).toBe('unavailable');
     } finally {
@@ -202,12 +205,12 @@ describe('a store that does not claim', () => {
       const claims = new SignedRequestClaims(OWNER, loggerOf(), open);
 
       const first = claims.claim(DEPLOY, signedAt(NOW, 'a'), NOW);
-      await jest.advanceTimersByTimeAsync(SIGNED_REQUEST_CLAIM_TIMEOUT_MS / 2);
+      await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS / 2);
       const second = claims.claim(DEPLOY, signedAt(NOW, 'b'), NOW);
-      await jest.advanceTimersByTimeAsync(SIGNED_REQUEST_CLAIM_TIMEOUT_MS / 2);
+      await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS / 2);
       expect(await first).toBe('unavailable');
       expect(await claims.claim(DEPLOY, signedAt(NOW, 'c'), NOW)).toBeUndefined();
-      await jest.advanceTimersByTimeAsync(SIGNED_REQUEST_CLAIM_TIMEOUT_MS / 2);
+      await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS / 2);
       expect(await second).toBe('unavailable');
 
       expect(await claims.claim(DEPLOY, signedAt(NOW, 'c'), NOW)).toBe('replayed');
@@ -226,7 +229,7 @@ describe('a store that does not claim', () => {
       const claims = new SignedRequestClaims(OWNER, loggerOf(), open);
 
       const answer = claims.claim(DEPLOY, signedAt(NOW, 'a'), NOW);
-      await jest.advanceTimersByTimeAsync(SIGNED_REQUEST_CLAIM_TIMEOUT_MS);
+      await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS);
 
       expect(await answer).toBe('unavailable');
       expect(await claims.claim(DEPLOY, signedAt(NOW, 'b'), NOW)).toBeUndefined();
@@ -236,10 +239,28 @@ describe('a store that does not claim', () => {
     }
   });
 
+  it('is claimed in with its conditional set when that is the write it has for one caller only', async () => {
+    const store = await memoryStore();
+    const withoutSetIfAbsent: ClaimStorage = {
+      get: (key) => store.get(key),
+      set: (key, value, options) => store.set(key, value, options),
+      setIfAbsent: async () => Promise.reject(new StorageNotSupportedError('setIfAbsent', 'this storage')),
+    };
+    const claimAtOnce = Array.from({ length: 5 }, () =>
+      instanceOn(withoutSetIfAbsent).claim(DEPLOY, signedAt(NOW), NOW),
+    );
+
+    const refusals = await Promise.all(claimAtOnce);
+
+    expect(refusals.filter((refusal) => refusal === undefined)).toHaveLength(1);
+    expect(refusals.filter((refusal) => refusal === 'replayed')).toHaveLength(4);
+  });
+
   it('gives way to memory when it has no write that succeeds for one caller only, and says so once', async () => {
     const setIfAbsent = jest.fn().mockRejectedValue(new StorageNotSupportedError('setIfAbsent', 'this storage'));
+    const set = jest.fn().mockRejectedValue(new StorageNotSupportedError('ifNotExists', 'this storage'));
     const logger = loggerOf();
-    const claims = instanceOn({ get: async () => null, setIfAbsent }, OWNER, logger);
+    const claims = instanceOn({ get: async () => null, set, setIfAbsent }, OWNER, logger);
 
     expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBeUndefined();
     expect(await claims.claim(DEPLOY, signedAt(NOW), NOW)).toBe('replayed');
@@ -313,6 +334,7 @@ describe('signedRequestClaimsOf', () => {
     redis?: unknown;
     jobs?: unknown;
     events?: unknown;
+    idempotency?: unknown;
   }
 
   function scopeOf(
@@ -423,6 +445,81 @@ describe('signedRequestClaimsOf', () => {
     expect(opened?.sqlite?.path).toBe(eventsSqlite.path);
   });
 
+  describe('with a store of a Cloudflare Worker', () => {
+    const d1 = { type: 'cloudflare-d1' };
+    const durableObject = { type: 'cloudflare-durable-object' };
+
+    beforeEach(() => setWorkerBindings(createTestWorkerBindings()));
+
+    afterEach(() => setWorkerBindings({}));
+
+    it.each([
+      [
+        'jobs.store before events.store and idempotency.store',
+        { jobs: { store: d1 }, events: { store: durableObject }, idempotency: { store: durableObject } },
+        { type: 'cloudflare-d1', prefix: 'mcp:jobs:webhook:' },
+      ],
+      [
+        'events.store before idempotency.store',
+        { events: { store: { ...durableObject, keyPrefix: 'shop:' } }, idempotency: { store: d1 } },
+        { type: 'cloudflare-durable-object', prefix: 'shop:webhook:' },
+      ],
+      [
+        'idempotency.store, under the name of the server,',
+        { idempotency: { store: d1 } },
+        { type: 'cloudflare-d1', prefix: `mcp:idempotency:${serverKeyPart(OWNER.serverName)}:webhook:` },
+      ],
+      [
+        'the key prefix of idempotency.store',
+        { idempotency: { store: { ...durableObject, keyPrefix: 'desk:' } } },
+        { type: 'cloudflare-durable-object', prefix: 'desk:webhook:' },
+      ],
+      [
+        'the binding the option names',
+        { idempotency: { store: { ...d1, cloudflareD1: { database: createTestD1Database(), table: 'claims' } } } },
+        { type: 'cloudflare-d1', cloudflareD1: expect.objectContaining({ table: 'claims' }) },
+      ],
+      ['the top-level redis first', { redis, idempotency: { store: d1 } }, { type: 'redis' }],
+    ])('uses %s', async (_label, metadata, expected) => {
+      expect(await openedFor(metadata)).toEqual(expect.objectContaining({ ...expected, fallback: 'error' }));
+    });
+
+    it('uses it before a token storage that is no Redis, which may have no write for one caller only', async () => {
+      openedStorage.mockImplementation(async () => createNamespacedStorage(await memoryStore(), '') as never);
+      const tokens = await memoryStore();
+      const tokenStorageAdapter = createNamespacedStorage(tokens, 'tokens') as unknown as StorageAdapter;
+      const { scope } = scopeOf({ idempotency: { store: d1 } }, { tokenStorageAdapter, tokenStorage: { adapter: {} } });
+
+      expect(await signedRequestClaimsOf(scope).claim(DEPLOY, signedAt(NOW), NOW)).toBeUndefined();
+
+      expect(openedStorage).toHaveBeenCalledWith(expect.objectContaining({ type: 'cloudflare-d1' }));
+      expect(await tokens.keys('*')).toEqual([]);
+    });
+
+    it.each([
+      ['jobs.store', { jobs: { enabled: false, store: d1 } }, 'FRONTMCP_DB'],
+      ['events.store', { events: { store: durableObject } }, 'FRONTMCP_STORE'],
+      ['idempotency.store', { idempotency: { store: d1 } }, 'FRONTMCP_DB'],
+    ])('stops the start when the Worker lacks the binding of %s, and names both', (option, metadata, binding) => {
+      setWorkerBindings({});
+
+      expect(() => signedRequestClaimsOf(scopeOf(metadata).scope)).toThrow(
+        new RegExp(`^${option}\\.type is '.+', but the Worker has no binding "${binding}"`),
+      );
+    });
+  });
+
+  it.each([
+    ['Redis', { store: { redis: jobsRedis } }, { type: 'redis' }],
+    ['SQLite', { store: { sqlite } }, { type: 'sqlite' }],
+  ])('uses the %s of idempotency.store when the server has no other store', async (_label, idempotency, expected) => {
+    const prefix = `mcp:idempotency:${serverKeyPart(OWNER.serverName)}:webhook:`;
+
+    expect(await openedFor({ idempotency })).toEqual(
+      expect.objectContaining({ ...expected, prefix, fallback: 'error' }),
+    );
+  });
+
   it('claims for its own scope of its own server in a store that others use too', async () => {
     const shared = await memoryStore();
     openedStorage.mockImplementation(async () => createNamespacedStorage(shared, '') as never);
@@ -466,7 +563,7 @@ describe('signedRequestClaimsOf', () => {
       openedStorage.mockReturnValueOnce(new Promise((resolve) => (finishOpening = resolve)));
       const { scope, dispose } = scopeOf({}, { sqlite });
       const answer = signedRequestClaimsOf(scope).claim(DEPLOY, signedAt(NOW), NOW);
-      await jest.advanceTimersByTimeAsync(SIGNED_REQUEST_CLAIM_TIMEOUT_MS);
+      await jest.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS);
       expect(await answer).toBe('unavailable');
       expect(disconnect).not.toHaveBeenCalled();
 

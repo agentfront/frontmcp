@@ -1,16 +1,9 @@
-import {
-  deriveAuthorizationId,
-  OrchestratedAuthorization,
-  type OrchestratedProviderState,
-  type OrchestratedTokenStore,
-  type TokenRefreshCallback,
-} from '@frontmcp/auth';
-import { ORCHESTRATED_AUTH_ACCESSOR, OrchestratedAuthAccessorAdapter } from '@frontmcp/auth/schemas';
 import { GuardStorageUnavailableError, type GuardManager } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { randomUUID } from '@frontmcp/utils';
 
 import { isAnonymousSessionPayload, sessionVerifyOutputSchema } from '../../auth/flows/session.verify.flow';
+import { bindOrchestrationAccessor } from '../../auth/orchestration-accessor';
 import {
   authInfoFromAuthorization,
   authorizeSessionTermination,
@@ -53,6 +46,7 @@ import {
   SessionNotFoundError,
   SessionNotInitializedError,
   SessionOwnerUnreachableError,
+  SessionStorageUnavailableError,
   SessionVerificationFailedError,
   UnauthorizedError,
   UnsupportedMediaTypeError,
@@ -67,7 +61,7 @@ import {
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
 import { isProtocol20260728Request } from '../../transport/mcp-20260728';
 import { mcpFlowErrorOutput, mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
-import { type PersistentSessionOwnerStore } from '../../transport/persistent-session-owner';
+import { type WebStandardMcpPair } from '../../transport/web-standard-mcp';
 import { type Scope } from '../scope.instance';
 import { headersForLog } from './request-log.redaction';
 
@@ -442,7 +436,9 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
           // Bind `this.orchestration` for tools in orchestrated (local/remote)
           // mode so `this.orchestration.getToken(id)` resolves a live upstream
           // token instead of throwing the Null-accessor error.
-          await this.bindOrchestrationAccessor(ctx, token, user);
+          await bindOrchestrationAccessor(this.scope, ctx, token, user, (error) =>
+            this.logger.warn(`[${this.requestId}] failed to load orchestrated providers: ${String(error)}`),
+          );
         }
       }
     } catch (error) {
@@ -452,70 +448,6 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
       }
       throw error;
     }
-  }
-
-  /**
-   * Build a live {@link OrchestratedAuthAccessorAdapter} for the verified request
-   * and register it under {@link ORCHESTRATED_AUTH_ACCESSOR} so tools can read
-   * upstream provider tokens via `this.orchestration.getToken(id)`.
-   *
-   * `session:verify` returns a lightweight authorization (`{ token, user, … }`)
-   * rather than a full OrchestratedAuthorization, so we reconstruct one here from
-   * the verified JWT + the primary auth's encrypted token store (the same store
-   * the federated provider-callback flow wrote upstream tokens into, keyed by
-   * `deriveAuthorizationId(token)`). No-op unless the scope is in orchestrated
-   * mode with a token store and a non-empty bearer token — so public/transparent
-   * and anonymous requests are unaffected.
-   *
-   * Security: tokens stay server-side and AES-GCM-encrypted at rest; only the
-   * non-PII provider ids are read here to project the authorization.
-   */
-  private async bindOrchestrationAccessor(
-    ctx: { setContextToken: (token: unknown, instance: unknown) => void },
-    token: string,
-    user: { sub?: string; name?: string; email?: string; picture?: string; exp?: number },
-  ): Promise<void> {
-    const auth = this.scope.auth as
-      | {
-          orchestratedTokenStore?: OrchestratedTokenStore;
-          options?: { mode?: string };
-          providerTokenRefresher?: () => TokenRefreshCallback | undefined;
-          remoteProviderId?: string;
-        }
-      | undefined;
-    // Only local/remote (orchestrated) modes carry an upstream token store.
-    const mode = auth?.options?.mode;
-    const isOrchestrated = mode === 'local' || mode === 'remote';
-    if (!token || !auth?.orchestratedTokenStore || !isOrchestrated) {
-      return;
-    }
-
-    const tokenStore = auth.orchestratedTokenStore;
-
-    // Load the providers the user linked (written by the federated flow under
-    // the same authorization id). Failure to read must not break the request.
-    let providers: Record<string, OrchestratedProviderState> | undefined;
-    try {
-      const authorizationId = deriveAuthorizationId(token);
-      const providerIds = await tokenStore.getProviderIds(authorizationId);
-      providers = Object.fromEntries(providerIds.map((id) => [id, { id }]));
-    } catch (err) {
-      this.logger.warn(`[${this.requestId}] failed to load orchestrated providers: ${String(err)}`);
-    }
-
-    const authorization = OrchestratedAuthorization.create({
-      token,
-      user: { sub: user.sub ?? 'unknown', name: user.name, email: user.email, picture: user.picture },
-      expiresAt: user.exp ? user.exp * 1000 : undefined,
-      tokenStore,
-      // An expired provider token is renewed with its refresh token (`refresh`).
-      onTokenRefresh: auth.providerTokenRefresher?.(),
-      providers,
-      // Remote mode has one provider, so `getToken()` without an id means it.
-      ...(mode === 'remote' && auth.remoteProviderId ? { primaryProviderId: auth.remoteProviderId } : {}),
-    });
-
-    ctx.setContextToken(ORCHESTRATED_AUTH_ACCESSOR, new OrchestratedAuthAccessorAdapter(authorization));
   }
 
   /**
@@ -842,12 +774,13 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
    * the only credential, as for any anonymous session.
    * The owner is also recorded in the session's owner store (a Durable Object's
    * storage), so an instance rebuilt after eviction keeps refusing strangers.
-   * No-op outside that path.
+   * For its owner the session is restored if this instance has it not yet, and is
+   * from here on the request's verified session. No-op outside that path.
    */
   @Stage('checkPersistentSessionOwner')
   async checkPersistentSessionOwner() {
     const req = this.rawInput.request as unknown as Record<PropertyKey, unknown>;
-    const persistent = req[ServerRequestTokens.webTransport];
+    const persistent = req[ServerRequestTokens.webTransport] as WebStandardMcpPair | undefined;
     if (!req[ServerRequestTokens.webRequest] || !persistent || typeof persistent !== 'object') return;
 
     const { claimPersistentSession, persistentSessionCallerKey } =
@@ -856,17 +789,40 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     const callerKey = persistentSessionCallerKey(authorization);
     // A Durable Object keeps the owner in its storage, so an instance rebuilt after eviction still
     // knows it (the decision stays here; the store only remembers it).
-    const store = (persistent as { owner?: PersistentSessionOwnerStore }).owner;
+    const { owner: store, session, sessionId } = persistent;
     const claim = claimPersistentSession(persistent, callerKey, store);
-    if (claim === 'claimed') {
-      await store?.save(callerKey);
+    if (claim === 'refused') {
+      this.logger.warn(`[${this.requestId}] Persistent session refused: it was opened by another caller`);
+      // What MCP answers for a session it doesn't know: the client starts a new one.
+      this.respond(this.refusal(new SessionNotFoundError()));
       return;
     }
-    if (claim === 'owner') return;
+    if (claim === 'claimed') {
+      try {
+        await store?.save(callerKey);
+      } catch (error) {
+        this.logError(error, 'checkPersistentSessionOwner');
+        this.respond(this.refusal(new SessionStorageUnavailableError()));
+      }
+    }
 
-    this.logger.warn(`[${this.requestId}] Persistent session refused: it was opened by another caller`);
-    // What MCP answers for a session it doesn't know: the client starts a new one.
-    this.respond(this.refusal(new SessionNotFoundError()));
+    // MCP 2026-07-28 has no sessions, but a request that names one that is gone gets the same 404
+    const isSessionless = this.state.intent === 'mcp-20260728';
+    const refusal = isSessionless
+      ? session?.isGone() && new SessionNotFoundError()
+      : await session?.refusalOf(this.rawInput.request);
+    if (refusal) this.respond(this.refusal(refusal));
+    if (isSessionless) return;
+    if (authorization && sessionId !== undefined) this.recordPersistentSession(authorization, sessionId);
+  }
+
+  /** Record the persistent session of a request that presented it, as `checkAuthorization` does for a Node session. */
+  private recordPersistentSession(authorization: Authorization, sessionId: string): void {
+    const { request } = this.rawInput;
+    if (sessionIdPresentedBy(request) !== sessionId) return;
+    request[ServerRequestTokens.auth] = { ...authorization, session: { id: sessionId } };
+    const context = this.tryGetContext();
+    context?.updateAuthInfo({ extra: { ...context.authInfo.extra, sessionId } });
   }
 
   @Stage('handleWebFetch')
@@ -904,8 +860,7 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
 
       // Stateful sessions: a Durable Object threads its persistent server +
       // transport here so the GET notification stream stays open across requests.
-      const persistent = req[ServerRequestTokens.webTransport] as
-        Parameters<typeof runWebStandardMcp>[2]['persistent'] | undefined;
+      const persistent = req[ServerRequestTokens.webTransport] as WebStandardMcpPair | undefined;
 
       const response = await runWebStandardMcp(scope, webRequest, {
         serverOptions: buildScopedServerOptions(scope),

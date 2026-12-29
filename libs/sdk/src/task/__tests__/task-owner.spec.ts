@@ -1,5 +1,5 @@
 import { STATELESS_SESSION_ID } from '../../transport/transport.types';
-import { taskOwnerOf } from '../task-owner';
+import { sessionOfTaskOwner, taskOwnerOf } from '../task-owner';
 
 const ISSUER = 'https://idp.example';
 
@@ -16,6 +16,11 @@ function statelessCaller(sub: string, tenant?: string) {
 describe('the owner of a task', () => {
   it('is the session a request is served in', () => {
     expect(taskOwnerOf({ sessionId: 'session-a', clientId: 'nour' })).toBe('session-a');
+  });
+
+  it('names a session only when it is one', () => {
+    expect(sessionOfTaskOwner('session-a')).toBe('session-a');
+    expect(sessionOfTaskOwner(taskOwnerOf(statelessCaller('auth0|nour')) ?? '')).toBeUndefined();
   });
 
   it('is the signed-in caller on the stateless transport, never the shared stateless id', () => {

@@ -85,8 +85,8 @@ export interface ManagedEdgeOptions {
   outbound?: Record<string, unknown>;
   /**
    * Actions that ask the user before their request, as the plugin's `confirm` option: `{ methods?, tags?, operations?,
-   * whenUnsupported? }`. The question is an MCP elicitation: without `elicitation: { enabled: true }`, which a
-   * Cloudflare Worker can't start with, such an action is refused, or runs unasked with `whenUnsupported: 'allow'`.
+   * whenUnsupported? }`. The question is an MCP elicitation: without `elicitation: { enabled: true }`, or for a client
+   * that can't be asked, such an action is refused, or runs unasked with `whenUnsupported: 'allow'`.
    */
   confirm?: ManagedEdgeConfirmOptions;
   /**

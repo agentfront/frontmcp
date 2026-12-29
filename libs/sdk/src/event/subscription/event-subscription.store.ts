@@ -156,7 +156,7 @@ export interface EventSubscriptionStore {
     revision?: EventSubscriptionRevision,
   ): Promise<EventSubscriptionRecord | undefined>;
   /** The subscriptions whose lifetime ended at or before `now` and that are still stored. */
-  listExpired(now: number): Promise<EventSubscriptionRecord[]>;
+  listExpired(now: number, atMost?: number): Promise<EventSubscriptionRecord[]>;
   close(): Promise<void>;
 }
 
@@ -182,6 +182,8 @@ const OWNER_LOCK_SECONDS = 5;
 const OWNER_LOCK_RETRY_MS = 20;
 /** How long an expired subscription stays stored, so the expiry sweep can still tell its event. */
 const EXPIRED_RETENTION_SECONDS = 3600;
+/** How many records are read at once to find the expired ones. */
+const READ_TOGETHER = 25;
 /** Attempts at a compare-and-set before giving up on a record other writers keep changing. */
 const MAX_ATTEMPTS = 16;
 const textEncoder = new TextEncoder();
@@ -302,20 +304,28 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
   }
 
   /** The expired subscriptions the expiry index names, dropping index keys that no longer apply. */
-  async listExpired(now: number): Promise<EventSubscriptionRecord[]> {
+  async listExpired(now: number, atMost = Infinity): Promise<EventSubscriptionRecord[]> {
     const { storage } = this.options;
+    const expiryOf = (expiryKey: string) => Number(expiryKey.split(':')[1]);
     const expiryKeys = await storage.keys(`${EXPIRY_INDEX_PREFIX}*`);
-    const dueKeys = expiryKeys.filter((expiryKey) => Number(expiryKey.split(':')[1]) <= now);
-    const expired: EventSubscriptionRecord[] = [];
-    for (const expiryKey of dueKeys) {
-      const stored = await this.read(idOfIndexKey(expiryKey));
-      if (stored && isExpired(stored.record, now)) {
-        expired.push(stored.record);
-      } else {
-        await storage.delete(expiryKey);
+    const dueKeys = expiryKeys
+      .filter((expiryKey) => expiryOf(expiryKey) <= now)
+      .sort((one, other) => expiryOf(one) - expiryOf(other));
+    // By its id: each refresh of a subscription left a key of its own
+    const expired = new Map<string, EventSubscriptionRecord>();
+    for (let start = 0; start < dueKeys.length && expired.size < atMost; start += READ_TOGETHER) {
+      const keys = dueKeys.slice(start, start + READ_TOGETHER);
+      const raws = await storage.mget(keys.map((key) => RECORD_PREFIX + idOfIndexKey(key)));
+      const leftBehind: string[] = [];
+      for (const [index, key] of keys.entries()) {
+        const raw = raws[index];
+        const record = raw === null || raw === undefined ? undefined : await this.decode(raw, idOfIndexKey(key));
+        if (record && isExpired(record, now)) expired.set(record.id, record);
+        else leftBehind.push(key);
       }
+      if (leftBehind.length > 0) await storage.mdelete(leftBehind);
     }
-    return expired;
+    return [...expired.values()].slice(0, atMost);
   }
 
   /** Disconnect the storage. */

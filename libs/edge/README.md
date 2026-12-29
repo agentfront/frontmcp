@@ -54,7 +54,7 @@ What the handler does:
 - **It builds the server on the first request**, not when the module loads, since a Worker can't do I/O then, and reuses it afterwards. A failed build answers `500` (a configuration fault) or `503` with `Retry-After`, and is tried again after a delay that doubles from 1 second up to 60.
 - **It copies string bindings to `process.env`** on the first request (your `[vars]` and secrets), without replacing values already there. Other bindings, such as a KV namespace, reach tools as `this.workerEnv`.
 - **It serves** MCP at `http.entryPath` (`/` by default) and `/healthz`, and `/readyz` with `health: { readyz: { enabled: true } }`.
-- **Background tasks are off** on the edge; the server logs that and starts without them. Leave them off: the platform stops a Worker after the response, so a task of a client on protocol 2026-07-28 would stay `working`. Do the work in the call, send it to a Cloudflare Queue, or run the server on Node.
+- **Background tasks and jobs** need `runs`: each run then takes a Durable Object of its own, for at most 14 minutes. Set `runs: {}`, `tasks.storage` or `jobs.store` (D1 or a Durable Object), export `mcp.RunDurableObject` as `FrontMcpRun`, bind it as `FRONTMCP_RUNS`, and set `MCP_SESSION_SECRET`. With `sessions` and `notifications: {}`, the status, progress and log lines of a task reach the client on the stream its session has open. Without `runs`, tools run in their call, and a job with `background: true` is refused.
 - **On Deno and Bun**, which pass `fetch` a second argument of their own, the handler reads the client IP from it.
 
 ## Sessions in a Durable Object
@@ -97,13 +97,17 @@ new_sqlite_classes = ["FrontMcpSession"]
 
 If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. A deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, with or without `sessions` and in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`.
 
+A session goes on after Cloudflare evicted or redeployed its Durable Object. The object keeps what the session needs in its storage, but no token, and restores it on the owner's next request. The client opens its `GET` stream again; a notification sent in between is lost.
+
+A session without a request or an open stream for `transport.sessions.idleTimeoutMs` (30 minutes by default) is deleted, at the latest after one and a half times that. `transport.sessions.maxSessions` holds for Node servers. On a Worker the idle timeout empties what is left, and `throttle.global` or a rate limiting rule at Cloudflare slows down a caller who opens many sessions.
+
 ## Stores on KV, D1 and Durable Objects
 
 The SDK's stores take a `@frontmcp/utils` store, and three of them run on a Worker's own storage. Each finds its binding in the Worker's `env`, which the handler records on every request (`setWorkerBindings(env)`), so the config names only the store:
 
 | Store              | `type`                      | Default binding  | Consistency                                                            | Counters and compare-and-set                                                    | Expiry                                      |
 | ------------------ | --------------------------- | ---------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------- |
-| One Durable Object | `cloudflare-durable-object` | `FRONTMCP_STORE` | Strong: one instance runs every call, one at a time                    | Atomic                                                                          | Any TTL; an alarm deletes expired keys      |
+| One Durable Object | `cloudflare-durable-object` | `FRONTMCP_STORE` | Strong: one instance runs every call, one at a time                    | Atomic                                                                          | Any TTL; expired keys deleted once a minute |
 | A D1 database      | `cloudflare-d1`             | `FRONTMCP_DB`    | Strong: every statement runs on the database's primary                 | Atomic: each operation is one SQL statement                                     | Any TTL; expired rows deleted once a minute |
 | A KV namespace     | `cloudflare-kv`             | `FRONTMCP_KV`    | Eventual: a write can take 60 seconds or more to reach other locations | None: counters, conditional writes and `ttl()` throw `StorageNotSupportedError` | 60 seconds or more                          |
 
@@ -172,6 +176,30 @@ database_name = "frontmcp"
 - **Other bindings.** `{ binding: 'NAME' }` in `cloudflareKv`, `cloudflareD1` or `cloudflareDurableObject` reads another binding; `{ namespace }` / `{ database }` take the binding object itself.
 - **With `createEdgeMcp()`**, export `mcp.StorageDurableObject` and declare the bindings in `wrangler.toml` yourself.
 - **Outside a Worker request**, a store reads the `env` last recorded; call `setWorkerBindings(env)` first in a queue consumer or a Cron handler of your own.
+
+## Work that no request starts
+
+Nothing runs in a Worker between requests. With `clock`, a Cron Trigger calls the Worker's `scheduled()`, and each call does what is due: the server's duties, the runs of scheduled workflows (they need `runs` too), webhook deliveries of events that are due again, the end of expired event subscriptions, and the end of job runs whose isolate stopped.
+
+```ts
+const mcp = createEdgeMcp({
+  info: { name: 'my-worker', version: '1.0.0' },
+  apps: [MyApp],
+  clock: { store: { type: 'cloudflare-d1' } }, // or 'cloudflare-durable-object'
+});
+
+export default mcp;
+```
+
+```toml
+# wrangler.toml
+[triggers]
+crons = ["* * * * *"] # the expression of clock.cron, whose default this is
+```
+
+The store keeps which work was taken, so two calls at once do nothing twice. A duty may run 14 minutes. Work that fails is logged, holds no other up, and makes the call count as failed. `/readyz` shows the time of the last call. Use Cloudflare's paid plan: the free one gives a call 10 ms of CPU, so Cloudflare may end it before its work is done.
+
+Next to `managed`, give the bundle's refresh a trigger with an expression of its own: the clock answers only the one in `clock.cron`.
 
 ## Managed mode
 
@@ -252,7 +280,7 @@ Up to 1.11.0, such a run reported success. A run whose pull applies a bundle, or
 
 Each operation call checks the API's host first: on a Worker, `node:dns` resolves it over DNS over HTTPS, so the host must resolve publicly.
 
-`confirm` names the actions that ask the user before their request, by HTTP method, tag or operationId, as the Skilled OpenAPI plugin's [`confirm` option](https://frontmcp.dev/reference/plugins/skilled-openapi) does: `confirm: { methods: ['DELETE'] }`. The plugin checks it, so an invalid value refuses to start (`500 CONFIG_INVALID`, and the log names the field). The question is an MCP elicitation, which the server asks only with `elicitation: { enabled: true }`. On a Cloudflare Worker that setting refuses to start (`Elicitation requires distributed storage when running on Edge runtime`), so there an action `confirm` names is refused, `the user's confirmation is needed for voidInvoice, and this server can't ask for it: elicitation is disabled; nothing was sent`, or with `whenUnsupported: 'allow'` runs without asking. `load_skill` marks it with `asksForConfirmation: true`, and the audit log records what the confirmation came to. Up to 1.11.0 managed mode had no `confirm`, so every action ran without asking.
+`confirm` names the actions that ask the user before their request, by HTTP method, tag or operationId, as the Skilled OpenAPI plugin's [`confirm` option](https://frontmcp.dev/reference/plugins/skilled-openapi) does: `confirm: { methods: ['DELETE'] }`. The plugin checks it, so an invalid value refuses to start (`500 CONFIG_INVALID`, and the log names the field). The question is an MCP elicitation, which the server asks only with `elicitation: { enabled: true }`: a client on MCP 2026-07-28 that declares elicitation gets it in the result of its call, and the request goes out once the user confirms. Without that setting, or for a client that can't be asked, an action `confirm` names is refused, `the user's confirmation is needed for voidInvoice, and this server can't ask for it: elicitation is disabled; nothing was sent`, or with `whenUnsupported: 'allow'` runs without asking. `load_skill` marks it with `asksForConfirmation: true`, and the audit log records what the confirmation came to. Up to 1.11.0 managed mode had no `confirm`, so every action ran without asking.
 
 ### Pushed bundles
 
@@ -322,6 +350,7 @@ new_sqlite_classes = ["FrontMcpPushReplay"]
 | Field        | Type                                                | Description                                                                                                                                 |
 | ------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sessions`   | `{ binding? }`                                      | Keep each session in a Durable Object, bound under `binding` (default `FRONTMCP_SESSIONS`)                                                  |
+| `clock`      | `{ store, cron? }`                                  | Do the work that no request starts when a Cron Trigger calls, as above                                                                      |
 | `managed`    | `ManagedEdgeOptions`                                | Pull a Skilled OpenAPI bundle, as above                                                                                                     |
 | `skillIndex` | `{ binding?, ttlSeconds? }`, or a function of `env` | Keep the skills' search index in a KV namespace (default binding `FRONTMCP_SKILL_INDEX`), so a cold start reads it instead of rebuilding it |
 
@@ -329,23 +358,24 @@ The server never listens: `createEdgeMcp()` sets `serve: false`. Configuration f
 
 It returns:
 
-| Member                          | Description                                                                                            |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `fetch(request, env?, ctx?)`    | The Worker's request handler                                                                           |
-| `SessionDurableObject`          | The Durable Object class for `sessions`. Export it only when you use it                                |
-| `PushReplayDurableObject`       | The Durable Object class for `managed.enableWebhook`, as above                                         |
-| `scheduled(event?, env?, ctx?)` | With `managed` only: the Cron Trigger handler, which pulls the bundle and throws when it isn't applied |
-| `StorageDurableObject`          | The Durable Object class of the `cloudflare-durable-object` store, as above                            |
+| Member                          | Description                                                                                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `fetch(request, env?, ctx?)`    | The Worker's request handler                                                                                                        |
+| `SessionDurableObject`          | The Durable Object class for `sessions`. Export it only when you use it                                                             |
+| `PushReplayDurableObject`       | The Durable Object class for `managed.enableWebhook`, as above                                                                      |
+| `scheduled(event?, env?, ctx?)` | With `managed` or `clock` only: the Cron Trigger handler. It pulls the bundle, or does the clock's work, and throws when that fails |
+| `StorageDurableObject`          | The Durable Object class of the `cloudflare-durable-object` store, as above                                                         |
 
 ### `createDecoratedWorker(options)`
 
-What `frontmcp build --target cloudflare` puts in `index.js` when `frontmcp.config` sets `deployments[].sessions`, `deployments[].authStore` or `deployments[].storage`. It serves the `@FrontMcp` server the entry imported, as the build's own entry does, records each request's `env` before the server is built, and returns `fetch`, `SessionDurableObject`, `AuthStoreDurableObject` and `StorageDurableObject`.
+What `frontmcp build --target cloudflare` puts in `index.js` when `frontmcp.config` sets `deployments[].sessions`, `deployments[].authStore`, `deployments[].clock` or `deployments[].storage`. It serves the `@FrontMcp` server the entry imported, as the build's own entry does, records each request's `env` before the server is built, and returns `fetch`, `SessionDurableObject`, `AuthStoreDurableObject` and `StorageDurableObject`.
 
-| Option      | Type            | Description                                                                                                                                                     |
-| ----------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessions`  | `{ binding? }`  | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                     |
-| `authStore` | `{ binding? }`  | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
-| `bridgeEnv` | `(env) => void` | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                               |
+| Option      | Type               | Description                                                                                                                                                     |
+| ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions`  | `{ binding? }`     | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                     |
+| `authStore` | `{ binding? }`     | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
+| `clock`     | `{ store, cron? }` | Do the work that no request starts when `scheduled()` is called, which the Worker then has too                                                                  |
+| `bridgeEnv` | `(env) => void`    | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                               |
 
 The auth store is used only when `@FrontMcp` doesn't set `auth.tokenStorage` itself. Set `JWT_SECRET` as a secret too, so every isolate signs and checks tokens with the same key.
 

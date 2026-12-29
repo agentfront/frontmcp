@@ -15,6 +15,7 @@ import { DpopKey } from '@frontmcp/auth';
 import { App, createWebFetchHandler, FrontMcpInstance, LogLevel, Tool, ToolContext } from '@frontmcp/sdk';
 
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from '../session-host';
+import { type DurableObjectStorageLike } from '../session-storage';
 
 @Tool({ name: 'ping', inputSchema: {} })
 class PingTool extends ToolContext {
@@ -63,9 +64,7 @@ beforeAll(async () => {
 });
 
 /** A Durable Object's `state`, with the storage a real one keeps across instances of the same object. */
-function durableState(): {
-  storage: { get(key: string): Promise<unknown>; put(key: string, value: unknown): Promise<void> };
-} {
+function durableState(): { storage: DurableObjectStorageLike } {
   const values = new Map<string, unknown>();
   return {
     storage: {
@@ -73,6 +72,12 @@ function durableState(): {
       put: async (key, value) => {
         values.set(key, structuredClone(value));
       },
+      delete: async (keys) => {
+        for (const key of [keys].flat()) values.delete(key);
+      },
+      deleteAll: async () => values.clear(),
+      setAlarm: async () => undefined,
+      deleteAlarm: async () => undefined,
     },
   };
 }

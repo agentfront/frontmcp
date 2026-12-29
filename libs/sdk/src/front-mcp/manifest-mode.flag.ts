@@ -1,12 +1,15 @@
 import { type FrontMcpConfigType } from '../common';
 
-/** Set by `createForManifest()`: the server boots only to be read, so its lazy apps are imported at startup. */
-const MANIFEST_MODE_FLAG = '__manifestMode' as const;
+/** Set by `createForManifest()` alone: no config can name a symbol that is not exported. */
+const MANIFEST_MODE_FLAG = Symbol('manifestMode');
 
+type FlaggedConfig = { [MANIFEST_MODE_FLAG]?: true };
+
+/** The server boots only to be read: its lazy apps are imported at startup, and it opens no store. */
 export function markManifestMode(config: FrontMcpConfigType): void {
-  (config as Record<string, unknown>)[MANIFEST_MODE_FLAG] = true;
+  (config as FlaggedConfig)[MANIFEST_MODE_FLAG] = true;
 }
 
 export function isManifestMode(metadata: object): boolean {
-  return (metadata as Record<string, unknown>)[MANIFEST_MODE_FLAG] === true;
+  return (metadata as FlaggedConfig)[MANIFEST_MODE_FLAG] === true;
 }

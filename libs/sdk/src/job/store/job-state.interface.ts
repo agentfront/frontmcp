@@ -19,9 +19,12 @@ export interface JobRunProgress {
   message?: string;
 }
 
-/** The process that runs a run, and the id it keeps its heartbeat under in the store. */
+/** Where a run runs: as its job asks for, or in a Durable Object, as the background runs of a Cloudflare Worker do. */
+export type JobRunRunner = JobRunner | 'durable-object';
+
+/** The process, or the Durable Object, that runs a run, and the id it is alive under in the store. */
 export interface JobRunnerInfo {
-  kind: JobRunner;
+  kind: JobRunRunner;
   id: string;
   pid: number;
   hostname?: string;
@@ -32,6 +35,8 @@ export interface JobCleanupPending {
   runner: JobRunnerInfo;
   /** When `runner` took the cleanup on. */
   since: number;
+  /** How often it was taken over from an isolate of a Worker that stopped. */
+  takeovers?: number;
 }
 
 export interface JobRunRecord {
@@ -102,6 +107,12 @@ export interface WorkflowRunRecord extends JobRunRecord {
   >;
 }
 
+/** What must still hold of an unfinished run for a write to it, checked in the same step as the write. */
+export interface UnfinishedRunCondition {
+  /** The run is still this runner's: neither taken over nor started by another one meanwhile. */
+  ifRunner?: JobRunnerInfo;
+}
+
 export interface JobStateStore {
   /** Store a new run at revision 1. */
   createRun(record: JobRunRecord | WorkflowRunRecord): Promise<void>;
@@ -110,10 +121,14 @@ export interface JobStateStore {
   /** Merge `updates` into the run (never its `runId`), bump its revision and stamp `updatedAt`; an unknown run is ignored. */
   updateRun(runId: string, updates: Partial<JobRunRecord | WorkflowRunRecord>): Promise<void>;
   /**
-   * {@link updateRun}, unless the run already ended (a state of {@link FINISHED_JOB_STATES}), in one atomic step;
-   * resolves to whether it wrote. A store without it is read, then written.
+   * {@link updateRun}, unless the run already ended (a state of {@link FINISHED_JOB_STATES}) or `condition` no longer
+   * holds, in one atomic step; resolves to whether it wrote. A store without it is read, then written.
    */
-  updateUnfinishedRun?(runId: string, updates: Partial<JobRunRecord | WorkflowRunRecord>): Promise<boolean>;
+  updateUnfinishedRun?(
+    runId: string,
+    updates: Partial<JobRunRecord | WorkflowRunRecord>,
+    condition?: UnfinishedRunCondition,
+  ): Promise<boolean>;
   getRun(runId: string): Promise<JobRunRecord | WorkflowRunRecord | null>;
   listRuns(opts?: {
     jobId?: string;
@@ -136,6 +151,8 @@ export interface JobStateStore {
   isRunnerAlive?(runnerId: string): Promise<boolean>;
   /** True for the one caller that claims an orphaned run, so only one process ends it and runs its cleanup. */
   claimRun?(runId: string): Promise<boolean>;
+  /** Up to `limit` runs whose runner, or whose cleanup's runner, has no heartbeat left, without reading the others. */
+  listAbandonedRuns?(limit: number): Promise<(JobRunRecord | WorkflowRunRecord)[]>;
   /**
    * Replace a run's `cleanupPending` with `next` (none when undefined) while it is still `expected` (the same runner
    * id and `since`), in one atomic step; resolves to whether it wrote. One process takes a gone runner's cleanup over

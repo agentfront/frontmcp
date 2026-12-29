@@ -58,6 +58,75 @@ class Server {}
 class Server {}
 ```
 
+The keys start with `mcp:elicit:<hash of info.name>:`, so servers of different names on one Redis, SQLite or Cloudflare
+store keep their elicitations apart, and all instances of a deployment need the same `info.name`. A `keyPrefix` you set in
+`redis` is used as it is, except the default `mcp:` (BC2-365).
+
+### On Cloudflare Workers
+
+`elicitation: { enabled: true }` needs no store on a Worker, unless a question must outlive its request:
+
+| Client                                                                      | What the Worker needs                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| On MCP 2026-07-28, with elicitation                                         | Nothing: the question is in the result of the call, and the client calls again with the answer. Set `VAULT_SECRET` (else `JWT_SECRET` is used), so every isolate accepts it                                                                     |
+| On an older version, with elicitation                                       | `sessions: {}` on the Cloudflare deployment in `frontmcp.config`: the question goes out on the stream of the call, and the answer reaches the Durable Object that holds the session                                                             |
+| Without elicitation                                                         | The same `sessions`; or, for a signed-in caller, a store the isolates share: `elicitation.redis` (Upstash too), or `persistent.storage` in D1 or a Durable Object. Else the call fails with `ELICITATION_NOT_SUPPORTED`, which names these ways |
+| Any, for a [persistent question](#persistent-questions-outlive-the-session) | `persistent.storage` in D1 or a Durable Object, and a signed-in caller or a session                                                                                                                                                             |
+
+```typescript
+@FrontMcp({
+  info: { name: 'my-worker', version: '1.0.0' },
+  apps: [MyApp],
+  http: { auth: { people: 'loopback-token' } },
+  elicitation: {
+    enabled: true,
+    // or { type: 'cloudflare-durable-object', cloudflareDurableObject: { binding: 'FRONTMCP_STORE' } }
+    persistent: { storage: { type: 'cloudflare-d1', cloudflareD1: { binding: 'FRONTMCP_DB' } } },
+  },
+})
+class Server {}
+```
+
+`storage: { d1: {} }` or `storage: { durableObject: {} }` on the Cloudflare deployment in `frontmcp.config` adds the
+binding to `wrangler.toml`. Without it the Worker does not start: `the cloudflare-d1 store cannot be opened`, with the
+name of the binding. The store takes the options of `tasks.storage`. Cloudflare KV and Upstash are refused for
+persistent questions: neither changes a value in one step, so an answer could count twice.
+
+- **The secret:** in production the Worker does not start with such a store until `MCP_SESSION_SECRET` (or
+  `MCP_ELICITATION_SECRET`) is set (`npx wrangler secret put MCP_SESSION_SECRET`). It encrypts the questions, answers and
+  sign-ins in the store, so nobody who can write to the database can answer or sign in as another. In development the
+  server warns.
+- **Several servers on one store** keep their questions apart by `info.name`. Two servers of one name, such as staging
+  and production, need `cloudflareD1: { keyPrefix: 'staging:' }`, or `cloudflareDurableObject: { name: 'staging' }`. A
+  `keyPrefix` beside `type` fails startup.
+
+**Signing a person in to the inbox of a Worker.** A Worker has no terminal, and its stderr is a log, so it prints no
+link and no startup token, whatever `inboxLinks` and `startupToken` say (`printQuestionInboxLink()` fails with
+`ElicitationNotSupportedError`). This holds for every edge runtime. A tool sends the caller's person a one-time code by a
+channel of its own, a mail or a chat message, and never returns it to the client:
+
+```typescript
+import { LoopbackTokenAuth, questionSubjectOf, Tool, ToolContext, z } from '@frontmcp/sdk';
+
+@Tool({ name: 'send_inbox_link', inputSchema: {}, outputSchema: { expiresAt: z.number() } })
+class SendInboxLinkTool extends ToolContext {
+  async execute() {
+    const subject = questionSubjectOf(this.tryGetContext()?.authInfo);
+    const { code, expiresAt } = await this.get(LoopbackTokenAuth).issueCode({ subject });
+    const link = `https://my-worker.example.com/_frontmcp/people/login?code=${code}&next=/_frontmcp/inbox`;
+    await this.get(MAILER).sendToCaller(link);
+    return { expiresAt };
+  }
+}
+```
+
+The codes and the people's sessions are kept beside the questions, in the same D1 database or Durable Object, so a code
+made at one isolate signs the person in at another, once, and a deployment signs nobody out. Only digests of them are
+stored, encrypted with the secret above. A code lasts a minute;
+`http: { auth: { people: { mode: 'loopback-token', codeTtlMs: 600_000 } } }` gives a mail ten, the most. `createCode()`
+fails here, since only one isolate would know its code, and so does `people: { store: false }`, at startup. On a Worker
+with no such store, `issueCode()` fails and names the setting.
+
 ## ElicitationOptionsInput
 
 ```typescript
@@ -182,17 +251,19 @@ class InboxLinkTool extends ToolContext {
   and opens no other people page. The caller gets only `{ expiresAt }`: a code in a tool result would let the agent sign
   in and approve its own question. Another subject gets an empty inbox and `404` for any question id; a person signed in
   with the startup token gets `401`. An app that reaches its people another way (email, a chat) can make the code
-  itself with `LoopbackTokenAuth.createCode({ subject })` and must send it to the person only.
+  itself with `await LoopbackTokenAuth.issueCode({ subject })` (or `createCode({ subject })`, which does not wait for a
+  store and so does not work with questions in D1 or a Durable Object) and must send it to the person only.
 - **Where the link is printed (`persistent.inboxLinks`):** whoever reads the link can answer the caller's questions,
   the agent included. `'terminal'` (default) prints it on stderr only while stderr is a terminal; with stderr going to a
   pipe or a file (a stdio MCP client's log, `frontmcp dev --stdio`'s bridge log, an agent that started the server and
   reads its output, a log collector) `printQuestionInboxLink()` fails with `ElicitationNotSupportedError` and prints
   nothing. `'stderr'` prints it there anyway (stderr only the person reads, such as `docker logs` on their machine);
-  `'off'` never prints, for apps that send `createCode({ subject })` codes themselves. An agent that runs commands as the
+  `'off'` never prints, for apps that send `issueCode({ subject })` codes themselves. An agent that runs commands as the
   OS user of the server can read its terminal, its store and its environment, and so answer its own questions whatever
   this setting: give such an agent no persistent approvals, or run the server as another user.
 - **The inbox (`auth: 'subject'` routes):** `GET /_frontmcp/inbox` (a page), `GET /_frontmcp/questions` (JSON,
-  `no-store`), `GET /_frontmcp/questions/events` (SSE of the same view, updated on every change),
+  `no-store`), `GET /_frontmcp/questions/events` (SSE of the same view, updated on every change; with questions in D1 or
+  a Durable Object the stream gives the current view and ends, and the page asks again every 3 seconds),
   `POST /_frontmcp/questions/:id/answer` with `{ "action": "accept" | "decline" | "cancel", "content"?: {...} }`. They run
   through the `http:route` flow, so the answer route gets the same-origin check (`403` from another site). An accept is
   validated against the question's schema (`400`); a second answer gets `409`.
@@ -208,21 +279,25 @@ class InboxLinkTool extends ToolContext {
   SQLite store, checks the store before it hands the answer over), it fails with `QuestionPendingError` (`408`) and the
   answer waits for the next call that asks the same key. When a newer call of the subject asks while one waits, the newer one
   waits for it and the older fails with `QuestionSupersededError`. Each answer is handed to one call only.
-- **Storage:** `persistent.storage` (memory, redis or sqlite), else `elicitation.redis`, else the server's `redis`, else
+- **Storage:** `persistent.storage` (memory, redis, sqlite, D1 or a Durable Object), else `elicitation.redis`, else the server's `redis`, else
   its `sqlite`, else `questions.sqlite` in `$FRONTMCP_HOME` (`~/.frontmcp`, made owner-only). Serverless needs one
-  named. An edge runtime cannot keep questions (`redis` needs a TCP connection, `sqlite` a local file, and `memory`
-  ends with the isolate), so `elicitation.persistent` fails startup there with `InvalidQuestionStoreError`
-  (`it is not available on an edge runtime ...`); run the server on Node.js to use it. A `persistent.storage` that
-  names Redis, with neither `elicitation.redis` nor the server's `redis` set, keeps the elicitation state too (under
-  `mcp:elicit:`) unless `elicitation.store` is `false`; with the server's `sqlite` set, the elicitation state stays there.
+  named. On Cloudflare Workers it is D1 or a Durable Object (see [On Cloudflare Workers](#on-cloudflare-workers)). An
+  edge runtime keeps no question in `redis` (it needs a TCP connection), in `sqlite` without a driver of its own (a
+  local file) or in `memory` (it ends with the isolate), so those fail startup there with `InvalidQuestionStoreError`
+  (`it is not available on an edge runtime ...`). A `persistent.storage` that names Redis, or on an edge runtime D1 or a
+  Durable Object, with neither `elicitation.redis` nor the server's `redis` set, keeps the elicitation state too unless `elicitation.store` is `false`; with the server's `sqlite` set, the elicitation state stays there.
   `elicitation.store: false` keeps only the elicitation state in memory (it takes no `elicitation.redis` beside it);
   the questions keep following `persistent.storage`. In the browser build, persistent questions need
   `storage: { type: 'memory' }`: any other store fails startup with `BrowserStoreUnavailableError`. With `MCP_ELICITATION_SECRET` (or `MCP_SESSION_SECRET` /
   `MCP_SERVER_SECRET`) set, questions and answers are encrypted at rest (AES-256-GCM with a key derived from the secret
   and the subject, storage keys are HMACs); without one they are kept in the clear, so the default file is refused when
-  the group or others could read it or replace it. Changing the secret drops the waiting questions (they expire with
+  the group or others could read it or replace it, and D1 or a Durable Object fails startup in production. Changing the secret drops the waiting questions (they expire with
   their TTL). An answer nobody took is dropped with its question when `ttlMs` passes. An invalid `persistent` fails
   startup with `InvalidQuestionStoreError`.
+- **A waiting call on a Worker:** it reads its question again every 5 seconds, so it gets an answer given at another
+  isolate within that time. Waiting takes no CPU time, but each read is a query of the request, and the plan of the
+  account limits those: keep `ttl` short (a minute), and let the client call again. When the platform or the client ends
+  the request first, the question stays, the person still answers it, and the next call with its key gets the answer.
 - `persist.ttlMs` must be longer than the call's `ttl`; URL mode cannot be persisted (`INVALID_INPUT`).
 - **Who is woken.** A change to a question (asked, answered, taken) wakes only the call waiting on that question, in any
   process on the storage, through a topic of its own named by the question's storage key (digests, so neither the
@@ -267,15 +342,14 @@ class Server {}
 - `load_skill` marks each action that asks with `asksForConfirmation: true`.
 - The skill audit log records what the confirmation came to on each call's `http-call-*` record, as `confirmation`:
   `not_required`, `confirmed`, `skipped`, `declined` or `unanswered`. See `skill-audit-log`.
-- On a Cloudflare Worker, `elicitation: { enabled: true }` refuses to start without a distributed store, so a managed
-  Worker's `confirm` (`createEdgeMcp({ managed: { confirm } })`) refuses the actions it names, or runs them unasked
-  with `'allow'`. See `deploy-to-cloudflare-skills-only`.
+- A managed Worker's `confirm` (`createEdgeMcp({ managed: { confirm } })`) asks the same way with
+  `elicitation: { enabled: true }`. See `deploy-to-cloudflare-skills-only`.
 
 ## Notes
 
 - When `enabled: false` (default), `this.elicit()` is not available — keeps resource overhead low
 - When enabled, tool output schemas are automatically extended with elicitation fallback type
-- Use Redis storage for production/multi-instance deployments
+- Use Redis storage for production/multi-instance deployments; on Cloudflare Workers, see [On Cloudflare Workers](#on-cloudflare-workers)
 - The `elicitation:request` and `elicitation:result` flows (and their `ElicitationRequestHook` / `ElicitationResultHook` plugin hooks) run on every transport, including the in-process client of `connect()` / `createDirect()`; an unanswered question fails with `ElicitationTimeoutError` there too, and one that the client answers with a JSON-RPC error fails with that error at once
 - Not all MCP clients support elicitation — handle gracefully when `this.elicit()` returns `undefined`
 
@@ -321,16 +395,18 @@ frontmcp dev
 
 ## Troubleshooting
 
-| Problem                                              | Cause                                                                       | Solution                                                                                            |
-| ---------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `this.elicit is not a function`                      | Elicitation is not enabled in the server configuration                      | Set `elicitation: { enabled: true }` in the `@FrontMcp` decorator                                   |
-| `this.elicit()` returns `undefined` immediately      | The connected MCP client does not support elicitation                       | Check client capabilities; provide a fallback code path for unsupported clients                     |
-| Elicitation works locally but fails in production    | In-memory store loses state across multiple server instances                | Configure `elicitation.redis` to share elicitation state via Redis                                  |
-| User sees raw JSON instead of a form                 | The MCP client renders the `requestedSchema` as raw data rather than a form | Use standard JSON Schema types (`boolean`, `string`, `enum`) that clients can render as UI controls |
-| Tool hangs indefinitely waiting for user response    | No timeout configured and user never responds                               | Implement a timeout or cancellation mechanism in the tool logic to handle non-responsive users      |
-| `QuestionPendingError` from a persistent question    | The call stopped waiting before anyone answered                             | Answer in the inbox, then call again with the same `persist.key`: that call gets the answer         |
-| The inbox is empty for the person                    | They signed in for another caller                                           | Open the link `printQuestionInboxLink(this)` printed for a call of the caller that asked            |
-| `printQuestionInboxLink()`: stderr is not a terminal | `inboxLinks: 'terminal'` and the server's stderr is a pipe or a file        | Run the server in a terminal, or set `inboxLinks: 'stderr'` when only the person reads that output  |
+| Problem                                                                   | Cause                                                                             | Solution                                                                                                                    |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `this.elicit is not a function`                                           | Elicitation is not enabled in the server configuration                            | Set `elicitation: { enabled: true }` in the `@FrontMcp` decorator                                                           |
+| `this.elicit()` returns `undefined` immediately                           | The connected MCP client does not support elicitation                             | Check client capabilities; provide a fallback code path for unsupported clients                                             |
+| Elicitation works locally but fails in production                         | In-memory store loses state across multiple server instances                      | Configure `elicitation.redis` to share elicitation state via Redis                                                          |
+| User sees raw JSON instead of a form                                      | The MCP client renders the `requestedSchema` as raw data rather than a form       | Use standard JSON Schema types (`boolean`, `string`, `enum`) that clients can render as UI controls                         |
+| `ELICITATION_NOT_SUPPORTED` on a Worker: no store that keeps the question | The client has no elicitation, and the Worker neither sessions nor a shared store | Add `sessions: {}` to the Cloudflare deployment, or name `elicitation.redis` or a D1 or Durable Object `persistent.storage` |
+| Tool hangs indefinitely waiting for user response                         | No timeout configured and user never responds                                     | Implement a timeout or cancellation mechanism in the tool logic to handle non-responsive users                              |
+| `QuestionPendingError` from a persistent question                         | The call stopped waiting before anyone answered                                   | Answer in the inbox, then call again with the same `persist.key`: that call gets the answer                                 |
+| The inbox is empty for the person                                         | They signed in for another caller                                                 | Open the link `printQuestionInboxLink(this)` printed for a call of the caller that asked                                    |
+| `printQuestionInboxLink()`: an edge runtime has no terminal               | The stderr of an edge runtime is a log                                            | Send the person a code yourself, of the method the error names: `issueCode({ subject })` or `createCode({ subject })`       |
+| `printQuestionInboxLink()`: stderr is not a terminal                      | `inboxLinks: 'terminal'` and the server's stderr is a pipe or a file              | Run the server in a terminal, or set `inboxLinks: 'stderr'` when only the person reads that output                          |
 
 ## Examples
 

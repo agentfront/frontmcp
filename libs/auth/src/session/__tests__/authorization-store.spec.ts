@@ -8,6 +8,7 @@ import {
   generatePkceChallenge,
   InMemoryAuthorizationStore,
   isGrantRedeemedError,
+  keepAuthUiCsrf,
   RedisAuthorizationStore,
   verifyPkce,
   type AuthorizationCodeRecord,
@@ -248,6 +249,15 @@ describe('InMemoryAuthorizationStore', () => {
       await store.deletePendingAuthorization(record.id);
       const result = await store.getPendingAuthorization(record.id);
       expect(result).toBeNull();
+    });
+
+    it('keeps the CSRF token of a sign-in page, and the one the record already has', async () => {
+      const record = makePendingRecord(store);
+      await keepAuthUiCsrf(store, record, 'first');
+      expect((await store.getPendingAuthorization(record.id))?.authUiCsrf).toBe('first');
+
+      await keepAuthUiCsrf(store, record, 'second');
+      expect((await store.getPendingAuthorization(record.id))?.authUiCsrf).toBe('first');
     });
 
     it('should return null for expired pending authorization', async () => {

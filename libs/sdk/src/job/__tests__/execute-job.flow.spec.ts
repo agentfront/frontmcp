@@ -166,6 +166,20 @@ class RevocableJob extends JobContext {
   }
 }
 
+@Job({
+  name: 'checked_retry_job',
+  inputSchema: {},
+  outputSchema: { attempt: z.number() },
+  retry: { maxAttempts: 2, backoffMs: 1 },
+  permissions: [{ action: 'execute', custom: () => revocableRule(++revocableChecks) }],
+})
+class CheckedRetryJob extends JobContext {
+  async execute() {
+    if (this.attempt === 1) throw new Error('attempt 1 failed');
+    return { attempt: this.attempt };
+  }
+}
+
 @Job({ name: 'cached_job', inputSchema: {}, outputSchema: { cached: z.boolean() } })
 class CachedJob extends JobContext {
   async execute(): Promise<{ cached: boolean }> {
@@ -377,6 +391,7 @@ class WhoAmIFlow {}
     FlakyJob,
     GuardedJob,
     RevocableJob,
+    CheckedRetryJob,
     CachedJob,
     StaleCacheJob,
     PaddedCacheJob,
@@ -874,6 +889,55 @@ describe('jobs:execute-job flow (#700)', () => {
     expect(trace).toContain('step:count_flow/first:in-run');
   });
 
+  it.each([
+    ['runs once the check admits it', true, ['running', 'retrying', 'running', 'completed']],
+    ['was never running when the check denies it', false, ['running', 'retrying', 'failed']],
+  ])('shows a retry as waiting while its permission is checked: it %s', async (_, isAllowed, expected) => {
+    const told: unknown[] = [];
+    const notifying = new JobExecutionManager(new MemoryJobStateStore(), scope.logger, async ({ state }) => {
+      told.push(state);
+    });
+    let answer: (isAllowed: boolean) => void = () => undefined;
+    const isAsked = new Promise<void>((asked) => {
+      // The submission and the first attempt ask before the retry does
+      revocableRule = (check) => {
+        if (check < 3) return true;
+        asked();
+        return new Promise<boolean>((resolve) => (answer = resolve));
+      };
+    });
+    revocableChecks = 0;
+    const { runId } = await notifying.executeJob(jobNamed('checked_retry_job'), {}, { background: true });
+
+    await isAsked;
+    await expect(notifying.getStatus(runId)).resolves.toMatchObject({ state: 'retrying', attempt: 1 });
+    answer(isAllowed);
+    await waitForRunOf(notifying, runId);
+
+    expect(told).toEqual(expected);
+    revocableRule = () => true;
+  });
+
+  it('tells the start of each later attempt, with its number, as the record shows it', async () => {
+    const told: string[] = [];
+    const store = new MemoryJobStateStore();
+    const notifying = new JobExecutionManager(store, scope.logger, async ({ type, runId, state, attempt }) => {
+      const record = await store.getRun(String(runId));
+      if (type === 'job:status') told.push([state, attempt ?? '-', record?.state, record?.attempt].join(' '));
+    });
+
+    await notifying.executeJob(jobNamed('flaky_job'), {});
+
+    expect(told).toEqual([
+      'running - running 1',
+      'retrying 1 retrying 1',
+      'running 2 running 2',
+      'retrying 2 retrying 2',
+      'running 3 running 3',
+      'completed - completed 3',
+    ]);
+  });
+
   it('runs every step of a background workflow of a manager without a scope in one context for the caller session', async () => {
     const workflow = scope.workflows?.findByName('whoami_flow');
     const jobs = scope.jobs;
@@ -951,11 +1015,13 @@ describe('jobs:execute-job flow (#700)', () => {
     await expect(recorder.getStatus(result.runId)).resolves.toEqual(expect.objectContaining({ logs }));
   });
 
-  it("fails a completed job's run with the store's error, not by running the job again, when the store keeps failing", async () => {
+  it("fails a completed job's run, not by running the job again, when the store keeps failing", async () => {
     const recorder = new JobExecutionManager(new FailingCompletionStore(2), scope.logger);
 
-    await expect(recorder.executeJob(jobNamed('send_job'), {})).rejects.toThrow('the run store is unavailable');
+    await expect(recorder.executeJob(jobNamed('send_job'), {})).rejects.toMatchObject({ code: 'JOB_RESULT_NOT_KEPT' });
     expect(sendRuns).toBe(1);
+    const [run] = await recorder.listRuns({ jobId: 'send_job' });
+    expect(run).toMatchObject({ state: 'failed', attempt: 1, logs: [] });
   });
 
   it('records a thrown non-Error value as an Error', async () => {

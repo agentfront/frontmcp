@@ -1,6 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { EventDeliveryErrorCategorySchema, MCP_SUBSCRIPTION_ID_HEADER } from '@frontmcp/protocol';
 import {
+  getAsyncContextMode,
   outboundFailureCategory,
   sendOutboundRequest,
   signingKeyOf,
@@ -8,16 +9,17 @@ import {
   type OutboundResult,
 } from '@frontmcp/utils';
 
-import { Flow, FlowBase, FlowHooksOf, type FlowPlan, type FlowRunOptions } from '../../common';
+import { Flow, FlowBase, FlowHooksOf, type EventEntry, type FlowPlan, type FlowRunOptions } from '../../common';
 import { isWorkloadOwned } from '../../common/utils/workload-owner.utils';
 import { isLongLivedProcess } from '../../duty/lease-store';
+import { outlasts } from '../../provider/provider.lifecycle';
 import {
   type EventDeliveryOutcome,
   type EventDeliveryRecord,
   type EventDeliveryTarget,
 } from '../delivery/event-outbox';
 import { eventOutboundTargetOptions } from '../event-outbound';
-import { reauthorizeOwner, type EventReauthorization } from '../event-reauthorization';
+import { hasReauthorization, reauthorizeOwner, type EventReauthorization } from '../event-reauthorization';
 import type EventRegistry from '../event.registry';
 import {
   accessRevokedError,
@@ -182,10 +184,11 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
   }
 
   /**
-   * Check a WAG principal's entry before each attempt, as a publish does: one no longer live ends the subscription and
-   * drops the delivery; a registry that cannot be read sends nothing and keeps the delivery until the check is made.
-   * The subscription is then read again, and the delivery is sent only while it is still the revision that was checked.
-   * So is one of a person an ID-JAG named, since the check of `loadSubscription` may have waited for the host.
+   * Check a WAG principal's entry before each attempt, and any owner against the event's `authorities` and `authorize()`
+   * before a retry or once these are due again: time has passed since the publish that queued the delivery. A refusal
+   * ends the subscription and drops the delivery; a check that cannot be made sends nothing and keeps the delivery until
+   * it is. The subscription is then read again, and the delivery is sent only while it is still the revision that was
+   * checked. So is one of a person an ID-JAG named, since the check of `loadSubscription` may have waited for the host.
    */
   @Stage('checkOwner')
   async checkOwner() {
@@ -193,8 +196,9 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     if (this.state.outcome || !subscription) return;
     const { subscriber } = subscription;
     const waited = this.input.delivery.ownerWaitSince !== undefined || subscriber.idJagEntry !== undefined;
-    if (!isWorkloadOwned(subscriber) && !waited) return;
-    const check = await this.checkAccess(subscription);
+    const event = this.eventToCheck(subscription);
+    if (!event && !isWorkloadOwned(subscriber) && !waited) return;
+    const check = await this.checkAccess(subscription, event);
     if (check.outcome === 'failed') {
       this.logger.warn(`checkOwner: the access of subscription ${subscription.id} could not be checked`, check.error);
       this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
@@ -237,17 +241,23 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     });
   }
 
-  /** POST the stored body, unchanged, through the hardened request. */
+  /** POST the stored body, unchanged, through the hardened request; not after the lease, when it may be made again. */
   @Stage('send')
   async send() {
     if (this.state.outcome) return;
     const { webhook } = this.events.config;
+    const { body, leaseUntil } = this.input.delivery;
+    const leftMs = leaseUntil - Date.now();
+    if (leftMs <= 0) {
+      this.state.set('outcome', { result: 'waiting', reason: 'owner-unchecked' });
+      return;
+    }
     const answer = await sendOutboundRequest({
       url: this.state.required.target.url,
       method: 'POST',
       headers: this.state.required.headers,
-      body: this.input.delivery.body,
-      timeoutMs: webhook.delivery.timeoutMs,
+      body,
+      timeoutMs: Math.min(webhook.delivery.timeoutMs, leftMs),
       signal: this.input.signal,
       ...eventOutboundTargetOptions(webhook.unsafeAllowLocalCallbacks),
     });
@@ -323,19 +333,54 @@ export default class EventDeliverFlow extends FlowBase<typeof name> {
     return Math.min(failingForMs, outbox.failingForMs(delivery)) >= FEW_FAILURES_MS;
   }
 
+  /** Whether the last check of a subscription's owner is older than `reauthorizeEveryMs`. */
+  private isCheckDue({ lastAuthorizedAt }: EventSubscriptionRecord): boolean {
+    return Date.now() - lastAuthorizedAt > this.events.config.subscriptions.reauthorizeEveryMs;
+  }
+
+  /** The event whose own checks an attempt asks: on each retry, and on any attempt once they are due; else undefined. */
+  private eventToCheck(subscription: EventSubscriptionRecord): EventEntry | undefined {
+    if (this.input.delivery.attempt === 0 && !this.isCheckDue(subscription)) return undefined;
+    const event = this.events.findByName(subscription.eventName);
+    if (!event) return undefined;
+    return hasReauthorization(this.scope, event, event.create({}).authorize !== undefined) ? event : undefined;
+  }
+
   /**
-   * The owner's WAG entry; after a wait for it, once `reauthorizeEveryMs` passed, the event's own checks too, in a
-   * request of the owner.
+   * The owner's WAG entry, and with `event` its own checks too, in a request of the owner. Where these cannot be made,
+   * as by an `authorize()` that needs the owner's token, the last ones hold until they are due again.
    */
-  private async checkAccess(subscription: EventSubscriptionRecord): Promise<EventReauthorization> {
+  private async checkAccess(
+    subscription: EventSubscriptionRecord,
+    event: EventEntry | undefined,
+  ): Promise<EventReauthorization> {
     const now = Date.now();
-    const isDue = now - subscription.lastAuthorizedAt > this.events.config.subscriptions.reauthorizeEveryMs;
-    const waited = this.input.delivery.ownerWaitSince !== undefined;
-    const event = waited && isDue ? this.events.findByName(subscription.eventName) : undefined;
-    const check = await reauthorizeOwner({ scope: this.scope, record: subscription, event });
-    if (event && check.outcome === 'granted') {
+    const isDue = this.isCheckDue(subscription);
+    const check = await this.askInTime(subscription, event);
+    if (event && !isDue && check.outcome === 'failed') {
+      return reauthorizeOwner({ scope: this.scope, record: subscription, event: undefined });
+    }
+    if (event && isDue && check.outcome === 'granted') {
       await this.subscriptions.store.update(subscription.id, { lastAuthorizedAt: now }, subscription);
     }
+    return check;
+  }
+
+  /**
+   * Ask the owner's entry and the event's checks, which have as long to answer as a callback: no answer in time counts as
+   * a check that cannot be made. Without an async context they have no limit, as in `EventOutbox`.
+   */
+  private async askInTime(
+    subscription: EventSubscriptionRecord,
+    event: EventEntry | undefined,
+  ): Promise<EventReauthorization> {
+    const { timeoutMs } = this.events.config.webhook.delivery;
+    let check: EventReauthorization = { outcome: 'failed', error: `no answer within ${timeoutMs} ms` };
+    const ask = async () => {
+      check = await reauthorizeOwner({ scope: this.scope, record: subscription, event });
+    };
+    if (getAsyncContextMode() === 'native') await outlasts(ask, timeoutMs);
+    else await ask();
     return check;
   }
 

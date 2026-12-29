@@ -57,7 +57,15 @@ import { workspaceRoot } from './helpers/browser-bundle';
 // Then +61 KB: one order for checking a value with a JSON Schema, with a count of its reads, and 11 KB of room
 // Then +32 KB: remote answers whose schema can't be checked (+3 KB), and 0.1 % over the highest value of Linux CI, which
 // measured 25,696,984: its runs of the same files differ by some KB
-const LIVE_HEAP_MAX_BYTES = 25_726_000;
+// Then +33 KB: a session on a Worker that goes on after a restart, and 0.1 % over the highest value of Linux CI, which
+// measured 25,733,008
+// Then +75 KB: questions, events, jobs and idempotent results in a Worker's stores (+52 KB), and files in it (+21 KB)
+// Then +39 KB: used DPoP proofs and uploads in a store all instances read, and the refusal of a script as a job
+// Then +102 KB: background runs on a Worker, with headroom: Linux CI measured 58 KB above the budget before
+// Then +36 KB: work that the clock of a Worker does in each part of a server, and messages for a session held elsewhere
+// Then +110 KB: the same, as Linux CI measures 250 KB more than a Mac: 60 KB of headroom over its highest value,
+// 26,058,704, and 2 KB for work of the clock that fails
+const LIVE_HEAP_MAX_BYTES = 26_121_000;
 // 16 MiB, the official SDK's and V8's default, after the full GC of this measurement too: since the GC that grows
 // the young generation to 8 MiB semi-spaces, 6.3 MB survives, under the 8 MiB that would double it again (#948)
 // Then 32 MiB: what survives that GC now sits at the 8 MiB edge, so V8 doubles it on some runs (2 of 6 on main)
@@ -112,7 +120,15 @@ const NEW_SPACE_BEFORE_GC_MAX_BYTES = 16_777_216;
 // Then +51 KB: one order for checking a value with a JSON Schema, with a count of its reads, and 10 KB of room
 // Then +21 KB: remote answers whose schema can't be checked (+3 KB), and 0.1 % over the highest value of Linux CI, which
 // measured 20,013,712: its runs of the same files differ by some KB
-const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_037_000;
+// Then +14 KB: a session on a Worker that goes on after a restart, and 0.1 % over the highest value of Linux CI, which
+// measured 20,030,400
+// Then +76 KB: questions, events, jobs and idempotent results in a Worker's stores (+59 KB), and files in it (+17 KB)
+// Then +43 KB: used DPoP proofs and uploads in a store all instances read, and the refusal of a script as a job
+// Then +80 KB: background runs on a Worker, with headroom: Linux CI measured 39 KB above the budget before
+// Then +35 KB: the same (+5 KB), while the clock and the sender of those messages load on first use, and headroom: some
+// runs measure 30 KB more than others
+// Then +20 KB: 60 KB of headroom over the highest value of Linux CI, 20,243,008
+const REQUIRE_LIVE_HEAP_MAX_BYTES = 20_305_000;
 // The modules each loads, measured: one more eager package or chunk fails here (#1623). Then 25 and 29: the MCP SDK
 // and zod run from bundles, and the Node server from @frontmcp/protocol's own transport (#948, #951)
 const REQUIRE_MODULES_MAX = 25;

@@ -1,6 +1,7 @@
 import { internalZ as z } from '@frontmcp/lazy-zod';
 
-import { redisOptionsSchema, sqliteOptionsSchema, type RedisOptionsInput, type SqliteOptionsInput } from '../types';
+import { type RedisOptionsInput, type SqliteOptionsInput } from '../types';
+import { sharedStoreOrMemorySchema, type CloudflareStoreOptions } from './shared-store.metadata';
 
 /** The `tools/call` request `_meta` key a client sends its idempotency key in. */
 export const IDEMPOTENCY_KEY_META = 'frontmcp/idempotency-key';
@@ -23,16 +24,19 @@ export type ToolIdempotency = boolean | { ttl?: number };
 /** `@FrontMcp({ idempotency })`: where the results of `idempotent` tools are kept, and for how long. */
 export interface IdempotencyOptions {
   /**
-   * Where results are kept: Redis, or a SQLite file the processes on one machine share. Without one, the top-level
-   * `redis`, then the top-level `sqlite`, then memory (this process only). `false` keeps them in memory.
+   * Where results are kept: Redis, a SQLite file the processes on one machine share, or on Cloudflare Workers a D1
+   * database or a Durable Object (`{ type: 'cloudflare-d1' }`, `{ type: 'cloudflare-durable-object' }`). Without one,
+   * the top-level `redis`, then the top-level `sqlite`, then memory (this process only). `false` keeps them in memory.
+   * A key it does not know stops the server's start. A server with no other store its instances share keeps the DPoP
+   * proofs and the signed requests it accepted here too, so each counts once; that needs no `idempotent` tool.
    */
   store?:
     | false
-    | {
+    | (CloudflareStoreOptions & {
         redis?: RedisOptionsInput;
         sqlite?: SqliteOptionsInput & { path: string };
         keyPrefix?: string;
-      };
+      });
   /** Seconds a result is replayed for a tool that sets no `ttl`. @default 86400 */
   ttl?: number;
 }
@@ -42,20 +46,7 @@ const ttlSchema = z.number().int().positive();
 export const toolIdempotencySchema = z.union([z.boolean(), z.object({ ttl: ttlSchema.optional() })]);
 
 export const idempotencyOptionsSchema = z.object({
-  store: z
-    .union([
-      z.literal(false),
-      z
-        .object({
-          redis: redisOptionsSchema.optional(),
-          sqlite: sqliteOptionsSchema.extend({ path: z.string().min(1) }).optional(),
-          keyPrefix: z.string().optional(),
-        })
-        .refine((store) => !(store.redis && store.sqlite), {
-          message: 'idempotency.store takes redis or sqlite, not both',
-        }),
-    ])
-    .optional(),
+  store: sharedStoreOrMemorySchema('idempotency.store', 'results').optional(),
   ttl: ttlSchema.optional(),
 });
 

@@ -6,14 +6,12 @@
 // a subset manually via @App({ tools: [...] }).
 
 describe('issue #408 — public exports for job/workflow management tools', () => {
-  it('re-exports all six job tool classes from the main barrel', async () => {
+  it('re-exports the job tool classes from the main barrel', async () => {
     const sdk = await import('../index');
     expect(typeof (sdk as Record<string, unknown>)['ExecuteJobTool']).toBe('function');
     expect(typeof (sdk as Record<string, unknown>)['GetJobStatusTool']).toBe('function');
     expect(typeof (sdk as Record<string, unknown>)['ListJobsTool']).toBe('function');
     expect(typeof (sdk as Record<string, unknown>)['RegisterJobTool']).toBe('function');
-    expect(typeof (sdk as Record<string, unknown>)['RemoveJobTool']).toBe('function');
-    expect(typeof (sdk as Record<string, unknown>)['UpdateJobTool']).toBe('function');
   });
 
   it('re-exports all six workflow tool classes from the main barrel', async () => {
@@ -55,8 +53,6 @@ describe('issue #408 — snake_case tool naming', () => {
     ['GetJobStatusTool', 'get_job_status'],
     ['ListJobsTool', 'list_jobs'],
     ['RegisterJobTool', 'register_job'],
-    ['RemoveJobTool', 'remove_job'],
-    ['UpdateJobTool', 'update_job'],
   ])('%s decorator exposes snake_case `name: %s`', async (className, expectedName) => {
     const sdk = (await import('../index')) as Record<string, unknown>;
     const { normalizeTool } = (await import('../tool/tool.utils')) as {

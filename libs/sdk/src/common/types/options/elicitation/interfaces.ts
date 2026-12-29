@@ -13,7 +13,11 @@ import type { StorageConfig } from '@frontmcp/utils';
 import type { RedisOptionsInterface } from '../redis';
 
 /** A `createStorage()` config on a backend with the atomic compare-and-set a question's answer needs. */
-export type PersistentQuestionsStorage = StorageConfig & { type: 'memory' | 'redis' | 'sqlite' };
+export type PersistentQuestionsStorage =
+  | (StorageConfig & { type: 'memory' | 'redis' | 'sqlite' })
+  | (Pick<StorageConfig, 'cloudflareD1' | 'cloudflareDurableObject'> & {
+      type: 'cloudflare-d1' | 'cloudflare-durable-object';
+    });
 
 /**
  * `elicitation.persistent`: questions kept for the caller that asked (`this.elicit(..., { persist: { key } })`), which
@@ -26,7 +30,10 @@ export interface PersistentQuestionsOptionsInterface {
   /**
    * Where questions are kept. Unset: `elicitation.redis`, else the server's `redis`, else its `sqlite`, else a SQLite
    * file in `$FRONTMCP_HOME` (`~/.frontmcp/questions.sqlite`), so a question outlives the process that asked it. An edge
-   * runtime has none of these stores, so persistent questions fail startup there.
+   * runtime has none of these stores: on Cloudflare Workers name `{ type: 'cloudflare-d1' }` (binding `FRONTMCP_DB`, or
+   * `cloudflareD1.binding`) or `{ type: 'cloudflare-durable-object' }` (binding `FRONTMCP_STORE`, or
+   * `cloudflareDurableObject.binding` and `.name`), else persistent questions fail startup. In production such a store
+   * needs the secret `MCP_SESSION_SECRET` (or `MCP_ELICITATION_SECRET`).
    */
   storage?: PersistentQuestionsStorage;
 
@@ -34,7 +41,8 @@ export interface PersistentQuestionsOptionsInterface {
    * Where `printQuestionInboxLink()` prints a sign-in link, whose reader can answer the caller's questions. `'terminal'`
    * prints it on stderr only while stderr is a terminal, so it never lands in a log, or in output an MCP client or an
    * agent captured from this server; `'stderr'` prints it there always; `'off'` never (send
-   * `LoopbackTokenAuth.createCode({ subject })` codes to the person yourself). @default 'terminal'
+   * `await LoopbackTokenAuth.issueCode({ subject })` codes to the person yourself). An edge runtime, whose stderr is a
+   * log, never prints it. @default 'terminal'
    */
   inboxLinks?: InboxLinks;
 }
@@ -96,7 +104,9 @@ export interface ElicitationOptionsInterface {
    *
    * When enabled, tools can request interactive user input via `this.elicit()`.
    * Requires Redis for distributed deployments; falls back to in-memory for
-   * single-node development.
+   * single-node development. On an edge runtime such as Cloudflare Workers no store
+   * is needed: a question of MCP 2026-07-28 travels with the request, and one of an
+   * older client lives in the Durable Object of its session.
    *
    * @default false
    */

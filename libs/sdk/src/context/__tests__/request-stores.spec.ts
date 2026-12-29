@@ -225,9 +225,11 @@ describe('the async stores of a request', () => {
     const plain = sources.filter((file) => /new AsyncLocalStorage\b/.test(readFileSync(resolve(root, file), 'utf8')));
 
     expect(sources.length).toBeGreaterThan(1000);
-    // createRequestStore() itself, and a marker of the MCP SDK boundary that names no caller
+    // createRequestStore() itself, and a marker of the MCP SDK boundary that names no caller. The outbox keeps which
+    // attempt is running in one: itself and the deliveries queued there, no caller, no request and no credential
     expect(plain.sort()).toEqual([
       'libs/protocol/src/mcp-sdk/node-web.ts',
+      'libs/sdk/src/event/delivery/event-outbox.ts',
       'libs/utils/src/async-context/request-stores.ts',
     ]);
   });

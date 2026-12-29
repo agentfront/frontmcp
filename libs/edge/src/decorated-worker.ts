@@ -1,6 +1,6 @@
 /**
  * The Worker that `frontmcp build --target cloudflare` writes for a decorated
- * `@FrontMcp` server when `frontmcp.config` turns `sessions`, `authStore` or `storage` on.
+ * `@FrontMcp` server when `frontmcp.config` turns `sessions`, `authStore`, `runs`, `clock` or `storage` on.
  * The decorator records its config (`getServerlessConfig()`), and this builds the
  * same fetch handler the stateless entry serves, plus the Durable Objects that keep
  * each session and the auth state every isolate shares.
@@ -9,14 +9,19 @@ import {
   applyProductionThrottle,
   FrontMcpInstance,
   getServerlessConfig,
+  ServerClock,
   type FetchHandlerCtx,
+  type SessionMessageSender,
   type WebFetchHandler,
   type WebFetchSessionRouter,
 } from '@frontmcp/sdk';
 import { setWorkerBindings, startSharedWork, type StorageAdapter } from '@frontmcp/utils';
 
 import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from './auth-store';
+import { type EdgeClockOptions } from './clock';
+import { createEdgeRunDurableObject, createEdgeRunHost, DEFAULT_RUNS_BINDING } from './run-host';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
+import { createEdgeSessionMessageSender, noticeWithoutNotifications } from './session-messages';
 
 type Scope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableObject>[0]>>;
 
@@ -40,16 +45,26 @@ export interface DecoratedWorkerOptions {
    * Ignored when the server sets its own `auth.tokenStorage`.
    */
   authStore?: { binding?: string };
+  /** Do the work that no request starts when {@link DecoratedWorker.scheduled} is called. */
+  clock?: EdgeClockOptions;
+  /** Run background tasks, jobs and workflows in Durable Objects bound as `binding` (default `FRONTMCP_RUNS`), one for each run. */
+  runs?: { binding?: string };
+  /** Pass the status, progress and log lines of background tasks on to the sessions that started them. */
+  notifications?: Record<string, never>;
   /** Mirrors the Worker `env` into `process.env` inside the Durable Object; the generated entry passes its own. */
   bridgeEnv?: (env: unknown) => void;
 }
 
 export interface DecoratedWorker {
   fetch(request: Request, env?: unknown, ctx?: unknown): Promise<Response>;
+  /** The Cron Trigger's entry, with `clock` only: rejects when some of the work failed. No request reaches it. */
+  scheduled?(event?: unknown, env?: unknown): Promise<void>;
   /** The Durable Object class of the sessions: export it from the entry and bind it in `wrangler.toml`. */
   SessionDurableObject: ReturnType<typeof createEdgeSessionDurableObject>;
   /** The Durable Object class of the auth store: export it from the entry and bind it in `wrangler.toml`. */
   AuthStoreDurableObject: typeof AuthStoreDurableObject;
+  /** The Durable Object class of the background runs: export it from the entry and bind it in `wrangler.toml`. */
+  RunDurableObject: ReturnType<typeof createEdgeRunDurableObject>;
   /** The Durable Object class of the `cloudflare-durable-object` store, for `deployments[].storage.durableObject`. */
   StorageDurableObject: typeof StorageDurableObject;
 }
@@ -85,9 +100,12 @@ export function withAuthTokenStorage(config: ServerConfig, adapter: StorageAdapt
  * `sessions`, sends each session's requests to the Durable Object named after the session id.
  */
 export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): DecoratedWorker {
-  const sessionRouter: WebFetchSessionRouter | undefined = options.sessions
-    ? createEdgeSessionRouter(options.sessions.binding ?? DEFAULT_DECORATED_SESSION_BINDING)
+  const sessionsBinding = options.sessions && (options.sessions.binding ?? DEFAULT_DECORATED_SESSION_BINDING);
+  const sessionRouter: WebFetchSessionRouter | undefined = sessionsBinding
+    ? createEdgeSessionRouter(sessionsBinding)
     : undefined;
+  const newSessionMessages = () =>
+    options.notifications && sessionsBinding ? createEdgeSessionMessageSender(sessionsBinding) : undefined;
   let workerEnv: unknown;
   const authStore = options.authStore
     ? new DurableObjectStorageClient(options.authStore.binding ?? DEFAULT_AUTH_STORE_BINDING, () => workerEnv)
@@ -103,31 +121,56 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
     setWorkerBindings(env);
   };
 
-  const buildPrimaryScope = async (): Promise<Scope> => {
+  // The server of a Durable Object has a clock that never ticks: the Worker's does the work of all of them
+  const newClock = () => options.clock && new ServerClock(options.clock);
+  const runsBinding = options.runs?.binding ?? DEFAULT_RUNS_BINDING;
+  const backgroundRuns = options.runs && createEdgeRunHost(runsBinding);
+  const bridgeObjectEnv = (env: unknown): void => {
+    rememberEnv(env);
+    options.bridgeEnv?.(env);
+  };
+
+  const buildServer = async (sessionMessages?: SessionMessageSender): Promise<FrontMcpInstance> => {
     const config = { ...resolveServerConfig() };
     applyProductionThrottle(config);
-    const instance = await FrontMcpInstance.createForGraph(config);
-    const scope = instance.getPrimaryScope() as Scope | undefined;
-    if (!scope) throw new Error('createDecoratedWorker: the @FrontMcp config produced no scope.');
+    const instance = await FrontMcpInstance.createForGraph(config, {
+      clock: newClock(),
+      backgroundRuns,
+      sessionMessages,
+    });
+    if (!instance.getPrimaryScope()) {
+      throw new Error('createDecoratedWorker: the @FrontMcp config produced no scope.');
+    }
     await instance.emitProvidersReady();
-    return scope;
+    return instance;
   };
+  const clock = newClock();
+  const buildPrimaryScope = async () => (await buildServer()).getPrimaryScope() as Scope;
+  const buildScopes = async () => (await buildServer(newSessionMessages())).getScopes() as Scope[];
+  const notice = noticeWithoutNotifications(options);
   let handlerPromise: Promise<WebFetchHandler> | undefined;
+  const serveWith = (env: unknown): Promise<WebFetchHandler> => {
+    rememberEnv(env);
+    handlerPromise ??= startSharedWork(() =>
+      FrontMcpInstance.createFetchHandler(resolveServerConfig(), { sessionRouter, clock, backgroundRuns, notice }),
+    );
+    return handlerPromise;
+  };
 
   return {
     async fetch(request, env, ctx) {
-      rememberEnv(env);
-      handlerPromise ??= startSharedWork(() =>
-        FrontMcpInstance.createFetchHandler(resolveServerConfig(), { sessionRouter }),
-      );
-      const handler = await handlerPromise;
+      const handler = await serveWith(env);
       return handler(request, ctx as FetchHandlerCtx | undefined, env);
     },
-    SessionDurableObject: createEdgeSessionDurableObject(buildPrimaryScope, (env) => {
-      rememberEnv(env);
-      options.bridgeEnv?.(env);
+    ...(clock && {
+      async scheduled(_event?: unknown, env?: unknown) {
+        await serveWith(env);
+        await clock.tick(env);
+      },
     }),
+    SessionDurableObject: createEdgeSessionDurableObject(buildPrimaryScope, bridgeObjectEnv),
     AuthStoreDurableObject,
+    RunDurableObject: createEdgeRunDurableObject(runsBinding, buildScopes, bridgeObjectEnv),
     StorageDurableObject,
   };
 }

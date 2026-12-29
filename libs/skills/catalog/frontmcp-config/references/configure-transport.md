@@ -202,6 +202,11 @@ transport: {
   session opens. **Since 1.14**; up to 1.13 a session stayed until the client sent `DELETE` or closed its SSE
   stream. `{ idleTimeoutMs: false, maxSessions: false }` turns idle and capacity release off; a public-mode
   session is still released when its `auth.sessionTtl` ends.
+- On a Cloudflare Worker with `sessions`, `idleTimeoutMs` holds too: the Durable Object of an idle session deletes
+  what it keeps, at the latest after one and a half times the timeout. `maxSessions` holds for Node servers. On a
+  Worker the idle timeout empties what is left, and `throttle.global` or a rate limiting rule at Cloudflare slows
+  down a caller who opens many sessions. A `DELETE` that is answered `503` (`SESSION_STORAGE_UNAVAILABLE`) deleted
+  nothing and can be sent again; until then the session may go on after a restart. **Since 2.0**.
 
 A JSON-RPC request other than `initialize` that carries no `Mcp-Session-Id`, on a server that needs one, is
 answered HTTP `400` with the JSON-RPC error `-32600` (`Session not initialized`, `data.code:
@@ -233,6 +238,8 @@ RFC 6749 `{ error, error_description }`, and health and custom `http.routes` kee
 | Rate-limit store unreachable                                  | 503 + `Retry-After`          | `-32603`     | `GUARD_STORAGE_UNAVAILABLE`            |
 | `DELETE` not confirmed by every instance                      | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
 | `DELETE` while the session store was not reached yet          | 503 + `Retry-After`          | `-32603`     | `SESSION_END_UNCONFIRMED`              |
+| More client data than a session on a Worker keeps             | 400                          | `-32600`     | `SESSION_DATA_TOO_LARGE`               |
+| The storage of a session on a Worker failed                   | 503                          | `-32603`     | `SESSION_STORAGE_UNAVAILABLE`          |
 | A body that is an array of messages (one message per request) | 400                          | `-32600`     | `INVALID_REQUEST`                      |
 | Any other error out of the request                            | its status, else 500         | its class's  | its class's (`SERVER_ERROR`)           |
 

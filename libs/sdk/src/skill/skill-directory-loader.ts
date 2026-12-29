@@ -9,23 +9,14 @@
  * @module skill/skill-directory-loader
  */
 
-import {
-  basename,
-  fileExists,
-  isAbsolute,
-  pathJoin,
-  pathResolve,
-  readdir,
-  readFile,
-  realpath,
-  stat,
-} from '@frontmcp/utils';
+import { basename, isAbsolute, pathJoin, pathResolve } from '@frontmcp/utils';
 
 import { type FrontMcpLogger } from '../common';
 import { skillMetadataSchema, type SkillMetadata, type SkillResources } from '../common/metadata/skill.metadata';
 import { SkillKind, type SkillFileRecord } from '../common/records/skill.record';
 import { captureCallerDir } from '../common/utils/caller-dir.utils';
 import { InvalidSkillError } from '../errors/sdk.errors';
+import { skillFiles } from './skill-files';
 import { parseSkillMdFrontmatter, skillMdFrontmatterToMetadata } from './skill-md-parser';
 
 /**
@@ -59,7 +50,7 @@ export async function scanSkillResources(dirPath: string): Promise<ScanResult> {
     checkDirectory(referencesPath),
     checkDirectory(assetsPath),
     checkDirectory(examplesPath),
-    fileExists(pathJoin(dirPath, 'SKILL.md')),
+    skillFiles.fileExists(pathJoin(dirPath, 'SKILL.md')),
   ]);
 
   if (checks[0]) resources.scripts = scriptsPath;
@@ -78,7 +69,7 @@ export async function scanSkillResources(dirPath: string): Promise<ScanResult> {
  */
 async function checkDirectory(path: string): Promise<boolean> {
   try {
-    const s = await stat(path);
+    const s = await skillFiles.stat(path);
     return s.isDirectory();
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
@@ -108,10 +99,10 @@ export async function findNestedSkillMd(
     let entries: string[];
     try {
       // Each directory is walked once, however many links lead to it
-      const realDir = await realpath(current);
+      const realDir = await skillFiles.realpath(current);
       if (visited.has(realDir)) return;
       visited.add(realDir);
-      entries = await readdir(current);
+      entries = await skillFiles.readdir(current);
     } catch (err: unknown) {
       // Missing directory is fine (race with removal); any other error
       // (EACCES, EIO, etc.) signals a real problem and MUST surface so
@@ -123,7 +114,7 @@ export async function findNestedSkillMd(
       const full = pathJoin(current, entry);
       let entryStat;
       try {
-        entryStat = await stat(full);
+        entryStat = await skillFiles.stat(full);
       } catch (err: unknown) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
         throw err;
@@ -152,9 +143,9 @@ const SKILL_DIRECTORY_LOADER_BASENAMES = ['skill-directory-loader.ts', 'skill-di
 async function resolveSkillDirectory(dirPath: string, callerDir: string | undefined): Promise<string> {
   if (isAbsolute(dirPath)) return dirPath;
   const fromCaller = callerDir ? pathResolve(callerDir, dirPath) : undefined;
-  if (fromCaller && (await fileExists(pathJoin(fromCaller, 'SKILL.md')))) return fromCaller;
-  const fromCwd = pathResolve(dirPath);
-  if (await fileExists(pathJoin(fromCwd, 'SKILL.md'))) return fromCwd;
+  if (fromCaller && (await skillFiles.fileExists(pathJoin(fromCaller, 'SKILL.md')))) return fromCaller;
+  const fromCwd = skillFiles.projectDir ? pathResolve(skillFiles.projectDir, dirPath) : pathResolve(dirPath);
+  if (await skillFiles.fileExists(pathJoin(fromCwd, 'SKILL.md'))) return fromCwd;
   return fromCaller ?? fromCwd;
 }
 
@@ -181,7 +172,7 @@ async function loadResolvedSkillDirectory(dirPath: string, logger?: FrontMcpLogg
   const skillMdPath = pathJoin(dirPath, 'SKILL.md');
 
   // Verify SKILL.md exists
-  const exists = await fileExists(skillMdPath);
+  const exists = await skillFiles.fileExists(skillMdPath);
   if (!exists) {
     throw new InvalidSkillError(basename(dirPath), 'SKILL.md not found in directory');
   }
@@ -190,7 +181,7 @@ async function loadResolvedSkillDirectory(dirPath: string, logger?: FrontMcpLogg
   let content: string;
   let partialMetadata: Partial<SkillMetadata>;
   try {
-    content = await readFile(skillMdPath, 'utf-8');
+    content = await skillFiles.readFile(skillMdPath, 'utf-8');
     const { frontmatter, body } = parseSkillMdFrontmatter(content);
     partialMetadata = skillMdFrontmatterToMetadata(frontmatter, body);
   } catch (err) {

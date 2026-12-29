@@ -153,7 +153,12 @@ There is **no `/oauth/ui/:slot.js` route** — the component is transpiled serve
 - **A `login.render` page owns its CSP**: FrontMCP sends a `login.render` HTML page (the `frontmcp-config` → `configure-auth` override, not an `auth.ui` slot) no Content-Security-Policy. If the page writes one, its `form-action` must allow `ctx.formTargets` (the client's redirect origin, as a CSP source) beside `'self'`: browsers apply `form-action` to the callback's redirect too, so `'self'` alone leaves the browser on the page after a successful sign-in. A header from FrontMCP couldn't help: browsers enforce every policy a page has, so the page's own `form-action` still applies.
 - **Keep the referrer policy**: don't add `<meta name="referrer" content="no-referrer">` (or send that header from a page of your own that posts to the callback). A form posted under `no-referrer` sends `Origin: null`, which the callback and DNS-rebinding protection refuse with `403`.
 - **No PII**: the injected state carries OAuth client identifiers + control fields only.
-- **Fail-safe**: a component that can't be transpiled (missing / invalid `.tsx`) is logged (error cached so a broken file isn't retried each request) and **falls back to the built-in page** — a broken custom page can't take the server down.
+- **Another try**: after `authenticate()` refuses a sign-in, the login page is shown again with its message in `error`: your `login` page, or the built-in one when you have none. It carries the sign-in's CSRF token, which stays the same, and each try must send it. If your page is for the `federated` slot only, the next try is on the built-in login page, also with `login.render`, whose markup doesn't get the token.
+- **Fail-safe**: a custom page that cannot be built (missing / invalid `.tsx`) leaves the **built-in page** in its place, with the checks the built-in page always has. The error is logged once and the file isn't retried. A page that builds but can't be rendered for one request answers that request with an error, never with the built-in page.
+
+## Cloudflare Workers
+
+`frontmcp build --target cloudflare` compiles each `auth.ui` page and puts it into the Worker, which serves it with the same policy, headers and CSRF token as Node.js does. Write the paths as above. The build output lists each page it bundled and each one it left out, with the reason; a page that was left out leaves the built-in page in its place. See `deploy-to-cloudflare`, "Widget, page and skill files", for which files are left out.
 
 ## Local dev / offline (esm.sh caveat)
 
