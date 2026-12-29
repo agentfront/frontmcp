@@ -9,5 +9,6 @@ import type { NodeVmEnclaveEntry, NodeVmModule } from './node-vm-enclave.types';
 export const nodeVmEnclave: NodeVmEnclaveEntry = {
   specifier: '@enclave-vm/core/browser',
   sandbox: 'interpreter',
+  isInstalled: () => true,
   load: async () => (await import('@enclave-vm/core/browser')) as unknown as NodeVmModule,
 };

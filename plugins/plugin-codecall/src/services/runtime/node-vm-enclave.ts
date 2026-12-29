@@ -28,8 +28,20 @@ async function importAtRuntime(specifier: string): Promise<unknown> {
   return import(specifier);
 }
 
+/** A bundler that follows only literal specifiers (Next.js) puts a call that throws in place of this `require`. */
+function canResolve(specifier: string): boolean {
+  if (typeof require !== 'function' || typeof require.resolve !== 'function') return true;
+  try {
+    require.resolve(specifier);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const nodeVmEnclave: NodeVmEnclaveEntry = {
   specifier: NODE_VM_PACKAGE,
   sandbox: 'node-vm',
+  isInstalled: () => canResolve(NODE_VM_PACKAGE),
   load: async () => (await importAtRuntime(NODE_VM_PACKAGE)) as NodeVmModule,
 };

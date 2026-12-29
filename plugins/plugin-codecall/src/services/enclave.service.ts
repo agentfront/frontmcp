@@ -315,7 +315,7 @@ export default class EnclaveService {
     this.vmOptions = all.resolvedVm;
     this.sidecarOptions = all.sidecar;
     this.runtimes = runtimes;
-    if (this.vmOptions.runtime === 'node-vm') runtimes['node-vm'].preload?.();
+    if (this.vmOptions.runtime === 'node-vm') runtimes['node-vm'].preload?.((reason) => scriptLogger?.error(reason));
     if (this.vmOptions.allowConsole && scriptLogger) {
       this.consoleHandler = new ScriptConsoleLog(scriptLogger).write;
     }

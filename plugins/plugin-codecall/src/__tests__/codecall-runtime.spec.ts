@@ -21,6 +21,7 @@ import {
   toRunnerOptions,
   type AgentScriptRunnerOptions,
 } from '../services/runtime/interpreter.runtime';
+import { nodeVmEnclave } from '../services/runtime/node-vm-enclave';
 import { createNodeVmRuntime, isCloudflareWorkersRuntime, toEnclaveOptions } from '../services/runtime/node-vm.runtime';
 
 /** Calls a tool handler as the sandbox does: Enclave 2.21 adds the call's position, which 2.20 ignores. */
@@ -203,9 +204,11 @@ describe('node-vm runtime', () => {
 
   it('does not preload the Node barrel in Cloudflare Workers', async () => {
     const loader = jest.fn();
-    await inCloudflareWorkers(async () => createNodeVmRuntime(loader).preload?.());
+    const report = jest.fn();
+    await inCloudflareWorkers(async () => createNodeVmRuntime(loader).preload?.(report));
     await new Promise((resolve) => setImmediate(resolve));
     expect(loader).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledWith(expect.stringMatching(/not available in Cloudflare Workers.*'interpreter'/));
   });
 
   it.each([
@@ -226,6 +229,29 @@ describe('node-vm runtime', () => {
     }
     await new Promise((resolve) => setImmediate(resolve));
     expect(loader).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is there', true, 0],
+    ['was left out of the build', false, 1],
+  ])('reports on serverless whether its package %s, without loading it', async (_case, isInstalled, reports) => {
+    const context = getRuntimeContext();
+    const { deployment } = context;
+    const [load, report] = [jest.fn(), jest.fn()];
+    context.deployment = 'serverless';
+    try {
+      createNodeVmRuntime(undefined, { ...nodeVmEnclave, load, isInstalled: () => isInstalled }).preload?.(report);
+    } finally {
+      context.deployment = deployment;
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(load).not.toHaveBeenCalled();
+    expect(report).toHaveBeenCalledTimes(reports);
+  });
+
+  it('finds the installed package without loading it', () => {
+    expect(nodeVmEnclave.isInstalled()).toBe(true);
   });
 
   it('turns a loader that throws synchronously into the usual refusal, and tries it again', async () => {
