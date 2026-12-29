@@ -55,3 +55,19 @@ for (const { name, server, env } of [
     });
   });
 }
+
+test.describe('a Node server that falls back to MCP 2026-07-28, in production without MCP_SESSION_SECRET', () => {
+  test.use({
+    server: 'apps/e2e/demo-e2e-secure-defaults/src/main.ts',
+    project: PROJECT,
+    publicMode: true,
+    protocolVersion: '2026-07-28',
+    env: { ...NO_SECRET, STATELESS_ONLY: 'true', REPORT_ROUTE: 'true' },
+  });
+
+  test('asks the caller of a route with `auth: true` to sign in', async ({ server: running }) => {
+    const response = await fetch(new URL('/report', running.info.baseUrl));
+
+    expect(response.status).toBe(401);
+  });
+});

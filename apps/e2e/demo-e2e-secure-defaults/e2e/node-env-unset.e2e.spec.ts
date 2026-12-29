@@ -60,6 +60,13 @@ describe('a server with NODE_ENV unset and no MCP_SESSION_SECRET', () => {
     expect(run.started).toBe(true);
   }, 60_000);
 
+  it('refuses to start in a distributed deployment, in development too', async () => {
+    const run = await runServer({ FRONTMCP_DEV: '1', FRONTMCP_DEPLOYMENT_MODE: 'distributed' });
+
+    expect(run.started).toBe(false);
+    expect(run.output).toContain('SESSION_SECRET_REQUIRED');
+  }, 60_000);
+
   it('starts in development with FRONTMCP_DEV=1', async () => {
     const run = await runServer({ FRONTMCP_DEV: '1' });
 
