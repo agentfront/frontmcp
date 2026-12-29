@@ -584,6 +584,13 @@ export interface FrontMcpBaseMetadata {
      */
     detached?: { boot?: 'server' | 'app'; maxRuns?: number; maxRunsPerCaller?: number };
     /**
+     * Background runs of jobs and workflows that are not detached. `maxRunsPerCaller` bounds those of one caller that
+     * have not ended, counted in the job store: a call past it is refused with `JOB_BACKGROUND_LIMIT`. Callers without
+     * an identity share one count; each webhook, event and schedule has its own. Without it there is no limit, except
+     * on a Cloudflare Worker with `runs`, where each run takes a Durable Object: 16.
+     */
+    background?: { maxRunsPerCaller?: number };
+    /**
      * When job attempts (and workflow steps) may start: at most `concurrency` at once, each claiming `memoryMb` of
      * free memory. An attempt waits up to `maxWaitMs` (default 600000) and is then refused with
      * `JOB_ADMISSION_TIMEOUT`. `scope: 'process'` (the default) counts this process's attempts; `'machine'` those of
@@ -961,6 +968,7 @@ const frontMcpBaseShape = {
         })
         .strict()
         .optional(),
+      background: z.object({ maxRunsPerCaller: z.number().int().positive().optional() }).strict().optional(),
       admission: z
         .object({
           concurrency: z.number().int().positive().optional(),

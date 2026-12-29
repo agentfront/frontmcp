@@ -153,6 +153,8 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
 
     // Merge rather than replace: a multi-step task gathers answers over several updates.
     const merged = { ...(record.inputResponses ?? {}), ...(inputResponses as Record<string, Record<string, unknown>>) };
+    const nextRun =
+      record.executor?.host === 'durable-object' && (await import('../helpers/lost-task.js')).nextHandOver(record);
     // Only a task that still asks what is answered resumes: a cancel or another tasks/update that landed first wins
     const resumed = await store.update(
       taskId,
@@ -165,6 +167,7 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
         askedInputs: [...new Set([...(record.askedInputs ?? []), ...Object.keys(record.inputRequests ?? {})])],
         // The worker that paused the task ended: the run that goes on has another one
         executor: undefined,
+        ...nextRun,
       },
       { ifStatus: ['input_required'], ifAsked: Object.keys(inputResponses as object) },
     );
@@ -174,13 +177,14 @@ export default class TasksUpdateFlow extends FlowBase<typeof name> {
       throw new TaskUpdateRefusedError(`Task ${taskId} is not awaiting input`);
     }
 
-    // Not awaited: tasks/update acknowledges at once and the task resumes in the background.
-    void resume(resumed).catch((error: unknown) => {
+    const resuming = resume(resumed).catch((error: unknown) => {
       this.scope.logger.error('mcp-20260728: resumed task failed', {
         taskId,
         error: error instanceof Error ? error.message : String(error),
       });
     });
+    // Only a hand-over is awaited, as nothing goes on here after the answer: else tasks/update acknowledges at once
+    if (this.scope.tasks?.runner?.kind === 'durable-object') await resuming;
 
     this.respond({});
   }

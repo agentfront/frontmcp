@@ -135,6 +135,7 @@ export {
   TaskAugmentationNotSupportedError,
   TaskAugmentationRequiredError,
   TaskConcurrencyLimitError,
+  TaskResultNotKeptError,
   TaskStoreNotInitializedError,
   TaskUpdateRefusedError,
 } from './task.error';
@@ -434,6 +435,7 @@ export {
   MissingPackageError,
 } from './sdk.errors';
 export * from './job.errors';
+export * from './background-run.errors';
 export * from './workload.errors';
 export * from './idempotency.errors';
 export * from './discovery.errors';

@@ -776,6 +776,29 @@
                 },
                 "additionalProperties": false
               },
+              "runs": {
+                "description": "Run background tasks, jobs and workflows in Durable Objects, one for each run, for at most 14 minutes (needs @frontmcp/edge, tasks.storage or jobs.store in D1 or a Durable Object, the secret MCP_SESSION_SECRET and Cloudflare's paid plan). The build exports the class and writes its binding and migration into wrangler.toml.",
+                "type": "object",
+                "properties": {
+                  "binding": {
+                    "description": "Durable Object binding name in wrangler.toml. Defaults to FRONTMCP_RUNS.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "className": {
+                    "description": "Name the entry exports the Durable Object class under. Defaults to FrontMcpRun.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+                  },
+                  "cpuMs": {
+                    "description": "CPU time in milliseconds each request and each run may use, written as limits.cpu_ms into a wrangler.toml that sets none. Cloudflare allows 30 seconds without it.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 300000
+                  }
+                },
+                "additionalProperties": false
+              },
               "storage": {
                 "description": "The KV namespace, D1 database and Durable Object the server's cloudflare-kv, cloudflare-d1 and cloudflare-durable-object stores use (needs @frontmcp/edge). The build writes their bindings into wrangler.toml and exports the Durable Object class.",
                 "type": "object",

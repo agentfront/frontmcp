@@ -32,6 +32,7 @@ import { asksFor } from '../helpers/asked-inputs';
 import { isAlive, isLocalWorker } from '../helpers/process-liveness';
 import { isTerminal, TASK_DEFAULTS, type TaskListSource, type TaskRecord } from '../task.types';
 import type { TaskSessionIndex } from './task-session-index';
+import type { TaskStoreOptions } from './task-store.factory';
 import type {
   TaskCancelCallback,
   TaskListPage,
@@ -60,12 +61,16 @@ function slotKey(sessionId: string, slot: number): string {
 }
 
 /**
- * Whether a record may change: a terminal task never does, `ifStatus` names the statuses it may change from, and
- * `ifAsked` the input requests of which it must ask one.
+ * Whether a record may change: a terminal task never does, `ifStatus` names the statuses it may change from,
+ * `ifAsked` the input requests of which it must ask one, `ifHandOver` its hand-over and `ifStarted` whether that run
+ * has started.
  */
 function isUpdatable(record: TaskRecord, condition: TaskUpdateCondition): boolean {
   if (isTerminal(record.status)) return false;
   if (condition.ifAsked && !condition.ifAsked.some((key) => asksFor(record, key))) return false;
+  if (condition.ifHandOver !== undefined && record.handOver !== condition.ifHandOver) return false;
+  const hasStarted = record.executor?.endsBy !== undefined;
+  if (condition.ifStarted !== undefined && condition.ifStarted !== hasStarted) return false;
   return condition.ifStatus === undefined || condition.ifStatus.includes(record.status);
 }
 
@@ -81,6 +86,7 @@ export class StorageTaskStore implements TaskStore {
   private readonly listFrom: TaskListSource;
   private readonly maxTtlMs: number;
   private readonly cancelPollIntervalMs?: number;
+  private readonly onChange?: (record: TaskRecord) => void;
 
   private readonly terminalCallbacks = new Map<string, Set<TaskTerminalCallback>>();
   private readonly terminalSubs = new Map<string, Unsubscribe>();
@@ -90,13 +96,14 @@ export class StorageTaskStore implements TaskStore {
   constructor(
     storage: NamespacedStorage,
     logger?: FrontMcpLogger,
-    options: { listFrom?: TaskListSource; maxTtlMs?: number; cancelPollIntervalMs?: number } = {},
+    options: Pick<TaskStoreOptions, 'listFrom' | 'maxTtlMs' | 'onChange'> & { cancelPollIntervalMs?: number } = {},
   ) {
     this.storage = storage;
     this.logger = logger;
     this.listFrom = options.listFrom ?? 'index';
     this.maxTtlMs = options.maxTtlMs ?? TASK_DEFAULTS.maxTtlMs;
     this.cancelPollIntervalMs = options.cancelPollIntervalMs;
+    this.onChange = options.onChange;
     this.rawRecords = storage.namespace(RECORDS_NAMESPACE);
     this.records = new TypedStorage(this.rawRecords);
     this.slots = storage.namespace(SLOTS_NAMESPACE);
@@ -114,6 +121,7 @@ export class StorageTaskStore implements TaskStore {
     // Indexed first: a session without an index yet scans for its earlier tasks, which must not find this one
     await (await this.loadSessionIndex()).add(record, ttlSeconds);
     await this.records.set(key, record, { ttlSeconds });
+    this.onChange?.(record);
     this.logger?.debug('[StorageTaskStore] created', { taskId: record.taskId, ttlSeconds });
   }
 
@@ -149,7 +157,14 @@ export class StorageTaskStore implements TaskStore {
       );
       return null;
     }
-    return record;
+    return (await this.isLost(record)) ? this.records.get(recordKey(sessionId, taskId)) : record;
+  }
+
+  /** Whether the task was handed over to a run that can't end itself any more: it has ended then. */
+  private async isLost(record: TaskRecord): Promise<boolean> {
+    if (record.executor?.host !== 'durable-object') return false;
+    const { endIfLost } = await import('../helpers/lost-task.js');
+    return endIfLost(this, record);
   }
 
   /**
@@ -192,6 +207,7 @@ export class StorageTaskStore implements TaskStore {
       // Asked for an expiry: the index takes it, never shortening, also when a retry finds the record already saved
       if (patch.expiresAt !== undefined) await (await this.loadSessionIndex()).extend(merged, ttlSeconds);
       if (isTerminal(merged.status)) await this.releaseSlot(merged);
+      if (merged.status !== existing.status) this.onChange?.(merged);
       return merged;
     }
     throw new Error(`Task ${taskId} kept changing while it was being updated`);
@@ -245,7 +261,7 @@ export class StorageTaskStore implements TaskStore {
     return undefined;
   }
 
-  /** Free slots held by finished tasks or by running ones whose CLI worker died on this host (marked failed). */
+  /** Free slots held by finished tasks or by running ones whose worker is gone (marked failed). */
   private async reclaimSlots(owner: string, holders: ReadonlyArray<string | null>): Promise<boolean> {
     let reclaimed = false;
     for (const holderTaskId of holders) {
@@ -259,6 +275,10 @@ export class StorageTaskStore implements TaskStore {
       }
       // A task that waits for the client's input has no worker any more, and is not lost
       if (holder.status !== 'working') continue;
+      if (await this.isLost(holder)) {
+        reclaimed = true;
+        continue;
+      }
       const workerPid =
         holder.executor?.host === 'cli' && isLocalWorker(holder.executor) ? holder.executor.pid : undefined;
       if (workerPid === undefined || isAlive(workerPid)) continue;

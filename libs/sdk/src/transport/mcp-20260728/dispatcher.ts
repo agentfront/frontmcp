@@ -344,18 +344,17 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
       return { kind: 'error', status: 200, error: { code: -32602, message: ownership.reason } };
     }
 
-    const ownerAuthInfo = { ...(authInfo ?? {}), sessionId: ownership.owner };
     const outcome = await dispatchTasksMethod({
       scope,
       method,
       params,
       owner: ownership.owner,
-      authInfo: ownerAuthInfo,
+      authInfo: authInfo ?? {},
       resume: (record) =>
         resumeTask({
           scope,
           record,
-          authInfo: ownerAuthInfo,
+          authInfo: authInfo ?? {},
           clientCapabilities,
           frontmcpContext,
           clientDeclaredRevision,
@@ -471,10 +470,11 @@ export async function dispatch20260728(options: DispatchOptions): Promise<Dispat
     mrtrExchange: exchange,
     viaStdio: viaStdio === true,
     requestId: body['id'] as string | number,
+    authInfo,
     // Tasks outlive the request, so they are stored under the caller's stable
     // principal rather than a per-request identifier that would never be found
-    // again by `tasks/get`.
-    authInfo: taskDecision.kind === 'create' ? { ...(authInfo ?? {}), sessionId: taskDecision.owner } : authInfo,
+    // again by `tasks/get`. It is no session: nothing of the call may take it for one.
+    ...(taskDecision.kind === 'create' && { taskOwner: taskDecision.owner }),
     sendNotification: async () => undefined,
     sendRequest: async () => {
       // 2026-07-28 removed the server→client request direction outright. A
