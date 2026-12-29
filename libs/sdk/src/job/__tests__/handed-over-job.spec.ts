@@ -38,7 +38,9 @@ const MINUTE_MS = 60_000;
 const seenRuns: Array<Record<string, unknown>> = [];
 const cleanups: string[] = [];
 const cleanupContexts: Array<Record<string, unknown>> = [];
+const cleanedAttempts: number[] = [];
 let mayExport = true;
+let checkExport: () => boolean | Promise<boolean> = () => mayExport;
 let work: (signal: AbortSignal | undefined, attempt: number) => Promise<void> = async () => undefined;
 
 @Job({
@@ -46,10 +48,11 @@ let work: (signal: AbortSignal | undefined, attempt: number) => Promise<void> = 
   inputSchema: { month: z.string().default('may') },
   outputSchema: { rows: z.string() },
   retry: { maxAttempts: 3, backoffMs: 1 },
-  permissions: [{ action: 'execute', custom: async () => mayExport }],
+  permissions: [{ action: 'execute', custom: () => checkExport() }],
   cleanup: async (job, reason) => {
     const { authInfo, platformEnv } = job.context;
     cleanups.push(reason);
+    cleanedAttempts.push(job.attempt);
     cleanupContexts.push({ user: authInfo.user?.sub, env: platformEnv });
   },
 })
@@ -166,7 +169,9 @@ beforeEach(() => {
   seenRuns.length = 0;
   cleanups.length = 0;
   cleanupContexts.length = 0;
+  cleanedAttempts.length = 0;
   mayExport = true;
+  checkExport = () => mayExport;
   work = async () => undefined;
   setWorkerBindings(createTestWorkerBindings());
 });
@@ -217,6 +222,83 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('a job handed over
     expect(seenRuns.map(({ attempt }) => attempt)).toEqual([1, 2, 3]);
     expect(runs.handedOver).toHaveLength(1);
     expect(await statusOf(runId)).toMatchObject({ state: 'completed', attempt: 3 });
+  });
+
+  /** The first attempt fails, and the check before the second one waits until it is answered. */
+  function secondAttemptAsks(): Promise<(isAllowed: boolean) => void> {
+    return new Promise((asked) => {
+      work = async () => {
+        checkExport = () => new Promise((resolve) => asked(resolve));
+        throw new Error('not yet');
+      };
+    });
+  }
+
+  it('waits as a retry while the permission of its next attempt is checked', async () => {
+    const isAsked = secondAttemptAsks();
+    const runId = await startRun();
+    const running = runs.start();
+    const answer = await isAsked;
+
+    expect(await statusOf(runId)).toMatchObject({ state: 'retrying', attempt: 1 });
+    answer(false);
+    await running;
+
+    expect(seenRuns).toHaveLength(1);
+    expect(await statusOf(runId)).toMatchObject({ state: 'failed', error: { name: 'JobNotAuthorizedError' } });
+  });
+
+  it('cleans up the attempt that ran when it was cancelled during the check of the next one', async () => {
+    jest.spyOn(runs, 'lookAgain').mockRejectedValue(new Error('the object is out of reach'));
+    const isAsked = secondAttemptAsks();
+    const runId = await startRun();
+    const running = runs.start();
+    const answer = await isAsked;
+    checkExport = () => true;
+
+    await callTool('cancel_job', { runId });
+    answer(true);
+    await running;
+
+    expect(seenRuns).toHaveLength(1);
+    expect(await statusOf(runId)).toMatchObject({ state: 'cancelled' });
+    expect(cleanedAttempts).toEqual([1]);
+  });
+
+  it('is cleaned up once when it is cancelled as its next attempt starts', async () => {
+    work = async () => {
+      throw new Error('not yet');
+    };
+    const { updateUnfinishedRun } = StorageJobStateStore.prototype;
+    jest.spyOn(StorageJobStateStore.prototype, 'updateUnfinishedRun').mockImplementation(async function (
+      this: StorageJobStateStore,
+      ...write
+    ) {
+      const [runId, { state, attempt }] = write;
+      if (state === 'running' && attempt === 2) await callTool('cancel_job', { runId });
+      return updateUnfinishedRun.apply(this, write);
+    });
+    const runId = await startRun();
+
+    await runs.start();
+
+    expect(seenRuns).toHaveLength(1);
+    expect(await statusOf(runId)).toMatchObject({ state: 'cancelled' });
+    expect(cleanedAttempts).toEqual([2]);
+  });
+
+  it('cleans up its later attempt when a cancel only the store knows wins over the result', async () => {
+    jest.spyOn(runs, 'lookAgain').mockRejectedValue(new Error('the object is out of reach'));
+    work = async (_, attempt) => {
+      if (attempt === 1) throw new Error('not yet');
+      await callTool('cancel_job', { runId: runs.last().runId });
+    };
+    const runId = await startRun();
+
+    await runs.start();
+
+    expect(await statusOf(runId)).toMatchObject({ state: 'cancelled' });
+    expect(cleanedAttempts).toEqual([2]);
   });
 
   it('runs once, however often it is started', async () => {

@@ -166,6 +166,20 @@ class RevocableJob extends JobContext {
   }
 }
 
+@Job({
+  name: 'checked_retry_job',
+  inputSchema: {},
+  outputSchema: { attempt: z.number() },
+  retry: { maxAttempts: 2, backoffMs: 1 },
+  permissions: [{ action: 'execute', custom: () => revocableRule(++revocableChecks) }],
+})
+class CheckedRetryJob extends JobContext {
+  async execute() {
+    if (this.attempt === 1) throw new Error('attempt 1 failed');
+    return { attempt: this.attempt };
+  }
+}
+
 @Job({ name: 'cached_job', inputSchema: {}, outputSchema: { cached: z.boolean() } })
 class CachedJob extends JobContext {
   async execute(): Promise<{ cached: boolean }> {
@@ -377,6 +391,7 @@ class WhoAmIFlow {}
     FlakyJob,
     GuardedJob,
     RevocableJob,
+    CheckedRetryJob,
     CachedJob,
     StaleCacheJob,
     PaddedCacheJob,
@@ -872,6 +887,35 @@ describe('jobs:execute-job flow (#700)', () => {
 
     await expect(scopeless.getStatus(runId)).resolves.toEqual(expect.objectContaining({ state: 'completed' }));
     expect(trace).toContain('step:count_flow/first:in-run');
+  });
+
+  it.each([
+    ['runs once the check admits it', true, ['running', 'retrying', 'running', 'completed']],
+    ['was never running when the check denies it', false, ['running', 'retrying', 'failed']],
+  ])('shows a retry as waiting while its permission is checked: it %s', async (_, isAllowed, expected) => {
+    const told: unknown[] = [];
+    const notifying = new JobExecutionManager(new MemoryJobStateStore(), scope.logger, async ({ state }) => {
+      told.push(state);
+    });
+    let answer: (isAllowed: boolean) => void = () => undefined;
+    const isAsked = new Promise<void>((asked) => {
+      // The submission and the first attempt ask before the retry does
+      revocableRule = (check) => {
+        if (check < 3) return true;
+        asked();
+        return new Promise<boolean>((resolve) => (answer = resolve));
+      };
+    });
+    revocableChecks = 0;
+    const { runId } = await notifying.executeJob(jobNamed('checked_retry_job'), {}, { background: true });
+
+    await isAsked;
+    await expect(notifying.getStatus(runId)).resolves.toMatchObject({ state: 'retrying', attempt: 1 });
+    answer(isAllowed);
+    await waitForRunOf(notifying, runId);
+
+    expect(told).toEqual(expected);
+    revocableRule = () => true;
   });
 
   it('tells the start of each later attempt, with its number, as the record shows it', async () => {

@@ -323,6 +323,8 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   async execute() {
     const { job, jobContext, parsedInput, attemptAbort } = this.state.required;
     this.throwIfAborted();
+    await this.input.ctx.run?.startAttempt?.(this.input.attempt);
+    this.throwIfAborted();
     const timeoutMs = this.input.ctx.timeoutMs;
     if (timeoutMs) this.deadline = Date.now() + timeoutMs;
     const timer = timeoutMs
@@ -506,6 +508,7 @@ export default class ExecuteJobFlow extends FlowBase<typeof name> {
   private cleanupOnce(reason: JobInterruptReason): Promise<void> {
     const { job, jobContext } = this.state;
     if (!job || !jobContext) return Promise.resolve();
+    this.input.ctx.run?.cleanupStarted?.();
     this.cleaning ??= runJobCleanup(job, jobContext, reason, this.logger);
     return this.cleaning;
   }

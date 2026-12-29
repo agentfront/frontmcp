@@ -1514,6 +1514,7 @@ export class JobExecutionManager {
     const run = new RunRecorder(
       runId,
       maxAttempts,
+      (attempt) => this.startAttempt(job, runId, attempt),
       (outcome, logs) => this.recordAttempt(job, runId, outcome, logs),
       (progress) => this.recordProgress(runId, progress),
       (logs) => logFlusher.push(logs),
@@ -1578,11 +1579,6 @@ export class JobExecutionManager {
         }
         try {
           await abortableDelay(delayMs, signal);
-          // As with the first attempt: a run that stops from here on owes its job's cleanup
-          const refused = await this.writeTwice(`run ${runId} as running`, () => this.markRunning(runId, attempt + 1));
-          if (refused) throw refused;
-          const status = { type: 'job:status', runId, state: 'running', jobName: job.name, attempt: attempt + 1 };
-          await this.notify(status);
         } catch (stopped) {
           // Cancelled or interrupted between two attempts
           const stoppedError = toJobError(stopped);
@@ -1933,6 +1929,17 @@ export class JobExecutionManager {
   }
 
   /**
+   * Mark the run `running` again as its job starts a later attempt, and notify; until then it waits as `retrying`. A run
+   * that stops from here on owes its job's cleanup, as in the first attempt, which is marked before its checks.
+   */
+  private async startAttempt(job: JobEntry, runId: string, attempt: number): Promise<void> {
+    if (attempt === 1) return;
+    const refused = await this.writeTwice(`run ${runId} as running`, () => this.markRunning(runId, attempt));
+    if (refused) throw refused;
+    await this.notify({ type: 'job:status', runId, state: 'running', jobName: job.name, attempt });
+  }
+
+  /**
    * Mark a stored run, or a later `attempt` of it, `running` unless it was cancelled or already ended, in one step with
    * the write; resolves to why it did not start: `JobCancelledError`, or `JobInterruptedError` for a run another process
    * ended.
@@ -2024,8 +2031,10 @@ class RunRecorder implements JobRunRecorder {
   private current: string[] = [];
   /** The state the run record took when the run's last attempt was written: `cancelled` when a cancel won. */
   endedAs?: JobExecutionState;
-  /** The last attempt's run of the job's `cleanup`. */
+  /** The run of the job's `cleanup` for the last attempt that started. */
   private cleanup?: (reason: JobInterruptReason) => Promise<void>;
+  /** The same for a later attempt whose job is built and has not started. */
+  private nextCleanup?: (reason: JobInterruptReason) => Promise<void>;
   /** The answer finalize settled for the running attempt, until an outcome of it is recorded. */
   finalized?: Extract<JobAttemptOutcome, { state: 'completed' }>;
   /** Set when shutdown waits for the run's finalized answer: no attempt follows this one. */
@@ -2034,6 +2043,7 @@ class RunRecorder implements JobRunRecorder {
   constructor(
     readonly runId: string,
     readonly maxAttempts: number,
+    private readonly start: (attempt: number) => Promise<void>,
     private readonly write: (
       outcome: JobAttemptOutcome,
       logs: readonly string[],
@@ -2045,6 +2055,11 @@ class RunRecorder implements JobRunRecorder {
   /** Every line the run's attempts logged, once the last one recorded how it ended. */
   get logs(): readonly string[] {
     return this.ended;
+  }
+
+  async startAttempt(attempt: number): Promise<void> {
+    await this.start(attempt);
+    this.cleanup = this.nextCleanup ?? this.cleanup;
   }
 
   async recordProgress(progress: JobRunProgress): Promise<void> {
@@ -2100,14 +2115,19 @@ class RunRecorder implements JobRunRecorder {
   }
 
   keepCleanup(cleanup: (reason: JobInterruptReason) => Promise<void>): void {
-    this.cleanup = cleanup;
+    if (this.recorded.size === 0) this.cleanup = cleanup;
+    else this.nextCleanup = cleanup;
+  }
+
+  cleanupStarted(): void {
+    this.cleanup = undefined;
   }
 
   keepFinalized(outcome: Extract<JobAttemptOutcome, { state: 'completed' }>): void {
     this.finalized = outcome;
   }
 
-  /** Run the last attempt's job `cleanup`, unless it already ran. */
+  /** Run the job's `cleanup` for the last attempt that started, unless it already ran. */
   async cleanUp(reason: JobInterruptReason): Promise<void> {
     await this.cleanup?.(reason);
   }
