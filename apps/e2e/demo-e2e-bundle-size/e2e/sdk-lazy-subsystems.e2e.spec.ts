@@ -12,7 +12,7 @@ import { workspaceRoot } from './helpers/browser-bundle';
 type Step = { step: string; initialized: string[] };
 
 const SUBSYSTEM_MODULE =
-  /^libs\/sdk\/src\/((job|workflow|channel|remote-mcp|esm-loader|event-client|skill-client)\/|manifest\/(bundled|server)-files\.ts|background-run\/handed-over-run\.ts|clock\/server-clock\.ts|notification\/session-messages\.ts|transport\/(event-stores\/|adapters\/(base-sse|sse|streamable-http)-transport\.ts))/;
+  /^libs\/sdk\/src\/((job|workflow|channel|remote-mcp|esm-loader|event-client|skill-client)\/|manifest\/(bundled|server)-files\.ts|background-run\/handed-over-run\.ts|clock\/server-clock\.ts|notification\/(session-messages|change-hub)\.ts|transport\/(event-stores\/|adapters\/(base-sse|sse|streamable-http)-transport\.ts))/;
 // Helpers the startup path itself uses: the decorators parse `Tool.esm()` specifiers, the scope normalizes app entries
 const STARTUP_HELPERS = [
   'libs/sdk/src/esm-loader/package-specifier.ts',

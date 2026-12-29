@@ -140,6 +140,21 @@ describe('EventStream', () => {
       });
     });
 
+    it('tells a gap after what was offered before it, and none on a stream that check() feeds', async () => {
+      const { stream, buffer, received } = openable();
+      const checked = openable({ check: async () => ({ events: [], cursor: '1' }) });
+      await stream.open();
+      await checked.stream.open();
+
+      void stream.offer(buffer.append(occurrence('evt_1')));
+      await Promise.all([stream.reportGap(), checked.stream.reportGap()]);
+      await settle();
+
+      expect(methodsOf(received)).toEqual(['active', 'event', 'active']);
+      expect(received[2].params).toMatchObject({ truncated: true, cursor: received[1].params['cursor'] });
+      expect(methodsOf(checked.received)).toEqual(['active']);
+    });
+
     it('filters by a targeted subscription, the audience, match() and shapes with transform()', async () => {
       const match = jest.fn((event: { data: { status?: string } }, args: { status?: string }) => {
         if (event.data.status === 'explode') throw new Error('match failed');

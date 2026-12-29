@@ -54,7 +54,7 @@ What the handler does:
 - **It builds the server on the first request**, not when the module loads, since a Worker can't do I/O then, and reuses it afterwards. A failed build answers `500` (a configuration fault) or `503` with `Retry-After`, and is tried again after a delay that doubles from 1 second up to 60.
 - **It copies string bindings to `process.env`** on the first request (your `[vars]` and secrets), without replacing values already there. Other bindings, such as a KV namespace, reach tools as `this.workerEnv`.
 - **It serves** MCP at `http.entryPath` (`/` by default) and `/healthz`, and `/readyz` with `health: { readyz: { enabled: true } }`.
-- **Background tasks and jobs** need `runs`: each run then takes a Durable Object of its own, for at most 14 minutes. Set `runs: {}`, `tasks.storage` or `jobs.store` (D1 or a Durable Object), export `mcp.RunDurableObject` as `FrontMcpRun`, bind it as `FRONTMCP_RUNS`, and set `MCP_SESSION_SECRET`. With `sessions` and `notifications: {}`, the status, progress and log lines of a task reach the client on the stream its session has open. Without `runs`, tools run in their call, and a job with `background: true` is refused.
+- **Background tasks and jobs** need `runs`: each run then takes a Durable Object of its own, for at most 14 minutes. Set `runs: {}`, `tasks.storage` or `jobs.store` (D1 or a Durable Object), export `mcp.RunDurableObject` as `FrontMcpRun`, bind it as `FRONTMCP_RUNS`, and set `MCP_SESSION_SECRET`. With `sessions` and [`notifications`](#sessions-in-a-durable-object), the status, progress and log lines of a task reach the client on the stream its session has open. Without `runs`, tools run in their call, and a job with `background: true` is refused.
 - **On Deno and Bun**, which pass `fetch` a second argument of their own, the handler reads the client IP from it.
 
 ## Sessions in a Durable Object
@@ -96,6 +96,8 @@ new_sqlite_classes = ["FrontMcpSession"]
 ```
 
 If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. A deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, with or without `sessions` and in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`.
+
+The client's open stream hears of what happens in its own session. With `notifications: {}` it also hears that a resource changed in another session or isolate, and what the background tasks it started do, and `events/stream` carries the events that any isolate publishes. Export `mcp.HubDurableObject` as `FrontMcpHub` and bind it as `FRONTMCP_HUB`, with a migration, as above; without the binding the server does not start.
 
 A session goes on after Cloudflare evicted or redeployed its Durable Object. The object keeps what the session needs in its storage, but no token, and restores it on the owner's next request. The client opens its `GET` stream again; a notification sent in between is lost.
 
@@ -347,12 +349,14 @@ new_sqlite_classes = ["FrontMcpPushReplay"]
 
 `config` is what `@FrontMcp` takes (`info`, `apps`, `tools`, `http`, `auth`, ...), plus:
 
-| Field        | Type                                                | Description                                                                                                                                 |
-| ------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessions`   | `{ binding? }`                                      | Keep each session in a Durable Object, bound under `binding` (default `FRONTMCP_SESSIONS`)                                                  |
-| `clock`      | `{ store, cron? }`                                  | Do the work that no request starts when a Cron Trigger calls, as above                                                                      |
-| `managed`    | `ManagedEdgeOptions`                                | Pull a Skilled OpenAPI bundle, as above                                                                                                     |
-| `skillIndex` | `{ binding?, ttlSeconds? }`, or a function of `env` | Keep the skills' search index in a KV namespace (default binding `FRONTMCP_SKILL_INDEX`), so a cold start reads it instead of rebuilding it |
+| Field           | Type                                                | Description                                                                                                                                 |
+| --------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions`      | `{ binding? }`                                      | Keep each session in a Durable Object, bound under `binding` (default `FRONTMCP_SESSIONS`)                                                  |
+| `runs`          | `{ binding? }`                                      | Run each background task and job in a Durable Object, bound under `binding` (default `FRONTMCP_RUNS`)                                       |
+| `notifications` | `{ binding? }`                                      | Tell open streams what happens in other isolates and Durable Objects, over the one bound under `binding` (default `FRONTMCP_HUB`)           |
+| `clock`         | `{ store, cron? }`                                  | Do the work that no request starts when a Cron Trigger calls, as above                                                                      |
+| `managed`       | `ManagedEdgeOptions`                                | Pull a Skilled OpenAPI bundle, as above                                                                                                     |
+| `skillIndex`    | `{ binding?, ttlSeconds? }`, or a function of `env` | Keep the skills' search index in a KV namespace (default binding `FRONTMCP_SKILL_INDEX`), so a cold start reads it instead of rebuilding it |
 
 The server never listens: `createEdgeMcp()` sets `serve: false`. Configuration faults that can be found without building the server, such as `approval` or `featureFlag` metadata no plugin enforces, throw when the module is evaluated, so the Worker fails to deploy.
 
@@ -362,6 +366,8 @@ It returns:
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `fetch(request, env?, ctx?)`    | The Worker's request handler                                                                                                        |
 | `SessionDurableObject`          | The Durable Object class for `sessions`. Export it only when you use it                                                             |
+| `RunDurableObject`              | The Durable Object class for `runs`                                                                                                 |
+| `HubDurableObject`              | The Durable Object class for `notifications`                                                                                        |
 | `PushReplayDurableObject`       | The Durable Object class for `managed.enableWebhook`, as above                                                                      |
 | `scheduled(event?, env?, ctx?)` | With `managed` or `clock` only: the Cron Trigger handler. It pulls the bundle, or does the clock's work, and throws when that fails |
 | `StorageDurableObject`          | The Durable Object class of the `cloudflare-durable-object` store, as above                                                         |
@@ -370,12 +376,14 @@ It returns:
 
 What `frontmcp build --target cloudflare` puts in `index.js` when `frontmcp.config` sets `deployments[].sessions`, `deployments[].authStore`, `deployments[].clock` or `deployments[].storage`. It serves the `@FrontMcp` server the entry imported, as the build's own entry does, records each request's `env` before the server is built, and returns `fetch`, `SessionDurableObject`, `AuthStoreDurableObject` and `StorageDurableObject`.
 
-| Option      | Type               | Description                                                                                                                                                     |
-| ----------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessions`  | `{ binding? }`     | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                     |
-| `authStore` | `{ binding? }`     | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
-| `clock`     | `{ store, cron? }` | Do the work that no request starts when `scheduled()` is called, which the Worker then has too                                                                  |
-| `bridgeEnv` | `(env) => void`    | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                               |
+| Option          | Type               | Description                                                                                                                                                     |
+| --------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessions`      | `{ binding? }`     | Keep each session in a Durable Object (default binding `FRONTMCP_SESSIONS`)                                                                                     |
+| `authStore`     | `{ binding? }`     | Keep `local` and `remote` auth's pending sign-ins, codes and refresh tokens in one Durable Object every isolate reaches (default binding `FRONTMCP_AUTH_STORE`) |
+| `runs`          | `{ binding? }`     | Run each background task and job in a Durable Object (default binding `FRONTMCP_RUNS`)                                                                          |
+| `notifications` | `{ binding? }`     | Tell open streams what happens in other isolates and Durable Objects (default binding `FRONTMCP_HUB`)                                                           |
+| `clock`         | `{ store, cron? }` | Do the work that no request starts when `scheduled()` is called, which the Worker then has too                                                                  |
+| `bridgeEnv`     | `(env) => void`    | Copies the Worker's string bindings into `process.env` inside the Durable Objects                                                                               |
 
 The auth store is used only when `@FrontMcp` doesn't set `auth.tokenStorage` itself. Set `JWT_SECRET` as a secret too, so every isolate signs and checks tokens with the same key.
 

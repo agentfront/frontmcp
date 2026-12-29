@@ -15,6 +15,10 @@ class_name = "FrontMcpRun"
 name = "FRONTMCP_SESSIONS"
 class_name = "FrontMcpSession"
 
+[[durable_objects.bindings]]
+name = "FRONTMCP_HUB"
+class_name = "FrontMcpHub"
+
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["FrontMcpStore", "FrontMcpRun", "FrontMcpSession"]
+new_sqlite_classes = ["FrontMcpStore", "FrontMcpRun", "FrontMcpSession", "FrontMcpHub"]

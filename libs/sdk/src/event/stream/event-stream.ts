@@ -165,6 +165,14 @@ export class EventStream implements AsyncIterable<EventStreamNotification> {
     return this.delivering;
   }
 
+  /** Tell the client that published events may have passed the stream by, after those offered before. */
+  reportGap(): Promise<void> {
+    this.delivering = this.delivering.then(() => {
+      if (!this.closed && this.options.buffer) this.pushActive(true);
+    });
+    return this.delivering;
+  }
+
   /** Deliver in the reader's request, or in none for an event that has nothing to run for its reader. */
   private deliverOffered(buffered: BufferedEvent): Promise<void> {
     const { context, inRequest } = this.options;

@@ -43,6 +43,7 @@ import type { HealthService } from '../health';
 import type { FileLogTransportInstance } from '../logger/instances/instance.file-logger';
 import LoggerRegistry from '../logger/logger.registry';
 import type { MetricsService } from '../metrics';
+import type { ChangeHubHost } from '../notification/change-hub';
 import type { SessionMessageSender } from '../notification/session-messages';
 import { serverProvidersOn } from '../provider/borrow-providers';
 import { containerHandleOf, type ContainerHandle } from '../provider/container-handle';
@@ -60,6 +61,7 @@ import { newInProcessSessionId } from '../transport/in-process-session-id';
 import { createMcpServer } from '../transport/mcp-server.factory';
 import type { FetchHandlerCtx, WebFetchHandler, WebFetchSessionRouter } from '../transport/web-fetch-handler';
 import { setBackgroundRunHost } from './background-run-host.flag';
+import { setChangeHubHost } from './change-hub.flag';
 import { detachedJobRunId, markEntryServer } from './detached-job.flag';
 import { markDirectOnly } from './direct-only.flag';
 import { createMcpGlobalProviders } from './front-mcp.providers';
@@ -86,11 +88,12 @@ export interface FetchHandlerHostOptions {
   sessionRouter?: WebFetchSessionRouter;
   clock?: ServerClock;
   backgroundRuns?: BackgroundRunHost;
+  changeHub?: ChangeHubHost;
   notice?: string;
 }
 
 /** What a host adds to a server it builds with {@link FrontMcpInstance.createForGraph} and serves itself. */
-export interface GraphHostOptions extends Pick<FetchHandlerHostOptions, 'clock' | 'backgroundRuns'> {
+export interface GraphHostOptions extends Pick<FetchHandlerHostOptions, 'clock' | 'backgroundRuns' | 'changeHub'> {
   sessionMessages?: SessionMessageSender;
 }
 
@@ -747,6 +750,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * @param handlerOptions.clock - Does the server's work that no request starts, when the host calls its `tick()`.
    * @param handlerOptions.backgroundRuns - Runs the server's background tasks, as `@frontmcp/edge`'s
    *   Durable Objects do: nothing goes on in an edge isolate after its answer.
+   * @param handlerOptions.changeHub - Tells the streams that are open in other isolates and Durable Objects what changes
    * @param handlerOptions.notice - What the server logs of its host's settings once it serves
    */
   public static createFetchHandler(
@@ -759,7 +763,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
   ): Promise<WebFetchHandler>;
   public static async createFetchHandler(
     optionsOrClass: FrontMcpConfigInput | FrontMcpConfigType | ServerClass,
-    { clock, backgroundRuns, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
+    { clock, backgroundRuns, changeHub, notice, ...handlerOptions }: FetchHandlerHostOptions = {},
   ): Promise<WebFetchHandler> {
     const options = resolveConfigInput<FrontMcpConfigInput | FrontMcpConfigType>(
       optionsOrClass,
@@ -778,6 +782,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
         (await import('./production-throttle.js')).applyProductionThrottle(parsedConfig);
         if (clock) setServerClock(parsedConfig, clock);
         if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
+        if (changeHub) setChangeHubHost(parsedConfig, changeHub);
         frontMcp = new FrontMcpInstance(parsedConfig);
         await frontMcp.ready;
         await frontMcp.reportInMemoryState('serverless');
@@ -870,6 +875,7 @@ export class FrontMcpInstance implements FrontMcpInterface {
    * @param host.clock - As for {@link createFetchHandler}, for a host that serves the instance itself: the ticks do the
    *   work of this server from its {@link emitProvidersReady} on.
    * @param host.backgroundRuns - As for {@link createFetchHandler}, for a host that serves the instance itself
+   * @param host.changeHub - As for {@link createFetchHandler}
    * @param host.sessionMessages - Takes the status, progress and log lines of the background tasks this server runs to
    *   the clients of sessions that another place holds
    */
@@ -877,13 +883,14 @@ export class FrontMcpInstance implements FrontMcpInterface {
   public static createForGraph(options: FrontMcpConfigInput, host?: GraphHostOptions): Promise<FrontMcpInstance>;
   public static async createForGraph(
     optionsOrClass: ConfigOrServerClass,
-    { clock, backgroundRuns, sessionMessages }: GraphHostOptions = {},
+    { clock, backgroundRuns, changeHub, sessionMessages }: GraphHostOptions = {},
   ): Promise<FrontMcpInstance> {
     const options = resolveConfigInput(optionsOrClass, 'createForGraph()');
     // Never listens, so no HTTP host: a browser build has no Express
     const parsedConfig = parseSetConfigKeys({ ...options, serve: false });
     if (clock) setServerClock(parsedConfig, clock);
     if (backgroundRuns) setBackgroundRunHost(parsedConfig, backgroundRuns);
+    if (changeHub) setChangeHubHost(parsedConfig, changeHub);
     if (sessionMessages) setSessionMessageSender(parsedConfig, sessionMessages);
     const frontMcp = new FrontMcpInstance(parsedConfig);
     await frontMcp.ready;

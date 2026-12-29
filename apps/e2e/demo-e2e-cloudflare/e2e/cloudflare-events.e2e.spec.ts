@@ -44,9 +44,9 @@ describe.each<EventsStore>(['d1', 'durable-object'])('events.store of a Worker o
 
   afterEach(() => worker.dispose());
 
-  const subscribe = (isolate: Isolate, token: string, path: string) =>
+  const subscribe = (isolate: Isolate, token: string, path: string, name = 'order.created') =>
     worker.request(isolate, token, 'events/subscribe', {
-      name: 'order.created',
+      name,
       arguments: {},
       delivery: { mode: 'webhook', url: `https://hooks.example.com${path}`, secret: SIGNING_SECRET },
     });
@@ -143,6 +143,17 @@ describe.each<EventsStore>(['d1', 'durable-object'])('events.store of a Worker o
 
     expect(new Set(outside.deliveries.map(({ path }) => path)).size).toBe(7);
     expect(answered).toBe(1);
+  });
+
+  it('reads an event with check() when the clock calls, from where the subscription stands, and delivers it once', async () => {
+    const subscribed = await subscribe('ISOLATE_1', nour, '/shipped', 'order.shipped');
+    expect(subscribed.error).toBeUndefined();
+    await worker.restart();
+
+    const outcomes = await Promise.all([worker.tick('ISOLATE_1'), worker.tick('ISOLATE_2')]);
+
+    expect(outcomes).toEqual(['ok', 'ok']);
+    expect(outside.deliveries.map(({ path, orderId }) => [path, orderId])).toEqual([['/shipped', 'o-shipped']]);
   });
 
   it('makes a failed delivery again with the next publish, on any isolate, under the same webhook-id', async () => {

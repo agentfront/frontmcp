@@ -67,6 +67,10 @@ const DEFAULT_AUTH_STORE_CLASS = 'FrontMcpAuthStore';
 const DEFAULT_RUNS_BINDING = 'FRONTMCP_RUNS';
 
 const DEFAULT_RUNS_CLASS = 'FrontMcpRun';
+/** The Durable Object binding `createDecoratedWorker()` reaches the streams of other places over by default. */
+const DEFAULT_HUB_BINDING = 'FRONTMCP_HUB';
+/** The name the entry exports the class of `notifications` under by default. */
+const DEFAULT_HUB_CLASS = 'FrontMcpHub';
 
 const DEFAULT_STORE_BINDING = 'FRONTMCP_STORE';
 
@@ -111,6 +115,16 @@ function runsDurableObject(deployment?: DeploymentTarget): DurableObjectClassBin
   return { binding: runs.binding ?? DEFAULT_RUNS_BINDING, className: runs.className ?? DEFAULT_RUNS_CLASS };
 }
 
+/** The Durable Object class that tells open streams what happens elsewhere, for a deployment with `notifications`. */
+function hubDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
+  const notifications = (deployment as CloudflareDeployment | undefined)?.notifications;
+  if (!notifications) return undefined;
+  return {
+    binding: notifications.binding ?? DEFAULT_HUB_BINDING,
+    className: notifications.className ?? DEFAULT_HUB_CLASS,
+  };
+}
+
 /** The store Durable Object of a deployment whose `storage` names one. */
 function storeDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
   const durableObject = (deployment as CloudflareDeployment | undefined)?.storage?.durableObject;
@@ -126,6 +140,7 @@ function durableObjectsOf(deployment?: DeploymentTarget): DurableObjectClassBind
     sessionsDurableObject(deployment),
     authStoreDurableObject(deployment),
     runsDurableObject(deployment),
+    hubDurableObject(deployment),
     storeDurableObject(deployment),
   ].filter((durableObject): durableObject is DurableObjectClassBinding => durableObject !== undefined);
 }
@@ -332,6 +347,7 @@ function bridgeEnvToProcess(env) {
     const sessions = sessionsDurableObject(deployment);
     const authStore = authStoreDurableObject(deployment);
     const runs = runsDurableObject(deployment);
+    const hub = hubDurableObject(deployment);
     const store = storeDurableObject(deployment);
     const storageBindings = storageBindingsOf(deployment);
     const clock = clockOf(deployment);
@@ -342,7 +358,7 @@ function bridgeEnvToProcess(env) {
         authStore && `authStore: { binding: '${authStore.binding}' }`,
         clock && `clock: ${JSON.stringify(clock)}`,
         runs && `runs: { binding: '${runs.binding}' }`,
-        (deployment as CloudflareDeployment | undefined)?.notifications && 'notifications: {}',
+        hub && `notifications: { binding: '${hub.binding}' }`,
         bridgeEnv && 'bridgeEnv: bridgeEnvToProcess',
       ].filter(Boolean);
       const description = [
@@ -358,6 +374,9 @@ function bridgeEnvToProcess(env) {
         runs &&
           `// Background runs are on (deployments[].runs): each one runs in a Durable Object\n` +
             `// of its own, of the class bound as ${runs.binding}.\n`,
+        hub &&
+          `// Notifications are passed on (deployments[].notifications): the Durable Object bound as\n` +
+            `// ${hub.binding} tells open streams what happens in other isolates and objects.\n`,
         (store || storageBindings.length > 0) &&
           `// Cloudflare stores are on (deployments[].storage): the server's cloudflare-kv,\n` +
             `// cloudflare-d1 and cloudflare-durable-object stores read their bindings from env.\n`,
@@ -368,6 +387,7 @@ function bridgeEnvToProcess(env) {
         sessions && `export const ${sessions.className} = worker.SessionDurableObject;\n`,
         authStore && `export const ${authStore.className} = worker.AuthStoreDurableObject;\n`,
         runs && `export const ${runs.className} = worker.RunDurableObject;\n`,
+        hub && `export const ${hub.className} = worker.HubDurableObject;\n`,
         store && `export const ${store.className} = worker.StorageDurableObject;\n`,
       ]
         .filter(Boolean)

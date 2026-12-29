@@ -150,8 +150,29 @@ type EdgeScope = Awaited<ReturnType<Parameters<typeof createEdgeSessionDurableOb
 
 describe('createEdgeSessionDurableObject', () => {
   function makeScope(): EdgeScope {
-    return { __scope: true } as unknown as EdgeScope;
+    return { __scope: true, notifications: { followChanges: () => undefined } } as unknown as EdgeScope;
   }
+
+  it.each([
+    ['ends', (controller: ReadableStreamDefaultController) => controller.close()],
+    ['fails', (controller: ReadableStreamDefaultController) => controller.error(new Error('the transport broke'))],
+  ])('stops following changes when the stream of the client %s', async (_label, end) => {
+    const stop = jest.fn();
+    const followChanges = () => ({ connected: Promise.resolve(true), stop });
+    const scope = { __scope: true, notifications: { followChanges } } as unknown as EdgeScope;
+    buildPersistentWebStandardMcp.mockResolvedValue({ __pair: true });
+    let endStream: () => void = () => undefined;
+    const body = new ReadableStream({ start: (controller) => void (endStream = () => end(controller)) });
+    runHttpRequestFlowWeb.mockResolvedValue(new Response(body));
+    const SessionObject = createEdgeSessionDurableObject(async () => scope, jest.fn());
+    const response = await new SessionObject({}, {}).fetch(new Request('https://worker.example/'));
+    expect(stop).not.toHaveBeenCalled();
+
+    endStream();
+    await response.text().catch(() => undefined);
+
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
 
   it('bridges env, builds scope + persistent pair once, and runs the flow', async () => {
     const scope = makeScope();

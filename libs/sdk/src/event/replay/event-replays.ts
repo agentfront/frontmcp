@@ -1,13 +1,15 @@
 import { generateWebhookMessageId, sha256Hex } from '@frontmcp/utils';
 
 import {
+  type DutyRunContext,
   type EventCheckItem,
   type EventCheckResult,
   type EventContext,
   type EventEntry,
   type FrontMcpLogger,
 } from '../../common';
-import { LeaseHolder, type LeaseStorage } from '../../duty/lease-holder';
+import { runDutyIfDue, type ClockedDutyStorage } from '../../duty/clocked-duty';
+import { LeaseHolder } from '../../duty/lease-holder';
 import { outlasts } from '../../provider/provider.lifecycle';
 import { type EventOutbox } from '../delivery/event-outbox';
 import { EVENT_DIALECTS } from '../event-dialect';
@@ -25,7 +27,7 @@ export interface EventReplaysOptions {
   store: Pick<EventSubscriptionStore, 'listByEvent' | 'update'>;
   outbox: Pick<EventOutbox, 'enqueue' | 'isPending'>;
   /** Holds the lease of each event's loop: the storage of the subscription store. */
-  storage: LeaseStorage;
+  storage: ClockedDutyStorage;
   /** How often `check()` is called when it names no interval of its own: `events.poll.nextPollMs`. */
   intervalMs: number;
   /** How many events one `check()` is asked for: `events.poll.maxEvents`. */
@@ -64,7 +66,26 @@ export const REPLAY_STOP_GRACE_MS = 3_000;
 export const MAX_PENDING_BATCHES = 50;
 /** How many times in a row one subscription is read while `check()` answers `hasMore`. */
 const MAX_ROUNDS_PER_TICK = 10;
+/** How long the turn of a clock's tick starts reads; the subscriptions that are left come first in the next one. */
+export const READING_IN_TICK_MS = 15_000;
+/** How long such a turn may take: a `check()` still under way then is given up, before the next tick comes. */
+export const TURN_IN_TICK_MS = 45_000;
+/** Ticks come a minute apart, and a little early or late: a read that is due before the next one is made now. */
+const EARLY_IN_TICK_MS = 30_000;
 const encoder = new TextEncoder();
+
+/** What runs a turn of an event's loop. */
+interface ReplayTurn {
+  /** Whether the turn may go on with the next read. */
+  isRunning(): boolean;
+  /** Whether nobody waits for the read any more: nothing it finds is queued, as another turn may find it too. */
+  isGivenUp(): boolean;
+  /** Whether where a subscription stands may be stored: no other place can have taken the loop over. */
+  mayStore(): Promise<boolean>;
+}
+
+const leaseKeyOf = (event: EventEntry) => `replay-lease:${sha256Hex(event.name).slice(0, 32)}`;
+const labelOf = (event: EventEntry) => `Webhook delivery of event "${event.name}"`;
 
 /** Whether a stored replay state is still where a turn began reading: no other holder moved it on meanwhile. */
 function isSameReadPosition(current: EventReplayState | undefined, expected: EventReplayState): boolean {
@@ -104,8 +125,8 @@ export class EventReplays {
   async start(events: readonly EventEntry[]): Promise<void> {
     for (const event of events) {
       const holder = new LeaseHolder({
-        label: `Webhook delivery of event "${event.name}"`,
-        key: `replay-lease:${sha256Hex(event.name).slice(0, 32)}`,
+        label: labelOf(event),
+        key: leaseKeyOf(event),
         leaseMs: REPLAY_LEASE_MS,
         storage: this.options.storage,
         logger: this.logger,
@@ -115,6 +136,23 @@ export class EventReplays {
       this.holders.set(event.name, holder);
       await holder.start();
     }
+  }
+
+  /**
+   * Make a turn for each of these events in a clock's tick, where no loop runs; one place at a time makes it.
+   *
+   * @throws the first failure, once each of them had its turn
+   */
+  async readInTick(events: readonly EventEntry[]): Promise<void> {
+    const turnOf = (event: EventEntry) => ({
+      label: labelOf(event),
+      key: leaseKeyOf(event),
+      leaseMs: REPLAY_LEASE_MS,
+      logger: this.logger,
+      run: ({ signal }: DutyRunContext) => this.turnInTick(event, signal),
+    });
+    const turns = await Promise.allSettled(events.map((event) => runDutyIfDue(turnOf(event), this.options.storage)));
+    for (const turn of turns) if (turn.status === 'rejected') throw turn.reason;
   }
 
   /**
@@ -210,21 +248,68 @@ export class EventReplays {
    * process still runs the loop. A subscription that fails is logged and the turn goes on with the next one.
    */
   private async tick(event: EventEntry): Promise<void> {
+    const turn: ReplayTurn = {
+      isRunning: () => this.isRunning(event.name),
+      isGivenUp: () => false,
+      mayStore: async () => {
+        const holder = this.holders.get(event.name);
+        return holder?.holding === true && holder.renew();
+      },
+    };
     const subscriptions = await this.options.store.listByEvent(event.name);
     for (const record of subscriptions) {
-      if (!this.isRunning(event.name)) return;
+      if (!turn.isRunning()) return;
       if (!record.active || !record.replay) continue;
       // Before anything is asked about the owner: that can wait for the host, and the next subscriptions with it
       if ((this.nextCheckAt.get(record.id) ?? 0) > Date.now()) continue;
-      try {
-        if (await this.options.storedWithoutTenant?.(record)) {
-          await this.options.terminate(record, 'stored without tenant');
-          continue;
-        }
-        if (await this.isStillAuthorized(event, record)) await this.readFor(event, record, record.replay);
-      } catch (error) {
-        this.logger.warn(`The webhook loop of event "${event.name}" failed for subscription ${record.id}`, error);
+      await this.readIfAllowed(event, record, record.replay, turn);
+    }
+  }
+
+  /** The turn of a clock's tick: whoever waited longest first, as the next tick may come to another place. */
+  private async turnInTick(event: EventEntry, signal: AbortSignal): Promise<void> {
+    const now = Date.now();
+    let isGivenUp = false;
+    const turn: ReplayTurn = {
+      isRunning: () => !signal.aborted && Date.now() - now < READING_IN_TICK_MS,
+      isGivenUp: () => isGivenUp,
+      mayStore: async () => !signal.aborted,
+    };
+    const dueAt = ({ replay }: EventSubscriptionRecord) => replay?.nextCheckAt ?? 0;
+    const due = (await this.options.store.listByEvent(event.name))
+      .filter((record) => record.active && record.replay && dueAt(record) <= now + EARLY_IN_TICK_MS)
+      .sort((one, other) => dueAt(one) - dueAt(other));
+    for (const waiting of due) {
+      if (!turn.isRunning()) return;
+      // Noted before the read, so that one that hangs or fails is not the first again
+      const nextCheckAt = Date.now() + this.options.intervalMs;
+      const noted = ({ replay }: EventSubscriptionRecord) => (replay ? { replay: { ...replay, nextCheckAt } } : {});
+      const record = await this.options.store.update(waiting.id, noted, waiting);
+      const from = record?.replay;
+      if (!from) continue;
+      const timeLeft = TURN_IN_TICK_MS - (Date.now() - now);
+      isGivenUp = await outlasts(() => this.readIfAllowed(event, record, from, turn), timeLeft);
+      if (isGivenUp) {
+        this.logger.warn(`check() of event "${event.name}" took too long for subscription ${record.id}: given up`);
       }
+    }
+  }
+
+  /** Read for one subscription whose owner may still get it. A failure is logged, and the turn goes on. */
+  private async readIfAllowed(
+    event: EventEntry,
+    record: EventSubscriptionRecord,
+    from: EventReplayState,
+    turn: ReplayTurn,
+  ): Promise<void> {
+    try {
+      if (await this.options.storedWithoutTenant?.(record)) {
+        await this.options.terminate(record, 'stored without tenant');
+      } else if (await this.isStillAuthorized(event, record)) {
+        await this.readFor(event, record, from, turn);
+      }
+    } catch (error) {
+      this.logger.warn(`The webhook loop of event "${event.name}" failed for subscription ${record.id}`, error);
     }
   }
 
@@ -260,38 +345,47 @@ export class EventReplays {
 
   /**
    * Read the upstream for one subscription until it has no more, its owner's WAG entry checked before each read, report
-   * a gap, and store where it stands, also what was queued before a failure, so the next turn does not queue it again.
+   * a gap, and store where it stands after each page, also what was queued before a failure, so the next turn does not
+   * queue it again.
    */
-  private async readFor(event: EventEntry, record: EventSubscriptionRecord, from: EventReplayState): Promise<void> {
+  private async readFor(
+    event: EventEntry,
+    record: EventSubscriptionRecord,
+    from: EventReplayState,
+    turn: ReplayTurn,
+  ): Promise<void> {
     let replay = from;
     try {
-      for (let round = 0; round < MAX_ROUNDS_PER_TICK && this.isRunning(event.name); round++) {
+      for (let round = 0; round < MAX_ROUNDS_PER_TICK && turn.isRunning(); round++) {
         if (!(await this.ownerAllows(record))) break;
-        const step = await this.advance(event, record, replay, undefined);
+        const step = await this.advance(event, record, replay, undefined, turn);
         replay = step.truncated ? { ...step.replay, truncated: true } : step.replay;
         if (step.failure) throw step.failure;
         if (step.truncated) replay = await this.reportGap(event, record, replay);
-        this.nextCheckAt.set(record.id, Date.now() + (step.nextPollMs ?? this.options.intervalMs));
+        const nextCheckAt = Date.now() + (step.nextPollMs ?? this.options.intervalMs);
+        this.nextCheckAt.set(record.id, nextCheckAt);
+        if (from.nextCheckAt !== undefined) replay = { ...replay, nextCheckAt };
         if (!step.hasMore) break;
+        // Page by page: when the next one is given up or the process stops, this one is not queued again
+        if (await turn.mayStore()) {
+          await this.storeReplay(record, from, replay);
+          from = replay;
+        }
       }
     } finally {
-      if (replay !== from) await this.storeReplay(event.name, record, from, replay);
+      if (replay !== from && (await turn.mayStore())) await this.storeReplay(record, from, replay);
     }
   }
 
   /**
-   * Store where a subscription stands, only while this process holds the lease of the event's loop (renewed now, so
-   * no other process can take it before the write), while no other holder moved the subscription on since this
+   * Store where a subscription stands, only while no other holder of the lease moved the subscription on since this
    * turn read it, and while it is the subscription this turn read for, not one stored anew under its id.
    */
   private async storeReplay(
-    eventName: string,
     record: EventSubscriptionRecord,
     from: EventReplayState,
     replay: EventReplayState,
   ): Promise<void> {
-    const holder = this.holders.get(eventName);
-    if (!holder?.holding || !(await holder.renew())) return;
     await this.options.store.update(record.id, (current) =>
       current.createdAt === record.createdAt && isSameReadPosition(current.replay, from) ? { replay } : {},
     );
@@ -324,6 +418,7 @@ export class EventReplays {
     record: EventSubscriptionRecord,
     replay: EventReplayState,
     maxAgeMs: number | undefined,
+    turn?: ReplayTurn,
   ): Promise<EventReplayStep> {
     const settled = await this.settled(replay);
     if (settled.pending.length >= MAX_PENDING_BATCHES) return { replay: settled, truncated: false, hasMore: false };
@@ -331,7 +426,7 @@ export class EventReplays {
     const now = Date.now();
     const floor = settled.cursor !== null && maxAgeMs !== undefined ? now - maxAgeMs : settled.notBefore;
     const checked = await this.check(event, record, settled.cursor, floor === undefined ? undefined : now - floor);
-    if (!checked) return { replay: settled, truncated: false, hasMore: false };
+    if (!checked || turn?.isGivenUp()) return { replay: settled, truncated: false, hasMore: false };
 
     const alreadyQueued = settled.queuedAtCursor ?? 0;
     const deliveryIds: string[] = [];

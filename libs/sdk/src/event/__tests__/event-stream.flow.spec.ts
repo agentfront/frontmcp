@@ -28,6 +28,9 @@ import { EventStreamHook } from '../../index';
 import { type Scope } from '../../scope/scope.instance';
 import { type EventStream, type EventStreamNotification } from '../stream/event-stream';
 
+let mockIsEdge = false;
+jest.mock('@frontmcp/utils', () => ({ ...jest.requireActual('@frontmcp/utils'), isEdgeRuntime: () => mockIsEdge }));
+
 const ada = { sessionId: 'ada-session', user: { sub: 'ada', iss: 'https://auth.example.com', roles: ['admin'] } };
 const bob = { sessionId: 'bob-session', user: { sub: 'bob', iss: 'https://auth.example.com', roles: ['member'] } };
 const asAda = { authInfo: ada, surface: 'mcp' };
@@ -412,6 +415,21 @@ describe('events:stream', () => {
 
         expect(logLines.filter((logged) => logged.startsWith(carried))).toEqual([line]);
         await started.dispose();
+      });
+
+      it('names `notifications` on a Worker, whose isolates share nothing', async () => {
+        logLines.length = 0;
+        mockIsEdge = true;
+        try {
+          await (await startScope({ logging: capturedLogging })).dispose();
+        } finally {
+          mockIsEdge = false;
+        }
+
+        expect(logLines.filter((logged) => logged.startsWith('Event streams carry'))).toEqual([
+          'Event streams carry what this isolate publishes. On a Cloudflare Worker, set `notifications` so an event ' +
+            'published in one isolate reaches the streams of the others.',
+        ]);
       });
     });
 

@@ -57,6 +57,7 @@ import {
 import { setWorkerBindings } from '@frontmcp/utils';
 
 import { StorageDurableObject } from './auth-store';
+import { createEdgeChangeHub, DEFAULT_HUB_BINDING, HubDurableObject } from './change-hub';
 import { DEFAULT_CLOCK_CRON, type EdgeClockOptions } from './clock';
 import type { EdgeBundleCacheFactory, EdgeBundleCacheStore } from './kv-cache';
 import { buildManagedOpenApiPluginOptions, type ManagedEdgeOptions } from './managed';
@@ -88,6 +89,7 @@ export {
   StorageDurableObject,
   type DurableObjectKeyValueStorage,
 } from './auth-store';
+export { HubDurableObject } from './change-hub';
 export {
   CloudflareD1StorageAdapter,
   CloudflareDurableObjectStorageAdapter,
@@ -295,11 +297,13 @@ export type EdgeMcpConfig = BaseConfig & {
    */
   runs?: { binding?: string };
   /**
-   * Tell the clients of `sessions` what happens in another place than their session's Durable Object: the status,
-   * progress and log lines of the background tasks (`runs`) they started arrive on the stream they have open. When
-   * omitted, they read a task with `tasks/get`.
+   * Tell clients on the streams they have open what happens in **other isolates and Durable Objects**: that a resource
+   * or the list of resources changed, and to the clients of `sessions` the status, progress and log lines of the
+   * background tasks (`runs`) they started. Export the returned {@link EdgeMcp.HubDurableObject} and bind it in
+   * `wrangler.toml` under this `binding` name (default `FRONTMCP_HUB`). When omitted, a client hears of what happens in
+   * the isolate its stream is open in.
    */
-  notifications?: Record<string, never>;
+  notifications?: { binding?: string };
   /**
    * Enable a **KV-backed skill search-index cache** for fast cold starts. The
    * built TF-IDF/BM25 index (embeddings + IDF model) is persisted to a Cloudflare
@@ -406,6 +410,11 @@ export interface EdgeMcp {
    * state). Re-export it from the worker entry and bind it under the store's binding (default `FRONTMCP_STORE`).
    */
   StorageDurableObject: typeof StorageDurableObject;
+  /**
+   * The **Durable Object class** that carries changes between open streams, with `notifications`. Re-export it from the
+   * worker entry and bind it in `wrangler.toml` (with a migration).
+   */
+  HubDurableObject: typeof HubDurableObject;
 }
 
 /**
@@ -445,6 +454,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
 
   const runsBinding = config.runs?.binding ?? DEFAULT_RUNS_BINDING;
   const backgroundRuns = config.runs && createEdgeRunHost(runsBinding);
+  const changeHub = config.notifications && createEdgeChangeHub(config.notifications.binding ?? DEFAULT_HUB_BINDING);
 
   // `env` from the first request (fetch or scheduled) is what buildServer() uses
   // to resolve the cache; the handler is built once (see `server` below), so it
@@ -497,7 +507,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
       } as BaseConfig;
     }
 
-    const instance = await FrontMcpInstance.createForGraph(frontmcpConfig, { ...host, backgroundRuns });
+    const instance = await FrontMcpInstance.createForGraph(frontmcpConfig, { ...host, backgroundRuns, changeHub });
     const scope = instance.getPrimaryScope() as Scope | undefined;
     if (!scope) {
       throw new Error('createEdgeMcp: the config produced no scope — declare an app/tool or `managed`.');
@@ -583,6 +593,7 @@ export function createEdgeMcp(config: EdgeMcpConfig): EdgeMcp {
     ),
     PushReplayDurableObject,
     StorageDurableObject,
+    HubDurableObject,
   };
 
   if (config.managed || clock) {

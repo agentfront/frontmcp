@@ -1,5 +1,6 @@
 import { createMemoryStorage, createRequestStore, type NamespacedStorage } from '@frontmcp/utils';
 
+import { type ChangeHub, type ListenerShare, type SharedChange } from '../../notification/change-hub';
 import { EventBuffer } from '../poll/event-buffer';
 import { type EventStream } from '../stream/event-stream';
 import { EVENT_RELAY_CHANNEL, EventStreams, MAX_OPEN_STREAMS } from '../stream/event-streams';
@@ -26,6 +27,33 @@ async function sharedStorage(): Promise<NamespacedStorage> {
   const storage = createMemoryStorage({ prefix: 'spec:events:' });
   await storage.connect();
   return storage;
+}
+
+/** The hub that all places of a Worker share: it hands each change on to whoever listens. */
+class SharedChanges {
+  readonly shares: ListenerShare[] = [];
+  isFull = false;
+  private readonly listeners = new Set<(change: SharedChange) => void>();
+  async publish(change: SharedChange) {
+    for (const receive of this.listeners) receive(JSON.parse(JSON.stringify(change)));
+  }
+  listen(share: ListenerShare, receive: (change: SharedChange) => void) {
+    this.shares.push(share);
+    this.listeners.add(receive);
+    return { connected: Promise.resolve(!this.isFull), stop: () => void this.listeners.delete(receive) };
+  }
+  get size() {
+    return this.listeners.size;
+  }
+}
+
+function placeWith(changes: SharedChanges, maxPerPrincipal = 100) {
+  const buffer = new EventBuffer({ maxAgeMs: 600_000, maxEvents: 100 });
+  const logger = { child: () => ({ warn: jest.fn() }) } as never;
+  return {
+    streams: new EventStreams({ buffer, maxPerPrincipal, changes: changes as unknown as ChangeHub, logger }),
+    buffer,
+  };
 }
 
 function hub(storage?: NamespacedStorage, maxPerPrincipal = 100) {
@@ -98,6 +126,85 @@ describe('EventStreams', () => {
     expect(one.close).toHaveBeenCalledTimes(1);
     expect(other.close).toHaveBeenCalledTimes(1);
     expect(streams.size).toBe(0);
+  });
+
+  describe('with a hub, as on a Worker', () => {
+    it('offers what one place publishes to the streams of every place, once', async () => {
+      const changes = new SharedChanges();
+      const [here, there] = [placeWith(changes), placeWith(changes)];
+      const [local, remote, sameEvent] = [1, 2, 3].map(() => fakeStream('order.created'));
+      const otherEvent = fakeStream('order.shipped');
+      await here.streams.add(local);
+      for (const stream of [remote, sameEvent, otherEvent]) await there.streams.add(stream);
+
+      const audience = { roles: { any: ['admin'] } };
+      here.buffer.append(occurrence('order.created', 'evt_0'));
+      await here.streams.publish(here.buffer.append(occurrence('order.created', 'evt_1'), audience, 'sub_1'));
+
+      for (const stream of [local, remote, sameEvent]) {
+        expect(stream.offer.mock.calls).toEqual([
+          [
+            {
+              occurrence: occurrence('order.created', 'evt_1'),
+              audience,
+              subscriptionId: 'sub_1',
+              sequence: 1,
+              publishedAt: expect.any(Number),
+            },
+          ],
+        ]);
+      }
+      expect(otherEvent.offer).not.toHaveBeenCalled();
+      expect(here.streams.isRelayed).toBe(true);
+    });
+
+    it('has the hub count the streams of a reader in all places, and says when one is too many', async () => {
+      const changes = new SharedChanges();
+      const { streams } = placeWith(changes, 2);
+
+      expect(await streams.add(fakeStream('order.created', 'principal:ada'))).toBe(true);
+      changes.isFull = true;
+      expect(await streams.add(fakeStream('order.created'), '198.51.100.7')).toBe(false);
+
+      expect(changes.shares).toEqual([
+        { holder: 'events:principal:ada', max: 2 },
+        { holder: 'events:198.51.100.7', max: 2 },
+      ]);
+    });
+
+    it('has a publish wait 2 seconds at most for a hub that does not answer', async () => {
+      jest.useFakeTimers();
+      try {
+        const changes = new SharedChanges();
+        changes.publish = () => new Promise(() => undefined);
+        const { streams, buffer } = placeWith(changes);
+        let isDone = false;
+
+        const publishing = streams.publish(buffer.append(occurrence('order.created', 'evt_1')));
+        void publishing.then(() => (isDone = true));
+        await jest.advanceTimersByTimeAsync(1_900);
+        expect(isDone).toBe(false);
+        await jest.advanceTimersByTimeAsync(100);
+        expect(isDone).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('listens no longer for a stream that closed, and closes each stream when it stops', async () => {
+      const changes = new SharedChanges();
+      const { streams } = placeWith(changes);
+      const [left, open] = [fakeStream('order.created'), fakeStream('order.created')];
+      await streams.add(left);
+      await streams.add(open);
+
+      left.close();
+      expect(changes.size).toBe(1);
+      await streams.stop();
+
+      expect(open.close).toHaveBeenCalledTimes(1);
+      expect(changes.size).toBe(0);
+    });
   });
 
   describe('without a storage that can relay', () => {

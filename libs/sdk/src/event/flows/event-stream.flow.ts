@@ -1,3 +1,4 @@
+import { resolvePartitionKey } from '@frontmcp/guard';
 import { internalZ as z } from '@frontmcp/lazy-zod';
 import { StreamEventsRequestSchema, type AuthInfo } from '@frontmcp/protocol';
 import { getAsyncContextMode, runOutsideRequest } from '@frontmcp/utils';
@@ -12,6 +13,7 @@ import {
   type FlowPlan,
   type FlowRunOptions,
 } from '../../common';
+import { buildPartitionContext } from '../../common/utils/guard.utils';
 import { followUpRequest } from '../../context/request-owner';
 import { EventForbiddenError, EventResourceExhaustedError, type EventErrorCodes } from '../../errors';
 import { sessionCallerOf } from '../../notification/notification.service';
@@ -193,7 +195,7 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
       arguments: subscriptionArguments,
       cursor: this.input.request.params.cursor,
       maxAgeMs: this.input.request.params.maxAgeMs,
-      buffer: context.check ? undefined : this.events.buffer,
+      buffer: context.check ? undefined : streams.replayBuffer(),
       heartbeatMs: config.push.heartbeatMs,
       checkIntervalMs: config.poll.nextPollMs,
       checkMaxEvents: config.poll.maxEvents,
@@ -233,8 +235,11 @@ export default class EventStreamFlow extends FlowBase<typeof name> {
       const unsubscribed = async () => context.onUnsubscribe?.(subscriptionArguments, subscription, 'closed');
       inRequest.start(() => unsubscribed().catch(warn)).catch(warn);
     });
-    streams.add(stream);
     try {
+      const caller = resolvePartitionKey('caller', buildPartitionContext(this.tryGetContext()));
+      if (!(await streams.add(stream, caller))) {
+        throw new EventResourceExhaustedError(this.codes, 'streams', config.subscriptions.maxPerPrincipal);
+      }
       await stream.open();
     } catch (error) {
       stream.close();

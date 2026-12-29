@@ -17,7 +17,7 @@ import {
   type FrontMcpConfigInput,
 } from '../../common';
 import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
-import { FrontMcpInstance } from '../../front-mcp/front-mcp';
+import { FrontMcpInstance, type GraphHostOptions } from '../../front-mcp/front-mcp';
 import { type Scope } from '../../scope/scope.instance';
 import { ServerClock, type ServerClockOptions } from '../server-clock';
 
@@ -31,6 +31,10 @@ jest.mock('@frontmcp/utils', () => {
 jest.setTimeout(30_000);
 
 const MINUTE_MS = 60_000;
+
+async function until(isTrue: () => boolean): Promise<void> {
+  while (!isTrue()) await new Promise((resolve) => setTimeout(resolve, 5));
+}
 const NOON = Date.parse('2027-03-01T12:00:05Z');
 
 const runs: string[] = [];
@@ -85,7 +89,11 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('the cloc
     setWorkerBindings({});
   });
 
-  async function startIsolate(config: Partial<FrontMcpConfigInput> = {}, clock = new ServerClock({ store: { type } })) {
+  async function startIsolate(
+    config: Partial<FrontMcpConfigInput> = {},
+    clock = new ServerClock({ store: { type } }),
+    host: GraphHostOptions = {},
+  ) {
     const server = await FrontMcpInstance.createForGraph(
       {
         info: { name: 'desk', version: '1.0.0' },
@@ -93,7 +101,7 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('the cloc
         logging: { level: LogLevel.Off },
         ...config,
       } as FrontMcpConfigInput,
-      { clock },
+      { clock, ...host },
     );
     servers.push(server);
     await server.emitProvidersReady();
@@ -120,6 +128,15 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('the cloc
     expect(runs).toEqual(['sweep', 'sweep', 'sweep']);
   });
 
+  it('runs the duties of each server that shares the store', async () => {
+    const { clock } = await startIsolate();
+    const { clock: clockOfOther } = await startIsolate({ info: { name: 'other', version: '1.0.0' } });
+
+    await Promise.all([at(clock, NOON), at(clockOfOther, NOON)]);
+
+    expect(runs).toEqual(['sweep', 'sweep']);
+  });
+
   it('runs a cron duty at its times, and once for those that passed without a tick', async () => {
     const [first, second] = [(await startIsolate()).clock, (await startIsolate()).clock];
     const reports = () => runs.filter((name) => name === 'report').length;
@@ -143,6 +160,25 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('the cloc
     await at(clock, NOON);
 
     expect([...runs].sort()).toEqual(['restock', 'sweep']);
+  });
+
+  it('is over once the hub has the changes that its work announced', async () => {
+    let takeIt: () => void = () => undefined;
+    const isTaken = new Promise<void>((resolve) => (takeIt = resolve));
+    const publish = jest.fn(() => isTaken);
+    const changeHub = { assertReady: () => undefined, publish, listen: jest.fn() };
+    const { clock, scope } = await startIsolate({}, undefined, { changeHub });
+    sweeping = () => scope.resources.notifyContentChanged('desk://board');
+    let isOver = false;
+
+    const ticking = at(clock, NOON).then(() => (isOver = true));
+    await until(() => publish.mock.calls.length > 0);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(isOver).toBe(false);
+
+    takeIt();
+    await ticking;
+    expect(publish).toHaveBeenCalledTimes(1);
   });
 
   it("gives a duty the platform's bindings, and no caller", async () => {
@@ -307,6 +343,8 @@ describe('the options of a clock', () => {
   it.each([
     [{}, "clock.store.type must be 'cloudflare-d1' or 'cloudflare-durable-object'"],
     [{ type: 'redis', redis: { host: 'cache' } }, "clock.store.type must be 'cloudflare-d1'"],
+    [{ type: 'memory' }, "clock.store.type must be 'cloudflare-d1' or 'cloudflare-durable-object'"],
+    [undefined, "clock.store.type must be 'cloudflare-d1' or 'cloudflare-durable-object'"],
     [{ type: 'cloudflare-kv' }, 'Cloudflare KV has no compare-and-set'],
     [{ type: 'cloudflare-d1', databse: 'x' }, 'clock.store has no key "databse"'],
   ])('refuse the store %j', (store, message) => {
