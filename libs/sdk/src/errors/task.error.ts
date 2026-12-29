@@ -84,6 +84,15 @@ export class TaskConcurrencyLimitError extends PublicMcpError {
   }
 }
 
+/** The store refused what the task's tool returned, for its size or for what it holds; the task is `failed`. */
+export class TaskResultNotKeptError extends PublicMcpError {
+  constructor() {
+    super('The task did its work, but its result could not be kept', 'TASK_RESULT_NOT_KEPT', 500, undefined, {
+      say: 'Check what the task did before you call the tool again: another call does the work once more',
+    });
+  }
+}
+
 /** A `tasks/update` (2026-07-28) the task cannot take: no `inputResponses`, or a task that is not awaiting input. */
 export class TaskUpdateRefusedError extends PublicMcpError {
   readonly mcpErrorCode = MCP_ERROR_CODES.INVALID_PARAMS;

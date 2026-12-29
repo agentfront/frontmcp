@@ -241,6 +241,24 @@ function scopeOf(key: string, scopes: Iterable<string>): string | undefined {
 /** How long an answer that asks the client for something waits for the calls at work beside the one that asked. */
 export const SETTLE_LIMIT_MS = 30_000;
 
+/** What an {@link MrtrExchange} is made from: JSON values only. */
+export interface MrtrExchangeParams {
+  /** `inputResponses` from the request params. */
+  inputResponses?: InputResponses;
+  /** Answers carried over from earlier rounds via a verified `requestState`. */
+  carriedResponses?: InputResponses;
+  /** Values the server carried over from the previous round via a verified `requestState`. */
+  carriedValues?: Record<string, string>;
+  /** Capabilities the client declared for this request. */
+  clientCapabilities: Record<string, unknown>;
+  /** Principal + request digest that new state will be bound to. */
+  binding: RequestStateBinding;
+  /** Whether the client declared this revision itself (default `true`). */
+  clientDeclaredRevision?: boolean;
+  /** The `requestState` the request carried, and why it failed verification when it did. */
+  receivedRequestState?: { value: string; rejection?: Exclude<RequestStateDecodeFailure, 'absent'> };
+}
+
 /**
  * Per-request bookkeeping for one MRTR exchange.
  *
@@ -323,22 +341,8 @@ export class MrtrExchange {
 
   private readonly binding: RequestStateBinding;
 
-  constructor(params: {
-    /** `inputResponses` from the request params. */
-    inputResponses?: InputResponses;
-    /** Answers carried over from earlier rounds via a verified `requestState`. */
-    carriedResponses?: InputResponses;
-    /** Values the server carried over from the previous round via a verified `requestState`. */
-    carriedValues?: Record<string, string>;
-    /** Capabilities the client declared for this request. */
-    clientCapabilities: Record<string, unknown>;
-    /** Principal + request digest that new state will be bound to. */
-    binding: RequestStateBinding;
-    /** Whether the client declared this revision itself (default `true`). */
-    clientDeclaredRevision?: boolean;
-    /** The `requestState` the request carried, and why it failed verification when it did. */
-    receivedRequestState?: { value: string; rejection?: Exclude<RequestStateDecodeFailure, 'absent'> };
-  }) {
+  /** @param params - Kept as {@link params}, from which another process makes the exchange a run of the request needs */
+  constructor(readonly params: MrtrExchangeParams) {
     // Fresh `inputResponses` win over carried ones for the same key: the client
     // is answering the question we just asked.
     this.responses = { ...(params.carriedResponses ?? {}), ...(params.inputResponses ?? {}) };

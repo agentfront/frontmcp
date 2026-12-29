@@ -19,9 +19,9 @@ export interface JobRunProgress {
   message?: string;
 }
 
-/** The process that runs a run, and the id it keeps its heartbeat under in the store. */
+/** The process, or the Durable Object, that runs a run, and the id it is alive under in the store. */
 export interface JobRunnerInfo {
-  kind: JobRunner;
+  kind: JobRunner | 'durable-object';
   id: string;
   pid: number;
   hostname?: string;

@@ -8,8 +8,11 @@
 
 import 'reflect-metadata';
 
-import { DurableObjectStorageAdapter, serveDurableObjectStorageCall, setWorkerBindings } from '@frontmcp/utils';
+import { setWorkerBindings } from '@frontmcp/utils';
 
+import { createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
+import { type BackgroundRunHost } from '../../background-run/background-run.types';
+import { type FrontMcpConfigInput } from '../../common';
 import { App } from '../../common/decorators/app.decorator';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
 
@@ -64,49 +67,63 @@ describe('Scope task initialization on an edge runtime (#538)', () => {
     expect(scope.tasks).toBeUndefined();
   });
 
-  it('still refuses an explicit tasks.enabled without a distributed store', async () => {
-    @App({ id: 'edge-tasks-explicit', name: 'edge-tasks-explicit' })
-    class EdgeTasksExplicitApp {}
+  describe('with background runs', () => {
+    const secretBefore = process.env['MCP_SESSION_SECRET'];
+    const host: BackgroundRunHost = {
+      assertReady: () => undefined,
+      handOver: async () => undefined,
+      lookAgain: async () => undefined,
+    };
 
-    await expect(
-      withEdgeRuntime(() =>
-        FrontMcpInstance.createForGraph({
-          info: { name: 'edge-tasks-explicit', version: '0.0.0' },
-          apps: [EdgeTasksExplicitApp],
-          tasks: { enabled: true },
-        }),
-      ),
-    ).rejects.toThrow(/distributed storage on Edge runtime/i);
-  });
+    @App({ id: 'edge-tasks', name: 'edge-tasks' })
+    class EdgeTasksApp {}
 
-  it('keeps tasks in tasks.storage, a Cloudflare D1 or Durable Object store, on an edge runtime (#1632)', async () => {
-    @App({ id: 'edge-tasks-storage', name: 'edge-tasks-storage' })
-    class EdgeTasksStorageApp {}
-    const rows = new Map<string, unknown>();
-    const adapter = new DurableObjectStorageAdapter({
-      get: async (key) => rows.get(key),
-      put: async (key, value) => void rows.set(key, value),
-      delete: async (key) => rows.delete(key),
-      list: async () => new Map(rows),
+    const startOnEdge = async (tasks: FrontMcpConfigInput['tasks'], backgroundRuns?: BackgroundRunHost) => {
+      const config = { info: { name: 'edge-tasks', version: '0.0.0' }, apps: [EdgeTasksApp], tasks };
+      const instance = await withEdgeRuntime(() => FrontMcpInstance.createForGraph(config, { backgroundRuns }));
+      return trackScopes(instance)[0];
+    };
+
+    beforeEach(() => {
+      process.env['MCP_SESSION_SECRET'] = 'scope-edge-tasks-spec-secret-0123456789';
+      setWorkerBindings(createTestWorkerBindings());
     });
-    setWorkerBindings({
-      FRONTMCP_STORE: {
-        idFromName: (name: string) => name,
-        get: () => ({ fetch: (request: Request) => serveDurableObjectStorageCall(adapter, request) }),
+
+    afterEach(() => {
+      setWorkerBindings({});
+      if (secretBefore === undefined) delete process.env['MCP_SESSION_SECRET'];
+      else process.env['MCP_SESSION_SECRET'] = secretBefore;
+    });
+
+    it('refuses to start without a store that its isolates share', async () => {
+      const start = startOnEdge({ enabled: true }, host);
+
+      await expect(start).rejects.toMatchObject({ code: 'BACKGROUND_RUNS_UNAVAILABLE' });
+      await expect(start).rejects.toThrow('Set `tasks.storage` or `jobs.store`, or both');
+    });
+
+    it.each([
+      ['tasks.enabled: true', { enabled: true, storage: { type: 'cloudflare-d1' } }],
+      ['tasks.strict: true', { strict: true, storage: { type: 'cloudflare-d1' } }],
+    ] as const)('refuses %s where nothing runs the tasks, and names what to add', async (_, tasks) => {
+      const start = startOnEdge(tasks);
+
+      await expect(start).rejects.toMatchObject({ code: 'BACKGROUND_RUNS_UNAVAILABLE' });
+      await expect(start).rejects.toThrow('Add `runs: {}` to the cloudflare entry of `deployments`');
+    });
+
+    it('serves without tasks, which a store alone does not ask for', async () => {
+      expect((await startOnEdge({ storage: { type: 'cloudflare-d1' } })).tasks).toBeUndefined();
+    });
+
+    it.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)(
+      'has tasks once they have a place to run and a store of type %s',
+      async (type) => {
+        expect((await startOnEdge({ storage: { type } }, host)).tasks).toMatchObject({
+          runner: { kind: 'durable-object' },
+        });
       },
-    });
-
-    const instance = await withEdgeRuntime(() =>
-      FrontMcpInstance.createForGraph({
-        info: { name: 'edge-tasks-storage', version: '0.0.0' },
-        apps: [EdgeTasksStorageApp],
-        tasks: { storage: { type: 'cloudflare-durable-object' } },
-      }),
     );
-
-    const [scope] = trackScopes(instance);
-    expect(scope.tasks).toBeDefined();
-    setWorkerBindings({});
   });
 
   it('refuses tasks.store: false beside tasks.storage', async () => {

@@ -1033,6 +1033,16 @@ export { PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 // Object) session builder, for the Cloudflare DO session host.
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './transport/web-standard-mcp';
 export { isHostedSessionId, openHostedSession } from './transport/hosted-session';
+// Background runs handed over to a place of their own, for the Cloudflare Durable Object that runs them.
+export { handedOverWork, isSealedRun } from './background-run/handed-over-run';
+export type { HandedOverRunServer, HandedOverWork } from './background-run/handed-over-run';
+export type {
+  BackgroundRunAddress,
+  BackgroundRunChange,
+  BackgroundRunHost,
+  BackgroundRunKind,
+  HandedOverRun,
+} from './background-run/background-run.types';
 export type { WebStandardMcpPair, RunWebStandardMcpOptions } from './transport/web-standard-mcp';
 export type { PersistentSessionOwnerStore } from './transport/persistent-session-owner';
 

@@ -230,22 +230,50 @@ npx wrangler secret put JWT_SECRET           # openssl rand -hex 32
 
 **When the server fails to start.** The Worker builds the server on its first request. A failed build is answered, never thrown to the platform, and the error's message is not echoed:
 
-- A configuration fault (missing or weak secret, a startup check, a config the schema refuses): `500 {"error":"server_misconfigured","code":"…"}` — codes `AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET_REQUIRED`, `JWT_SECRET_INVALID`, `VAULT_SECRET_REQUIRED`, `SIGNING_KEY_INVALID`, `TRANSPARENT_AUDIENCE_REQUIRED`, `AUTH_CONFIGURATION_ERROR`, `UNENFORCED_METADATA`, `IN_MEMORY_STATE`, `ENTRY_SCHEMA_INVALID`, `TOOL_ALIAS_CONFLICT`, `TOOL_NAME_COLLISION`, `TOOL_UI_CONFIGURATION`, `DUPLICATE_PLUGIN`, `DUPLICATE_PLUGIN_ENTRY`, `PLUGIN_CONFIGURED_TWICE`, `CONFIG_INVALID`.
+- A configuration fault (missing or weak secret, a startup check, a config the schema refuses): `500 {"error":"server_misconfigured","code":"…"}` — codes `AUTH_MODE_REQUIRED`, `BACKGROUND_RUNS_UNAVAILABLE`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET_REQUIRED`, `JWT_SECRET_INVALID`, `VAULT_SECRET_REQUIRED`, `SIGNING_KEY_INVALID`, `TRANSPARENT_AUDIENCE_REQUIRED`, `AUTH_CONFIGURATION_ERROR`, `UNENFORCED_METADATA`, `IN_MEMORY_STATE`, `ENTRY_SCHEMA_INVALID`, `TOOL_ALIAS_CONFLICT`, `TOOL_NAME_COLLISION`, `TOOL_UI_CONFIGURATION`, `DUPLICATE_PLUGIN`, `DUPLICATE_PLUGIN_ENTRY`, `PLUGIN_CONFIGURED_TWICE`, `CONFIG_INVALID`.
 - Anything else (a remote that refused the connection, a package that failed to load): `503 {"error":"server_unavailable","code":"SERVER_START_FAILED"}` with `Retry-After`.
 
 The failure is kept until a retry delay passes (1 s, doubling up to 60 s); the first request after it builds again. The cause is logged once per attempt (`wrangler tail`). Same for `createEdgeMcp()`, `createFetchHandler()` on an edge isolate, and each session Durable Object.
 
 Because `[vars]` reach `process.env`, `npx wrangler dev` sees the same `NODE_ENV=production` the deployment does, so a missing secret fails locally rather than only after a successful deploy. With `routes` in the configuration, run `npx wrangler dev --infer-origin-from-routes false`: by default wrangler replaces the host of local requests with the route's, and a local server answers `403` to any but its loopback names.
 
-### Background tasks
+### Background tasks and jobs
 
-Leave background tasks off on a Worker. They are off as long as the config has no `tasks.enabled: true`, `tasks.storage` or `tasks.redis`, and the Worker serves normally without them. A top-level `redis` that is not Upstash turns them on too, but `--target cloudflare` refuses that one. The runner works in the server's process, after the response, and a Worker stops there: a task that a client on protocol 2026-07-28 starts keeps the status `working`, and its tool never finishes. A server with tasks on says so at startup (`task bodies will not execute`), and `tasks.strict: true` refuses to start. Only a task that an older client starts in a session (`deployments[].sessions`) runs, in the session's Durable Object, and it ends when the platform stops that object.
+A Worker ends with its answer, so each background task, job and workflow run gets a Durable Object of its own. Turn that on with `runs`, and give tasks and jobs a store that every isolate reads:
 
-Use one of these instead:
+```ts
+// frontmcp.config.ts
+deployments: [{ target: 'cloudflare', runs: {}, storage: { d1: { databaseId: '…' } } }];
 
-- **Work that fits in one request:** do it in the call. With tasks off, a tool with `execution: { taskSupport: 'optional' }` runs in the call for every client.
-- **Longer work:** send it to a [Cloudflare Queue](https://developers.cloudflare.com/queues/), let a consumer Worker do it and store the result, and give the model a second tool that reads the result by its id.
-- **Tools that need tasks:** deploy them with `--target node`.
+// main.ts
+@FrontMcp({
+  // …
+  // or 'cloudflare-durable-object' with storage.durableObject; set the one you use, or both
+  tasks: { storage: { type: 'cloudflare-d1' } },
+  jobs: { enabled: true, store: { type: 'cloudflare-d1' } },
+})
+```
+
+```bash
+npx wrangler secret put MCP_SESSION_SECRET   # openssl rand -hex 32; in .dev.vars for `wrangler dev`
+```
+
+The build exports the class (`FrontMcpRun`) and writes its binding (`FRONTMCP_RUNS`) and migration into `wrangler.toml`. With `createEdgeMcp()`, set `runs: {}`, export `mcp.RunDurableObject` as `FrontMcpRun` and write both yourself.
+
+- **What a run is:** the Worker checks and counts the call, stores the record of the run, hands it over and answers. The object's alarm then runs the tool, job or workflow as the same caller. Authorization, authorities, credentials, concurrency limits, approvals and job permissions are checked again at that start.
+- **The caller's data:** the object keeps the session, the auth info with the access token, the client's name and IP address, and of the headers `User-Agent`, `Accept`, `Content-Type`, `x-frontmcp-*` and those `http.forwardHeaders` names. All of it is sealed with `MCP_SESSION_SECRET`, and deleted before the run starts. Cookies, the `Authorization` header, a DPoP proof and every other header stay behind. A caller over 256 KB is refused with `BACKGROUND_RUN_TOO_LARGE`.
+- **Time:** a run may take 14 minutes, with its retries, its steps and its waits for a slot; then its `this.signal` aborts. A task is then `failed`, and a job or workflow run `interrupted`. No retry starts past that time. A run that has not started within 5 minutes, or before its access token expires, is `failed`.
+- **CPU time:** Cloudflare allows a run 30 seconds of CPU time. `runs: { cpuMs: 300000 }` writes the most it allows, 5 minutes, into `wrangler.toml` as `limits.cpu_ms`; it then holds for every request of the Worker. Waiting for a `fetch` uses none.
+- **A run the platform ends** (a new version of the Worker, a crash, a limit) leaves a task `failed`, and a job or workflow run `interrupted`. It is never run again on its own: check what it did, then start it again. A job's `cleanup` then runs in another place than the job did, such as the request that reads the run, so it can't use what the job kept in memory. It must stand a second run.
+- **Input:** a task that asks a client on protocol 2026-07-28 for input holds no object while it waits. An older client can't be asked from a background run: when its tool asks, the task is `failed` with `ELICITATION_NOT_SUPPORTED`.
+- **How many:** one caller may have 16 unfinished tasks (`tasks.maxConcurrentPerSession`) and 16 unfinished job and workflow runs (`jobs.background.maxRunsPerCaller`; past it `JOB_BACKGROUND_LIMIT`). For jobs, callers without an identity share one count, and each webhook and event has its own: raise the number if you serve many of them.
+- **Reading it:** `tasks/get`, `tasks/result`, `tasks/list` and `tasks/cancel`, and `get_job_status`, `cancel_job` and `job://runs/{runId}`, work on every isolate, for the owner alone. Status and progress notifications of a run don't reach the client: let it poll.
+- **Cost:** a short run takes one request to its object (two with a cancel) and the time the object is active, and in D1 about 7 reads and 11 writes for a task, and 8 reads and 14 writes for a job. A running job adds two reads each second, for a cancel. The object builds the server again, so a start takes as long as that of an isolate.
+- **Plan:** use Cloudflare's paid plan. The free plan allows a request 10 ms of CPU time.
+
+Without `runs`, a tool with `execution: { taskSupport: 'optional' }` runs in the call, `'required'` tools can't be called, and `tasks: { enabled: true }` fails the build and the start (`BACKGROUND_RUNS_UNAVAILABLE`). Jobs run with `background: false`; with `true`, and from a webhook or an event, they are refused with `JOB_RUNNER_UNAVAILABLE`. `cloudflare-kv` can't keep tasks or runs: it has no compare-and-set.
+
+**Work longer than 14 minutes:** send it to a [Cloudflare Queue](https://developers.cloudflare.com/queues/) or a [Workflow](https://developers.cloudflare.com/workflows/), store the result, and give the model a second tool that reads it by its id.
 
 The example for a queue needs signed-in callers. Without a sign-in, a caller can have another `sub` in each request, and then doesn't find its own export.
 
@@ -274,8 +302,6 @@ class GetExport extends ToolContext {
   }
 }
 ```
-
-`tasks.storage` keeps a task's record, not its run: D1 and the Durable Object store can hold it, `cloudflare-kv` is refused (KV has no compare-and-set), and `tasks: { enabled: true }` without `tasks.storage` or `tasks.redis` fails the build.
 
 ### Startup checks
 
@@ -414,21 +440,21 @@ FrontMCP's stores take a `@frontmcp/utils` store config, and three run on the Wo
 | D1             | `cloudflare-d1`             | `FRONTMCP_DB`    | Strong (every statement on the primary)                           | Atomic                    | Any                |
 | KV             | `cloudflare-kv`             | `FRONTMCP_KV`    | Eventual (a write can take 60 s or more to reach other locations) | None (they throw)         | 60 seconds or more |
 
-| What is kept                    | Option                                                         | Use                                       |
-| ------------------------------- | -------------------------------------------------------------- | ----------------------------------------- |
-| Sessions                        | `deployments[].sessions`                                       | The session Durable Object                |
-| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV            |
-| Accepted signed requests        | `jobs.store`, `events.store` or `idempotency.store`            | D1 or Durable Object, never KV            |
-| Used DPoP proofs (`auth.dpop`)  | The store of sign-ins, else as for signed requests             | D1 or Durable Object, never KV            |
-| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV     |
-| Job runs                        | `jobs.store`                                                   | D1 or Durable Object, never KV            |
-| Results of `idempotent` tools   | `idempotency.store`                                            | D1 or Durable Object, never KV            |
-| Event subscriptions, deliveries | `events.store`                                                 | D1 or Durable Object, never KV            |
-| Persistent questions, sign-ins  | `elicitation.persistent.storage`                               | D1 or Durable Object, never KV            |
-| Background tasks                | None: leave them off                                           | See [Background tasks](#background-tasks) |
-| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                      |
-| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine       |
-| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object           |
+| What is kept                    | Option                                                         | Use                                   |
+| ------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
+| Sessions                        | `deployments[].sessions`                                       | The session Durable Object            |
+| Sign-ins, codes, refresh tokens | `deployments[].authStore`, or `auth.tokenStorage: { adapter }` | Durable Object or D1, never KV        |
+| Accepted signed requests        | `jobs.store`, `events.store` or `idempotency.store`            | D1 or Durable Object, never KV        |
+| Used DPoP proofs (`auth.dpop`)  | The store of sign-ins, else as for signed requests             | D1 or Durable Object, never KV        |
+| Rate limits and concurrency     | `throttle.storage`                                             | Durable Object (best) or D1, never KV |
+| Job runs                        | `jobs.store`                                                   | D1 or Durable Object, never KV        |
+| Results of `idempotent` tools   | `idempotency.store`                                            | D1 or Durable Object, never KV        |
+| Event subscriptions, deliveries | `events.store`                                                 | D1 or Durable Object, never KV        |
+| Persistent questions, sign-ins  | `elicitation.persistent.storage`                               | D1 or Durable Object, never KV        |
+| Background tasks                | `tasks.storage`                                                | D1 or Durable Object, with `runs`     |
+| `authProviders` credentials     | `authProvidersVault.storage: { adapter }`                      | D1 or Durable Object                  |
+| Remember                        | `RememberPlugin.init({ type: 'storage', storage })`            | D1, or KV when a stale read is fine   |
+| Cached tool results             | `CachePlugin.init({ type: 'storage', storage })`               | KV (best), D1 or Durable Object       |
 
 ```ts
 import { CloudflareDurableObjectStorageAdapter } from '@frontmcp/edge';

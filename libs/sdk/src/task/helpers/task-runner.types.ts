@@ -19,8 +19,20 @@ export interface SpawnContext {
   tool?: ToolEntry;
 }
 
+/** A task that was handed over: the record to store, and its start once it is stored. */
+export interface PreparedTaskRun {
+  record: TaskRecord;
+  start(): Promise<void>;
+}
+
 export interface TaskRunner {
-  readonly kind: 'in-process' | 'cli';
+  readonly kind: 'in-process' | 'cli' | 'durable-object';
+
+  /**
+   * What a runner that hands runs over does before the task is stored; the task is then started with its `start()`
+   * instead of `run()`. It throws for a call that can't be handed over, of which no record is left.
+   */
+  prepare?(record: TaskRecord, context: SpawnContext): PreparedTaskRun;
 
   /**
    * Start executing `record`. Implementations are fire-and-forget — the promise
