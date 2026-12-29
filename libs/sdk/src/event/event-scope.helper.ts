@@ -3,6 +3,7 @@ import { type Token } from '@frontmcp/di';
 import { getRuntimeContext, isEdgeRuntime, sha256Hex, type NamespacedStorage } from '@frontmcp/utils';
 
 import { layoutScopeOf } from '../auth/user-store-issuer';
+import { doAtEveryTick, serverClockOf } from '../clock/server-clock.flag';
 import {
   ProviderScope,
   type EntryOwnerRef,
@@ -44,6 +45,9 @@ import { EventCallbackVerifier } from './subscription/event-callback-verifier';
 import { createEventSubscriptionStore } from './subscription/event-subscription-store.factory';
 import { refusedAccessError, terminateEventSubscription } from './subscription/event-subscription-termination';
 import { EventSubscriptions } from './subscription/event-subscriptions';
+
+/** How many subscriptions whose time is over end in one tick of the clock. */
+const MAX_EXPIRED_IN_TICK = 100;
 
 export interface RegisterEventCapabilitiesArgs {
   providers: ProviderRegistry;
@@ -186,6 +190,13 @@ async function enableWebhookDelivery(
         "events.store.type: 'cloudflare-d1' or 'cloudflare-durable-object'.",
     );
   }
+  if (!durable && serverClockOf(scope.metadata)) {
+    logger.warn(
+      'events.store is in memory, which each isolate of the Worker has for itself: its clock retries deliveries and ' +
+        'ends expired subscriptions only in the isolate that is called. Set events.store.type to ' +
+        "'cloudflare-d1' or 'cloudflare-durable-object'.",
+    );
+  }
   const verifier = new EventCallbackVerifier({
     allowedCallbacks: webhook.allowedCallbacks,
     allowLocal: webhook.unsafeAllowLocalCallbacks,
@@ -234,6 +245,10 @@ async function enableWebhookDelivery(
   await scope.registryFlows(EventDeliverFlow, EventEndedFlow);
   subscriptions.start();
   outbox.start();
+  doAtEveryTick(scope, 'The end of expired event subscriptions', () =>
+    subscriptions.sweep(Date.now(), MAX_EXPIRED_IN_TICK),
+  );
+  doAtEveryTick(scope, 'The delivery of events by webhook', () => outbox.forRequest().sweepInTick());
   const replays = new EventReplays({
     store,
     outbox,

@@ -1000,6 +1000,10 @@ export type { JsonRpcId, McpRefusalBody, McpRefusalOptions, McpRefusalOutput } f
 export { createInMemoryServer } from './transport/in-memory-server';
 export type { CreateInMemoryServerOptions, InMemoryServerResult } from './transport/in-memory-server';
 
+export { ServerClock } from './subsystems';
+export type { ServerClockOptions } from './clock/server-clock';
+export type { GraphHostOptions } from './front-mcp/front-mcp';
+
 // Web-standard fetch handler (Cloudflare Workers / Deno / Bun) — no Express/Node shim
 export {
   createDeferredServerBuild,
@@ -1035,15 +1039,17 @@ export { PROTOCOL_2026_07_28 } from '@frontmcp/protocol';
 export { runWebStandardMcp, buildPersistentWebStandardMcp } from './transport/web-standard-mcp';
 export { isHostedSessionId, openHostedSession } from './transport/hosted-session';
 // Background runs handed over to a place of their own, for the Cloudflare Durable Object that runs them.
-export { handedOverWork, isSealedRun } from './background-run/handed-over-run';
+export { handedOverWork, isSealedRun } from './subsystems';
 export type { HandedOverRunServer, HandedOverWork } from './background-run/handed-over-run';
 export type {
   BackgroundRunAddress,
-  BackgroundRunChange,
   BackgroundRunHost,
   BackgroundRunKind,
   HandedOverRun,
 } from './background-run/background-run.types';
+// What a background run tells the client of a session that another Durable Object holds.
+export { SessionMessageReader, SessionMessageSender } from './subsystems';
+export type { SessionMessageHost } from './notification/session-messages';
 export type { WebStandardMcpPair, RunWebStandardMcpOptions } from './transport/web-standard-mcp';
 export type { PersistentSessionOwnerStore } from './transport/persistent-session-owner';
 

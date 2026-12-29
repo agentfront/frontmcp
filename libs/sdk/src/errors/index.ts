@@ -254,6 +254,9 @@ export {
 // Export decorator errors
 export { InvalidDecoratorMetadataError, HookTargetNotDefinedError } from './decorator.errors';
 
+// Export clock errors
+export { ClockStoreError, ClockTickError } from './clock.errors';
+
 // Export duty errors
 export {
   ClusterScopeNeedsRedisError,

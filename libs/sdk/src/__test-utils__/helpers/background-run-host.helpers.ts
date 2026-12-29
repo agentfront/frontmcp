@@ -1,6 +1,5 @@
 import {
   type BackgroundRunAddress,
-  type BackgroundRunChange,
   type BackgroundRunHost,
   type HandedOverRun,
 } from '../../background-run/background-run.types';
@@ -10,7 +9,6 @@ import { type Scope } from '../../scope/scope.instance';
 /** Stands in for the Durable Objects of a Worker's background runs: a run waits until the test starts it. */
 export class TestRunHost implements BackgroundRunHost {
   readonly handedOver: HandedOverRun[] = [];
-  readonly changes: BackgroundRunChange[] = [];
   private readonly running = new Map<string, HandedOverWork>();
 
   /** @param scopes - The server built inside the objects, not the one that hands the runs over */
@@ -24,10 +22,6 @@ export class TestRunHost implements BackgroundRunHost {
 
   async lookAgain(address: BackgroundRunAddress): Promise<void> {
     await this.running.get(address.runId)?.lookAgain();
-  }
-
-  changed(change: BackgroundRunChange): void {
-    this.changes.push(change);
   }
 
   /** Runs the last run handed over, or `run`, as the alarm of its object does. */

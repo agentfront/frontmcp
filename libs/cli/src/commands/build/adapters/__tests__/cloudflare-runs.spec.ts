@@ -3,6 +3,7 @@
 
 import * as path from 'path';
 
+import { frontmcpConfigSchema } from '../../../../config/frontmcp-config.schema';
 import type { DeploymentTarget } from '../../../../config/frontmcp-config.types';
 import { cloudflareAdapter } from '../cloudflare';
 import { addCpuLimit } from '../wrangler-cpu-limit';
@@ -35,6 +36,26 @@ describe('cloudflare entry with background runs', () => {
 
     expect(entry).toContain("runs: { binding: 'DESK_RUNS' }");
     expect(entry).toContain('export const DeskRun = worker.RunDurableObject;');
+  });
+
+  it('passes what the runs tell their clients on to the sessions when the config asks for it', () => {
+    const deployment = { target: 'cloudflare', sessions: {}, runs: {}, notifications: {} } as DeploymentTarget;
+    const entry = cloudflareAdapter.getEntryTemplate('./main.js', deployment);
+
+    expect(entry).toContain("runs: { binding: 'FRONTMCP_RUNS' }, notifications: {}, ");
+    expect(cloudflareAdapter.getEntryTemplate('./main.js', withRuns)).not.toContain('notifications');
+  });
+});
+
+describe('deployments[].notifications in frontmcp.config', () => {
+  const parse = (notifications: unknown, target = 'cloudflare') =>
+    frontmcpConfigSchema.safeParse({ name: 'desk', deployments: [{ target, notifications }] }).success;
+
+  it('is an empty object, on a Worker alone', () => {
+    expect(parse({})).toBe(true);
+    expect(parse({ everyMs: 100 })).toBe(false);
+    expect(parse(true)).toBe(false);
+    expect(parse({}, 'node')).toBe(false);
   });
 });
 

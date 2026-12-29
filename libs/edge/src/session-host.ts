@@ -20,12 +20,14 @@ import {
   isHostedSessionId,
   openHostedSession,
   runHttpRequestFlowWeb,
+  SessionMessageReader,
   startupFailureResponse,
   type WebFetchSessionRouter,
   type WebStandardMcpPair,
 } from '@frontmcp/sdk';
 import { randomUUID } from '@frontmcp/utils';
 
+import { SESSION_MESSAGES_HEADER } from './session-messages';
 import { SessionStorage, type DurableObjectStorageLike } from './session-storage';
 import { logStartFailure } from './start-failure';
 
@@ -33,7 +35,7 @@ import { logStartFailure } from './start-failure';
 type Scope = Parameters<typeof runHttpRequestFlowWeb>[0];
 
 /** Minimal structural view of a Cloudflare `DurableObjectNamespace`. */
-interface DurableObjectNamespaceLike {
+export interface DurableObjectNamespaceLike {
   idFromName(name: string): unknown;
   get(id: unknown): { fetch(request: Request): Promise<Response> };
 }
@@ -63,6 +65,7 @@ export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRou
       const headers = new Headers(routed.headers);
       headers.set(SESSION_ID_HEADER, sessionId);
       headers.set(SESSION_OPENED_HEADER, String(opensSession));
+      headers.delete(SESSION_MESSAGES_HEADER);
       return ns.get(ns.idFromName(sessionId)).fetch(new Request(routed, { headers }));
     };
     const sessionId = request.headers.get('mcp-session-id');
@@ -107,6 +110,7 @@ export function createEdgeSessionDurableObject(
     readonly #doEnv: unknown;
     readonly #storage: SessionStorage | undefined;
     #servedPair: WebStandardMcpPair | undefined;
+    #messageReader: SessionMessageReader | undefined;
 
     constructor(state: unknown, env: unknown) {
       this.#doEnv = env;
@@ -137,8 +141,20 @@ export function createEdgeSessionDurableObject(
       await (session ? session.end() : this.#storage?.forget());
     }
 
+    /** Writes a run's messages for the client on the stream it has open. Without one there is nobody to tell. */
+    async #takeMessages(batch: string): Promise<Response> {
+      const { session, sessionId } = this.#servedPair ?? {};
+      if (sessionId !== undefined && session?.hasOpenStreams()) {
+        const { notifications, logger } = await this.#scope.get(this.#doEnv);
+        this.#messageReader ??= new SessionMessageReader(sessionId, logger);
+        notifications.writeSessionMessages(sessionId, this.#messageReader.read(batch));
+      }
+      return new Response(null, { status: 204 });
+    }
+
     async fetch(request: Request): Promise<Response> {
       bridgeEnv(this.#doEnv);
+      if (request.headers.has(SESSION_MESSAGES_HEADER)) return this.#takeMessages(await request.text());
       const sessionId = request.headers.get(SESSION_ID_HEADER) ?? request.headers.get('mcp-session-id') ?? randomUUID();
       const opensSession = request.headers.get(SESSION_OPENED_HEADER) === 'true';
 

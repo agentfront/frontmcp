@@ -20,7 +20,7 @@ import { normalizeRedisOptions } from '../../common/types/options/redis/schema';
 import { requireOptionalModule } from '../../scope/optional-dependency.util';
 import { isCloudflareStorage, type CloudflareStorageType } from '../../storage/cloudflare-storage';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
-import { type TaskListSource, type TaskRecord } from '../task.types';
+import { type TaskListSource } from '../task.types';
 import { CANCEL_POLL_INTERVAL_MS, StorageTaskStore } from './storage-task.store';
 import { isExplicitStorage } from './task-backend.utils';
 import { type TaskStore } from './task.store';
@@ -47,8 +47,6 @@ export interface TaskStoreOptions {
   listFrom?: TaskListSource;
   /** The longest a task lives (`tasks.maxTtlMs`), which the session index keeps its count for. */
   maxTtlMs?: number;
-  /** Hears each state a task takes in this process (not from the SQLite store). */
-  onChange?: (record: TaskRecord) => void;
   /**
    * SQLite backend options. When provided, the factory returns a
    * `SqliteTaskStore` instead of the utils-backed implementation.
@@ -190,7 +188,6 @@ export async function createTaskStore(options: TaskStoreOptions = {}): Promise<T
   const store: TaskStore = new StorageTaskStore(storage, logger, {
     listFrom: options.listFrom,
     maxTtlMs: options.maxTtlMs,
-    onChange: options.onChange,
     cancelPollIntervalMs: sharedWithoutPubSub ? CANCEL_POLL_INTERVAL_MS : undefined,
   });
 

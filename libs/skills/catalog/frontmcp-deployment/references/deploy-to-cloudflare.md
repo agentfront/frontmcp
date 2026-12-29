@@ -267,7 +267,8 @@ The build exports the class (`FrontMcpRun`) and writes its binding (`FRONTMCP_RU
 - **A run the platform ends** (a new version of the Worker, a crash, a limit) leaves a task `failed`, and a job or workflow run `interrupted`. It is never run again on its own: check what it did, then start it again. A job's `cleanup` then runs in another place than the job did, such as the request that reads the run, so it can't use what the job kept in memory. It must stand a second run.
 - **Input:** a task that asks a client on protocol 2026-07-28 for input holds no object while it waits. An older client can't be asked from a background run: when its tool asks, the task is `failed` with `ELICITATION_NOT_SUPPORTED`.
 - **How many:** one caller may have 16 unfinished tasks (`tasks.maxConcurrentPerSession`) and 16 unfinished job and workflow runs (`jobs.background.maxRunsPerCaller`; past it `JOB_BACKGROUND_LIMIT`). For jobs, callers without an identity share one count, and each webhook and event has its own: raise the number if you serve many of them.
-- **Reading it:** `tasks/get`, `tasks/result`, `tasks/list` and `tasks/cancel`, and `get_job_status`, `cancel_job` and `job://runs/{runId}`, work on every isolate, for the owner alone. Status and progress notifications of a run don't reach the client: let it poll.
+- **Reading it:** `tasks/get`, `tasks/result`, `tasks/list` and `tasks/cancel`, and `get_job_status`, `cancel_job` and `job://runs/{runId}`, work on every isolate, for the owner alone.
+- **Telling the client:** a task runs in another place than its session, so its status, progress and log lines reach the client only with [`notifications`](#what-a-task-tells-its-client-notifications). Otherwise let the client poll. The progress of a job or workflow run is always read, with `get_job_status`.
 - **Cost:** a short run takes one request to its object (two with a cancel) and the time the object is active, and in D1 about 7 reads and 11 writes for a task, and 8 reads and 14 writes for a job. A running job adds two reads each second, for a cancel. The object builds the server again, so a start takes as long as that of an isolate.
 - **Plan:** use Cloudflare's paid plan. The free plan allows a request 10 ms of CPU time.
 
@@ -430,6 +431,21 @@ A request is known by its session, as on Node: `this.context.verifiedSessionId` 
 
 OAuth sign-in works on the worker too, including `/oauth/provider/:providerId/callback` (a federated provider's redirect and the federated consent submission): path parameters are matched like Express.
 
+### What a task tells its client (`notifications`)
+
+With `sessions` and `runs`, `notifications: {}` passes the status, the progress (`this.progress()`) and the log lines (`this.notify()`) of a background task on to the session that started it. They arrive on the `GET` stream that the client has open. It is off by default, as it takes requests that are billed, and the Worker says so once at its start.
+
+```ts
+deployments: [{ target: 'cloudflare', sessions: {}, runs: {}, notifications: {} }];
+// or createEdgeMcp({ sessions: {}, runs: {}, notifications: {} })
+```
+
+- **How often:** the first message goes out at once, then all that wait go together, once a second at most. The last ones go out as the task ends. Of the progress that waits, only the last goes out for each token.
+- **How much:** a message of more than 64 KB is not passed on, and at most 100 wait for a second to pass: then the oldest log lines give way. Log lines below the level the client set are left out, and a client whose access token has expired is told nothing.
+- **Without an open stream** nobody is told, and nothing is kept for later. A client that opened its stream again reads the task with `tasks/get`. So does one on protocol 2026-07-28, which has no session.
+- **Everything else stays in one place.** `this.notifyResourceUpdated()`, `this.notifyResourceListChanged()`, changes of the lists of tools and prompts, live resources, channel messages and log messages to all clients reach a session when they happen in its own Durable Object, such as in one of its own calls. Other sessions hear nothing of them, and a `subscriptions/listen` stream, which has no session, cannot be relied on for them. A Worker from `frontmcp build` does not offer `events/stream`, and with `createEdgeMcp()` a stream carries only the published events of its own isolate: use webhooks for events that the server publishes, and `events/poll` for events with `check()`. A client that needs such a change reads again from time to time.
+- **Cost:** each time takes one request to the session's Durable Object. A task that always has something to say takes up to 60 a minute and one more for its end; one that says nothing takes one, for its end. A run waits up to 5 seconds at its end for its last messages to arrive, and is not made to fail by them.
+
 ## Cloudflare stores (KV, D1, Durable Objects)
 
 FrontMCP's stores take a `@frontmcp/utils` store config, and three run on the Worker's own storage. Each reads its binding from the Worker's `env`, which `@frontmcp/edge` records on every request.
@@ -500,7 +516,52 @@ A server whose `jobs.store`, `idempotency.store`, `events.store` or `elicitation
 
 Only `local` and `remote` auth keep sign-ins, so only they have a store of sign-ins: `deployments[].authStore` and `auth.tokenStorage` do nothing with any other `auth.mode`. A public Worker with [webhook workflows](../../frontmcp-development/references/create-workflow.md), [webhook channels](../../frontmcp-channels/references/channel-sources.md) with `auth: { type: 'hmac' }` or a signed [events publish endpoint](../../frontmcp-development/references/create-event.md) keeps the accepted requests in the D1 database or Durable Object of `jobs.store`, `events.store` or `idempotency.store`, the first that names one; an Upstash `redis` comes before all of them. So does a Worker with `auth.dpop` in `transparent` mode, for the DPoP proofs it accepted. Without such a store each isolate remembers them on its own, one request or proof can count several times, and the Worker logs a warning when it starts. A Worker that needs a store for this alone sets `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool.
 
-Each accepted proof or signed request is one `INSERT` into D1 or one call of the Durable Object, before the request is served, and its row is deleted after it has expired. With `auth.dpop`, that is one more write for each request. D1 counts the row and its index entry as two rows written, and deleting them counts too; the Free plan has 100,000 rows written a day ([D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/), read on 2026-12-28). While the store does not answer, for 5 seconds at most, or fails, such a request gets `503` and has no effect.
+Each accepted proof or signed request is one `INSERT` into D1 or one call of the Durable Object, before the request is served, and its row is deleted after it has expired. With `auth.dpop`, that is one more write for each request. D1 counts the row and its index entry as two rows written, and deleting them counts too; the Free plan has 100,000 rows written a day ([D1 pricing](https://developers.cloudflare.com/d1/platform/pricing/), read on 2026-12-28). A Durable Object is also billed for the rows it reads: once a minute, when entries have expired, it reads all it keeps to delete them ([its pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/), read on 2026-12-29). While the store does not answer, for 5 seconds at most, or fails, such a request gets `503` and has no effect.
+
+## Work that no request starts (`clock`)
+
+Nothing runs in a Worker between requests. With `clock`, a Cron Trigger calls the Worker, every minute by default, and each call does what is due:
+
+- the server's [duties](../../frontmcp-development/references/create-duty.md)
+- the runs of [scheduled workflows](../../frontmcp-development/references/create-workflow.md#on-a-cloudflare-worker), each in a Durable Object of its own, so they need `runs` too
+- webhook deliveries of [events](../../frontmcp-development/references/create-event.md) that are due again, and the end of expired event subscriptions
+- the end of [job runs](../../frontmcp-development/references/create-job.md) whose isolate stopped, with their `cleanup`
+
+Without `clock`, duties and scheduled workflows do not run, and the rest waits for a request that comes across it.
+
+```typescript
+// frontmcp.config.ts
+export default {
+  name: 'my-worker',
+  deployments: [
+    {
+      target: 'cloudflare',
+      storage: { d1: { databaseId: 'your-d1-database-id' } },
+      clock: { store: { type: 'cloudflare-d1' } }, // or 'cloudflare-durable-object', with storage.durableObject
+    },
+  ],
+};
+```
+
+`frontmcp build` writes the trigger into `wrangler.toml` and exports `scheduled()` from the entry:
+
+```toml
+[triggers]
+crons = ["* * * * *"]
+```
+
+A `wrangler.toml` that has triggers already is left as it is: the build stops and names the expression to add. `clock.cron` sets another one, such as `'*/5 * * * *'` for fewer calls. With `createEdgeMcp()`, pass the same `clock` and write the trigger yourself. Next to `managed`, give the bundle's refresh a trigger with an expression of its own: the clock answers only the one in `clock.cron`. An environment with triggers of its own (`[env.<name>.triggers]`) does not get those of the Worker, so add the expression there too; the build warns of one without it.
+
+- **The store** keeps which work was taken, so two calls at once, or one too many, do nothing twice. What is due is read from the store and the server's time, not from the call. Without its binding the server does not start, and the error names it.
+- **Precision:** one minute. A duty's `every` counts in whole minutes there: 10 seconds run every minute, and 90 seconds every 2 minutes. A cron runs at the first call after its time. Times that passed without a call, such as during a deploy, are made up for by one run. Cloudflare needs up to 15 minutes to put a new or changed trigger into effect.
+- **A duty may run 14 minutes.** Then its `signal` aborts, and 30 seconds later the clock waits for it no longer. Cloudflare ends the call after 15 minutes.
+- **How much one call does:** at most 300 webhook retries, none of them started after 45 seconds, and the end of at most 100 expired subscriptions. What is left goes with the next call. So a call stays well below the 10,000 D1 queries that the paid plan allows it by default, and leaves room for your duties.
+- **All isolates count as one place:** `scope: 'machine'`, `'workspace'` and `'cluster'` are the same there, and `prefer` is not asked.
+- **Failures:** work that fails is logged and holds no other up. The call then counts as failed in the Worker's Cron Events. So does a duty that still runs 30 seconds after its `signal` aborted, a scheduled workflow that could not start, and work whose store did not answer.
+- **`/readyz`** shows the time of the last call as `probes.clock.details.lastTickAt`: `null` means that no trigger has called yet.
+- **A `@Worker()` provider does not run**, with or without a clock: it needs a process that stays up.
+
+**Use Cloudflare's paid plan.** The free plan gives a call 10 ms of CPU, so Cloudflare may end it before its work is done, and 5 triggers for each account. Cloudflare's figures on 29 December 2026 for the paid plan: a call every minute is 43,200 of the 10 million requests a month that are included, and its CPU time counts towards the 30 million ms included (30 seconds a call, or up to 5 minutes with `limits.cpu_ms`). Waiting is not billed. The calls to the store come on top: rows read and written on D1, or one request each to a Durable Object, of which 1 million a month are included. When nothing is due, a call of the trigger makes 1 call to the store, 5 more for each duty, 4 more for each scheduled workflow, and 3 more for a server with events and jobs. With one duty, events and jobs that is 9 a minute, or about 390,000 a month.
 
 ## Troubleshooting
 
@@ -510,6 +571,7 @@ Each accepted proof or signed request is one `INSERT` into D1 or one call of the
 | Module format errors                                                | Worker bundled as a Service Worker                | FrontMCP Cloudflare builds emit an **ES Module Worker** (`export default { fetch }`); `nodejs_compat` requires it. Don't force `type`/CommonJS |
 | KV binding errors                                                   | Namespace not created or binding name mismatch    | Run `npx wrangler kv namespace create` and copy the `id` into `wrangler.toml`                                                                  |
 | `the Worker has no binding "FRONTMCP_DB"`                           | A store's binding is missing from `wrangler.toml` | List the store in `deployments[].storage` and rebuild, or add the binding by hand                                                              |
+| A duty never runs, and `lastTickAt` in `/readyz` is `null`          | No Cron Trigger calls the Worker                  | Add the expression of `clock.cron` to `[triggers] crons`, deploy, and allow 15 minutes                                                         |
 | `not available in browser`                                          | Custom bundle without `workerd`                   | Add `workerd` to the bundler's conditions (wrangler adds it)                                                                                   |
 | `is not in this bundle` or `no such file in this bundle` in the log | The build left out a widget, page or skill file   | Read the `not bundled` lines of the build output, which name the file and the reason                                                           |
 | Timeout errors                                                      | CPU time exceeds plan limit                       | Upgrade plan or offload heavy computation to Durable Objects                                                                                   |

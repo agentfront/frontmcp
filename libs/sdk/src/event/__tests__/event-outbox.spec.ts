@@ -3,6 +3,7 @@ import { createMemoryStorage, getRuntimeContext, type NamespacedStorage } from '
 import { eventsConfigSchema } from '../../common/metadata/event.metadata';
 import {
   EventOutbox,
+  MAX_RETRIES_IN_TICK,
   OUTBOX_SWEEP_INTERVAL_MS,
   type EventDeliveryOutcome,
   type EventDeliveryRecord,
@@ -2162,6 +2163,67 @@ describe('EventOutbox', () => {
         const asked = isSuspended.mock.calls.map(([{ subscriptionId }]) => subscriptionId);
         expect(asked).toHaveLength(2 * concurrency);
         expect(new Set(asked).size).toBe(concurrency + 5);
+      });
+
+      describe('in a tick of a clock', () => {
+        it('makes many of them, the longest due of each owner in turns, and leaves the rest', async () => {
+          const busy = Array.from({ length: MAX_RETRIES_IN_TICK }, () => 'busy');
+          const harness = await backlogOf([...busy, 'ben', 'cleo']);
+
+          await harness.outbox.sweepInTick();
+
+          const made = attempted(harness);
+          expect(made).toHaveLength(MAX_RETRIES_IN_TICK);
+          expect(made.slice(0, 4)).toEqual(['msg_0', 'msg_300', 'msg_301', 'msg_1']);
+          expect(made).not.toContain('msg_299');
+          await harness.outbox.sweepInTick();
+          expect(attempted(harness).slice(MAX_RETRIES_IN_TICK)).toEqual(['msg_298', 'msg_299']);
+        });
+
+        it('leaves half of the slots free, and starts no more after 45 seconds', async () => {
+          const harness = await backlogOf(Array.from({ length: 10 * concurrency }, (_, index) => `owner_${index}`));
+          const startedAt: number[] = [];
+          harness.attempt.mockImplementation(async () => {
+            startedAt.push(Date.now() - NOW - OUTBOX_SWEEP_INTERVAL_MS);
+            await new Promise((resolve) => setTimeout(resolve, 9_000));
+            return delivered;
+          });
+
+          const sweeping = harness.outbox.sweepInTick();
+          await advance(0);
+          expect(startedAt).toHaveLength(concurrency / 2);
+          await advance(60_000);
+          await sweeping;
+
+          expect([...new Set(startedAt)]).toEqual([0, 9_000, 18_000, 27_000, 36_000]);
+          expect(startedAt).toHaveLength((5 * concurrency) / 2);
+        });
+
+        it('reads a long backlog once when none of it is due, and no more than 5,000 of a longer one', async () => {
+          const harness = await newOutbox();
+          harness.attempt.mockResolvedValue(failed);
+          const id = await harness.outbox.enqueue(delivery());
+          const record = JSON.parse((await harness.storage.get(`outbox:${id}`)) ?? '{}');
+          const store = async (from: number, to: number) => {
+            for (let index = from; index < to; index++) {
+              await harness.storage.set(`outbox:dlv_${index}`, JSON.stringify({ ...record, id: `dlv_${index}` }));
+            }
+          };
+          await store(1, 500);
+          harness.attempt.mockClear();
+          const list = jest.spyOn(harness.storage, 'keys');
+          const read = jest.spyOn(harness.storage, 'mget');
+
+          await harness.outbox.sweepInTick();
+          expect(list).toHaveBeenCalledTimes(1);
+          expect(read.mock.calls.flatMap(([keys]) => keys)).toHaveLength(500);
+          read.mockClear();
+          await store(500, 5_100);
+          await harness.outbox.sweepInTick();
+
+          expect(read.mock.calls.flatMap(([keys]) => keys)).toHaveLength(5_000);
+          expect(harness.attempt).not.toHaveBeenCalled();
+        });
       });
     });
 

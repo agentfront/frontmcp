@@ -46,6 +46,8 @@ export class LeaseHolder {
   /** Set by a stop whose work did not end: the lease then ends by its TTL, and a hand-over releases nothing. */
   private leftToExpire = false;
   private reportedHeldElsewhere = false;
+  /** Set when the store failed at the last check, so this holder cannot say who has the lease. */
+  storeFailure?: { error: unknown };
   private leaseCheck?: Promise<void>;
   /** The hand-over to a preferred process, while what ran under the lease ends: the lease is renewed meanwhile. */
   private handingOver?: Promise<void>;
@@ -138,6 +140,7 @@ export class LeaseHolder {
    */
   private async checkLease(): Promise<void> {
     let nextCheckMs = this.options.leaseMs / 3;
+    this.storeFailure = undefined;
     try {
       if (this.options.prefer === true && !this.stopped) await this.markPreferred();
       if (this.handingOver) {
@@ -154,6 +157,7 @@ export class LeaseHolder {
         else if (!this.stopped) await this.options.onAcquired();
       }
     } catch (error) {
+      this.storeFailure = { error };
       this.reportStoreFailure(error);
       if (this.held) nextCheckMs /= 2;
     }

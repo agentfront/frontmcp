@@ -7,6 +7,7 @@ import type { CloudflareDeployment, DeploymentTarget } from '../../../config/fro
 import type { AdapterBuildContext, AdapterTemplate } from '../types';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
 import { entryPathEnvLine } from './http-entry-path';
+import { addCronTrigger, environmentsWithoutCron } from './wrangler-cron-trigger';
 import { addCpuLimit } from './wrangler-cpu-limit';
 import { addDurableObjectBindings, type DurableObjectClassBinding } from './wrangler-durable-objects';
 import { addStorageBindings, type StorageBinding } from './wrangler-storage-bindings';
@@ -76,6 +77,8 @@ const DEFAULT_KV_BINDING = 'FRONTMCP_KV';
 const DEFAULT_D1_BINDING = 'FRONTMCP_DB';
 
 const DEFAULT_D1_DATABASE_NAME = 'frontmcp';
+
+const DEFAULT_CLOCK_CRON = '* * * * *';
 
 const SHARED_TASK_STORES =
   "`tasks.storage: { type: 'cloudflare-d1' }` or `{ type: 'cloudflare-durable-object' }`, with its binding in " +
@@ -151,18 +154,30 @@ function storageBindingsOf(deployment?: DeploymentTarget): StorageBinding[] {
   return bindings;
 }
 
-/** `content` with the Durable Object, KV namespace and D1 database bindings the deployment needs. */
+function clockOf(deployment?: DeploymentTarget): CloudflareDeployment['clock'] {
+  return (deployment as CloudflareDeployment | undefined)?.clock;
+}
+
+/** The expression of the Cron Trigger that calls the clock of the deployment. */
+function clockCronOf(deployment?: DeploymentTarget): string | undefined {
+  const clock = clockOf(deployment);
+  return clock && (clock.cron ?? DEFAULT_CLOCK_CRON);
+}
+
+/** `content` with the Durable Object, KV namespace and D1 database bindings, and the Cron Trigger the deployment needs. */
 function withWorkerBindings(content: string, deployment?: DeploymentTarget): string {
   const withBindings = addStorageBindings(
     addDurableObjectBindings(content, durableObjectsOf(deployment)),
     storageBindingsOf(deployment),
   );
-  return addCpuLimit(withBindings, (deployment as CloudflareDeployment | undefined)?.runs?.cpuMs);
+  const withCronTrigger = addCronTrigger(withBindings, clockCronOf(deployment));
+  return addCpuLimit(withCronTrigger, (deployment as CloudflareDeployment | undefined)?.runs?.cpuMs);
 }
 
-/** Whether the deployment uses `@frontmcp/edge`: sessions, the auth store, background runs, or Cloudflare stores. */
+/** Whether the deployment uses `@frontmcp/edge`: sessions, the auth store, background runs, the clock, or Cloudflare stores. */
 function usesEdge(deployment?: DeploymentTarget): boolean {
-  return durableObjectsOf(deployment).length > 0 || storageBindingsOf(deployment).length > 0;
+  const hasBindings = durableObjectsOf(deployment).length > 0 || storageBindingsOf(deployment).length > 0;
+  return hasBindings || clockOf(deployment) !== undefined;
 }
 
 function isEdgeInstalled(cwd: string): boolean {
@@ -319,12 +334,15 @@ function bridgeEnvToProcess(env) {
     const runs = runsDurableObject(deployment);
     const store = storeDurableObject(deployment);
     const storageBindings = storageBindingsOf(deployment);
-    if (sessions || authStore || runs || store || storageBindings.length > 0) {
+    const clock = clockOf(deployment);
+    if (usesEdge(deployment)) {
       const sdkImport = optionalPeers.length ? "import { registerOptionalModule } from '@frontmcp/sdk';\n" : '';
       const workerOptions = [
         sessions && `sessions: { binding: '${sessions.binding}' }`,
         authStore && `authStore: { binding: '${authStore.binding}' }`,
+        clock && `clock: ${JSON.stringify(clock)}`,
         runs && `runs: { binding: '${runs.binding}' }`,
+        (deployment as CloudflareDeployment | undefined)?.notifications && 'notifications: {}',
         bridgeEnv && 'bridgeEnv: bridgeEnvToProcess',
       ].filter(Boolean);
       const description = [
@@ -334,6 +352,9 @@ function bridgeEnvToProcess(env) {
         authStore &&
           `// The auth store is on (deployments[].authStore): local and remote auth keep\n` +
             `// pending sign-ins and refresh tokens in the Durable Object bound as ${authStore.binding}.\n`,
+        clock &&
+          `// The clock is on (deployments[].clock): the Cron Trigger in wrangler.toml calls scheduled(),\n` +
+            `// which does the work that no request starts.\n`,
         runs &&
           `// Background runs are on (deployments[].runs): each one runs in a Durable Object\n` +
             `// of its own, of the class bound as ${runs.binding}.\n`,
@@ -366,7 +387,7 @@ export default {
   async fetch(request, env, ctx) {
 ${bridgeCall}    return worker.fetch(request, env, ctx);
   },
-};
+${clock ? `  async scheduled(event, env) {\n${bridgeCall}    await worker.scheduled(event, env);\n  },\n` : ''}};
 `;
     }
 
@@ -504,8 +525,8 @@ ${bridgeCall}    if (!handlerPromise) {
     if (usesEdge(info?.deployment)) {
       if (!isEdgeInstalled(info?.cwd ?? process.cwd())) {
         errors.push(
-          `deployments[].sessions, deployments[].authStore, deployments[].runs and deployments[].storage use @frontmcp/edge, ` +
-            `but ${EDGE_PACKAGE} is not installed. Install it: npm install ${EDGE_PACKAGE}`,
+          `deployments[].sessions, deployments[].authStore, deployments[].runs, deployments[].clock and deployments[].storage ` +
+            `use @frontmcp/edge, but ${EDGE_PACKAGE} is not installed. Install it: npm install ${EDGE_PACKAGE}`,
         );
       }
       if (info?.existingConfig !== undefined) withWorkerBindings(info.existingConfig, info.deployment);
@@ -578,7 +599,8 @@ ${bridgeCall}    if (!handlerPromise) {
       resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment),
       resolveCompatibilityFlags,
     );
-    return { ...merged, content: withWorkerBindings(merged.content, deployment) };
+    const warnings = [...merged.warnings, ...environmentsWithoutCron(existing, clockCronOf(deployment))];
+    return { warnings, content: withWorkerBindings(merged.content, deployment) };
   },
 
   configFileName: 'wrangler.toml',

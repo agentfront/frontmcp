@@ -4,7 +4,17 @@
  */
 import 'reflect-metadata';
 
-import { App, FrontMcpInstance, LogLevel, Tool, ToolContext, type Scope } from '@frontmcp/sdk';
+import {
+  App,
+  FrontMcpInstance,
+  Job,
+  JobContext,
+  LogLevel,
+  Tool,
+  ToolContext,
+  Workflow,
+  type Scope,
+} from '@frontmcp/sdk';
 
 import { createEdgeMcp, StorageDurableObject, type EdgeMcp } from '../index';
 import { createEdgeRunHost } from '../run-host';
@@ -98,6 +108,11 @@ class FakeNamespace {
   only(): { name: string; storage: FakeStorage } {
     const [[name, storage]] = this.storages;
     return { name, storage };
+  }
+
+  /** Runs the alarm of each object. */
+  async ringAll(): Promise<void> {
+    for (const name of [...this.storages.keys()]) await this.instance(name).alarm();
   }
 
   /** Runs the alarm of the only object that has one. */
@@ -212,6 +227,51 @@ describe('a background task of an app that has a scope of its own', () => {
 
     expect(runsOfTheTool).toBe(1);
     await server.shutdown();
+  });
+});
+
+describe('a scheduled workflow of a Worker with two apps', () => {
+  const ran: string[] = [];
+
+  const appWithDigest = (id: string, options: { standalone?: true } = {}) => {
+    @Job({ name: 'send-digest', inputSchema: {}, outputSchema: {} })
+    class SendDigestJob extends JobContext {
+      async execute() {
+        ran.push(id);
+        return {};
+      }
+    }
+
+    @Workflow({
+      name: 'digest',
+      trigger: 'schedule',
+      schedule: { cron: '* * * * *', timezone: 'UTC' },
+      steps: [{ id: 'send', jobName: 'send-digest' }],
+    })
+    class DigestWorkflow {}
+
+    @App({ id, name: id, jobs: [SendDigestJob], workflows: [DigestWorkflow], ...options })
+    class DigestApp {}
+    return DigestApp;
+  };
+
+  it.each([
+    ['a standalone app', { apps: [appWithDigest('desk'), appWithDigest('archive', { standalone: true })] }],
+    ['splitByApp', { apps: [appWithDigest('desk'), appWithDigest('archive')], splitByApp: true }],
+  ])('runs for each of them at one call of the clock: %s', async (_, options) => {
+    const store = { type: 'cloudflare-durable-object' };
+    startPlatform({ ...options, tasks: undefined, jobs: { enabled: true, store }, clock: { store } });
+    ran.length = 0;
+    const noon = Date.parse('2027-03-01T12:00:05Z');
+    const now = jest.spyOn(Date, 'now').mockReturnValue(noon);
+    await mcp.scheduled?.({ cron: '* * * * *' }, env);
+    expect(ran).toEqual([]);
+
+    now.mockReturnValue(noon + 60_000);
+    await mcp.scheduled?.({ cron: '* * * * *' }, env);
+    await runs.ringAll();
+
+    expect([...ran].sort()).toEqual(['archive', 'desk']);
   });
 });
 

@@ -41,7 +41,109 @@ function fakeNamespace() {
   };
 }
 
-afterEach(() => setWorkerBindings({}));
+/**
+ * A Durable Object's storage with its alarm, as workerd has them: `list` reads in the order of the keys, and an alarm
+ * that its own handler sets to the time it runs for counts as that one, so it is gone when the handler ends.
+ */
+function alarmedStorage() {
+  const rows = new Map<string, unknown>();
+  const alarm: { at: number | null; runsFor: number | null } = { at: null, runsFor: null };
+  const rowsRead: number[] = [];
+  const storage: DurableObjectKeyValueStorage = {
+    get: async (key) => rows.get(key),
+    put: async (key, value) => void rows.set(key, value),
+    delete: async (key) => rows.delete(key),
+    list: async ({ prefix = '', startAfter = '', limit = Infinity } = {}) => {
+      const keys = [...rows.keys()].filter((key) => key.startsWith(prefix) && key > startAfter).sort();
+      const read = keys.slice(0, limit);
+      rowsRead.push(read.length);
+      return new Map(read.map((key) => [key, rows.get(key)]));
+    },
+    getAlarm: async () => alarm.at,
+    setAlarm: async (time) => void (alarm.at = time === alarm.runsFor ? null : time),
+  };
+  const adapter = new DurableObjectStorageAdapter(storage);
+  const runAlarm = async () => {
+    if (alarm.at === null) throw new Error('no alarm is set');
+    jest.setSystemTime(Math.max(Date.now(), alarm.at));
+    Object.assign(alarm, { at: null, runsFor: alarm.at });
+    await adapter.exclusive(() => adapter.sweepExpired());
+    alarm.runsFor = null;
+  };
+  return { adapter, rows, alarm, rowsRead, runAlarm };
+}
+
+afterEach(() => {
+  setWorkerBindings({});
+  jest.useRealTimers();
+});
+
+describe('the entries that expired in a Durable Object', () => {
+  const NOON = Date.UTC(2026, 0, 1, 12);
+  const SECOND = 1_000;
+  const MINUTE = 60 * SECOND;
+
+  beforeEach(() => jest.useFakeTimers({ now: NOON }));
+
+  it('are deleted once a minute, however many expire in it', async () => {
+    const { adapter, rows, alarm, rowsRead, runAlarm } = alarmedStorage();
+    for (let second = 1; second <= 90; second++)
+      await adapter.setIfAbsent(`claim-${second}`, 'token', { ttlSeconds: second });
+    expect(alarm.at).toBe(NOON + MINUTE);
+
+    await runAlarm();
+    expect(rows.size).toBe(30);
+    expect(alarm.at).toBe(NOON + 2 * MINUTE);
+
+    await runAlarm();
+    expect(rows.size).toBe(0);
+    expect(alarm.at).toBeNull();
+    expect(rowsRead).toEqual([90, 30]);
+  });
+
+  it('are not returned before they are deleted', async () => {
+    const { adapter, rows } = alarmedStorage();
+    await adapter.set('claim', 'token', { ttlSeconds: 1 });
+
+    jest.setSystemTime(NOON + 2 * SECOND);
+
+    expect(rows.size).toBe(1);
+    expect(await adapter.setIfAbsent('claim', 'next')).toBe(true);
+    expect(await adapter.get('claim')).toBe('next');
+  });
+
+  it('are read 100 at an alarm, with the next alarm at once while some are left', async () => {
+    const { adapter, rows, alarm, rowsRead, runAlarm } = alarmedStorage();
+    const keyOf = (index: number) => `claim-${String(index).padStart(3, '0')}`;
+    for (let index = 0; index < 250; index++)
+      await adapter.set(keyOf(index), 'token', { ttlSeconds: index % 2 ? 3_600 : 30 });
+    await adapter.set('kept', 'for ever');
+
+    await runAlarm();
+    expect(alarm.at).toBe(NOON + MINUTE + 1);
+    await runAlarm();
+    expect(alarm.at).toBe(NOON + MINUTE + 2);
+    await runAlarm();
+
+    expect(rowsRead).toEqual([100, 100, 51]);
+    expect(rows.size).toBe(126);
+    expect(alarm.at).toBe(NOON + 60 * MINUTE);
+  });
+
+  it('are deleted in time when they were written between two alarms, before the key the next one starts after', async () => {
+    const { adapter, rows, alarm, runAlarm } = alarmedStorage();
+    for (let index = 100; index < 250; index++) await adapter.set(`claim-${index}`, 'token', { ttlSeconds: 30 });
+
+    await runAlarm();
+    await adapter.set('a-late-claim', 'token', { ttlSeconds: 90 });
+    await runAlarm();
+    expect([...rows.keys()]).toEqual(['a-late-claim']);
+    expect(alarm.at).toBe(NOON + 3 * MINUTE);
+
+    await runAlarm();
+    expect(rows.size).toBe(0);
+  });
+});
 
 describe('CloudflareDurableObjectStorageAdapter', () => {
   it('runs every call in the instance frontmcp-store of the Worker binding FRONTMCP_STORE', async () => {

@@ -312,6 +312,19 @@ export interface CloudflareStorageConfig {
   };
 }
 
+/** The Cron Trigger that starts the work no request starts (needs `@frontmcp/edge`). */
+export interface CloudflareClockConfig {
+  /** Its expression, in UTC. @default '* * * * *' */
+  cron?: string;
+  /** Where the isolates of the Worker keep which work was taken. */
+  store:
+    | { type: 'cloudflare-d1'; cloudflareD1?: { binding?: string; table?: string } }
+    | { type: 'cloudflare-durable-object'; cloudflareDurableObject?: { binding?: string; name?: string } };
+}
+
+/** What the clients of a Worker's sessions are told of what happens in other places. */
+export type CloudflareNotificationsConfig = Record<string, never>;
+
 export interface CloudflareDeployment extends DeploymentBase {
   target: 'cloudflare';
   /** Server config (no port — platform-managed, but cors/csp/cookies apply). */
@@ -335,10 +348,23 @@ export interface CloudflareDeployment extends DeploymentBase {
    */
   runs?: CloudflareRunsConfig;
   /**
+   * Pass the status, progress and log lines of background tasks (`runs`) on to the sessions that started them
+   * (`sessions`), once a second at most while the task runs. Off by default, as each time is a billed request to a
+   * Durable Object.
+   */
+  notifications?: CloudflareNotificationsConfig;
+  /**
    * The KV namespace, D1 database and Durable Object the server's Cloudflare stores use. The build writes their
    * bindings into `wrangler.toml` and exports the Durable Object class from the entry.
    */
   storage?: CloudflareStorageConfig;
+  /**
+   * Do the work that no request starts at the times of a Cron Trigger: duties, the runs of scheduled workflows (with
+   * `runs`), webhook deliveries that are due again, expired event subscriptions and stopped job runs. The build writes
+   * the trigger into `wrangler.toml` and the entry exports `scheduled`. Needs Cloudflare's paid plan: the free one gives
+   * a tick 10 ms of CPU.
+   */
+  clock?: CloudflareClockConfig;
 }
 
 export interface BrowserDeployment extends DeploymentBase {
