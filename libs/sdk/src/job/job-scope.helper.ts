@@ -1,6 +1,7 @@
 import { type Token } from '@frontmcp/di';
-import { type SqliteAdapterOptions } from '@frontmcp/utils';
+import { isEdgeRuntime, type SqliteAdapterOptions } from '@frontmcp/utils';
 
+import { RUN_LIMIT_MS, type BackgroundRunHost } from '../background-run/background-run.types';
 import { ChannelEventBus } from '../channel/sources/app-event.source';
 import {
   completionEventsOf,
@@ -9,6 +10,7 @@ import {
 } from '../channel/sources/completion-events';
 import { type JobCompletionEvent } from '../channel/sources/job-completion.source';
 import { type EntryOwnerRef, type RedisOptionsInput, type ScopeEntry } from '../common';
+import { type JobEntry } from '../common/entries/job.entry';
 import { type WorkflowEntry } from '../common/entries/workflow.entry';
 import { type JobType } from '../common/interfaces/job.interface';
 import { type FrontMcpLogger } from '../common/interfaces/logger.interface';
@@ -32,7 +34,13 @@ import { assertWorkflowSchedules, WorkflowSchedules } from '../workflow/trigger/
 import { assertWorkflowTriggers, eventWorkflows } from '../workflow/trigger/workflow-triggers';
 import WorkflowRegistry, { type WorkflowRegistryInterface } from '../workflow/workflow.registry';
 import { normalizeWorkflow } from '../workflow/workflow.utils';
-import { DETACHED_FLUSH_MS, detachedRunLimitsOf, JobExecutionManager } from './execution/job-execution.manager';
+import { DEFAULT_BACKGROUND_RUNS_PER_CALLER } from './background-run-limit';
+import {
+  DETACHED_FLUSH_MS,
+  detachedRunLimitsOf,
+  JobExecutionManager,
+  type JobExecutionManagerOptions,
+} from './execution/job-execution.manager';
 import ExecuteJobFlow from './flows/execute-job.flow';
 import { createJobAdmission, type JobAdmissionOptions } from './job-admission';
 import JobRegistry, { type JobRegistryInterface } from './job.registry';
@@ -77,6 +85,8 @@ export interface JobsConfig {
   runner?: JobRunner;
   /** The processes of detached runs (see {@link JobsDetachedConfig}). */
   detached?: JobsDetachedConfig;
+  /** The background runs that are not detached: how many unfinished ones a caller may have. */
+  background?: { maxRunsPerCaller?: number };
 }
 
 /** `jobs.detached`: what the process of a detached job or workflow run boots. */
@@ -168,6 +178,8 @@ export interface RegisterJobCapabilitiesArgs {
   entryServer?: boolean;
   /** The scope was booted by a detached runner, which runs one run and reconciles nothing. */
   jobWorker?: boolean;
+  /** Where the server hands its background runs over. */
+  backgroundRunHost?: BackgroundRunHost;
 }
 
 export interface JobCapabilitiesResult {
@@ -194,7 +206,7 @@ export interface WorkflowEventListening {
  */
 export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs): Promise<JobCapabilitiesResult> {
   const { providers, flowRegistry, owner, jobsList, jobProviders, workflowsList, jobsConfig, logger, notifyFn } = args;
-  const { entryServer = false, jobWorker = false } = args;
+  const { entryServer = false, jobWorker = false, backgroundRunHost } = args;
 
   // Every attempt of every job runs through this hookable flow (#700)
   await flowRegistry.registryFlows([ExecuteJobFlow]);
@@ -260,10 +272,16 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   // runs to the scope's completions, which `job-completion` channel sources subscribe to.
   const scope = providers.getActiveScope();
   const completions = completionEventsOf(scope);
+  const background = await backgroundRunsOf(scope, stateStoreType, backgroundRunHost);
+  if (background.handOver) {
+    warnOfLongTimeouts([...jobRegistry.getJobs(), ...workflowRegistry.getWorkflows(true)], logger);
+  }
   const executionManager = new JobExecutionManager(
     stateStore,
     logger,
     async (data) => {
+      const kind = data['type'] === 'workflow:status' ? 'workflow' : 'job';
+      backgroundRunHost?.changed?.({ kind, runId: String(data['runId']), state: String(data['state']) });
       // Read before the notification is awaited: a store that lets go of finished runs may drop it meanwhile
       const finished = await finishedRunOf(data, stateStore, logger);
       await notifyFn?.(data);
@@ -282,6 +300,9 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
       detachedUnavailable: detachedUnavailable(stateStoreType, !entryServer && !jobWorker),
       detachedLimits: detachedRunLimitsOf(jobsConfig.detached, jobsConfig.admission),
       inWorkerIsolates: isCloudflareStorage(stateStoreType),
+      ...background,
+      backgroundLimit:
+        jobsConfig.background?.maxRunsPerCaller ?? (background.handOver && DEFAULT_BACKGROUND_RUNS_PER_CALLER),
     },
   );
   // At shutdown the runs left are interrupted (their cleanup runs) before the stores close
@@ -464,6 +485,46 @@ function listenToEvents(
       listening.clear();
     },
   };
+}
+
+/** Where a server that runs nothing after the answer of a call sends its background runs, or why it has no such place. */
+async function backgroundRunsOf(
+  scope: ScopeEntry,
+  storeType: JobStateStoreResult['type'],
+  host: BackgroundRunHost | undefined,
+): Promise<Pick<JobExecutionManagerOptions, 'handOver' | 'backgroundUnavailable'>> {
+  if (host && isCloudflareStorage(storeType)) {
+    const { JobRunHandOver } = await import('./runner/job-run-hand-over.js');
+    return { handOver: new JobRunHandOver(host, scope) };
+  }
+  if (host) {
+    return {
+      backgroundUnavailable: {
+        why: 'job runs are kept in the memory of one isolate, which the Durable Object of a background run cannot read',
+        remedy: "Set jobs.store to { type: 'cloudflare-d1' } or { type: 'cloudflare-durable-object' }",
+      },
+    };
+  }
+  if (!isEdgeRuntime()) return {};
+  return {
+    backgroundUnavailable: {
+      why: 'nothing runs on this edge runtime after the answer of its call',
+      remedy:
+        'Run it with background: false; or, on a Cloudflare Worker, add `runs: {}` to the cloudflare entry of ' +
+        '`deployments` (or to createEdgeMcp()) and set jobs.store',
+    },
+  };
+}
+
+/** Warns of jobs and workflows whose own `timeout` is over the time a background run has. */
+function warnOfLongTimeouts(entries: ReadonlyArray<JobEntry | WorkflowEntry>, logger: FrontMcpLogger): void {
+  for (const { name, metadata } of entries) {
+    if (!metadata.timeout || metadata.timeout <= RUN_LIMIT_MS) continue;
+    logger.warn(
+      `The timeout of "${name}" is ${metadata.timeout} ms, and a background run may take ${RUN_LIMIT_MS} ms here, ` +
+        'its retries included: it is interrupted then',
+    );
+  }
 }
 
 /** Why a server cannot start detached runs, and what to do instead; undefined when it can. */

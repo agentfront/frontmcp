@@ -255,7 +255,7 @@ Find the entries of an area:
 | Plugins: cache, Remember, CodeCall, dashboard, Skilled OpenAPI | BC2-046, BC2-047, BC2-056, BC2-120, BC2-151, BC2-154, BC2-157, BC2-165, BC2-173, BC2-184, BC2-195, BC2-206, BC2-216, BC2-225, BC2-226, BC2-227, BC2-232, BC2-236, BC2-237, BC2-238, BC2-239, BC2-240, BC2-243, BC2-248, BC2-300, BC2-301, BC2-302, BC2-303, BC2-304, BC2-305, BC2-306, BC2-319, BC2-324, BC2-325, BC2-326, BC2-327, BC2-330, BC2-331, BC2-332, BC2-333, BC2-337, BC2-339, BC2-340, BC2-342, BC2-346, BC2-353, BC2-354, BC2-361, BC2-381                                                                                           |
 | Observability                                                  | BC2-048, BC2-187, BC2-201, BC2-202, BC2-214, BC2-310, BC2-311, BC2-312, BC2-313                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Jobs and workflows                                             | BC2-035, BC2-050, BC2-235, BC2-253, BC2-283, BC2-322, BC2-339, BC2-357, BC2-369                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| CLI, build and Nx                                              | BC2-156, BC2-162, BC2-164, BC2-166, BC2-172, BC2-188, BC2-190, BC2-191, BC2-192, BC2-204, BC2-205, BC2-216, BC2-313, BC2-317, BC2-366, BC2-367                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Servers in the browser                                         | BC2-076, BC2-185, BC2-321, BC2-326, BC2-342                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Channels                                                       | BC2-220, BC2-221, BC2-222, BC2-259, BC2-320, BC2-321, BC2-361                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Removed APIs                                                   | BC2-008, BC2-043, BC2-052, BC2-053, BC2-054, BC2-055, BC2-157, BC2-180, BC2-181, BC2-182, BC2-183, BC2-184, BC2-185, BC2-186, BC2-187, BC2-188, BC2-189                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -4867,6 +4867,52 @@ Let open elicitations end before the update (five minutes by default). Give serv
 prefix each: `idempotency.store.keyPrefix` and `elicitation.redis.keyPrefix`. Name the new keys in ACL rules and scripts.
 
 **Verify:** `redis-cli --scan --pattern 'mcp:idempotency:*'` lists keys with a hash of the server's name after the prefix.
+
+#### BC2-366: Background tasks on an edge runtime need a place to run
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge`, `frontmcp` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-366-background-tasks-on-an-edge-runtime-need-a-place-to-run)
+
+**Applies when:** the server runs on a Cloudflare Worker or another edge runtime and its config has `tasks`, or a tool reads
+`this.authInfo.sessionId`:
+
+```bash
+rg -n "authInfo\.sessionId" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
+rg -n "\btasks\s*:\s*\{" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
+rg -n "target:\s*'cloudflare'|createEdgeMcp\(" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
+```
+
+**Change:** add `runs: {}` to the cloudflare entry of `deployments` in `frontmcp.config`, or to `createEdgeMcp()` with
+`export const FrontMcpRun = mcp.RunDurableObject` and its binding `FRONTMCP_RUNS`. Set the secret `MCP_SESSION_SECRET`,
+and use Cloudflare's paid plan. To serve without tasks, remove `tasks.enabled` and `tasks.strict`.
+
+On every server, also on Node.js, `this.authInfo.sessionId` in a task of protocol 2026-07-28 is now the ID of its
+request (`anon:…`, or the `mcp-session-id` that the client sent; undefined with `tasks.runner: 'cli'`), and no longer
+the key of the task's owner: read who the caller is from `this.auth.user.sub`.
+
+**Verify:** call a tool with `taskSupport: 'required'` that takes longer than its call, then read the task with
+`tasks/get` until it is `completed`.
+
+#### BC2-367: Background jobs on an edge runtime need a place to run
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/edge`, `frontmcp` | **Severity:** medium | [Full entry](https://github.com/agentfront/frontmcp/blob/main/BREAKING_CHANGES.v2.md#bc2-367-background-jobs-on-an-edge-runtime-need-a-place-to-run)
+
+**Applies when:** the server runs on a Cloudflare Worker or another edge runtime, and jobs or workflows run there in the background:
+
+```bash
+rg -n "background:\s*true|trigger:\s*'(webhook|event|schedule)'" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
+rg -n "target:\s*'cloudflare'|createEdgeMcp\(" -g '*.{ts,js,mts,mjs}' -g '!node_modules'
+```
+
+**Change:** call with `background: false`; or add `runs: {}` to the cloudflare entry of `deployments` in `frontmcp.config`, or to
+`createEdgeMcp()` with `export const FrontMcpRun = mcp.RunDurableObject` and its binding `FRONTMCP_RUNS`. Set
+`jobs.store` to `{ type: 'cloudflare-d1' }` or `{ type: 'cloudflare-durable-object' }`, and the secret `MCP_SESSION_SECRET`.
+
+On every server, also on Node.js, `get_job_status` and `job://runs/{runId}` now show a later attempt of a job as
+`running`, with its number in `attempt`; `retrying` is only the wait before it.
+
+In TypeScript, `runner.kind` of a `JobRunRecord` is now `JobRunRunner`, which is `JobRunner` or `'durable-object'`: use that type where your code kept the value as a `JobRunner`.
+
+**Verify:** call `execute_job` with `background: true`, then `get_job_status` with the `runId` until the run is `completed`.
 
 #### BC2-381: CodeCall lists its skill tools only on a server with skills
 

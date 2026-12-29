@@ -265,6 +265,11 @@ function isOwnOrShared(entry: JobEntry | WorkflowEntry, caller: EntryCaller): bo
 /** The record of an entry registered at runtime; one that the host registers may leave out who did and when. */
 type RegisteredRecord = RuntimeEntryOwner & { registeredBy?: string; registeredAt?: number };
 
+/** Whether a caller registered the entry (`register_workflow`), so that only this process has it. */
+export function isRegisteredByCaller(entry: JobEntry | WorkflowEntry): boolean {
+  return entry.isDynamic() && (entry.record as RegisteredRecord).registeredBy !== undefined;
+}
+
 /** Whether an anonymous caller registered the entry, and not the host, which names no owner. */
 function isOfAnonymousCaller(owner: RegisteredRecord): boolean {
   if (owner.ownerSub === undefined) return owner.registeredBy === ANONYMOUS_REGISTRANT;

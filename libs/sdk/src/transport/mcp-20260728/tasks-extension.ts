@@ -119,7 +119,7 @@ export interface TasksDispatchOptions {
   params: Record<string, unknown>;
   /** Owner key the task is stored under (see {@link resolveTaskOwner}). */
   owner: string;
-  /** The caller's auth info, with `sessionId` set to the owner key, for the task flows this runs. */
+  /** The caller's auth info. */
   authInfo: Record<string, unknown>;
   /** Re-runs a resumed task in the background. */
   resume: (record: TaskRecord) => Promise<void>;
@@ -164,7 +164,7 @@ export async function dispatchTasksMethod(options: TasksDispatchOptions): Promis
   try {
     await scope.runFlowForOutput('tasks:cancel', {
       request: { method: 'tasks/cancel', params: { taskId } },
-      ctx: { authInfo },
+      ctx: { authInfo: { ...authInfo, sessionId: owner } },
     });
   } catch (error) {
     if (error instanceof TaskAlreadyTerminalError) return { kind: 'result', result: {} };

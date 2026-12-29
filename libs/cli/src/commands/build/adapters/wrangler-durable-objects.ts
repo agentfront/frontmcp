@@ -4,6 +4,9 @@
 
 import { countUnclosedBrackets, isComment, isSectionHeader, parseTomlStringArray } from './wrangler-toml';
 
+/** A key in quotes that needs none: `["limits"]` names the same table as `[limits]`. */
+const QUOTED_BARE_KEY = /(["'])([A-Za-z0-9_-]+)\1/g;
+
 const LINE_TERMINATORS = ['\n', '\r', '\u2028', '\u2029'];
 
 /**
@@ -52,7 +55,7 @@ export class WranglerBindingError extends Error {
 }
 
 export interface TomlTable {
-  /** Header without brackets, e.g. `durable_objects.bindings`. */
+  /** Header without brackets and needless quotes, e.g. `durable_objects.bindings`. */
   name: string;
   arrayOfTables: boolean;
   values: Map<string, string>;
@@ -61,7 +64,11 @@ export interface TomlTable {
 function headerOf(line: string): { name: string; arrayOfTables: boolean } {
   const header = withoutComment(line.trim()).trim();
   const arrayOfTables = header.startsWith('[[');
-  const name = header.replace(/^\[\[?/, '').replace(/\]\]?$/, '').replace(/\s+/g, '');
+  const name = header
+    .replace(/^\[\[?/, '')
+    .replace(/\]\]?$/, '')
+    .replace(/\s+/g, '')
+    .replace(QUOTED_BARE_KEY, '$2');
   return { name, arrayOfTables };
 }
 

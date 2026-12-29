@@ -13,6 +13,7 @@
 
 import type { CallToolResult, TaskStatus } from '@frontmcp/protocol';
 
+import type { HandOverTimes } from '../background-run/background-run.types';
 import type { RedisOptionsInput } from '../common';
 import type { CallSurface } from '../common/availability';
 
@@ -175,6 +176,12 @@ export interface TaskRecord {
    */
   carriedValues?: Record<string, string>;
 
+  /**
+   * How often the task was handed over to a Durable Object that runs it (internal, never sent to clients): only the
+   * run of the last hand-over starts and writes the task.
+   */
+  handOver?: number;
+
   /** The key-value store's concurrency slot for this task (internal, never sent to clients). */
   concurrencySlot?: number;
 
@@ -185,9 +192,10 @@ export interface TaskRecord {
    * - `host: 'in-process'` — the same Node server that created the task.
    * - `host: 'cli'`        — a detached child process spawned by `CliTaskRunner`.
    *   `pid` is the child's PID; `spawnedAt` the launch timestamp.
+   * - `host: 'durable-object'` — an object the run was handed over to (see {@link handOver}).
    */
-  executor?: {
-    host: 'in-process' | 'cli';
+  executor?: HandOverTimes & {
+    host: 'in-process' | 'cli' | 'durable-object';
     pid?: number;
     spawnedAt?: string;
     /** Name of the machine running the CLI worker; its `pid` is probed or signalled only from that machine. */

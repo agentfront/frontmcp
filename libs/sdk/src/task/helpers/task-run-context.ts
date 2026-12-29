@@ -11,6 +11,19 @@ export function isTaskRunContext(ctx: unknown): boolean {
   return typeof ctx === 'object' && ctx !== null && taskRunContexts.has(ctx);
 }
 
+/** The task-run contexts whose call was counted against the rate limits before the run was handed over. */
+const countedTaskRuns = new WeakSet<object>();
+
+/** Record `ctx` as the context of a run whose call was counted against the rate limits. */
+export function markCountedTaskRun(ctx: object): void {
+  countedTaskRuns.add(ctx);
+}
+
+/** Whether the call of the run with `ctx` was counted against the rate limits. */
+export function isCountedTaskRun(ctx: unknown): boolean {
+  return typeof ctx === 'object' && ctx !== null && countedTaskRuns.has(ctx);
+}
+
 /** The task-run contexts whose call the server that started this worker counted against its limits. */
 const admittedTaskRuns = new WeakSet<object>();
 
