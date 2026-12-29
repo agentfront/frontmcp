@@ -7,7 +7,11 @@
  * @packageDocumentation
  */
 
-import { MCP_APPS_DISPLAY_MODES, WIDGET_CALL_META_KEY } from '@frontmcp/uipack/bridge-runtime';
+import {
+  MCP_APPS_DISPLAY_MODES,
+  PERSON_ANSWER_TIMEOUT_MS,
+  WIDGET_CALL_META_KEY,
+} from '@frontmcp/uipack/bridge-runtime';
 
 /**
  * Options for generating the bridge IIFE.
@@ -404,7 +408,7 @@ var OpenAIAdapter = {
   },
   sendMessage: function(context, content) {
     if (typeof context.sdk.sendFollowUpMessage === 'function') {
-      return context.sdk.sendFollowUpMessage(content);
+      return context.sdk.sendFollowUpMessage({ prompt: content });
     }
     return Promise.reject(new Error('Messages not supported'));
   },
@@ -545,7 +549,7 @@ var ExtAppsAdapter = {
     }
     return this.trustedOrigin === origin;
   },
-  sendRequest: function(method, params) {
+  sendRequest: function(method, params, timeoutMs) {
     var self = this;
     return new Promise(function(resolve, reject) {
       // Security: Require trusted origin before sending requests to prevent message leaks
@@ -558,7 +562,7 @@ var ExtAppsAdapter = {
       var timeout = setTimeout(function() {
         delete self.pendingRequests[id];
         reject(new Error('Request ' + method + ' timed out'));
-      }, 10000);
+      }, timeoutMs || 10000);
 
       self.pendingRequests[id] = { resolve: resolve, reject: reject, timeout: timeout };
 
@@ -600,17 +604,22 @@ var ExtAppsAdapter = {
     if (!this.hostCapabilities.serverTools && !this.hostCapabilities.serverToolProxy) {
       return Promise.reject(new Error('Server tool proxy not supported'));
     }
-    return this.sendRequest('tools/call', { name: name, arguments: args || {}, _meta: { '${WIDGET_CALL_META_KEY}': true } });
+    var params = { name: name, arguments: args || {}, _meta: { '${WIDGET_CALL_META_KEY}': true } };
+    return this.sendRequest('tools/call', params, ${PERSON_ANSWER_TIMEOUT_MS});
   },
   sendMessage: function(context, content) {
-    return this.sendRequest('ui/message', { content: content });
+    var params = { role: 'user', content: [{ type: 'text', text: content }] };
+    return this.sendRequest('ui/message', params, ${PERSON_ANSWER_TIMEOUT_MS}).then(function(result) {
+      if (result && result.isError) throw new Error('The host did not send the message');
+      return result;
+    });
   },
   openLink: function(context, url) {
     if (!this.hostCapabilities.openLinks && !this.hostCapabilities.openLink) {
       window.open(url, '_blank', 'noopener,noreferrer');
       return Promise.resolve();
     }
-    return this.sendRequest('ui/open-link', { url: url });
+    return this.sendRequest('ui/open-link', { url: url }, ${PERSON_ANSWER_TIMEOUT_MS});
   },
   requestDisplayMode: function(context, mode) {
     // Ask only for a mode the host offers; it answers with the mode it actually set.

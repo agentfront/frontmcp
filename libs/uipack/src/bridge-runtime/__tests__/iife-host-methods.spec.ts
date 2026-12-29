@@ -142,6 +142,77 @@ describe('bridge requests to an MCP Apps host', () => {
     });
   });
 
+  it('sends a message as the user, in content blocks', async () => {
+    frame = await connect({ message: { text: {} } });
+
+    const sent = frame.bridge.sendMessage('I hold A1 and A3');
+    await frame.settle();
+
+    expect(frame.requests('ui/message').map((request) => request.params)).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'I hold A1 and A3' }] },
+    ]);
+    await frame.answer('ui/message', {});
+    await expect(sent).resolves.toEqual({});
+  });
+
+  it('fails when the host does not deliver the message', async () => {
+    frame = await connect({ message: { text: {} } });
+
+    const refused = expect(frame.bridge.sendMessage('I hold A1')).rejects.toThrow('The host did not send the message');
+    await frame.settle();
+    await frame.answer('ui/message', { isError: true });
+
+    await refused;
+  });
+
+  it('leaves a person the time to allow a tool call, a message and a link', async () => {
+    frame = await connect({ serverTools: {}, message: { text: {} }, openLinks: {}, updateModelContext: { text: {} } });
+    const setTimeoutSpy = jest.spyOn(frame.win, 'setTimeout');
+
+    void frame.bridge.callTool('hold_seats', {});
+    void frame.bridge.sendMessage('I hold A1');
+    void frame.bridge.openLink('https://example.com');
+    void frame.bridge.updateModelContext('A1');
+
+    expect(setTimeoutSpy.mock.calls.map(([, delay]) => delay)).toEqual([300_000, 300_000, 300_000, 10_000]);
+  });
+
+  describe('in ChatGPT', () => {
+    async function connectToChatGpt(openai: Record<string, unknown>): Promise<BridgeFrame> {
+      const connected = createBridgeFrame({
+        beforeBridge: (win) => {
+          (win as unknown as { openai: unknown }).openai = { callTool: () => Promise.resolve({}), ...openai };
+        },
+      });
+      await connected.settle();
+      return connected;
+    }
+
+    it('sends a message as a prompt', async () => {
+      const sendFollowUpMessage = jest.fn().mockResolvedValue(undefined);
+      frame = await connectToChatGpt({ sendFollowUpMessage });
+
+      await frame.bridge.sendMessage('I hold A1 and A3');
+
+      expect(sendFollowUpMessage).toHaveBeenCalledWith({ prompt: 'I hold A1 and A3' });
+    });
+
+    it('puts model context in the part of the widget state the model sees, and keeps the rest', async () => {
+      const setWidgetState = jest.fn();
+      frame = await connectToChatGpt({ setWidgetState, widgetState: { privateContent: { zoom: 2 } } });
+
+      await frame.bridge.updateModelContext({ city: 'Oslo' });
+      await frame.bridge.updateModelContext({ unit: 'C' });
+      await frame.bridge.updateModelContext('The user picked Oslo');
+
+      expect(setWidgetState.mock.calls).toEqual([
+        [{ privateContent: { zoom: 2 }, modelContent: { city: 'Oslo' } }],
+        [{ privateContent: { zoom: 2 }, modelContent: { city: 'Oslo', unit: 'C' } }],
+        [{ privateContent: { zoom: 2 }, modelContent: 'The user picked Oslo' }],
+      ]);
+    });
+  });
+
   it('sends none of the earlier method names', async () => {
     frame = await connect({ openLinks: {}, updateModelContext: { text: {} }, logging: {} });
 

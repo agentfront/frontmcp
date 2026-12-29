@@ -13,6 +13,9 @@
  */
 export const WIDGET_CALL_META_KEY = 'frontmcp/widgetCall';
 
+/** How long a widget waits for a request that the host may ask a person to allow: a tool call, a message, a link. */
+export const PERSON_ANSWER_TIMEOUT_MS = 300_000;
+
 /** The display modes a widget supports, declared to an MCP Apps host in `ui/initialize`. */
 export const MCP_APPS_DISPLAY_MODES = ['inline', 'fullscreen', 'pip'] as const;
 
@@ -492,9 +495,20 @@ var OpenAIAdapter = {
   },
   sendMessage: function(context, content) {
     if (typeof context.sdk.sendFollowUpMessage === 'function') {
-      return context.sdk.sendFollowUpMessage(content);
+      return context.sdk.sendFollowUpMessage({ prompt: content });
     }
     return Promise.reject(new Error('Messages not supported'));
+  },
+  updateModelContext: function(context, data, merge) {
+    if (typeof context.sdk.setWidgetState !== 'function') {
+      return Promise.reject(new Error('Model context update not supported'));
+    }
+    // ChatGPT shows the model the \`modelContent\` of the widget state.
+    var isObject = data !== null && typeof data === 'object' && !Array.isArray(data);
+    var modelContent = isObject && merge !== false ? Object.assign({}, this.modelContext, data) : data;
+    this.modelContext = isObject ? modelContent : null;
+    context.sdk.setWidgetState(Object.assign({}, context.sdk.widgetState, { modelContent: modelContent }));
+    return Promise.resolve();
   },
   openLink: function(context, url) {
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -689,7 +703,7 @@ var ExtAppsAdapter = {
     }
     return this.trustedOrigin === origin;
   },
-  sendRequest: function(method, params) {
+  sendRequest: function(method, params, timeoutMs) {
     var self = this;
     return new Promise(function(resolve, reject) {
       // Security: Require trusted origin before sending requests to prevent message leaks
@@ -702,7 +716,7 @@ var ExtAppsAdapter = {
       var timeout = setTimeout(function() {
         delete self.pendingRequests[id];
         reject(new Error('Request ' + method + ' timed out'));
-      }, 10000);
+      }, timeoutMs || 10000);
 
       self.pendingRequests[id] = { resolve: resolve, reject: reject, timeout: timeout };
 
@@ -795,17 +809,22 @@ var ExtAppsAdapter = {
       return Promise.reject(new Error('Server tool proxy not supported'));
     }
     // Per ext-apps spec: use standard MCP method 'tools/call' (not 'ui/callServerTool')
-    return this.sendRequest('tools/call', { name: name, arguments: args || {}, _meta: { '${WIDGET_CALL_META_KEY}': true } });
+    var params = { name: name, arguments: args || {}, _meta: { '${WIDGET_CALL_META_KEY}': true } };
+    return this.sendRequest('tools/call', params, ${PERSON_ANSWER_TIMEOUT_MS});
   },
   sendMessage: function(context, content) {
-    return this.sendRequest('ui/message', { content: content });
+    var params = { role: 'user', content: [{ type: 'text', text: content }] };
+    return this.sendRequest('ui/message', params, ${PERSON_ANSWER_TIMEOUT_MS}).then(function(result) {
+      if (result && result.isError) throw new Error('The host did not send the message');
+      return result;
+    });
   },
   openLink: function(context, url) {
     if (!this.hostCapabilities.openLinks && !this.hostCapabilities.openLink) {
       window.open(url, '_blank', 'noopener,noreferrer');
       return Promise.resolve();
     }
-    return this.sendRequest('ui/open-link', { url: url });
+    return this.sendRequest('ui/open-link', { url: url }, ${PERSON_ANSWER_TIMEOUT_MS});
   },
   requestDisplayMode: function(context, mode) {
     // Ask only for a mode the host offers; it answers with the mode it actually set.
