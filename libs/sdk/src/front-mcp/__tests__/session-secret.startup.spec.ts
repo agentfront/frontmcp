@@ -9,6 +9,7 @@ import 'reflect-metadata';
 
 import { App, LogLevel, Tool, ToolContext, type FrontMcpConfigInput } from '../../common';
 import { FrontMcpServerInstance } from '../../server/server.instance';
+import { loadStreamableHttpTransport } from '../../transport/adapters/transport.streamable-http.adapter';
 import { FrontMcpInstance } from '../front-mcp';
 
 @Tool({ name: 'ping', inputSchema: {} })
@@ -41,6 +42,9 @@ const REFUSED = {
 
 describe('MCP_SESSION_SECRET at startup', () => {
   const saved = { nodeEnv: process.env['NODE_ENV'], secret: process.env['MCP_SESSION_SECRET'] };
+
+  // A started server loads it in the background, which must not outlive the tests
+  afterAll(() => loadStreamableHttpTransport());
 
   beforeEach(() => {
     process.env['NODE_ENV'] = 'production';

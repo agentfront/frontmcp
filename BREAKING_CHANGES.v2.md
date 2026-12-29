@@ -1007,7 +1007,7 @@ Session not found
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x the job and workflow tools refused with plain `Error`s, masked in production as `SERVER_ERROR`, and an unknown run got a different code from each tool: `INVALID_INPUT` from `get_job_status`, a masked `SERVER_ERROR` from `get_workflow_status`, `JOB_RUN_NOT_FOUND` from `cancel_job` (#1704). In 2.0 each refusal is a FrontMCP error class with a public message and a remedy: a job or workflow tool an app imports by hand answers `JobsDisabledError` (`JOBS_DISABLED`, `Jobs system is not enabled` or `Workflows system is not enabled`) while jobs are off (a server with `jobs.enabled` off registers none of these tools itself); `get_job_status`, `get_workflow_status` and `cancel_job` all answer an unknown run, or one the caller may not see, with `JobRunNotFoundError` (`JOB_RUN_NOT_FOUND`, with `_meta.runId`); `register_job` and `register_workflow` answer a taken name with `JobAlreadyExistsError` (`JOB_ALREADY_EXISTS`, 409); `remove_job` and `remove_workflow` answer an entry declared in code with `INVALID_INPUT`, as `update_job` and `update_workflow` already did. To change: a client that reads `INVALID_INPUT` or `SERVER_ERROR` for an unknown run reads `JOB_RUN_NOT_FOUND`; a client that matched these refusals by their text, or treated them as server errors, reads `_meta.code`.
+In 1.x the job and workflow tools refused with plain `Error`s, masked in production as `SERVER_ERROR`, and an unknown run got a different code from each tool: `INVALID_INPUT` from `get_job_status`, a masked `SERVER_ERROR` from `get_workflow_status`, `JOB_RUN_NOT_FOUND` from `cancel_job` (#1704). In 2.0 each refusal is a FrontMCP error class with a public message and a remedy: a job or workflow tool an app imports by hand answers `JobsDisabledError` (`JOBS_DISABLED`, `Jobs system is not enabled` or `Workflows system is not enabled`) while jobs are off (a server with `jobs.enabled` off registers none of these tools itself); `get_job_status`, `get_workflow_status` and `cancel_job` all answer an unknown run, or one the caller may not see, with `JobRunNotFoundError` (`JOB_RUN_NOT_FOUND`, with `_meta.runId`); `register_workflow` answers a taken name with `JobAlreadyExistsError` (`JOB_ALREADY_EXISTS`, 409); `remove_workflow` answers a workflow declared in code with `INVALID_INPUT`, as `update_workflow` already did. `register_job`, `update_job` and `remove_job` are BC2-369. To change: a client that reads `INVALID_INPUT` or `SERVER_ERROR` for an unknown run reads `JOB_RUN_NOT_FOUND`; a client that matched these refusals by their text, or treated them as server errors, reads `_meta.code`.
 
 **Before:**
 
@@ -1017,7 +1017,7 @@ In 1.x the job and workflow tools refused with plain `Error`s, masked in product
   "_meta": { "code": "SERVER_ERROR", "errorId": "err_1a", "timestamp": "2026-12-04T10:00:00.000Z" } }
 // 1.x: get_job_status({ runId: 'no-such-run' })
 { "isError": true, "content": [{ "type": "text", "text": "Run \"no-such-run\" not found" }], "_meta": { "code": "INVALID_INPUT" } }
-// 1.x: register_job({ name: 'greet', script }) for a name taken, in production
+// 1.x: register_workflow({ name: 'greet', steps }) for a name taken, in production
 { "isError": true, "content": [{ "type": "text", "text": "Internal FrontMCP error. Please contact support with error ID: err_2b" }],
   "_meta": { "code": "SERVER_ERROR" } }
 ```
@@ -1030,9 +1030,9 @@ In 1.x the job and workflow tools refused with plain `Error`s, masked in product
   "content": [{ "type": "text", "text": "Run \"no-such-run\" not found\nTo fix: Use a runId that execute_job returned to you" }],
   "_meta": { "runId": "no-such-run", "code": "JOB_RUN_NOT_FOUND", "errorId": "err_1a", "timestamp": "2026-12-04T10:00:00.000Z",
              "remedy": { "say": "Use a runId that execute_job returned to you" } } }
-// 2.0: register_job({ name: 'greet', script }) for a name taken
-{ "isError": true, "content": [{ "type": "text", "text": "Job \"greet\" already exists\nTo fix: Register the job under another name" }],
-  "_meta": { "code": "JOB_ALREADY_EXISTS", "errorId": "err_2b", "timestamp": "...", "remedy": { "say": "Register the job under another name" } } }
+// 2.0: register_workflow({ name: 'greet', steps }) for a name taken
+{ "isError": true, "content": [{ "type": "text", "text": "Workflow \"greet\" already exists\nTo fix: Register the workflow under another name" }],
+  "_meta": { "code": "JOB_ALREADY_EXISTS", "errorId": "err_2b", "timestamp": "...", "remedy": { "say": "Register the workflow under another name" } } }
 // 2.0: a job tool an app imports by hand, on a server whose jobs system is off
 { "isError": true, "content": [{ "type": "text", "text": "Jobs system is not enabled\nTo fix: Ask the server's operator to enable jobs with jobs: { enabled: true }" }],
   "_meta": { "code": "JOBS_DISABLED", "errorId": "err_3c", "timestamp": "...", "remedy": { "say": "..." } } }
@@ -2646,7 +2646,7 @@ In 1.x `ProviderScope` from `@frontmcp/di` and `@frontmcp/sdk` has `SESSION` and
 
 **Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** medium
 
-In 1.x a tool's `hideFromDiscovery: true` is a `@deprecated` alias of `visibility: 'hidden'`: the tool is left out of `tools/list` and still answers `tools/call` by name, and a `visibility` beside it wins. In 2.0 a tool has `visibility` alone: `@Tool({ hideFromDiscovery })` and `tool({ hideFromDiscovery })` do not compile, and in JavaScript the tool fails to load with `A tool's hideFromDiscovery is removed (BC2-181): use visibility: 'hidden'` instead of being listed. FrontMCP's own hidden tools (`sendElicitationResult`, `register_job`, `update_job`, `remove_job`, `register_workflow`, `update_workflow`, `remove_workflow`) and the tool of an agent declared with `hideFromDiscovery` set `visibility: 'hidden'`, so they answer as before. Unchanged: `hideFromDiscovery` on skills, jobs, workflows, agents and events; the OpenAPI adapter's `hideFromDiscovery` in `x-frontmcp` and `toolTransforms`, which now sets the tool's `visibility`; and what `'hidden'` and `'internal'` do. To change: replace `hideFromDiscovery: true` with `visibility: 'hidden'` and delete `hideFromDiscovery: false`. `frontmcp upgrade` does both in `@Tool({...})` and `tool({...})` literals, and lists a value it cannot read.
+In 1.x a tool's `hideFromDiscovery: true` is a `@deprecated` alias of `visibility: 'hidden'`: the tool is left out of `tools/list` and still answers `tools/call` by name, and a `visibility` beside it wins. In 2.0 a tool has `visibility` alone: `@Tool({ hideFromDiscovery })` and `tool({ hideFromDiscovery })` do not compile, and in JavaScript the tool fails to load with `A tool's hideFromDiscovery is removed (BC2-181): use visibility: 'hidden'` instead of being listed. FrontMCP's own hidden tools (`sendElicitationResult`, `register_job`, `register_workflow`, `update_workflow`, `remove_workflow`) and the tool of an agent declared with `hideFromDiscovery` set `visibility: 'hidden'`, so they answer as before. Unchanged: `hideFromDiscovery` on skills, jobs, workflows, agents and events; the OpenAPI adapter's `hideFromDiscovery` in `x-frontmcp` and `toolTransforms`, which now sets the tool's `visibility`; and what `'hidden'` and `'internal'` do. To change: replace `hideFromDiscovery: true` with `visibility: 'hidden'` and delete `hideFromDiscovery: false`. `frontmcp upgrade` does both in `@Tool({...})` and `tool({...})` literals, and lists a value it cannot read.
 
 **Before:**
 
@@ -2947,24 +2947,24 @@ npm i ioredis@^6.2.0 @frontmcp/sdk
 
 **Automatic fix:** no
 
-## BC2-196: @frontmcp/sdk's optional @enclave-vm/core peer is ^2.21.10
+## BC2-196: @frontmcp/sdk no longer names @enclave-vm/core as an optional peer
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x `@frontmcp/sdk` declares its optional peer `@enclave-vm/core`, the sandbox a dynamic job runs in, as `^2.16.0`. In 2.0 it is `^2.21.10`, the Enclave release FrontMCP is built and tested with, which `@frontmcp/plugin-codecall` depends on and `@frontmcp/plugin-skilled-openapi` takes (BC2-173). npm checks an optional peer that is installed, so `npm install` refuses (`ERESOLVE`) a project that has `@enclave-vm/core` 2.16.0 to 2.21.9; Yarn and pnpm warn and install. A project without `@enclave-vm/core` is not affected: the SDK still loads it only to run a dynamic job. To prepare: `frontmcp upgrade` raises an `@enclave-vm/core` your package.json files list to `^2.21.10`, in the same edit as FrontMCP; by hand, move it (`npm i @enclave-vm/core@^2.21.10`, or `yarn add` / `pnpm add` with the same specifier).
+In 1.x `@frontmcp/sdk` declares the optional peer `@enclave-vm/core` as `^2.16.0`, for jobs given as a script (BC2-369), and a release candidate of 2.0 as `^2.21.10`. In 2.0 it declares none, since the SDK does not load the package, so npm no longer checks the version of an `@enclave-vm/core` next to the SDK. Unchanged: `@frontmcp/plugin-codecall` depends on `@enclave-vm/core` itself, and `@frontmcp/plugin-skilled-openapi` takes it as an optional peer, in 2.0 as `^2.21.10` (BC2-173). To change: remove `@enclave-vm/core` from your package.json when neither your code nor one of these plugins uses it.
 
 **Before:**
 
-```bash
-# 1.x: the SDK takes any @enclave-vm/core 2.16 or later
-npm i @enclave-vm/core@2.16.0 @frontmcp/sdk
+```json
+// 1.x: package.json, with the sandbox for jobs given as a script
+{ "dependencies": { "@frontmcp/sdk": "^1.15.0", "@enclave-vm/core": "^2.16.0" } }
 ```
 
 **After:**
 
-```bash
-# 2.0: npm refuses @enclave-vm/core below 2.21.10 (ERESOLVE); install one in range
-npm i @enclave-vm/core@^2.21.10 @frontmcp/sdk
+```json
+// 2.0: the SDK does not use it
+{ "dependencies": { "@frontmcp/sdk": "^2.0.0" } }
 ```
 
 **Automatic fix:** no
@@ -3367,7 +3367,7 @@ App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSe
 
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/plugin-dashboard`, `frontmcp` | **Category:** change | **Severity:** high
 
-In 1.x every production safeguard runs only when `NODE_ENV` is exactly `production`: a server started with `NODE_ENV` unset, or set to `staging`, `prod` or `Production`, runs as in development. It needs no `JWT_SECRET` or `MCP_SESSION_SECRET`, serves without `auth`, shows probe details on `/readyz`, turns the dashboard on, puts internal messages in error answers, keeps generated secrets in files, sets cookies without `Secure`, and gets no production throttle. 1.15.9 says so in one startup warning (`NODE_ENV_NOT_PRODUCTION`) on a server bound beyond loopback. In 2.0 development is `NODE_ENV=development` or `NODE_ENV=test`, or `FRONTMCP_DEV=1` (or `true`) with any `NODE_ENV` other than `production`; everything else, unset included, is production, so each of those safeguards applies: a server that relied on them refuses to start with the error that names what is missing (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET` for token-minting modes, `VAULT_SECRET_REQUIRED`). `frontmcp dev` sets `FRONTMCP_DEV=1` for the server it starts, and test runners set `NODE_ENV=test`. A server that serves MCP 2026-07-28 to every client that names no revision (`transport.defaultProtocolVersion: '2026-07-28'`, or an entry whose fallback is 2026-07-28) still starts without `MCP_SESSION_SECRET`: only clients that name an older revision need it, and they get 500 `SESSION_SECRET_REQUIRED` on `initialize` while `/readyz` reports `session-secret` as degraded. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision: `transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`. The dashboard is off by default outside development; an `enabled: true` dashboard without its own `auth` still starts, with the 1.15 warning. The startup warning now names development: `NODE_ENV` or `FRONTMCP_DEV`. A browser build follows the same rule: a page runs as development only when its bundler defines `process.env.NODE_ENV` as `development` or `test`, or its `process` shim sets that `NODE_ENV` or `FRONTMCP_DEV` to `1` or `true`; a page with none of these runs as production. On Node and in a browser `FRONTMCP_DEV` turns development on only with `1` or `true`: any other value (`yes`, `TRUE`, `0`) leaves it off. Unchanged: `NODE_ENV=production`, `NODE_ENV=development` and `NODE_ENV=test` behave as before, on Node and in a browser. To prepare: set `NODE_ENV=production` and the secrets your mode needs in every deployment; for local runs outside `frontmcp dev` and a test runner, set `NODE_ENV=development` or `FRONTMCP_DEV=1`. Verify: the deployed server starts, and a local run started without `NODE_ENV` stops with the error naming what production needs.
+In 1.x every production safeguard runs only when `NODE_ENV` is exactly `production`: a server started with `NODE_ENV` unset, or set to `staging`, `prod` or `Production`, runs as in development. It needs no `JWT_SECRET` or `MCP_SESSION_SECRET`, serves without `auth`, shows probe details on `/readyz`, turns the dashboard on, puts internal messages in error answers, keeps generated secrets in files, sets cookies without `Secure`, and gets no production throttle. 1.15.9 says so in one startup warning (`NODE_ENV_NOT_PRODUCTION`) on a server bound beyond loopback. In 2.0 development is `NODE_ENV=development` or `NODE_ENV=test`, or `FRONTMCP_DEV=1` (or `true`) with any `NODE_ENV` other than `production`; everything else, unset included, is production, so each of those safeguards applies: a server that relied on them refuses to start with the error that names what is missing (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET` for token-minting modes, `VAULT_SECRET_REQUIRED`). `frontmcp dev` sets `FRONTMCP_DEV=1` for the server it starts, and test runners set `NODE_ENV=test`. A server that serves MCP 2026-07-28 to every client that names no revision (`transport.defaultProtocolVersion: '2026-07-28'`, or an entry whose fallback is 2026-07-28) still starts without `MCP_SESSION_SECRET`: only clients that name an older revision need it, and they get 500 `SESSION_SECRET_REQUIRED` on `initialize` while `/readyz` reports `session-secret` as degraded. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision: `transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`. The secret stays the fallback for what a server stores: elicitations, events, CodeCall runs and Remember, each of which has a secret of its own (`MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`). On a server without sessions an anonymous caller is a new one on each request, even when it sends a session id of another instance, so its rate limits and stored values do not carry over: have callers sign in where these matter. The dashboard is off by default outside development; an `enabled: true` dashboard without its own `auth` still starts, with the 1.15 warning. The startup warning now names development: `NODE_ENV` or `FRONTMCP_DEV`. A browser build follows the same rule: a page runs as development only when its bundler defines `process.env.NODE_ENV` as `development` or `test`, or its `process` shim sets that `NODE_ENV` or `FRONTMCP_DEV` to `1` or `true`; a page with none of these runs as production. On Node and in a browser `FRONTMCP_DEV` turns development on only with `1` or `true`: any other value (`yes`, `TRUE`, `0`) leaves it off. Unchanged: `NODE_ENV=production`, `NODE_ENV=development` and `NODE_ENV=test` behave as before, on Node and in a browser. To prepare: set `NODE_ENV=production` and the secrets your mode needs in every deployment; for local runs outside `frontmcp dev` and a test runner, set `NODE_ENV=development` or `FRONTMCP_DEV=1`. Verify: the deployed server starts, and a local run started without `NODE_ENV` stops with the error naming what production needs.
 
 **Before:**
 
@@ -4205,11 +4205,11 @@ class HelpRunbookSkill extends SkillContext {}
 
 **Automatic fix:** no
 
-## BC2-253: A job or workflow registered at runtime is listed for, and run by, the caller who registered it
+## BC2-253: A workflow registered at runtime is listed for, and run by, the caller who registered it
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x every caller is listed what another caller registered with `register_job` or `register_workflow` (`jobs.allowDynamicRegistration`) and runs it. In 2.0 such an entry is its registrant's own, as `update_*` and `remove_*` have it since 1.14: `list_jobs` and `list_workflows` leave it out for anyone else, and `execute_job`, `execute_workflow` and a workflow step that names it answer `JOB_NOT_AUTHORIZED`, as for an entry that does not exist. The registrant is a subject with its issuer and tenant, or the session of an anonymous caller; an entry of an anonymous caller without a session is every anonymous caller's. Another caller lists and runs an entry whose definition declares `execute` rules it passes. A caller keeps at most 100 jobs and 100 workflows registered, all anonymous callers together, and gets `JOB_REGISTRATION_LIMIT` past that; the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Unchanged: entries declared in code or registered by the host without an owner, and who may read or cancel a run. To change: declare a job or workflow several callers share with `@Job` or `@Workflow`, or register it from the host's code with `execute` rules.
+In 1.x every caller is listed the workflow another caller registered with `register_workflow` (`jobs.allowDynamicRegistration`) and runs it. In 2.0 such a workflow is its registrant's own, as `update_workflow` and `remove_workflow` have it since 1.14: `list_workflows` leaves it out for anyone else, and `execute_workflow` answers `JOB_NOT_AUTHORIZED`, as for a workflow that does not exist. A job is not registered at runtime any more (BC2-369). The registrant is a subject with its issuer and tenant, or the session of an anonymous caller; an entry of an anonymous caller without a session is every anonymous caller's. Another caller lists and runs an entry whose definition declares `execute` rules it passes. A caller keeps at most 100 workflows registered, all anonymous callers together, and gets `JOB_REGISTRATION_LIMIT` past that; the oldest entry of an anonymous caller makes room for a new one once it is an hour old. Unchanged: entries declared in code or registered by the host without an owner, and who may read or cancel a run. To change: declare a workflow several callers share with `@Workflow`, or register it from the host's code with `execute` rules.
 
 **Before:**
 
@@ -4839,7 +4839,7 @@ setAuthInfo(bob); // this.context.sessionId is 's-1:<hash>'
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
 
-In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need one each too when they register job definitions there at runtime (their runs are apart, BC2-322), and a `tasks.keyPrefix` each when they run tasks. Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
+In 1.x every server with the default `redis.keyPrefix` (`mcp:`) keeps its sessions under `mcp:session:`, and in distributed mode its bus entries under `mcp:bus:` and its heartbeats and relay channels under `mcp:ha:`. In 2.0 the name of the server (`info.name`) is part of all three, also where `mcp:` is written out, so the sessions of servers with different names stay apart on one Redis. A `keyPrefix` of your own (that of `transport.persistence.redis`, else that of `redis`) stays as it is for the sessions, and the bus and heartbeat keys go under it too (`<keyPrefix>bus:`, `<keyPrefix>ha:`). `FRONTMCP_HA_KEY_PREFIX` and `ha.redisKeyPrefix` still set the prefix of the heartbeats and channels, except `mcp:ha:` itself, which counts as the default. The sessions that 1.x stored under the default are not read, so their clients get `404` and open a new session, once. The `requestState` of a multi-round call (protocol 2026-07-28) names the server too, so a call that is open during the update asks its first question again. Unchanged: the other keys under `redis.keyPrefix`, such as `mcp:jobs:`, the keys of tasks (`tasks.keyPrefix`, `mcp:task:` by default), and sessions in SQLite. To change: give every instance of a deployment the same `info.name`, with no pod name or colour in it. Give two deployments of one server on the same Redis a `keyPrefix` each. Servers with different names need a `tasks.keyPrefix` each when they run tasks; their job runs are apart (BC2-322). Adapt Redis ACL rules, monitoring and scripts that name these keys. A server that gets another `info.name` later starts with no stored sessions, unless it sets a `keyPrefix`.
 
 **Before:**
 
@@ -5618,7 +5618,7 @@ return { orderId, receipt: 'pending' };
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
 
-In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. Dynamic job definitions are still shared by every server on the store. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write.
+In 1.x servers that share one job store (the same `redis.keyPrefix` or `jobs.store.keyPrefix`, or one SQLite file) also share their runs. In 2.0 a run is known only to the server that started it: its record names that server (`serverName`, its `info.name`), and a server of another name leaves it alone, when it boots too. A server of an earlier version on the same store does not read that name and still takes the runs of the others for its own, so update all servers on a shared store together. A run that 1.x stored names no server and is treated as before, by whichever server finds it. Unchanged: one server, whatever the number of its instances, and servers with a store each. As in 1.x, a workflow registered at runtime is known only to the process it was registered in, until that process ends. To change: give every instance of a deployment, and the process of a detached job, the same `info.name`, with no pod name or colour in it. A client asks the server that started a run about it. Let the runs of a server end before it gets another `info.name`; one that is left unfinished then expires 24 hours after its last write.
 
 **Before:**
 
@@ -6581,6 +6581,47 @@ const invoicePaid = event({
 
 **Automatic fix:** no
 
+## BC2-364: Used DPoP proofs are kept in the server's shared store, and refused while it does not answer
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+For a server that a release candidate of 2.0 runs with `auth.dpop` or `files`; 1.x has neither option. Each DPoP proof is accepted once, so the server keeps the ones it accepted. In `transparent` mode a release candidate keeps them in the top-level `redis` when that is a Redis server, else in the memory of each instance. In 2.0 they go to the first store the server has of the ones that keep its signed requests: the Redis of `jobs.store`, the top-level `redis` (Upstash too), the Redis of `events.store`, the SQLite of `jobs.store`, the top-level `sqlite`, the SQLite of `events.store`, the D1 database or Durable Object of `jobs.store`, `events.store` or `idempotency.store`, and last the Redis or SQLite of `idempotency.store`. `local` and `remote` mode keep them in `auth.tokenStorage` as before, and use the same list when that is in memory or cannot write a key for one caller only.
+
+What changes, on Node.js as on Cloudflare Workers:
+
+- **One more write per request:** when the proofs were in memory and the server has such a store, each request with a DPoP-bound token writes one key there, which expires after about 6 minutes.
+- **Another Redis:** a server in `transparent` mode with a top-level `redis` and another Redis in `jobs.store` keeps its proofs in the Redis of the jobs.
+- **A store that is down refuses requests:** while the store of the proofs fails, or does not answer within 5 seconds, a request with a DPoP-bound token gets `503` with the code `DPOP_PROOF_NOT_CHECKED`, and the log says `The store did not say whether a DPoP proof was used`. It is no `401`, as a release candidate answers when that is the top-level `redis` or `auth.tokenStorage`, so a client does not sign in again: it retries with a new proof. Requests with bearer tokens do not ask the store.
+- **Uploads of the files extension:** a server with `files`, with or without `auth.dpop`, marks each used upload `requestState` where it keeps its signed requests; a release candidate marks it in the top-level `redis` or `sqlite`, under another key, else in memory. While the store does not answer, the retry gets the code `UPLOAD_NOT_CHECKED` and the tool does not run. The two versions do not read each other's marks, so a state used at one can be used once more at the other, also after the update, for as long as it lives: `uploadTtl` (3,600 seconds by default), and twice that for a call with several files.
+- **During the update:** the two versions do not read each other's keys. While instances of both run, a proof used at one can be used once more at the other, for as long as it is valid. To avoid that, stop the instances of the release candidate and wait 661 seconds before the new ones start. That is twice the longest `proofMaxAgeSeconds` (300, the default), since a proof may be dated that far ahead, and 61 seconds for clocks that differ by up to a minute. With a shorter `proofMaxAgeSeconds`, wait twice its value plus 61 seconds. Signed requests keep their place and their keys, except on a server whose only store is `idempotency.store` on Redis or SQLite: it kept them in memory, and now keeps them in that store. For signed requests a Redis `auth.tokenStorage` comes before the SQLite files, and any other `auth.tokenStorage` after the D1 database or Durable Object, since one such as Cloudflare KV cannot write a key for one caller only.
+
+To change: nothing, when that store is as available as the server has to be. Otherwise name the store to use in an option that comes earlier in the list. A server without any store starts as before; where instances come and go, such as on a Worker, its log warns that each instance keeps the proofs by itself, and names the way out: `idempotency: { store: { type: 'cloudflare-d1' } }`, which needs no idempotent tool.
+
+**Before:**
+
+```typescript
+// 2.0 release candidate, on a Cloudflare Worker: each isolate remembers the proofs it accepted
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'transparent', provider: 'https://auth.example.com', dpop: { required: true } },
+})
+```
+
+**After:**
+
+```typescript
+// every isolate reads the proofs the others accepted
+@FrontMcp({
+  info: { name: 'desk', version: '1.0.0' },
+  apps: [DeskApp],
+  auth: { mode: 'transparent', provider: 'https://auth.example.com', dpop: { required: true } },
+  idempotency: { store: { type: 'cloudflare-d1' } }, // or 'cloudflare-durable-object'; needs no idempotent tool
+})
+```
+
+**Automatic fix:** no
+
 ## BC2-365: Idempotent results and waiting elicitations are kept per server name
 
 **Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
@@ -6617,6 +6658,40 @@ redis: { host: 'cache.internal' },
 // keys: mcp:idempotency:<hash>:<call>, mcp:elicit:<hash>:fallback:<elicitation>
 // or, on one server updated from a release candidate, its prefix, which also finds the results kept then:
 idempotency: { store: { keyPrefix: 'mcp:idempotency:' } },
+```
+
+**Automatic fix:** no
+
+## BC2-369: A job given as a script is refused
+
+**Package:** `@frontmcp/sdk` | **Category:** removal | **Severity:** low
+
+In 1.x, with `jobs.allowDynamicRegistration: true`, `register_job` took a script and answered `success: true`, but the job never ran: each `execute_job` of it failed with `TOOL_EXECUTION_ERROR` (`DYNAMIC_JOB_DIRECT_EXECUTION` in a release candidate of 2.0). In 2.0 a job is declared in code, and a script is refused where it is given. `register_job` answers `SCRIPT_JOB_NOT_SUPPORTED` with what to use instead, and `scope.jobs.registerDynamic()` throws `ScriptJobNotSupportedError`. A script in the `jobs` of an app or a server stops the start.
+
+These are removed: the tools `update_job` and `remove_job` with their classes `UpdateJobTool` and `RemoveJobTool`, `scope.jobs.removeDynamic()`, the errors `DynamicJobDirectExecutionError` and `EnclaveExecutionError`, the types `JobKind.DYNAMIC` and `JobDynamicRecord`, and `saveDefinition`, `getDefinition`, `listDefinitions` and `removeDefinition` of the type `JobDefinitionStore`. `@frontmcp/sdk` no longer names `@enclave-vm/core` as an optional peer (BC2-196). Unchanged: `register_workflow`, `update_workflow` and `remove_workflow`, which work with the jobs of the server, and `jobs.allowDynamicRegistration`, which turns the first two on.
+
+To change: declare the job as a class with `@Job`. To let an agent write and run scripts, use the CodeCall plugin (`@frontmcp/plugin-codecall`), which runs them in a sandbox. To let an agent put existing jobs together, keep `register_workflow`.
+
+**Before:**
+
+```typescript
+// 1.x: answers success, but the job never runs
+register_job({ name: 'greet', script: "return { text: 'Hello' };" });
+```
+
+**After:**
+
+```typescript
+// 2.0
+@Job({ name: 'greet', inputSchema: {}, outputSchema: { text: z.string() } })
+class GreetJob extends JobContext {
+  async execute() {
+    return { text: 'Hello' };
+  }
+}
+
+@App({ name: 'desk', jobs: [GreetJob] })
+class DeskApp {}
 ```
 
 **Automatic fix:** no

@@ -1,7 +1,6 @@
 /**
  * A server that keeps no sessions sends no session id, so in production it serves clients before MCP 2026-07-28 without
- * MCP_SESSION_SECRET: a fetch handler (Next.js, a Worker without `sessions`) and a Node server on 'stateless-api'. It
- * used to encrypt an id for each of their requests, which no client ever got, and answer 500 SESSION_SECRET_REQUIRED.
+ * MCP_SESSION_SECRET: a fetch handler (Next.js, a Worker without `sessions`) and a Node server on 'stateless-api'.
  *
  * Kept in its own file: the key is cached per module registry once an id is encrypted, which would hide the check.
  */
@@ -114,9 +113,13 @@ describe('a production server without sessions and without MCP_SESSION_SECRET', 
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address() as AddressInfo;
     return (request) =>
-      request
-        .text()
-        .then((body) => fetch(`http://127.0.0.1:${port}/`, { method: request.method, headers: request.headers, body }));
+      request.text().then((body) =>
+        fetch(`http://127.0.0.1:${port}${new URL(request.url).pathname}`, {
+          method: request.method,
+          headers: request.headers,
+          ...(body && { body }),
+        }),
+      );
   }
 
   const staticAuth = { mode: 'static', tokens: [STATIC_TOKEN] } as FrontMcpConfigInput['auth'];
@@ -162,6 +165,31 @@ describe('a production server without sessions and without MCP_SESSION_SECRET', 
 
     expect(called.message.result?.structuredContent?.['sub']).toMatch(/^static:/);
     expect(refused.status).toBe(401);
+  });
+
+  it.each([
+    ['a fetch handler', (extra: Partial<FrontMcpConfigInput>) => fetchServer(extra)],
+    [
+      "a Node server on 'stateless-api'",
+      (extra: Partial<FrontMcpConfigInput>) => nodeServer({ ...extra, transport: statelessApi }),
+    ],
+  ])('%s asks the caller of a route with `auth: true` for a token', async (_label, start) => {
+    const report = {
+      method: 'GET' as const,
+      path: '/report',
+      auth: true,
+      handler: (_request: unknown, response: { json(body: unknown): void }) => response.json({ ok: true }),
+    };
+    const routes = [report] as unknown as NonNullable<FrontMcpConfigInput['http']>['routes'];
+    const askReport = async (send: Send, headers: Record<string, string> = {}) =>
+      (await send(new Request(`${MCP_URL}report`, { headers }))).status;
+
+    const anonymousServer = await start({ http: { routes } });
+    const keyServer = await start({ http: { routes }, auth: staticAuth });
+
+    expect(await askReport(anonymousServer)).toBe(401);
+    expect(await askReport(keyServer)).toBe(401);
+    expect(await askReport(keyServer, { authorization: `Bearer ${STATIC_TOKEN}` })).toBe(200);
   });
 
   it('a fetch handler never takes a session id it is sent for a verified session', async () => {

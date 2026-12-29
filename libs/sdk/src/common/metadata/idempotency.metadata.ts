@@ -27,7 +27,8 @@ export interface IdempotencyOptions {
    * Where results are kept: Redis, a SQLite file the processes on one machine share, or on Cloudflare Workers a D1
    * database or a Durable Object (`{ type: 'cloudflare-d1' }`, `{ type: 'cloudflare-durable-object' }`). Without one,
    * the top-level `redis`, then the top-level `sqlite`, then memory (this process only). `false` keeps them in memory.
-   * A key it does not know stops the server's start.
+   * A key it does not know stops the server's start. A server with no other store its instances share keeps the DPoP
+   * proofs and the signed requests it accepted here too, so each counts once; that needs no `idempotent` tool.
    */
   store?:
     | false

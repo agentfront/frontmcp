@@ -14,7 +14,6 @@ import {
   createTestDurableObjectNamespace,
   createTestWorkerBindings,
 } from '../../../__test-utils__/helpers/cloudflare-stores.helpers';
-import { JobKind, type JobDynamicRecord } from '../../../common/records/job.record';
 import { WorkflowKind, type WorkflowDynamicRecord } from '../../../common/records/workflow.record';
 import { createJobDefinitionStore } from '../job-definition-store.factory';
 import { type JobDefinitionStore } from '../job-definition.interface';
@@ -336,16 +335,6 @@ describe('sqlite job state store across processes', () => {
   });
 });
 
-function jobDefinition(id: string): JobDynamicRecord {
-  return {
-    kind: JobKind.DYNAMIC,
-    provide: id,
-    metadata: { name: id, inputSchema: {}, outputSchema: {} },
-    script: 'return {}',
-    registeredAt: 1_000,
-  };
-}
-
 function workflowDefinition(id: string): WorkflowDynamicRecord {
   return {
     kind: WorkflowKind.DYNAMIC,
@@ -375,38 +364,26 @@ describe.each(definitionBackends)('%s job definition store', (_backend, open) =>
     await store.dispose();
   });
 
-  it('saves, lists, reads and removes job definitions', async () => {
-    await store.saveDefinition(jobDefinition('a'));
-    await store.saveDefinition(jobDefinition('b'));
-
-    expect((await store.listDefinitions()).map((d) => d.provide).sort()).toEqual(['a', 'b']);
-    expect(await store.getDefinition('a')).toEqual(jobDefinition('a'));
-    expect(await store.removeDefinition('a')).toBe(true);
-    expect(await store.removeDefinition('a')).toBe(false);
-    expect(await store.getDefinition('a')).toBeNull();
-  });
-
-  it('saves, lists, reads and removes workflow definitions apart from job definitions', async () => {
-    await store.saveDefinition(jobDefinition('a'));
+  it('saves, lists, reads and removes workflow definitions', async () => {
     await store.saveWorkflowDefinition(workflowDefinition('a'));
+    await store.saveWorkflowDefinition(workflowDefinition('b'));
 
-    expect(await store.listWorkflowDefinitions()).toEqual([workflowDefinition('a')]);
+    expect((await store.listWorkflowDefinitions()).map((d) => d.provide).sort()).toEqual(['a', 'b']);
     expect(await store.getWorkflowDefinition('a')).toEqual(workflowDefinition('a'));
     expect(await store.removeWorkflowDefinition('a')).toBe(true);
     expect(await store.removeWorkflowDefinition('a')).toBe(false);
     expect(await store.getWorkflowDefinition('a')).toBeNull();
-    expect(await store.getDefinition('a')).toEqual(jobDefinition('a'));
   });
 });
 
 describe('sqlite job definition store across processes', () => {
   it('keeps definitions for the next store that opens the file', async () => {
     const first = (await createJobDefinitionStore({ sqlite: { path: dbPath } })).store;
-    await first.saveDefinition(jobDefinition('a'));
+    await first.saveWorkflowDefinition(workflowDefinition('a'));
     await first.dispose();
 
     const second = (await createJobDefinitionStore({ sqlite: { path: dbPath } })).store;
-    expect(await second.listDefinitions()).toEqual([jobDefinition('a')]);
+    expect(await second.listWorkflowDefinitions()).toEqual([workflowDefinition('a')]);
     await second.dispose();
   });
 });
@@ -441,7 +418,7 @@ describe.each(cloudflareStores)('%s job stores across isolates', (type, options)
     const first = (await createJobStateStore(shared)).store;
     const second = (await createJobStateStore(shared)).store;
     const definitions = (await createJobDefinitionStore({ ...shared, keyPrefix: 'mcp:jobs:def:' })).store;
-    await definitions.saveDefinition(jobDefinition('a'));
+    await definitions.saveWorkflowDefinition(workflowDefinition('a'));
 
     const created = await Promise.all([first, second].map((store) => store.createRunIfAbsent?.(run('r1'))));
     await first.requestCancel?.('r1');
@@ -452,7 +429,7 @@ describe.each(cloudflareStores)('%s job stores across isolates', (type, options)
     expect(await second.isCancelRequested?.('r1')).toBe(true);
     const next = await createJobDefinitionStore({ ...shared, keyPrefix: 'mcp:jobs:def:' });
     expect(next.type).toBe(type);
-    expect(await next.store.listDefinitions()).toEqual([jobDefinition('a')]);
+    expect(await next.store.listWorkflowDefinitions()).toEqual([workflowDefinition('a')]);
   });
 
   it("reads the Worker's binding, and fails with its name when the Worker has none", async () => {

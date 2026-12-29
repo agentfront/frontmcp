@@ -49,19 +49,15 @@ import GetJobStatusTool from './tools/get-job-status.tool';
 // Import tools
 import ListJobsTool from './tools/list-jobs.tool';
 import RegisterJobTool from './tools/register-job.tool';
-import RemoveJobTool from './tools/remove-job.tool';
-import UpdateJobTool from './tools/update-job.tool';
 
 export interface JobsConfig {
   enabled: boolean;
   /**
-   * Allow `register_job` / `register_workflow` — which take a raw script string
-   * and register it as an executable job — to be called at runtime.
+   * Let callers register workflows of the server's jobs at runtime (`register_workflow`, `update_workflow`). A job
+   * can't be registered at runtime: `register_job`, which took a script, answers with an error that says so.
    *
-   * Off by default (GHSA-58v2-gpcc-jmqv): combined with an unguarded
-   * `execute_job` this was register-and-run-arbitrary-JS for any caller who
-   * could reach the tool list. Turn it on only when an agent is genuinely meant
-   * to author jobs, and pair it with `permissions` on the surrounding surface.
+   * Off by default (GHSA-58v2-gpcc-jmqv). Turn it on only when an agent is genuinely meant to author workflows, and
+   * pair it with `permissions` on the surrounding surface.
    *
    * @default false
    */
@@ -88,7 +84,7 @@ export interface JobsDetachedConfig {
   /**
    * `'server'` boots the server's whole config. `'app'` boots only the apps the run needs: the app that declares its
    * job, or the workflow's and its steps' jobs', with the server-level providers and plugins; the whole config when one
-   * of them is on no app declared as a class (a job registered at runtime, an app loaded from a package).
+   * of them is on no app declared as a class (an app loaded from a package).
    * @default 'server'
    */
   boot?: 'server' | 'app';
@@ -216,17 +212,11 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   logger.info(`Job definition store: ${defStoreType}`);
 
   // 2. Load dynamic definitions
-  const dynamicJobs = await definitionStore.listDefinitions();
   const dynamicWorkflows = await definitionStore.listWorkflowDefinitions();
 
   // 3. Initialize registries
   const jobRegistry = new JobRegistry(providers, jobsList, owner, jobProviders);
   await jobRegistry.ready;
-
-  // Register dynamic jobs
-  for (const dynJob of dynamicJobs) {
-    jobRegistry.registerDynamic(dynJob);
-  }
 
   const workflowRegistry = new WorkflowRegistry(providers, workflowsList, owner);
   await workflowRegistry.ready;
@@ -323,7 +313,6 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     ExecuteJobTool,
     GetJobStatusTool,
     CancelJobTool,
-    RemoveJobTool,
     ListWorkflowsTool,
     ExecuteWorkflowTool,
     GetWorkflowStatusTool,
@@ -331,9 +320,10 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
   ];
 
   if (jobsConfig.allowDynamicRegistration === true) {
-    managementTools.push(RegisterJobTool, UpdateJobTool, RegisterWorkflowTool, UpdateWorkflowTool);
+    managementTools.push(RegisterJobTool, RegisterWorkflowTool, UpdateWorkflowTool);
     logger.warn(
-      'Dynamic job registration is ENABLED: register_job/register_workflow accept a raw script and register it as an executable job, and update_job/update_workflow change one.',
+      "Registering workflows at runtime is ENABLED: register_workflow adds a workflow of the server's jobs, and " +
+        'update_workflow changes one. A job is declared in code: register_job refuses a script.',
     );
   }
 

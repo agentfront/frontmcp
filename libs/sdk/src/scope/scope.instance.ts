@@ -12,6 +12,7 @@ import AppRegistry from '../app/app.registry';
 import type { AuthUiRegistry } from '../auth/auth-ui';
 import { AuthRegistry, type PrimaryAuthFactory } from '../auth/auth.registry';
 import { DirectPublicAuth } from '../auth/direct-public-auth';
+import { dpopOptionsOf } from '../auth/dpop-binding';
 import { type LocalPrimaryAuth } from '../auth/instances/instance.local-primary-auth';
 import { warnSharedPublicAccessNames } from '../auth/public-access.utils';
 import { layoutScopeOf, signInIssuerOf, userStoreIssuerOf } from '../auth/user-store-issuer';
@@ -135,6 +136,7 @@ import { eventPublisherProviders } from './event-publisher.providers';
 import { warnIfUnknownFutureFlags } from './future-flags.check';
 import { type InMemoryStore } from './memory-state';
 import { registerServerEntries } from './server-entries.helper';
+import { servesWithoutSession } from './sessionless-request';
 import { reportStartup } from './startup-report.helper';
 
 /**
@@ -1109,6 +1111,12 @@ export class Scope extends ScopeEntry {
     const idempotencyStore = this.metadata.idempotency?.store;
     if (idempotencyStore && isCloudflareStorage(idempotencyStore.type)) await this.idempotencyLedger();
 
+    // Where used DPoP proofs are kept is chosen now, so the log says when the server's instances don't share it
+    if (dpopOptionsOf(this.auth?.options)) {
+      const { dpopProofClaimsOf } = await import('../auth/dpop-claims.js');
+      dpopProofClaimsOf(this);
+    }
+
     // Initialize notification service after all registries are ready
     this.notificationService = new NotificationService(this);
     await this.notificationService.initialize();
@@ -1188,7 +1196,10 @@ export class Scope extends ScopeEntry {
         // `session:verify` input uses a loose passthrough request shape; the
         // ServerRequest class instance satisfies it at runtime.
         verifySession: (request) =>
-          this.runFlow('session:verify', { request: request as unknown as Record<string, unknown> }),
+          this.runFlow('session:verify', {
+            request: request as unknown as Record<string, unknown>,
+            sessionless: servesWithoutSession(request, this.metadata.transport),
+          }),
         checkClientIp: (request, response) =>
           this.runFlow('http:ip-filter', {
             request: request as unknown as Record<string, unknown>,
@@ -2053,12 +2064,10 @@ export class Scope extends ScopeEntry {
     if (!options) return;
     const { checkFileArguments, setUpFileTransfers } = await import('../files/files-scope.helper.js');
     checkFileArguments(this.scopeTools.getTools(true), this.logger);
-    this._files = await setUpFileTransfers({
+    this._files = setUpFileTransfers({
+      scope: this,
       options,
       runtime: getRuntimeContext().runtime === 'browser' ? 'browser' : 'server',
-      redis: this.metadata.redis,
-      sqlite: this.topLevelSqlite,
-      logger: this.logger,
       entryPath: this.entryPath,
       routeBase: this.routeBase,
       registerRoutes:

@@ -1,14 +1,14 @@
 /**
  * Permission rules for `create` and `update`. `create` gates submitting a run (`execute_job`, `execute_workflow`, a
  * webhook or an event), checked once with `execute` before the run exists, and not on a workflow step, which submits
- * no run of its job. `update` gates `update_job` / `update_workflow`, which change an entry registered at runtime.
+ * no run of its job. `update` gates `update_workflow`, which changes a workflow registered at runtime.
  */
 import 'reflect-metadata';
 
 import { rejectOnToolError } from '../../__test-utils__/helpers/direct-call.helpers';
 import { App, Job, JobContext, LogLevel, Workflow, type FrontMcpConfigInput } from '../../common';
-import { JobKind, type JobDynamicRecord } from '../../common/records/job.record';
-import { WorkflowKind } from '../../common/records/workflow.record';
+import { type WorkflowMetadata } from '../../common/metadata/workflow.metadata';
+import { WorkflowKind, type WorkflowDynamicRecord } from '../../common/records/workflow.record';
 import { type DirectAuthContext, type DirectMcpServer } from '../../direct/direct.types';
 import { JobNotAuthorizedError } from '../../errors';
 import { FrontMcpInstance } from '../../front-mcp/front-mcp';
@@ -152,17 +152,6 @@ describe('create and update permission rules', () => {
   describe('update', () => {
     const steps = [{ id: 'open', jobName: 'open' }];
 
-    it('updates a job registered at runtime: the fields given replace its own', async () => {
-      await server.callTool('register_job', { name: 'greet', description: 'Greets', script: 'return { v: 1 };' });
-
-      const result = await server.callTool('update_job', { name: 'greet', script: 'return { v: 2 };', tags: ['v2'] });
-
-      expect(result.structuredContent).toEqual({ success: true, jobId: 'greet' });
-      const updated = entries().jobs.findByName('greet');
-      expect((updated?.record as JobDynamicRecord).script).toBe('return { v: 2 };');
-      expect(updated?.metadata).toEqual(expect.objectContaining({ description: 'Greets', tags: ['v2'] }));
-    });
-
     it('updates a workflow registered at runtime, whose next run takes the new steps', async () => {
       await server.callTool('register_workflow', { name: 'nightly', steps: [{ id: 'step', jobName: 'step-only' }] });
 
@@ -202,86 +191,61 @@ describe('create and update permission rules', () => {
       expect(entries().workflows.findByName('wide')?.metadata.steps).toHaveLength(100);
     });
 
-    it('records the caller who registers a job or workflow at runtime as its owner', async () => {
+    it('records the caller who registers a workflow at runtime as its owner', async () => {
       const authContext = { user: { sub: 'ada', iss: 'https://idp.example.com', roles: ['admin'] } };
-      await server.callTool('register_job', { name: 'owned-job', script: 'return {};' }, { authContext });
       await server.callTool('register_workflow', { name: 'owned-flow', steps }, { authContext });
 
       const owner = { ownerSub: 'ada', ownerIss: 'https://idp.example.com', registeredBy: 'ada' };
-      expect(entries().jobs.findByName('owned-job')?.record).toEqual(expect.objectContaining(owner));
       expect(entries().workflows.findByName('owned-flow')?.record).toEqual(expect.objectContaining(owner));
     });
 
-    it('lets only the caller who registered a job or workflow change or remove it', async () => {
+    it('lets only the caller who registered a workflow change or remove it', async () => {
       const call = (tool: string, args: Record<string, unknown>, authContext: DirectAuthContext) =>
         rejectOnToolError(server.callTool(tool, args, { authContext }));
-      await call('register_job', { name: 'bobs-job', script: 'return { v: 1 };' }, member);
       await call('register_workflow', { name: 'bobs-flow', steps }, member);
       const other = { user: { sub: 'cleo', roles: ['member'] } };
 
       for (const [tool, args] of [
-        ['update_job', { name: 'bobs-job', script: 'return { v: 2 };' }],
-        ['remove_job', { name: 'bobs-job' }],
         ['update_workflow', { name: 'bobs-flow', steps: [{ id: 'step', jobName: 'step-only' }] }],
         ['remove_workflow', { name: 'bobs-flow' }],
       ] as const) {
         await expect(call(tool, args, other)).rejects.toThrow(new JobNotAuthorizedError(args.name).message);
       }
-      expect((entries().jobs.findByName('bobs-job')?.record as JobDynamicRecord).script).toBe('return { v: 1 };');
       expect(entries().workflows.findByName('bobs-flow')?.metadata.steps).toEqual(steps);
 
-      await expect(call('update_job', { name: 'bobs-job', script: 'return { v: 2 };' }, member)).resolves.toEqual(
-        expect.objectContaining({ structuredContent: { success: true, jobId: 'bobs-job' } }),
+      await expect(call('update_workflow', { name: 'bobs-flow', tags: ['v2'] }, member)).resolves.toEqual(
+        expect.objectContaining({ structuredContent: { success: true, workflowId: 'bobs-flow' } }),
       );
-      await call('remove_job', { name: 'bobs-job' }, member);
       await call('remove_workflow', { name: 'bobs-flow' }, member);
-      expect(entries().jobs.findByName('bobs-job')).toBeUndefined();
       expect(entries().workflows.findByName('bobs-flow')).toBeUndefined();
     });
 
-    it('refuses to update an entry declared in code', async () => {
-      await expect(
-        rejectOnToolError(server.callTool('update_job', { name: 'open', script: 'return {};' })),
-      ).rejects.toThrow('Job "open" is declared in code and cannot be updated');
+    it('refuses to update a workflow declared in code', async () => {
       await expect(
         rejectOnToolError(server.callTool('update_workflow', { name: 'uses-step-only', steps })),
       ).rejects.toThrow('Workflow "uses-step-only" is declared in code and cannot be updated');
     });
 
-    it('answers for an entry declared in code that the caller cannot list as if it were unknown', async () => {
+    it('answers for a workflow declared in code that the caller cannot list as if it were unknown', async () => {
       const authContext = member;
-      const unknownJob = new JobNotAuthorizedError('no-such-job').message;
+      const unknownWorkflow = new JobNotAuthorizedError('no-such-flow').message;
 
       for (const [tool, name] of [
-        ['update_job', 'step-only'],
-        ['remove_job', 'step-only'],
         ['update_workflow', 'ci-only'],
         ['remove_workflow', 'ci-only'],
       ] as const) {
-        const input = tool.startsWith('update') ? { name, script: 'return {};', steps } : { name };
+        const input = tool === 'update_workflow' ? { name, steps } : { name };
         await expect(rejectOnToolError(server.callTool(tool, input, { authContext }))).rejects.toThrow(
           new JobNotAuthorizedError(name).message,
         );
         await expect(
-          rejectOnToolError(server.callTool(tool, { ...input, name: 'no-such-job' }, { authContext })),
-        ).rejects.toThrow(unknownJob);
+          rejectOnToolError(server.callTool(tool, { ...input, name: 'no-such-flow' }, { authContext })),
+        ).rejects.toThrow(unknownWorkflow);
       }
     });
 
-    it("refuses a caller the entry's update rules deny as if the entry were unknown", async () => {
-      const { jobs, workflows } = entries();
-      jobs.registerDynamic({
-        kind: JobKind.DYNAMIC,
-        provide: 'guarded-job',
-        metadata: {
-          name: 'guarded-job',
-          inputSchema: {},
-          outputSchema: {},
-          permissions: [{ action: 'update', roles: ['admin'] }],
-        },
-        script: 'return {};',
-        registeredAt: Date.now(),
-      });
+    it("refuses a caller the workflow's update rules deny as if it were unknown", async () => {
+      const { workflows } = entries();
       workflows.registerDynamic({
         kind: WorkflowKind.DYNAMIC,
         provide: 'guarded-flow',
@@ -291,65 +255,45 @@ describe('create and update permission rules', () => {
       const call = (tool: string, args: Record<string, unknown>, authContext: DirectAuthContext) =>
         rejectOnToolError(server.callTool(tool, args, { authContext }));
 
-      await expect(call('update_job', { name: 'guarded-job', description: 'x' }, member)).rejects.toThrow(
-        new JobNotAuthorizedError('guarded-job').message,
-      );
-      await expect(call('update_job', { name: 'missing', description: 'x' }, member)).rejects.toThrow(
+      await expect(call('update_workflow', { name: 'missing', steps }, member)).rejects.toThrow(
         new JobNotAuthorizedError('missing').message,
       );
       await expect(call('update_workflow', { name: 'guarded-flow', steps }, member)).rejects.toThrow(
         new JobNotAuthorizedError('guarded-flow').message,
-      );
-      await expect(call('update_job', { name: 'guarded-job', description: 'x' }, admin)).resolves.toEqual(
-        expect.objectContaining({ structuredContent: { success: true, jobId: 'guarded-job' } }),
       );
       await expect(call('update_workflow', { name: 'guarded-flow', steps }, admin)).resolves.toEqual(
         expect.objectContaining({ structuredContent: { success: true, workflowId: 'guarded-flow' } }),
       );
     });
 
-    it('changes nothing when the entry it checked is replaced while its rules are checked', async () => {
-      const { jobs } = entries();
-      const replacement = (script: string): JobDynamicRecord => ({
-        kind: JobKind.DYNAMIC,
-        provide: 'swapped-job',
-        metadata: { name: 'swapped-job', inputSchema: {}, outputSchema: {} },
-        script,
-        ownerSub: 'cleo',
+    it('changes nothing when the workflow it checked is replaced while its rules are checked', async () => {
+      const { workflows } = entries();
+      const swappedFlow = (metadata: Partial<WorkflowMetadata>, ownerSub?: string): WorkflowDynamicRecord => ({
+        kind: WorkflowKind.DYNAMIC,
+        provide: 'swapped-flow',
+        metadata: { name: 'swapped-flow', steps, ...metadata },
+        ownerSub,
         registeredAt: Date.now(),
       });
-      for (const tool of ['update_job', 'remove_job'] as const) {
+      for (const tool of ['update_workflow', 'remove_workflow'] as const) {
         let swapped = false;
-        jobs.registerDynamic({
-          ...replacement('return { v: 1 };'),
-          ownerSub: undefined,
-          metadata: {
-            name: 'swapped-job',
-            inputSchema: {},
-            outputSchema: {},
-            permissions: [
-              {
-                action: tool === 'update_job' ? 'update' : 'delete',
-                custom: async () => {
-                  if (!swapped) {
-                    swapped = true;
-                    jobs.removeDynamic('swapped-job');
-                    jobs.registerDynamic(replacement("return { owner: 'cleo' };"));
-                  }
-                  return true;
-                },
-              },
-            ],
-          },
-        });
+        const custom = async () => {
+          if (!swapped) {
+            swapped = true;
+            workflows.removeDynamic('swapped-flow');
+            workflows.registerDynamic(swappedFlow({ description: "cleo's" }, 'cleo'));
+          }
+          return true;
+        };
+        const action = tool === 'update_workflow' ? 'update' : 'delete';
+        workflows.registerDynamic(swappedFlow({ permissions: [{ action, custom }] }));
 
-        const args =
-          tool === 'update_job' ? { name: 'swapped-job', script: 'return { v: 2 };' } : { name: 'swapped-job' };
+        const args = tool === 'update_workflow' ? { name: 'swapped-flow', tags: ['v2'] } : { name: 'swapped-flow' };
         await expect(rejectOnToolError(server.callTool(tool, args, { authContext: member }))).rejects.toThrow(
-          new JobNotAuthorizedError('swapped-job').message,
+          new JobNotAuthorizedError('swapped-flow').message,
         );
-        expect((jobs.findByName('swapped-job')?.record as JobDynamicRecord).script).toBe("return { owner: 'cleo' };");
-        jobs.removeDynamic('swapped-job');
+        expect(workflows.findByName('swapped-flow')?.metadata.description).toBe("cleo's");
+        workflows.removeDynamic('swapped-flow');
       }
     });
 
@@ -385,14 +329,12 @@ describe('create and update permission rules', () => {
 });
 
 describe('without jobs.allowDynamicRegistration', () => {
-  it('serves no update_job or update_workflow', async () => {
+  it('serves no register_job, register_workflow or update_workflow', async () => {
     const server = await FrontMcpInstance.createDirect({ ...CONFIG, jobs: { enabled: true } });
     try {
-      const { tools } = await server.listTools();
-      const names = tools.map((tool) => tool.name);
-
-      expect(names).not.toContain('update_job');
-      expect(names).not.toContain('update_workflow');
+      for (const name of ['register_job', 'register_workflow', 'update_workflow']) {
+        await expect(rejectOnToolError(server.callTool(name, { name: 'w', steps: [] }))).rejects.toThrow(name);
+      }
     } finally {
       await server.dispose();
     }

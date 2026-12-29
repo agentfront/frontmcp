@@ -1,7 +1,6 @@
 /**
  * E2E: a production server that keeps no sessions needs no MCP_SESSION_SECRET. It starts without one and serves clients
- * before MCP 2026-07-28 too, which used to get 500 SESSION_SECRET_REQUIRED on `initialize` for an id they were never
- * sent. `node-env-unset.e2e.spec.ts` has the server that keeps sessions, which still refuses to start.
+ * before MCP 2026-07-28 too, without a session id. `node-env-unset.e2e.spec.ts` has the server that keeps sessions, which still refuses to start.
  */
 import { expect, test } from '@frontmcp/testing';
 

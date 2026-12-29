@@ -2,12 +2,14 @@ import { createStorage, sha256Base64url } from '@frontmcp/utils';
 
 import { InvalidRequestParamsError, MissingClientCapabilityError } from '../../errors';
 import { FileRefusedError, UploadRequiredSignal } from '../../errors/files.errors';
+import { SharedClaims } from '../../storage/shared-claims';
 import { MrtrExchange } from '../../transport/mcp-20260728/mrtr';
 import { computeRequestBinding, decodeRequestState } from '../../transport/mcp-20260728/request-state';
 import { fileInputJsonSchema } from '../file-schema';
-import { claimStoreOf, FileTransfers, type FileCall } from '../file-transfers';
+import { FileTransfers, type FileCall } from '../file-transfers';
 import { declaredFilesOf, declaresFilesExtension } from '../files-declaration';
 import { MemoryFileStorage } from '../memory-file-storage';
+import { UploadClaims } from '../upload-claims';
 
 const PDF = new TextEncoder().encode('%PDF-1.7 spec');
 const SCHEMA = {
@@ -27,7 +29,7 @@ const pdfInput = (extra: Record<string, unknown> = {}) => ({
 });
 
 async function transfersWith(options: Parameters<typeof FileTransfers.create>[0] = {}) {
-  const claims = claimStoreOf(await createStorage({ type: 'memory' }));
+  const claims = new UploadClaims({ error: jest.fn() }, new SharedClaims(() => createStorage({ type: 'memory' })));
   const transfers = FileTransfers.create({ maxInlineBytes: 64, ...(options as object) }, 'server', claims);
   transfers.pathTargetsServed = true;
   return transfers;

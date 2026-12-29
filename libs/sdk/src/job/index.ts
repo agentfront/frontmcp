@@ -21,7 +21,6 @@ export type { JobAttemptOutcome, JobAttemptWorkflowStep, JobRunRecorder } from '
 export * from './job-scope.helper';
 export * from './store';
 export * from './execution';
-export * from './enclave';
 // Job-management tool classes (issue #408 — exposed so projects can opt
 // out of the auto-registered set and register a subset manually via
 // @App({ tools: [ExecuteJobTool, ...] })).

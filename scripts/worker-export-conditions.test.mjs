@@ -60,7 +60,6 @@ const EXPECT = {
     '#host-kit': 'stub',
     '#node-http-host': 'stub',
     '#shared-server': 'stub',
-    '#enclave-core': 'stub',
     '#observability': 'stub',
   },
 };

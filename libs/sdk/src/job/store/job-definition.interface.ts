@@ -1,12 +1,7 @@
-import { type JobDynamicRecord } from '../../common/records/job.record';
 import { type WorkflowDynamicRecord } from '../../common/records/workflow.record';
 
+/** The definitions of workflows registered at runtime. */
 export interface JobDefinitionStore {
-  saveDefinition(record: JobDynamicRecord): Promise<void>;
-  getDefinition(jobId: string): Promise<JobDynamicRecord | null>;
-  listDefinitions(): Promise<JobDynamicRecord[]>;
-  removeDefinition(jobId: string): Promise<boolean>;
-
   saveWorkflowDefinition(record: WorkflowDynamicRecord): Promise<void>;
   getWorkflowDefinition(wfId: string): Promise<WorkflowDynamicRecord | null>;
   listWorkflowDefinitions(): Promise<WorkflowDynamicRecord[]>;

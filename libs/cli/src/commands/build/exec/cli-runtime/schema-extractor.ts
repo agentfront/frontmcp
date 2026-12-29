@@ -169,8 +169,6 @@ export const SYSTEM_TOOL_NAMES = new Set([
   'get_job_status',
   'cancel_job',
   'register_job',
-  'update_job',
-  'remove_job',
   'list_workflows',
   'execute_workflow',
   'get_workflow_status',

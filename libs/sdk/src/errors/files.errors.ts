@@ -15,6 +15,7 @@ export type FileRefusalCode =
   | 'FILE_TYPE_REFUSED'
   | 'FILE_NOT_UPLOADED'
   | 'FILE_CHECK_FAILED'
+  | 'UPLOAD_NOT_CHECKED'
   | 'FILES_NOT_ACCEPTED';
 
 /**

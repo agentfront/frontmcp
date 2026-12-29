@@ -7,7 +7,6 @@ import { type EsmOptions, type JobMetadata, type RemoteAuthConfig, type RemoteTr
 export enum JobKind {
   CLASS_TOKEN = 'CLASS_TOKEN',
   FUNCTION = 'FUNCTION',
-  DYNAMIC = 'DYNAMIC',
   ESM = 'ESM',
   REMOTE = 'REMOTE',
 }
@@ -24,29 +23,6 @@ export type JobFunctionTokenRecord = {
   kind: JobKind.FUNCTION;
   provide: (...args: any[]) => any | Promise<any>;
   metadata: JobMetadata;
-};
-
-export type JobDynamicRecord = {
-  kind: JobKind.DYNAMIC;
-  provide: string; // Job ID used as token
-  metadata: JobMetadata;
-  script: string;
-  registeredBy?: string;
-  registeredAt: number;
-  /** Subject of the caller who registered it; only that caller changes or removes it. */
-  ownerSub?: string;
-  /** Issuer of that caller's token. */
-  ownerIss?: string;
-  /** Tenant of that caller (`auth.tenant`); none without one. */
-  ownerTenant?: string;
-  /**
-   * The Workload Identity Provider entry of a registrant that is a WAG principal: it does not run while that entry is
-   * disabled, pending or removed.
-   * @experimental
-   */
-  ownerWorkload?: { entry: string; issuer: string };
-  /** Session of an anonymous caller who registered it. */
-  ownerSessionId?: string;
 };
 
 export type JobEsmRecord = {
@@ -81,4 +57,4 @@ export type JobRemoteRecord = {
 };
 
 export type JobRecord =
-  JobClassTokenRecord | JobFunctionTokenRecord | JobDynamicRecord | JobEsmRecord | JobEsmTargetRecord | JobRemoteRecord;
+  JobClassTokenRecord | JobFunctionTokenRecord | JobEsmRecord | JobEsmTargetRecord | JobRemoteRecord;

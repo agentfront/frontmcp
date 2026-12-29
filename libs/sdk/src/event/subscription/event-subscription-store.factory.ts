@@ -1,9 +1,6 @@
 import {
   createStorage,
-  DEFAULT_D1_BINDING,
-  DEFAULT_DURABLE_OBJECT_STORE_BINDING,
   secretFromEnv,
-  workerBinding,
   type RootStorage,
   type SqliteAdapterOptions,
   type StorageConfig,
@@ -12,6 +9,7 @@ import {
 import { isRedisConnectionOptions, redisStorageConfigOf, type FrontMcpLogger, type RedisOptions } from '../../common';
 import { sharedStorageOf, type CloudflareStoreOptions } from '../../common/metadata/shared-store.metadata';
 import { EventSubscriptionStoreError } from '../../errors';
+import { missingWorkerBinding } from '../../storage/worker-binding';
 import { StorageEventSubscriptionStore, type EventSubscriptionStore } from './event-subscription.store';
 
 export type EventSubscriptionStoreType = 'memory' | NonNullable<CloudflareStoreOptions['type']>;
@@ -64,26 +62,10 @@ function storageConfigOf(options: EventSubscriptionStoreOptions): StorageConfig 
   return redisStorageConfigOf(redis);
 }
 
-/** Refuse a Cloudflare store whose binding the Worker lacks at the start: the store reads it on its first use only. */
-function assertWorkerBinding({ type, cloudflareD1, cloudflareDurableObject }: StorageConfig): void {
-  const isD1 = type === 'cloudflare-d1';
-  if (!isD1 && type !== 'cloudflare-durable-object') return;
-  if (isD1 ? cloudflareD1?.database : cloudflareDurableObject?.namespace) return;
-  const binding = isD1
-    ? (cloudflareD1?.binding ?? DEFAULT_D1_BINDING)
-    : (cloudflareDurableObject?.binding ?? DEFAULT_DURABLE_OBJECT_STORE_BINDING);
-  if (workerBinding(binding) !== undefined) return;
-  const [section, buildOption] = isD1 ? ['[[d1_databases]]', 'd1'] : ['[[durable_objects.bindings]]', 'durableObject'];
-  throw new EventSubscriptionStoreError(
-    `events.store.type is '${type}', but the Worker has no binding "${binding}". Declare it in wrangler.toml ` +
-      `(${section}), or set deployments[].storage.${buildOption} in frontmcp.config so ` +
-      '`frontmcp build --target cloudflare` writes it.',
-  );
-}
-
 /** Open the storage of one backend under a key prefix. */
 async function openStorage(config: ReturnType<typeof storageConfigOf>, keyPrefix: string): Promise<RootStorage> {
-  assertWorkerBinding(config);
+  const missingBinding = missingWorkerBinding('events.store', config);
+  if (missingBinding) throw new EventSubscriptionStoreError(missingBinding);
   try {
     return await createStorage({ ...config, prefix: keyPrefix, fallback: 'error' });
   } catch (error) {
