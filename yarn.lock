@@ -2737,11 +2737,7 @@ __metadata:
   resolution: "@frontmcp/adapters@workspace:libs/adapters"
   dependencies:
     "@frontmcp/adapter-openapi": "npm:2.0.0-rc.3"
-    "@frontmcp/auth": "npm:2.0.0-rc.3"
-    "@frontmcp/di": "npm:2.0.0-rc.3"
-    "@frontmcp/sdk": "npm:2.0.0-rc.3"
-    "@frontmcp/utils": "npm:2.0.0-rc.3"
-    mcp-from-openapi: "npm:2.13.0"
+    "@frontmcp/skill-bundles": "npm:2.0.0-rc.3"
   peerDependencies:
     "@frontmcp/lazy-zod": 2.0.0-rc.3
   languageName: unknown
@@ -3205,6 +3201,21 @@ __metadata:
       optional: true
     vectoriadb:
       optional: true
+  languageName: unknown
+  linkType: soft
+
+"@frontmcp/skill-bundles@npm:2.0.0-rc.3, @frontmcp/skill-bundles@workspace:libs/skill-bundles":
+  version: 0.0.0-use.local
+  resolution: "@frontmcp/skill-bundles@workspace:libs/skill-bundles"
+  dependencies:
+    "@frontmcp/adapter-openapi": "npm:2.0.0-rc.3"
+    "@frontmcp/auth": "npm:2.0.0-rc.3"
+    "@frontmcp/di": "npm:2.0.0-rc.3"
+    "@frontmcp/sdk": "npm:2.0.0-rc.3"
+    "@frontmcp/utils": "npm:2.0.0-rc.3"
+    mcp-from-openapi: "npm:2.13.0"
+  peerDependencies:
+    "@frontmcp/lazy-zod": 2.0.0-rc.3
   languageName: unknown
   linkType: soft
 

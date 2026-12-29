@@ -44,13 +44,13 @@ The [`@frontmcp/adapter-openapi` README](https://github.com/agentfront/frontmcp/
 
 ### Entry points
 
-| Import                       | What it has                                                                                                                                             |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@frontmcp/adapters`         | Everything `@frontmcp/adapter-openapi` exports by name: `OpenapiAdapter`, `OpenApiSpecPoller`, and the OpenAPI helpers and types.                       |
-| `@frontmcp/adapters/openapi` | The same OpenAPI exports, with `OpenapiAdapter` as the default export too.                                                                              |
-| `@frontmcp/adapters/skills`  | Skill bundle sources and the bundle store used by [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi). |
+| Import                       | What it has                                                                                                                                                    |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@frontmcp/adapters`         | Everything `@frontmcp/adapter-openapi` exports by name: `OpenapiAdapter`, `OpenApiSpecPoller`, and the OpenAPI helpers and types.                              |
+| `@frontmcp/adapters/openapi` | The same OpenAPI exports, with `OpenapiAdapter` as the default export too.                                                                                     |
+| `@frontmcp/adapters/skills`  | Everything [`@frontmcp/skill-bundles`](https://www.npmjs.com/package/@frontmcp/skill-bundles) exports: the bundle tools of `@frontmcp/plugin-skilled-openapi`. |
 
-`OpenapiAdapter` is the same class through `@frontmcp/adapters`, `@frontmcp/adapters/openapi` and `@frontmcp/adapter-openapi`.
+`OpenapiAdapter` is the same class through `@frontmcp/adapters`, `@frontmcp/adapters/openapi` and `@frontmcp/adapter-openapi`, and the skill bundle classes and DI tokens are the same through `@frontmcp/adapters/skills` and `@frontmcp/skill-bundles`.
 
 ## Docs
 

@@ -107,7 +107,8 @@ Install `frontmcp` (CLI) and `@frontmcp/sdk`. The rest is pulled in for you, or 
 | [`@frontmcp/auth`](libs/auth)                           | OAuth, JWKS, DCR/CIMD, sessions, credential vault               |
 | [`@frontmcp/testing`](libs/testing)                     | E2E test framework with fixtures and matchers                   |
 | [`@frontmcp/adapter-openapi`](adapters/adapter-openapi) | Generate tools from an OpenAPI spec                             |
-| [`@frontmcp/adapters`](libs/adapters)                   | Meta-package that re-exports the adapters                       |
+| [`@frontmcp/skill-bundles`](libs/skill-bundles)         | Compile, sign and load skill bundles, and their audit log       |
+| [`@frontmcp/adapters`](libs/adapters)                   | Meta-package that re-exports the two above                      |
 | [`@frontmcp/skills`](libs/skills)                       | Curated `SKILL.md` catalog for scaffolding and `skills install` |
 | [`@frontmcp/guard`](libs/guard)                         | Rate limits, concurrency and policy guards                      |
 | [`@frontmcp/observability`](libs/observability)         | Structured logging, metrics and tracing                         |

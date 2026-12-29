@@ -5,6 +5,7 @@
 - `libs/sdk`: core FrontMCP SDK.
 - `libs/cli`: command-line interface.
 - `libs/adapters`: framework adapters and integrations.
+- `libs/skill-bundles`: skill bundle sources, store, signing, OpenAPI compiler and audit log.
 - `libs/plugins`: plugin system and extensions.
 - `libs/auth`: authentication, session management, credential vault, CIMD, and OAuth extensions.
 - `apps/demo`: demo application for development and testing.

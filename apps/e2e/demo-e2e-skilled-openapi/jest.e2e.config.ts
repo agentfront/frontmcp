@@ -41,6 +41,7 @@ const config: Config.InitialOptions = {
     '^@frontmcp/adapters$': '<rootDir>/../../../libs/adapters/src/index.ts',
     '^@frontmcp/adapters/openapi$': '<rootDir>/../../../libs/adapters/src/openapi/index.ts',
     '^@frontmcp/adapters/skills$': '<rootDir>/../../../libs/adapters/src/skills/index.ts',
+    '^@frontmcp/skill-bundles$': '<rootDir>/../../../libs/skill-bundles/src/index.ts',
     '^@frontmcp/auth$': '<rootDir>/../../../libs/auth/src/index.ts',
     '^@frontmcp/auth/schemas$': '<rootDir>/../../../libs/auth/src/schemas.ts',
     '^@frontmcp/utils$': '<rootDir>/../../../libs/utils/src/index.ts',

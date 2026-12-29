@@ -33,6 +33,7 @@ Located in `/libs/*`:
 - **cli** (`libs/cli`) - Command-line interface
 - **sdk** (`libs/sdk`) - Core FrontMCP SDK
 - **adapters** (`libs/adapters`) - Framework adapters and integrations
+- **skill-bundles** (`libs/skill-bundles`) - Skill bundle sources, store, signing, OpenAPI compiler and audit log
 - **plugins** (`libs/plugins`) - Plugin system and extensions
 - **skills** (`libs/skills`) - Curated SKILL.md catalog for scaffold and install tooling
 
@@ -103,6 +104,11 @@ Every regular expression must run in linear time on any input. For a search that
 
 - **Purpose**: Framework adapters (Express, Fastify, etc.)
 - **Scope**: Integration layer for different frameworks
+
+#### @frontmcp/skill-bundles
+
+- **Purpose**: The skill bundle tools `@frontmcp/plugin-skilled-openapi` is built on
+- **Scope**: Bundle sources and store, schemas, signing, OpenAPI compiler, audit log, deploy manifest
 
 #### @frontmcp/plugins
 
