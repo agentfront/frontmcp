@@ -1,10 +1,16 @@
-import { type RootStorage } from '@frontmcp/utils';
+import { type NamespacedStorage } from '@frontmcp/utils';
 
 import type { DutyRunContext, FrontMcpLogger } from '../common';
 import { ClockedRunOverdueError } from '../errors/clock.errors';
 import { outlasts } from '../provider/provider.lifecycle';
-import { claimDueRun, settleCronClaim, type CronClaim, type CronSchedule } from './cron-schedule';
-import { LeaseHolder } from './lease-holder';
+import {
+  claimDueRun,
+  settleCronClaim,
+  type CronClaim,
+  type CronLedgerStorage,
+  type CronSchedule,
+} from './cron-schedule';
+import { LeaseHolder, type LeaseStorage } from './lease-holder';
 
 /** How long a duty may run where a clock starts it: Cloudflare ends the call of a Cron Trigger after 15 minutes. */
 export const CLOCKED_RUN_LIMIT_MS = 14 * 60_000;
@@ -12,6 +18,9 @@ export const CLOCKED_RUN_LIMIT_MS = 14 * 60_000;
 export const CLOCKED_RUN_WIND_DOWN_MS = 30_000;
 
 const MINUTE_MS = 60_000;
+
+/** The store operations that a duty's lease and its last time need. */
+export type ClockedDutyStorage = LeaseStorage & CronLedgerStorage & Pick<NamespacedStorage, 'setIfAbsent'>;
 
 export interface ClockedDutyOptions {
   /** What runs, as logs name it. */
@@ -44,7 +53,7 @@ interface TakenRun {
  * @throws what the run throws, ClockedRunOverdueError for one that goes on after its limit, and the store's error when
  *   the lease could not be asked for; a lease that another isolate holds is no failure
  */
-export async function runDutyIfDue(options: ClockedDutyOptions, storage: RootStorage): Promise<void> {
+export async function runDutyIfDue(options: ClockedDutyOptions, storage: ClockedDutyStorage): Promise<void> {
   const { label, key, leaseMs, logger, stopped } = options;
   if (stopped?.aborted) return;
   const controller = new AbortController();
@@ -93,7 +102,7 @@ async function endsInTime(
 const ranKeyOf = (key: string) => `${key}:ran`;
 
 /** Note the run that is due as taken; undefined when none is. */
-async function takeDueRun(options: ClockedDutyOptions, storage: RootStorage): Promise<TakenRun | undefined> {
+async function takeDueRun(options: ClockedDutyOptions, storage: ClockedDutyStorage): Promise<TakenRun | undefined> {
   const { cron, everyMs = MINUTE_MS, owedUntilRun } = options;
   const ranKey = ranKeyOf(options.key);
   if (cron) {
@@ -104,6 +113,10 @@ async function takeDueRun(options: ClockedDutyOptions, storage: RootStorage): Pr
   const minute = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
   const lastMinute = await storage.get(ranKey);
   if (lastMinute !== null && minute - Number(lastMinute) < everyMs) return undefined;
-  await storage.set(ranKey, String(minute), { ttlSeconds: Math.ceil((everyMs + MINUTE_MS) / 1_000) });
-  return { scheduledAt: minute };
+  const ttl = { ttlSeconds: Math.ceil((everyMs + MINUTE_MS) / 1_000) };
+  // Only in place of the time that was read: whoever took the lease meanwhile may have noted a later one
+  const isNoted = await (lastMinute === null
+    ? storage.setIfAbsent(ranKey, String(minute), ttl)
+    : storage.setIfEquals(ranKey, lastMinute, String(minute), ttl));
+  return isNoted ? { scheduledAt: minute } : undefined;
 }

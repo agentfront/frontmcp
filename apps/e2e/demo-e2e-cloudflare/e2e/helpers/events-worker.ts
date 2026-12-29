@@ -171,6 +171,12 @@ export class EventsWorker {
     return JSON.parse(data ? data.slice('data:'.length) : body) as JsonRpcAnswer;
   }
 
+  /** Call the Worker as its Cron Trigger does; answers how the platform counts the call. */
+  async tick(isolate: Isolate): Promise<string> {
+    const worker = await this.miniflare.getWorker(isolate);
+    return (await worker.scheduled({ cron: '* * * * *' })).outcome;
+  }
+
   /** Send a request whose caller is gone after `endsAfterMs`: the platform ends it there. */
   async requestThatEnds(isolate: Isolate, token: string, method: string, params: object, endsAfterMs: number) {
     await this.send('ENDING_CALLER', token, method, params, {

@@ -75,9 +75,11 @@ interface FakeSkills {
   warmIndex: jest.Mock;
 }
 
-function makeScope(skills?: Partial<FakeSkills>): { skills?: FakeSkills } {
-  if (!skills) return {};
+function makeScope(skills?: Partial<FakeSkills>): { logger: { info: jest.Mock }; skills?: FakeSkills } {
+  const logger = { info: jest.fn() };
+  if (!skills) return { logger };
   return {
+    logger,
     skills: {
       setIndexCache: skills.setIndexCache ?? jest.fn(),
       warmIndex: skills.warmIndex ?? jest.fn(async () => undefined),

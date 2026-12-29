@@ -16,8 +16,9 @@ import {
   type LogRecord,
 } from '@frontmcp/sdk';
 
+import { FakeNamespace, playWorkerSockets, readMessages } from '../__test-utils__/worker-platform';
 import { createDecoratedWorker, type DecoratedWorker } from '../decorated-worker';
-import { createEdgeMcp, StorageDurableObject, type EdgeMcp } from '../index';
+import { createEdgeMcp, HubDurableObject, StorageDurableObject, type EdgeMcp } from '../index';
 
 let work: (tool: ExportTool) => Promise<void> = async () => undefined;
 
@@ -41,58 +42,6 @@ class NoticesTransport extends LogTransportInterface {
   }
 }
 
-interface DurableObjectLike {
-  fetch(request: Request): Promise<Response>;
-  alarm?(): Promise<void>;
-}
-
-class FakeStorage {
-  readonly values = new Map<string, unknown>();
-  get = async (key: string) => structuredClone(this.values.get(key));
-  put = async (key: string, value: unknown) => void this.values.set(key, structuredClone(value));
-  delete = async (keys: string | string[]) => [keys].flat().forEach((key) => this.values.delete(key));
-  list = async () => new Map(this.values);
-  deleteAll = async () => this.values.clear();
-  setAlarm = async () => undefined;
-  deleteAlarm = async () => undefined;
-  sync = async () => undefined;
-}
-
-/** A Durable Object namespace whose objects keep their storage when `evict()` drops their instances. */
-class FakeNamespace {
-  readonly requests: Request[] = [];
-  private readonly storages = new Map<string, FakeStorage>();
-  private readonly instances = new Map<string, DurableObjectLike>();
-
-  constructor(private readonly create: (state: unknown) => DurableObjectLike) {}
-
-  idFromName = (name: string) => ({ name, equals: (other: { name: string }) => other.name === name });
-
-  get = ({ name }: { name: string }) => ({
-    fetch: (request: Request) => {
-      this.requests.push(request.clone());
-      return this.instance(name).fetch(request);
-    },
-  });
-
-  /** Runs the alarm of each object. */
-  async ring(): Promise<void> {
-    for (const name of [...this.storages.keys()]) await this.instance(name).alarm?.();
-  }
-
-  evict(): void {
-    this.instances.clear();
-  }
-
-  private instance(name: string): DurableObjectLike {
-    const storage = this.storages.get(name) ?? new FakeStorage();
-    this.storages.set(name, storage);
-    const instance = this.instances.get(name) ?? this.create({ id: this.idFromName(name), storage });
-    this.instances.set(name, instance);
-    return instance;
-  }
-}
-
 interface Message {
   method: string;
   params: Record<string, unknown>;
@@ -102,6 +51,7 @@ let mcp: EdgeMcp | DecoratedWorker;
 let env: Record<string, unknown>;
 let runs: FakeNamespace;
 let sessions: FakeNamespace;
+let takeSocketsAway: () => void;
 const controller = { current: new AbortController() };
 
 const server = {
@@ -125,8 +75,9 @@ function startPlatform(options: Record<string, unknown> = {}, worker?: Decorated
   mcp = worker ?? createEdgeMcp({ ...server, ...allOn, ...options } as never);
   runs = new FakeNamespace((state) => new mcp.RunDurableObject(state, env));
   sessions = new FakeNamespace((state) => new mcp.SessionDurableObject(state, env));
-  const stores = new FakeNamespace((state) => new StorageDurableObject(state) as DurableObjectLike);
-  env = { FRONTMCP_STORE: stores, FRONTMCP_RUNS: runs, FRONTMCP_SESSIONS: sessions };
+  const stores = new FakeNamespace((state) => new StorageDurableObject(state));
+  const hub = new FakeNamespace((state) => new HubDurableObject(state));
+  env = { FRONTMCP_STORE: stores, FRONTMCP_RUNS: runs, FRONTMCP_SESSIONS: sessions, FRONTMCP_HUB: hub };
 }
 
 /** The client of one session, with its stream open unless it closes it. */
@@ -170,19 +121,7 @@ class Client {
 
   private async listen(): Promise<void> {
     const response = await this.send({ method: 'GET', headers: {} });
-    const reader = response.body?.getReader();
-    const decoder = new TextDecoder();
-    let text = '';
-    const read = async (): Promise<void> => {
-      const { done, value } = (await reader?.read()) ?? { done: true, value: undefined };
-      if (done) return;
-      const lines = (text + decoder.decode(value, { stream: true })).split('\n');
-      text = lines.pop() ?? '';
-      for (const line of lines) if (line.startsWith('data: {')) this.told.push(JSON.parse(line.slice(6)) as Message);
-      return read();
-    };
-    controller.current.signal.addEventListener('abort', () => void reader?.cancel());
-    void read().catch(() => undefined);
+    if (response.body) readMessages(response.body, (message) => this.told.push(message), controller.current.signal);
   }
 
   private send(init: { method: string; headers: Record<string, string>; body?: string }): Promise<Response> {
@@ -202,6 +141,7 @@ const arrived = () => new Promise((resolve) => setTimeout(resolve, 50));
 const environment = { ...process.env };
 
 beforeEach(() => {
+  takeSocketsAway = playWorkerSockets();
   process.env['MCP_SESSION_SECRET'] = 'session-notifications-secret-0123456789';
   controller.current = new AbortController();
   work = async () => undefined;
@@ -210,6 +150,7 @@ beforeEach(() => {
 
 afterEach(() => {
   controller.current.abort();
+  takeSocketsAway();
   jest.restoreAllMocks();
   process.env = { ...environment };
 });
@@ -279,6 +220,30 @@ describe('the background task of a session', () => {
       method: 'notifications/tasks/status',
       params: { taskId, status: 'failed' },
     });
+  });
+
+  it('tells its client nothing after a cancel, of what the task said just before and says after it', async () => {
+    const alice = await Client.open('alice-key');
+    let goOn: () => void = () => undefined;
+    const cancelled = new Promise<void>((resolve) => (goOn = resolve));
+    work = async (tool) => {
+      await tool.progress(1);
+      await arrived();
+      await tool.progress(2);
+      await cancelled;
+      await tool.progress(3);
+    };
+    const taskId = await alice.startTask();
+    const running = runs.ring();
+    await arrived();
+    await arrived();
+
+    await alice.request('tasks/cancel', { taskId });
+    goOn();
+    await running;
+    await arrived();
+
+    expect(alice.told.map(({ params }) => params['status'] ?? params['progress'])).toEqual(['working', 1, 'cancelled']);
   });
 
   it('starts no server for a session whose object was stopped, and none for a client without a stream', async () => {

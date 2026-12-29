@@ -1047,6 +1047,9 @@ export type {
   BackgroundRunKind,
   HandedOverRun,
 } from './background-run/background-run.types';
+// What changes in one place of a server, for the streams that are open in others.
+export type { ChangeHubHost } from './notification/change-hub';
+export { NotificationHubUnavailableError } from './errors/notification-hub.errors';
 // What a background run tells the client of a session that another Durable Object holds.
 export { SessionMessageReader, SessionMessageSender } from './subsystems';
 export type { SessionMessageHost } from './notification/session-messages';

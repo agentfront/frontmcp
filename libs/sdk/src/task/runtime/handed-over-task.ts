@@ -77,6 +77,7 @@ export class HandedOverTask implements HandedOverWork {
     const { runId, owner, handOver } = this.address;
     const record = await this.store.get(runId, owner);
     if (record && !isTerminal(record.status) && record.handOver === handOver) return;
+    this.scope.notifications.endTellingElsewhere();
     this.registry.abort(runId, 'tasks/cancel');
   }
 

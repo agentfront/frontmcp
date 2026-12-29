@@ -20,7 +20,7 @@ export interface MaterializedResourcesScope {
     listAllInstances(): readonly ResourceEntry[];
     findResourceForUri(uri: string): { instance: ResourceEntry; params: Record<string, string> } | undefined;
     subscribe(options: { immediate?: boolean }, listener: (event: ResourceChangeEvent) => void): () => void;
-    notifyContentChanged(uri: string): void;
+    notifyContentChanged(uri: string, options?: { isInStore?: boolean }): void;
     watchedUris(): string[];
     onWatchChange(listener: (uri: string, watched: boolean) => void): () => void;
   };
@@ -176,7 +176,8 @@ export class MaterializedResources {
           this.scope.logger.warn(`The store of materialized resource ${uri} could not open: ${messageOf(error)}`),
         );
       }
-      this.followed.set(uri, { key, unfollow: key.subscribe(() => this.scope.resources.notifyContentChanged(uri)) });
+      const announce = () => this.scope.resources.notifyContentChanged(uri, { isInStore: true });
+      this.followed.set(uri, { key, unfollow: key.subscribe(announce) });
     });
   }
 }

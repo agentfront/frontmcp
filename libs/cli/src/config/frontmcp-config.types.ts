@@ -322,8 +322,13 @@ export interface CloudflareClockConfig {
     | { type: 'cloudflare-durable-object'; cloudflareDurableObject?: { binding?: string; name?: string } };
 }
 
-/** What the clients of a Worker's sessions are told of what happens in other places. */
-export type CloudflareNotificationsConfig = Record<string, never>;
+/** The Durable Object that tells the open streams of a Worker what happens in other places. */
+export interface CloudflareNotificationsConfig {
+  /** Durable Object binding name in `wrangler.toml`. @default 'FRONTMCP_HUB' */
+  binding?: string;
+  /** Name the entry exports the Durable Object class under. @default 'FrontMcpHub' */
+  className?: string;
+}
 
 export interface CloudflareDeployment extends DeploymentBase {
   target: 'cloudflare';
@@ -348,9 +353,9 @@ export interface CloudflareDeployment extends DeploymentBase {
    */
   runs?: CloudflareRunsConfig;
   /**
-   * Pass the status, progress and log lines of background tasks (`runs`) on to the sessions that started them
-   * (`sessions`), once a second at most while the task runs. Off by default, as each time is a billed request to a
-   * Durable Object.
+   * Tell clients on the streams they have open what happens in other isolates and Durable Objects: changed resources,
+   * published events (`events/stream`), and the status, progress and log lines of the background tasks (`runs`) that
+   * their session started. Off by default, as each change is a billed request to a Durable Object.
    */
   notifications?: CloudflareNotificationsConfig;
   /**

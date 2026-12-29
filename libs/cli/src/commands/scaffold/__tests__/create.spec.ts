@@ -2,7 +2,7 @@ import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import * as path from 'path';
 
-import { fileExists, mkdir, mkdtemp, readFileSync, rm, runCmd, writeFile } from '@frontmcp/utils';
+import { fileExists, mkdir, mkdtemp, readFileSync, rm, runCmd, stat, writeFile } from '@frontmcp/utils';
 
 import { runCreate, validateCreateFlags } from '../create';
 import { securitySuiteFiles } from '../security-suite';
@@ -781,6 +781,46 @@ describe('runCreate', () => {
       const readme = readFileSync(path.join(tempDir, 'cf-sessions', 'README.md'), 'utf8');
       expect(readme).toContain('https://frontmcp.dev/reference/deployment/cloudflare-workers');
       expect(readme).not.toMatch(/experimental/i);
+    });
+
+    it('leaves `notifications` off, and says how to add them', async () => {
+      await runCreate('cf-quiet', { yes: true, target: 'cloudflare' });
+
+      const read = (file: string) => readFileSync(path.join(tempDir, 'cf-quiet', file), 'utf8');
+      const settings = read('frontmcp.config.ts')
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('//'));
+      expect(settings.join('\n')).not.toContain('notifications');
+      for (const text of [read('frontmcp.config.ts'), read('README.md')]) {
+        expect(text).toContain('add `notifications: {}`');
+        expect(text).toContain('npx wrangler secret put MCP_SESSION_SECRET');
+      }
+    });
+
+    it('gives `wrangler dev` a secret of its own, for its owner only, and names the step for the deployed one', async () => {
+      const secretOf = (project: string) => {
+        const vars = readFileSync(path.join(tempDir, project, '.dev.vars'), 'utf8');
+        return /^MCP_SESSION_SECRET=([0-9a-f]{64})$/m.exec(vars)?.[1];
+      };
+      await runCreate('cf-local', { yes: true, target: 'cloudflare' });
+      const output = consoleLogs.join('\n');
+      await runCreate('cf-other', { yes: true, target: 'cloudflare' });
+
+      const secret = secretOf('cf-local') ?? '';
+      expect(secret).toHaveLength(64);
+      expect(secretOf('cf-other')).not.toBe(secret);
+      if (process.platform !== 'win32') {
+        expect((await stat(path.join(tempDir, 'cf-local', '.dev.vars'))).mode & 0o777).toBe(0o600);
+      }
+      const ignored = readFileSync(path.join(tempDir, 'cf-local', '.gitignore'), 'utf8').split('\n');
+      expect(ignored).toContain('.dev.vars');
+      expect(readFileSync(path.join(tempDir, 'cf-local', 'README.md'), 'utf8')).toContain('again in a fresh clone');
+      expect(output.includes(secret)).toBe(false);
+      const steps = ['npx wrangler secret put MCP_SESSION_SECRET', 'run deploy'].map((step) =>
+        output.lastIndexOf(step),
+      );
+      expect(steps[0]).toBeGreaterThan(0);
+      expect(steps[1]).toBeGreaterThan(steps[0]);
     });
 
     it('adds @frontmcp/edge for no other target', async () => {

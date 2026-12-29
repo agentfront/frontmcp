@@ -75,6 +75,34 @@ export function createEdgeSessionRouter(bindingName: string): WebFetchSessionRou
   };
 }
 
+/** `body` as it is, and `onEnd` called once when it ends or fails, or its client is gone. */
+function endingWith(body: ReadableStream<Uint8Array>, onEnd: () => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read().catch((error: unknown) => {
+        onEnd();
+        throw error;
+      });
+      if (!done) return controller.enqueue(value);
+      onEnd();
+      controller.close();
+    },
+    cancel(reason) {
+      onEnd();
+      return reader.cancel(reason);
+    },
+  });
+}
+
+/** Have the client told on its open stream what changes in other places, for as long as the stream is open. */
+async function followingChanges(scope: Scope, sessionId: string, stream: Response): Promise<Response> {
+  const changes = stream.ok && stream.body ? scope.notifications.followChanges(sessionId) : undefined;
+  if (!changes || !stream.body) return stream;
+  await changes.connected;
+  return new Response(endingWith(stream.body, changes.stop), stream);
+}
+
 /** Log a failed session build once per attempt: the request it refuses carries only a code. */
 function logSessionStartFailure(error: unknown): void {
   logStartFailure(
@@ -178,13 +206,11 @@ export function createEdgeSessionDurableObject(
         persistent: pair,
         isAdmitted: opensSession,
       });
-      return (
-        response ??
-        new Response(JSON.stringify({ error: 'Not Found' }), {
-          status: 404,
-          headers: { 'content-type': 'application/json' },
-        })
-      );
+      if (response) return request.method === 'GET' ? followingChanges(scope, sessionId, response) : response;
+      return new Response(JSON.stringify({ error: 'Not Found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
     }
   };
 }

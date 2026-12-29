@@ -18,6 +18,7 @@ import {
 import { setWorkerBindings, startSharedWork, type StorageAdapter } from '@frontmcp/utils';
 
 import { AuthStoreDurableObject, DurableObjectStorageClient, StorageDurableObject } from './auth-store';
+import { createEdgeChangeHub, DEFAULT_HUB_BINDING, HubDurableObject } from './change-hub';
 import { type EdgeClockOptions } from './clock';
 import { createEdgeRunDurableObject, createEdgeRunHost, DEFAULT_RUNS_BINDING } from './run-host';
 import { createEdgeSessionDurableObject, createEdgeSessionRouter } from './session-host';
@@ -49,8 +50,8 @@ export interface DecoratedWorkerOptions {
   clock?: EdgeClockOptions;
   /** Run background tasks, jobs and workflows in Durable Objects bound as `binding` (default `FRONTMCP_RUNS`), one for each run. */
   runs?: { binding?: string };
-  /** Pass the status, progress and log lines of background tasks on to the sessions that started them. */
-  notifications?: Record<string, never>;
+  /** Tell open streams what happens in other places, over the Durable Object bound as `binding` (default `FRONTMCP_HUB`). */
+  notifications?: { binding?: string };
   /** Mirrors the Worker `env` into `process.env` inside the Durable Object; the generated entry passes its own. */
   bridgeEnv?: (env: unknown) => void;
 }
@@ -67,6 +68,8 @@ export interface DecoratedWorker {
   RunDurableObject: ReturnType<typeof createEdgeRunDurableObject>;
   /** The Durable Object class of the `cloudflare-durable-object` store, for `deployments[].storage.durableObject`. */
   StorageDurableObject: typeof StorageDurableObject;
+  /** The Durable Object class of `notifications`: export it from the entry and bind it in `wrangler.toml`. */
+  HubDurableObject: typeof HubDurableObject;
 }
 
 function decoratedServerConfig(): ServerConfig {
@@ -125,6 +128,7 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
   const newClock = () => options.clock && new ServerClock(options.clock);
   const runsBinding = options.runs?.binding ?? DEFAULT_RUNS_BINDING;
   const backgroundRuns = options.runs && createEdgeRunHost(runsBinding);
+  const changeHub = options.notifications && createEdgeChangeHub(options.notifications.binding ?? DEFAULT_HUB_BINDING);
   const bridgeObjectEnv = (env: unknown): void => {
     rememberEnv(env);
     options.bridgeEnv?.(env);
@@ -136,6 +140,7 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
     const instance = await FrontMcpInstance.createForGraph(config, {
       clock: newClock(),
       backgroundRuns,
+      changeHub,
       sessionMessages,
     });
     if (!instance.getPrimaryScope()) {
@@ -152,7 +157,13 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
   const serveWith = (env: unknown): Promise<WebFetchHandler> => {
     rememberEnv(env);
     handlerPromise ??= startSharedWork(() =>
-      FrontMcpInstance.createFetchHandler(resolveServerConfig(), { sessionRouter, clock, backgroundRuns, notice }),
+      FrontMcpInstance.createFetchHandler(resolveServerConfig(), {
+        sessionRouter,
+        clock,
+        backgroundRuns,
+        changeHub,
+        notice,
+      }),
     );
     return handlerPromise;
   };
@@ -172,5 +183,6 @@ export function createDecoratedWorker(options: DecoratedWorkerOptions = {}): Dec
     AuthStoreDurableObject,
     RunDurableObject: createEdgeRunDurableObject(runsBinding, buildScopes, bridgeObjectEnv),
     StorageDurableObject,
+    HubDurableObject,
   };
 }

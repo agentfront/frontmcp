@@ -353,7 +353,7 @@ describe('MaterializedResources', () => {
             listeners.push(listener);
             return () => listeners.splice(listeners.indexOf(listener), 1);
           },
-          notifyContentChanged,
+          notifyContentChanged: (uri: string) => notifyContentChanged(uri),
           watchedUris: () => [...watched],
           onWatchChange: (listener: (uri: string, watched: boolean) => void) => {
             watchListeners.add(listener);

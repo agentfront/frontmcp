@@ -63,9 +63,9 @@ function alarmedStorage() {
     setAlarm: async (time) => void (alarm.at = time === alarm.runsFor ? null : time),
   };
   const adapter = new DurableObjectStorageAdapter(storage);
-  const runAlarm = async () => {
+  const runAlarm = async (early = 0) => {
     if (alarm.at === null) throw new Error('no alarm is set');
-    jest.setSystemTime(Math.max(Date.now(), alarm.at));
+    jest.setSystemTime(Math.max(Date.now(), alarm.at - early));
     Object.assign(alarm, { at: null, runsFor: alarm.at });
     await adapter.exclusive(() => adapter.sweepExpired());
     alarm.runsFor = null;
@@ -120,14 +120,35 @@ describe('the entries that expired in a Durable Object', () => {
     await adapter.set('kept', 'for ever');
 
     await runAlarm();
-    expect(alarm.at).toBe(NOON + MINUTE + 1);
+    expect(alarm.at).toBe(NOON + MINUTE + 10);
     await runAlarm();
-    expect(alarm.at).toBe(NOON + MINUTE + 2);
+    expect(alarm.at).toBe(NOON + MINUTE + 20);
     await runAlarm();
 
     expect(rowsRead).toEqual([100, 100, 51]);
     expect(rows.size).toBe(126);
     expect(alarm.at).toBe(NOON + 60 * MINUTE);
+  });
+
+  it('are all deleted when each alarm runs a little early', async () => {
+    const { adapter, rows, runAlarm } = alarmedStorage();
+    for (let index = 0; index < 250; index++) await adapter.set(`claim-${index}`, 'token', { ttlSeconds: 30 });
+
+    for (let alarms = 1; alarms <= 3; alarms++) await runAlarm(3);
+
+    expect(rows.size).toBe(0);
+  });
+
+  it('are deleted a minute later when the alarm ran just before they expired', async () => {
+    const { adapter, rows, alarm, runAlarm } = alarmedStorage();
+    await adapter.set('claim', 'token', { ttlSeconds: 60 });
+
+    await runAlarm(3);
+    expect(rows.size).toBe(1);
+    expect(alarm.at).toBe(NOON + 2 * MINUTE);
+
+    await runAlarm(3);
+    expect(rows.size).toBe(0);
   });
 
   it('are deleted in time when they were written between two alarms, before the key the next one starts after', async () => {

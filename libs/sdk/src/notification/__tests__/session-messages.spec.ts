@@ -95,6 +95,53 @@ describe('messages for a session that is held elsewhere', () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  it('are over with the end of the run, whoever told it', async () => {
+    sender.send(sessionId, ended);
+    sender.send(sessionId, progress(1));
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(readBatches()).toEqual([[ended]]);
+
+    const other = new SessionMessageSender({ send });
+    other.startFor(sessionId, { warn });
+    other.send(sessionId, progress(2));
+    await jest.advanceTimersByTimeAsync(0);
+    other.send(sessionId, progress(3));
+    other.endAtOnce();
+    expect(other.send(sessionId, progress(4))).toBe(true);
+    await other.settled();
+
+    expect(readBatches()).toEqual([[ended], [progress(2)]]);
+  });
+
+  describe('after one that takes three seconds to arrive', () => {
+    beforeEach(() => {
+      send.mockImplementationOnce(async (to, batch) => {
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        batches.push({ sessionId: to, batch, at: 3_000 });
+      });
+    });
+
+    it('do not overtake it while the run goes on', async () => {
+      sender.send(sessionId, progress(1));
+      await jest.advanceTimersByTimeAsync(10);
+      sender.send(sessionId, progress(2));
+      await jest.advanceTimersByTimeAsync(5_000);
+
+      expect(readBatches()).toEqual([[progress(1)], [progress(2)]]);
+    });
+
+    it('do not overtake it when the run ends, which waits for both', async () => {
+      sender.send(sessionId, progress(1));
+      await jest.advanceTimersByTimeAsync(10);
+      sender.send(sessionId, ended);
+      const settling = sender.settled();
+      await jest.advanceTimersByTimeAsync(3_500);
+      await settling;
+
+      expect(readBatches()).toEqual([[progress(1)], [ended]]);
+    });
+  });
+
   it('go out without a wait when the run ends', async () => {
     sender.send(sessionId, progress(1));
     await jest.advanceTimersByTimeAsync(0);
@@ -122,18 +169,20 @@ describe('messages for a session that is held elsewhere', () => {
     expect(warn).toHaveBeenCalledWith('The last messages of a background run did not reach its session in time');
   });
 
-  it('keep the end of a task when a run writes more lines than are kept', async () => {
+  it('keep the states of a task when a run writes more lines than are kept', async () => {
+    const asks: SessionMessage = { kind: 'status', params: { taskId: 't-1', status: 'input_required' } };
     send.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, 2_000)));
     sender.send(sessionId, progress(1));
     await jest.advanceTimersByTimeAsync(0);
-    sender.send(sessionId, ended);
+    sender.send(sessionId, asks);
     for (let index = 0; index < 150; index++) sender.send(sessionId, line(index));
+    sender.send(sessionId, ended);
     await jest.advanceTimersByTimeAsync(3_000);
 
     const last = readBatches().at(-1) ?? [];
     expect(last).toHaveLength(100);
-    expect(last[0]).toEqual(ended);
-    expect(last.at(-1)).toEqual(line(149));
+    expect(last[0]).toEqual(asks);
+    expect(last.slice(-2)).toEqual([line(149), ended]);
   });
 
   it('are not passed on when they are too long, or no JSON', async () => {

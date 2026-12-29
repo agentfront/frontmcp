@@ -18,6 +18,10 @@ export class WorkerJobStateStore extends StorageJobStateStore {
   }
 
   override async createRunIfAbsent(record: RunRecord): Promise<boolean> {
+    // Before the run, as in createRun(): one that is stored without its key would not be found
+    const { runner } = record;
+    const ttlSeconds = this.ttlSeconds;
+    if (runner) await this.storage.setIfAbsent(`${OPEN_RUN_PREFIX}${record.runId}`, runner.id, { ttlSeconds });
     if (!(await super.createRunIfAbsent(record))) return false;
     await this.markOpen(record);
     return true;
