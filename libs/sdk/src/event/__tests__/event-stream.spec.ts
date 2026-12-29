@@ -1055,6 +1055,78 @@ describe('EventStream', () => {
     });
   });
 
+  describe('with 1,000 events of other places that wait for a slow match()', () => {
+    const check = async () => ({ events: [], cursor: '5' });
+
+    async function fullStream(context: Partial<EventContext> = {}) {
+      let finishFirst: (matches: boolean) => void = () => undefined;
+      const match = jest.fn((_event: unknown) => true as boolean | Promise<boolean>);
+      match.mockImplementationOnce(() => new Promise<boolean>((resolve) => (finishFirst = resolve)));
+      const buffer = new EventBuffer({ maxAgeMs: 600_000, maxEvents: 5000 });
+      const { stream, received } = openable({ match, ...context }, { buffer: context.check ? undefined : buffer });
+      await stream.open();
+      const publish = (id: string) => stream.offer(buffer.append(occurrence(id)));
+      const publishElsewhere = (id: string) => stream.offerFromElsewhere(buffer.append(occurrence(id)));
+      for (let index = 1; index <= MAX_QUEUED_NOTIFICATIONS; index++) void publishElsewhere(`evt_${index}`);
+      await settle();
+      const last = (count: number) =>
+        received.slice(-count).map(({ params }) => (params['truncated'] === true ? 'gap' : params['eventId']));
+      return { stream, received, match, publish, publishElsewhere, last, finishFirst: () => finishFirst(true) };
+    }
+
+    it.each([
+      ['published events', {}],
+      ['an event with check()', { check }],
+    ])('tells one gap when more come, on a stream of %s', async (_label, context) => {
+      const { stream, received, match, publishElsewhere, last, finishFirst } = await fullStream(context);
+      const passedBy = ['evt_past_1', 'evt_past_2', 'evt_past_3'].map(publishElsewhere);
+
+      finishFirst();
+      await Promise.all(passedBy);
+      await publishElsewhere('evt_after');
+      await settle();
+
+      expect(match).toHaveBeenCalledTimes(MAX_QUEUED_NOTIFICATIONS + 1);
+      expect(last(3)).toEqual([`evt_${MAX_QUEUED_NOTIFICATIONS}`, 'gap', 'evt_after']);
+      expect(last(received.length).filter((told) => told === 'gap')).toHaveLength(1);
+      const [before, gap] = received.slice(-3);
+      expect(gap.params['cursor']).toBe(before.params['cursor']);
+      stream.close();
+    });
+
+    it('tells a gap in each place where one passed by, between the events of its own server', async () => {
+      const { stream, publish, publishElsewhere, last, finishFirst } = await fullStream();
+      const offered = [
+        publishElsewhere('evt_past_1'),
+        publish('own_1'),
+        publishElsewhere('evt_past_2'),
+        publishElsewhere('evt_past_3'),
+        publish('own_2'),
+      ];
+
+      finishFirst();
+      await Promise.all(offered);
+      await publishElsewhere('evt_after');
+      await settle();
+
+      expect(last(6)).toEqual([`evt_${MAX_QUEUED_NOTIFICATIONS}`, 'gap', 'own_1', 'gap', 'own_2', 'evt_after']);
+      stream.close();
+    });
+  });
+
+  it('delivers every event that its own server publishes at once', async () => {
+    const buffer = new EventBuffer({ maxAgeMs: 600_000, maxEvents: 5000 });
+    const { stream, received } = openable({}, { buffer });
+    await stream.open();
+
+    const published = Array.from({ length: 3 * MAX_QUEUED_NOTIFICATIONS }, (_, index) => occurrence(`evt_${index}`));
+    await Promise.all(published.map((event) => stream.offer(buffer.append(event))));
+    await settle();
+
+    expect(received.slice(1).map(({ params }) => params['eventId'])).toEqual(published.map(({ eventId }) => eventId));
+    stream.close();
+  });
+
   it('replaces a queue a slow client let fill up by one confirmation with truncated', async () => {
     const buffer = new EventBuffer({ maxAgeMs: 600_000, maxEvents: 5000 });
     const { stream } = openable({}, { buffer });

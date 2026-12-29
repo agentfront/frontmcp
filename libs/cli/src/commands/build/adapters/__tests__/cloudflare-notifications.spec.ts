@@ -1,12 +1,16 @@
 // file: libs/cli/src/commands/build/adapters/__tests__/cloudflare-notifications.spec.ts
 // deployments[].notifications: the Durable Object that tells open streams what happens in other places.
 
+import * as path from 'node:path';
+
 import { frontmcpConfigSchema } from '../../../../config/frontmcp-config.schema';
 import type { DeploymentTarget } from '../../../../config/frontmcp-config.types';
 import { cloudflareAdapter } from '../cloudflare';
 
 const withSessions = { target: 'cloudflare', sessions: {} } as DeploymentTarget;
 const withNotifications = { target: 'cloudflare', sessions: {}, runs: {}, notifications: {} } as DeploymentTarget;
+
+const repoRoot = path.resolve(__dirname, '../../../../../../..');
 
 const configOf = (deployment: DeploymentTarget): string =>
   cloudflareAdapter.getConfig?.('/project', deployment, '/project/dist/cloudflare') as string;
@@ -48,6 +52,35 @@ describe('cloudflare entry with notifications', () => {
     const entry = cloudflareAdapter.getEntryTemplate('./main.js', withSessions);
 
     expect(entry).not.toMatch(/notifications|HubDurableObject/);
+  });
+});
+
+describe('the class names of a Worker with notifications', () => {
+  const validate = (options: object) =>
+    cloudflareAdapter.validate?.(
+      {},
+      { keysSeenInSource: [], deployment: { target: 'cloudflare', ...options } as DeploymentTarget, cwd: repoRoot },
+    );
+
+  it.each([
+    [{ sessions: { className: 'FrontMcpHub' }, notifications: {} }, 'sessions', 'notifications', 'FrontMcpHub'],
+    [{ runs: {}, notifications: { className: 'FrontMcpRun' } }, 'runs', 'notifications', 'FrontMcpRun'],
+    [
+      { sessions: { className: 'Desk' }, storage: { durableObject: { className: 'Desk' } } },
+      'sessions',
+      'storage.durableObject',
+      'Desk',
+    ],
+  ])('refuses %j before it writes a file, and names both options', (options, first, second, className) => {
+    expect(() => validate(options)).toThrow(
+      `deployments[].${first} and deployments[].${second} name one class, "${className}"`,
+    );
+  });
+
+  it('takes a name of its own for each class', () => {
+    expect(validate({ sessions: { className: 'DeskHub' }, runs: {}, notifications: {}, authStore: {} })).toEqual([
+      expect.stringContaining('the auth store stays empty'),
+    ]);
   });
 });
 

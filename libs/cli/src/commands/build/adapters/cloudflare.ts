@@ -135,14 +135,18 @@ function storeDurableObject(deployment?: DeploymentTarget): DurableObjectClassBi
   };
 }
 
-function durableObjectsOf(deployment?: DeploymentTarget): DurableObjectClassBinding[] {
-  return [
-    sessionsDurableObject(deployment),
-    authStoreDurableObject(deployment),
-    runsDurableObject(deployment),
-    hubDurableObject(deployment),
-    storeDurableObject(deployment),
-  ].filter((durableObject): durableObject is DurableObjectClassBinding => durableObject !== undefined);
+/** The Durable Object classes that the Worker exports, each with the option that asks for it. */
+function durableObjectsOf(deployment?: DeploymentTarget): Array<DurableObjectClassBinding & { option: string }> {
+  const durableObjects = {
+    sessions: sessionsDurableObject(deployment),
+    authStore: authStoreDurableObject(deployment),
+    runs: runsDurableObject(deployment),
+    notifications: hubDurableObject(deployment),
+    'storage.durableObject': storeDurableObject(deployment),
+  };
+  return Object.entries(durableObjects).flatMap(([option, durableObject]) =>
+    durableObject ? [{ option: `deployments[].${option}`, ...durableObject }] : [],
+  );
 }
 
 /** The KV namespace and D1 database bindings of a deployment's `storage`. */
@@ -548,6 +552,16 @@ ${bridgeCall}    if (!handlerPromise) {
           `deployments[].sessions, deployments[].authStore, deployments[].runs, deployments[].clock and deployments[].storage ` +
             `use @frontmcp/edge, but ${EDGE_PACKAGE} is not installed. Install it: npm install ${EDGE_PACKAGE}`,
         );
+      }
+      const durableObjects = durableObjectsOf(info?.deployment);
+      for (const className of new Set(durableObjects.map((durableObject) => durableObject.className))) {
+        const options = durableObjects.filter((other) => other.className === className).map(({ option }) => option);
+        if (options.length > 1) {
+          errors.push(
+            `${options.join(' and ')} name one class, "${className}", which the Worker can export only once. ` +
+              'Give each its own `className`.',
+          );
+        }
       }
       if (info?.existingConfig !== undefined) withWorkerBindings(info.existingConfig, info.deployment);
     }

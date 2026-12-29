@@ -120,10 +120,11 @@ describe('the turn of a duty that a clock starts', () => {
   it('starts no run when the stop comes while it is noted', async () => {
     const stopping = new AbortController();
     const run = jest.fn();
-    const { set } = storage;
-    jest.spyOn(storage, 'set').mockImplementation(async (key, ...rest) => {
-      await set.call(storage, key, ...rest);
+    const { setIfAbsent } = storage;
+    jest.spyOn(storage, 'setIfAbsent').mockImplementation(async (key, ...rest) => {
+      const isStored = await setIfAbsent.call(storage, key, ...rest);
       if (key === 'sweep:ran') stopping.abort();
+      return isStored;
     });
 
     await runDutyIfDue({ ...options, stopped: stopping.signal, run }, storage);
@@ -131,6 +132,34 @@ describe('the turn of a duty that a clock starts', () => {
     expect(stopping.signal.aborted).toBe(true);
     expect(run).not.toHaveBeenCalled();
     await expect(storage.exists('sweep')).resolves.toBe(false);
+  });
+});
+
+describe('the last time of a duty that a clock starts', () => {
+  it.each([
+    ['a duty that never ran', undefined],
+    ['a duty that ran before', '0'],
+  ])('stays as another isolate noted it while the store was slow to answer this one, for %s', async (_, before) => {
+    const storage = createMemoryStorage();
+    await storage.connect();
+    if (before) await storage.set('sweep:ran', before);
+    const run = jest.fn();
+    const { get } = storage;
+    jest.spyOn(storage, 'get').mockImplementation(async (key) => {
+      const lastTime = await get.call(storage, key);
+      await storage.set('sweep:ran', 'noted by another isolate');
+      return lastTime;
+    });
+
+    await runDutyIfDue(
+      { label: 'Duty "sweep"', key: 'sweep', leaseMs: 30_000, logger: { warn: jest.fn() }, run },
+      storage,
+    );
+
+    expect(run).not.toHaveBeenCalled();
+    jest.restoreAllMocks();
+    await expect(storage.get('sweep:ran')).resolves.toBe('noted by another isolate');
+    await storage.disconnect();
   });
 });
 

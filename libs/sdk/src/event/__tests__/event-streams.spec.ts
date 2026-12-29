@@ -1,7 +1,7 @@
 import { createMemoryStorage, createRequestStore, type NamespacedStorage } from '@frontmcp/utils';
 
 import { type ChangeHub, type ListenerShare, type SharedChange } from '../../notification/change-hub';
-import { EventBuffer } from '../poll/event-buffer';
+import { EventBuffer, type BufferedEvent } from '../poll/event-buffer';
 import { type EventStream } from '../stream/event-stream';
 import { EVENT_RELAY_CHANNEL, EventStreams, MAX_OPEN_STREAMS } from '../stream/event-streams';
 
@@ -12,15 +12,17 @@ function occurrence(name: string, id: string) {
 /** A stand-in for an open stream: it records what it is offered and can be closed. */
 function fakeStream(eventName: string, principalKey?: string) {
   const closeListeners: Array<() => void> = [];
+  const offer = jest.fn().mockResolvedValue(undefined);
   const stream = {
     eventName,
     principalKey,
     quotaKey: principalKey,
-    offer: jest.fn().mockResolvedValue(undefined),
+    offer,
+    offerFromElsewhere: jest.fn((buffered: BufferedEvent) => offer(buffered)),
     onClose: (listener: () => void) => closeListeners.push(listener),
     close: jest.fn(() => closeListeners.splice(0).forEach((listener) => listener())),
   };
-  return stream as unknown as EventStream & { offer: jest.Mock; close: jest.Mock };
+  return stream as unknown as EventStream & Record<'offer' | 'offerFromElsewhere' | 'close', jest.Mock>;
 }
 
 async function sharedStorage(): Promise<NamespacedStorage> {
@@ -154,6 +156,7 @@ describe('EventStreams', () => {
           ],
         ]);
       }
+      expect([local, remote].map((stream) => stream.offerFromElsewhere.mock.calls.length)).toEqual([1, 1]);
       expect(otherEvent.offer).not.toHaveBeenCalled();
       expect(here.streams.isRelayed).toBe(true);
     });
@@ -239,6 +242,7 @@ describe('EventStreams', () => {
       expect(publishing.streams.isRelayed).toBe(true);
       expect(local.offer).toHaveBeenCalledTimes(1);
       expect(remote.offer).toHaveBeenCalledTimes(1);
+      expect([local, remote].map((stream) => stream.offerFromElsewhere.mock.calls.length)).toEqual([0, 1]);
       expect(remote.offer.mock.calls[0][0]).toMatchObject({
         occurrence: occurrence('order.created', 'evt_1'),
         audience,

@@ -78,7 +78,7 @@ const encoder = new TextEncoder();
 interface ReplayTurn {
   /** Whether the turn may go on with the next read. */
   isRunning(): boolean;
-  /** Whether nobody waits for the read any more: nothing it finds is queued, as another turn may find it too. */
+  /** Whether nobody waits for the read any more: no more of what it finds is queued, as another turn may find it too. */
   isGivenUp(): boolean;
   /** Whether where a subscription stands may be stored: no other place can have taken the loop over. */
   mayStore(): Promise<boolean>;
@@ -433,6 +433,10 @@ export class EventReplays {
     let skippedOldEvents = false;
     for (const [index, item] of checked.events.entries()) {
       if (index < alreadyQueued) continue;
+      if (turn?.isGivenUp()) {
+        const stopped = this.partlyQueued(settled, index, deliveryIds);
+        return { replay: stopped, truncated: skippedOldEvents, hasMore: false };
+      }
       const timestamp = item.timestamp ?? new Date().toISOString();
       if (floor !== undefined && Date.parse(timestamp) < floor) {
         skippedOldEvents = true;
@@ -442,7 +446,8 @@ export class EventReplays {
         const deliveryId = await this.enqueue(event, record, item, timestamp, settled.watermark);
         if (deliveryId) deliveryIds.push(deliveryId);
       } catch (failure) {
-        return { replay: this.partlyQueued(settled, index, deliveryIds), truncated: false, hasMore: false, failure };
+        const stopped = this.partlyQueued(settled, index, deliveryIds);
+        return { replay: stopped, truncated: skippedOldEvents, hasMore: false, failure };
       }
     }
     const { queuedAtCursor: _queued, notBefore: _floor, ...read } = settled;
@@ -456,8 +461,8 @@ export class EventReplays {
   }
 
   /**
-   * Where a subscription stands when queuing failed at item `index` of a `check()`: still at its cursor, with what it
-   * queued kept as a batch and counted, so reading from the same cursor again skips it.
+   * Where a subscription stands when queuing failed or was given up at item `index` of a `check()`: still at its cursor,
+   * with what it queued kept as a batch and counted, so reading from the same cursor again skips it.
    */
   private partlyQueued(settled: EventReplayState, index: number, deliveryIds: string[]): EventReplayState {
     const pending =

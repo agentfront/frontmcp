@@ -146,7 +146,7 @@ export class EventStreams {
         if (change.kind !== 'event' || change.event.occurrence.name !== stream.eventName) return;
         arrived += 1;
         const buffered: BufferedEvent = { ...change.event, sequence: arrived, publishedAt: Date.now() };
-        void start(() => stream.offer(buffered));
+        void start(() => stream.offerFromElsewhere(buffered));
       },
       () => void start(() => stream.reportGap()),
     );
@@ -173,7 +173,7 @@ export class EventStreams {
       await outlasts(() => changes.publish({ kind: 'event', event }), HUB_TAKES_WITHIN_MS);
       return;
     }
-    await this.deliver(buffered);
+    await this.deliver(buffered, (stream) => stream.offer(buffered));
     if (!storage || !this.isRelayed) return;
     const relayed: RelayedOccurrence = { origin: this.nodeId, occurrence, audience, subscriptionId };
     try {
@@ -184,10 +184,10 @@ export class EventStreams {
   }
 
   /** Offer an occurrence to every open stream of its event. */
-  private async deliver(buffered: BufferedEvent): Promise<void> {
-    const streams = this.streams.get(buffered.occurrence.name);
+  private async deliver({ occurrence }: BufferedEvent, offerTo: (stream: EventStream) => Promise<void>): Promise<void> {
+    const streams = this.streams.get(occurrence.name);
     if (!streams) return;
-    await runEach(streams, (stream) => stream.offer(buffered));
+    await runEach(streams, offerTo);
   }
 
   /** Take an occurrence another process published: keep it in this process's buffer and deliver it here. */
@@ -195,9 +195,10 @@ export class EventStreams {
     const relayed = parseRelayed(message);
     if (!relayed || relayed.origin === this.nodeId) return;
     // Kept once it has its turn: a stream takes events in the order of the buffer only
-    startOutsideRequest(() =>
-      this.deliver(this.options.buffer.append(relayed.occurrence, relayed.audience, relayed.subscriptionId)),
-    ).catch((error: unknown) => this.logger.warn('A relayed event was not delivered', error));
+    startOutsideRequest(() => {
+      const buffered = this.options.buffer.append(relayed.occurrence, relayed.audience, relayed.subscriptionId);
+      return this.deliver(buffered, (stream) => stream.offerFromElsewhere(buffered));
+    }).catch((error: unknown) => this.logger.warn('A relayed event was not delivered', error));
   }
 }
 

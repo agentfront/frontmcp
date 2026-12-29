@@ -1209,6 +1209,51 @@ describe('EventReplays', () => {
       expect(records.get('sub_a')?.replay?.cursor).toBe('1');
     });
 
+    it('queues no further item once it is given up, and the next turn goes on with that one', async () => {
+      const { replays, elsewhere, event, check, records, enqueue } = await harness();
+      records.set('sub_a', subscription({ id: 'sub_a', replay: at('1') }));
+      const items = ['evt_1', 'evt_2', 'evt_3'].map((eventId) => ({ eventId, data: { ticketId: 't-1' } }));
+      check.mockResolvedValue({ events: items, cursor: '2' });
+      enqueue.mockImplementationOnce(async () => {
+        await new Promise((resolve) => setTimeout(resolve, TURN_IN_TICK_MS + 1_000));
+        return 'dlv_slow';
+      });
+      const queued = () => enqueue.mock.calls.map((_, call) => bodyOf(enqueue, call)['eventId']);
+
+      const reading = replays.readInTick([event]);
+      await jest.advanceTimersByTimeAsync(TURN_IN_TICK_MS + 1_000);
+      await reading;
+      expect(queued()).toEqual(['evt_1']);
+
+      jest.setSystemTime(NOW + 60_000);
+      await elsewhere.readInTick([event]);
+      expect(queued()).toEqual(['evt_1', 'evt_2', 'evt_3']);
+      expect(records.get('sub_a')?.replay?.cursor).toBe('2');
+    });
+
+    it.each(['is given up', 'fails'])('keeps the gap of events that were too old when queuing then %s', async (how) => {
+      const { replays, event, check, records, enqueue } = await harness();
+      const replay = { ...at('1'), notBefore: NOW - 1_000 };
+      records.set('sub_a', subscription({ id: 'sub_a', dialect: 'sketch', replay }));
+      const tooOld = { data: { ticketId: 't-0' }, timestamp: new Date(NOW - 60_000).toISOString() };
+      check.mockResolvedValue({
+        events: [tooOld, ...['t-1', 't-2'].map((ticketId) => ({ data: { ticketId } }))],
+        cursor: '2',
+      });
+      enqueue.mockImplementationOnce(async () => {
+        if (how === 'fails') throw new Error('outbox down');
+        await new Promise((resolve) => setTimeout(resolve, TURN_IN_TICK_MS + 1_000));
+        return 'dlv_slow';
+      });
+
+      const reading = replays.readInTick([event]);
+      await jest.advanceTimersByTimeAsync(TURN_IN_TICK_MS + 1_000);
+      await reading;
+
+      expect(enqueue).toHaveBeenCalledTimes(1);
+      expect(records.get('sub_a')?.replay).toMatchObject({ cursor: '1', truncated: true });
+    });
+
     it('queues a page once when the next page of it is given up, tick after tick', async () => {
       const { replays, elsewhere, event, check, records, enqueue } = await harness();
       records.set('sub_a', subscription({ id: 'sub_a', replay: at('1') }));

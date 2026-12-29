@@ -181,6 +181,9 @@ export async function keepPersistentSession(
       'The request was carried out, but the session could not be stored.',
     );
     if (change === 'initialize') {
+      // Not open, so its client can open it again under this id
+      transport._initialized = false;
+      transport.sessionId = undefined;
       // Reading the capabilities adds defaults, so they can be too large only now
       error = failure instanceof SessionDataTooLargeError ? failure : new SessionStorageUnavailableError();
     }

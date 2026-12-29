@@ -1,3 +1,5 @@
+import { type NamespacedStorage } from '@frontmcp/utils';
+
 import type { DutyRunContext, FrontMcpLogger } from '../common';
 import { ClockedRunOverdueError } from '../errors/clock.errors';
 import { outlasts } from '../provider/provider.lifecycle';
@@ -18,7 +20,7 @@ export const CLOCKED_RUN_WIND_DOWN_MS = 30_000;
 const MINUTE_MS = 60_000;
 
 /** The store operations that a duty's lease and its last time need. */
-export type ClockedDutyStorage = LeaseStorage & CronLedgerStorage;
+export type ClockedDutyStorage = LeaseStorage & CronLedgerStorage & Pick<NamespacedStorage, 'setIfAbsent'>;
 
 export interface ClockedDutyOptions {
   /** What runs, as logs name it. */
@@ -111,6 +113,10 @@ async function takeDueRun(options: ClockedDutyOptions, storage: ClockedDutyStora
   const minute = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
   const lastMinute = await storage.get(ranKey);
   if (lastMinute !== null && minute - Number(lastMinute) < everyMs) return undefined;
-  await storage.set(ranKey, String(minute), { ttlSeconds: Math.ceil((everyMs + MINUTE_MS) / 1_000) });
-  return { scheduledAt: minute };
+  const ttl = { ttlSeconds: Math.ceil((everyMs + MINUTE_MS) / 1_000) };
+  // Only in place of the time that was read: whoever took the lease meanwhile may have noted a later one
+  const isNoted = await (lastMinute === null
+    ? storage.setIfAbsent(ranKey, String(minute), ttl)
+    : storage.setIfEquals(ranKey, lastMinute, String(minute), ttl));
+  return isNoted ? { scheduledAt: minute } : undefined;
 }

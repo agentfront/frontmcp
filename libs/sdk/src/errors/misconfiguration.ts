@@ -41,7 +41,7 @@ export const MISCONFIGURATION_REMEDIES: Record<string, string> = {
     'The Worker has no Durable Object for `notifications`, so the server refuses to start. The server log says how to ' +
     'bind it.',
   CLOCK_STORE_INVALID:
-    'The Worker has no store for `clock`, so the server refuses to start. The server log says which binding is missing.',
+    'The Worker cannot use the store of `clock`, so the server refuses to start. The server log says why.',
   // The startup checks: a server whose entries ask for protection nothing gives them does not start.
   UNENFORCED_METADATA:
     'An entry declares a field only a plugin enforces (approval, featureFlag, ...) and no installed plugin that ' +

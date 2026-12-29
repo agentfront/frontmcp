@@ -43,6 +43,21 @@ describe('the hub of a Worker', () => {
     expect(other).not.toHaveBeenCalled();
   });
 
+  it('hands on nothing that a listener says, and ends its side when a listener ends', () => {
+    const [ending, other] = [
+      { accept: jest.fn(), send: jest.fn(), close: jest.fn(), addEventListener: jest.fn() },
+      { accept: jest.fn(), send: jest.fn(), close: jest.fn(), addEventListener: jest.fn() },
+    ];
+    const object = new HubDurableObject({ acceptWebSocket: jest.fn(), getWebSockets: () => [ending, other] });
+
+    object.webSocketMessage();
+    object.webSocketClose(ending);
+
+    expect([ending, other].map(({ send }) => send.mock.calls.length)).toEqual([0, 0]);
+    expect(ending.close).toHaveBeenCalledWith(1_000);
+    expect(other.close).not.toHaveBeenCalled();
+  });
+
   it('takes as many connections of one holder as it may have, and those of others all the same', async () => {
     const receive = jest.fn();
     const connect = (holder: string) => hub.listen('desk', { holder, max: 2 }, receive, missed);
@@ -143,10 +158,12 @@ describe('the hub of a Worker', () => {
     expect(namespace.openSockets()).toEqual([]);
   });
 
-  it('names the binding and the way out when the Worker does not have it', () => {
+  it.each(['FRONTMCP_HUB', 'DESK_HUB'])('names %s and the way out when the Worker does not have it', (binding) => {
     setWorkerBindings({});
 
-    expect(() => hub.assertReady()).toThrow(/no Durable Object bound as "FRONTMCP_HUB".*FrontMcpHub.*wrangler\.toml/);
+    expect(() => createEdgeChangeHub(binding).assertReady()).toThrow(
+      new RegExp(`no Durable Object bound as "${binding}".*FrontMcpHub.* as "${binding}" in wrangler\\.toml`),
+    );
   });
 
   it('refuses a change when it answers an error', async () => {

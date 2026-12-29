@@ -6,7 +6,7 @@ export class NotificationHubUnavailableError extends InternalMcpError {
     super(
       `Notifications are passed on (\`notifications\`), and the Worker has no Durable Object bound as "${binding}". ` +
         'Build it with frontmcp build --target cloudflare; or, with createEdgeMcp(), export `mcp.HubDurableObject` as ' +
-        '`FrontMcpHub` and bind that class as FRONTMCP_HUB in wrangler.toml, with a migration.',
+        `\`FrontMcpHub\` and bind that class as "${binding}" in wrangler.toml, with a migration.`,
       'NOTIFICATION_HUB_UNAVAILABLE',
     );
   }

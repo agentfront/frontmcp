@@ -23,10 +23,12 @@ describe('EventStreams on the browser async context', () => {
     const streams = new EventStreams({ buffer, maxPerPrincipal: 100, storage, logger });
     await streams.start();
     const offered: Array<{ id: string; sequence: number }> = [];
+    const offer = async (buffered: { occurrence: { eventId: string }; sequence: number }) =>
+      void offered.push({ id: buffered.occurrence.eventId, sequence: buffered.sequence });
     streams.add({
       eventName: 'order.created',
-      offer: async (buffered: { occurrence: { eventId: string }; sequence: number }) =>
-        void offered.push({ id: buffered.occurrence.eventId, sequence: buffered.sequence }),
+      offer,
+      offerFromElsewhere: offer,
       onClose: () => undefined,
       close: () => undefined,
     } as unknown as EventStream);
