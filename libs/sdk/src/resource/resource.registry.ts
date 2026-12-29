@@ -696,14 +696,16 @@ export default class ResourceRegistry extends RegistryAbstract<
    * Emits an 'updated' event that NotificationService uses to notify subscribed sessions.
    *
    * @param uri - The URI of the resource whose content changed
+   * @param options.isInStore - Whether a resource store has the content, which tells every server that reads it
    */
-  notifyContentChanged(uri: string): void {
+  notifyContentChanged(uri: string, { isInStore }: { isInStore?: boolean } = {}): void {
     this.emitter.emit({
       kind: 'updated',
       changeScope: 'global',
       version: this.version,
       snapshot: this.listAllInstances(),
       updatedUri: uri,
+      ...(isInStore && { isInStore }),
     });
   }
 

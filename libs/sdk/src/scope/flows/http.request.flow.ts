@@ -59,10 +59,10 @@ import {
   type CorsPreflightAnswer,
 } from '../../server/middleware/cors-preflight';
 import { detectSkillsOnlyMode, SKILLS_ONLY_REQUEST } from '../../skill/skill-mode.utils';
-import { isProtocol20260728Request } from '../../transport/mcp-20260728';
 import { mcpFlowErrorOutput, mcpRefusal, requestIdOf, type McpRefusalOptions } from '../../transport/mcp-refusal';
 import { type WebStandardMcpPair } from '../../transport/web-standard-mcp';
 import { type Scope } from '../scope.instance';
+import { servesProtocol20260728, servesWithoutSession } from '../sessionless-request';
 import { headersForLog } from './request-log.redaction';
 
 /** Whether a `Content-Type` header names `application/json`, with or without parameters such as `charset`. */
@@ -409,10 +409,10 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     this.logger.verbose(`[${this.requestId}] checkAuthorization: verifying session`);
 
     try {
-      // MCP 2026-07-28 has no sessions: its anonymous and static-key callers get none minted (#629).
+      // An anonymous or static-key caller of a request without a session gets none minted (#629).
       const result = await this.scope.runFlow('session:verify', {
         request,
-        sessionless: this.servesProtocol20260728(),
+        sessionless: servesWithoutSession(request, this.scope.metadata.transport),
       });
       if (!result) {
         this.logger.error(`[${this.requestId}] failed to verify session`);
@@ -450,24 +450,8 @@ export default class HttpRequestFlow extends FlowBase<typeof name> {
     }
   }
 
-  /**
-   * Whether this request is served under MCP protocol 2026-07-28.
-   *
-   * A V8-isolate deployment (Cloudflare Worker) defaults to the stateless revision: it needs no
-   * session storage, so an unversioned call is served directly instead of minting a session in a
-   * Durable Object. Node keeps defaulting to the session pipeline. Either way an explicit declaration
-   * from the client always wins.
-   */
   private servesProtocol20260728(): boolean {
-    const { request } = this.rawInput;
-    const isWebMode = !!(request as unknown as Record<PropertyKey, unknown>)[ServerRequestTokens.webRequest];
-    const defaultProtocolVersion =
-      this.scope.metadata.transport?.defaultProtocolVersion ?? (isWebMode ? '2026-07-28' : 'legacy');
-    return isProtocol20260728Request({
-      headers: request.headers,
-      body: request.body,
-      defaultVersion: defaultProtocolVersion,
-    });
+    return servesProtocol20260728(this.rawInput.request, this.scope.metadata.transport);
   }
 
   @Stage('resolveSkillsOnlyMode')

@@ -9,6 +9,7 @@ import {
   type ScopeCompletionEvents,
 } from '../channel/sources/completion-events';
 import { type JobCompletionEvent } from '../channel/sources/job-completion.source';
+import { doAtEveryTick, serverClockOf } from '../clock/server-clock.flag';
 import { type EntryOwnerRef, type RedisOptionsInput, type ScopeEntry } from '../common';
 import { type JobEntry } from '../common/entries/job.entry';
 import { type WorkflowEntry } from '../common/entries/workflow.entry';
@@ -30,7 +31,7 @@ import RegisterWorkflowTool from '../workflow/tools/register-workflow.tool';
 import RemoveWorkflowTool from '../workflow/tools/remove-workflow.tool';
 import UpdateWorkflowTool from '../workflow/tools/update-workflow.tool';
 import { listenToWorkflowEvents } from '../workflow/trigger/workflow-events';
-import { assertWorkflowSchedules, WorkflowSchedules } from '../workflow/trigger/workflow-schedules';
+import { assertWorkflowSchedules, WorkflowSchedules, type ScheduleClock } from '../workflow/trigger/workflow-schedules';
 import { assertWorkflowTriggers, eventWorkflows } from '../workflow/trigger/workflow-triggers';
 import WorkflowRegistry, { type WorkflowRegistryInterface } from '../workflow/workflow.registry';
 import { normalizeWorkflow } from '../workflow/workflow.utils';
@@ -280,8 +281,6 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     stateStore,
     logger,
     async (data) => {
-      const kind = data['type'] === 'workflow:status' ? 'workflow' : 'job';
-      backgroundRunHost?.changed?.({ kind, runId: String(data['runId']), state: String(data['state']) });
       // Read before the notification is awaited: a store that lets go of finished runs may drop it meanwhile
       const finished = await finishedRunOf(data, stateStore, logger);
       await notifyFn?.(data);
@@ -305,6 +304,7 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
         jobsConfig.background?.maxRunsPerCaller ?? (background.handOver && DEFAULT_BACKGROUND_RUNS_PER_CALLER),
     },
   );
+  doAtEveryTick(scope, 'The end of stopped job runs', () => executionManager.endAbandonedRuns());
   // At shutdown the runs left are interrupted (their cleanup runs) before the stores close
   scope.onDispose(async () => {
     await executionManager.dispose(providers.shutdownHookTimeoutMs);
@@ -317,7 +317,11 @@ export async function registerJobCapabilities(args: RegisterJobCapabilitiesArgs)
     ? undefined
     : listenToEvents(scope, workflowRegistry, executionManager, jobRegistry, logger);
   if (workflowEvents) scope.onDispose(() => workflowEvents.stop());
-  if (!jobWorker) await startSchedulesWhenServing(scope, providers, workflowRegistry, executionManager, jobRegistry);
+  if (!jobWorker) {
+    const clock = serverClockOf(scope.metadata);
+    const clocked = clock && { clock, scope, noBackgroundRuns: background.backgroundUnavailable?.why };
+    await startSchedulesWhenServing(scope, providers, workflowRegistry, executionManager, jobRegistry, clocked);
+  }
   // Runs a dead runner left are settled in the background; on a Worker whoever reads or starts a run does it
   if ((stateStoreType === 'redis' || stateStoreType === 'sqlite') && !jobWorker) {
     void executionManager
@@ -427,6 +431,7 @@ async function startSchedulesWhenServing(
   workflows: WorkflowRegistryInterface,
   manager: JobExecutionManager,
   jobs: JobRegistryInterface,
+  clocked: ScheduleClock | undefined,
 ): Promise<void> {
   const config = providers.get(FrontMcpConfig);
   const schedules = new WorkflowSchedules({
@@ -437,6 +442,7 @@ async function startSchedulesWhenServing(
     logger: scope.logger,
     serverName: config.info?.name ?? 'frontmcp',
     redis: config.redis,
+    clocked,
   });
   scope.onDispose(() => schedules.stop());
   await providers.addDynamicProviders([

@@ -1,4 +1,4 @@
-import { getEnv } from '@frontmcp/utils';
+import { getEnv } from '#env';
 
 /**
  * A secret set in the environment, or undefined when it is unset, empty or only whitespace: `VAULT_SECRET=` in a

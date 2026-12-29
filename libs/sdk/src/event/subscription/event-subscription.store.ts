@@ -51,6 +51,8 @@ export interface EventReplayState {
   notBefore?: number;
   /** Whether the first read of the subscription skipped events, which a concurrent subscribe that adopts it answers. */
   firstReadTruncated?: boolean;
+  /** When a clock's tick reads for it again; the loop of a process keeps that to itself. */
+  nextCheckAt?: number;
 }
 
 export interface EventSubscriptionRecord {
@@ -156,7 +158,7 @@ export interface EventSubscriptionStore {
     revision?: EventSubscriptionRevision,
   ): Promise<EventSubscriptionRecord | undefined>;
   /** The subscriptions whose lifetime ended at or before `now` and that are still stored. */
-  listExpired(now: number): Promise<EventSubscriptionRecord[]>;
+  listExpired(now: number, atMost?: number): Promise<EventSubscriptionRecord[]>;
   close(): Promise<void>;
 }
 
@@ -182,6 +184,8 @@ const OWNER_LOCK_SECONDS = 5;
 const OWNER_LOCK_RETRY_MS = 20;
 /** How long an expired subscription stays stored, so the expiry sweep can still tell its event. */
 const EXPIRED_RETENTION_SECONDS = 3600;
+/** How many records are read at once to find the expired ones. */
+const READ_TOGETHER = 25;
 /** Attempts at a compare-and-set before giving up on a record other writers keep changing. */
 const MAX_ATTEMPTS = 16;
 const textEncoder = new TextEncoder();
@@ -218,6 +222,11 @@ function idOfIndexKey(indexKey: string): string {
   return indexKey.slice(indexKey.lastIndexOf(':') + 1);
 }
 
+/** The expiry index key a subscription has now; undefined for one that never expires. */
+function expiryKeyOf({ id, expiresAt }: EventSubscriptionRecord): string | undefined {
+  return expiresAt === null ? undefined : `${EXPIRY_INDEX_PREFIX}${expiresAt}:${id}`;
+}
+
 /** Subscriptions in a storage with atomic compare-and-set (memory, Redis, SQLite), indexed by event and by owner. */
 export class StorageEventSubscriptionStore implements EventSubscriptionStore {
   /** Takes the storage it owns and the secret, if any, that encrypts the records and keys the indexes. */
@@ -246,9 +255,8 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
     else if (!(await this.replaceIf(record.id, raw, expected, ttlOptions))) return false;
     await storage.set(this.eventIndexKey(record), '1', ttlOptions);
     await storage.set(this.principalIndexKey(record), '1', ttlOptions);
-    if (record.expiresAt !== null) {
-      await storage.set(`${EXPIRY_INDEX_PREFIX}${record.expiresAt}:${record.id}`, '1', ttlOptions);
-    }
+    const expiryKey = expiryKeyOf(record);
+    if (expiryKey) await storage.set(expiryKey, '1', ttlOptions);
     return true;
   }
 
@@ -301,21 +309,39 @@ export class StorageEventSubscriptionStore implements EventSubscriptionStore {
     throw new EventSubscriptionStoreError(`subscription ${id} kept changing while it was updated`);
   }
 
-  /** The expired subscriptions the expiry index names, dropping index keys that no longer apply. */
-  async listExpired(now: number): Promise<EventSubscriptionRecord[]> {
+  /**
+   * The expired subscriptions the expiry index names, the oldest expiry first. Each counts for the key of its present
+   * expiry; the other keys are dropped, as a refresh leaves the one it had before.
+   */
+  async listExpired(now: number, atMost = Infinity): Promise<EventSubscriptionRecord[]> {
     const { storage } = this.options;
-    const expiryKeys = await storage.keys(`${EXPIRY_INDEX_PREFIX}*`);
-    const dueKeys = expiryKeys.filter((expiryKey) => Number(expiryKey.split(':')[1]) <= now);
+    const expiryOf = (expiryKey: string) => Number(expiryKey.split(':')[1]);
+    const expiryKeys = new Set(await storage.keys(`${EXPIRY_INDEX_PREFIX}*`));
+    const dueKeys = [...expiryKeys]
+      .filter((expiryKey) => expiryOf(expiryKey) <= now)
+      .sort((one, other) => expiryOf(one) - expiryOf(other));
     const expired: EventSubscriptionRecord[] = [];
-    for (const expiryKey of dueKeys) {
-      const stored = await this.read(idOfIndexKey(expiryKey));
-      if (stored && isExpired(stored.record, now)) {
-        expired.push(stored.record);
-      } else {
-        await storage.delete(expiryKey);
+    for (let start = 0; start < dueKeys.length && expired.length < atMost; start += READ_TOGETHER) {
+      const keys = dueKeys.slice(start, start + READ_TOGETHER);
+      const raws = await storage.mget(keys.map((key) => RECORD_PREFIX + idOfIndexKey(key)));
+      const leftBehind: string[] = [];
+      for (const [index, key] of keys.entries()) {
+        const raw = raws[index];
+        const record = raw === null || raw === undefined ? undefined : await this.decode(raw, idOfIndexKey(key));
+        const presentKey = record && expiryKeyOf(record);
+        if (record && key === presentKey) {
+          expired.push(record);
+          continue;
+        }
+        // Missing after a refresh that was cut off: without it nothing would find the subscription again
+        if (record && presentKey && !expiryKeys.has(presentKey)) {
+          await storage.set(presentKey, '1', ttlOptionsOf(record));
+        }
+        leftBehind.push(key);
       }
+      if (leftBehind.length > 0) await storage.mdelete(leftBehind);
     }
-    return expired;
+    return expired.slice(0, atMost);
   }
 
   /** Disconnect the storage. */

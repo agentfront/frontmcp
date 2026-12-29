@@ -55,7 +55,7 @@ class CurrencyApp {}
 class Server {}
 ```
 
-On a Cloudflare Worker, clients on a protocol version before 2026-07-28 also need the secret `MCP_SESSION_SECRET`: `npx wrangler secret put MCP_SESSION_SECRET`.
+It needs no `MCP_SESSION_SECRET`: without sessions there are no session ids to encrypt.
 
 ## What This Demonstrates
 

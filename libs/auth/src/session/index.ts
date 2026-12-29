@@ -244,7 +244,6 @@ export type {
   StatelessHttpTransportState,
   LegacySseTransportState,
   SessionJwtPayload,
-  StatelessSessionJwtPayload,
   StoredSession,
   EncryptedBlob as TransportEncryptedBlob,
   SessionStore,

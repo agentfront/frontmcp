@@ -1,6 +1,6 @@
 import {
   createStorage,
-  getEnv,
+  secretFromEnv,
   type RootStorage,
   type SqliteAdapterOptions,
   type StorageConfig,
@@ -41,7 +41,9 @@ export interface EventSubscriptionStoreResult {
 
 /** The secret stored subscriptions are encrypted with, from the environment. */
 function eventsSecretFromEnv(): string | undefined {
-  return getEnv('MCP_EVENTS_SECRET') || getEnv('MCP_SESSION_SECRET') || getEnv('MCP_SERVER_SECRET') || undefined;
+  return (
+    secretFromEnv('MCP_EVENTS_SECRET') ?? secretFromEnv('MCP_SESSION_SECRET') ?? secretFromEnv('MCP_SERVER_SECRET')
+  );
 }
 
 /** The storage config of the backend the options name; memory for none. */

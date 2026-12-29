@@ -22,15 +22,6 @@ export interface HandedOverRun extends BackgroundRunAddress {
   sealedCaller: string;
 }
 
-/** The state a run's record took. */
-export interface BackgroundRunChange {
-  kind: BackgroundRunKind;
-  runId: string;
-  /** The owner in the record of a task; none for a job or workflow run. */
-  owner?: string;
-  state: string;
-}
-
 /** Runs what outlives a request where the server itself can't, as a Cloudflare Worker's Durable Objects do. */
 export interface BackgroundRunHost {
   /** Throws, naming the setting, when the host can take no run. */
@@ -39,8 +30,6 @@ export interface BackgroundRunHost {
   handOver(run: HandedOverRun): Promise<void>;
   /** Tells the place a run was handed over to that the run's record changed. */
   lookAgain(address: BackgroundRunAddress): Promise<void>;
-  /** Hears each state the record of a run takes. */
-  changed?(change: BackgroundRunChange): void;
 }
 
 /** The form of {@link HandedOverRun}: a run in another form does not start. */

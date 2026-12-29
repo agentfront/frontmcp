@@ -443,7 +443,8 @@ export interface TransportOptionsInterface {
    * Over stdio it applies until the connection sends `initialize`, which makes it a session.
    *
    * In production, a server served over HTTP with `'legacy'` refuses to start without `MCP_SESSION_SECRET`, which
-   * encrypts session ids. With `'2026-07-28'` it starts, and `/readyz` reports the missing secret as degraded.
+   * encrypts session ids. With `'2026-07-28'` it starts, and `/readyz` reports the missing secret as degraded. A server
+   * that keeps no sessions needs no secret: `protocol: 'stateless-api'`, and `createFetchHandler()`.
    *
    * @default '2026-07-28' on V8-isolate runtimes (Cloudflare Workers), `'legacy'` elsewhere (stdio included)
    */

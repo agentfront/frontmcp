@@ -276,16 +276,6 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'])('a task handed ove
       result: { structuredContent: { answer: 'Cedar for 2' } },
     });
   });
-
-  it('tells the host each state its record takes', async () => {
-    const taskId = await startTask();
-    await runs.start();
-
-    expect(runs.changes).toEqual([
-      { kind: 'task', runId: taskId, owner: expect.any(String), state: 'working' },
-      { kind: 'task', runId: taskId, owner: expect.any(String), state: 'completed' },
-    ]);
-  });
 });
 
 describe('a task of an older client', () => {
@@ -347,8 +337,10 @@ describe('the access token of a caller', () => {
 
     await runs.start();
 
+    const { runId, owner } = runs.last();
+    const { taskStore } = worker.instance.getScopes()[0] as Scope;
     expect(seenRuns).toEqual([]);
-    expect(runs.changes.map(({ state }) => state)).toEqual(['working', 'failed']);
+    expect(await taskStore?.get(runId, owner)).toMatchObject({ status: 'failed' });
   });
 });
 
@@ -498,7 +490,6 @@ describe('the end of a task handed over', () => {
     await run;
 
     expect(await taskOf(taskId)).toEqual(failed);
-    expect(runs.changes.map(({ state }) => state)).toEqual(['working', 'failed']);
   });
 
   it('is not written by an earlier run that lost the answer of the store as it paused', async () => {
@@ -630,6 +621,7 @@ describe('what a call needs before its task is handed over', () => {
 
   it('is a caller that fits: a larger one leaves no task', async () => {
     await startWorker({ tasks: { storage } });
+    const create = jest.spyOn(StorageTaskStore.prototype, 'createWithinLimit');
 
     const refused = await call('tools/call', { name: 'export', arguments: {} }, ALICE, {
       'user-agent': 'a'.repeat(300_000),
@@ -637,7 +629,7 @@ describe('what a call needs before its task is handed over', () => {
 
     expect(refused.result).toMatchObject({ isError: true, _meta: { code: 'BACKGROUND_RUN_TOO_LARGE' } });
     expect(runs.handedOver).toEqual([]);
-    expect(runs.changes).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('is MCP_SESSION_SECRET, also outside production: the server does not start without it', async () => {

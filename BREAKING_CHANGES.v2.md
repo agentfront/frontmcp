@@ -3367,7 +3367,7 @@ App.remote('https://crm.example.com/mcp', { remoteAuth: { mode: 'forward', maxSe
 
 **Package:** `@frontmcp/utils`, `@frontmcp/sdk`, `@frontmcp/plugin-dashboard`, `frontmcp` | **Category:** change | **Severity:** high
 
-In 1.x every production safeguard runs only when `NODE_ENV` is exactly `production`: a server started with `NODE_ENV` unset, or set to `staging`, `prod` or `Production`, runs as in development. It needs no `JWT_SECRET` or `MCP_SESSION_SECRET`, serves without `auth`, shows probe details on `/readyz`, turns the dashboard on, puts internal messages in error answers, keeps generated secrets in files, sets cookies without `Secure`, and gets no production throttle. 1.15.9 says so in one startup warning (`NODE_ENV_NOT_PRODUCTION`) on a server bound beyond loopback. In 2.0 development is `NODE_ENV=development` or `NODE_ENV=test`, or `FRONTMCP_DEV=1` (or `true`) with any `NODE_ENV` other than `production`; everything else, unset included, is production, so each of those safeguards applies: a server that relied on them refuses to start with the error that names what is missing (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET` for token-minting modes, `VAULT_SECRET_REQUIRED`). `frontmcp dev` sets `FRONTMCP_DEV=1` for the server it starts, and test runners set `NODE_ENV=test`. A server that serves MCP 2026-07-28 to every client that names no revision (`transport.defaultProtocolVersion: '2026-07-28'`, or an entry whose fallback is 2026-07-28) still starts without `MCP_SESSION_SECRET`: only clients that name an older revision need it, and they get 500 `SESSION_SECRET_REQUIRED` on `initialize` while `/readyz` reports `session-secret` as degraded. The dashboard is off by default outside development; an `enabled: true` dashboard without its own `auth` still starts, with the 1.15 warning. The startup warning now names development: `NODE_ENV` or `FRONTMCP_DEV`. A browser build follows the same rule: a page runs as development only when its bundler defines `process.env.NODE_ENV` as `development` or `test`, or its `process` shim sets that `NODE_ENV` or `FRONTMCP_DEV` to `1` or `true`; a page with none of these runs as production. On Node and in a browser `FRONTMCP_DEV` turns development on only with `1` or `true`: any other value (`yes`, `TRUE`, `0`) leaves it off. Unchanged: `NODE_ENV=production`, `NODE_ENV=development` and `NODE_ENV=test` behave as before, on Node and in a browser. To prepare: set `NODE_ENV=production` and the secrets your mode needs in every deployment; for local runs outside `frontmcp dev` and a test runner, set `NODE_ENV=development` or `FRONTMCP_DEV=1`. Verify: the deployed server starts, and a local run started without `NODE_ENV` stops with the error naming what production needs.
+In 1.x every production safeguard runs only when `NODE_ENV` is exactly `production`: a server started with `NODE_ENV` unset, or set to `staging`, `prod` or `Production`, runs as in development. It needs no `JWT_SECRET` or `MCP_SESSION_SECRET`, serves without `auth`, shows probe details on `/readyz`, turns the dashboard on, puts internal messages in error answers, keeps generated secrets in files, sets cookies without `Secure`, and gets no production throttle. 1.15.9 says so in one startup warning (`NODE_ENV_NOT_PRODUCTION`) on a server bound beyond loopback. In 2.0 development is `NODE_ENV=development` or `NODE_ENV=test`, or `FRONTMCP_DEV=1` (or `true`) with any `NODE_ENV` other than `production`; everything else, unset included, is production, so each of those safeguards applies: a server that relied on them refuses to start with the error that names what is missing (`AUTH_MODE_REQUIRED`, `SESSION_SECRET_REQUIRED`, `JWT_SECRET` for token-minting modes, `VAULT_SECRET_REQUIRED`). `frontmcp dev` sets `FRONTMCP_DEV=1` for the server it starts, and test runners set `NODE_ENV=test`. A server that serves MCP 2026-07-28 to every client that names no revision (`transport.defaultProtocolVersion: '2026-07-28'`, or an entry whose fallback is 2026-07-28) still starts without `MCP_SESSION_SECRET`: only clients that name an older revision need it, and they get 500 `SESSION_SECRET_REQUIRED` on `initialize` while `/readyz` reports `session-secret` as degraded. A server that keeps no sessions needs no `MCP_SESSION_SECRET` for clients of any revision: `transport.protocol: 'stateless-api'`, `createFetchHandler()`, or a Cloudflare Worker without `sessions`. The secret stays the fallback for what a server stores: elicitations, events, CodeCall runs and Remember, each of which has a secret of its own (`MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`). On a server without sessions an anonymous caller is a new one on each request, even when it sends a session id of another instance, so its rate limits and stored values do not carry over: have callers sign in where these matter. The dashboard is off by default outside development; an `enabled: true` dashboard without its own `auth` still starts, with the 1.15 warning. The startup warning now names development: `NODE_ENV` or `FRONTMCP_DEV`. A browser build follows the same rule: a page runs as development only when its bundler defines `process.env.NODE_ENV` as `development` or `test`, or its `process` shim sets that `NODE_ENV` or `FRONTMCP_DEV` to `1` or `true`; a page with none of these runs as production. On Node and in a browser `FRONTMCP_DEV` turns development on only with `1` or `true`: any other value (`yes`, `TRUE`, `0`) leaves it off. Unchanged: `NODE_ENV=production`, `NODE_ENV=development` and `NODE_ENV=test` behave as before, on Node and in a browser. To prepare: set `NODE_ENV=production` and the secrets your mode needs in every deployment; for local runs outside `frontmcp dev` and a test runner, set `NODE_ENV=development` or `FRONTMCP_DEV=1`. Verify: the deployed server starts, and a local run started without `NODE_ENV` stops with the error naming what production needs.
 
 **Before:**
 
@@ -6763,6 +6763,85 @@ class GreetJob extends JobContext {
 
 @App({ name: 'desk', jobs: [GreetJob] })
 class DeskApp {}
+```
+
+**Automatic fix:** no
+
+## BC2-370: Stored questions need a secret in production
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A server with `elicitation.enabled` that keeps its questions where others could read them needs a secret in production, which encrypts the questions and the answers there: in Redis or Upstash, also one found only through environment variables such as `REDIS_URL`, in D1, in a Durable Object, or in a SQLite file that another user can read or replace, or in whose folder another user can write, such as `/tmp`. Without one it does not start: `the redis store needs a secret in production, ...`. In 1.x it stored them unencrypted, and said so only in an info log. The same holds for `elicitation.persistent`. A SQLite file needs no secret when only the user of the server can read and replace it, as with the files the server creates, or when `sqlite.encryption.secret` encrypts its values. On Windows, where a file has no mode that tells, a file the server names needs one of the two.
+
+The secret is `MCP_ELICITATION_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, so a server that sets one of them changes nothing. Otherwise set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32`, the same value on every instance. A server that can lose open questions on a restart can keep them in memory instead, with `elicitation.store: false`. Persistent questions that were stored without a secret are not found once one is set: let the open ones be answered first, or the calls ask again.
+
+In development the server starts without a secret, and logs a warning.
+
+**Before:**
+
+```typescript
+elicitation: { enabled: true },
+redis: { host: 'cache.internal' },
+// no secret in the environment: questions and answers are stored unencrypted
+```
+
+**After:**
+
+```typescript
+elicitation: { enabled: true },
+redis: { host: 'cache.internal' },
+// environment: MCP_ELICITATION_SECRET=<openssl rand -hex 32>, the same on every instance
+```
+
+**Automatic fix:** no
+
+## BC2-371: A secret of only spaces counts as unset
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-codecall`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
+
+`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET`, and the token of `/metrics` (`FRONTMCP_METRICS_TOKEN`), count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.
+
+If a deployment has such a value, set a real secret. Sessions, waiting questions, event subscriptions and stored values from before do not open with it, and clients have to subscribe to events again.
+
+**Before:**
+
+```bash
+# used as the secret in 1.x
+MCP_SESSION_SECRET="   "
+```
+
+**After:**
+
+```bash
+# openssl rand -hex 32
+MCP_SESSION_SECRET="<64 hex digits>"
+```
+
+**Automatic fix:** no
+
+## BC2-372: Session types no longer have a place for provider tokens
+
+**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low
+
+The type `StatelessSessionJwtPayload` and the field `tokens` of `StoredSession` (and of `storedSessionSchema`) are removed. No server wrote or read them: the tokens of a user's providers are kept in the token store, each encrypted on its own, and never in a session or its id.
+
+Remove the import and the field. A tool gets a provider's token with `this.orchestration.getToken('<provider>')`.
+
+**Before:**
+
+```typescript
+import type { StatelessSessionJwtPayload, StoredSession } from '@frontmcp/auth';
+
+function providerTokensOf(session: StoredSession) {
+  return session.tokens;
+}
+```
+
+**After:**
+
+```typescript
+// in a tool
+const token = await this.orchestration.getToken('google');
 ```
 
 **Automatic fix:** no

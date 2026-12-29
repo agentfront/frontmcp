@@ -32,8 +32,29 @@ describe('parseTomlStringArray', () => {
     expect(parseTomlStringArray('[\n  "a",\n  "b",\n]')).toEqual(['a', 'b']);
   });
 
+  it('leaves out what a comment holds, and keeps a # inside a string', () => {
+    expect(parseTomlStringArray('[\n  # "a", don\'t\n  "b#1", # "c"\n  \'d # e\',\n]')).toEqual(['b#1', 'd # e']);
+  });
+
   it('returns an empty list for an empty array', () => {
     expect(parseTomlStringArray('[]')).toEqual([]);
+  });
+
+  it('reads quotes and backslashes inside a string, and nothing after one that is not closed', () => {
+    expect(parseTomlStringArray(String.raw`["a \"b\" 'c'", 'd\', "e\\"]`)).toEqual([
+      String.raw`a \"b\" 'c'`,
+      'd\\',
+      String.raw`e\\`,
+    ]);
+    expect(parseTomlStringArray('["a", "b, \'c\']')).toEqual(['a']);
+  });
+
+  it('reads a long string that nothing closes in no time', () => {
+    const startedAt = performance.now();
+
+    expect(parseTomlStringArray(`"${'\\"'.repeat(100_000)}`)).toEqual([]);
+
+    expect(performance.now() - startedAt).toBeLessThan(1_000);
   });
 });
 

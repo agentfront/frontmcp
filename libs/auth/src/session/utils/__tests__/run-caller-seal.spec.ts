@@ -67,4 +67,9 @@ describe('sealRunCaller', () => {
     expect(() => sealRunCaller(CALLER, 'run-1')).toThrow(SessionSecretRequiredError);
     expect(() => openRunCaller(sealed, 'run-1')).toThrow('set MCP_SESSION_SECRET');
   });
+
+  it('takes no secret of only spaces', () => {
+    process.env['MCP_SESSION_SECRET'] = '   ';
+    expect(() => sealRunCaller(CALLER, 'run-1')).toThrow('set MCP_SESSION_SECRET');
+  });
 });

@@ -68,7 +68,7 @@ store keep their elicitations apart, and all instances of a deployment need the 
 
 | Client                                                                      | What the Worker needs                                                                                                                                                                                                                           |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| On MCP 2026-07-28, with elicitation                                         | Nothing: the question is in the result of the call, and the client calls again with the answer. Set `MCP_SESSION_SECRET`, so every isolate accepts it                                                                                           |
+| On MCP 2026-07-28, with elicitation                                         | Nothing: the question is in the result of the call, and the client calls again with the answer. Set `VAULT_SECRET` (else `JWT_SECRET` is used), so every isolate accepts it                                                                     |
 | On an older version, with elicitation                                       | `sessions: {}` on the Cloudflare deployment in `frontmcp.config`: the question goes out on the stream of the call, and the answer reaches the Durable Object that holds the session                                                             |
 | Without elicitation                                                         | The same `sessions`; or, for a signed-in caller, a store the isolates share: `elicitation.redis` (Upstash too), or `persistent.storage` in D1 or a Durable Object. Else the call fails with `ELICITATION_NOT_SUPPORTED`, which names these ways |
 | Any, for a [persistent question](#persistent-questions-outlive-the-session) | `persistent.storage` in D1 or a Durable Object, and a signed-in caller or a session                                                                                                                                                             |
@@ -290,8 +290,9 @@ class InboxLinkTool extends ToolContext {
   the questions keep following `persistent.storage`. In the browser build, persistent questions need
   `storage: { type: 'memory' }`: any other store fails startup with `BrowserStoreUnavailableError`. With `MCP_ELICITATION_SECRET` (or `MCP_SESSION_SECRET` /
   `MCP_SERVER_SECRET`) set, questions and answers are encrypted at rest (AES-256-GCM with a key derived from the secret
-  and the subject, storage keys are HMACs); without one they are kept in the clear, so the default file is refused when
-  the group or others could read it or replace it, and D1 or a Durable Object fails startup in production. Changing the secret drops the waiting questions (they expire with
+  and the subject, storage keys are HMACs). Without one, Redis, D1, a Durable Object and a SQLite file that another
+  user can read or replace, or in whose folder another user can write (such as `/tmp`), fail startup in production, and
+  the server warns in development. The default file is refused when the group or others could read it or replace it. Changing the secret drops the waiting questions (they expire with
   their TTL). An answer nobody took is dropped with its question when `ttlMs` passes. An invalid `persistent` fails
   startup with `InvalidQuestionStoreError`.
 - **A waiting call on a Worker:** it reads its question again every 5 seconds, so it gets an answer given at another
@@ -379,6 +380,7 @@ frontmcp dev
 
 - [ ] `elicitation.enabled` is set to `true` in the `@FrontMcp` decorator
 - [ ] For production/multi-instance: `elicitation.redis` is configured with a valid Redis provider
+- [ ] With elicitation state in Redis, or in a SQLite file another user can read or replace, or in whose folder another user can write, production has `MCP_ELICITATION_SECRET`, `MCP_SESSION_SECRET` or `MCP_SERVER_SECRET`: without one the server does not start (`elicitation: the redis store needs a secret in production`). `elicitation.store: false` keeps the state in memory instead
 - [ ] The `requestedSchema` in `this.elicit()` calls uses valid JSON Schema objects
 
 ### Runtime

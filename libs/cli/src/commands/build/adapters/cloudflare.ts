@@ -7,6 +7,7 @@ import type { CloudflareDeployment, DeploymentTarget } from '../../../config/fro
 import type { AdapterBuildContext, AdapterTemplate } from '../types';
 import { securityHeadersEnvSetupLines } from '../../../config/security-headers-env';
 import { entryPathEnvLine } from './http-entry-path';
+import { addCronTrigger, environmentsWithoutCron } from './wrangler-cron-trigger';
 import { addCpuLimit } from './wrangler-cpu-limit';
 import { addDurableObjectBindings, type DurableObjectClassBinding } from './wrangler-durable-objects';
 import { addStorageBindings, type StorageBinding } from './wrangler-storage-bindings';
@@ -66,6 +67,10 @@ const DEFAULT_AUTH_STORE_CLASS = 'FrontMcpAuthStore';
 const DEFAULT_RUNS_BINDING = 'FRONTMCP_RUNS';
 
 const DEFAULT_RUNS_CLASS = 'FrontMcpRun';
+/** The Durable Object binding `createDecoratedWorker()` reaches the streams of other places over by default. */
+const DEFAULT_HUB_BINDING = 'FRONTMCP_HUB';
+/** The name the entry exports the class of `notifications` under by default. */
+const DEFAULT_HUB_CLASS = 'FrontMcpHub';
 
 const DEFAULT_STORE_BINDING = 'FRONTMCP_STORE';
 
@@ -76,6 +81,8 @@ const DEFAULT_KV_BINDING = 'FRONTMCP_KV';
 const DEFAULT_D1_BINDING = 'FRONTMCP_DB';
 
 const DEFAULT_D1_DATABASE_NAME = 'frontmcp';
+
+const DEFAULT_CLOCK_CRON = '* * * * *';
 
 const SHARED_TASK_STORES =
   "`tasks.storage: { type: 'cloudflare-d1' }` or `{ type: 'cloudflare-durable-object' }`, with its binding in " +
@@ -108,6 +115,16 @@ function runsDurableObject(deployment?: DeploymentTarget): DurableObjectClassBin
   return { binding: runs.binding ?? DEFAULT_RUNS_BINDING, className: runs.className ?? DEFAULT_RUNS_CLASS };
 }
 
+/** The Durable Object class that tells open streams what happens elsewhere, for a deployment with `notifications`. */
+function hubDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
+  const notifications = (deployment as CloudflareDeployment | undefined)?.notifications;
+  if (!notifications) return undefined;
+  return {
+    binding: notifications.binding ?? DEFAULT_HUB_BINDING,
+    className: notifications.className ?? DEFAULT_HUB_CLASS,
+  };
+}
+
 /** The store Durable Object of a deployment whose `storage` names one. */
 function storeDurableObject(deployment?: DeploymentTarget): DurableObjectClassBinding | undefined {
   const durableObject = (deployment as CloudflareDeployment | undefined)?.storage?.durableObject;
@@ -118,13 +135,18 @@ function storeDurableObject(deployment?: DeploymentTarget): DurableObjectClassBi
   };
 }
 
-function durableObjectsOf(deployment?: DeploymentTarget): DurableObjectClassBinding[] {
-  return [
-    sessionsDurableObject(deployment),
-    authStoreDurableObject(deployment),
-    runsDurableObject(deployment),
-    storeDurableObject(deployment),
-  ].filter((durableObject): durableObject is DurableObjectClassBinding => durableObject !== undefined);
+/** The Durable Object classes that the Worker exports, each with the option that asks for it. */
+function durableObjectsOf(deployment?: DeploymentTarget): Array<DurableObjectClassBinding & { option: string }> {
+  const durableObjects = {
+    sessions: sessionsDurableObject(deployment),
+    authStore: authStoreDurableObject(deployment),
+    runs: runsDurableObject(deployment),
+    notifications: hubDurableObject(deployment),
+    'storage.durableObject': storeDurableObject(deployment),
+  };
+  return Object.entries(durableObjects).flatMap(([option, durableObject]) =>
+    durableObject ? [{ option: `deployments[].${option}`, ...durableObject }] : [],
+  );
 }
 
 /** The KV namespace and D1 database bindings of a deployment's `storage`. */
@@ -151,18 +173,30 @@ function storageBindingsOf(deployment?: DeploymentTarget): StorageBinding[] {
   return bindings;
 }
 
-/** `content` with the Durable Object, KV namespace and D1 database bindings the deployment needs. */
+function clockOf(deployment?: DeploymentTarget): CloudflareDeployment['clock'] {
+  return (deployment as CloudflareDeployment | undefined)?.clock;
+}
+
+/** The expression of the Cron Trigger that calls the clock of the deployment. */
+function clockCronOf(deployment?: DeploymentTarget): string | undefined {
+  const clock = clockOf(deployment);
+  return clock && (clock.cron ?? DEFAULT_CLOCK_CRON);
+}
+
+/** `content` with the Durable Object, KV namespace and D1 database bindings, and the Cron Trigger the deployment needs. */
 function withWorkerBindings(content: string, deployment?: DeploymentTarget): string {
   const withBindings = addStorageBindings(
     addDurableObjectBindings(content, durableObjectsOf(deployment)),
     storageBindingsOf(deployment),
   );
-  return addCpuLimit(withBindings, (deployment as CloudflareDeployment | undefined)?.runs?.cpuMs);
+  const withCronTrigger = addCronTrigger(withBindings, clockCronOf(deployment));
+  return addCpuLimit(withCronTrigger, (deployment as CloudflareDeployment | undefined)?.runs?.cpuMs);
 }
 
-/** Whether the deployment uses `@frontmcp/edge`: sessions, the auth store, background runs, or Cloudflare stores. */
+/** Whether the deployment uses `@frontmcp/edge`: sessions, the auth store, background runs, the clock, or Cloudflare stores. */
 function usesEdge(deployment?: DeploymentTarget): boolean {
-  return durableObjectsOf(deployment).length > 0 || storageBindingsOf(deployment).length > 0;
+  const hasBindings = durableObjectsOf(deployment).length > 0 || storageBindingsOf(deployment).length > 0;
+  return hasBindings || clockOf(deployment) !== undefined;
 }
 
 function isEdgeInstalled(cwd: string): boolean {
@@ -317,14 +351,18 @@ function bridgeEnvToProcess(env) {
     const sessions = sessionsDurableObject(deployment);
     const authStore = authStoreDurableObject(deployment);
     const runs = runsDurableObject(deployment);
+    const hub = hubDurableObject(deployment);
     const store = storeDurableObject(deployment);
     const storageBindings = storageBindingsOf(deployment);
-    if (sessions || authStore || runs || store || storageBindings.length > 0) {
+    const clock = clockOf(deployment);
+    if (usesEdge(deployment)) {
       const sdkImport = optionalPeers.length ? "import { registerOptionalModule } from '@frontmcp/sdk';\n" : '';
       const workerOptions = [
         sessions && `sessions: { binding: '${sessions.binding}' }`,
         authStore && `authStore: { binding: '${authStore.binding}' }`,
+        clock && `clock: ${JSON.stringify(clock)}`,
         runs && `runs: { binding: '${runs.binding}' }`,
+        hub && `notifications: { binding: '${hub.binding}' }`,
         bridgeEnv && 'bridgeEnv: bridgeEnvToProcess',
       ].filter(Boolean);
       const description = [
@@ -334,9 +372,15 @@ function bridgeEnvToProcess(env) {
         authStore &&
           `// The auth store is on (deployments[].authStore): local and remote auth keep\n` +
             `// pending sign-ins and refresh tokens in the Durable Object bound as ${authStore.binding}.\n`,
+        clock &&
+          `// The clock is on (deployments[].clock): the Cron Trigger in wrangler.toml calls scheduled(),\n` +
+            `// which does the work that no request starts.\n`,
         runs &&
           `// Background runs are on (deployments[].runs): each one runs in a Durable Object\n` +
             `// of its own, of the class bound as ${runs.binding}.\n`,
+        hub &&
+          `// Notifications are passed on (deployments[].notifications): the Durable Object bound as\n` +
+            `// ${hub.binding} tells open streams what happens in other isolates and objects.\n`,
         (store || storageBindings.length > 0) &&
           `// Cloudflare stores are on (deployments[].storage): the server's cloudflare-kv,\n` +
             `// cloudflare-d1 and cloudflare-durable-object stores read their bindings from env.\n`,
@@ -347,6 +391,7 @@ function bridgeEnvToProcess(env) {
         sessions && `export const ${sessions.className} = worker.SessionDurableObject;\n`,
         authStore && `export const ${authStore.className} = worker.AuthStoreDurableObject;\n`,
         runs && `export const ${runs.className} = worker.RunDurableObject;\n`,
+        hub && `export const ${hub.className} = worker.HubDurableObject;\n`,
         store && `export const ${store.className} = worker.StorageDurableObject;\n`,
       ]
         .filter(Boolean)
@@ -366,7 +411,7 @@ export default {
   async fetch(request, env, ctx) {
 ${bridgeCall}    return worker.fetch(request, env, ctx);
   },
-};
+${clock ? `  async scheduled(event, env) {\n${bridgeCall}    await worker.scheduled(event, env);\n  },\n` : ''}};
 `;
     }
 
@@ -504,9 +549,19 @@ ${bridgeCall}    if (!handlerPromise) {
     if (usesEdge(info?.deployment)) {
       if (!isEdgeInstalled(info?.cwd ?? process.cwd())) {
         errors.push(
-          `deployments[].sessions, deployments[].authStore, deployments[].runs and deployments[].storage use @frontmcp/edge, ` +
-            `but ${EDGE_PACKAGE} is not installed. Install it: npm install ${EDGE_PACKAGE}`,
+          `deployments[].sessions, deployments[].authStore, deployments[].runs, deployments[].clock and deployments[].storage ` +
+            `use @frontmcp/edge, but ${EDGE_PACKAGE} is not installed. Install it: npm install ${EDGE_PACKAGE}`,
         );
+      }
+      const durableObjects = durableObjectsOf(info?.deployment);
+      for (const className of new Set(durableObjects.map((durableObject) => durableObject.className))) {
+        const options = durableObjects.filter((other) => other.className === className).map(({ option }) => option);
+        if (options.length > 1) {
+          errors.push(
+            `${options.join(' and ')} name one class, "${className}", which the Worker can export only once. ` +
+              'Give each its own `className`.',
+          );
+        }
       }
       if (info?.existingConfig !== undefined) withWorkerBindings(info.existingConfig, info.deployment);
     }
@@ -578,7 +633,8 @@ ${bridgeCall}    if (!handlerPromise) {
       resolveManagedFields(resolveWorkerMain(cwd, outDir), deployment as CloudflareDeployment),
       resolveCompatibilityFlags,
     );
-    return { ...merged, content: withWorkerBindings(merged.content, deployment) };
+    const warnings = [...merged.warnings, ...environmentsWithoutCron(existing, clockCronOf(deployment))];
+    return { warnings, content: withWorkerBindings(merged.content, deployment) };
   },
 
   configFileName: 'wrangler.toml',

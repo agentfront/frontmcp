@@ -8,6 +8,7 @@ import { z } from '@frontmcp/lazy-zod';
 import { setWorkerBindings, type NamespacedStorage } from '@frontmcp/utils';
 
 import { createTestWorkerBindings } from '../../__test-utils__/helpers/cloudflare-stores.helpers';
+import { ServerClock } from '../../clock/server-clock';
 import { App, Job, JobContext, LogLevel, Workflow } from '../../common';
 import { ServerRequestTokens } from '../../common/tokens';
 import { FrontMcpContextStorage } from '../../context/frontmcp-context-storage';
@@ -146,6 +147,45 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
     expect(await store.listAbandonedRuns?.(10)).toEqual([]);
   });
 
+  it("is ended by the clock when nobody reads it and no run starts, with the platform's bindings", async () => {
+    const env = { MAIL: { send: () => undefined } };
+    const seen: unknown[] = [];
+    cleaning = async (job) => void seen.push(job.workerEnv);
+    const clock = new ServerClock({ store: { type } });
+    const config = { info: { name: 'studio', version: '1.0.0' }, apps: [StudioApp], logging: { level: LogLevel.Off } };
+    const instance = await FrontMcpInstance.createForGraph(
+      { ...config, jobs: { enabled: true, store: { type } } },
+      { clock },
+    );
+    const origin = { origin: { serverName: 'studio' } } as Partial<JobRunRecord>;
+    await store.createRun(abandoned('r-unread', origin));
+    await store.createRun(abandoned('r-waits-for-its-retry', { ...origin, state: 'retrying', maxAttempts: 3 }));
+
+    await instance.emitProvidersReady();
+    await clock.tick(env);
+
+    expect(await store.getRun('r-unread')).toMatchObject({ state: 'interrupted' });
+    expect(await store.getRun('r-waits-for-its-retry')).toMatchObject({ state: 'interrupted', attempt: 1 });
+    expect(cleanups).toEqual(['r-unread:interrupt']);
+    expect(seen).toEqual([env]);
+    await instance.shutdown();
+  });
+
+  it('fails the work of the clock when the store does not let it end, once the others were ended', async () => {
+    for (const runId of ['r-stuck', 'r-other']) await store.createRun(abandoned(runId));
+    const { claimRun } = store;
+    jest.spyOn(store, 'claimRun').mockImplementation(async (runId) => {
+      if (runId === 'r-stuck') throw new Error('the database is locked');
+      return claimRun?.call(store, runId) ?? false;
+    });
+    const manager = isolate();
+
+    await expect(manager.endAbandonedRuns()).rejects.toThrow('the database is locked');
+
+    expect(await store.getRun('r-other')).toMatchObject({ state: 'interrupted' });
+    expect(await manager.getStatus('r-stuck')).toMatchObject({ state: 'running' });
+  });
+
   it('gets the cleanup another isolate began and did not finish', async () => {
     const cleanupPending = { runner: { kind: 'inline' as const, id: 'stopped-too', pid: 200 }, since: 5 };
     await store.createRun(abandoned('r3', { state: 'interrupted', cleanupPending }));
@@ -212,6 +252,28 @@ describe.each(['cloudflare-d1', 'cloudflare-durable-object'] as const)('a run wh
     for (let kept = after.shift(); kept; kept = after.shift()) await kept;
     expect(await store.getRun('r7')).toMatchObject({ state: 'interrupted' });
     expect(cleanups).toEqual(['r7:interrupt']);
+  });
+
+  it('is not listed among the running ones once the list ended it', async () => {
+    await store.createRun(abandoned('r1'));
+
+    expect(await isolate().listRuns({ state: 'running' })).toEqual([]);
+    expect(await isolate().listRuns({ state: 'interrupted' })).toEqual([expect.objectContaining({ runId: 'r1' })]);
+  });
+
+  it('is found when its isolate stopped right after it stored the run of a trigger', async () => {
+    const { storage } = store as unknown as { storage: NamespacedStorage };
+    const { set } = storage;
+    const stopping = jest.spyOn(storage, 'set').mockImplementation(async (key, ...rest) => {
+      if (key === 'open:r1') throw new Error('the isolate stopped');
+      return set.call(storage, key, ...rest);
+    });
+    await expect(store.createRunIfAbsent?.(abandoned('r1'))).rejects.toThrow('the isolate stopped');
+    stopping.mockRestore();
+
+    await isolate().endAbandonedRuns();
+
+    expect(await store.getRun('r1')).toMatchObject({ state: 'interrupted' });
   });
 
   it('is found by its runner of now, until it ended', async () => {

@@ -37,6 +37,11 @@ export const MISCONFIGURATION_REMEDIES: Record<string, string> = {
   BACKGROUND_RUNS_UNAVAILABLE:
     'Nothing can run the background tasks this server asks for, so it refuses to start. Set `runs: {}` in the ' +
     'cloudflare entry of `deployments` (or in createEdgeMcp()); the server log says what is missing.',
+  NOTIFICATION_HUB_UNAVAILABLE:
+    'The Worker has no Durable Object for `notifications`, so the server refuses to start. The server log says how to ' +
+    'bind it.',
+  CLOCK_STORE_INVALID:
+    'The Worker cannot use the store of `clock`, so the server refuses to start. The server log says why.',
   // The startup checks: a server whose entries ask for protection nothing gives them does not start.
   UNENFORCED_METADATA:
     'An entry declares a field only a plugin enforces (approval, featureFlag, ...) and no installed plugin that ' +

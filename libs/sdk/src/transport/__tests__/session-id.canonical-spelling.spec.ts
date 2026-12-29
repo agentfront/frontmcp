@@ -363,16 +363,14 @@ describe('session ids are accepted only as the server spelled them', () => {
         )
         .then(answerOf);
 
-    it('answers a DELETE of every other spelling of an id this deployment minted as an unknown id', async () => {
+    it('answers a DELETE of any id as an unknown one, in every spelling: it issues none', async () => {
       const unknown = await del(UNKNOWN_ID);
       expect(unknown).toEqual({ status: 404, body: NOT_FOUND });
 
       for (const mod of [2, 3]) {
         const sessionId = publicSessionIdWithCiphertextLengthMod(mod);
-        // The id itself passes session:verify (a stateless server has no session to end behind it)
-        expect((await del(sessionId)).status).not.toBe(404);
-        for (const alias of [...aliasesOf(sessionId, 1), ...aliasesOf(sessionId, 2)]) {
-          expect(await del(alias)).toEqual(unknown);
+        for (const spelling of [sessionId, ...aliasesOf(sessionId, 1), ...aliasesOf(sessionId, 2)]) {
+          expect(await del(spelling)).toEqual(unknown);
         }
       }
     });
