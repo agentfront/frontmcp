@@ -22,6 +22,7 @@ const parsedPort = parseInt(process.env['PORT'] ?? '3157', 10);
 const port = Number.isNaN(parsedPort) ? 3157 : parsedPort;
 // Where the MCP endpoint is; at the root by default.
 const entryPath = process.env['ENTRY_PATH'];
+const issuer = process.env['LOCAL_ISSUER'];
 
 /** Fixed test secret the verifier checks against (synthetic, not a real key). */
 const EXPECTED_API_KEY = 'sk-test-credentials-secret';
@@ -38,6 +39,7 @@ const NO_CREDENTIAL_KEY_PREFIX = 'sk-test-no-credential-';
   elicitation: { enabled: true },
   auth: {
     mode: 'local',
+    ...(issuer && { local: { issuer } }),
     // The e2e specs sign in with ad-hoc client ids that aren't registered.
     requireRegisteredClients: false,
     allowDefaultPublic: process.env['ALLOW_ANONYMOUS'] === 'true',

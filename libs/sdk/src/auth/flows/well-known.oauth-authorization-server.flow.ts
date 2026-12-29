@@ -28,7 +28,6 @@ import {
   isOrchestratedMode,
   isRemoteMode,
   isTransparentMode,
-  makeWellKnownPaths,
   StageHookOf,
   type FlowPlan,
   type FlowRunOptions,
@@ -38,6 +37,7 @@ import {
 import { FlowInputMissingError } from '../../errors/sdk.errors';
 import { oauthBasePath } from '../../flows/flow.http-path';
 import { dpopAlgorithmsOf, dpopOptionsOf } from '../dpop-binding';
+import { asksForAuthorizationServer } from './well-known-flows';
 
 /**
  * Resolve whether the local-AS Dynamic Client Registration endpoint is active
@@ -166,7 +166,7 @@ const Stage = StageHookOf(name);
 })
 export default class WellKnownAsFlow extends FlowBase<typeof name> {
   static canActivate(request: ServerRequest, scope: ScopeEntry) {
-    return makeWellKnownPaths('oauth-authorization-server', scope.entryPath, scope.routeBase).has(request.path);
+    return asksForAuthorizationServer(request, scope);
   }
 
   @Stage('checkIpFilter')

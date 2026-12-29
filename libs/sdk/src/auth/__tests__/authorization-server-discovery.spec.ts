@@ -36,8 +36,8 @@ afterAll(async () => {
   else process.env['JWT_SECRET'] = previousSecret;
 });
 
-async function serverWith(auth: AuthConfig): Promise<TestFetchServer> {
-  const server = await createTestFetchServer({ info: { name: 'desk', version: '1.0.0' }, apps: [DeskApp], auth });
+async function serverWith(auth: AuthConfig, http?: FrontMcpConfigInput['http']): Promise<TestFetchServer> {
+  const server = await createTestFetchServer({ info: { name: 'desk', version: '1.0.0' }, apps: [DeskApp], auth, http });
   servers.push(server);
   return server;
 }
@@ -103,5 +103,31 @@ describe('authorization server discovery by auth mode', () => {
     expect(metadata.status).toBe(200);
     expect(((await metadata.json()) as Record<string, unknown>)['issuer']).toBe(`http://${HOST}`);
     expect(resource['authorization_servers']).toEqual([`http://${HOST}`]);
+  });
+
+  it.each([
+    ['the origin', `http://${HOST}`],
+    ['the origin with the entry path', `http://${HOST}/mcp`],
+    ['an address behind a proxy path', `http://${HOST}/desk`],
+  ])('local with an entry path: the metadata is where %s as local.issuer leads', async (_label, issuer) => {
+    const server = await serverWith({ mode: 'local', local: { issuer } } as AuthConfig, { entryPath: '/mcp' });
+
+    const resource = await httpGet(server.handler, '/.well-known/oauth-protected-resource/mcp', HOST);
+    const { authorization_servers: named } = (await resource.json()) as { authorization_servers: string[] };
+    expect(named).toEqual([issuer]);
+
+    // RFC 8414 section 3.1: the document's path goes between the host and the path of the issuer
+    const issuerPath = new URL(issuer).pathname.replace(/^\/$/, '');
+    const metadata = await httpGet(server.handler, `/.well-known/oauth-authorization-server${issuerPath}`, HOST);
+    expect(metadata.status).toBe(200);
+    expect(((await metadata.json()) as Record<string, unknown>)['issuer']).toBe(issuer);
+  });
+
+  it('local with an entry path: answers nowhere else', async () => {
+    const auth = { mode: 'local', local: { issuer: `http://${HOST}` } } as AuthConfig;
+    const server = await serverWith(auth, { entryPath: '/mcp' });
+
+    const metadata = await httpGet(server.handler, '/.well-known/oauth-authorization-server/other', HOST);
+    expect(metadata.status).toBe(404);
   });
 });
