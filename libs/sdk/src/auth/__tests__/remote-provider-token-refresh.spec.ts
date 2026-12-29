@@ -4,7 +4,8 @@
  * - once the provider's `expires_in` passes (or comes within `refresh.skewSeconds`), FrontMCP renews
  *   it with the provider's refresh token, unless `refresh.enabled` is false;
  * - when the client refreshes FrontMCP's own token, the provider tokens move to the new token, and stay
- *   with the old refresh token until it is rotated.
+ *   with the old refresh token until it is rotated;
+ * - a link that adds an app gives the new token the provider tokens too.
  *
  * Driven as the client, the browser and the provider reach FrontMCP: DCR, `/oauth/authorize`, the
  * provider's redirect to `/oauth/provider/:id/callback`, then `/oauth/token`.
@@ -13,7 +14,11 @@ import 'reflect-metadata';
 
 import { InMemoryAuthorizationStore, InMemoryOrchestratedTokenStore } from '@frontmcp/auth';
 
-import { createTestFetchServer, type TestFetchServer } from '../../__test-utils__/helpers/mcp-20260728.helpers';
+import {
+  createTestFetchServer,
+  rpc20260728,
+  type TestFetchServer,
+} from '../../__test-utils__/helpers/mcp-20260728.helpers';
 import {
   approveClient,
   authorizePath,
@@ -21,6 +26,7 @@ import {
   disposeServers,
   exchangeCode,
   httpGet,
+  inputValue,
   postForm,
   redirectParams,
   runProviderCallback,
@@ -38,6 +44,16 @@ class ProviderTokenTool extends ToolContext {
 
 @App({ id: 'desk', name: 'Desk', tools: [ProviderTokenTool] })
 class DeskApp {}
+
+@Tool({ name: 'list_tasks', inputSchema: {} })
+class ListTasksTool extends ToolContext {
+  async execute() {
+    return { tasks: [] };
+  }
+}
+
+@App({ id: 'tasks', name: 'Tasks', tools: [ListTasksTool] })
+class TasksApp {}
 
 const IDP = 'https://idp.example.com';
 const REDIRECT_URI = 'http://127.0.0.1:5555/cb';
@@ -90,7 +106,7 @@ afterEach(() => {
 async function remoteServer(extra: Record<string, unknown> = {}): Promise<TestFetchServer> {
   const server = await createTestFetchServer({
     info: { name: 'remote-desk', version: '1.0.0' },
-    apps: [DeskApp],
+    apps: [DeskApp, TasksApp],
     auth: {
       mode: 'remote',
       provider: IDP,
@@ -107,6 +123,7 @@ async function remoteServer(extra: Record<string, unknown> = {}): Promise<TestFe
 /** Sign in through the provider; returns FrontMCP's tokens and the MCP client's id. */
 async function signIn(
   server: TestFetchServer,
+  params: Record<string, string> = {},
 ): Promise<{ clientId: string; accessToken: string; refreshToken: string }> {
   const registration = await server.handler(
     new Request(`http://${HOST}/oauth/register`, {
@@ -118,7 +135,13 @@ async function signIn(
   const clientId = String(((await registration.json()) as Record<string, unknown>)['client_id']);
   const authorize = await httpGet(
     server.handler,
-    authorizePath({ client_id: clientId, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'client-state' }),
+    authorizePath({
+      client_id: clientId,
+      redirect_uri: REDIRECT_URI,
+      scope: 'openid',
+      state: 'client-state',
+      ...params,
+    }),
     HOST,
   );
   const providerState = redirectParams(authorize).get('state') ?? '';
@@ -311,6 +334,30 @@ describe('remote mode keeps the provider token available', () => {
 
     expect(await slow).toMatchObject({ error: 'invalid_grant' });
     expect(await providerToken(server, latest)).toBe('provider-access-1');
+  });
+
+  it('gives the provider tokens to the token a link that adds an app leads to', async () => {
+    const server = await remoteServer({ incrementalAuth: { enabled: true } });
+    const { clientId, accessToken } = await signIn(server, { apps: 'desk' });
+    const headers = { host: HOST, authorization: `Bearer ${accessToken}` };
+    const { message } = await rpc20260728(
+      server.handler,
+      'tools/call',
+      { name: 'list_tasks', arguments: {} },
+      { headers },
+    );
+    const { _meta } = message.result as { _meta: Record<string, unknown> };
+    const link = new URL(String(_meta['authUrl']), `http://${HOST}`).searchParams;
+
+    const client = { client_id: clientId, redirect_uri: REDIRECT_URI, scope: 'openid', state: 'client-state' };
+    const page = await httpGet(server.handler, authorizePath({ ...Object.fromEntries(link), ...client }), HOST);
+    const pendingAuthId = inputValue(await page.text(), 'pending_auth_id') ?? '';
+    const added = await postForm(server.handler, '/oauth/callback', { pending_auth_id: pendingAuthId }, HOST);
+    const code = redirectParams(added).get('code') ?? '';
+    const expanded = await exchangeCode(server.handler, { code, clientId, redirectUri: REDIRECT_URI }, HOST);
+
+    expect(await providerToken(server, String(expanded.body['access_token']))).toBe('provider-access-1');
+    expect(await providerToken(server, accessToken)).toBe('provider-access-1');
   });
 
   describe('with a token store that cannot copy tokens', () => {

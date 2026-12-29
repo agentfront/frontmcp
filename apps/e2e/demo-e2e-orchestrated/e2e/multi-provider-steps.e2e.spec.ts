@@ -1,7 +1,7 @@
 /**
  * E2E: `incrementalAuth.showAllAppsAtOnce: false` on the multi-provider server. The sign-in asks about GitHub,
  * then Slack, one page each; Slack is skipped, the last step carries the email, and the sign-in goes on to GitHub
- * as the one-page picker's would.
+ * as the one-page picker's would. The GitHub token of a sign-in stays readable after a link adds another app to it.
  */
 import { signIncrementalAuthTicket } from '@frontmcp/auth';
 import { expect, MockOAuthServer, test, TestTokenFactory } from '@frontmcp/testing';
@@ -52,10 +52,8 @@ test.describe('Step-by-step provider picker E2E', () => {
     return html.match(new RegExp(`name="${name}" value="([^"]+)"`))?.[1] ?? '';
   }
 
-  test('asks about each provider on its own page and goes on to the one linked', async ({ server }) => {
-    const { generatePkcePair } = await import('@frontmcp/utils');
-    const { codeChallenge } = await generatePkcePair();
-    const authorizeUrl = new URL(`${server.info.baseUrl}/oauth/authorize`);
+  function openAuthorize(baseUrl: string, codeChallenge: string, params: Record<string, string>): Promise<Response> {
+    const authorizeUrl = new URL(`${baseUrl}/oauth/authorize`);
     authorizeUrl.search = new URLSearchParams({
       response_type: 'code',
       client_id: 'e2e-client',
@@ -64,9 +62,14 @@ test.describe('Step-by-step provider picker E2E', () => {
       code_challenge_method: 'S256',
       scope: 'openid',
       state: 'e2e-state',
+      ...params,
     }).toString();
+    return browserFetch(authorizeUrl.toString(), { redirect: 'manual' });
+  }
 
-    const first = await browserFetch(authorizeUrl.toString(), { redirect: 'manual' });
+  /** Links GitHub and skips Slack, one page each; the answer of the last page. */
+  async function linkGithubOnly(baseUrl: string, codeChallenge: string, params: Record<string, string> = {}) {
+    const first = await openAuthorize(baseUrl, codeChallenge, params);
     const firstHtml = await first.text();
     expect(first.status).toBe(200);
     expect(firstHtml).toContain('Step 1 of 2');
@@ -75,7 +78,7 @@ test.describe('Step-by-step provider picker E2E', () => {
     const csrf = field(firstHtml, 'csrf');
 
     const answer = (step: string, action: string, extra: Record<string, string> = {}) =>
-      browserFetch(`${server.info.baseUrl}/oauth/callback`, {
+      browserFetch(`${baseUrl}/oauth/callback`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -96,7 +99,14 @@ test.describe('Step-by-step provider picker E2E', () => {
     expect(secondHtml).toContain('Authorize slack');
     expect(secondHtml).toContain('name="email"');
 
-    const toProvider = await answer('1', 'skip', { email: 'user@example.com' });
+    return answer('1', 'skip', { email: 'user@example.com' });
+  }
+
+  test('asks about each provider on its own page and goes on to the one linked', async ({ server }) => {
+    const { generatePkcePair } = await import('@frontmcp/utils');
+    const { codeChallenge } = await generatePkcePair();
+
+    const toProvider = await linkGithubOnly(server.info.baseUrl, codeChallenge);
 
     expect(toProvider.status).toBe(302);
     expect(toProvider.headers.get('location')).toContain(githubServer.info.issuer);
@@ -111,20 +121,7 @@ test.describe('Step-by-step provider picker E2E', () => {
     const { generatePkcePair } = await import('@frontmcp/utils');
     codeChallenge ??= (await generatePkcePair()).codeChallenge;
     const ticket = signIncrementalAuthTicket({ sub: 'user-1', appId: 'github', ...provenance }, JWT_SECRET);
-    const authorizeUrl = new URL(`${baseUrl}/oauth/authorize`);
-    authorizeUrl.search = new URLSearchParams({
-      response_type: 'code',
-      client_id: 'e2e-client',
-      redirect_uri: 'http://127.0.0.1:65000/callback',
-      code_challenge: codeChallenge,
-      code_challenge_method: 'S256',
-      scope: 'openid',
-      state: 'e2e-state',
-      mode: 'incremental',
-      app: 'github',
-      ticket,
-    }).toString();
-    const page = await browserFetch(authorizeUrl.toString(), { redirect: 'manual' });
+    const page = await openAuthorize(baseUrl, codeChallenge, { mode: 'incremental', app: 'github', ticket });
     expect(page.status).toBe(200);
     return page.text();
   }
@@ -142,18 +139,9 @@ test.describe('Step-by-step provider picker E2E', () => {
     expect(html).toContain('Authorization Required');
   });
 
-  test('adds the app through GitHub for the user of the ticket, and names nobody in the sign-in cookie', async ({
-    server,
-  }) => {
-    const { generatePkcePair } = await import('@frontmcp/utils');
-    const { codeVerifier, codeChallenge } = await generatePkcePair();
-    const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server' }, codeChallenge);
-    const baseUrl = server.info.baseUrl;
-    let current = `${baseUrl}/oauth/callback?${new URLSearchParams({
-      pending_auth_id: field(html, 'pending_auth_id'),
-      federated: 'true',
-      providers: 'github',
-    })}`;
+  /** Walks from `start` to the client as the browser does, answering the consent screen with `consent`; its token and the cookies set. */
+  async function tokenFrom(baseUrl: string, start: string, codeVerifier: string, consent: [string, string][]) {
+    let current = start;
     let form: URLSearchParams | undefined;
     let clientCode: string | undefined;
     const cookiesSet: string[] = [];
@@ -174,16 +162,11 @@ test.describe('Step-by-step provider picker E2E', () => {
       if (current.startsWith(baseUrl)) cookiesSet.push(...res.headers.getSetCookie());
       const location = res.headers.get('location');
       if (!location) {
-        // The consent screen of this server: submit the GitHub tool, and link GitHub with it
+        // The consent screen of this server
         const page = await res.text();
         expect(res.status).toBe(200);
         const action = page.match(/<form[^>]*action="([^"]+)"/)?.[1] ?? '/oauth/callback';
-        form = new URLSearchParams({
-          consent_submitted: '1',
-          tools: 'github-repos',
-          federated: 'true',
-          providers: 'github',
-        });
+        form = new URLSearchParams([['consent_submitted', '1'], ...consent]);
         for (const [, name, value] of page.matchAll(
           /<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g,
         )) {
@@ -198,7 +181,6 @@ test.describe('Step-by-step provider picker E2E', () => {
     }
 
     expect(clientCode).toBeDefined();
-    expect(cookiesSet.some((cookie) => cookie.startsWith('frontmcp_browser='))).toBe(false);
     const token = await browserFetch(`${baseUrl}/oauth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -212,6 +194,29 @@ test.describe('Step-by-step provider picker E2E', () => {
     });
     expect(token.status).toBe(200);
     const accessToken = ((await token.json()) as { access_token: string }).access_token;
+    return { accessToken, cookiesSet };
+  }
+
+  test('adds the app through GitHub for the user of the ticket, and names nobody in the sign-in cookie', async ({
+    server,
+  }) => {
+    const { generatePkcePair } = await import('@frontmcp/utils');
+    const { codeVerifier, codeChallenge } = await generatePkcePair();
+    const html = await incrementalPage(server.info.baseUrl, { subjectOrigin: 'server' }, codeChallenge);
+    const baseUrl = server.info.baseUrl;
+    const start = `${baseUrl}/oauth/callback?${new URLSearchParams({
+      pending_auth_id: field(html, 'pending_auth_id'),
+      federated: 'true',
+      providers: 'github',
+    })}`;
+
+    const { accessToken, cookiesSet } = await tokenFrom(baseUrl, start, codeVerifier, [
+      ['tools', 'github-repos'],
+      ['federated', 'true'],
+      ['providers', 'github'],
+    ]);
+
+    expect(cookiesSet.some((cookie) => cookie.startsWith('frontmcp_browser='))).toBe(false);
     const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString()) as Record<
       string,
       unknown
@@ -219,4 +224,51 @@ test.describe('Step-by-step provider picker E2E', () => {
     expect(claims['sub']).toBe('user-1');
     expect(claims['authorized_apps']).toContain('github');
   });
+
+  const linkCases: [string, [string, string][]][] = [
+    ['no provider', []],
+    [
+      'Slack',
+      [
+        ['federated', 'true'],
+        ['providers', 'slack'],
+      ],
+    ],
+  ];
+  for (const [linked, linkFields] of linkCases) {
+    test(`keeps the GitHub token readable after a link that links ${linked} adds an app`, async ({ server }) => {
+      const { generatePkcePair } = await import('@frontmcp/utils');
+      const baseUrl = server.info.baseUrl;
+      const tools: [string, string][] = [
+        ['tools', 'github-repos'],
+        ['tools', 'create-task'],
+      ];
+      const first = await generatePkcePair();
+      const toGithub = await linkGithubOnly(baseUrl, first.codeChallenge, { apps: 'github' });
+      const start = toGithub.headers.get('location') ?? '';
+      const { accessToken } = await tokenFrom(baseUrl, start, first.codeVerifier, tools);
+      const client = await server.createClient({ token: accessToken });
+      const denied = await client.tools.call('create-task', { title: 'needs Tasks' });
+      await client.disconnect();
+      const ticket = new URL(String(denied.raw._meta?.['authUrl']), baseUrl).searchParams.get('ticket') ?? '';
+      expect(ticket).not.toBe('');
+
+      const second = await generatePkcePair();
+      const page = await (await openAuthorize(baseUrl, second.codeChallenge, { ticket })).text();
+      expect(page).toContain('Authorization Required');
+      const pendingAuthId = field(page, 'pending_auth_id');
+      const link = new URLSearchParams([['pending_auth_id', pendingAuthId], ...linkFields]);
+      const callback = `${baseUrl}/oauth/callback?${link}`;
+      const expanded = await tokenFrom(baseUrl, callback, second.codeVerifier, [...tools, ...linkFields]);
+
+      const expandedClient = await server.createClient({ token: expanded.accessToken });
+      try {
+        expect(await expandedClient.tools.call('create-task', { title: 'now allowed' })).toBeSuccessful();
+        const repos = await expandedClient.tools.call('github-repos', { limit: 1 });
+        expect(repos.json<{ tokenReceived: boolean }>().tokenReceived).toBe(true);
+      } finally {
+        await expandedClient.disconnect();
+      }
+    });
+  }
 });

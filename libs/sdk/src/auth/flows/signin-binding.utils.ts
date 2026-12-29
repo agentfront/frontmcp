@@ -10,11 +10,13 @@ import {
   connectPageOpensIn,
   createSigninBinding,
   credentialUserOwner,
+  isSameOwner,
   readBrowserSignins,
   SIGNIN_BINDING_MAX_AGE_SECONDS,
   signinBindingCookieName,
   signinBindingMatches,
   tokenTenantOf,
+  type ExistingGrant,
   type SigninBinding,
   type TokenTenantOptions,
   type UserStoreOwner,
@@ -148,6 +150,17 @@ export function signedInOwnerOf(
     ...(tenantId !== undefined && { issuer: principalIssuer ?? localAuth.issuerFor(request), tenantId }),
     principalIssuer: principalIssuer ?? localAuth.userStoreIssuer,
   });
+}
+
+/**
+ * Where the provider tokens of the grant an "authorize this app" link expands are kept, when `signedIn` is the user who
+ * holds it, with their issuer and tenant; undefined for anyone else, whose token gets none of them.
+ */
+export function expandedAuthorizationId(
+  grant: ExistingGrant | undefined,
+  signedIn: UserStoreOwner,
+): string | undefined {
+  return grant && isSameOwner(grant.owner, signedIn) ? grant.authorizationId : undefined;
 }
 
 /**

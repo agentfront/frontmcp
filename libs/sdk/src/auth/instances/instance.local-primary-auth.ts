@@ -2010,8 +2010,12 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       grantTimesOf(codeRecord),
     );
 
-    // Migrate tokens from pending to real authorization ID (for federated auth)
+    // A grant that expands another one keeps its provider tokens; those of a provider linked again replace them
     let providerTokensId: string | undefined;
+    if (codeRecord.existingAuthorizationId) {
+      providerTokensId = await this.copyProviderTokens(codeRecord.existingAuthorizationId, accessToken);
+    }
+    // Migrate tokens from pending to real authorization ID (for federated auth)
     if (codeRecord.pendingAuthId && codeRecord.federatedLoginUsed) {
       providerTokensId = await this.moveProviderTokens(`pending:${codeRecord.pendingAuthId}`, accessToken);
     }
@@ -2168,7 +2172,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
 
   /**
    * Copy the upstream provider tokens stored under `fromAuthorizationId` to the authorization id of
-   * `accessToken`. Returns that id, or undefined when the store cannot copy (the refresh then moves them)
+   * `accessToken`. Returns that id, or undefined when the store cannot copy (a refresh then moves them)
    * or the copy failed (the token is issued without them, and the next refresh copies them again).
    */
   private async copyProviderTokens(fromAuthorizationId: string, accessToken: string): Promise<string | undefined> {
@@ -2994,6 +2998,8 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
     federatedLoginUsed?: boolean;
     // Token migration ID (for federated auth)
     pendingAuthId?: string;
+    /** The authorization id of the same user's and client's grant the code expands: the new token gets its provider tokens. */
+    existingAuthorizationId?: string;
     // Progressive/Incremental authorization: granted app-id set (embedded as the
     // `authorized_apps` claim). Only set when incrementalAuth is enabled.
     authorizedAppIds?: string[];
@@ -3024,6 +3030,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
       federatedLoginUsed: params.federatedLoginUsed,
       // Token migration ID (for federated auth)
       pendingAuthId: params.pendingAuthId,
+      existingAuthorizationId: params.existingAuthorizationId,
       // Progressive/Incremental authorization: granted app-id set.
       authorizedAppIds: params.authorizedAppIds,
       // Custom claims from a local authenticate() verifier (Checkpoint 3a)

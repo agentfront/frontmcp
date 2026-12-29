@@ -989,6 +989,10 @@ export default class OauthAuthorizeFlow extends FlowBase<typeof name> {
       targetAppId: effectiveIncremental ? targetAppId : undefined,
       targetToolId: effectiveIncremental ? targetToolId : undefined,
       existingSessionId,
+      existingGrant:
+        effectiveIncremental && incrementalTicket?.authorizationId
+          ? { authorizationId: incrementalTicket.authorizationId, owner: incrementalAuthTicketOwner(incrementalTicket) }
+          : undefined,
       priorAuthorizedAppIds: effectivePriorAppIds,
       // Federated Login State
       federatedLogin,

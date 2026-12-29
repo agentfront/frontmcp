@@ -11,6 +11,7 @@ import { randomUUID, sha256Base64url } from '@frontmcp/utils';
 
 import { assertNamesNoGrantEntry } from '../assertion-grants/assertion-grants.tokens';
 import { AuthFlowError } from '../errors/auth-internal.errors';
+import type { UserStoreOwner } from '../utils/user-store-owner';
 import { AuthorizationRowNames, type AuthorizationKeyHashSecret } from './authorization-row-names';
 import { grantEndsAt, grantTimesAt, grantTimesOf, type GrantTimes } from './grant-times';
 
@@ -84,6 +85,8 @@ export interface AuthorizationCodeRecord {
   federatedLoginUsed?: boolean;
   /** Pending auth ID for token migration (federated login) */
   pendingAuthId?: string;
+  /** The authorization id of the same user's grant this code expands: its provider tokens are copied to the new token. */
+  existingAuthorizationId?: string;
   /**
    * Progressive/Incremental authorization: the app IDs this code grants access
    * to. Embedded as the `authorized_apps` claim in the minted token (which
@@ -136,6 +139,14 @@ export interface FederatedLoginStateRecord {
   providerUserData?: Record<string, { email?: string; name?: string; sub?: string }>;
 }
 
+/** The grant an "authorize this app" link expands, as its ticket names it. */
+export interface ExistingGrant {
+  /** The authorization id its provider tokens are kept under */
+  authorizationId: string;
+  /** The user who holds it, with their issuer and tenant */
+  owner: UserStoreOwner;
+}
+
 /**
  * Pending authorization request (before user authenticates)
  */
@@ -186,8 +197,8 @@ export interface PendingAuthorizationRecord {
   targetToolId?: string;
   /** Existing session ID for incremental auth (to expand the token vault) */
   existingSessionId?: string;
-  /** Existing authorization ID to expand */
-  existingAuthorizationId?: string;
+  /** The grant to expand; its provider tokens go to the new token only when its owner is who signs in. */
+  existingGrant?: ExistingGrant;
   /**
    * App IDs the client already holds a grant for (its prior `authorized_apps`
    * claim), carried forward on an incremental authorize so the minted token's
@@ -339,6 +350,7 @@ export const authorizationCodeRecordSchema = z.object({
   consentEnabled: z.boolean().optional(),
   federatedLoginUsed: z.boolean().optional(),
   pendingAuthId: z.string().optional(),
+  existingAuthorizationId: z.string().optional(),
   // Progressive/Incremental authorization: granted app-id set.
   authorizedAppIds: z.array(z.string()).optional(),
   // Custom claims from a local authenticate() verifier (Checkpoint 3a).
@@ -369,6 +381,7 @@ export interface CreateCodeRecordParams {
   federatedLoginUsed?: boolean;
   // Token migration ID (for federated auth)
   pendingAuthId?: string;
+  existingAuthorizationId?: string;
   // Progressive/Incremental authorization: granted app-id set.
   authorizedAppIds?: string[];
   // Custom claims from a local authenticate() verifier (Checkpoint 3a).
@@ -399,7 +412,7 @@ export interface CreatePendingRecordParams {
   targetAppId?: string;
   targetToolId?: string;
   existingSessionId?: string;
-  existingAuthorizationId?: string;
+  existingGrant?: ExistingGrant;
   // Prior authorized app IDs to carry forward on an incremental authorize.
   priorAuthorizedAppIds?: string[];
   // Federated Login State
@@ -511,6 +524,7 @@ export function buildCodeRecord(params: CreateCodeRecordParams): AuthorizationCo
     consentEnabled: params.consentEnabled,
     federatedLoginUsed: params.federatedLoginUsed,
     pendingAuthId: params.pendingAuthId,
+    ...(params.existingAuthorizationId !== undefined && { existingAuthorizationId: params.existingAuthorizationId }),
     authorizedAppIds: params.authorizedAppIds,
     customClaims: params.customClaims,
     clientAuthMethod: params.clientAuthMethod,
@@ -541,7 +555,7 @@ export function buildPendingRecord(params: CreatePendingRecordParams): PendingAu
     targetAppId: params.targetAppId,
     targetToolId: params.targetToolId,
     existingSessionId: params.existingSessionId,
-    existingAuthorizationId: params.existingAuthorizationId,
+    ...(params.existingGrant && { existingGrant: params.existingGrant }),
     priorAuthorizedAppIds: params.priorAuthorizedAppIds,
     federatedLogin: params.federatedLogin,
     consent: params.consent,

@@ -37,6 +37,7 @@ export type {
   PkceChallenge,
   AuthorizationCodeRecord,
   SubjectOrigin,
+  ExistingGrant,
   PendingAuthorizationRecord,
   RefreshTokenRecord,
   ConsentStateRecord,

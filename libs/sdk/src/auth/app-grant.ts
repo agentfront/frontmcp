@@ -1,6 +1,7 @@
 // auth/app-grant.ts
 import {
   credentialUserOwner,
+  deriveAuthorizationId,
   grantTimesOfToken,
   isAssertionGrantToken,
   namesGrantToExpand,
@@ -181,6 +182,7 @@ function mintIncrementalTicket(
       ...(subjectOrigin !== undefined && { subjectOrigin }),
       owner,
       ...(clientId !== undefined && { clientId }),
+      ...(authInfo?.token && { authorizationId: deriveAuthorizationId(authInfo.token) }),
       appId,
       toolId,
       audience: incrementalTicketAudience(scope),
