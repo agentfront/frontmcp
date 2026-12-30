@@ -57,7 +57,7 @@ describe('ToolUIRegistry compiled widgets (#681)', () => {
     }
     const uiConfig = { template: WeatherCard };
 
-    await registry.compileLeanWidgetAsync({ toolName: 'react_weather', uiConfig, template: WeatherCard });
+    await registry.compileStaticWidgetAsync({ toolName: 'react_weather', uiConfig, template: WeatherCard });
     for (let call = 0; call < 3; call++) {
       await registry.renderAndRegisterAsync({ toolName: 'react_weather', input: {}, output: { call }, uiConfig });
     }
@@ -67,7 +67,7 @@ describe('ToolUIRegistry compiled widgets (#681)', () => {
     expect(componentWarnings[0][0]).toContain('react_weather');
   });
 
-  it('warns at startup for an inline-mode tool whose lean shell never renders the template (#769)', async () => {
+  it('warns at startup for an inline-mode tool whose page never renders the template (#769)', async () => {
     const warn = jest.fn();
     const registry = new ToolUIRegistry(undefined, { logger: { warn } });
     class InlineCard {
@@ -79,7 +79,7 @@ describe('ToolUIRegistry compiled widgets (#681)', () => {
 
     await registry.load();
     registry.checkTemplate('inline_card', InlineCard);
-    await registry.compileLeanWidgetAsync({ toolName: 'inline_card', uiConfig });
+    await registry.compileCallPageShell('inline_card', uiConfig);
     const componentWarningsAtStartup = warn.mock.calls.filter(([message]) =>
       String(message).includes('React component'),
     );

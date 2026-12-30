@@ -8,7 +8,7 @@ description: |
   timeout), auth providers (single / multi / vault), availability constraints
   (`availableWhen`), elicitation (`this.elicit`), interactive UI widgets via `@Tool({ ui })`
   (MCP Apps / SEP-1865 — including `.tsx` FileSource, CSP, `window.FrontMcpBridge`,
-  host-detect `resourceMode`), annotations (`readOnlyHint` / `destructiveHint` / …),
+  `resourceMode`), annotations (`readOnlyHint` / `destructiveHint` / …),
   `examples` metadata, registration in `@App({ tools })`, and per-tool unit testing.
 
   Does NOT cover:
@@ -99,18 +99,18 @@ For everything else — resources, prompts, agents, jobs, workflows, adapters, p
 
 This skill ALWAYS applies these defaults — never opt out without an audited reason:
 
-| Default                                                                          | Source                                                                                                     | What it enforces                                                                                                 |
-| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **`inputSchema` is a Zod raw shape** (with Zod)                                  | [`rules/input-schema-is-raw-shape.md`](./rules/input-schema-is-raw-shape.md)                               | Plain object mapping field → Zod type. Framework wraps internally. Never `z.object(...)` at the top level.       |
-| **`outputSchema` is always defined**                                             | [`rules/always-define-output-schema.md`](./rules/always-define-output-schema.md)                           | Prevents data leaks, enables CodeCall chaining, gives compile-time type safety.                                  |
-| **`execute()` types are derived from the schemas**                               | [`rules/derive-execute-types.md`](./rules/derive-execute-types.md)                                         | `ToolInputOf<>` / `ToolOutputOf<>` over the hoisted schemas. Schema is the single source of truth.               |
-| **`class MyTool extends ToolContext`** — no generics                             | [`rules/no-toolcontext-generics.md`](./rules/no-toolcontext-generics.md)                                   | Types are auto-inferred from `@Tool`. Explicit generics are redundant and forbidden.                             |
-| **Tool names are `snake_case`**                                                  | [`rules/snake-case-tool-names.md`](./rules/snake-case-tool-names.md)                                       | MCP protocol convention. `get_weather`, not `getWeather`.                                                        |
-| **No `try/catch` around `execute()`**                                            | [`rules/no-try-catch-around-execute.md`](./rules/no-try-catch-around-execute.md)                           | The framework's flow catches and formats errors. Wrapping defeats it.                                            |
-| **`this.fail(new McpError(…))` for business errors**                             | [`rules/use-this-fail-for-business-errors.md`](./rules/use-this-fail-for-business-errors.md)               | Triggers the error flow with proper JSON-RPC codes. Raw `throw` skips it.                                        |
-| **Register tools in `@App({ tools })`**                                          | [`rules/register-in-app.md`](./rules/register-in-app.md)                                                   | Apps own modularity and lifecycle. Top-level `@FrontMcp({ tools })` is the simple-server escape hatch.           |
-| **`.tsx` widget paths use `fileURLToPath(new URL('./x.tsx', import.meta.url))`** | [`rules/widget-paths-anchor-with-import-meta-url.md`](./rules/widget-paths-anchor-with-import-meta-url.md) | Relative `FileSource` paths resolve against `process.cwd()` — the workaround is mandatory (issue #444).          |
-| **Leave `ui.resourceMode` unset by default**                                     | [`rules/widget-resource-mode-host-detect.md`](./rules/widget-resource-mode-host-detect.md)                 | The framework host-detects: Claude → `'inline'`, others → `'cdn'` (issue #456). Set explicitly only to override. |
+| Default                                                                          | Source                                                                                                     | What it enforces                                                                                              |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **`inputSchema` is a Zod raw shape** (with Zod)                                  | [`rules/input-schema-is-raw-shape.md`](./rules/input-schema-is-raw-shape.md)                               | Plain object mapping field → Zod type. Framework wraps internally. Never `z.object(...)` at the top level.    |
+| **`outputSchema` is always defined**                                             | [`rules/always-define-output-schema.md`](./rules/always-define-output-schema.md)                           | Prevents data leaks, enables CodeCall chaining, gives compile-time type safety.                               |
+| **`execute()` types are derived from the schemas**                               | [`rules/derive-execute-types.md`](./rules/derive-execute-types.md)                                         | `ToolInputOf<>` / `ToolOutputOf<>` over the hoisted schemas. Schema is the single source of truth.            |
+| **`class MyTool extends ToolContext`** — no generics                             | [`rules/no-toolcontext-generics.md`](./rules/no-toolcontext-generics.md)                                   | Types are auto-inferred from `@Tool`. Explicit generics are redundant and forbidden.                          |
+| **Tool names are `snake_case`**                                                  | [`rules/snake-case-tool-names.md`](./rules/snake-case-tool-names.md)                                       | MCP protocol convention. `get_weather`, not `getWeather`.                                                     |
+| **No `try/catch` around `execute()`**                                            | [`rules/no-try-catch-around-execute.md`](./rules/no-try-catch-around-execute.md)                           | The framework's flow catches and formats errors. Wrapping defeats it.                                         |
+| **`this.fail(new McpError(…))` for business errors**                             | [`rules/use-this-fail-for-business-errors.md`](./rules/use-this-fail-for-business-errors.md)               | Triggers the error flow with proper JSON-RPC codes. Raw `throw` skips it.                                     |
+| **Register tools in `@App({ tools })`**                                          | [`rules/register-in-app.md`](./rules/register-in-app.md)                                                   | Apps own modularity and lifecycle. Top-level `@FrontMcp({ tools })` is the simple-server escape hatch.        |
+| **`.tsx` widget paths use `fileURLToPath(new URL('./x.tsx', import.meta.url))`** | [`rules/widget-paths-anchor-with-import-meta-url.md`](./rules/widget-paths-anchor-with-import-meta-url.md) | Relative `FileSource` paths resolve against `process.cwd()` — the workaround is mandatory (issue #444).       |
+| **Leave `ui.resourceMode` unset by default**                                     | [`rules/widget-resource-mode-unset.md`](./rules/widget-resource-mode-unset.md)                             | The page has React in it and shows in every MCP Apps host. `'cdn'` needs a host that allows `https://esm.sh`. |
 
 If a request seems to conflict with an inherited default (e.g., "wrap `inputSchema` in `z.object` to use refinements", or "use `try/catch` to swallow upstream errors"), **stop and ask** — never silently override.
 
@@ -212,7 +212,7 @@ If a request seems to conflict with an inherited default (e.g., "wrap `inputSche
           │                            See: examples/24-tool-with-ui-csp-and-bridge.md
           ├── Served from a URL     → servingMode: 'direct-url' | 'custom-url'
           │                            See: examples/28-tool-with-ui-served-from-a-url.md
-          └── Claude target         → resourceMode is auto-detected; do not set
+          └── ChatGPT, Claude       → nothing to set: the defaults show in MCP Apps hosts
                                        See: references/ui-widgets.md
 
 12. Does it hand off long work to a job?
@@ -269,7 +269,7 @@ Before considering a tool "done":
 - [ ] Business errors use `this.fail(new SomeMcpError(…))`, not raw `throw`
 - [ ] Tool registered in an `@App({ tools })` (or `@FrontMcp({ tools })` for single-app servers)
 - [ ] If `ui:`: `.tsx` widget paths anchored via `fileURLToPath(new URL(...))`
-- [ ] If `ui:`: `ui.resourceMode` left unset (host-detect) unless an explicit override is intentional
+- [ ] If `ui:`: `ui.resourceMode` left unset unless an explicit override is intentional
 - [ ] Unit test in `<name>.tool.spec.ts` covering happy + at least one failure path
 - [ ] Optional: `annotations`, `rateLimit` / `concurrency` / `timeout`, `authProviders`, `availableWhen`, `examples` set when the tool's behavior warrants them
 
@@ -290,7 +290,7 @@ Before considering a tool "done":
 | [`auth-providers.md`](./references/auth-providers.md)                 | `authProviders` string shorthand vs full mapping, scopes, alias, credential vault basics                                                                                                                                 |
 | [`availability.md`](./references/availability.md)                     | `availableWhen` axes (os / runtime / deployment / provider / target / surface / env), `missingAxes`, `isPlatform`; `enabled` and `fileSignal()`, the server's `enabled` map, `onError`, `FEATURE_OFF`, `STALE_TOOL_LIST` |
 | [`elicitation.md`](./references/elicitation.md)                       | `this.elicit`, server-level enable, `ElicitationDisabledError`, accept / decline / cancel                                                                                                                                |
-| [`ui-widgets.md`](./references/ui-widgets.md)                         | `@Tool({ ui })` — template formats, `servingMode`, `resourceMode` host-detect, CSP, ignored options, MCP Apps spec                                                                                                       |
+| [`ui-widgets.md`](./references/ui-widgets.md)                         | `@Tool({ ui })` — template formats, `servingMode`, `resourceMode`, CSP, ignored options, MCP Apps spec                                                                                                                   |
 | [`annotations.md`](./references/annotations.md)                       | `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, `title`                                                                                                                                            |
 | [`idempotency.md`](./references/idempotency.md)                       | `this.idempotencyKey`, `_meta['frontmcp/idempotency-key']`, `idempotent: { ttl }` replay, conflicts, `idempotency.store`                                                                                                 |
 | [`files.md`](./references/files.md)                                   | The MCP files extension (experimental): `fileInput()`, `this.files.get()` / `offer()`, inline and two-call uploads, downloads, `files` option, storage, testing                                                          |
@@ -313,7 +313,7 @@ Before considering a tool "done":
 | [`use-this-fail-for-business-errors.md`](./rules/use-this-fail-for-business-errors.md)               | `this.fail(new McpError(…))` — never raw `throw` for business errors                 |
 | [`register-in-app.md`](./rules/register-in-app.md)                                                   | Register tools in `@App({ tools })` for modularity / lifecycle                       |
 | [`widget-paths-anchor-with-import-meta-url.md`](./rules/widget-paths-anchor-with-import-meta-url.md) | `.tsx` widget paths via `fileURLToPath(new URL(...))` — never bare relative          |
-| [`widget-resource-mode-host-detect.md`](./rules/widget-resource-mode-host-detect.md)                 | Leave `ui.resourceMode` unset — let host detect                                      |
+| [`widget-resource-mode-unset.md`](./rules/widget-resource-mode-unset.md)                             | Leave `ui.resourceMode` unset: React is in the page                                  |
 
 ## Accessing this skill
 

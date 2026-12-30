@@ -1371,8 +1371,25 @@ export class Scope extends ScopeEntry {
    * Extracted from initialize() for readability.
    */
   private async compileUIWidgets(): Promise<void> {
-    const toolsWithUI = this.scopeTools.getTools(true).filter((t) => hasUIConfig(t.metadata));
+    const allTools = this.scopeTools.getTools(true);
+    const listedTools = this.scopeTools.getTools();
+    // Two versions of a tool for different surfaces share a full name, and with it a page: that of the listed one
+    const isBehindListedOne = (tool: ToolEntry): boolean =>
+      !listedTools.includes(tool) && listedTools.some((other) => other.fullName === tool.fullName);
+    const toolsWithUI = allTools.filter((t) => hasUIConfig(t.metadata) && !isBehindListedOne(t));
     if (toolsWithUI.length === 0) return;
+    const sharesName = (tool: ToolEntry, tools: readonly ToolEntry[]): boolean =>
+      tools.some((other) => other !== tool && [other.name, other.fullName].includes(tool.name));
+    // A widget is kept under the name its tool is found by: its own one, or the full name where another tool has it too
+    const widgetNameOf = (tool: ToolEntry): string => (sharesName(tool, allTools) ? tool.fullName : tool.name);
+    const listedNameOf = (tool: ToolEntry): string =>
+      listedTools.includes(tool) && !sharesName(tool, listedTools) ? tool.name : tool.fullName;
+    // `metadata.name`, by which it is also read, and served from a route, where no other tool has that name
+    const plainNameOf = (tool: ToolEntry): string => {
+      const { name } = tool.metadata;
+      const namesOf = (other: ToolEntry) => [other.name, other.fullName, other.metadata.name];
+      return allTools.some((other) => other !== tool && namesOf(other).includes(name)) ? tool.fullName : name;
+    };
 
     const [
       { describeIgnoredUiOptions, describeServingModeDefault },
@@ -1387,8 +1404,9 @@ export class Scope extends ScopeEntry {
 
     for (const tool of toolsWithUI) {
       const resourceUri = tool.metadata.ui?.resourceUri;
-      this.toolUIRegistry.registerTool(tool.metadata.name, typeof resourceUri === 'string' ? resourceUri : undefined, [
-        tool.name,
+      this.toolUIRegistry.registerTool(widgetNameOf(tool), typeof resourceUri === 'string' ? resourceUri : undefined, [
+        listedNameOf(tool),
+        plainNameOf(tool),
         tool.fullName,
       ]);
       this.toolUIRegistry.checkTemplate(tool.metadata.name, tool.metadata.ui?.template, tool.metadata.ui?.uiType);
@@ -1434,11 +1452,11 @@ export class Scope extends ScopeEntry {
     // A 'custom-url' page is not rendered here, so its resource `_meta` (csp, border, domain) is recorded now
     for (const tool of toolsWithUI) {
       const uiConfig = (tool.metadata.ui ?? {}) as Record<string, unknown>;
-      const source = widgetUrlSourceOf(tool.metadata.name, uiConfig, servingModes.get(tool) ?? 'auto');
+      const source = widgetUrlSourceOf(plainNameOf(tool), uiConfig, servingModes.get(tool) ?? 'auto');
       if (!source) continue;
-      this.toolUIRegistry.registerWidgetUrl(tool.metadata.name, source);
+      this.toolUIRegistry.registerWidgetUrl(widgetNameOf(tool), source);
       if (source.servingMode === 'custom-url')
-        this.toolUIRegistry.updateResourceMetaFromConfig(tool.metadata.name, uiConfig);
+        this.toolUIRegistry.updateResourceMetaFromConfig(widgetNameOf(tool), uiConfig);
     }
 
     // Pre-compile the page of widgets served from `ui://` ('static') or from the server's route ('direct-url')
@@ -1460,7 +1478,7 @@ export class Scope extends ScopeEntry {
           }
           try {
             await this.toolUIRegistry.compileStaticWidgetAsync({
-              toolName: tool.metadata.name,
+              toolName: widgetNameOf(tool),
               template: uiConfig.template,
               uiConfig,
             });
@@ -1477,40 +1495,23 @@ export class Scope extends ScopeEntry {
       );
     }
 
-    // Pre-compile lean widget shells for inline mode tools ('auto' serves inline)
+    // The page of a tool whose widget is rendered for each call shows the page the call's result brings
     const inlineTools = toolsWithUI.filter((t) => {
       const mode = servingModes.get(t);
-      return t.metadata.ui && (mode === 'inline' || mode === 'auto') && t.metadata.ui.template;
+      return t.metadata.ui && mode === 'inline' && t.metadata.ui.template;
     });
 
-    if (inlineTools.length > 0) {
-      let inlineCompiledCount = 0;
-      await Promise.all(
-        inlineTools.map(async (tool) => {
-          const uiConfig = tool.metadata.ui;
-          if (!uiConfig) {
-            this.logger.warn(
-              `Skipping lean widget pre-compile for tool "${tool.metadata.name}" due to missing ui config`,
-            );
-            return;
-          }
-          try {
-            await this.toolUIRegistry.compileLeanWidgetAsync({
-              toolName: tool.metadata.name,
-              uiConfig,
-            });
-            inlineCompiledCount++;
-            this.logger.verbose(`Compiled lean widget shell for tool: ${tool.metadata.name}`);
-          } catch (error) {
-            const errorMessage = error instanceof Error ? error.message : String(error);
-            this.logger.error(`Failed to compile lean widget shell for tool "${tool.metadata.name}": ${errorMessage}`);
-          }
-        }),
-      );
-      this.logger.info(
-        `Pre-compiled ${inlineCompiledCount}/${inlineTools.length} lean widget shell(s) for inline mode tools`,
-      );
-    }
+    await Promise.all(
+      inlineTools.map(async (tool) => {
+        const name = widgetNameOf(tool);
+        try {
+          await this.toolUIRegistry.compileCallPageShell(name, { ...tool.metadata.ui });
+        } catch (error) {
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          this.logger.error(`Failed to build the widget page of tool "${name}": ${errorMessage}`);
+        }
+      }),
+    );
   }
 
   /**

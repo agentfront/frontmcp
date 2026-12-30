@@ -26,6 +26,7 @@
 
 import type { ReadResourceResult } from '@frontmcp/protocol';
 import { createDefaultBaseTemplate } from '@frontmcp/uipack/adapters';
+import { MCP_APPS_DISPLAY_MODES } from '@frontmcp/uipack/bridge-runtime';
 import { buildUrlWidgetShell, widgetUrlOrigin } from '@frontmcp/uipack/shell';
 import { trimTrailing } from '@frontmcp/utils';
 
@@ -33,6 +34,9 @@ import type { AIPlatformType } from '../../notification/notification.service';
 import { getUIResourceMimeType } from './ui-render';
 import { isUIResourceUri, parseWidgetUri, type ToolUIRegistry, type UIResourceMeta } from './ui-shared';
 import type { WidgetUrlSource } from './widget-serving';
+
+/** The display modes ChatGPT has, in its own `_meta['openai/ui']`. */
+const CHATGPT_DISPLAY_MODES = ['inline', 'fullscreen'];
 
 /**
  * Result of handling a UI resource request
@@ -117,6 +121,10 @@ function buildResourceMetaForWidget(
   }
   if (meta.prefersBorder !== undefined) ui['prefersBorder'] = meta.prefersBorder;
   if (meta.domain !== undefined) ui['domain'] = meta.domain;
+  if (meta.displayMode !== undefined) {
+    ui['availableDisplayModes'] = MCP_APPS_DISPLAY_MODES;
+    ui['preferredDisplayMode'] = meta.displayMode;
+  }
   // Emit BOTH the nested form (`_meta.ui.csp` — what MCP Apps spec docs use)
   // and the slash form (`_meta['ui/csp']` — what the broader FrontMCP `_meta`
   // convention uses) so hosts on either side resolve it. They're cheap.
@@ -129,6 +137,9 @@ function buildResourceMetaForWidget(
   if (meta.prefersBorder !== undefined) out['openai/widgetPrefersBorder'] = meta.prefersBorder;
   if (meta.domain !== undefined) out['openai/widgetDomain'] = meta.domain;
   if (meta.description !== undefined) out['openai/widgetDescription'] = meta.description;
+  if (meta.displayMode !== undefined && meta.displayMode !== 'pip') {
+    out['openai/ui'] = { availableDisplayModes: CHATGPT_DISPLAY_MODES, preferredDisplayMode: meta.displayMode };
+  }
   return out;
 }
 

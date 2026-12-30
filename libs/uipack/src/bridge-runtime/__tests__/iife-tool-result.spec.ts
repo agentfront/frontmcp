@@ -106,6 +106,26 @@ describe.each([
     expect((frame.bridge as unknown as { getToolInput(): unknown }).getToolInput()).toEqual({ city: 'Paris' });
   });
 
+  it('gives an older ChatGPT data that came while the handshake was waited for', async () => {
+    const openai: Record<string, unknown> = { callTool: () => Promise.resolve({}) };
+    frame = createBridgeFrame({
+      minify,
+      bodyHtml: '<div id="root"></div>',
+      beforeBridge: (win: FrameWindow) => {
+        (win as unknown as { openai: unknown }).openai = openai;
+      },
+    });
+    const received: unknown[] = [];
+    frame.bridge.onToolResult((result) => received.push(result));
+    Object.assign(openai, { toolInput: { city: 'Paris' }, toolOutput: { temp: 18 } });
+    await frame.settle();
+    await frame.fail('ui/initialize');
+
+    expect(received).toEqual([{ temp: 18 }]);
+    expect(frame.bridge.getStructuredContent()).toEqual({ temp: 18 });
+    expect((frame.bridge as unknown as { getToolInput(): unknown }).getToolInput()).toEqual({ city: 'Paris' });
+  });
+
   it('propagates a changed toolInput from openai:set_globals', async () => {
     frame = createBridgeFrame({
       minify,
@@ -119,6 +139,7 @@ describe.each([
       },
     });
     await frame.settle();
+    await frame.fail('ui/initialize');
     const received: unknown[] = [];
     frame.win.addEventListener('tool:input', (e) => received.push((e as CustomEvent).detail.arguments));
 

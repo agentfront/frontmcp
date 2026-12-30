@@ -2,11 +2,11 @@
  * E2E Tests for Widget Rendering Pipeline
  *
  * Verifies that React components using FileSource (`template: { file: '...' }`)
- * are properly bundled with esbuild and served as inline HTML with esm.sh import maps.
+ * are properly bundled with esbuild and served as one HTML page.
  *
  * Tests cover:
  * 1. Widget resource returns HTML with bundled React component
- * 2. Import map uses esm.sh CDN URLs (no local filesystem paths)
+ * 2. React is in the page, which loads no script from another host
  * 3. Tool call returns structuredContent with correct data
  * 4. HTML includes MCP Apps bridge and data injection globals
  * 5. No server filesystem paths leak into client HTML
@@ -33,21 +33,13 @@ test.describe('Widget Rendering Pipeline E2E', () => {
       expect(html).toContain('<!DOCTYPE html>');
     });
 
-    test('should contain esm.sh import map for React dependencies', async ({ mcp }) => {
+    test('should have React in the page, and load no script from another host', async ({ mcp }) => {
       const resource = await mcp.resources.read('ui://widget/react-weather.html');
       const html = resource.text()!;
 
-      // Must have an import map
-      expect(html).toContain('<script type="importmap">');
-
-      // Parse and validate the import map
-      const mapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
-      expect(mapMatch).toBeTruthy();
-      const importMap = JSON.parse(mapMatch![1]);
-
-      // React dependencies must point to esm.sh
-      expect(importMap.imports['react']).toContain('esm.sh');
-      expect(importMap.imports['react-dom/client']).toContain('esm.sh');
+      expect(html).not.toContain('<script type="importmap">');
+      expect(html).not.toMatch(/(from|import)\s*\(?["']https?:/);
+      expect(html).not.toMatch(/<script[^>]+src=/);
     });
 
     test('should contain bundled React component code', async ({ mcp }) => {
@@ -89,19 +81,6 @@ test.describe('Widget Rendering Pipeline E2E', () => {
       expect(html).not.toMatch(/from\s+["'][A-Z]:\\/);
       // No node_modules in import paths
       expect(html).not.toMatch(/from\s+["'][^"']*node_modules/);
-    });
-
-    test('should have React dependencies in esm.sh import map', async ({ mcp }) => {
-      const resource = await mcp.resources.read('ui://widget/react-weather.html');
-      const html = resource.text()!;
-
-      const mapMatch = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
-      expect(mapMatch).toBeTruthy();
-      const importMap = JSON.parse(mapMatch![1]);
-
-      // React must be loaded from esm.sh CDN
-      expect(importMap.imports['react']).toContain('esm.sh');
-      expect(importMap.imports['react-dom/client']).toContain('esm.sh');
     });
 
     test('should bundle @frontmcp/ui from local dist (not esm.sh)', async ({ mcp }) => {

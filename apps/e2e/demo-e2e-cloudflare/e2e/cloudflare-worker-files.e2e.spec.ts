@@ -236,10 +236,13 @@ class LocalWorker {
     return JSON.parse(data ? data.slice('data:'.length) : body) as Reply;
   }
 
-  async pageOf(tool: string, clientName?: string): Promise<string> {
-    const { result } = await this.rpc('tools/call', { name: tool, arguments: { total: 7 } }, clientName);
+  /** The widget's page: the one the call brings, or the one the tool's resource is. */
+  async pageOf(tool: string): Promise<string> {
+    const { result } = await this.rpc('tools/call', { name: tool, arguments: { total: 7 } });
     expect(result?.structuredContent).toEqual({ total: 7 });
-    return result?._meta?.['ui/html'] ?? `no page. Worker log:\n${this.log.join('\n').slice(-3000)}`;
+    const page = result?._meta?.['ui/html'] ?? String(await this.read(`ui://widget/${tool}.html`));
+    if (!page.includes('Waiting for tool output')) return page;
+    return `no page. Worker log:\n${this.log.join('\n').slice(-3000)}`;
   }
 
   async read(uri: string): Promise<Buffer | string | undefined> {
@@ -323,7 +326,6 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
   it('names each file it bundled with its size, and the size of all', () => {
     expect(buildOutput).toMatch(/bundled the files the server names, [\d.]+ kB:/);
     for (const line of [
-      /src\/sales\/report\.widget\.tsx \(widget, React from the CDN\): [\d.]+ kB/,
       /src\/sales\/report\.widget\.tsx \(widget, React in the page\): [\d.]+ kB/,
       /src\/support\/welcome\.widget\.tsx \(widget, React from the CDN, hydrated\): [\d.]+ kB/,
       /src\/skills\/handbook\/assets\/logo\.png \(skill\): [\d.]+ kB/,
@@ -388,16 +390,12 @@ describe('the widget and skill files of a server on Cloudflare Workers (workerd)
       }
     });
 
-    it('gives Claude a page that holds React, and other clients one that loads it', async () => {
-      const [forClaude, forOthers] = [
-        await worker.pageOf('sales.report', 'claude-ai'),
-        await worker.pageOf('sales.report'),
-      ];
+    it('gives a page that has React in it', async () => {
+      const page = await worker.pageOf('sales.report');
 
-      expect(forClaude).toContain('widget of sales');
-      expect(forClaude).not.toContain('type="importmap"');
-      expect(forOthers).toContain('type="importmap"');
-      expect(forClaude.length).toBeGreaterThan(forOthers.length + 100_000);
+      expect(page).toContain('widget of sales');
+      expect(page).not.toContain('type="importmap"');
+      expect(page.length).toBeGreaterThan(150_000);
     });
 
     it('renders a hydrated widget on the server with the data of the call', async () => {

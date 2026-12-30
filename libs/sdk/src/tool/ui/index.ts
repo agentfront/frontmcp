@@ -35,20 +35,13 @@ export function renderToolTemplateAsync(
   input: unknown,
   output: unknown,
   template: unknown,
-  platformType?: string,
 ): Promise<string> {
-  const result = uipackRenderToolTemplate({ toolName, input, output, template, platformType });
+  const result = uipackRenderToolTemplate({ toolName, input, output, template });
   return Promise.resolve(result.html);
 }
 
-export function renderToolTemplate(
-  toolName: string,
-  input: unknown,
-  output: unknown,
-  template: unknown,
-  platformType?: string,
-): string {
-  const result = uipackRenderToolTemplate({ toolName, input, output, template, platformType });
+export function renderToolTemplate(toolName: string, input: unknown, output: unknown, template: unknown): string {
+  const result = uipackRenderToolTemplate({ toolName, input, output, template });
   return result.html;
 }
 

@@ -7,7 +7,10 @@
  * @jest-environment jsdom
  */
 
+import { AdapterRegistry } from '../../core/adapter-registry';
+import { FrontMcpBridge } from '../../core/bridge-factory';
 import { ExtAppsAdapter, ExtAppsNotSupportedError } from '../ext-apps.adapter';
+import { OpenAIAdapter } from '../openai.adapter';
 
 describe('ExtAppsAdapter', () => {
   let adapter: ExtAppsAdapter;
@@ -40,8 +43,8 @@ describe('ExtAppsAdapter', () => {
       expect(adapter.name).toBe('ext-apps (SEP-1865)');
     });
 
-    it('should have priority 80', () => {
-      expect(adapter.priority).toBe(80);
+    it('should come before window.openai', () => {
+      expect(adapter.priority).toBeGreaterThan(new OpenAIAdapter().priority);
     });
 
     it('should have default capabilities', () => {
@@ -116,15 +119,11 @@ describe('ExtAppsAdapter', () => {
         // The critical behavior (Claude markers take precedence) is tested above.
       });
 
-      describe('OpenAI exclusion', () => {
-        it('should return false when openai.canvas exists', () => {
-          (window as any).openai = { canvas: {} };
-          expect(adapter.canHandle()).toBe(false);
-        });
-
-        it('should return false when openai.callTool is a function', () => {
+      describe('ChatGPT', () => {
+        it('should return true in ChatGPT, which has window.openai as well', () => {
           (window as any).openai = { callTool: () => {} };
-          expect(adapter.canHandle()).toBe(false);
+          (window as any).__mcpAppsEnabled = true;
+          expect(adapter.canHandle()).toBe(true);
         });
       });
 
@@ -213,6 +212,172 @@ describe('ExtAppsAdapter', () => {
       sibling.remove();
 
       expect(configured.getStructuredContent()).toBeNull();
+    });
+  });
+
+  describe('the handshake', () => {
+    const HOST = 'https://second.example';
+    let posted: jest.SpyInstance;
+
+    beforeEach(() => {
+      posted = jest.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    /** Starts `started`, and answers its `ui/initialize` as the host. */
+    async function shakeHands(
+      started: ExtAppsAdapter | FrontMcpBridge,
+      answer: Record<string, unknown>,
+    ): Promise<void> {
+      const initialized = started.initialize();
+      await new Promise((resolve) => setTimeout(resolve));
+      const { id } = posted.mock.calls[0][0] as { id: number };
+      window.dispatchEvent(
+        new MessageEvent('message', { data: { jsonrpc: '2.0', id, ...answer }, origin: HOST, source: window.parent }),
+      );
+      await initialized;
+    }
+
+    const sentAfterwards = () => posted.mock.calls.slice(1);
+
+    it.each([
+      ['no configured origin', undefined],
+      ['the origin of the host as the second of two', { trustedOrigins: ['https://first.example', HOST] }],
+    ])('tells the host that the widget is ready, with %s', async (_label, options) => {
+      await shakeHands(new ExtAppsAdapter({ options }), { result: { hostCapabilities: {}, hostContext: {} } });
+
+      const ready = { jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {} };
+      expect(sentAfterwards()).toEqual([[ready, HOST]]);
+    });
+
+    it('does not say so when the host refuses it', async () => {
+      const refused = shakeHands(new ExtAppsAdapter(), { error: { code: -32600, message: 'no' } });
+
+      await expect(refused).rejects.toThrow('handshake failed');
+      expect(sentAfterwards()).toEqual([]);
+    });
+
+    describe('in a page with window.openai', () => {
+      const callTool = jest.fn();
+
+      beforeEach(() => {
+        callTool.mockReset().mockResolvedValue({ result: 'held' });
+        Object.assign(window, { openai: { callTool } });
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+        delete (window as { openai?: unknown }).openai;
+      });
+
+      function bridgeWithBoth(): FrontMcpBridge {
+        const registry = new AdapterRegistry();
+        registry.register('ext-apps', () => Object.assign(new ExtAppsAdapter(), { canHandle: () => true }));
+        registry.register('openai', () => new OpenAIAdapter());
+        return new FrontMcpBridge({}, registry);
+      }
+
+      it('goes on through window.openai when the host does not know the method', async () => {
+        const bridge = bridgeWithBoth();
+
+        await shakeHands(bridge, { error: { code: -32601, message: 'Method not found' } });
+        await bridge.callTool('hold', {});
+
+        expect(bridge.adapterId).toBe('openai');
+        expect(callTool.mock.calls).toEqual([['hold', {}]]);
+      });
+
+      it('calls tools through window.openai when the handshake offers none', async () => {
+        const bridge = bridgeWithBoth();
+
+        await shakeHands(bridge, { result: { hostCapabilities: {}, hostContext: {} } });
+        await bridge.callTool('hold', {});
+
+        expect(bridge.adapterId).toBe('ext-apps');
+        expect(bridge.hasCapability('canCallTools')).toBe(true);
+        expect(callTool.mock.calls).toEqual([['hold', {}]]);
+      });
+
+      it('leaves the tool calls to the host that offers them', async () => {
+        const bridge = bridgeWithBoth();
+
+        await shakeHands(bridge, { result: { hostCapabilities: { serverTools: {} }, hostContext: {} } });
+        void bridge.callTool('hold', {}).catch(() => undefined);
+        bridge.dispose();
+
+        expect(posted.mock.calls.map(([message]) => (message as { method: string }).method)).toContain('tools/call');
+        expect(callTool).not.toHaveBeenCalled();
+      });
+
+      it('fails when the host refuses', async () => {
+        const bridge = bridgeWithBoth();
+        const refused = shakeHands(bridge, { error: { code: -32600, message: 'no' } });
+
+        await expect(refused).rejects.toThrow('handshake failed');
+        await expect(bridge.callTool('hold', {})).rejects.toThrow('not initialized');
+        expect(bridge.adapterId).toBe('ext-apps');
+        expect(bridge.hasCapability('canCallTools')).toBe(false);
+        expect(callTool).not.toHaveBeenCalled();
+      });
+
+      it('remembers the refusal when it starts again and the host stays silent', async () => {
+        const bridge = bridgeWithBoth();
+        await expect(shakeHands(bridge, { error: { code: -32600, message: 'no' } })).rejects.toThrow(
+          'handshake failed',
+        );
+
+        jest.useFakeTimers();
+        const startedAgain = expect(bridge.initialize()).rejects.toThrow('timed out');
+        await jest.advanceTimersByTimeAsync(5000);
+        await startedAgain;
+
+        expect(bridge.adapterId).toBe('ext-apps');
+        await expect(bridge.callTool('hold', {})).rejects.toThrow('not initialized');
+      });
+    });
+  });
+
+  describe('a bridge that waited too long for the handshake', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('hears neither a late answer nor another message, and can start again', async () => {
+      const posted = jest.spyOn(window.parent, 'postMessage').mockImplementation(() => undefined);
+      const added = jest.spyOn(window, 'addEventListener');
+      const removed = jest.spyOn(window, 'removeEventListener');
+      const listenersOf = (spy: jest.SpyInstance) => spy.mock.calls.filter(([type]) => type === 'message').length;
+      const registry = new AdapterRegistry();
+      registry.register('ext-apps', () => new ExtAppsAdapter());
+      const bridge = new FrontMcpBridge({ forceAdapter: 'ext-apps', initTimeout: 20 }, registry);
+
+      await expect(bridge.initialize()).rejects.toThrow('timed out');
+      const { id } = posted.mock.calls[0][0] as { id: number };
+      const data = { jsonrpc: '2.0', id, result: { hostCapabilities: {}, hostContext: {} } };
+      window.dispatchEvent(
+        new MessageEvent('message', { data, origin: 'https://host.example', source: window.parent }),
+      );
+      await expect(bridge.initialize()).rejects.toThrow('timed out');
+
+      expect(posted.mock.calls.map(([message]) => (message as { method: string }).method)).toEqual([
+        'ui/initialize',
+        'ui/initialize',
+      ]);
+      expect(listenersOf(added)).toBe(2);
+      expect(listenersOf(removed)).toBe(2);
+    });
+  });
+
+  describe('the result in an older ChatGPT', () => {
+    it('is the one window.openai holds when the adapter starts', async () => {
+      const canvas = { getTheme: () => 'light', getDisplayMode: () => 'inline' };
+      Object.assign(window, { openai: { canvas, toolInput: { city: 'Paris' }, toolOutput: { temp: 18 } } });
+      const openAi = new OpenAIAdapter();
+
+      await openAi.initialize();
+
+      expect(openAi.getToolInput()).toEqual({ city: 'Paris' });
+      expect(openAi.getToolOutput()).toEqual({ temp: 18 });
+      expect(openAi.getStructuredContent()).toEqual({ temp: 18 });
     });
   });
 

@@ -23,7 +23,7 @@ export function buildChartHtml(chartJson: Record<string, unknown>): string {
   const chartData = safeJsonForScript(chartJson);
 
   const content = `
-<canvas id="chart" style="max-width:100%;max-height:80vh;"></canvas>
+<canvas id="chart" style="max-width:100%;max-height:max(80vh,400px);"></canvas>
 <script type="module">
 import Chart from '${CHART_JS_CDN}';
 const ctx = document.getElementById('chart').getContext('2d');
@@ -36,7 +36,6 @@ new Chart(ctx, ${chartData});
       resourceDomains: ['https://esm.sh'],
       connectDomains: ['https://esm.sh'],
     },
-    includeBridge: false,
   });
 
   return result.html;
@@ -61,7 +60,6 @@ mermaid.initialize({ startOnLoad: true, theme: 'default', look: 'classic', layou
       resourceDomains: ['https://esm.sh'],
       connectDomains: ['https://esm.sh'],
     },
-    includeBridge: false,
   });
 
   return result.html;
@@ -112,7 +110,6 @@ for (let i = 1; i <= pdf.numPages; i++) {
       resourceDomains: ['https://esm.sh'],
       connectDomains: ['https://esm.sh'],
     },
-    includeBridge: false,
   });
 
   return result.html;
