@@ -1,4 +1,4 @@
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { CachePlugin } from '@frontmcp/plugins';
 import { App } from '@frontmcp/sdk';
 

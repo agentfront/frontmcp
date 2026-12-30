@@ -10,8 +10,8 @@
 
 import 'reflect-metadata';
 
-import { BundleStore, type ResolvedBundle } from '@frontmcp/adapters/skills';
 import type { SkillContent, SkillRegistryInterface, ToolRegistry } from '@frontmcp/sdk';
+import { BundleStore, type ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';
 import { BundleSyncService } from '../sync/bundle-sync.service';

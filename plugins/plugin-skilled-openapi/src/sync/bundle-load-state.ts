@@ -1,7 +1,7 @@
 // file: plugins/plugin-skilled-openapi/src/sync/bundle-load-state.ts
 
-import { OverlayParseError, type BundleTokenFailure } from '@frontmcp/adapters/skills';
 import type { HealthProbeResult } from '@frontmcp/sdk';
+import { OverlayParseError, type BundleTokenFailure } from '@frontmcp/skill-bundles';
 
 /** Whether the plugin serves a bundle: one is loaded, loading failed with none loaded, or the first load hasn't finished. */
 export type BundleLoadState =

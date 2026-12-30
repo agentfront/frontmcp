@@ -257,7 +257,7 @@ When `skillsConfig.enabled: true` is set on `@FrontMcp`, the framework emits the
 | `frontmcp_skills_audit_write_failures_total`    | `reason: 'sign' \| 'append' \| 'unexpected'`                                                                                                                                              | Audit records that failed to sign or append            |
 | `frontmcp_skills_audit_dropped_total`           | `reason: 'queue-overflow'`                                                                                                                                                                | Audit records dropped because the write queue was full |
 
-The two audit counters are emitted only when `skillsConfig.audit.metrics` is set to `createSkillAuditMetrics({ createCounter })` from `@frontmcp/adapters/skills`.
+The two audit counters are emitted only when `skillsConfig.audit.metrics` is set to `createSkillAuditMetrics({ createCounter })` from `@frontmcp/skill-bundles`.
 
 The framework also emits a `skill.bundle.swap` span (with `source`, `bundle_id`, `version`, `skill_count`, `from_version` attributes) for every successful bundle swap, and adds `skill_search.query`, `skill_search.results`, and `skill_action.phase` events to the active flow span when the skill HTTP catalog is exercised.
 

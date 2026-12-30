@@ -80,7 +80,7 @@ Not included: [`@frontmcp/plugin-approval`](https://www.npmjs.com/package/@front
 [`@frontmcp/plugin-feature-flags`](https://www.npmjs.com/package/@frontmcp/plugin-feature-flags),
 [`@frontmcp/plugin-skilled-openapi`](https://www.npmjs.com/package/@frontmcp/plugin-skilled-openapi),
 [`@frontmcp/plugin-webmcp`](https://www.npmjs.com/package/@frontmcp/plugin-webmcp) and
-[`@frontmcp/adapters`](https://www.npmjs.com/package/@frontmcp/adapters). Install those on their own.
+[`@frontmcp/adapter-openapi`](https://www.npmjs.com/package/@frontmcp/adapter-openapi). Install those on their own.
 
 ## Docs
 

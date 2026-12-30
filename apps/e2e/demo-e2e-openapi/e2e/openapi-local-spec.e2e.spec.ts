@@ -10,7 +10,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { OpenapiAdapter } from '@frontmcp/adapters';
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
 import { create, type DirectMcpServer } from '@frontmcp/sdk';
 import { expect, McpTestClient, MockAPIServer, TestServer } from '@frontmcp/testing';
 

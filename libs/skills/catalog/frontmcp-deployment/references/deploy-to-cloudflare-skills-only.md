@@ -259,11 +259,11 @@ token without `body_sha256` is accepted, with one warning per isolate, so a
 SaaS that doesn't set it yet keeps working; `managed.requirePushBodyDigest:
 true` refuses it (logged as `missing_claim`). On Node, the `saas` source takes
 the same `requirePushBodyDigest` option. A sender computes the claim with
-`pushBodyDigest(body)` from `@frontmcp/adapters/skills`, over the string it
+`pushBodyDigest(body)` from `@frontmcp/skill-bundles`, over the string it
 sends:
 
 ```ts
-import { PUSH_BODY_DIGEST_CLAIM, pushBodyDigest } from '@frontmcp/adapters/skills';
+import { PUSH_BODY_DIGEST_CLAIM, pushBodyDigest } from '@frontmcp/skill-bundles';
 
 const body = JSON.stringify(signedBundle);
 const claims = { jti: randomUUID(), [PUSH_BODY_DIGEST_CLAIM]: pushBodyDigest(body) };

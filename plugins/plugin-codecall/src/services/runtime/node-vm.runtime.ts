@@ -138,6 +138,11 @@ export function createNodeVmRuntime(
 ): CodeCallScriptRuntime {
   const loadModule = loader ?? (() => entry.load());
   const { specifier } = entry;
+  const cannotLoad =
+    entry.sandbox === 'node-vm'
+      ? `CodeCall vm.runtime 'node-vm' could not load ${specifier}, so codecall.execute runs no scripts. Set ` +
+        "vm.runtime: 'interpreter' where a bundler leaves the package out, as Next.js does, or where there is no node:vm."
+      : `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it needs @enclave-vm/core 2.21.3 or later.`;
   let loading: Promise<NodeVmModule> | undefined;
   const load = (): Promise<NodeVmModule> => {
     // A load that failed is tried again by the next caller, as every run did before the preload.
@@ -151,11 +156,18 @@ export function createNodeVmRuntime(
   };
   return {
     name: 'node-vm',
-    preload(): void {
-      if (isCloudflareWorkersRuntime() || entry.sandbox !== 'node-vm') return;
+    preload(report?: (reason: string) => void): void {
+      if (isCloudflareWorkersRuntime()) {
+        report?.(UNAVAILABLE_IN_WORKERS);
+        return;
+      }
+      if (entry.sandbox !== 'node-vm') return;
       const { runtime, deployment } = getRuntimeContext();
-      if (runtime !== 'node' || deployment === 'serverless') return;
-      setImmediate(() => void load().catch(() => undefined)).unref();
+      if (runtime !== 'node' || deployment === 'serverless') {
+        if (!entry.isInstalled()) report?.(cannotLoad);
+        return;
+      }
+      setImmediate(() => void load().catch(() => report?.(cannotLoad))).unref();
     },
     async replaysCallTimes(): Promise<boolean> {
       return (
@@ -170,14 +182,7 @@ export function createNodeVmRuntime(
       try {
         module = await load();
       } catch {
-        throw new CodeCallRuntimeError(
-          'RUNTIME_UNAVAILABLE',
-          'node-vm',
-          entry.sandbox === 'node-vm'
-            ? `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it runs on Node.js with node:vm and in a ` +
-                "browser build. Set vm.runtime: 'interpreter' anywhere else."
-            : `CodeCall vm.runtime 'node-vm' could not load ${specifier}: it needs @enclave-vm/core 2.21.3 or later.`,
-        );
+        throw new CodeCallRuntimeError('RUNTIME_UNAVAILABLE', 'node-vm', cannotLoad);
       }
       if (typeof module?.Enclave !== 'function') {
         throw new CodeCallRuntimeError(

@@ -34,6 +34,7 @@ const TARGET_DIRS = [
   'libs/utils/src',
   'libs/protocol/src',
   'libs/adapters/src',
+  'libs/skill-bundles/src',
   'adapters/adapter-openapi/src',
 ];
 

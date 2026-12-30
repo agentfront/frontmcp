@@ -23,10 +23,10 @@ Production-grade audit log with the Redis-backed StorageAdapterAuditStore and th
 // below is allowed. CommonJS consumers should wrap the bootstrap inside an
 // `async function init() { ... }` and await it before constructing the
 // FrontMcp class.
-import * as auditModule from '@frontmcp/adapters/skills';
-import { createSkillAuditMetrics, Rs256AuditSigner, StorageAdapterAuditStore } from '@frontmcp/adapters/skills';
 import { createCounter } from '@frontmcp/observability';
 import { FrontMcp, setSkillAuditFactory } from '@frontmcp/sdk';
+import * as auditModule from '@frontmcp/skill-bundles';
+import { createSkillAuditMetrics, Rs256AuditSigner, StorageAdapterAuditStore } from '@frontmcp/skill-bundles';
 import { createStorage } from '@frontmcp/utils';
 
 import { MainApp } from './main.app';
@@ -88,7 +88,7 @@ import {
   StorageAdapterAuditStore,
   verifyChain,
   type AuditTrustedKey,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 import { createStorage } from '@frontmcp/utils';
 
 const storage = await createStorage({

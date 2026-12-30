@@ -130,6 +130,14 @@ describe('bundleWithEsbuild', () => {
     expect(buildArgs.external).toContain('reflect-metadata');
   });
 
+  it.each([false, true])('treats skill-bundles as the packages that depend on it, selfContained: %s', async (selfContained) => {
+    await bundleWithEsbuild('/tmp/entry.js', '/tmp/out', defaultConfig, { selfContained });
+
+    const { external } = mockBuild.mock.calls[0][0];
+    expect(external.includes('@frontmcp/skill-bundles')).toBe(!selfContained);
+    expect(external.includes('@frontmcp/adapters')).toBe(!selfContained);
+  });
+
   type ResolveArgs = { path: string; resolveDir: string; kind?: string; importer?: string; pluginData?: unknown };
 
   /** The filter and callback optionalPeersPlugin() registers, on a build whose resolve() finds what `found` accepts. */

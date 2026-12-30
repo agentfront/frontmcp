@@ -12,7 +12,7 @@
  *   qualified by issuer or tenant under keys of their own (`<prefix>q:idx:…`), behind a
  *   `sub → vaultId` indirection. Every fresh authorize mints a NEW random
  *   `vaultId` ({@link SessionCredentialVault.rotateVault}); the per-record
- *   encryption key is derived (HKDF salt) from that `vaultId`, so when a user
+ *   encryption key is derived (HKDF) from that `vaultId` too, so when a user
  *   disconnects and reconnects the old ciphertext becomes undecryptable and the
  *   reconnected session sees an EMPTY vault (per-session rotation).
  * - At-rest encryption is AES-256-GCM via the shared {@link VaultEncryption}
@@ -155,7 +155,7 @@ export class SessionCredentialVault {
 
   /**
    * Derive (and cache) the AES-256 key for a `(sub, vaultId)` pair. The vaultId
-   * acts as the HKDF salt, so rotating it makes prior ciphertext undecryptable.
+   * is part of the key material, so rotating it makes prior ciphertext undecryptable.
    */
   private deriveKey(sub: UserStoreOwner, vaultId: string): Promise<Uint8Array> {
     const subject = isQualifiedUser(sub) ? sub.qualified : sub;

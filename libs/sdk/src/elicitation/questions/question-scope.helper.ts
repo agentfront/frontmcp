@@ -10,9 +10,11 @@ import {
   type PersistentQuestionsStorage,
 } from '../../common/types/options/elicitation';
 import { serverKeyPart } from '../../common/utils/server-keys.utils';
-import { CLOUDFLARE_STORAGE, isCloudflareStorage, type CloudflareStorageType } from '../../storage/cloudflare-storage';
+import { CLOUDFLARE_STORAGE, isCloudflareStorage } from '../../storage/cloudflare-storage';
 import { hasSqliteDriver, SQLITE_ON_EDGE_REMEDY } from '../../storage/sqlite-on-edge';
 import { isElicitationEncryptionAvailable } from '../store/elicitation-encryption';
+import { encryptsItself, isOwnerOnlySqlite } from '../store/sqlite-privacy';
+import { storeKeepsPlainRecords, storeNeedsSecret } from '../store/store-secret.messages';
 import { createQuestionStore, resolveQuestionStorage, type QuestionStoreResult } from './question-store.factory';
 import { InvalidQuestionStoreError } from './question.errors';
 import { type QuestionStore } from './question.store';
@@ -129,20 +131,12 @@ export interface PersistentQuestions {
   sessionEndCheck?: (sessionId: string) => (() => Promise<boolean>) | undefined;
 }
 
-/** In production a Cloudflare store needs a secret: who can write to it could else answer, or sign in, as anyone. */
-function checkStoreSecret(type: CloudflareStorageType, logger: FrontMcpLogger): void {
+/** In production a store others can reach needs a secret: who can write to it could else answer, or sign in, as anyone. */
+function checkStoreSecret(type: PersistentQuestionsStorage['type'], logger: FrontMcpLogger): void {
   if (isElicitationEncryptionAvailable()) return;
-  const remedy =
-    'set the secret MCP_SESSION_SECRET (or MCP_ELICITATION_SECRET), such as with wrangler secret put MCP_SESSION_SECRET';
-  if (isProduction()) {
-    throw new InvalidQuestionStoreError(
-      `the ${type} store needs a secret in production, which encrypts the questions, answers and sign-ins in it: ${remedy}`,
-    );
-  }
-  logger.warn(
-    `elicitation.persistent: the ${type} store keeps questions, answers and sign-ins unencrypted, and without a secret ` +
-      `the server does not start in production: ${remedy}`,
-  );
+  const records = 'questions, answers and sign-ins';
+  if (isProduction()) throw new InvalidQuestionStoreError(storeNeedsSecret(type, records));
+  logger.warn(`elicitation.persistent: ${storeKeepsPlainRecords(type, records)}`);
 }
 
 /** Open the store `elicitation.persistent` asks for, keyed apart from other servers on it; undefined while it is off. */
@@ -164,10 +158,22 @@ export async function openPersistentQuestions(options: {
     redis: options.redis,
     sqlite: options.sqlite,
   });
-  if (isCloudflareStorage(storage.type)) checkStoreSecret(storage.type, logger);
+  const { sqlite } = storage.type === 'sqlite' ? storage : {};
+  if (storage.type !== 'memory' && !sqlite) checkStoreSecret(storage.type, logger);
   const keyPrefix = `mcp:questions:${serverKeyPart(serverName)}:`;
   const { store, type, encrypted } = await createQuestionStore({ storage, keyPrefix, logger });
-  logger.info('Persistent questions are on', { type, encrypted });
+  const isEncrypted = encrypted || (!!sqlite && encryptsItself(sqlite));
+  // The default file was refused unless only the server's own user can read it
+  const isDefaultFile = !settings.storage && !options.sqlite;
+  if (sqlite && !isEncrypted && !isDefaultFile && !(await isOwnerOnlySqlite(sqlite))) {
+    try {
+      checkStoreSecret('sqlite', logger);
+    } catch (error) {
+      await store.close();
+      throw error;
+    }
+  }
+  logger.info('Persistent questions are on', { type, encrypted: isEncrypted });
   return {
     store,
     type,

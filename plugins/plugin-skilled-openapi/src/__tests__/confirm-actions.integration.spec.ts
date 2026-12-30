@@ -1,7 +1,6 @@
 // Actions the confirm option names ask the user, through a real server and an in-process client, before their request.
 import 'reflect-metadata';
 
-import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/adapters/skills';
 import {
   App,
   connect,
@@ -13,6 +12,7 @@ import {
   type DirectClient,
   type FrontMcpConfigInput,
 } from '@frontmcp/sdk';
+import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin } from '../index';
 import type { SkilledOpenApiPluginOptionsInput } from '../skilled-openapi.types';

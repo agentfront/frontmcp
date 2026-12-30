@@ -27,6 +27,7 @@ module.exports = {
         '@frontmcp/ui/*',
         '@frontmcp/adapters',
         '@frontmcp/adapters/*',
+        '@frontmcp/skill-bundles',
         'reflect-metadata',
         'zod',
         '@modelcontextprotocol/client',

@@ -34,7 +34,7 @@ Implement a custom SkillAuditStore that streams records to S3 with one object pe
 //     derives the next number from the stored records, so a failed write leaves no gap.
 import { GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
-import type { SkillAuditRecord, SkillAuditStore } from '@frontmcp/adapters/skills';
+import type { SkillAuditRecord, SkillAuditStore } from '@frontmcp/skill-bundles';
 
 const padSequence = (sequence: number): string => sequence.toString().padStart(20, '0');
 
@@ -136,9 +136,9 @@ export class S3AuditStore implements SkillAuditStore {
 // src/server.ts
 import { S3Client } from '@aws-sdk/client-s3';
 
-import * as auditModule from '@frontmcp/adapters/skills';
-import { Rs256AuditSigner } from '@frontmcp/adapters/skills';
 import { FrontMcp, setSkillAuditFactory } from '@frontmcp/sdk';
+import * as auditModule from '@frontmcp/skill-bundles';
+import { Rs256AuditSigner } from '@frontmcp/skill-bundles';
 
 import { S3AuditStore } from './audit/s3-audit.store';
 import { MainApp } from './main.app';

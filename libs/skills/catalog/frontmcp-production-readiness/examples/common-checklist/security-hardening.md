@@ -96,10 +96,10 @@ import { metrics } from '@opentelemetry/api';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 
-import * as auditModule from '@frontmcp/adapters/skills';
-import { createSkillAuditMetrics, Rs256AuditSigner, StorageAdapterAuditStore } from '@frontmcp/adapters/skills';
 import { createCounter } from '@frontmcp/observability';
 import { setSkillAuditFactory } from '@frontmcp/sdk';
+import * as auditModule from '@frontmcp/skill-bundles';
+import { createSkillAuditMetrics, Rs256AuditSigner, StorageAdapterAuditStore } from '@frontmcp/skill-bundles';
 import { createStorage } from '@frontmcp/utils';
 
 // 1. Audit subsystem

@@ -2404,7 +2404,7 @@ const client = await connect(config); // without it: MissingPackageError naming 
 
 **Package:** `frontmcp` | **Category:** change | **Severity:** low
 
-In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `dependencies`, although the project it writes imports nothing from it: a production install carried the OpenAPI adapter's tooling (`mcp-from-openapi`, the JSON Schema reference parser, `js-yaml`) for nothing. In 2.0 the scaffold leaves it out. Existing projects are not changed. To prepare: nothing for a new project. When you add an adapter such as `OpenapiAdapter`, install the package first: `npm i @frontmcp/adapters`. Until then, an import of it fails to compile with `Cannot find module '@frontmcp/adapters'`.
+In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `dependencies`, although the project it writes imports nothing from it: a production install carried the OpenAPI adapter's tooling (`mcp-from-openapi`, the JSON Schema reference parser, `js-yaml`) for nothing. In 2.0 the scaffold leaves it out. Existing projects are not changed. To prepare: nothing for a new project. When you use `OpenapiAdapter`, install its package first, `npm i @frontmcp/adapter-openapi`, and import it from there. `@frontmcp/adapters` is deprecated (BC2-380): it still works, but an import of it fails to compile with `Cannot find module '@frontmcp/adapters'` until the project lists it.
 
 **Before:**
 
@@ -2416,7 +2416,7 @@ In 1.x `frontmcp create` (every `--target`) listed `@frontmcp/adapters` in `depe
 **After:**
 
 ```json
-// 2.0: add @frontmcp/adapters when an app uses an adapter
+// 2.0: add @frontmcp/adapter-openapi when an app uses OpenapiAdapter
 { "dependencies": { "@frontmcp/sdk": "2.0.0" } }
 ```
 
@@ -5983,7 +5983,7 @@ await client.callTool('get_job_status', { runId });
 
 **Package:** `@frontmcp/adapters`, `@frontmcp/plugin-skilled-openapi` | **Category:** change | **Severity:** low
 
-2.0 builds OpenAPI tools and their requests with mcp-from-openapi 2.13.0, which reads some documents another way than the 2.11 of 1.15.9:
+2.0 builds OpenAPI tools and their requests with mcp-from-openapi 2.13.1, which reads some documents another way than the 2.11 of 1.15.9:
 
 - **`baseUrl`:** the server stops at startup when `baseUrl` of the adapter has a fragment (`#`), or is not an `http(s)` URL with a host: 1.x started, and no call reached its path. A space around it is left out. A query stays, so a proxy (`https://proxy.example.com/?url=https://api.example.com`) works as before. With `baseUrl: ''` the requests go to the servers of the document, and a call fails when the URL of its server has a query or a fragment, where 1.x added the path to its end: give such a URL as `baseUrl`. `compileSkilledBundleFromOpenApi()` throws without a `baseUrl` when the first server of the document has a query or a fragment in its URL, or no host, and a bundle whose service has a `baseUrl` with a fragment is refused.
 - **An answer without a body** (204, 205, and any answer to HEAD) has `data: null`, as the output schema of the tool says, where 1.x gave an empty text; an output transform (`dataTransforms`) gets `null` too.
@@ -6763,6 +6763,135 @@ class GreetJob extends JobContext {
 
 @App({ name: 'desk', jobs: [GreetJob] })
 class DeskApp {}
+```
+
+**Automatic fix:** no
+
+## BC2-380: @frontmcp/adapters is deprecated
+
+**Package:** `@frontmcp/adapters` | **Category:** change | **Severity:** low
+
+The two parts of `@frontmcp/adapters` are packages of their own: `@frontmcp/adapter-openapi` has what `@frontmcp/adapters` and `@frontmcp/adapters/openapi` export, and `@frontmcp/skill-bundles` has what `@frontmcp/adapters/skills` exports. `@frontmcp/adapters` still works in 2.0. It installs both and re-exports them, with the same classes and DI tokens, so a project can use both names. An editor marks `OpenapiAdapter` and the documented names of `/skills` as deprecated when they come from it. In 1.x `@frontmcp/plugin-skilled-openapi` installed `@frontmcp/adapters` along with it, and in 2.0 it installs the two new packages instead: a project that imports `@frontmcp/adapters` without a line for it in its own `package.json` no longer finds it.
+
+Install the package you use and change the import. The names stay the same.
+
+**Before:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapters';
+import { Hs256AuditSigner } from '@frontmcp/adapters/skills';
+```
+
+**After:**
+
+```typescript
+import { OpenapiAdapter } from '@frontmcp/adapter-openapi';
+import { Hs256AuditSigner } from '@frontmcp/skill-bundles';
+```
+
+**Automatic fix:** no
+
+## BC2-370: Stored questions need a secret in production
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** medium
+
+A server with `elicitation.enabled` that keeps its questions where others could read them needs a secret in production, which encrypts the questions and the answers there: in Redis or Upstash, also one found only through environment variables such as `REDIS_URL`, in D1, in a Durable Object, or in a SQLite file that another user can read or replace, or in whose folder another user can write, such as `/tmp`. Without one it does not start: `the redis store needs a secret in production, ...`. In 1.x it stored them unencrypted, and said so only in an info log. The same holds for `elicitation.persistent`. A SQLite file needs no secret when only the user of the server can read and replace it, as with the files the server creates, or when `sqlite.encryption.secret` encrypts its values. On Windows, where a file has no mode that tells, a file the server names needs one of the two.
+
+The secret is `MCP_ELICITATION_SECRET`, else `MCP_SESSION_SECRET`, else `MCP_SERVER_SECRET`, so a server that sets one of them changes nothing. Otherwise set `MCP_ELICITATION_SECRET` to the output of `openssl rand -hex 32`, the same value on every instance. A server that can lose open questions on a restart can keep them in memory instead, with `elicitation.store: false`. Persistent questions that were stored without a secret are not found once one is set: let the open ones be answered first, or the calls ask again.
+
+In development the server starts without a secret, and logs a warning.
+
+**Before:**
+
+```typescript
+elicitation: { enabled: true },
+redis: { host: 'cache.internal' },
+// no secret in the environment: questions and answers are stored unencrypted
+```
+
+**After:**
+
+```typescript
+elicitation: { enabled: true },
+redis: { host: 'cache.internal' },
+// environment: MCP_ELICITATION_SECRET=<openssl rand -hex 32>, the same on every instance
+```
+
+**Automatic fix:** no
+
+## BC2-371: A secret of only spaces counts as unset
+
+**Package:** `@frontmcp/sdk`, `@frontmcp/auth`, `@frontmcp/plugin-codecall`, `@frontmcp/plugin-remember` | **Category:** change | **Severity:** low
+
+`MCP_SESSION_SECRET`, `MCP_ELICITATION_SECRET`, `MCP_EVENTS_SECRET`, `MCP_CODECALL_SECRET`, `REMEMBER_SECRET`, `MCP_MEMORY_SECRET` and `MCP_SERVER_SECRET`, and the token of `/metrics` (`FRONTMCP_METRICS_TOKEN`), count as unset when they hold only spaces, tabs or line breaks, as `VAULT_SECRET` and `JWT_SECRET` do already. The next variable in line is then used, or the server says that the secret is missing. 1.x encrypted with the spaces.
+
+If a deployment has such a value, set a real secret. Sessions, waiting questions, event subscriptions and stored values from before do not open with it, and clients have to subscribe to events again.
+
+**Before:**
+
+```bash
+# used as the secret in 1.x
+MCP_SESSION_SECRET="   "
+```
+
+**After:**
+
+```bash
+# openssl rand -hex 32
+MCP_SESSION_SECRET="<64 hex digits>"
+```
+
+**Automatic fix:** no
+
+## BC2-372: Session types no longer have a place for provider tokens
+
+**Package:** `@frontmcp/auth` | **Category:** removal | **Severity:** low
+
+The type `StatelessSessionJwtPayload` and the field `tokens` of `StoredSession` (and of `storedSessionSchema`) are removed. No server wrote or read them: the tokens of a user's providers are kept in the token store, each encrypted on its own, and never in a session or its id.
+
+Remove the import and the field. A tool gets a provider's token with `this.orchestration.getToken('<provider>')`.
+
+**Before:**
+
+```typescript
+import type { StatelessSessionJwtPayload, StoredSession } from '@frontmcp/auth';
+
+function providerTokensOf(session: StoredSession) {
+  return session.tokens;
+}
+```
+
+**After:**
+
+```typescript
+// in a tool
+const token = await this.orchestration.getToken('google');
+```
+
+**Automatic fix:** no
+
+## BC2-381: CodeCall lists its skill tools only on a server with skills
+
+**Package:** `@frontmcp/plugin-codecall` | **Category:** change | **Severity:** low
+
+`codecall.searchSkills` and `codecall.searchKnowledge` search the skills of a server. In 1.x (there `codecall:searchSkills` and `codecall:searchKnowledge`) and in a release candidate of 2.0, CodeCall lists both on every server, and on one without skills each call answers `No executable skills found` or `No knowledge skills found`. In 2.0 a server without skills does not list them, in any `mode`, and a call by name gets `Tool "codecall.searchSkills" not found` (`TOOL_NOT_FOUND`). A model then reads about 850 tokens less on each turn.
+
+A server serves skills when an app, a plugin or the server declares one, when a plugin registers them while it runs (`@Plugin({ dynamicSkills: true })`, such as Skilled OpenAPI), or when `skillsConfig.externalProvider` is read-only. It is the rule for `skills/search`. Nothing changes there: both tools are listed from the start.
+
+To change: nothing for a server with skills. On one without, remove the two names from prompts, client configuration and tests that expect them.
+
+**Before:**
+
+```typescript
+await client.listTools();
+// a server without skills: codecall:search, codecall:searchSkills, codecall:searchKnowledge, codecall:describe, ...
+```
+
+**After:**
+
+```typescript
+await client.listTools();
+// a server without skills: codecall.search, codecall.describe, ...
 ```
 
 **Automatic fix:** no

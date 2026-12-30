@@ -1,7 +1,9 @@
 // The e2e config with `skillsConfig.audit` on, its records kept in memory and served on GET /test/audit-records
 // (e2e/skill-audit.e2e.spec.ts).
-import { Hs256AuditSigner, MemoryAuditStore } from '@frontmcp/adapters/skills';
+// The store comes from the old name of the package, so this server mixes both names
+import { MemoryAuditStore } from '@frontmcp/adapters/skills';
 import { FrontMcp, type ServerRequest, type ServerResponse } from '@frontmcp/sdk';
+import { Hs256AuditSigner } from '@frontmcp/skill-bundles';
 
 import { serverConfig } from './config';
 

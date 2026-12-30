@@ -12,7 +12,8 @@
       "@frontmcp/sdk": ["../../libs/sdk/dist/index.d.ts"],
       "@frontmcp/protocol": ["../../libs/protocol/dist/index.d.ts"],
       "@frontmcp/protocol/client": ["../../libs/protocol/dist/clients.d.ts"],
-      "@frontmcp/adapters/openapi": ["../../libs/adapters/dist/openapi/index.d.ts"],
+      "@frontmcp/adapter-openapi": ["../../adapters/adapter-openapi/dist/index.d.ts"],
+      "@frontmcp/skill-bundles": ["../../libs/skill-bundles/dist/index.d.ts"],
       "@frontmcp/auth": ["../../libs/auth/dist/index.d.ts"],
       "@frontmcp/utils": ["../../libs/utils/dist/index.d.ts"],
       "@frontmcp/plugin-skilled-openapi": ["./src/index.ts"]
