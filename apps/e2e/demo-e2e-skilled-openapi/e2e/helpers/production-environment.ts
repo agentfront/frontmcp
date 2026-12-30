@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { stringify as toYaml } from 'yaml';
 
-import { bundleDigest, canonicalize, type ResolvedBundle, type SignatureKey } from '@frontmcp/adapters/skills';
+import { bundleDigest, canonicalize, type ResolvedBundle, type SignatureKey } from '@frontmcp/skill-bundles';
 import {
   base64urlEncode,
   generateRsaKeyPair,

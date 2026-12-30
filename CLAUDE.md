@@ -32,7 +32,8 @@ Located in `/libs/*`:
 
 - **cli** (`libs/cli`) - Command-line interface
 - **sdk** (`libs/sdk`) - Core FrontMCP SDK
-- **adapters** (`libs/adapters`) - Framework adapters and integrations
+- **adapters** (`libs/adapters`) - Deprecated: re-exports `@frontmcp/adapter-openapi` and `@frontmcp/skill-bundles`
+- **skill-bundles** (`libs/skill-bundles`) - Skill bundle sources, store, signing, OpenAPI compiler and audit log
 - **plugins** (`libs/plugins`) - Plugin system and extensions
 - **skills** (`libs/skills`) - Curated SKILL.md catalog for scaffold and install tooling
 
@@ -99,10 +100,20 @@ Every regular expression must run in linear time on any input. For a search that
 - **Purpose**: Command-line interface for FrontMCP
 - **Scope**: Developer tooling and utilities
 
+#### @frontmcp/adapter-openapi
+
+- **Purpose**: OpenAPI adapter, one tool per operation of an OpenAPI document
+- **Scope**: Lives in `adapters/adapter-openapi`, as each adapter has a package of its own under `adapters/`
+
+#### @frontmcp/skill-bundles
+
+- **Purpose**: The skill bundle tools `@frontmcp/plugin-skilled-openapi` is built on
+- **Scope**: Bundle sources and store, schemas, signing, OpenAPI compiler, audit log, deploy manifest
+
 #### @frontmcp/adapters
 
-- **Purpose**: Framework adapters (Express, Fastify, etc.)
-- **Scope**: Integration layer for different frameworks
+- **Purpose**: Deprecated meta-package that re-exports `@frontmcp/adapter-openapi` and, from `/skills`, `@frontmcp/skill-bundles`
+- **Scope**: Keeps old imports working. Import the two packages instead, and add nothing here
 
 #### @frontmcp/plugins
 
@@ -406,7 +417,7 @@ See `plugins/plugin-remember/src/remember.context-extension.ts` for a complete e
 
 ### Protocol Package Boundary
 
-**IMPORTANT**: Never import from the upstream MCP SDK packages (`@modelcontextprotocol/core`, `server`, `client`, `node`, or any other `@modelcontextprotocol/*` package) directly from `libs/sdk`, `libs/adapters`, `libs/plugins`, `libs/auth`, `libs/storage-sqlite`, tests, or any app. All MCP protocol types, schemas, error classes (e.g. `McpError`), transports, and client/server bindings must be imported from `@frontmcp/protocol`, which is the single, replaceable boundary between FrontMCP and the upstream MCP package.
+**IMPORTANT**: Never import from the upstream MCP SDK packages (`@modelcontextprotocol/core`, `server`, `client`, `node`, or any other `@modelcontextprotocol/*` package) directly from `libs/sdk`, `adapters/*`, `libs/skill-bundles`, `libs/plugins`, `libs/auth`, `libs/storage-sqlite`, tests, or any app. All MCP protocol types, schemas, error classes (e.g. `McpError`), transports, and client/server bindings must be imported from `@frontmcp/protocol`, which is the single, replaceable boundary between FrontMCP and the upstream MCP package.
 
 ```typescript
 // ✅ Good — routes through the boundary

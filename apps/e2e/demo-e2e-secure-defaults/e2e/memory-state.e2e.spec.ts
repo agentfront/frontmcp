@@ -67,6 +67,7 @@ describe('the state a production server keeps in memory', () => {
 
     expect(run.started).toBe(true);
     expect(run.output).not.toContain(WARNING);
+    expect(run.output).not.toContain('in-memory storage');
   }, 60_000);
 
   it("refuses to start with storage: { memory: 'error' }, with the same list", async () => {

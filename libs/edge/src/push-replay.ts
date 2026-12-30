@@ -19,7 +19,7 @@ interface PushReplayStorageLike {
   delete(keys: string[]): Promise<number>;
 }
 
-/** Records each push token's `jti` once. Structurally the `ReplayNonceStore` of `@frontmcp/adapters/skills`. */
+/** Records each push token's `jti` once. Structurally the `ReplayNonceStore` of `@frontmcp/skill-bundles`. */
 export interface EdgePushReplayStore {
   /** Resolves true when this call recorded `key`, false when it is recorded and not expired; throws on a failure. */
   claim(key: string, ttlMs: number): Promise<boolean>;

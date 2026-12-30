@@ -8,6 +8,8 @@ export default [
       '@nx/dependency-checks': [
         'error',
         {
+          // A peer of both packages this one re-exports, passed on to its users
+          ignoredDependencies: ['@frontmcp/lazy-zod'],
           ignoredFiles: [
             '{projectRoot}/eslint.config.{js,cjs,mjs,ts,cts,mts}',
             // Test helpers aren't built (tsconfig.lib.json excludes them), so their imports aren't runtime dependencies.

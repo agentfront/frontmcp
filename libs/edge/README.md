@@ -47,7 +47,7 @@ npx wrangler dev      # local
 npx wrangler deploy   # ship
 ```
 
-`nodejs_compat` is required, and so is `apps` (it may be empty when you list `tools` at the top level). A deployed Worker also needs `auth`, and the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, with or without `sessions`: `npx wrangler secret put MCP_SESSION_SECRET`. Without `auth`, every request answers `500` `AUTH_MODE_REQUIRED`; without the secret, those clients' `initialize` answers `500` `SESSION_SECRET_REQUIRED`. `tool()` and `app()` define tools and apps without decorators; `@Tool` and `@App` classes work too.
+`nodejs_compat` is required, and so is `apps` (it may be empty when you list `tools` at the top level). A deployed Worker also needs `auth`: without it, every request answers `500` `AUTH_MODE_REQUIRED`. `tool()` and `app()` define tools and apps without decorators; `@Tool` and `@App` classes work too.
 
 What the handler does:
 
@@ -95,7 +95,7 @@ tag = "v1"
 new_sqlite_classes = ["FrontMcpSession"]
 ```
 
-If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. A deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, with or without `sessions` and in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`.
+If the binding isn't in `wrangler.toml`, the Worker serves requests without sessions. With `sessions`, a deployed Worker needs the secret `MCP_SESSION_SECRET` for clients on a protocol version before 2026-07-28, in every auth mode: `npx wrangler secret put MCP_SESSION_SECRET`. Without it, their `initialize` answers `500` `SESSION_SECRET_REQUIRED`.
 
 The client's open stream hears of what happens in its own session. With `notifications: {}` it also hears that a resource changed in another session or isolate, and what the background tasks it started do, and `events/stream` carries the events that any isolate publishes. Export `mcp.HubDurableObject` as `FrontMcpHub` and bind it as `FRONTMCP_HUB`, with a migration, as above; without the binding the server does not start.
 
@@ -297,7 +297,7 @@ Content-Type: application/json
 ```
 
 - **The token** is checked as `authToken` is (signed by a key at `jwksUrl`, `iss` equal to `expectedIssuer`, `aud` including `expectedAudience`, not expired). It must also carry a `jti` of 8 or more characters that no push used, and an `iat` within five minutes, so the pull token, issued long before, can't push.
-- **The token's `body_sha256` claim** binds it to the body: the base64url SHA-256, without padding, of the exact bytes of the request body (not the bundle's `integrity.digest`). The Worker hashes the bytes it received; any other body answers `401`, and the log says `push refused (body_mismatch)`. The refused token's `jti` stays unused, so the push it was issued for still applies. Without the claim, a token captured within its five minutes could carry any other bundle the bundle server signed for this Worker. A token without it is accepted, with one warning per isolate, so a bundle server that doesn't set it yet keeps working; `requirePushBodyDigest: true` refuses it. `pushBodyDigest(body)` and `PUSH_BODY_DIGEST_CLAIM` from `@frontmcp/adapters/skills` compute the claim for a sender.
+- **The token's `body_sha256` claim** binds it to the body: the base64url SHA-256, without padding, of the exact bytes of the request body (not the bundle's `integrity.digest`). The Worker hashes the bytes it received; any other body answers `401`, and the log says `push refused (body_mismatch)`. The refused token's `jti` stays unused, so the push it was issued for still applies. Without the claim, a token captured within its five minutes could carry any other bundle the bundle server signed for this Worker. A token without it is accepted, with one warning per isolate, so a bundle server that doesn't set it yet keeps working; `requirePushBodyDigest: true` refuses it. `pushBodyDigest(body)` and `PUSH_BODY_DIGEST_CLAIM` from `@frontmcp/skill-bundles` compute the claim for a sender.
 - **The body** is the bundle as JSON, checked as a pulled bundle is: its schema, then its signature against `trustedKeys` (unless `requireSignature: false`).
 - **It is applied**, unless it is older than the bundle being served, after the first pull and after any bundle already queued, so a push and a Cron run never apply at once, and then kept in `cache`.
 

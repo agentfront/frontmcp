@@ -1,4 +1,4 @@
-import type { ResolvedBundle } from '@frontmcp/adapters/skills';
+import type { ResolvedBundle } from '@frontmcp/skill-bundles';
 
 import { BILLING_API_URL, BUNDLE_URL, JWKS_URL } from './managed-bundles';
 

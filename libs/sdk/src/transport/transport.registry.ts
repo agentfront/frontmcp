@@ -15,6 +15,7 @@ import {
   SessionEndUnconfirmedError,
   SessionLimitReachedError,
 } from '../errors/transport.errors';
+import { canOpenSessions } from '../front-mcp/session-secret.check';
 import type { ClaimedSessionInfo } from '../ha';
 import type { ClientCapabilities } from '../notification/notification.service';
 import type { Scope } from '../scope';
@@ -429,11 +430,14 @@ export class TransportService {
     this.scheduleSessionStoreRetry();
   }
 
-  /** Listen for DELETEs through other instances on a Redis store; a failed subscription is retried with backoff. */
+  /**
+   * Listen for DELETEs through other instances on a Redis store; a failed subscription is retried with backoff. A server
+   * that can open no session has none to end.
+   */
   private startSessionEndChannel(): void {
     const store = this.sessionStore;
     if (this.distributed || this.destroyed || this.sessionEndChannel || this.sessionEndChannelStart) return;
-    if (!isSessionEndPubSub(store)) return;
+    if (!isSessionEndPubSub(store) || !canOpenSessions(this.scope.metadata?.transport?.protocol)) return;
     this.sessionEndChannelExpected = true;
     this.sessionEndChannelStart = this.openSessionEndChannel(store).finally(() => {
       this.sessionEndChannelStart = undefined;

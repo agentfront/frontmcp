@@ -1,4 +1,12 @@
 import {
+  PublicMcpError,
+  SkillBundleNotLoadedError,
+  type RegisteredSkillContent,
+  type RegisterSkillContentOptions,
+  type SkillContent,
+  type SkillRegistryInterface,
+} from '@frontmcp/sdk';
+import {
   BundleStore,
   OverlayParseError,
   SaasJwksUnavailableError,
@@ -7,15 +15,7 @@ import {
   type BundleSourceListener,
   type BundleTokenFailure,
   type ResolvedBundle,
-} from '@frontmcp/adapters/skills';
-import {
-  PublicMcpError,
-  SkillBundleNotLoadedError,
-  type RegisteredSkillContent,
-  type RegisterSkillContentOptions,
-  type SkillContent,
-  type SkillRegistryInterface,
-} from '@frontmcp/sdk';
+} from '@frontmcp/skill-bundles';
 import { createRequestStore } from '@frontmcp/utils';
 
 import { HiddenOpRegistry } from '../registry/hidden-op.registry';

@@ -8,7 +8,7 @@ import {
   PUSH_BODY_DIGEST_CLAIM,
   pushBodyDigest,
   type ResolvedBundle,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 import { generateRsaKeyPair, randomUUID, rsaSignBase64Url } from '@frontmcp/utils';
 
 export const ISSUER = 'https://cloud.example.invalid';

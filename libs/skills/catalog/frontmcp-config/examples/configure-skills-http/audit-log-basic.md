@@ -20,9 +20,9 @@ Enable the skill audit log with the in-memory store and HS256 signer for develop
 
 ```typescript
 // src/server.ts
-import * as auditModule from '@frontmcp/adapters/skills';
-import { Hs256AuditSigner, MemoryAuditStore } from '@frontmcp/adapters/skills';
 import { FrontMcp, setSkillAuditFactory } from '@frontmcp/sdk';
+import * as auditModule from '@frontmcp/skill-bundles';
+import { Hs256AuditSigner, MemoryAuditStore } from '@frontmcp/skill-bundles';
 import { randomBytes } from '@frontmcp/utils';
 
 import { MainApp } from './main.app';
@@ -31,7 +31,7 @@ import { MainApp } from './main.app';
 // @frontmcp/plugin-skilled-openapi is installed: the plugin registers it). The SDK
 // constructs the writer as `new SkillAuditWriter(store, signer, logger, metrics, options)`,
 // with `metrics`, `subjectMode` and `subjectHashSecret` taken from `skillsConfig.audit`.
-// The SDK does NOT statically depend on @frontmcp/adapters/skills — this keeps the
+// The SDK does NOT statically depend on @frontmcp/skill-bundles — this keeps the
 // static dependency graph clean and works in Edge / CSP runtimes.
 setSkillAuditFactory(() => auditModule);
 

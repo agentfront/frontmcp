@@ -115,9 +115,8 @@ reviews:
 
     - path: "libs/adapters/**"
       instructions: >
-        Framework adapters (Express, Fastify, Lambda, Vercel, OpenAPI, etc.).
-        Module format must remain CommonJS for Lambda/Vercel adapters per
-        prior fix (#388) — flag any move back to ESM here.
+        Deprecated meta-package that re-exports `@frontmcp/adapter-openapi` and
+        `@frontmcp/skill-bundles`. Flag anything but a re-export here.
 
     - path: "libs/**"
       instructions: >
@@ -157,8 +156,7 @@ reviews:
 
     - path: "adapters/**"
       instructions: >
-        Publishable SDK adapters (each its own package, re-exported by
-        `libs/adapters`).
+        Publishable SDK adapters (each its own package).
         - Review for API correctness, breaking changes, and consistency with
           the adapter's README and `libs/skills/catalog/**`.
         - A change users see needs the PR description's "User-facing change"

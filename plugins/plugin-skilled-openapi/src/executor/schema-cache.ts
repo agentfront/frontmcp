@@ -13,7 +13,7 @@ import {
   compileSchemaCheck,
   uncheckedSchemaKeywords,
   type CheckedAnswer,
-} from '@frontmcp/adapters/openapi';
+} from '@frontmcp/adapter-openapi';
 import { z } from '@frontmcp/lazy-zod';
 import { slowPatternsIn } from '@frontmcp/utils';
 

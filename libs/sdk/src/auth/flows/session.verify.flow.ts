@@ -71,8 +71,8 @@ import { transparentTokenAudiences } from '../transparent-audience';
 
 const inputSchema = httpRequestInputSchema.extend({
   /**
-   * The request is served without a session (MCP 2026-07-28): an anonymous or static-key caller is
-   * identified for this request only, and no session is minted for it (#629). Minting one needs
+   * The request is served without a session (MCP 2026-07-28, or a server that keeps none): an anonymous
+   * or static-key caller is identified for this request only, and no session is minted for it (#629). Minting one needs
    * `MCP_SESSION_SECRET`, for a session id the client would never present.
    */
   sessionless: z.boolean().optional(),
@@ -266,7 +266,7 @@ export default class SessionVerifyFlow extends FlowBase<typeof name> {
     this.logger.verbose('createAnonymousSession', { authMode, hasExistingSession: !!sessionIdHeader });
     const sessionPrincipal = (user: Record<string, unknown>): AuthPrincipal => detectPrincipalForMode(user, authMode);
 
-    // A sessionless request (MCP 2026-07-28) has no session to resume or to start: the caller is
+    // A sessionless request has no session to resume or to start: the caller is
     // identified for this request only, and nothing is encrypted for it (#629).
     if (this.rawInput.sessionless) {
       const user = anonymousCallerClaims(options, randomUUID());

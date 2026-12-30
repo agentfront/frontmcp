@@ -78,7 +78,7 @@ If the tools are always the same, plain `@Tool` classes in an `@App` do the same
 | Plugin  | `plugins/plugin-<name>`   | `@frontmcp/plugin-<name>`  |
 | Adapter | `adapters/adapter-<name>` | `@frontmcp/adapter-<name>` |
 
-`@frontmcp/plugins` and `@frontmcp/adapters` are meta packages, which re-export some of them.
+`@frontmcp/plugins` is a meta package, which re-exports some of them. `@frontmcp/adapters` was one, and is deprecated.
 
 **Community packages** are your own npm packages, in your own repository. An adapter for one service is best as one: you know the service, and you can release a fix the day its API changes.
 

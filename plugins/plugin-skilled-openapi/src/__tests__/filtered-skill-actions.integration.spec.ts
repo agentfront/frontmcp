@@ -5,7 +5,6 @@
  */
 import 'reflect-metadata';
 
-import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/adapters/skills';
 import {
   App,
   DynamicPlugin,
@@ -22,6 +21,7 @@ import {
   type DirectMcpServer,
   type FlowCtxOf,
 } from '@frontmcp/sdk';
+import { Hs256AuditSigner, MemoryAuditStore, type SkillAuditRecord } from '@frontmcp/skill-bundles';
 
 import { unknownActionError } from '../executor/action-outcome';
 import { SkilledOpenApiPlugin } from '../index';

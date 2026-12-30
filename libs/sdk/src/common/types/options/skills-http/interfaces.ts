@@ -347,17 +347,17 @@ export interface SkillsConfigOptions {
    * Skilled OpenAPI `search_skill` and `load_skill`, appends a signed,
    * hash-chained record to the
    * configured store. The chain can be verified with `verifyChain()` from
-   * `@frontmcp/adapters/skills` — any retroactive edit to a single record
+   * `@frontmcp/skill-bundles` — any retroactive edit to a single record
    * breaks the chain at that point.
    *
    * Configuration is held loosely-typed here so the SDK doesn't take a hard
-   * import dependency on `@frontmcp/adapters/skills`. The skill scope helper
+   * import dependency on `@frontmcp/skill-bundles`. The skill scope helper
    * inspects this object at scope-init time and registers the
    * `SkillAuditWriterToken` provider when `enabled: true`.
    *
    * @example
    * ```typescript
-   * import { Hs256AuditSigner, MemoryAuditStore } from '@frontmcp/adapters/skills';
+   * import { Hs256AuditSigner, MemoryAuditStore } from '@frontmcp/skill-bundles';
    *
    * @FrontMcp({
    *   skillsConfig: {
@@ -486,7 +486,7 @@ export interface SkillsConfigOptions {
  * Loosely-typed audit configuration carried in `skillsConfig.audit`.
  *
  * The actual `SkillAuditSigner` / `SkillAuditStore` types live in
- * `@frontmcp/adapters/skills` — held as `unknown` here to keep the SDK free
+ * `@frontmcp/skill-bundles` — held as `unknown` here to keep the SDK free
  * of an upward dependency. The skill scope helper does the structural check
  * and creates default in-memory implementations when omitted.
  */
@@ -495,21 +495,21 @@ export interface SkillsConfigAuditOptions {
   enabled?: boolean;
   /**
    * Pluggable signer implementing the `SkillAuditSigner` interface from
-   * `@frontmcp/adapters/skills`. When omitted, an HMAC-SHA256 signer with
+   * `@frontmcp/skill-bundles`. When omitted, an HMAC-SHA256 signer with
    * a randomly-generated process-local secret is created. NOT suitable for
    * production — the secret is lost on restart.
    */
   signer?: unknown;
   /**
    * Pluggable store implementing the `SkillAuditStore` interface from
-   * `@frontmcp/adapters/skills`. When omitted, an in-memory store is used
+   * `@frontmcp/skill-bundles`. When omitted, an in-memory store is used
    * (suitable only for dev / single-pod). Production should use
    * `StorageAdapterAuditStore` against Redis/SQLite/Upstash.
    */
   store?: unknown;
   /**
    * Sink implementing the `SkillAuditMetrics` interface from
-   * `@frontmcp/adapters/skills`. Build one with `createSkillAuditMetrics`
+   * `@frontmcp/skill-bundles`. Build one with `createSkillAuditMetrics`
    * to count `frontmcp_skills_audit_write_failures_total` and
    * `frontmcp_skills_audit_dropped_total`. When omitted, failed and dropped
    * writes surface only as `[skill-audit]` warnings.
@@ -518,7 +518,7 @@ export interface SkillsConfigAuditOptions {
   /**
    * How the `subject` field (typically JWT `sub`) is persisted in each
    * record. Forwarded to `SkillAuditWriter`. See `SkillAuditSubjectMode` in
-   * `@frontmcp/adapters/skills`.
+   * `@frontmcp/skill-bundles`.
    *
    * @default 'hash'
    */

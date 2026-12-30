@@ -1,14 +1,14 @@
 /** `skillsConfig.audit` on a real server with the plugin installed, without `setSkillAuditFactory()`. */
 import 'reflect-metadata';
 
+import { FrontMcpInstance, LogLevel, type DirectAuthContext, type DirectMcpServer } from '@frontmcp/sdk';
 import {
   defaultAuditSignatureVerifier,
   Hs256AuditSigner,
   MemoryAuditStore,
   verifyChain,
   type SkillAuditRecord,
-} from '@frontmcp/adapters/skills';
-import { FrontMcpInstance, LogLevel, type DirectAuthContext, type DirectMcpServer } from '@frontmcp/sdk';
+} from '@frontmcp/skill-bundles';
 
 import { SkilledOpenApiPlugin } from '../index';
 

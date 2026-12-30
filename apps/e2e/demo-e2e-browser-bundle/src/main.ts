@@ -1,23 +1,5 @@
 import 'reflect-metadata';
 
-// ── @frontmcp/adapters/skills imports (browser-safe pure primitives) ──
-//
-// These are the runtime-agnostic units the skills adapter + the
-// skilled-openapi plugin both build on: a markdown op-reference harvester,
-// the OpenAPI → MCP classifier, an in-memory classification registry, a
-// resource-URI template renderer, and the overlay/bundle JSON parser.
-// None of these touch the filesystem or process.env — they're pure
-// functions / pure-data classes, so the same code that runs the parity
-// e2e in Node also boots cleanly inside a browser bundle.
-import {
-  ClassificationRegistry,
-  classifyOne,
-  classifyOperations,
-  dedupeOpReferences,
-  extractOpReferences,
-  parseOverlay,
-  renderResourceUri,
-} from '@frontmcp/adapters/skills';
 import { z } from '@frontmcp/lazy-zod';
 // ── @frontmcp/sdk imports (decorators, types, core) ──
 import {
@@ -35,6 +17,24 @@ import {
   Tool,
   ToolContext,
 } from '@frontmcp/sdk';
+// ── @frontmcp/skill-bundles imports (browser-safe pure primitives) ──
+//
+// These are the runtime-agnostic units the skilled-openapi plugin
+// builds on: a markdown op-reference harvester,
+// the OpenAPI → MCP classifier, an in-memory classification registry, a
+// resource-URI template renderer, and the overlay/bundle JSON parser.
+// None of these touch the filesystem or process.env — they're pure
+// functions / pure-data classes, so the same code that runs the parity
+// e2e in Node also boots cleanly inside a browser bundle.
+import {
+  ClassificationRegistry,
+  classifyOne,
+  classifyOperations,
+  dedupeOpReferences,
+  extractOpReferences,
+  parseOverlay,
+  renderResourceUri,
+} from '@frontmcp/skill-bundles';
 // ── @frontmcp/utils imports ──
 import {
   AsyncLocalStorage,
@@ -292,7 +292,7 @@ checkAsync('searchSkills', async () => {
   }
 });
 
-// ── @frontmcp/adapters/skills checks ──
+// ── @frontmcp/skill-bundles checks ──
 //
 // The harvester + classifier + registry are the load-bearing units that
 // the skilled-openapi plugin (and any future skills-aware integration)

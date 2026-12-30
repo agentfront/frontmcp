@@ -11,7 +11,7 @@ import {
   pushBodyDigest,
   type BundleTokenFailure,
   type ResolvedBundle,
-} from '@frontmcp/adapters/skills';
+} from '@frontmcp/skill-bundles';
 import { expect, test, type McpTestClient, type ServerFixture } from '@frontmcp/testing';
 import { chmod, fileExists, pathJoin, readFile, stat } from '@frontmcp/utils';
 

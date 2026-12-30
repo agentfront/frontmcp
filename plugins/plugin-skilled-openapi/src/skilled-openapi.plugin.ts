@@ -1,14 +1,6 @@
 // file: plugins/plugin-skilled-openapi/src/skilled-openapi.plugin.ts
 
 import {
-  BundleStore,
-  createBundleSource,
-  type BundleSourceDeps,
-  type BundleStoreCounter,
-  type BundleStoreSpan,
-  type BundleStoreTelemetry,
-} from '@frontmcp/adapters/skills';
-import {
   buildSkillsCatalogSummary,
   DynamicPlugin,
   FlowHooksOf,
@@ -25,6 +17,14 @@ import {
   type SkillRegistryInterface,
   type ToolRegistry,
 } from '@frontmcp/sdk';
+import {
+  BundleStore,
+  createBundleSource,
+  type BundleSourceDeps,
+  type BundleStoreCounter,
+  type BundleStoreSpan,
+  type BundleStoreTelemetry,
+} from '@frontmcp/skill-bundles';
 
 import { registerSkillAuditModule } from './audit/skill-audit-module';
 import { MemoryCredentialResolver } from './executor/credential-resolver';

@@ -197,6 +197,18 @@ describe('SearchTool', () => {
   });
 
   describe('Warnings', () => {
+    it('does not warn of an excluded tool that the first search puts into the index', async () => {
+      mockSearchService.hasTool.mockReturnValue(false);
+      mockSearchService.search.mockImplementationOnce(async () => {
+        mockSearchService.hasTool.mockReturnValue(true);
+        return [{ toolName: 'users:list', appId: 'users', description: 'List users', relevanceScore: 0.9 }];
+      });
+
+      const result: SearchToolOutput = await tool.execute({ queries: ['users'], excludeToolNames: ['users:delete'] });
+
+      expect(result.warnings).toEqual([]);
+    });
+
     it('should warn when excluded tools are not found', async () => {
       mockSearchService.hasTool.mockImplementation((name: string) => name !== 'nonexistent:tool');
       mockSearchService.search.mockResolvedValue([]);
