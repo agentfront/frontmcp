@@ -42,18 +42,33 @@ describe('compiled widgets', () => {
     cwd.mockRestore();
   });
 
-  it.each([true, false])('compiles the page a call builds, minified (React in the page: %s)', (inlineReact) => {
+  it.each([true, false])('compiles the page a call builds (React in the page: %s)', (inlineReact) => {
     const forACall = resolveUISource({ file }, { inlineReact });
     const { component, serverCode, sources } = compileFileSource(
       { file },
       { inlineReact, hydrate: false, transformOnly: false },
     );
 
-    expect({ ...component, code: '' }).toEqual({ ...forACall, code: '', serverHtml: undefined });
+    expect(component).toEqual({ ...forACall, serverHtml: undefined });
     expect(component.code).toContain('Hello');
-    expect(component.code?.length).toBeLessThan((forACall.code?.length ?? 0) / 2);
     expect(serverCode).toBeUndefined();
     expect(sources).toEqual(expect.arrayContaining([file, join(dir, 'label.ts')]));
+  });
+
+  it('builds the page of a call and of a bundle as `ui.fileBundleOptions` says', () => {
+    const bundleOptions = { minify: false, sourceMaps: true };
+    const forACall = resolveUISource({ file }, { inlineReact: true, bundleOptions });
+    const { component } = compileFileSource(
+      { file },
+      { inlineReact: true, hydrate: false, transformOnly: false, bundleOptions },
+    );
+    const minified = resolveUISource({ file }, { inlineReact: true });
+
+    for (const { code = '' } of [forACall, component]) {
+      expect(code).toContain('function McpBridgeProvider');
+      expect(code).toContain('sourceMappingURL=data:application/json;base64,');
+      expect(minified.code?.length).toBeLessThan(code.length / 2);
+    }
   });
 
   it('names every file that the server code of a widget is built from', () => {
