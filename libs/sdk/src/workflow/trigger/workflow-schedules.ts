@@ -224,20 +224,22 @@ export class WorkflowSchedules implements OnReady {
   }
 
   /**
-   * An app's schedule goes on from when it was last taken under the server's key, where it was before 1.15.14. Answers
-   * the scheduled time whose run was still owed there then, which is kept beside the app's ledger for the next process.
+   * An app's schedule goes on from when it was last taken under the server's key, where it was before 1.15.14. Answers the
+   * scheduled time whose run was still owed there then. What the first process read there is kept, so every later one,
+   * and one that tries again, goes on from the same.
    */
   private async continueFrom(serverKey: string, key: string, storage: RootStorage): Promise<number | undefined> {
-    const owedKey = `${ranKeyOf(key)}:owed-by-server`;
-    if ((await storage.get(ranKeyOf(key))) === null) {
+    const takenOverKey = `${ranKeyOf(key)}:from-server`;
+    let takenOver = await storage.get(takenOverKey);
+    if (takenOver === null) {
+      if ((await storage.get(ranKeyOf(key))) !== null) return undefined;
       const lastTaken = await storage.get(ranKeyOf(serverKey));
       if (lastTaken === null) return undefined;
-      const owed = readLedger(lastTaken)?.owed;
-      if (owed !== undefined) await storage.set(owedKey, String(owed), { ifNotExists: true });
-      await storage.set(ranKeyOf(key), lastTaken, { ifNotExists: true });
+      await storage.set(takenOverKey, lastTaken, { ifNotExists: true });
+      takenOver = (await storage.get(takenOverKey)) ?? lastTaken;
     }
-    const owedByServer = await storage.get(owedKey);
-    return owedByServer === null ? undefined : Number(owedByServer);
+    await storage.set(ranKeyOf(key), takenOver, { ifNotExists: true });
+    return readLedger(takenOver)?.owed;
   }
 
   /** Start the scheduled run with this id as the schedule's role, unless it exists; failures are logged. */

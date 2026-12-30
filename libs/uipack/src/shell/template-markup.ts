@@ -1,182 +1,170 @@
 import { decodeAttributeValue, isScriptUrl, RAW_TEXT_END, URL_ATTRIBUTES } from './sanitize-html';
 
-/** What the markup written so far ends in; `skipped` is a comment or the content of a raw-text element. */
-type Place = 'text' | 'tag' | 'beforeValue' | 'value' | 'skipped';
-
-interface OpenValue {
-  isUrl: boolean;
-  /** The quote that ends it; whitespace or `>` ends one without. */
-  quote: string | undefined;
-  markup: string;
-  /** What the author wrote or trusted before the first other value. */
-  authored: string | undefined;
+/** From the index `start` up to `end`. */
+interface Span {
+  start: number;
+  end: number;
 }
 
-const WHITESPACE = /[\t\n\f\r ]/;
-const UNQUOTED_VALUE_END = /[\t\n\f\r >]/g;
+/** Markup, and the spans of it that are values the author of the template neither wrote nor trusted, in their order. */
+export interface TemplateMarkup {
+  markup: string;
+  inserted: Span[];
+}
+
+interface Reading {
+  /** Whether the markup begins inside a tag, as the attributes that one template writes for another do. */
+  isInTag: boolean;
+  /** Whether the content of elements such as `<title>` is text. Within `<svg>` and `<math>` it is markup. */
+  hasRawText: boolean;
+  /** Whether `<![CDATA[` begins a section, as within `<svg>` and `<math>`, or a comment that ends at `>`. */
+  hasCdata: boolean;
+}
+
+const EITHER = [true, false];
+
+/** The ways a parser can read a template, whose place in the page is not known. */
+const READINGS: Reading[] = EITHER.flatMap((isInTag) =>
+  EITHER.flatMap((hasRawText) => EITHER.map((hasCdata) => ({ isInTag, hasRawText, hasCdata }))),
+);
+
+const TAG_START = /<\/?[A-Za-z][^\t\n\f\r />]*/y;
+const BETWEEN_ATTRIBUTES = /[\t\n\f\r /]*/y;
+const ATTRIBUTE_NAME = /[^>][^\t\n\f\r />=]*/y;
+const WHITESPACE = /[\t\n\f\r ]*/y;
+const UNQUOTED_VALUE = /[^\t\n\f\r >]*/y;
 const COMMENT_END = /--!?>/g;
-const DECLARATION_END = />/g;
 
 /**
- * The markup of a template, read as an HTML parser reads it while it is written, so that the value of a URL attribute
- * is checked as a whole.
+ * The markup with `#` for each URL that an inserted value made a script: the value of an attribute such as `href` with
+ * an inserted span in it, unless what stands before that span is a script URL already.
  */
-export class TemplateMarkup {
-  private output = '';
-  // A template can be the attributes of a tag that another one writes, so it begins as if inside a tag
-  private place: Place = 'tag';
-  private isTagAssumed = true;
-  /** `undefined` while the name of the tag is being read. */
-  private tagName: string | undefined = '';
-  private isSelfClosing = false;
-  /** Within `<svg>` or `<math>` a parser reads no element's content as raw text. */
-  private isForeign = false;
-  private name = '';
-  private hasNameEnded = false;
-  private value: OpenValue | undefined;
-  private skippedEnd = COMMENT_END;
-
-  /** Adds `piece`; `isAuthored` when the author of the template wrote or trusted it. */
-  write(piece: string, isAuthored: boolean): void {
-    let index = 0;
-    while (index < piece.length) {
-      if (this.place === 'text') index = this.readText(piece, index);
-      else if (this.place === 'skipped') index = this.readSkipped(piece, index);
-      else if (this.place === 'value') index = this.readValue(piece, index, isAuthored);
-      else index = this.readTag(piece, index);
-    }
+export function withoutInsertedScriptUrls(template: TemplateMarkup): string {
+  let checked = template;
+  let scripts = insertedScriptsOf(checked);
+  // What is left can read differently once a value is gone
+  while (scripts.length > 0) {
+    checked = withoutValues(checked, scripts);
+    scripts = insertedScriptsOf(checked);
   }
+  return checked.markup;
+}
 
-  /** The whole markup, once everything is written. */
-  finish(): string {
-    this.closeValue();
-    return this.output;
-  }
+function insertedScriptsOf(template: TemplateMarkup): Span[] {
+  if (template.inserted.length === 0) return [];
+  const hasSections = template.markup.includes('<![CDATA[');
+  return READINGS.filter(({ hasCdata }) => hasSections || !hasCdata)
+    .flatMap((reading) => urlValuesOf(template.markup, reading))
+    .filter((value) => isInsertedScript(template, value))
+    .sort((one, other) => one.start - other.start);
+}
 
-  private readText(piece: string, start: number): number {
-    const open = piece.indexOf('<', start);
-    if (open === -1) return this.copy(piece, start, piece.length);
-    if (piece[open + 1] === '!' || piece[open + 1] === '?') {
-      this.place = 'skipped';
-      this.skippedEnd = piece.startsWith('<!--', open) ? COMMENT_END : DECLARATION_END;
-      return this.copy(piece, start, open + 2);
+function isInsertedScript({ markup, inserted }: TemplateMarkup, value: Span): boolean {
+  const first = inserted[firstEndingAfter(inserted, value.start)];
+  if (!first || first.start >= value.end) return false;
+  const authored = markup.slice(value.start, Math.max(value.start, first.start));
+  return (
+    !isScriptUrl(decodeAttributeValue(authored)) &&
+    isScriptUrl(decodeAttributeValue(markup.slice(value.start, value.end)))
+  );
+}
+
+/** The template with `#` for each of `values`, which are in the order of their starts. */
+function withoutValues(template: TemplateMarkup, values: Span[]): TemplateMarkup {
+  const result: TemplateMarkup = { markup: '', inserted: [] };
+  let read = 0;
+  let next = 0;
+  const copyUntil = (end: number) => {
+    for (; next < template.inserted.length && template.inserted[next].start < end; next++) {
+      const span = template.inserted[next];
+      const start = Math.max(span.start, read);
+      const stop = Math.min(span.end, end);
+      const shift = result.markup.length - read;
+      if (stop > start) result.inserted.push({ start: start + shift, end: stop + shift });
+      if (span.end > end) break;
     }
-    this.place = 'tag';
-    this.isTagAssumed = false;
-    this.tagName = undefined;
-    this.name = '';
-    this.hasNameEnded = false;
-    return this.copy(piece, start, open + 1);
-  }
-
-  private readSkipped(piece: string, start: number): number {
-    this.skippedEnd.lastIndex = start;
-    const end = this.skippedEnd.exec(piece);
-    if (!end) return this.copy(piece, start, piece.length);
-    this.place = 'text';
-    return this.copy(piece, start, end[0].endsWith('>') ? end.index + end[0].length : end.index);
-  }
-
-  private readTag(piece: string, index: number): number {
-    const character = piece[index];
-    if (this.isTagAssumed && character === '<' && (beginsTag(piece, index) || piece.startsWith('<!--', index))) {
-      this.place = 'text';
-      return index;
+    result.markup += template.markup.slice(read, end);
+    read = end;
+  };
+  for (const { start, end } of values) {
+    if (start >= read) {
+      copyUntil(start);
+      result.markup += '#';
     }
-    if (this.tagName === undefined && !/^\/?(?:[A-Za-z]|$)/.test(this.name + character)) {
-      this.place = this.name === '' ? 'text' : 'skipped';
-      this.skippedEnd = DECLARATION_END;
-      return index;
-    }
-    if (this.place === 'beforeValue' && character !== '>') {
-      if (WHITESPACE.test(character)) return this.copy(piece, index, index + 1);
-      const quote = character === '"' || character === "'" ? character : undefined;
-      this.place = 'value';
-      this.value = {
-        isUrl: URL_ATTRIBUTES.has(this.name.toLowerCase()),
-        quote,
-        markup: '',
-        authored: undefined,
-      };
-      return quote ? this.copy(piece, index, index + 1) : index;
-    }
-    this.readTagCharacter(character);
-    return this.copy(piece, index, index + 1);
+    read = Math.max(read, end);
   }
+  copyUntil(template.markup.length);
+  return result;
+}
 
-  private readTagCharacter(character: string): void {
-    if (character === '>') {
-      const tagName = (this.tagName ?? this.name).toLowerCase();
-      if (/^\/?(svg|math)$/.test(tagName)) this.isForeign = tagName[0] !== '/' && !this.isSelfClosing;
-      const hasRawText = !this.isForeign && !this.isSelfClosing && Object.hasOwn(RAW_TEXT_END, tagName);
-      this.place = hasRawText ? 'skipped' : 'text';
-      if (hasRawText) this.skippedEnd = RAW_TEXT_END[tagName];
-      this.isTagAssumed = false;
-    } else if (this.tagName === undefined && (WHITESPACE.test(character) || (character === '/' && this.name !== ''))) {
-      this.tagName = this.name;
-      this.name = '';
-    } else if (character === '=' && this.tagName !== undefined && this.name !== '') {
-      this.place = 'beforeValue';
-    } else if (character === '/' && this.tagName !== undefined) {
-      this.name = '';
-    } else if (WHITESPACE.test(character)) {
-      this.hasNameEnded = true;
+function firstEndingAfter(spans: Span[], index: number): number {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (spans[middle].end > index) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
+/** The values of the URL attributes in `markup`, by the tokenizer rules of HTML. */
+function urlValuesOf(markup: string, { isInTag, hasRawText, hasCdata }: Reading): Span[] {
+  const values: Span[] = [];
+  let index = isInTag ? readAttributes(markup, 0, values) : 0;
+  while ((index = markup.indexOf('<', index)) !== -1) {
+    const tag = matchAt(TAG_START, markup, index);
+    if (tag) {
+      index = readAttributes(markup, index + tag.length, values);
+      const rawTextEnd = hasRawText ? rawTextEndOf(tag.slice(1).toLowerCase()) : undefined;
+      if (rawTextEnd) index = indexOfMatch(rawTextEnd, markup, index);
+    } else if (markup.startsWith('<!--', index)) {
+      index = indexOfMatch(COMMENT_END, markup, index + 2);
+    } else if (hasCdata && markup.startsWith('<![CDATA[', index)) {
+      index = endOf(markup, ']]>', index);
     } else {
-      this.name = this.hasNameEnded ? character : this.name + character;
-      this.hasNameEnded = false;
+      index = /[!?/]/.test(markup[index + 1] ?? '') ? endOf(markup, '>', index) : index + 1;
     }
-    this.isSelfClosing = character === '/';
   }
-
-  private readValue(piece: string, start: number, isAuthored: boolean): number {
-    const value = this.value as OpenValue;
-    let end = value.quote ? piece.indexOf(value.quote, start) : endOfUnquotedValue(piece, start);
-    if (end === -1) end = piece.length;
-    const tag = this.isTagAssumed ? tagWithin(piece, start, end) : -1;
-    const isCutShort = tag !== -1;
-    if (isCutShort) end = tag;
-    if (!isAuthored) value.authored ??= value.markup;
-    value.markup += piece.slice(start, end);
-    if (end === piece.length) return end;
-    this.closeValue();
-    if (isCutShort) this.place = 'text';
-    return value.quote && !isCutShort ? this.copy(piece, end, end + 1) : end;
-  }
-
-  private closeValue(): void {
-    if (this.value) this.output += checkedValue(this.value);
-    this.value = undefined;
-    this.place = 'tag';
-    this.name = '';
-    this.hasNameEnded = false;
-  }
-
-  private copy(piece: string, start: number, end: number): number {
-    this.output += piece.slice(start, end);
-    return end;
-  }
+  return values;
 }
 
-/** Whether the `<` at `open` begins a tag. One that ends the piece does: the name of its tag comes next. */
-function beginsTag(piece: string, open: number): boolean {
-  const next = piece[open + 1];
-  return next === undefined || /[A-Za-z/]/.test(next);
-}
-
-function tagWithin(piece: string, start: number, end: number): number {
-  for (let index = start; index < end; index++) {
-    if (piece[index] === '<' && beginsTag(piece, index)) return index;
+/** Reads the attributes from `start` on; answers the index after the `>` that ends their tag. */
+function readAttributes(markup: string, start: number, values: Span[]): number {
+  let index = start;
+  while (index < markup.length) {
+    index += matchAt(BETWEEN_ATTRIBUTES, markup, index).length;
+    if (markup[index] === '>') return index + 1;
+    const name = matchAt(ATTRIBUTE_NAME, markup, index);
+    index += name.length;
+    const equals = index + matchAt(WHITESPACE, markup, index).length;
+    if (markup[equals] !== '=') continue;
+    index = equals + 1;
+    index += matchAt(WHITESPACE, markup, index).length;
+    const quote = markup[index] === '"' || markup[index] === "'" ? markup[index] : undefined;
+    const valueStart = quote ? index + 1 : index;
+    index = quote ? endOf(markup, quote, valueStart) : index + matchAt(UNQUOTED_VALUE, markup, index).length;
+    if (URL_ATTRIBUTES.has(name.toLowerCase())) values.push({ start: valueStart, end: index });
+    if (quote) index++;
   }
-  return -1;
+  return markup.length;
 }
 
-function endOfUnquotedValue(piece: string, start: number): number {
-  UNQUOTED_VALUE_END.lastIndex = start;
-  return UNQUOTED_VALUE_END.exec(piece)?.index ?? -1;
+function rawTextEndOf(tagName: string): RegExp | undefined {
+  return Object.hasOwn(RAW_TEXT_END, tagName) ? RAW_TEXT_END[tagName] : undefined;
 }
 
-/** The value as it is, or `#` for a script URL that the author did not write or trust as one. */
-function checkedValue({ isUrl, markup, authored }: OpenValue): string {
-  if (!isUrl || authored === undefined || isScriptUrl(decodeAttributeValue(authored))) return markup;
-  return isScriptUrl(decodeAttributeValue(markup)) ? '#' : markup;
+function matchAt(pattern: RegExp, markup: string, index: number): string {
+  pattern.lastIndex = index;
+  return pattern.exec(markup)?.[0] ?? '';
+}
+
+function indexOfMatch(pattern: RegExp, markup: string, start: number): number {
+  pattern.lastIndex = start;
+  return pattern.exec(markup)?.index ?? markup.length;
+}
+
+function endOf(markup: string, text: string, start: number): number {
+  const end = markup.indexOf(text, start);
+  return end === -1 ? markup.length : end;
 }
