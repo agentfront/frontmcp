@@ -132,7 +132,6 @@ import {
   FlowControl,
   FrontMcpAuth,
   getPinnedPublicUrl,
-  getVercelProductionUrl,
   httpRespond,
   ProviderScope,
   resourceUriMatches,
@@ -153,6 +152,7 @@ import {
   type RemoteAuthOptions,
   type StaticAuthOptions,
 } from '../../common/types/options/auth';
+import { getVercelProductionUrl } from '../../common/utils/vercel-url.utils';
 import { installContextExtensions } from '../../context/context-extension';
 import { requestClientIp } from '../../context/frontmcp-context-storage';
 import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';

@@ -43,13 +43,8 @@ import {
   type StorageAdapter,
 } from '@frontmcp/utils';
 
-import {
-  defaultHttpPort,
-  FrontMcpLogger,
-  getPinnedPublicUrl,
-  getVercelProductionUrl,
-  type ProviderType,
-} from '../../common';
+import { defaultHttpPort, FrontMcpLogger, getPinnedPublicUrl, type ProviderType } from '../../common';
+import { getVercelProductionUrl } from '../../common/utils/vercel-url.utils';
 import type { FrontMcpContext } from '../../context/frontmcp-context';
 import { FRONTMCP_CONTEXT } from '../../context/frontmcp-context.provider';
 import { oauthBasePath } from '../../flows/flow.http-path';

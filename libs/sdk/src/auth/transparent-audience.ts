@@ -5,13 +5,8 @@
 import { ambiguousAudienceHosts, deriveExpectedAudience, type TransparentAudienceConfig } from '@frontmcp/auth';
 import { getNodeEnv } from '@frontmcp/utils';
 
-import {
-  defaultHttpPort,
-  getVercelProductionUrl,
-  isPublicUrlPinned,
-  normalizeEntryPrefix,
-  type ScopeEntry,
-} from '../common';
+import { defaultHttpPort, isPublicUrlPinned, normalizeEntryPrefix, type ScopeEntry } from '../common';
+import { getVercelProductionUrl } from '../common/utils/vercel-url.utils';
 import { TransparentAudienceRequiredError } from '../errors';
 import { normalizeHost } from '../server/security/host-validation';
 import {
