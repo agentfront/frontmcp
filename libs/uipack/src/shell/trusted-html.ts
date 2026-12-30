@@ -9,7 +9,7 @@
  */
 
 import { escapeHtml } from '../utils';
-import { TemplateMarkup } from './template-markup';
+import { withoutInsertedScriptUrls, type TemplateMarkup } from './template-markup';
 
 // Registered symbol so values made by any bundled copy of uipack are recognised; JSON cannot forge it.
 const TRUSTED_HTML: unique symbol = Symbol.for('@frontmcp/uipack/trusted-html');
@@ -41,10 +41,16 @@ export function isTrustedHtml(value: unknown): value is TrustedHtml {
   );
 }
 
-function writeValue(template: TemplateMarkup, value: unknown): void {
-  if (isTrustedHtml(value)) template.write(value[TRUSTED_HTML], true);
-  else if (Array.isArray(value)) value.forEach((item) => writeValue(template, item));
-  else if (value !== false) template.write(escapeHtml(value), false);
+function insert(template: TemplateMarkup, value: unknown): void {
+  if (Array.isArray(value)) {
+    value.forEach((item) => insert(template, item));
+  } else if (isTrustedHtml(value)) {
+    template.markup += value[TRUSTED_HTML];
+  } else if (value !== false) {
+    const start = template.markup.length;
+    template.markup += escapeHtml(value);
+    if (template.markup.length > start) template.inserted.push({ start, end: template.markup.length });
+  }
 }
 
 /**
@@ -62,10 +68,10 @@ function writeValue(template: TemplateMarkup, value: unknown): void {
  * ```
  */
 export function html(strings: TemplateStringsArray, ...values: unknown[]): TrustedHtml {
-  const template = new TemplateMarkup();
+  const template: TemplateMarkup = { markup: '', inserted: [] };
   strings.forEach((literal, index) => {
-    template.write(literal, true);
-    if (index < values.length) writeValue(template, values[index]);
+    template.markup += literal;
+    if (index < values.length) insert(template, values[index]);
   });
-  return trustedHtml(template.finish());
+  return trustedHtml(withoutInsertedScriptUrls(template));
 }

@@ -198,6 +198,31 @@ describe('a value that fills a URL attribute', () => {
       asWritten`<a ${asWritten`title="a<b" href="${'javascript:go()'}"`}>x</a>`,
       '<a title="a<b" href="#">x</a>',
     ],
+    [
+      'after text whose end tag is written in parts',
+      asWritten`<textarea>a="</${'textarea'}><a href="${'javascript:go()'}">x</a>`,
+      '<textarea>a="</textarea><a href="#">x</a>',
+    ],
+    [
+      'after text in a tag that closes itself',
+      asWritten`<textarea/><a title="</textarea><a href="${'javascript:go()'}">x</a>`,
+      '<textarea/><a title="</textarea><a href="#">x</a>',
+    ],
+    [
+      'after text within the HTML of a drawing',
+      asWritten`<svg><foreignObject><textarea><a title="</textarea><a href="${'javascript:go()'}">x</a></svg>`,
+      '<svg><foreignObject><textarea><a title="</textarea><a href="#">x</a></svg>',
+    ],
+    [
+      'after a section of a drawing',
+      asWritten`<svg><![CDATA[<a b="]]><a href="${'javascript:go()'}">x</a></svg>`,
+      '<svg><![CDATA[<a b="]]><a href="#">x</a></svg>',
+    ],
+    [
+      'in a tag that begins once another value is gone',
+      asWritten`${'href=javascript:go()'}<a title="<svg ${'href=javascript:go()'}><img alt="x">`,
+      'href=# title="<svg href=#><img alt="x">',
+    ],
     ['in an attribute that is a value', asWritten`<a ${'href=javascript:go()'}>x</a>`, '<a href=#>x</a>'],
   ])('writes # for a javascript: URL, %s', (_label, markup, expected) => {
     expect(String(markup)).toBe(expected);
@@ -206,9 +231,18 @@ describe('a value that fills a URL attribute', () => {
   it('reads the parts of a template as a parser does, in any order', () => {
     const parts =
       `<a |<a href="|<a href='|<a href=| href="| href='| href=|"|'| title="| title='|>| |/|=|<|</a>|</|text |it's |` +
+      `<svg/>|<foreignObject>|<textarea>|<textarea/>|</textarea>|<math>|<![CDATA[|]]>|<table>|<iframe>|` +
       `<!--|-->|<!-->|<!doctype html>|<script>|</script>|<style>|</style>|<title>|</title>|<svg>|</svg>|/>|\t|<b|?`;
     const literals = parts.split('|');
-    const values = ['javascript:go()', 'java', 'script:go()', '\tjavascript:go()', 'href=javascript:go()', '', 'x'];
+    const values = [
+      'javascript:go()',
+      'java',
+      'script:go()',
+      '\tjavascript:go()',
+      'href=javascript:go()',
+      '',
+      'textarea',
+    ];
     let state = 7;
     const next = (count: number) => (state = (state * 48_271) % 2_147_483_647) % count;
     const written: string[] = [];

@@ -347,6 +347,26 @@ describe('WorkflowSchedules', () => {
       expect([...jobStore]).toEqual([scheduledRunId(leaseKey('digest', 'workspace', 'reports'), nine)]);
     });
 
+    it('goes on from what it first read there, also when it could not record that at once', async () => {
+      jest.setSystemTime(nine + MINUTE);
+      await store.set(serverLedger(), `${nine} ${nine} ${nine}`);
+      jobStore.add(scheduledRunId(leaseKey('digest', 'workspace', 'reports'), nine));
+      const set = store.set.bind(store);
+      const failsOnce = jest.spyOn(store, 'set').mockImplementation((key, value, options) => {
+        if (key !== `${appKey()}:ran`) return set(key, value, options);
+        failsOnce.mockRestore();
+        return Promise.reject(new Error('database is locked'));
+      });
+      const app = processWith([scheduled('digest', '0 9 * * *')], undefined, 'sales');
+      await app.schedules.onReady();
+      const tomorrow = nine + 24 * 60 * MINUTE;
+      await store.set(serverLedger(), `${tomorrow} ${tomorrow} ${tomorrow}`);
+      await jest.advanceTimersByTimeAsync(5 * MINUTE);
+
+      expect(await store.get(`${appKey()}:ran`)).toBe(String(nine));
+      expect([...jobStore]).toEqual([scheduledRunId(leaseKey('digest', 'workspace', 'reports'), nine)]);
+    });
+
     it('starts its own run for a later time that the server owes at that moment too', async () => {
       await store.set(serverLedger(), `${nine} ${nine} ${nine}`);
       await store.set(`${appKey()}:ran`, `${nine} ${nine} ${nine}`);
