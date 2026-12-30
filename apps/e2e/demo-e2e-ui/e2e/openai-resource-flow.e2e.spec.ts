@@ -8,8 +8,8 @@
  * 1. tools/list includes ui.resourceUri for static mode tools
  * 2. resources/read returns pre-compiled widget with text/html;profile=mcp-app
  * 3. Static mode tool call returns JSON only (no HTML in _meta)
- * 4. Auto mode tool call returns JSON only too: the OpenAI Apps SDK renders the widget from its
- *    ui:// resource, and a widget's own call through window.openai.callTool() can't be told apart
+ * 4. Auto mode tool call returns the page of the call for a template that needs its data, and JSON
+ *    only for a widget that is one page for every call
  * 5. Inline mode tool call has HTML in _meta
  * 6. Response structure: structuredContent + content + _meta
  */
@@ -207,17 +207,21 @@ test.describe('OpenAI Resource Flow E2E', () => {
   });
 
   test.describe('Auto Mode Tool Response', () => {
-    test('should return JSON only, no HTML in _meta', async ({ server }) => {
+    test('should bring the page only when the template needs the data of the call', async ({ server }) => {
       const client = await server.createClient({
         transport: 'streamable-http',
         clientInfo: { name: 'ChatGPT', version: '1.0.0' },
       });
 
-      const result = await client.tools.call('html-card', { title: 'Auto Test', content: 'Content' });
+      const perCall = await client.tools.call('html-card', { title: 'Auto Test', content: 'Content' });
+      const onePage = await client.tools.call('react-weather', { location: 'Lisbon' });
 
-      expect(result).toBeSuccessful();
-      expect(result).toNotHaveMetaKey('ui/html');
-      expect(result.raw.structuredContent).toBeDefined();
+      expect(perCall).toBeSuccessful();
+      expect(perCall.raw._meta?.['ui/html']).toContain('Auto Test');
+      expect(perCall.raw.structuredContent).toBeDefined();
+      expect(onePage).toBeSuccessful();
+      expect(onePage).toNotHaveMetaKey('ui/html');
+      expect(onePage.raw.structuredContent).toBeDefined();
 
       await client.disconnect();
     });

@@ -75,15 +75,19 @@ describe('renderToolTemplate', () => {
       expect(result.uiType).toBe('react');
     });
 
-    it('should produce HTML with import map', () => {
+    it.each([
+      ['cdn', true],
+      [undefined, false],
+    ] as const)('with resourceMode %s, has an import map: %s', (resourceMode, hasImportMap) => {
       const result = renderToolTemplate({
         toolName: 'test_tool',
         input: {},
         output: {},
         template: { file: '/app/widget.tsx' },
+        resourceMode,
       });
 
-      expect(result.html).toContain('<script type="importmap">');
+      expect(result.html.includes('<script type="importmap">')).toBe(hasImportMap);
     });
 
     it('should produce HTML with module script', () => {
@@ -120,7 +124,7 @@ describe('renderToolTemplate', () => {
       expect(result.meta).toHaveProperty('ui/type', 'react');
     });
 
-    it('plumbs resourceMode: "inline" down to esbuild, dropping React from externals (#454)', () => {
+    it('puts React in the page by default (#454)', () => {
       const esbuild = require('esbuild');
       const buildSyncSpy = esbuild.buildSync as jest.Mock;
       buildSyncSpy.mockClear();
@@ -130,49 +134,13 @@ describe('renderToolTemplate', () => {
         input: {},
         output: {},
         template: { file: '/app/widget.tsx' },
-        resourceMode: 'inline',
-      });
-
-      // When resourceMode is 'inline', the bundler inlines React so the widget
-      // is self-contained — no esm.sh import map, renders in Claude (#454).
-      const opts = buildSyncSpy.mock.calls.at(-1)?.[0];
-      expect(opts.external).toEqual([]);
-    });
-
-    it('keeps React external by default (resourceMode unset)', () => {
-      const esbuild = require('esbuild');
-      const buildSyncSpy = esbuild.buildSync as jest.Mock;
-      buildSyncSpy.mockClear();
-
-      renderToolTemplate({
-        toolName: 'test_tool',
-        input: {},
-        output: {},
-        template: { file: '/app/widget.tsx' },
-      });
-
-      const opts = buildSyncSpy.mock.calls.at(-1)?.[0];
-      expect(opts.external).toEqual(['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime']);
-    });
-
-    it("auto-selects resourceMode:'inline' (and drops React from externals) when platformType is 'claude' and resourceMode is unset (#456)", () => {
-      const esbuild = require('esbuild');
-      const buildSyncSpy = esbuild.buildSync as jest.Mock;
-      buildSyncSpy.mockClear();
-
-      renderToolTemplate({
-        toolName: 'test_tool',
-        input: {},
-        output: {},
-        template: { file: '/app/widget.tsx' },
-        platformType: 'claude',
       });
 
       const opts = buildSyncSpy.mock.calls.at(-1)?.[0];
       expect(opts.external).toEqual([]);
     });
 
-    it("auto-selects resourceMode:'inline' for Claude Code too, which was detected as 'claude' before", () => {
+    it("leaves React to the CDN with resourceMode: 'cdn' (#456)", () => {
       const esbuild = require('esbuild');
       const buildSyncSpy = esbuild.buildSync as jest.Mock;
       buildSyncSpy.mockClear();
@@ -182,42 +150,7 @@ describe('renderToolTemplate', () => {
         input: {},
         output: {},
         template: { file: '/app/widget.tsx' },
-        platformType: 'claude-code',
-      });
-
-      const opts = buildSyncSpy.mock.calls.at(-1)?.[0];
-      expect(opts.external).toEqual([]);
-    });
-
-    it("respects an explicit resourceMode:'cdn' on Claude (user opt-out of auto-inline) (#456)", () => {
-      const esbuild = require('esbuild');
-      const buildSyncSpy = esbuild.buildSync as jest.Mock;
-      buildSyncSpy.mockClear();
-
-      renderToolTemplate({
-        toolName: 'test_tool',
-        input: {},
-        output: {},
-        template: { file: '/app/widget.tsx' },
-        platformType: 'claude',
         resourceMode: 'cdn',
-      });
-
-      const opts = buildSyncSpy.mock.calls.at(-1)?.[0];
-      expect(opts.external).toEqual(['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime']);
-    });
-
-    it("uses resourceMode:'cdn' by default for non-Claude platforms (#456)", () => {
-      const esbuild = require('esbuild');
-      const buildSyncSpy = esbuild.buildSync as jest.Mock;
-      buildSyncSpy.mockClear();
-
-      renderToolTemplate({
-        toolName: 'test_tool',
-        input: {},
-        output: {},
-        template: { file: '/app/widget.tsx' },
-        platformType: 'openai',
       });
 
       const opts = buildSyncSpy.mock.calls.at(-1)?.[0];
@@ -288,7 +221,6 @@ describe('renderToolTemplate', () => {
         input: {},
         output: {},
         template: '<div>Hello</div>',
-        platformType: 'claude',
       });
 
       expect(result.meta).toHaveProperty('ui/html');
@@ -301,7 +233,6 @@ describe('renderToolTemplate', () => {
         input: {},
         output: {},
         template: '<div>Hello</div>',
-        platformType: 'openai',
       });
 
       expect(result.meta).toHaveProperty('ui/html');

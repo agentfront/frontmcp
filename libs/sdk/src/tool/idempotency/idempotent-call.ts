@@ -26,7 +26,13 @@ export interface IdempotentCallInput {
 /** What an idempotent call keeps for its replays: the answer finalize sent, and for a UI tool the data its UI rendered. */
 export interface IdempotentAnswer {
   answer: { _meta?: Record<string, unknown> };
-  ui?: { data?: unknown };
+  ui?: UiData;
+}
+
+/** What a tool's UI renders, and whether the tool wrote the answer's `content` itself. */
+export interface UiData {
+  data?: unknown;
+  hasOwnContent?: boolean;
 }
 
 /**

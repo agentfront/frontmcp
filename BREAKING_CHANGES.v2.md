@@ -6949,3 +6949,61 @@ ui: { template: { file: widgetPath }, fileBundleOptions: { minify: false, source
 ```
 
 **Automatic fix:** no
+
+## BC2-384: Widgets show in ChatGPT, Claude and other MCP Apps hosts by default
+
+**Package:** `@frontmcp/sdk, @frontmcp/uipack, @frontmcp/ui` | **Category:** change | **Severity:** medium
+
+In 1.x the default `servingMode: 'auto'` renders the page of a widget for each call, into the result's `_meta['ui/html']`. MCP Apps hosts, ChatGPT and Claude among them, load a widget from its `ui://` resource instead, which then holds a placeholder that shows the result as JSON. In 2.0 `'auto'` is `'static'` for a `{ file }`, HTML or Markdown template: the resource is the widget, and a result brings no page. For a template that needs a call's data (a function, MDX, a component rendered on the server, `hydrate`) it is `'inline'` for every client, and the resource is a page that shows the page each result brings.
+
+The page of a `{ file }` React widget has React in it for every client (`resourceMode: 'inline'`); in 1.x only for Claude, and others loaded it from `https://esm.sh`. With `resourceMode: 'cdn'` the resource declares that host in `_meta.ui.csp.resourceDomains`.
+
+With the defaults, each `{ file }` React widget is built when the server starts, about 30 ms per widget on Node, and a call no longer waits for it; on a serverless platform each cold start takes that much longer. `frontmcp build --target cloudflare` still builds the widgets into the Worker.
+
+A page that is built at startup holds no call's data. A script in an HTML template that reads `window.__mcpToolOutput` or `window.__mcpToolInput` while the page loads worked in 1.x for a client that shows the page from `_meta['ui/html']`; it now gets `null`, and the widget can stay empty.
+
+In ChatGPT the widget uses the MCP Apps bridge, and `window.openai` only when ChatGPT doesn't answer the bridge's handshake or doesn't know it. A widget also calls tools through `window.openai` when the handshake offers no tool calls. A widget reports its height to the host without any sizing option; in 1.x only with one. `ui.displayMode` is also sent on the resource, as `_meta.ui.preferredDisplayMode` and `_meta['openai/ui']`, and `ui.invocationStatus` reaches ChatGPT as `_meta['openai/toolInvocation/…']`. `tools/list` sends `_meta['frontmcp/cdn']` only for a tool with `resourceMode: 'cdn'`. `renderToolTemplate()` has no `platformType` option any more.
+
+Two tools of one name in two apps each have their own page and their own `ui.csp`. Each page is read by the full name `tools/list` gives (`ui://widget/sales.report.html`), and `ui://widget/report.html` names neither.
+
+To change: remove `servingMode: 'static'` and `resourceMode: 'inline'`, or keep them. A client of your own that reads the page of a `{ file }`, HTML or Markdown template from `_meta['ui/html']` reads it from the `ui://` resource and hands the page each result, as an MCP Apps host does (`ui/notifications/tool-result`, after it answered `ui/initialize`), or the tool sets `servingMode: 'inline'`. A script that reads `window.__mcpToolOutput` takes the data from `window.FrontMcpBridge.onToolResult((output) => …)`, or stays as it is when its tool sets `servingMode: 'inline'`. A widget that must not report its height, or whose height is a share of its frame (`80vh`) and so gets smaller with each report, sets `autoResize: false`. A project without `@frontmcp/ui` or `esbuild`, or without the widget's file, learns at startup that its widget can't be built, no longer at the first call.
+
+**Before:**
+
+```typescript
+// 1.x: an MCP Apps host shows the widget only with these two
+@Tool({ name: 'seats', ui: { template: { file: widgetPath }, servingMode: 'static', resourceMode: 'inline' } })
+```
+
+**After:**
+
+```typescript
+// 2.0: the defaults
+@Tool({ name: 'seats', ui: { template: { file: widgetPath } } })
+```
+
+**Automatic fix:** no
+
+## BC2-385: A tool with a widget keeps the text it returns
+
+**Package:** `@frontmcp/sdk` | **Category:** change | **Severity:** low
+
+In 1.x a tool with a `ui` that returns a whole result (`content` and `structuredContent`) has its `content` replaced by the result as JSON text, and a template rendered for each call gets the whole result as its `output`. In 2.0 the client gets the `content` as the tool returned it, as it does from a tool without a `ui`, and the template's `output` is the `structuredContent`.
+
+To change: in a template that reads `output.structuredContent`, read `output`. A client that parsed the text as JSON reads `structuredContent`.
+
+**Before:**
+
+```typescript
+// 1.x: with a `ui`, `content` is replaced: { "content": [...], "structuredContent": { "free": 2 } } as JSON text
+return { content: [{ type: 'text', text: 'Two seats are free.' }], structuredContent: { free: 2 } };
+```
+
+**After:**
+
+```typescript
+// 2.0: the client gets both as returned, and the widget gets { free: 2 }
+return { content: [{ type: 'text', text: 'Two seats are free.' }], structuredContent: { free: 2 } };
+```
+
+**Automatic fix:** no

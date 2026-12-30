@@ -28,6 +28,7 @@ export interface BridgeGlobal {
   onContextChange(callback: (changes: Record<string, unknown>) => void): () => void;
   getTheme(): string;
   getHostContext(): Record<string, unknown>;
+  hasCapability(name: string): boolean;
   getToolOutput(): unknown;
   getStructuredContent(): unknown;
   onToolResult(callback: (result: unknown) => void): () => void;
@@ -78,6 +79,7 @@ export interface BridgeFrameOptions {
   /** Markup appended to the frame's `<head>` before the bridge runs. */
   headHtml?: string;
   minify?: boolean;
+  trustedOrigins?: string[];
   /** Runs on the frame window just before the bridge IIFE, e.g. to define `window.openai`. */
   beforeBridge?: (win: FrameWindow) => void;
 }
@@ -103,8 +105,8 @@ export interface BridgeFrame {
   notifications(method: string): JsonRpcMessage[];
   /** Answer the latest `method` request with a result. */
   answer(method: string, result: unknown): Promise<void>;
-  /** Answer the latest `method` request with a JSON-RPC error. */
-  fail(method: string, message?: string): Promise<void>;
+  /** Answer the latest `method` request with a JSON-RPC error, by default that of a host that does not know the method. */
+  fail(method: string, message?: string, code?: number): Promise<void>;
   /** Send a host notification. */
   notify(method: string, params: Record<string, unknown>): Promise<void>;
   destroy(): void;
@@ -172,9 +174,9 @@ export function createBridgeFrame(options: BridgeFrameOptions = {}): BridgeFrame
       dispatchFromHost({ jsonrpc: '2.0', id: request.id, result });
       await frame.settle();
     },
-    async fail(method: string, message = 'Method not found') {
+    async fail(method: string, message = 'Method not found', code = -32601) {
       const request = latestRequest(method);
-      dispatchFromHost({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message } });
+      dispatchFromHost({ jsonrpc: '2.0', id: request.id, error: { code, message } });
       await frame.settle();
     },
     async notify(method: string, params: Record<string, unknown>) {
@@ -241,6 +243,6 @@ export function createBridgeFrame(options: BridgeFrameOptions = {}): BridgeFrame
   });
 
   options.beforeBridge?.(win);
-  win.eval(generateBridgeIIFE({ minify: options.minify ?? true }));
+  win.eval(generateBridgeIIFE({ minify: options.minify ?? true, trustedOrigins: options.trustedOrigins }));
   return frame;
 }

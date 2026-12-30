@@ -152,7 +152,7 @@ test.describe('UI Tools E2E Integration', () => {
   });
 
   test.describe('Quick Platform Tests', () => {
-    test('should return the data without a page for OpenAI client', async ({ server }) => {
+    test('should return the data and the page of the call for OpenAI client', async ({ server }) => {
       const client = await server.createClient({
         transport: 'streamable-http',
         clientInfo: { name: 'ChatGPT', version: '1.0.0' },
@@ -164,9 +164,8 @@ test.describe('UI Tools E2E Integration', () => {
       });
 
       expect(result).toBeSuccessful();
-      // The widget comes from its ui:// resource, not a page in the result
       expect(result.hasToolUI()).toBe(true);
-      expect(result).toNotHaveMetaKey('ui/html');
+      expect(result).toHaveMetaKey('ui/html');
 
       await client.disconnect();
     });
