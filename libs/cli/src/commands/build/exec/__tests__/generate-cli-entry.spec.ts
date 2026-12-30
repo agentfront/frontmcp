@@ -728,6 +728,36 @@ describe('generateCliEntry', () => {
     });
   });
 
+  describe('--stdio', () => {
+    it('ends a server that fails to start with code 1, and forces it only after two seconds', async () => {
+      const failure = new Error('no token');
+      const sdk = { FrontMcpInstance: { runStdio: jest.fn().mockRejectedValue(failure) } };
+      const modules: Record<string, unknown> = { '@frontmcp/sdk': sdk, '../test-app.bundle.js': { default: {} } };
+      const requireModule = (id: string): unknown => modules[id] ?? jest.requireActual(id);
+      const entryProcess = { argv: ['node', 'test-app', '--stdio'], env: {}, exitCode: undefined, exit: jest.fn() };
+      const entryConsole = { error: jest.fn() };
+      const unref = jest.fn();
+      const setTimer = jest.fn((_force: () => void, _delayMs: number) => ({ unref }));
+      const source = generateCliEntry(makeOptions({ selfContained: true })).replace(/^#!.*\n/, '');
+
+      new Function('require', 'process', 'console', 'setTimeout', source)(
+        requireModule,
+        entryProcess,
+        entryConsole,
+        setTimer,
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(entryConsole.error).toHaveBeenCalledWith('Stdio server failed:', failure);
+      expect(entryProcess.exitCode).toBe(1);
+      expect(entryProcess.exit).not.toHaveBeenCalled();
+      expect(setTimer).toHaveBeenCalledWith(expect.any(Function), 2_000);
+      expect(unref).toHaveBeenCalled();
+      setTimer.mock.calls[0][0]();
+      expect(entryProcess.exit).toHaveBeenCalledWith(1);
+    });
+  });
+
   describe('oauth helper require', () => {
     it('should require oauth-helper when oauthConfig is provided', () => {
       const source = generateCliEntry(makeOptions({

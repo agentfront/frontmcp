@@ -224,7 +224,12 @@ if (process.argv.includes('--stdio')) {
   var _sCfg = (typeof _sRaw === 'function' && typeof Reflect !== 'undefined' && Reflect.getMetadata)
     ? (Reflect.getMetadata('__frontmcp:config', _sRaw) || _sRaw) : _sRaw;
   _sFMI.runStdio(_sCfg)
-    .catch(function(e) { console.error('Stdio server failed:', e); process.exit(1); });
+    .catch(function(e) {
+      console.error('Stdio server failed:', e);
+      // Node 24 can hang in process.exit() (nodejs/node#64274), so it is only the fallback here
+      process.exitCode = 1;
+      setTimeout(function() { process.exit(1); }, 2000).unref();
+    });
   return;
 }
 
