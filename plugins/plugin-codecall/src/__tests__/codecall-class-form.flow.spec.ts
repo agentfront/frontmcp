@@ -19,8 +19,6 @@ const CODECALL_TOOLS = [
   'codecall.invoke',
   'codecall.resume',
   'codecall.search',
-  'codecall.searchKnowledge',
-  'codecall.searchSkills',
   'codecall.status',
 ];
 

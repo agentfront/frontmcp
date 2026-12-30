@@ -120,6 +120,7 @@ export { GET, OPTIONS } from '../../../mcp/[[...path]]/route';
 - The handler takes only the `Request`: Next.js passes `{ params }` as a second argument, which is not a FrontMCP context.
 - Keep the default `nodejs` runtime (`runtime = 'edge'` is deprecated in Next.js). `export const maxDuration = 60` raises the platform's limit on a long tool call.
 - Folders starting with `_` are private in the App Router; `.well-known` is routed.
+- With CodeCall, set `CodeCallPlugin.init({ vm: { runtime: 'interpreter' } })`: a Next.js build leaves the package of the default runtime out, and `codecall.execute` fails.
 
 ### Hono
 
