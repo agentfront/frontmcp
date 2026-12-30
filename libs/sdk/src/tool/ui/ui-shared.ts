@@ -350,7 +350,10 @@ export class ToolUIRegistry {
 /** A tool's `ui` rendering options, as `renderToolTemplate` takes them. */
 function renderOptions(
   uiConfig: Record<string, unknown> | undefined,
-): Pick<RenderToolTemplateOptions, 'contentSecurity' | 'markdown' | 'mdxComponents' | 'uiType' | 'hydrate'> {
+): Pick<
+  RenderToolTemplateOptions,
+  'contentSecurity' | 'markdown' | 'mdxComponents' | 'uiType' | 'hydrate' | 'bundleOptions'
+> {
   const runtimeOptions = uiConfig?.['runtimeOptions'] as
     { markdown?: RenderToolTemplateOptions['markdown']; hydrate?: boolean } | undefined;
   return {
@@ -359,6 +362,7 @@ function renderOptions(
     mdxComponents: uiConfig?.['mdxComponents'] as RenderToolTemplateOptions['mdxComponents'],
     uiType: uiConfig?.['uiType'] as RenderToolTemplateOptions['uiType'],
     hydrate: (uiConfig?.['hydrate'] as boolean | undefined) ?? runtimeOptions?.hydrate,
+    bundleOptions: uiConfig?.['fileBundleOptions'] as RenderToolTemplateOptions['bundleOptions'],
   };
 }
 

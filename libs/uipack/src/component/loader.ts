@@ -10,6 +10,7 @@
 import { createEsmShResolver } from '../resolver/esm-sh.resolver';
 import { getPackageName, parseImports } from '../resolver/import-parser';
 import type { ImportResolver, ResolvedImport } from '../resolver/types';
+import type { FileBundleOptions } from '../types/ui-config';
 import { safeJsonForScript } from '../utils';
 import { compiledWidgetLookup, type FileSourceBuild } from './compiled-widgets';
 import { renderFileSourceOnServer, widgetProps } from './server-render';
@@ -78,6 +79,8 @@ export function resolveUISource(
      * data (`serverHtml`), and its mount hydrates that markup.
      */
     hydrate?: boolean;
+    /** `ui.fileBundleOptions`. */
+    bundleOptions?: FileBundleOptions;
   },
 ): ResolvedComponent {
   // `inlineReact` (bundle React in) and `transformOnly` (single-file transform,
@@ -102,6 +105,7 @@ export function resolveUISource(
       inlineReact: options?.inlineReact,
       transformOnly: options?.transformOnly,
       hydrate: options?.hydrate,
+      bundleOptions: options?.bundleOptions,
       input: options?.input,
       output: options?.output,
     });
@@ -209,6 +213,7 @@ function resolveFileSource(
     inlineReact?: boolean;
     transformOnly?: boolean;
     hydrate?: boolean;
+    bundleOptions?: FileBundleOptions;
     input?: unknown;
     output?: unknown;
   } = {},
@@ -222,6 +227,7 @@ function resolveFileSource(
       inlineReact: options.inlineReact === true,
       hydrate: options.hydrate === true,
       transformOnly: options.transformOnly === true,
+      bundleOptions: options.bundleOptions,
     };
     const compiled = compiledWidgetLookup()?.(source, build);
     if (compiled) {
@@ -261,6 +267,7 @@ function resolveFileSource(
     const bundle = bundleFileSource(rawSource, source.file, path.dirname(filePath), componentName, {
       bundleReact: build.inlineReact,
       hydrate: build.hydrate,
+      bundleOptions: build.bundleOptions,
     });
     const component = bundledComponent(source, componentName, bundle);
     const serverHtml = build.hydrate
@@ -344,9 +351,9 @@ export interface CompiledFileSource {
   sources?: string[];
 }
 
-/** Build a FileSource at an absolute path as `resolveUISource` builds it for a call; a bundled widget is minified. */
+/** Build a FileSource at an absolute path as `resolveUISource` builds it for a call. */
 export function compileFileSource(source: FileSource, build: FileSourceBuild): CompiledFileSource {
-  const { inlineReact, hydrate, transformOnly } = build;
+  const { inlineReact, hydrate, transformOnly, bundleOptions } = build;
   const fs = require('fs') as typeof import('fs');
   const path = require('path') as typeof import('path');
   const rawSource = fs.readFileSync(source.file, 'utf-8');
@@ -356,6 +363,7 @@ export function compileFileSource(source: FileSource, build: FileSourceBuild): C
     bundleReact: inlineReact,
     hydrate,
     shipped: true,
+    bundleOptions,
   });
   const server = hydrate ? bundleFileSourceForServer(source.file, source.exportName, true) : undefined;
   return {
