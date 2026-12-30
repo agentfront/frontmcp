@@ -74,7 +74,7 @@
     "@frontmcp/di": "1.15.14-rc.1",
     "@frontmcp/sdk": "1.15.14-rc.1",
     "@frontmcp/utils": "1.15.14-rc.1",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "mcp-from-openapi": "2.13.2",
     "openapi-types": "^12.1.3"
   },
