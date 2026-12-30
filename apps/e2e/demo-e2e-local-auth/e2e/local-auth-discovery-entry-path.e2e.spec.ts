@@ -22,7 +22,7 @@ describe('discovery of the sign-in with an entry path E2E', () => {
     await server?.stop();
   });
 
-  it('leads from the refused request to the endpoints', async () => {
+  it('leads from the refused request to the endpoints and the keys', async () => {
     // What a proxy at the public address does
     const open = (address: string, init?: RequestInit) => fetch(address.replace(ISSUER, server.info.baseUrl), init);
 
@@ -46,5 +46,6 @@ describe('discovery of the sign-in with an entry path E2E', () => {
     const metadata = (await found.json()) as Record<string, string>;
     expect(metadata['issuer']).toBe(ISSUER);
     expect((await open(metadata['authorization_endpoint'])).status).not.toBe(404);
+    expect((await open(metadata['jwks_uri'])).status).toBe(200);
   });
 });

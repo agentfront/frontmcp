@@ -155,7 +155,7 @@ import {
 import { installContextExtensions } from '../../context/context-extension';
 import { requestClientIp } from '../../context/frontmcp-context-storage';
 import { AuthConfigurationError, JwtSecretRequiredError, JwtSecretWeakError } from '../../errors';
-import { oauthBasePath } from '../../flows/flow.http-path';
+import { addressPathEndsWith, oauthBasePath } from '../../flows/flow.http-path';
 import { FrontMcpConfig } from '../../front-mcp/front-mcp.tokens';
 import { isManifestMode } from '../../front-mcp/manifest-mode.flag';
 import type ProviderRegistry from '../../provider/provider.registry';
@@ -3201,7 +3201,7 @@ export class LocalPrimaryAuth extends FrontMcpAuth<LocalPrimaryAuthOptions> {
   private oauthAddress(): string {
     const issuer = this.issuerFor();
     const entryPath = oauthBasePath(this.scope) ? '' : this.scope.fullPath;
-    return entryPath && issuer.endsWith(entryPath) ? issuer.slice(0, -entryPath.length) : issuer;
+    return entryPath && addressPathEndsWith(issuer, entryPath) ? issuer.slice(0, -entryPath.length) : issuer;
   }
 
   /** Where a provider sends people back to. A provider must know this address beforehand, so no request changes it. */

@@ -102,6 +102,7 @@ describe('the address a provider sends people back to', () => {
       { local: { issuer: 'https://desk.example.com/mcp/' } },
       'https://desk.example.com',
     ],
+    ['a local.issuer whose host is named like the entry path', {}, { local: { issuer: 'http://mcp' } }, 'http://mcp'],
     [
       'a local.issuer behind a proxy path',
       {},
@@ -139,13 +140,14 @@ describe('the address a provider sends people back to', () => {
   });
 
   it.each([
-    [1, {}],
-    [0, { FRONTMCP_PUBLIC_URL: 'https://desk.example.com' }],
-  ])('gives %i warnings in production when the environment names %j', async (warnings, env) => {
+    [1, {}, {}],
+    [0, { FRONTMCP_PUBLIC_URL: 'https://desk.example.com' }, {}],
+    [0, {}, { local: { issuer: 'https://desk.example.com' } }],
+  ])('gives %i warnings in production with %j and %j', async (warnings, env, options) => {
     Object.assign(process.env, env, { JWT_SECRET: 's'.repeat(32) });
     jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: 'production' });
     const providers = createProviders();
-    const auth = new LocalPrimaryAuth(scope, providers, { ...remote, tokenStorage: 'memory' } as never);
+    const auth = new LocalPrimaryAuth(scope, providers, { ...remote, ...options, tokenStorage: 'memory' } as never);
     await auth.ready;
     jest.restoreAllMocks();
 

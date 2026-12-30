@@ -123,6 +123,28 @@ describe('authorization server discovery by auth mode', () => {
     expect(((await metadata.json()) as Record<string, unknown>)['issuer']).toBe(issuer);
   });
 
+  it.each([
+    ['the origin', `http://${HOST}`, '/mcp', ''],
+    ['the origin with the entry path', `http://${HOST}/mcp`, '/mcp', ''],
+    ['an address behind a proxy path', `http://${HOST}/desk`, '/mcp', '/desk'],
+    ['an https address without an entry path', `https://${HOST}`, undefined, ''],
+  ])(
+    'local: the keys are where jwks_uri leads with %s as local.issuer',
+    async (_label, issuer, entryPath, proxyPath) => {
+      const server = await serverWith({ mode: 'local', local: { issuer } } as AuthConfig, { entryPath });
+
+      const metadata = await httpGet(server.handler, `/.well-known/oauth-authorization-server${entryPath ?? ''}`, HOST);
+      const { jwks_uri: keysAddress } = (await metadata.json()) as { jwks_uri: string };
+      const { origin, pathname } = new URL(keysAddress);
+      expect(origin).toBe(new URL(issuer).origin);
+      expect(pathname.startsWith(proxyPath)).toBe(true);
+
+      const keys = await httpGet(server.handler, pathname.slice(proxyPath.length), HOST);
+      expect(keys.status).toBe(200);
+      expect(await keys.json()).toHaveProperty('keys');
+    },
+  );
+
   it('local with an entry path: answers nowhere else', async () => {
     const auth = { mode: 'local', local: { issuer: `http://${HOST}` } } as AuthConfig;
     const server = await serverWith(auth, { entryPath: '/mcp' });
