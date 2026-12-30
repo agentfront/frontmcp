@@ -5006,7 +5006,7 @@ nothing there.
 
 ```bash
 rg -n "fileBundleOptions|FileBundleOptions|treeShake|jsxImportSource" -g '!node_modules'
-rg -n "\.name\b|displayName" -g '*.widget.tsx' -g '*.widget.jsx' -g '!node_modules'
+rg -n "\.name\b|displayName" -g '*.tsx' -g '*.jsx' -g '!node_modules'
 ```
 
 **Change:** remove `treeShake`, `jsxFactory`, `jsxFragment` and `jsxImportSource`. Write a name a widget reads as a

@@ -329,6 +329,19 @@ export class FrontMcpBridge implements FrontMcpBridgeInterface {
   }
 
   /**
+   * Tell the model something about the widget, without a message in the chat.
+   * @param context - What the model sees; an object is merged into the last one
+   * @param merge - `false` replaces the last one
+   */
+  async updateModelContext(context: unknown, merge?: boolean): Promise<void> {
+    const adapter = this._ensureInitialized();
+    if (!adapter.updateModelContext) {
+      throw new Error('Model context updates are not supported by the current adapter');
+    }
+    return adapter.updateModelContext(context, merge);
+  }
+
+  /**
    * Open an external link.
    * @param url - URL to open
    */

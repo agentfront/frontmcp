@@ -13,6 +13,7 @@ export {
   UNIVERSAL_BRIDGE_SCRIPT,
   BRIDGE_SCRIPT_TAGS,
   WIDGET_CALL_META_KEY,
+  PERSON_ANSWER_TIMEOUT_MS,
   MCP_APPS_DISPLAY_MODES,
   type IIFEGeneratorOptions,
 } from './iife-generator';
