@@ -14,6 +14,8 @@
 [![Discord](https://img.shields.io/badge/discord-join-16A34A?style=flat-square&labelColor=0b1117&logo=discord&logoColor=white)](https://discord.gg/53AHnJnmwR)
 [![FrontMCP docs MCP connector – tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/dev.frontmcp.mcp/frontmcp/badges/score.svg)](https://glama.ai/mcp/connectors/dev.frontmcp.mcp/frontmcp)
 
+<a href="https://productperch.com/products/frontmcp/?ref=badge" target="_blank" rel="noopener"><img src="https://productperch.com/badges/featured-light.svg" alt="Featured on ProductPerch" width="220" height="54"></a>
+
 **[frontmcp.dev](https://frontmcp.dev)** &nbsp;&middot;&nbsp; **[Learn][docs-learn]** &nbsp;&middot;&nbsp; **[Reference][docs-reference]** &nbsp;&middot;&nbsp; **[Examples][docs-examples]** &nbsp;&middot;&nbsp; **[Playground][docs-playground]** &nbsp;&middot;&nbsp; **[Compare][docs-compare]** &nbsp;&middot;&nbsp; **[Blog][docs-blog]**
 
 <picture>
