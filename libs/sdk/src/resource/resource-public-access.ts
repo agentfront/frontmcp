@@ -9,9 +9,9 @@ import {
   type PublicAccessScope,
 } from '../auth/public-access.utils';
 import type { ResourceEntry, ScopeEntry } from '../common';
-import { lookupTool } from '../common/utils/tool-lookup.utils';
 import { PublicAccessDeniedError } from '../errors';
 import { isSkillUri } from '../skill/sep-2640/sep-2640.constants';
+import { toolOfWidget } from '../tool/ui/widget-access';
 import { isServedSkillUri } from './served-skill-uri';
 
 /** What the resource checks read of a call's context. */
@@ -67,7 +67,7 @@ export async function enforceResourcePublicAccess(
   if (!resource) {
     const toolName = scope.toolUI?.widgetToolName(uri);
     if (toolName === undefined) return;
-    const tool = lookupTool(scope, toolName);
+    const tool = toolOfWidget(scope, scope.toolUI, toolName);
     if (!(await publicAccessMatcher(scope, publicAccess, 'tools'))(tool ?? { name: toolName })) {
       throw new PublicAccessDeniedError('resource', uri);
     }

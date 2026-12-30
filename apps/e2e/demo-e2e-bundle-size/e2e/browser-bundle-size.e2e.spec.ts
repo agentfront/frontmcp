@@ -289,8 +289,9 @@ const BUDGETS: Array<{ entry: string; label: string; maxBytes: number }> = [
   // Then +332 and +332: every name a widget is read by, #2395 and #2399, with 512 bytes to spare
   // Then +184 and +184: pages of tools that share a name
   // Then +1,560 and +1,561: background tasks that finish or say why, with 512 bytes to spare
-  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_635_330 },
-  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_643_211 },
+  // Then +600 and +600: a widget page belongs to the tool that clients can call, with 512 bytes to spare
+  { entry: 'create-tool.ts', label: 'create() + one tool', maxBytes: 1_635_930 },
+  { entry: 'create-webmcp-tool.ts', label: 'create() + WebMcpPlugin + one tool', maxBytes: 1_643_811 },
 ];
 
 // +413 bytes, the 1.13.2 batch: producer-backed resource keys (#1354, +241), the client metadata a transparent server
